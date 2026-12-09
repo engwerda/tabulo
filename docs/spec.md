@@ -408,8 +408,13 @@ board's repositories, whatever columns the board hides: the backlog in plan orde
 wide screen, above it on a narrow one. A member drags an issue from New into the backlog, or
 within the backlog, to place it there, by pointer or by keyboard, or puts it at the top or the
 bottom of the backlog from the issue's menu or its preview; a non-member sees the same lists
-without drag handles. The page shows a placement at once and puts the issue back when the server
-refuses it. After a 409 it reads the plan again and says so, and it never sends a refused
+without drag handles. The page shows a placement at once. It sends the organization's placements
+one at a time, in the order the member made them, and names each one's neighbours from the plan
+as the placements before it left it, so a placement can name an issue that an earlier one put in
+the backlog, and an issue's last move lands last. When the server refuses a placement, its issue
+goes back. A later placement at an end of the backlog still goes to that end; a later drop beside
+an issue that went back no longer fits, so the page does not send it and says the issue did not
+move. After a 409 the page reads the plan again and says so, and it never sends a refused
 placement again by itself, because the same placement can answer 409 again.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the

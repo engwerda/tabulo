@@ -29,9 +29,9 @@ import { OverlayRow, type RowActions, rowOf, SortableRow } from "./PlanRow.tsx"
 import {
   dropIndex,
   dropNeighbours,
+  type Placement,
   type PlanListId,
   type PlanLists,
-  type PlannedPlace,
 } from "./plan-view.ts"
 
 /** A list's own drop target, for a drop below its rows or into an empty list. */
@@ -62,7 +62,7 @@ type PlanSectionsProps = {
   /** The issue whose preview is open. */
   readonly selectedKey: string | null
   readonly actions: RowActions
-  readonly onPlace: (place: PlannedPlace) => void
+  readonly onPlace: (placement: Placement) => void
   readonly onDragChange: (dragging: boolean) => void
 }
 
@@ -325,7 +325,7 @@ export const PlanSections = ({
         return
       }
     }
-    onPlace({ key, ...neighbours })
+    onPlace({ key, target: { _tag: "Between", ...neighbours } })
     // A row dropped into a long backlog stays in sight.
     requestAnimationFrame(() =>
       rowOf(key)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),

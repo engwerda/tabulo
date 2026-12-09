@@ -46,17 +46,19 @@ import { IssueRef } from "../ui/IssueRef.tsx"
 import { buttonClass, cardClass, isTypingTarget, pageContainer } from "../ui/primitives.tsx"
 import { RepoPaletteProvider } from "../ui/repo-palette.tsx"
 import { useToast } from "../ui/toast.tsx"
-import { type BacklogEnd, focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
+import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections, SECTION_IDS } from "./PlanSections.tsx"
 import {
-  applyPlace,
+  type BacklogEnd,
+  everyPlanQueryKey,
   findPlanPreview,
-  type PlannedPlace,
+  type Placement,
   placedPlan,
+  placeRequest,
   planLists,
   planPreviewMiss,
   planQueryKey,
-  revertPlace,
+  queuedPlan,
 } from "./plan-view.ts"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
 
@@ -67,12 +69,22 @@ const REFRESH_MS = 60_000
 /** How long a row that a menu moved shows where it went. */
 const LANDED_MS = 1600
 
-/** A placement on its way to the server: the request, what it asked for, and the issue before. */
+/**
+ * A placement on its way to the server. The organization's placements go one at a time in the
+ * order the member made them, and each one's request is resolved when its turn comes.
+ */
 type PlaceWrite = {
+  /** The board whose plan the member placed it on. */
+  readonly board: string
+  readonly placement: Placement
+  /** The issue as the member saw it. */
+  readonly shown: PlanItem
+  /** The request as the page showed the plan, for when that plan has left the cache. */
   readonly request: PlaceIssueRequest
-  readonly placed: PlannedPlace
-  readonly before: PlanItem
 }
+
+/** A placement that no longer fit the plan when its turn came, so it was not sent. */
+class PlaceSkipped extends Error {}
 
 /** The toast key of an issue: a newer toast about it replaces an older one. */
 const aboutIssue = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
@@ -169,8 +181,24 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     refetchOnReconnect: settled,
     refetchOnMount: settled,
   })
+  // Placements the server has not stored yet, in the order the member made them.
+  const placeKey = [...writeKey, "place"] as const
+  const queued = useMutationState({
+    filters: { mutationKey: placeKey, status: "pending" },
+    select: (mutation) => mutation.state.variables as PlaceWrite,
+  })
   // A plan that answered 404 keeps its last answer in the cache, which nothing may act on.
-  const data = isNotFound(plan.error) ? undefined : plan.data
+  const answered = isNotFound(plan.error) ? undefined : plan.data
+  const data = useMemo(
+    () =>
+      answered === undefined
+        ? undefined
+        : queuedPlan(
+            answered,
+            queued.map((write) => write.placement),
+          ),
+    [answered, queued],
+  )
   const lists = useMemo(() => (data === undefined ? undefined : planLists(data)), [data])
   const boardMissing = plan.error instanceof RequestFailed && plan.error.code === "board_not_found"
   const orgMissing =
@@ -223,87 +251,112 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   }, [online])
 
   // Issues whose placement the server has not confirmed yet, for example while offline.
-  const saving = new Set(
-    useMutationState({
-      filters: { mutationKey: [...writeKey, "place"], status: "pending" },
-      select: (mutation) => (mutation.state.variables as PlaceWrite).placed.key,
-    }),
-  )
+  const saving = new Set(queued.map((write) => write.placement.key))
+
+  const didNotMove = (item: Pick<PlanItem, "repo" | "number" | "title">) =>
+    toast({
+      tone: "warning",
+      title: (
+        <>
+          <IssueRef repo={item.repo} number={item.number} /> did not move
+        </>
+      ),
+      detail: "The issues around the place you chose changed before it was saved.",
+      key: aboutIssue(item),
+    })
 
   const place = useMutation({
-    mutationKey: [...writeKey, "place"],
-    mutationFn: ({ request }: PlaceWrite) => placeIssue(request),
-    onSuccess: (result, { before }) => {
-      queryClient.setQueryData<Plan>(planKey, (current) =>
+    mutationKey: placeKey,
+    // One at a time in the order the member made them: a placement can name an issue that the
+    // one before it put in the backlog, and a later move of the same issue must land last.
+    scope: { id: `plan-place:${org}` },
+    mutationFn: async ({ board, placement, request: shownRequest }: PlaceWrite) => {
+      const stored = queryClient.getQueryData<Plan>(planQueryKey(org, board))
+      const request = stored === undefined ? shownRequest : placeRequest(stored, placement)
+      if (request === undefined) throw new PlaceSkipped()
+      return placeIssue(request)
+    },
+    onSuccess: (result, { shown }) => {
+      // Every plan of the organization shares the one order.
+      queryClient.setQueriesData<Plan>({ queryKey: everyPlanQueryKey(org) }, (current) =>
         current === undefined ? current : placedPlan(current, result),
       )
-      if (before.plan !== null) return
+      if (shown.plan !== null) return
       toast({
         tone: "success",
         title: (
           <>
-            Added <IssueRef repo={before.repo} number={before.number} /> to the backlog
+            Added <IssueRef repo={shown.repo} number={shown.number} /> to the backlog
           </>
         ),
-        detail: before.title,
-        key: aboutIssue(before),
+        detail: shown.title,
+        key: aboutIssue(shown),
       })
     },
-    onError: (error, { before, placed }) => {
-      queryClient.setQueryData<Plan>(planKey, (current) =>
-        current === undefined ? current : revertPlace(current, before),
-      )
+    // The issue goes back to where the plan has it, as it leaves the queue the page shows.
+    onError: (error, { shown, placement }) => {
+      if (error instanceof PlaceSkipped) {
+        didNotMove(shown)
+        return
+      }
       // The same placement would answer 409 again, as with two neighbours that share a rank, so
       // the plan reloads and the member places the issue anew.
       if (error instanceof RequestFailed && error.code === "plan_changed") {
         toast({
           tone: "warning",
           title: "Someone changed the plan meanwhile",
-          detail: `${before.repo}#${before.number} did not move. The plan has been reloaded; try again.`,
-          key: aboutIssue(before),
+          detail: `${shown.repo}#${shown.number} did not move. The plan has been reloaded; try again.`,
+          key: aboutIssue(shown),
         })
         return
       }
-      const name = <IssueRef repo={before.repo} number={before.number} />
+      const name = <IssueRef repo={shown.repo} number={shown.number} />
       toast({
         tone: "error",
         title:
-          before.plan === null ? (
+          shown.plan === null ? (
             <>Could not add {name} to the backlog</>
           ) : (
             <>Could not move {name}</>
           ),
         detail: error.message,
-        key: aboutIssue(before),
-        action: { label: "Retry", run: () => startPlace(placed) },
+        key: aboutIssue(shown),
+        action: { label: "Retry", run: () => startPlace(placement) },
       })
     },
   })
 
-  /** Shows the placement at once and stores it; a refusal puts the issue back. */
-  const startPlace = (placed: PlannedPlace) => {
-    const current = queryClient.getQueryData<Plan>(planKey)
-    const before = current?.items.find((item) => item.key === placed.key)
-    if (current === undefined || before === undefined) return
+  /** The plan as the page shows it now, with every placement on its way. */
+  const shownPlan = () => {
+    const cached = queryClient.getQueryData<Plan>(planKey)
+    if (cached === undefined) return undefined
+    const pending = queryClient
+      .getMutationCache()
+      .findAll({ mutationKey: placeKey, status: "pending" })
+      .map((mutation) => (mutation.state.variables as PlaceWrite).placement)
+    return queuedPlan(cached, pending)
+  }
+
+  /**
+   * Shows the placement at once and queues it behind the organization's other placements; a
+   * refusal puts the issue back. False when it did not start.
+   */
+  const startPlace = (placement: Placement) => {
+    const shown = shownPlan()
+    const item = shown?.items.find((each) => each.key === placement.key)
+    if (shown === undefined || item === undefined) return false
+    const request = placeRequest(shown, placement)
+    if (request === undefined) {
+      didNotMove(item)
+      return false
+    }
     if (!navigator.onLine) {
       offlineNotice(
-        `${before.repo}#${before.number} takes its place in the plan once you are back online.`,
+        `${item.repo}#${item.number} takes its place in the plan once you are back online.`,
       )
     }
-    queryClient.setQueryData<Plan>(planKey, applyPlace(current, placed))
-    place.mutate({
-      placed,
-      before,
-      request: {
-        org: current.org,
-        repo: before.repo,
-        number: before.number,
-        fromSprint: before.plan?.sprint ?? null,
-        toSprint: null,
-        afterKey: placed.afterKey,
-        beforeKey: placed.beforeKey,
-      },
-    })
+    place.mutate({ board: boardId, placement, shown: item, request })
+    return true
   }
 
   /**
@@ -312,28 +365,25 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
    * goes on from there.
    */
   const placeAt = (item: PlanItem, end: BacklogEnd) => {
-    const current = queryClient.getQueryData<Plan>(planKey)
-    if (current === undefined) return
-    const { backlog, fresh } = planLists(current)
-    const others = backlog.filter((other) => other.key !== item.key)
+    const shown = shownPlan()
+    if (shown === undefined) return
+    const { fresh } = planLists(shown)
     const hadFocus = rowOf(item.key)?.contains(document.activeElement) === true
     const freshIndex = fresh.findIndex((other) => other.key === item.key)
-    const nextNew = fresh.filter((other) => other.key !== item.key)
-    const nextFocus = nextNew[Math.min(freshIndex, nextNew.length - 1)]
-    startPlace(
-      end === "top"
-        ? { key: item.key, afterKey: null, beforeKey: others[0]?.key ?? null }
-        : { key: item.key, afterKey: others.at(-1)?.key ?? null, beforeKey: null },
-    )
+    if (!startPlace({ key: item.key, target: { _tag: "End", end } })) return
     setLanded(item.key)
+    if (freshIndex !== -1) {
+      // Before the row leaves New, so focus never drops to the page.
+      if (!hadFocus) return
+      const nextNew = fresh.filter((other) => other.key !== item.key)
+      const nextFocus = nextNew[Math.min(freshIndex, nextNew.length - 1)]
+      if (nextFocus !== undefined) focusRow(nextFocus.key)
+      else document.getElementById(`plan-${SECTION_IDS.fresh}-heading`)?.focus()
+      return
+    }
     requestAnimationFrame(() => {
-      if (freshIndex === -1) {
-        rowOf(item.key)?.scrollIntoView({ block: "nearest", behavior: "smooth" })
-        if (hadFocus) focusRow(item.key)
-      } else if (hadFocus) {
-        if (nextFocus !== undefined) focusRow(nextFocus.key)
-        else document.getElementById(`plan-${SECTION_IDS.fresh}-heading`)?.focus()
-      }
+      rowOf(item.key)?.scrollIntoView({ block: "nearest", behavior: "smooth" })
+      if (hadFocus) focusRow(item.key)
     })
   }
 

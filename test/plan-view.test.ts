@@ -4,11 +4,13 @@ import {
   dropIndex,
   dropNeighbours,
   findPlanPreview,
+  type Placement,
   type PlannedPlace,
   placedPlan,
+  placeRequest,
   planLists,
   planPreviewMiss,
-  revertPlace,
+  queuedPlan,
 } from "../src/client/plan/plan-view.ts"
 import type { CardPlan, Plan, PlanItem } from "../src/shared/api.ts"
 
@@ -218,37 +220,102 @@ describe("applyPlace", () => {
   })
 })
 
-describe("revertPlace and placedPlan", () => {
-  it("puts the issue back where it was after a failed placement", () => {
-    const before = backlog.items.find((each) => each.number === 5)
-    if (before === undefined) throw new Error("no #5")
-    const placed = applyPlace(backlog, place(5, 1, 2))
-    expect(revertPlace(placed, before)).toEqual(backlog)
-  })
-
-  it("keeps what else changed meanwhile, and leaves out an issue the plan no longer lists", () => {
-    const before = backlog.items.find((each) => each.number === 1)
-    if (before === undefined) throw new Error("no #1")
-    const placed = applyPlace(backlog, place(1, 3, null))
-    const reloaded = {
-      ...placed,
-      items: placed.items
-        .filter((each) => each.number !== 6)
-        .map((each) => (each.number === 2 ? { ...each, title: "Renamed" } : each)),
-    }
-    const reverted = revertPlace(reloaded, before)
-    expect(backlogOf(reverted)).toEqual([1, 2, 3])
-    expect(reverted.items.find((each) => each.number === 2)?.title).toBe("Renamed")
-    expect(reverted.items.some((each) => each.number === 6)).toBe(false)
-    const gone = revertPlace({ ...backlog, items: [] }, before)
-    expect(gone.items).toEqual([])
-  })
-
+describe("placedPlan", () => {
   it("replaces the optimistic rank with the server's", () => {
     const placed = applyPlace(backlog, place(5, 1, 2))
     const answered = placedPlan(placed, { key: "acme/api#5", plan: planned("a1Gz4BC2") })
     expect(rankOf(answered, 5)).toBe("a1Gz4BC2")
     expect(backlogOf(answered)).toEqual([1, 5, 2, 3])
+  })
+})
+
+describe("queuedPlan and placeRequest", () => {
+  const atEnd = (key: number, end: "top" | "bottom"): Placement => ({
+    key: `acme/api#${key}`,
+    target: { _tag: "End", end },
+  })
+  const between = (key: number, afterKey: number | null, beforeKey: number | null): Placement => {
+    const { afterKey: after, beforeKey: before } = place(key, afterKey, beforeKey)
+    return {
+      key: `acme/api#${key}`,
+      target: { _tag: "Between", afterKey: after, beforeKey: before },
+    }
+  }
+  /** What the server answers once it stores `placement` in `plan`. */
+  const store = (plan: Plan, placement: Placement, rank: string) => {
+    if (placeRequest(plan, placement) === undefined) throw new Error("the server answers 409")
+    return placedPlan(plan, { key: placement.key, plan: planned(rank) })
+  }
+  const neighbours = (plan: Plan, placement: Placement) => {
+    const request = placeRequest(plan, placement)
+    return request && { afterKey: request.afterKey, beforeKey: request.beforeKey }
+  }
+
+  it("shows a later move of an issue over an earlier one still saving, and sends it last", () => {
+    // #2 goes to the top, then to the bottom, while the first save is slow.
+    const first = atEnd(2, "top")
+    const second = atEnd(2, "bottom")
+    expect(backlogOf(queuedPlan(backlog, [first]))).toEqual([2, 1, 3])
+    expect(backlogOf(queuedPlan(backlog, [first, second]))).toEqual([1, 3, 2])
+    // The first answer comes; the second, still queued, keeps the issue at the bottom.
+    const stored = store(backlog, first, "a0V")
+    expect(backlogOf(stored)).toEqual([2, 1, 3])
+    expect(backlogOf(queuedPlan(stored, [second]))).toEqual([1, 3, 2])
+    // Only then is the second sent, below the issues the first left.
+    expect(neighbours(stored, second)).toEqual({ afterKey: "acme/api#3", beforeKey: null })
+    expect(backlogOf(store(stored, second, "a4V"))).toEqual([1, 3, 2])
+  })
+
+  it("sends a placement that names an issue the one before it adds once that one is stored", () => {
+    const empty = planOf([
+      item(5, null, "2026-10-03T08:00:00Z"),
+      item(6, null, "2026-10-05T08:00:00Z"),
+    ])
+    // Triage: #5, then #6, to the bottom of an empty backlog, by menu and by drag.
+    const first = atEnd(5, "bottom")
+    for (const second of [atEnd(6, "bottom"), between(6, 5, null)]) {
+      expect(backlogOf(queuedPlan(empty, [first, second]))).toEqual([5, 6])
+      const stored = store(empty, first, "a0V")
+      expect(neighbours(stored, second)).toEqual({ afterKey: "acme/api#5", beforeKey: null })
+      expect(backlogOf(store(stored, second, "a1V"))).toEqual([5, 6])
+    }
+    // Sent before #5 was stored, a drop after #5 names an issue the server does not plan yet.
+    expect(placeRequest(empty, between(6, 5, null))).toBeUndefined()
+  })
+
+  it("puts a failed placement back, keeps an end, and drops a later drop that named its issue", () => {
+    // #5 is added after #3; then #6 is dropped after #5, and #1 moved to the bottom.
+    const failed = between(5, 3, null)
+    const dropped = between(6, 5, null)
+    const moved = atEnd(1, "bottom")
+    expect(backlogOf(queuedPlan(backlog, [failed, dropped, moved]))).toEqual([2, 3, 5, 6, 1])
+    // #5 fails: it goes back to New, #6 with it, and #1 still goes to the bottom.
+    const shown = queuedPlan(backlog, [dropped, moved])
+    expect(backlogOf(shown)).toEqual([2, 3, 1])
+    expect(numbers(planLists(shown).fresh)).toEqual([6, 5])
+    expect(placeRequest(backlog, dropped)).toBeUndefined()
+    expect(neighbours(backlog, moved)).toEqual({ afterKey: "acme/api#3", beforeKey: null })
+  })
+
+  it("resolves an end against the backlog without the issue, and an issue the plan lost to nothing", () => {
+    expect(neighbours(backlog, atEnd(1, "top"))).toEqual({
+      afterKey: null,
+      beforeKey: "acme/api#2",
+    })
+    expect(neighbours(backlog, atEnd(5, "top"))).toEqual({
+      afterKey: null,
+      beforeKey: "acme/api#1",
+    })
+    expect(placeRequest(backlog, atEnd(42, "top"))).toBeUndefined()
+    expect(placeRequest(backlog, atEnd(5, "bottom"))).toEqual({
+      org: "acme",
+      repo: "api",
+      number: 5,
+      fromSprint: null,
+      toSprint: null,
+      afterKey: "acme/api#3",
+      beforeKey: null,
+    })
   })
 })
 

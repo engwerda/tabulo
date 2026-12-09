@@ -29,10 +29,7 @@ import {
 } from "../ui/icons.tsx"
 import { LabelList } from "../ui/LabelChip.tsx"
 import { Popover, touchTarget } from "../ui/primitives.tsx"
-import { type PlanListId, planItemRef } from "./plan-view.ts"
-
-/** An end of the backlog, where a row's menu puts its issue. */
-export type BacklogEnd = "top" | "bottom"
+import { type BacklogEnd, type PlanListId, planItemRef } from "./plan-view.ts"
 
 /**
  * What a row can do besides being dragged. Rows are memoized, so the page passes one object that

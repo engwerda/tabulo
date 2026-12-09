@@ -81,8 +81,11 @@ major version.
   too, with `dropColumn`, `placeColumnAsIn` for Undo and Retry, and `withColumnOrder`.
   `src/client/plan/plan-view.ts` holds the Plan page's: its lists (`planLists`), a drop's place
   and neighbours (`dropIndex`, `dropNeighbours`), the optimistic placement (`applyPlace`, ranked
-  with `rankBetween` as the server ranks it), its rollback (`revertPlace`), and what `?item=`
-  names (`findPlanPreview`). The worker tsconfig includes all three so tests can import them.
+  with `rankBetween` as the server ranks it), the placements on their way (`queuedPlan`, which
+  shows them over the stored plan, and `placeRequest`, which names a placement's neighbours when
+  its turn comes), and what `?item=` names (`findPlanPreview`). The worker tsconfig includes all
+  three so tests can import them. The Plan page's placements share one mutation scope per
+  organization, so they reach the server one at a time in the order the member made them.
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
   contents: the notices, the empty and missing states, the options menu, `useNow`, and
   `useOnline`. `BoardSwitcher` takes the view its links open, so switching boards stays on the
