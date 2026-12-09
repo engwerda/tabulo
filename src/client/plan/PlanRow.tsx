@@ -18,13 +18,13 @@ import {
   ArchiveIcon,
   ArrowDownIcon,
   ArrowUpIcon,
+  PlusIcon,
   CommentIcon,
   ExternalIcon,
   GripIcon,
   IssueOpenIcon,
   LinkIcon,
   PanelIcon,
-  PlusIcon,
   RefreshIcon,
 } from "../ui/icons.tsx"
 import { LabelList } from "../ui/LabelChip.tsx"
@@ -230,9 +230,40 @@ type RowEdges = { readonly first: boolean; readonly last: boolean }
 const titleClass = "text-sm leading-5 font-medium break-words text-zinc-900 dark:text-zinc-100"
 
 /**
- * The row's face, shared by the sortable row and the drag overlay: a glyph, the title, then one
+ * The row's layout: the glyph, the title, and the tools on the first line; the quiet line and the
+ * labels below the title. On a phone they run under the tools too, so they keep the room the
+ * tools take beside the title.
+ */
+const faceGrid = "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3"
+
+/**
+ * A part of the quiet line, which starts with a dot that sets it apart from the part before it.
+ * The line sits 0.75rem to the left of its clipping box, so a part that starts a line hides its
+ * dot. Parts wrap whole; only a part longer than a whole line truncates.
+ */
+const MetaPart = ({
+  dot = true,
+  className = "",
+  children,
+  title,
+}: {
+  dot?: boolean
+  className?: string
+  children: ReactNode
+  title?: string
+}) => (
+  <span title={title} className={`flex min-w-0 items-center ${className}`}>
+    <span aria-hidden="true" className="w-3 shrink-0 text-center">
+      {dot ? "·" : ""}
+    </span>
+    <span className="flex min-w-0 items-center gap-1">{children}</span>
+  </span>
+)
+
+/**
+ * The row's face, shared by the sortable row and the drag overlay: a glyph, the title, then the
  * quiet line of the reference, the status unless it is Todo, the age, the comments, and the
- * labels, with the assignees at the end.
+ * labels, with the assignees and the tools at the end.
  */
 const RowFace = ({
   item,
@@ -252,53 +283,53 @@ const RowFace = ({
 }) => (
   <>
     {glyph}
-    <div className="min-w-0 flex-1">
-      {title}
-      <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 font-medium text-zinc-600 dark:text-zinc-300">
-            {showRepo ? (
-              <RepoIssueRef repo={item.repo} number={item.number} />
-            ) : (
-              <span className="tabular-nums">#{item.number}</span>
-            )}
-          </span>
-          {column?._tag !== "Todo" && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="flex min-w-0 items-center gap-1">
-                {column !== undefined && <ColumnDot column={column} />}
-                <span className="truncate">{column?.title ?? item.column}</span>
-              </span>
-            </>
+    <div className="min-w-0">{title}</div>
+    <span className="relative z-10 flex items-center gap-2 max-sm:-my-0.5 sm:row-span-2 sm:self-center">
+      {item.assignees.length > 0 && <AvatarStack people={item.assignees} size="xs" />}
+      {tools}
+    </span>
+    <div className="col-start-2 col-end-4 mt-0.5 min-w-0 overflow-hidden sm:col-end-3">
+      <div className="-ml-3 flex flex-wrap items-center gap-y-1 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+        <MetaPart className="font-medium text-zinc-600 dark:text-zinc-300">
+          {showRepo ? (
+            <RepoIssueRef repo={item.repo} number={item.number} />
+          ) : (
+            <span className="tabular-nums">#{item.number}</span>
           )}
-          <span aria-hidden="true">·</span>
+        </MetaPart>
+        {column?._tag !== "Todo" && (
+          <MetaPart>
+            {column !== undefined && <ColumnDot column={column} />}
+            <span className="truncate">{column?.title ?? item.column}</span>
+          </MetaPart>
+        )}
+        <MetaPart>
           <time
             dateTime={item.createdAt}
             title={`Opened ${absoluteTime(item.createdAt)}`}
-            className="shrink-0 tabular-nums"
+            className="tabular-nums"
           >
             <span className="sr-only">Opened </span>
             {shortAge(item.createdAt)}
           </time>
-          {item.comments > 0 && (
-            <span
-              title={`${item.comments} ${item.comments === 1 ? "comment" : "comments"}`}
-              className="flex shrink-0 items-center gap-1 tabular-nums"
-            >
-              <CommentIcon className="ml-1 size-3.5" />
-              {item.comments}
-              <span className="sr-only">{item.comments === 1 ? " comment" : " comments"}</span>
-            </span>
-          )}
-        </span>
-        <LabelList labels={item.labels} max={2} compact className="min-w-0" />
+        </MetaPart>
+        {item.comments > 0 && (
+          <MetaPart
+            title={`${item.comments} ${item.comments === 1 ? "comment" : "comments"}`}
+            className="tabular-nums"
+          >
+            <CommentIcon className="size-3.5" />
+            {item.comments}
+            <span className="sr-only">{item.comments === 1 ? " comment" : " comments"}</span>
+          </MetaPart>
+        )}
+        {item.labels.length > 0 && (
+          <MetaPart dot={false}>
+            <LabelList labels={item.labels} max={2} compact className="min-w-0" />
+          </MetaPart>
+        )}
       </div>
     </div>
-    <span className="relative z-10 flex shrink-0 items-center gap-2 self-center">
-      {item.assignees.length > 0 && <AvatarStack people={item.assignees} size="xs" />}
-      {tools}
-    </span>
   </>
 )
 
@@ -550,7 +581,7 @@ export const SortableRow = memo(function SortableRow({
         transition: sortable.transition,
       }}
       {...(movable ? pointerListeners : {})}
-      className={`group/row relative flex items-start gap-3 px-4 py-2.5 transition-colors select-none [-webkit-touch-callout:none] ${
+      className={`group/row relative ${faceGrid} px-4 py-2.5 transition-colors select-none [-webkit-touch-callout:none] ${
         sortable.isDragging
           ? "bg-indigo-50/60 outline-1 -outline-offset-1 outline-indigo-300 outline-dashed dark:bg-indigo-500/[0.06] dark:outline-indigo-400/40 [&>*]:invisible"
           : selected
@@ -589,7 +620,9 @@ export const OverlayRow = ({
   showRepo: boolean
 }) => (
   <div>
-    <div className="flex cursor-grabbing items-start gap-3 rounded-lg border border-zinc-200 bg-white px-4 py-2.5 shadow-lift ring-1 ring-zinc-900/5 dark:border-zinc-700 dark:bg-zinc-800 dark:ring-white/5">
+    <div
+      className={`${faceGrid} cursor-grabbing rounded-lg border border-zinc-200 bg-white px-4 py-2.5 shadow-lift ring-1 ring-zinc-900/5 dark:border-zinc-700 dark:bg-zinc-800 dark:ring-white/5`}
+    >
       <RowFace
         item={item}
         column={column}
