@@ -78,8 +78,15 @@ major version.
   layout still while the person uses the board, and `nextSeen`, which decides what screen readers
   hear as it lands), and `board-settings.ts` the board settings dialog's (the draft, its
   requests, and the rebase after a 409). The column drag on the board builds its order there
-  too, with `dropColumn`, `placeColumnAsIn` for Undo and Retry, and `withColumnOrder`. The
-  worker tsconfig includes both so tests can import them.
+  too, with `dropColumn`, `placeColumnAsIn` for Undo and Retry, and `withColumnOrder`.
+  `src/client/plan/plan-view.ts` holds the Plan page's: its lists (`planLists`), a drop's place
+  and neighbours (`dropIndex`, `dropNeighbours`), the optimistic placement (`applyPlace`, ranked
+  with `rankBetween` as the server ranks it), its rollback (`revertPlace`), and what `?item=`
+  names (`findPlanPreview`). The worker tsconfig includes all three so tests can import them.
+- `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
+  contents: the notices, the empty and missing states, the options menu, `useNow`, and
+  `useOnline`. `BoardSwitcher` takes the view its links open, so switching boards stays on the
+  page.
 - `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. What the board shows
   can be a held board, so writes build from the query cache (`getQueryData`), and only a move's
   `fromColumn` comes from the shown board, so the server refuses a move made on a held layout.
@@ -89,25 +96,29 @@ major version.
   `Record<DragKind, DragBehaviour>`. While a card is held the column sortables are not drop
   targets, so card drags see only lists and cards.
 - A client write that changes what boards show (a card move, new issue, card edit, comment,
-  board settings, or board delete) runs under `boardWriteKey(org)`. `syncBoardsWithWrites` in
-  `src/client/board/board-sync.ts` then stops the organization's board reads when it starts,
-  and reads every board of the organization again once its last pending write ends. While
+  board settings, board delete, or plan placement) runs under `boardWriteKey(org)`.
+  `syncBoardsWithWrites` in `src/client/board/board-sync.ts` then stops the organization's board
+  reads when it starts, and reads every board of the organization again once its last pending
+  write ends. The Plan page's query key, `planQueryKey`, sits under `everyBoardQueryKey(org)`, so
+  the plan is one of those reads. While
   `writingBoards` is true a refresh of a loaded board does nothing, and the settings dialog's
   409 reload reads past the cache.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's
   `CardPanel` composes it with the status menu, the pickers, and previous and next; the
   dashboard's `DashboardPanel` composes it with read-only properties and Mark read; the Epics
-  page's `EpicPanel` composes it with read-only properties, Part of, and Open on board. All three
-  read the same `issue-detail` and `issue-pulls` queries and keep the same comment draft.
+  page's `EpicPanel` composes it with read-only properties, Part of, and Open on board; the Plan
+  page's `PlanPanel` composes it with the issue's place in the plan, Add to backlog, read-only
+  properties, and Open on board. All four read the same `issue-detail` and `issue-pulls` queries
+  and keep the same comment draft.
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=`
-  names on the dashboard and the Epics page: the address, the history entry, the preview it holds
+  names on the dashboard, the Plan page, and the Epics page: the address, the history entry, the preview it holds
   when a refresh no longer lists the issue, the notice for an address the page does not list, `O`
   and `Escape`, and where focus returns. Its pure rules, `focusAfterPreview` among them, are in
   `src/client/issue/preview.ts`. Rows open a preview through `previewLink`, inside elements
   marked with `previewSection`. A page gives the hook its finder, whether its read is current,
-  its miss notice, the section a preview without an opener belongs to, and its panel. The board
-  keeps its own `?card=` history.
+  its miss notice, the section a preview without an opener belongs to, its panel, and its own
+  keys for the shortcut list. The board keeps its own `?card=` history.
 - `src/client/dashboard-preview.ts` owns the dashboard's side of the preview: `findPreview` finds
   what `?item=` names in the loaded sections, `notificationRef` decides which notifications open
   a preview, and `notificationState` says whether Mark read applies. `findEpicPreview`,
