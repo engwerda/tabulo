@@ -3,6 +3,7 @@ import type { Board, UpdateBoardRequest } from "../../shared/api.ts"
 import { createBoard, deleteBoard, updateBoard } from "../api.ts"
 import { forgetBoard } from "../scope/remembered.ts"
 import { applySavedBoard } from "./board-settings.ts"
+import { editCached } from "./board-sync.ts"
 import { boardListQueryKey, boardQueryKey, boardWriteKey } from "./board-view.ts"
 
 export type BoardUpdate = {
@@ -17,8 +18,8 @@ export const useBoardUpdate = (org: string) => {
     mutationKey: [...boardWriteKey(org), "settings"],
     mutationFn: ({ request }: BoardUpdate) => updateBoard(request),
     onSuccess: (saved, { request, order }) => {
-      queryClient.setQueryData<Board>(boardQueryKey(org, request.board), (current) =>
-        current === undefined ? current : applySavedBoard(current, saved, order),
+      editCached<Board>(queryClient, boardQueryKey(org, request.board), (current) =>
+        applySavedBoard(current, saved, order),
       )
       void queryClient.invalidateQueries({ queryKey: boardListQueryKey(org) })
     },

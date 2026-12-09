@@ -1,22 +1,22 @@
 import { env } from "cloudflare:workers"
-import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
+import { applySavedBoard } from "../src/client/board/board-settings.ts"
+import { editCached, NeighbourNotSaved } from "../src/client/board/board-sync.ts"
 import {
+  boardQueryKey,
   type CardMove,
-  cardLanding,
   columnCards,
-  type MoveWrite,
-  movePlace,
-  sentMove,
-  undoMove,
-  withCard,
-  withMoves,
+  NO_HOLD,
+  nextHold,
 } from "../src/client/board/board-view.ts"
-import { Board, type MoveCardRequest, MoveCardResult } from "../src/shared/api.ts"
+import { notSavedBeside, type OrgViews } from "../src/client/board/projection.ts"
+import { planLists } from "../src/client/plan/plan-view.ts"
+import type { Board, BoardCard, MoveCardRequest, Plan, SavedBoard } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { createFakeForgejo } from "./fake-forgejo.ts"
-import { acme, boardIssue, boardRepo, grace, review } from "./fixtures.ts"
+import { createFakeForgejo, type FakeIssue, type FakeRepo } from "./fake-forgejo.ts"
+import { acme, boardIssue, boardRepo, inProgress, review } from "./fixtures.ts"
 import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
+import { orgClient } from "./org-client.ts"
 
 beforeEach(async () => {
   await env.DB.batch([
@@ -27,146 +27,786 @@ beforeEach(async () => {
   ])
 })
 
-const decodeBoard = Schema.decodeUnknownSync(Board)
-const decodeMoved = Schema.decodeUnknownSync(MoveCardResult)
+const API = 11
+const MOBILE = 12
+const WEB = 13
+const DOCS = 14
+const REVIEW = review.name
 
-/** A signed-in member of acme, whose repositories api, mobile, and web each hold Todo issues. */
-const session = async () => {
-  const forgejo = createFakeForgejo({
-    orgs: [
-      acme([
-        boardRepo("api", {
-          issues: [boardIssue("api", 71, { labels: [review] }), boardIssue("api", 85)],
-        }),
-        boardRepo("mobile", { issues: [boardIssue("mobile", 54)] }),
-        boardRepo("web", { issues: [boardIssue("web", 58)] }),
-      ]),
-    ],
-    otherUsers: [grace],
-  })
+const issue = (repo: string, number: number, column = "todo"): FakeIssue =>
+  column === "done"
+    ? boardIssue(repo, number, { state: "closed", closed_at: "2026-11-05T00:00:00Z" })
+    : boardIssue(repo, number, {
+        labels: column === REVIEW ? [review] : column === inProgress.name ? [inProgress] : [],
+      })
+
+const repo = (name: string, id: number, issues: Array<FakeIssue>) => boardRepo(name, { id, issues })
+
+/** A signed-in member of acme, whose default board shows every repository of `repos`. */
+const session = async (repos: Array<FakeRepo>) => {
+  const forgejo = createFakeForgejo({ orgs: [acme(repos)] })
   const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
   const cookie = await signIn(call, forgejo)
-  const board = async (id: string) =>
-    decodeBoard(
-      await (
-        await call(`/api/board?${new URLSearchParams({ org: "acme", board: id })}`, {
-          headers: { cookie },
-        })
-      ).json(),
-    )
-  const move = async (request: MoveCardRequest) => {
-    const response = await postJson(call, cookie, "/api/board/move", request)
-    expect(response.status).toBe(200)
-    return decodeMoved(await response.json()).card
-  }
-  const post = async (path: string, body: unknown) => {
+  await defaultBoardRepos(call, "acme")(cookie, [...repos.map((each) => each.name)])
+  const ok = async (path: string, body: unknown) => {
     const response = await postJson(call, cookie, path, body)
-    expect(response.status).toBe(200)
-    return (await response.json()) as { board: { id: string; version: number } }
+    expect(response.status, path).toBe(200)
+    return (await response.json()) as { board: SavedBoard }
   }
-  return { cookie, call, board, move, post }
-}
-
-/** A move as the board page makes it when the member makes it on `board`. */
-const madeOn = (board: Board, cardMove: CardMove): MoveWrite => {
-  const card = board.cards.find((each) => each.key === cardMove.key)
-  if (card === undefined) throw new Error(`${board.board.id} does not show ${cardMove.key}`)
-  return {
-    board: board.board.id,
-    cardMove,
-    madeAt: "2026-11-09T12:00:00Z",
-    ahead: [],
-    shown: {
-      request: {
-        org: board.org,
-        repo: card.repo,
-        number: card.number,
-        fromColumn: card.column,
-        toColumn: cardMove.toColumn,
-        ...movePlace(board.cards, cardMove),
-      },
-      undo: undoMove(card),
-    },
-  }
-}
-
-const todo = (board: Board | undefined) =>
-  columnCards(board?.cards ?? [], "todo").map((each) => each.key)
-
-describe("a move on its way on another board", () => {
-  it("shows where the server puts it, on a board over other repositories that hides the column it leaves", async () => {
-    const { board, move, post, call, cookie } = await session()
-    await defaultBoardRepos(call, "acme")(cookie, ["api", "mobile", "web"])
-    const created = await post("/api/boards", {
-      org: "acme",
-      name: "Triage",
-      repos: ["api", "mobile"],
-    })
-    await post("/api/boards/update", {
+  /** A board over `boardRepos` with the columns `hidden` hidden, and its id. */
+  const boardOver = async (
+    name: string,
+    boardRepos: ReadonlyArray<string>,
+    hidden: ReadonlyArray<string> = [],
+  ) => {
+    const created = await ok("/api/boards", { org: "acme", name, repos: boardRepos })
+    if (hidden.length === 0) return created.board.id
+    await ok("/api/boards/update", {
       org: "acme",
       board: created.board.id,
       version: created.board.version,
-      name: "Triage",
-      repos: ["api", "mobile"],
+      name,
+      repos: boardRepos,
       columns: [],
-      hidden: ["Status/Review"],
+      hidden,
       dropUnreadable: false,
     })
+    return created.board.id
+  }
+  /** Gives the issues `keys` plans in this order, one directly after another. */
+  const order = async (keys: ReadonlyArray<string>) => {
     let afterKey: string | null = null
-    for (const [repo, number] of [
-      ["web", 58],
-      ["api", 85],
-      ["mobile", 54],
-    ] as const) {
-      await move({
+    for (const key of keys) {
+      const [name = "", number = ""] = key.replace("acme/", "").split("#")
+      await ok("/api/plan/place", {
         org: "acme",
-        repo,
-        number,
-        fromColumn: "todo",
-        toColumn: "todo",
+        repo: name,
+        number: Number(number),
+        fromSprint: null,
+        toSprint: null,
         afterKey,
         beforeKey: null,
-        rank: null,
       })
-      afterKey = `acme/${repo}#${number}`
+      afterKey = key
     }
-    const everything = await board("default")
-    const triage = await board(created.board.id)
-    expect(todo(everything)).toEqual(["acme/web#58", "acme/api#85", "acme/mobile#54"])
-    expect(todo(triage)).toEqual(["acme/api#85", "acme/mobile#54"])
-    const boards = new Map([
-      ["default", everything],
-      [created.board.id, triage],
-    ])
+  }
+  /** Stores a plan of the rank `rank` for an issue, as concurrent writers or past drops left it. */
+  const seed = (repoId: number, number: number, rank: string) =>
+    env.DB.prepare(
+      `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at, updated_by)
+       VALUES ('acme', ?1, ?2, ?3, NULL, NULL, NULL, 0, 'ada')
+       ON CONFLICT (org, repo_id, number) DO UPDATE SET rank = ?3`,
+    )
+      .bind(repoId, number, rank)
+      .run()
+  return { call, cookie, ok, boardOver, order, seed, client: orgClient(call, cookie) }
+}
 
-    // Offline, on the default board, the member moves api#71 from Review to the top of Todo.
-    const toTodo = madeOn(everything, {
+const short = (key: string) => key.replace("acme/", "")
+
+/** The keys a board shows in `column`, in order. */
+const column = (board: Board | undefined, key = "todo") =>
+  columnCards(board?.cards ?? [], key).map((card) => short(card.key))
+
+/** The board's Todo and Review columns, those it shows. */
+const layout = (board: Board | undefined) =>
+  Object.fromEntries(
+    ["todo", REVIEW]
+      .filter((key) => board?.columns.some((each) => each.key === key))
+      .map((key) => [key, column(board, key)]),
+  )
+
+/** The plan's backlog, in order. */
+const backlogOf = (plan: Plan | undefined) =>
+  plan === undefined ? [] : planLists(plan).backlog.map((item) => short(item.key))
+
+const toTop = (key: string, toColumn: string): CardMove => ({
+  key,
+  toColumn,
+  target: { _tag: "End", end: "top" },
+})
+
+const fulfilled = { status: "fulfilled" }
+
+describe("a move on its way on another board", () => {
+  it("shows two moves to the top of a narrow board where the server puts them on a wider one", async () => {
+    const { client, ok, boardOver, seed } = await session([
+      repo("api", API, [issue("api", 70), issue("api", 66)]),
+      repo("mobile", MOBILE, [issue("mobile", 54)]),
+      repo("web", WEB, [
+        issue("web", 57),
+        issue("web", 58, inProgress.name),
+        issue("web", 60, REVIEW),
+      ]),
+    ])
+    // The ranks of the round 7 run on the demo; mobile#54 went between api#70 and web#57 since.
+    await seed(API, 70, "a011211821")
+    await seed(WEB, 57, "a01142v11")
+    await seed(WEB, 58, "aG21021")
+    await seed(WEB, 60, "aH")
+    await ok("/api/board/move", {
+      org: "acme",
+      repo: "mobile",
+      number: 54,
+      fromColumn: "todo",
+      toColumn: "todo",
+      afterKey: "acme/api#70",
+      beforeKey: "acme/web#57",
+    })
+    const web = await boardOver("Web", ["web"])
+    await client.readBoard("default")
+    await client.readBoard(web)
+    const board = (id: string) => client.views().boards.get(id)
+
+    // Offline, on the web board, web#58 and then web#60 go to the top of Todo.
+    client.move(web, toTop("acme/web#58", "todo"))
+    client.move(web, toTop("acme/web#60", "todo"))
+    expect(column(board(web))).toEqual(["web#60", "web#58", "web#57"])
+    expect(column(board("default"))).toEqual([
+      "api#70",
+      "mobile#54",
+      "web#60",
+      "web#58",
+      "web#57",
+      "api#66",
+    ])
+    // On the full board, the member drops api#66 directly below mobile#54.
+    client.drop("default", {
+      key: "acme/api#66",
+      toColumn: "todo",
+      afterKey: "acme/mobile#54",
+      beforeKey: "acme/web#60",
+    })
+    const seen = column(board("default"))
+    expect(seen).toEqual(["api#70", "mobile#54", "api#66", "web#60", "web#58", "web#57"])
+
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled, fulfilled])
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      number: 66,
+      afterKey: "acme/mobile#54",
+      beforeKey: "acme/web#60",
+    })
+    expect(column(await client.fetchBoard("default"))).toEqual(seen)
+  })
+
+  it("shows a move on a board without its upper neighbour, and a drop made there on a third", async () => {
+    const { client, boardOver, order } = await session([
+      repo("api", API, [issue("api", 71, REVIEW)]),
+      repo("mobile", MOBILE, [issue("mobile", 54)]),
+      repo("web", WEB, [issue("web", 57), issue("web", 58), issue("web", 59)]),
+    ])
+    await order(["acme/web#57", "acme/mobile#54", "acme/web#58", "acme/web#59", "acme/api#71"])
+    const mobileWeb = await boardOver("Mobile and web", ["mobile", "web"])
+    const apiWeb = await boardOver("API and web", ["api", "web"])
+    for (const id of ["default", mobileWeb, apiWeb]) await client.readBoard(id)
+    const todo = (id: string) => column(client.views().boards.get(id))
+
+    // On the board of every repository, api#71 goes between mobile#54 and web#58.
+    client.drop("default", {
       key: "acme/api#71",
       toColumn: "todo",
-      target: { _tag: "End", end: "top" },
+      afterKey: "acme/mobile#54",
+      beforeKey: "acme/web#58",
     })
-    const pending = withMoves(boards, [toTodo]).get(created.board.id)
-    expect(todo(pending)).toEqual(["acme/api#71", "acme/api#85", "acme/mobile#54"])
-
-    // On Triage, the member then drags mobile#54 to the top of Todo.
-    const { move: drag } = cardLanding(pending?.cards ?? [], () => true, {
-      key: "acme/mobile#54",
+    expect(todo(apiWeb)).toEqual(["web#57", "api#71", "web#58", "web#59"])
+    // On the API and web board, which does not show mobile#54, web#59 goes directly above api#71.
+    client.drop(apiWeb, {
+      key: "acme/web#59",
       toColumn: "todo",
-      afterKey: null,
+      afterKey: "acme/web#57",
       beforeKey: "acme/api#71",
     })
-    if (drag === null || pending === undefined) throw new Error("the drag makes no move")
-    const dragged = madeOn(pending, drag)
-    const seen = todo(withMoves(boards, [toTodo, dragged]).get(created.board.id))
-    expect(seen).toEqual(["acme/mobile#54", "acme/api#71", "acme/api#85"])
+    const seen = {
+      default: ["web#57", "web#59", "mobile#54", "api#71", "web#58"],
+      [mobileWeb]: ["web#57", "web#59", "mobile#54", "web#58"],
+      [apiWeb]: ["web#57", "web#59", "api#71", "web#58"],
+    }
+    for (const [id, cards] of Object.entries(seen)) expect(todo(id), id).toEqual(cards)
 
-    // Back online, each move goes when its turn comes, and its answer is stored on every board.
-    const moved = await move(sentMove(everything, toTodo).request)
-    expect(todo(await board(created.board.id))).toEqual(todo(pending))
-    const sent = sentMove(withCard(triage, moved), dragged).request
-    expect(sent.beforeKey).toBe("acme/api#71")
-    await move(sent)
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    expect(client.sent[1]?.body).toMatchObject({
+      number: 59,
+      afterKey: "acme/web#57",
+      beforeKey: "acme/api#71",
+    })
+    for (const [id, cards] of Object.entries(seen)) {
+      expect(column(await client.fetchBoard(id)), id).toEqual(cards)
+    }
+  })
 
-    expect(todo(await board(created.board.id))).toEqual(seen)
+  it("is shown beside a card that only a plan of the client lists", async () => {
+    const { client, boardOver, order } = await session([
+      repo("api", API, [issue("api", 61)]),
+      repo("mobile", MOBILE, [issue("mobile", 54)]),
+      repo("web", WEB, [issue("web", 57), issue("web", 58), issue("web", 60, REVIEW)]),
+    ])
+    await order(["acme/web#57", "acme/mobile#54", "acme/web#58", "acme/web#60"])
+    const web = await boardOver("Web", ["web"])
+    // The client holds the web board, and the plan of every repository, not its board.
+    await client.readBoard(web)
+    await client.readPlan("default")
+    const plan = () => backlogOf(client.views().plans.get("default"))
+
+    // On the web board, web#60 goes between web#57 and web#58; mobile#54 lies between them.
+    client.drop(web, {
+      key: "acme/web#60",
+      toColumn: "todo",
+      afterKey: "acme/web#57",
+      beforeKey: "acme/web#58",
+    })
+    expect(plan()).toEqual(["web#57", "web#60", "mobile#54", "web#58"])
+    // On the plan, api#61 goes between web#60 and mobile#54.
+    client.place("default", {
+      key: "acme/api#61",
+      target: { _tag: "Between", afterKey: "acme/web#60", beforeKey: "acme/mobile#54" },
+    })
+    const seen = plan()
+    expect(seen).toEqual(["web#57", "web#60", "api#61", "mobile#54", "web#58"])
+
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(seen)
+    expect(column(await client.fetchBoard(web))).toEqual(["web#57", "web#60", "web#58"])
+  })
+})
+
+describe("a move on its way, on each board of the organization, against the one rank", () => {
+  // Todo holds web#57, docs#90, mobile#54, api#85, docs#91, and web#58, in that order; web#60 is
+  // in Review. On the board of every repository, the member drops web#60 into Todo between
+  // mobile#54 and api#85.
+  const setUp = async () => {
+    const all = await session([
+      repo("api", API, [issue("api", 85)]),
+      repo("mobile", MOBILE, [issue("mobile", 54)]),
+      repo("web", WEB, [issue("web", 57), issue("web", 58), issue("web", 60, REVIEW)]),
+      repo("docs", DOCS, [issue("docs", 90), issue("docs", 91)]),
+    ])
+    await all.order([
+      "acme/web#57",
+      "acme/docs#90",
+      "acme/mobile#54",
+      "acme/api#85",
+      "acme/docs#91",
+      "acme/web#58",
+      "acme/web#60",
+    ])
+    return all
+  }
+  const shows = ["web#57", "mobile#54", "web#60", "api#85", "web#58"]
+  const unmoved = ["web#57", "mobile#54", "api#85", "web#58"]
+
+  it.each([
+    {
+      board: "shows the card",
+      repos: ["api", "mobile", "web"],
+      hidden: [],
+      pending: { todo: shows, [REVIEW]: [] },
+    },
+    {
+      board: "hides the column the card leaves",
+      repos: ["api", "mobile", "web"],
+      hidden: [REVIEW],
+      pending: { todo: shows },
+    },
+    {
+      board: "does not show the card's repository",
+      repos: ["api", "mobile", "docs"],
+      hidden: [],
+      pending: { todo: ["docs#90", "mobile#54", "api#85", "docs#91"], [REVIEW]: [] },
+    },
+    {
+      board: "hides the column the card goes to",
+      repos: ["api", "mobile", "web"],
+      hidden: ["todo"],
+      pending: { [REVIEW]: [] },
+    },
+    {
+      board: "hides both columns",
+      repos: ["api", "mobile", "web"],
+      hidden: ["todo", REVIEW],
+      pending: {},
+    },
+    {
+      board: "does not show the card's upper neighbour",
+      repos: ["api", "web"],
+      hidden: [],
+      pending: { todo: ["web#57", "web#60", "api#85", "web#58"], [REVIEW]: [] },
+    },
+    {
+      board: "does not show the card's lower neighbour",
+      repos: ["mobile", "web"],
+      hidden: [],
+      pending: { todo: ["web#57", "mobile#54", "web#60", "web#58"], [REVIEW]: [] },
+    },
+    {
+      board: "shows neither neighbour",
+      repos: ["web", "docs"],
+      hidden: [],
+      pending: { todo: ["web#57", "docs#90", "web#60", "docs#91", "web#58"], [REVIEW]: [] },
+    },
+    {
+      board: "shows the card, while the board the move was made on is not cached",
+      repos: ["api", "mobile", "web"],
+      hidden: [],
+      uncached: true,
+      pending: { todo: unmoved, [REVIEW]: ["web#60"] },
+      confirmed: { todo: shows, [REVIEW]: [] },
+    },
+  ])("on a board that $board", async ({ repos, hidden, uncached, pending, confirmed }) => {
+    const { client, boardOver } = await setUp()
+    const other = await boardOver("Other", repos, hidden)
+    await client.readBoard("default")
+    await client.readBoard(other)
+
+    client.drop("default", {
+      key: "acme/web#60",
+      toColumn: "todo",
+      afterKey: "acme/mobile#54",
+      beforeKey: "acme/api#85",
+    })
+    if (uncached === true) {
+      client.queryClient.removeQueries({ queryKey: boardQueryKey("acme", "default"), exact: true })
+    }
+    expect(layout(client.views().boards.get(other))).toEqual(pending)
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    const answered = layout(client.views().boards.get(other))
+    expect(answered).toEqual(confirmed ?? pending)
+    expect(layout(await client.fetchBoard(other))).toEqual(answered)
+  })
+
+  it("leaves the card on every board when no rank fits, as the server refuses it", async () => {
+    const { client, boardOver, seed } = await setUp()
+    // web#58 shares mobile#54's rank, as two writers at once can leave it, so it sorts right
+    // after mobile#54 and nothing fits between them.
+    const read = await client.fetchBoard("default")
+    const rank = read.cards.find((card) => card.key === "acme/mobile#54")?.plan?.rank ?? ""
+    await seed(WEB, 58, rank)
+    const other = await boardOver("Other", ["api", "mobile", "web"])
+    await client.readBoard("default")
+    await client.readBoard(other)
+    const before = layout(client.views().boards.get(other))
+    expect(before).toEqual({
+      todo: ["web#57", "mobile#54", "web#58", "api#85"],
+      [REVIEW]: ["web#60"],
+    })
+
+    client.drop("default", {
+      key: "acme/web#60",
+      toColumn: "todo",
+      afterKey: "acme/mobile#54",
+      beforeKey: "acme/web#58",
+    })
+    expect(layout(client.views().boards.get(other))).toEqual(before)
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "board_changed" },
+    })
+    expect(layout(client.views().boards.get(other))).toEqual(before)
+    expect(layout(await client.fetchBoard(other))).toEqual(before)
+  })
+})
+
+describe("a write on its way on the other page", () => {
+  it("shows a Plan page placement on the board, so a drop beside it saves what the member saw", async () => {
+    const { client, order } = await session([
+      repo("api", API, [issue("api", 70), issue("api", 71)]),
+      repo("mobile", MOBILE, [issue("mobile", 53)]),
+      repo("web", WEB, [issue("web", 57), issue("web", 67)]),
+    ])
+    await order(["acme/api#70", "acme/web#57", "acme/mobile#53", "acme/api#71"])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    const todo = () => column(client.views().boards.get("default"))
+
+    // Offline, on the Plan page, api#71 goes to the top of the backlog.
+    client.place("default", { key: "acme/api#71", target: { _tag: "End", end: "top" } })
+    expect(todo()).toEqual(["api#71", "api#70", "web#57", "mobile#53", "web#67"])
+    // On the board, web#67 goes directly below api#70.
+    client.drop("default", {
+      key: "acme/web#67",
+      toColumn: "todo",
+      afterKey: "acme/api#70",
+      beforeKey: "acme/web#57",
+    })
+    const seen = todo()
+    expect(seen).toEqual(["api#71", "api#70", "web#67", "web#57", "mobile#53"])
+
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    expect(column(await client.fetchBoard("default"))).toEqual(seen)
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(seen)
+  })
+
+  it("shows a board move on the Plan page, so a drop beside it saves what the member saw", async () => {
+    const { client, order } = await session([
+      repo("api", API, [issue("api", 70)]),
+      repo("mobile", MOBILE, [
+        issue("mobile", 53),
+        issue("mobile", 54),
+        issue("mobile", 55, REVIEW),
+      ]),
+      repo("web", WEB, [issue("web", 57)]),
+    ])
+    await order([
+      "acme/api#70",
+      "acme/web#57",
+      "acme/mobile#53",
+      "acme/mobile#54",
+      "acme/mobile#55",
+    ])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    const plan = () => backlogOf(client.views().plans.get("default"))
+
+    // Offline, on the board, mobile#55 goes from Review to the top of Todo.
+    client.move("default", toTop("acme/mobile#55", "todo"))
+    expect(plan()).toEqual(["mobile#55", "api#70", "web#57", "mobile#53", "mobile#54"])
+    // On the Plan page, mobile#54 goes directly below mobile#55.
+    client.place("default", {
+      key: "acme/mobile#54",
+      target: { _tag: "Between", afterKey: "acme/mobile#55", beforeKey: "acme/api#70" },
+    })
+    const seen = plan()
+    expect(seen).toEqual(["mobile#55", "mobile#54", "api#70", "web#57", "mobile#53"])
+
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(seen)
+    expect(column(await client.fetchBoard("default"))).toEqual(seen)
+  })
+})
+
+describe("a write dropped beside an issue whose own write failed", () => {
+  const setUp = async () => {
+    const all = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3), issue("api", 4)]),
+    ])
+    await all.order(["acme/api#1", "acme/api#2", "acme/api#3", "acme/api#4"])
+    await all.client.readBoard("default")
+    await all.client.readPlan("default")
+    return all
+  }
+  const sentNumbers = (client: ReturnType<typeof orgClient>) =>
+    client.sent.map(({ body }) => (body as MoveCardRequest).number)
+
+  it("is not sent after the neighbour's move fails, and its notice names the neighbour", async () => {
+    const { client } = await setUp()
+    // Offline, api#4 goes to the top of Todo; then api#3 directly below it; then api#2 above all.
+    const first = client.drop("default", {
+      key: "acme/api#4",
+      toColumn: "todo",
+      afterKey: null,
+      beforeKey: "acme/api#1",
+    })
+    client.drop("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      afterKey: "acme/api#4",
+      beforeKey: "acme/api#1",
+    })
+    client.drop("default", {
+      key: "acme/api#2",
+      toColumn: "todo",
+      afterKey: null,
+      beforeKey: "acme/api#4",
+    })
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({ status: "rejected", reason: expect.any(NeighbourNotSaved) })
+    const { neighbour } = (skipped as { reason: NeighbourNotSaved }).reason
+    expect(neighbour).toBe(first)
+    expect(notSavedBeside(neighbour)).toBe("It was placed next to api#4, which could not be saved.")
+    // A drop to the top of the column takes its neighbour when it is sent, so it still goes.
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(sentNumbers(client)).toEqual([2])
+    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/api#1" })
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#2", "api#1", "api#3", "api#4"])
+  })
+
+  it("is not sent after the neighbour's Plan page placement fails, nor on the Plan page after its move fails", async () => {
+    const { client } = await setUp()
+    // Offline, on the Plan page, api#4 goes to the top; then, on the board, api#3 directly below.
+    const placed = client.place("default", {
+      key: "acme/api#4",
+      target: { _tag: "End", end: "top" },
+    })
+    client.drop("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      afterKey: "acme/api#4",
+      beforeKey: "acme/api#1",
+    })
+    // Then, on the board, api#2 goes to the top; then, on the Plan page, api#1 directly below it.
+    const moved = client.drop("default", {
+      key: "acme/api#2",
+      toColumn: "todo",
+      afterKey: null,
+      beforeKey: "acme/api#4",
+    })
+    client.place("default", {
+      key: "acme/api#1",
+      target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#4" },
+    })
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject({ reason: { neighbour: placed } })
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject({ reason: { neighbour: moved } })
+    expect(client.sent).toEqual([])
+  })
+})
+
+describe("Undo of a move", () => {
+  const setUp = async () => {
+    const all = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3, REVIEW)]),
+      repo("web", WEB, [issue("web", 57)]),
+    ])
+    await all.order(["acme/api#1", "acme/web#57", "acme/api#2", "acme/api#3"])
+    const api = await all.boardOver("API", ["api"])
+    await all.client.readBoard("default")
+    await all.client.readBoard(api)
+    // On the API board, api#3 goes from Review to the top of Todo, and the server saves it.
+    all.client.move(api, toTop("acme/api#3", "todo"))
+    const moved = await all.client.step()
+    const { undo } = (moved as { value: { undo: CardMove | null } }).value
+    if (undo === null) throw new Error("no Undo")
+    return { ...all, api, undo }
+  }
+  /** Every planned card of a board, in the one order. */
+  const planOrder = (board: Board | undefined) =>
+    [...(board?.cards ?? [])]
+      .filter((card): card is BoardCard & { plan: object } => card.plan !== null)
+      .sort((a, b) => (a.plan.rank < b.plan.rank ? -1 : 1))
+      .map((card) => short(card.key))
+
+  it("shows the card where the server puts it when nothing else is on its way", async () => {
+    const { client, api, undo } = await setUp()
+    expect(undo.target).toMatchObject({ _tag: "Rank" })
+    client.move(api, undo, true)
+    const pending = client.views().boards.get("default")
+    expect(layout(pending)).toEqual({ todo: ["api#1", "web#57", "api#2"], [REVIEW]: ["api#3"] })
+    expect(planOrder(pending)).toEqual(["api#1", "web#57", "api#2", "api#3"])
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    const read = await client.fetchBoard("default")
+    expect(layout(read)).toEqual(layout(pending))
+    expect(planOrder(read)).toEqual(planOrder(pending))
+  })
+
+  it("leaves the card, as the server refuses it, when another plan holds the rank it names", async () => {
+    const { client, api, undo, seed } = await setUp()
+    if (undo.target._tag !== "Rank") throw new Error("Undo names no rank")
+    await seed(WEB, 57, undo.target.rank)
+    await client.readBoard("default")
+    await client.readBoard(api)
+    const before = layout(client.views().boards.get("default"))
+
+    client.move(api, undo, true)
+    expect(layout(client.views().boards.get("default"))).toEqual(before)
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "board_changed" },
+    })
+    expect(layout(await client.fetchBoard("default"))).toEqual(before)
+  })
+})
+
+describe("a drop at the top of a column behind a new issue on its way", () => {
+  it("goes above the new issue, as the member saw it go to the top", async () => {
+    const { client, order } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3)]),
+    ])
+    await order(["acme/api#1", "acme/api#2", "acme/api#3"])
+    await client.readBoard("default")
+    // Offline, a new issue goes to the top of Todo; then api#3 is dropped above api#1.
+    client.create("default", {
+      org: "acme",
+      repo: "api",
+      title: "New",
+      column: "todo",
+      beforeKey: "acme/api#1",
+    })
+    client.drop("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      afterKey: null,
+      beforeKey: "acme/api#1",
+    })
+    expect(column(client.views().boards.get("default"))).toEqual(["api#3", "api#1", "api#2"])
+
+    const [created] = await client.settle()
+    const { card } = (created as { value: { card: BoardCard } }).value
+    expect(client.sent[1]?.body).toMatchObject({ afterKey: null, beforeKey: card.key })
+    expect(column(await client.fetchBoard("default"))).toEqual([
+      "api#3",
+      short(card.key),
+      "api#1",
+      "api#2",
+    ])
+  })
+})
+
+describe("a second move of a card, made on another board", () => {
+  it("starts where the first puts the card, and saves what the member saw", async () => {
+    const { client, boardOver, order } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2, REVIEW)]),
+      repo("web", WEB, [issue("web", 57)]),
+    ])
+    await order(["acme/api#1", "acme/web#57", "acme/api#2"])
+    const api = await boardOver("API", ["api"])
+    await client.readBoard("default")
+    await client.readBoard(api)
+
+    // Offline, on the board of every repository, api#2 goes from Review between api#1 and
+    // web#57; then, on the API board, it goes above api#1.
+    client.drop("default", {
+      key: "acme/api#2",
+      toColumn: "todo",
+      afterKey: "acme/api#1",
+      beforeKey: "acme/web#57",
+    })
+    expect(column(client.views().boards.get(api))).toEqual(["api#1", "api#2"])
+    client.drop(api, {
+      key: "acme/api#2",
+      toColumn: "todo",
+      afterKey: null,
+      beforeKey: "acme/api#1",
+    })
+    const seen = column(client.views().boards.get("default"))
+    expect(seen).toEqual(["api#2", "api#1", "web#57"])
+
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    expect(client.sent[1]?.body).toMatchObject({ fromColumn: "todo", toColumn: "todo" })
+    expect(column(await client.fetchBoard("default"))).toEqual(seen)
+    expect(column(await client.fetchBoard(api))).toEqual(["api#2", "api#1"])
+  })
+})
+
+describe("the ranks a projection gives", () => {
+  it("reach no request, Undo, cache, or held board", async () => {
+    const { client, boardOver, order } = await session([
+      repo("api", API, [
+        issue("api", 1),
+        issue("api", 2),
+        issue("api", 3),
+        issue("api", 4, REVIEW),
+      ]),
+      repo("web", WEB, [issue("web", 57), issue("web", 58)]),
+    ])
+    await order([
+      "acme/api#1",
+      "acme/web#57",
+      "acme/api#2",
+      "acme/web#58",
+      "acme/api#3",
+      "acme/api#4",
+    ])
+    const api = await boardOver("API", ["api"])
+    await client.readBoard("default")
+    await client.readBoard(api)
+    await client.readPlan("default")
+    /** Every rank the caches hold. */
+    const stored = () =>
+      new Set(
+        client.queryClient
+          .getQueryCache()
+          .findAll()
+          .flatMap(({ state }) => {
+            const data = state.data as Partial<Board & Plan> | undefined
+            return [...(data?.cards ?? []), ...(data?.items ?? [])].flatMap((card) =>
+              card.plan === null ? [] : [card.plan.rank],
+            )
+          }),
+      )
+    const shownRanks = (views: OrgViews) =>
+      [...views.boards.values(), ...views.plans.values()].flatMap((view) =>
+        ("cards" in view ? view.cards : view.items).flatMap((card) =>
+          card.plan === null ? [] : [card.plan.rank],
+        ),
+      )
+
+    // Offline: api#4 from Review between api#1 and web#57, api#3 to the top of the backlog, and,
+    // on the API board, api#2 directly above api#4.
+    const writes = [
+      client.drop("default", {
+        key: "acme/api#4",
+        toColumn: "todo",
+        afterKey: "acme/api#1",
+        beforeKey: "acme/web#57",
+      }),
+      client.place("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } }),
+      client.drop(api, {
+        key: "acme/api#2",
+        toColumn: "todo",
+        afterKey: "acme/api#1",
+        beforeKey: "acme/api#4",
+      }),
+    ]
+    const projected = new Set(shownRanks(client.views()).filter((rank) => !stored().has(rank)))
+    expect(projected.size).toBe(3)
+    expect(
+      nextHold(
+        NO_HOLD,
+        client.views().boards.get(api),
+        {
+          using: true,
+          writing: true,
+          reading: false,
+        },
+        () => true,
+      ),
+    ).toEqual({ snapshot: null, following: "write" })
+
+    const ended = await client.settle()
+    const undos = ended.flatMap((result) => {
+      const undo = (result as { value?: { undo?: CardMove | null } }).value?.undo
+      return undo?.target._tag === "Rank" ? [undo.target.rank] : []
+    })
+    expect(undos).toHaveLength(2)
+    const sentRanks = [
+      ...writes.map((write) => (write?._tag === "Move" ? write.request.rank : null)),
+      ...client.sent.map(({ body }) => (body as Partial<MoveCardRequest>).rank ?? null),
+    ].flatMap((rank) => (rank == null ? [] : [rank]))
+    for (const rank of [...undos, ...sentRanks, ...stored()]) {
+      expect(projected.has(rank), rank).toBe(false)
+    }
+  })
+})
+
+describe("a move to the top of a column on its way while the board's settings are saved", () => {
+  it("goes to the top of the board it was made on as the server has the board when it is sent", async () => {
+    const { client, boardOver, order, ok } = await session([
+      repo("api", API, [issue("api", 85), issue("api", 71, REVIEW)]),
+      repo("mobile", MOBILE, [issue("mobile", 54)]),
+    ])
+    await order(["acme/mobile#54", "acme/api#85", "acme/api#71"])
+    const triage = await boardOver("Triage", ["api", "mobile"])
+    await client.readBoard("default")
+    const read = await client.readBoard(triage)
+
+    // Offline, on Triage, api#71 goes to the top of Todo, which is mobile#54's place.
+    const write = client.move(triage, toTop("acme/api#71", "todo"))
+    expect(write.request.beforeKey).toBe("acme/mobile#54")
+    // A settings save that takes mobile off Triage is stored first, as its dialog stores it.
+    const saved = await ok("/api/boards/update", {
+      org: "acme",
+      board: triage,
+      version: read.board.version,
+      name: "Triage",
+      repos: ["api"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    editCached<Board>(client.queryClient, boardQueryKey("acme", triage), (current) =>
+      applySavedBoard(current, saved.board),
+    )
+    expect(column(client.views().boards.get(triage))).toEqual(["api#71", "api#85"])
+    expect(column(client.views().boards.get("default"))).toEqual(["mobile#54", "api#71", "api#85"])
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/api#85" })
+    expect(column(await client.fetchBoard("default"))).toEqual(["mobile#54", "api#71", "api#85"])
   })
 })

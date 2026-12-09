@@ -15,6 +15,7 @@
     "src/client/board/board-settings.ts",
     "src/client/board/board-sync.ts",
     "src/client/board/board-view.ts",
+    "src/client/board/projection.ts",
     "src/client/charts/scale.ts",
     "src/client/dashboard-preview.ts",
     "src/client/insights/summary.ts",

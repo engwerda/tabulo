@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest"
+import { project, unsavedNeighbour } from "../src/client/board/projection.ts"
 import {
-  applyPlace,
   dropIndex,
   dropNeighbours,
   enteringIndex,
   enteringRow,
   findPlanPreview,
   type Placement,
+  type PlaceWrite,
   type PlannedPlace,
   placedAgain,
   placedPlan,
@@ -14,10 +15,8 @@ import {
   placeScope,
   planLists,
   planPreviewMiss,
-  queuedPlans,
   sentPlacement,
   tabStop,
-  unsavedNeighbour,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
 import type { CardPlan, Plan, PlanItem } from "../src/shared/api.ts"
@@ -98,6 +97,50 @@ const place = (key: number, afterKey: number | null, beforeKey: number | null): 
   afterKey: afterKey === null ? null : `acme/api#${afterKey}`,
   beforeKey: beforeKey === null ? null : `acme/api#${beforeKey}`,
 })
+
+/**
+ * A placement made on the plan of `board`, behind `ahead`. Only what the page shows it with and
+ * what it sends when its turn comes read the rest, which this leaves as the page would not.
+ */
+const placeWrite = (
+  board: string,
+  placement: Placement,
+  ahead: ReadonlyArray<PlaceWrite> = [],
+): PlaceWrite => ({
+  _tag: "Place",
+  board,
+  placement,
+  shown: item(Number(placement.key.split("#")[1]), null),
+  request: {
+    org: "acme",
+    repo: "api",
+    number: Number(placement.key.split("#")[1]),
+    fromSprint: null,
+    toSprint: null,
+    afterKey: null,
+    beforeKey: null,
+  },
+  ahead,
+})
+
+/** `plans` as they show with `writes` on their way, in order. */
+const queuedPlans = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<PlaceWrite>) =>
+  project(
+    {
+      boards: new Map(),
+      plans: new Map([...plans].map(([id, plan]) => [id, { data: plan, readAt: 1 }] as const)),
+    },
+    writes,
+  ).plans
+
+/** `plan` as it shows once the placement `drop`, made on it, is on its way. */
+const applyPlace = (plan: Plan, drop: PlannedPlace) =>
+  queuedPlans(new Map([[plan.board.id, plan]]), [
+    placeWrite(plan.board.id, {
+      key: drop.key,
+      target: { _tag: "Between", afterKey: drop.afterKey, beforeKey: drop.beforeKey },
+    }),
+  ]).get(plan.board.id) as Plan
 
 describe("planLists", () => {
   it("lists the backlog in plan order and New newest first, leaving out issues in a sprint", () => {
@@ -196,7 +239,7 @@ describe("enteringIndex and enteringRow", () => {
   })
 })
 
-describe("applyPlace", () => {
+describe("a placement on its way", () => {
   it("ranks a New issue between its neighbours, as the server will", () => {
     const placed = applyPlace(backlog, place(5, 1, 2))
     expect(backlogOf(placed)).toEqual([1, 5, 2, 3])
@@ -244,6 +287,9 @@ describe("applyPlace", () => {
     expect(applyPlace(backlog, place(5, 3, 1))).toBe(backlog)
     // An issue the plan does not list.
     expect(applyPlace(backlog, place(42, 1, 2))).toBe(backlog)
+    // The issue above shares its rank with the next plan of the organization.
+    const tied = planOf([...backlog.items, item(7, planned("a1"), "2026-10-02T08:00:00Z")])
+    expect(applyPlace(tied, place(5, 1, null))).toBe(tied)
   })
 
   it("changes nothing beside a neighbour that shares its rank, as no rank fits between them", () => {
@@ -312,11 +358,11 @@ describe("queuedPlans and placeRequest", () => {
     return request && { afterKey: request.afterKey, beforeKey: request.beforeKey }
   }
   /** `plan` as the page shows it with `placements`, all made on its board, on their way. */
-  const queuedPlan = (plan: Plan, placements: ReadonlyArray<Placement>) =>
-    queuedPlans(
-      new Map([["default", plan]]),
-      placements.map((placement) => ({ board: "default", placement })),
-    ).get("default") as Plan
+  const queuedPlan = (plan: Plan, placements: ReadonlyArray<Placement>) => {
+    const writes: Array<PlaceWrite> = []
+    for (const placement of placements) writes.push(placeWrite("default", placement, [...writes]))
+    return queuedPlans(new Map([["default", plan]]), writes).get("default") as Plan
+  }
 
   it("shows a later move of an issue over an earlier one still saving, and sends it last", () => {
     // #2 goes to the top, then to the bottom, while the first save is slow.
@@ -366,23 +412,26 @@ describe("queuedPlans and placeRequest", () => {
 
   it("leaves a failed placement's notice to a later placement of the same issue on its way", () => {
     // #2 goes to the top while the first save is slow, then to the bottom; the first fails.
-    const first = { board: "default", placement: atEnd(2, "top") }
-    const second = { board: "default", placement: atEnd(2, "bottom") }
-    const other = { board: "default", placement: atEnd(3, "top") }
+    const first = placeWrite("default", atEnd(2, "top"))
+    const second = placeWrite("default", atEnd(2, "bottom"), [first])
+    const other = placeWrite("default", atEnd(3, "top"), [first])
     expect(placedAgain(first, [first, second])).toBe(true)
     expect(placedAgain(first, [first, other])).toBe(false)
     expect(placedAgain(second, [second])).toBe(false)
   })
 
   it("names the neighbour whose placement before it was not saved as why a drop did not move", () => {
-    const failed = between(5, 3, null)
-    const dropped = between(6, 5, null)
-    expect(unsavedNeighbour(dropped, [failed])).toBe("acme/api#5")
+    const failed = placeWrite("default", between(5, 3, null))
+    const other = placeWrite("default", between(1, 3, null))
+    const dropped = placeWrite("default", between(6, 5, null), [failed, other])
+    expect(unsavedNeighbour(dropped, [failed])).toBe(failed)
     // A drop after #6, which in turn did not move, names #6.
-    expect(unsavedNeighbour(between(2, 6, null), [failed, dropped])).toBe("acme/api#6")
-    expect(unsavedNeighbour(dropped, [between(1, 3, null)])).toBeUndefined()
+    const after = placeWrite("default", between(2, 6, null), [failed, other, dropped])
+    expect(unsavedNeighbour(after, [failed, dropped])).toBe(dropped)
+    expect(unsavedNeighbour(dropped, [other])).toBeUndefined()
     // An end takes its neighbours when it is sent, so no failure before it moves them.
-    expect(unsavedNeighbour(atEnd(6, "bottom"), [failed])).toBeUndefined()
+    const end = placeWrite("default", atEnd(6, "bottom"), [failed])
+    expect(unsavedNeighbour(end, [failed])).toBeUndefined()
   })
 
   describe("on two boards", () => {
@@ -410,10 +459,10 @@ describe("queuedPlans and placeRequest", () => {
     ])
     const backlogKeys = (plan: Plan | undefined) =>
       plan === undefined ? undefined : keys(planLists(plan).backlog)
-    const toBottomOnApi = {
-      board: "api",
-      placement: { key: "acme/api#64", target: { _tag: "End", end: "bottom" } },
-    } as const
+    const toBottomOnApi = placeWrite("api", {
+      key: "acme/api#64",
+      target: { _tag: "End", end: "bottom" },
+    })
 
     it("shows a placement on another board between the neighbours it is sent with", () => {
       const shown = queuedPlans(plans, [toBottomOnApi])
@@ -429,13 +478,14 @@ describe("queuedPlans and placeRequest", () => {
       const answered = placedPlan(onDefault, { key: "acme/api#64", plan: planned("a4") })
       expect(backlogKeys(answered)).toEqual(order)
       // A drop on the default board right below it, made while it is saving, stacks on it.
-      const below = {
-        board: "default",
-        placement: {
+      const below = placeWrite(
+        "default",
+        {
           key: "acme/mobile#54",
           target: { _tag: "Between", afterKey: "acme/api#64", beforeKey: "acme/mobile#53" },
         },
-      } as const
+        [toBottomOnApi],
+      )
       expect(backlogKeys(queuedPlans(plans, [toBottomOnApi, below]).get("default"))).toEqual([
         "acme/api#1",
         "acme/api#2",
@@ -445,14 +495,11 @@ describe("queuedPlans and placeRequest", () => {
       ])
     })
 
-    it("leaves an issue in place where its neighbours are not listed or its board is not at hand", () => {
-      const afterMobile = {
-        board: "default",
-        placement: {
-          key: "acme/api#64",
-          target: { _tag: "Between", afterKey: "acme/mobile#53", beforeKey: null },
-        },
-      } as const
+    it("shows an issue where its rank sorts on a plan that does not list its neighbours", () => {
+      const afterMobile = placeWrite("default", {
+        key: "acme/api#64",
+        target: { _tag: "Between", afterKey: "acme/mobile#53", beforeKey: null },
+      })
       const shown = queuedPlans(plans, [afterMobile])
       expect(backlogKeys(shown.get("default"))).toEqual([
         "acme/api#1",
@@ -460,7 +507,10 @@ describe("queuedPlans and placeRequest", () => {
         "acme/mobile#53",
         "acme/api#64",
       ])
-      expect(shown.get("api")).toBe(onApi)
+      expect(backlogKeys(shown.get("api"))).toEqual(["acme/api#1", "acme/api#2", "acme/api#64"])
+    })
+
+    it("leaves an issue in place while the plan it was placed on is not at hand", () => {
       const withoutApi = new Map([["default", onDefault]])
       expect(queuedPlans(withoutApi, [toBottomOnApi]).get("default")).toBe(onDefault)
     })

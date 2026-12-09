@@ -1,0 +1,56 @@
+import { useQueryClient } from "@tanstack/react-query"
+import { useCallback, useRef, useSyncExternalStore } from "react"
+import { orgReads, pendingWrites } from "./board-sync.ts"
+import { type OrgReads, type OrgViews, type OrgWrite, project } from "./projection.ts"
+
+type Snapshot = {
+  readonly reads: OrgReads
+  readonly writes: ReadonlyArray<OrgWrite>
+  readonly views: OrgViews
+}
+
+const sameReads = <A>(
+  a: ReadonlyMap<string, { readonly data: A; readonly readAt: number }>,
+  b: ReadonlyMap<string, { readonly data: A; readonly readAt: number }>,
+) =>
+  a.size === b.size &&
+  [...a].every(([id, read]) => {
+    const other = b.get(id)
+    return other !== undefined && other.data === read.data && other.readAt === read.readAt
+  })
+
+const sameSnapshot = (snapshot: Snapshot, reads: OrgReads, writes: ReadonlyArray<OrgWrite>) =>
+  sameReads(snapshot.reads.boards, reads.boards) &&
+  sameReads(snapshot.reads.plans, reads.plans) &&
+  snapshot.writes.length === writes.length &&
+  snapshot.writes.every((write, index) => write === writes[index])
+
+/**
+ * Every cached board and plan of the organization as it shows, with the organization's moves and
+ * placements on their way (`project`), and those writes, in the order the member made them. It
+ * follows the query cache and the mutation cache, and keeps its answer while neither changes what
+ * it reads.
+ */
+export const useOrgViews = (org: string): Snapshot => {
+  const queryClient = useQueryClient()
+  const last = useRef<Snapshot | null>(null)
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      const queries = queryClient.getQueryCache().subscribe(changed)
+      const mutations = queryClient.getMutationCache().subscribe(changed)
+      return () => {
+        queries()
+        mutations()
+      }
+    },
+    [queryClient],
+  )
+  const snapshot = () => {
+    const reads = orgReads(queryClient, org)
+    const writes = pendingWrites(queryClient, org)
+    if (last.current !== null && sameSnapshot(last.current, reads, writes)) return last.current
+    last.current = { reads, writes, views: project(reads, writes) }
+    return last.current
+  }
+  return useSyncExternalStore(subscribe, snapshot)
+}

@@ -9,9 +9,9 @@ import {
   compareCardOrder,
   optimisticRank,
   type RankedKey,
-  type RankOrder,
   rankOrder,
 } from "../../shared/card-order.ts"
+import type { OrgWrite } from "./projection.ts"
 
 // Organization names compare without regard to case, and the board's own `org` is lowercased
 // while the address keeps the case it was typed in.
@@ -179,12 +179,8 @@ export type CardMove = {
   readonly target: MoveTarget
 }
 
-/** A drop's move: between the planned cards around it, or after the column's last planned card. */
-export type DropMove = CardMove & {
-  readonly target:
-    | Extract<MoveTarget, { _tag: "Between" }>
-    | { readonly _tag: "End"; readonly end: "bottom" }
-}
+/** A drop's move: between the planned cards around it, or at an end of the column's planned cards. */
+export type DropMove = CardMove & { readonly target: Exclude<MoveTarget, { _tag: "Rank" }> }
 
 /** The neighbours or the rank a move sends. */
 export type MovePlace = {
@@ -283,31 +279,23 @@ export const plannedMove = (
 
 const NEW_PLAN = { sprint: null, points: null, epic: null } as const
 
-/**
- * Where a move puts its card, as the board it is made on names it: the card as that board has it,
- * and the planned cards it goes between there, with their ranks, or the rank it names. The server
- * ranks the card directly after `after`, or with none, directly before `before`, among every plan
- * of the organization, so every board ranks it by these, whether or not it shows them.
- */
-type PlacedMove = {
-  readonly card: BoardCard
-  readonly toColumn: string
+/** The planned cards a move names as its neighbours, with their ranks, and the rank it names. */
+export type MovePlacement = {
   readonly after: RankedKey | null
   readonly before: RankedKey | null
-  readonly rank: string | null
+  readonly at: string | null
 }
 
 /**
- * `move` with the neighbours it names among `cards`, the board it is made on, which `find` looks
- * up by key, as `sentMove` names them. Undefined when the board does not show the card, which
- * `sentMove` then sends as the board showed it, or when the server answers 409 instead: a
- * neighbour without a plan or in another column.
+ * What `move` names among `cards`, the board it is made on, as `sentMove` sends it, with the
+ * neighbours' ranks there; `find` looks a card up by key. Undefined when the server answers 409
+ * instead: a neighbour without a plan or in another column.
  */
-const placeMove = (
+export const moveNeighbours = (
   cards: ReadonlyArray<BoardCard>,
   move: CardMove,
   find: (key: string) => BoardCard | undefined = (key) => cards.find((card) => card.key === key),
-): PlacedMove | undefined => {
+): MovePlacement | undefined => {
   const neighbour = (key: string | null): RankedKey | null | undefined => {
     if (key === null) return null
     const card = find(key)
@@ -315,13 +303,31 @@ const placeMove = (
       ? undefined
       : { key, rank: card.plan.rank }
   }
-  const card = find(move.key)
-  if (card === undefined) return undefined
   const place = movePlace(cards, move)
   const after = neighbour(place.afterKey)
   const before = neighbour(place.beforeKey)
   if (after === undefined || before === undefined) return undefined
-  return { card, toColumn: move.toColumn, after, before, rank: place.rank }
+  return { after, before, at: place.rank }
+}
+
+/**
+ * `card` as the server answers a move that puts it in `toColumn` at `rank`: closed in Done, since
+ * `madeAt`, the time the move was made, unless it was closed already, and open elsewhere.
+ */
+export const movedCard = (
+  card: BoardCard,
+  toColumn: string,
+  rank: string,
+  madeAt: string,
+): BoardCard & { readonly plan: CardPlan } => {
+  const closed = toColumn === "done"
+  return {
+    ...card,
+    column: toColumn,
+    plan: { ...(card.plan ?? NEW_PLAN), rank },
+    state: closed ? "closed" : "open",
+    closedAt: closed ? (card.closedAt ?? madeAt) : null,
+  }
 }
 
 /** The planned cards among `cards` in order, leaving out `key`, the card that moves. */
@@ -332,23 +338,6 @@ const rankedOthers = (cards: ReadonlyArray<BoardCard>, key: string) =>
         card.plan === null || card.key === key ? [] : [{ key: card.key, rank: card.plan.rank }],
     ),
   )
-
-/**
- * The plan of the moved card once the server has applied `placed`, ranked by `optimisticRank`
- * among `others`, a board's other planned cards. Undefined when no rank fits, as the server then
- * answers 409.
- */
-const placedPlan = (
-  others: RankOrder,
-  { card, after, before, rank }: PlacedMove,
-): CardPlan | undefined => {
-  const placed = optimisticRank(others, {
-    after,
-    before,
-    current: rank ?? card.plan?.rank ?? null,
-  })
-  return placed === undefined ? undefined : { ...(card.plan ?? NEW_PLAN), rank: placed }
-}
 
 /**
  * The planned cards directly above and below a planned card in its column, of every card
@@ -386,12 +375,15 @@ const orderIndex = (cards: ReadonlyArray<BoardCard>, card: BoardCard) => {
 
 /**
  * Where the card `key` lands when dropped in `toColumn` with each drop's neighbours, the cards
- * shown directly above and below the drop, as `plannedMove` turns them into planned ones. It
- * stays where it is when it is dropped in its own place, or when a planned card lands between the
- * planned cards it already sits between, as a drop among its column's cards without a plan does
- * for the column's last planned card: a request would only move it past issues that other columns
- * and the backlog hold. `visible` is the board's filters. The board's order is read once for
- * every drop, since a keyboard move asks where the card lands over each place of its column.
+ * shown directly above and below the drop, as `plannedMove` turns them into planned ones. A drop
+ * directly above the column's first planned card, with nothing that the filters hide above it,
+ * goes to the top of the column, which the move names when it is sent, so it also goes above a
+ * new issue made before it that the server has not answered yet. It stays where it is when it is
+ * dropped in its own place, or when a planned card lands between the planned cards it already
+ * sits between, as a drop among its column's cards without a plan does for the column's last
+ * planned card: a request would only move it past issues that other columns and the backlog hold.
+ * `visible` is the board's filters. The board's order is read once for every drop, since a
+ * keyboard move asks where the card lands over each place of its column.
  */
 export const columnLandings = (
   cards: ReadonlyArray<BoardCard>,
@@ -410,41 +402,57 @@ export const columnLandings = (
   const own = toColumn === card.column ? neighboursAfterDrop(ownKeys, key)(null) : null
   const around = own !== null && card.plan !== null ? plannedAround(cards, card) : null
   const others = rankedOthers(cards, key)
+  const first = plannedEnd(cards, toColumn, "top", key)
   const into = shown(toColumn).filter((each) => each.key !== key)
   const intoIndex = new Map(into.map((each, index) => [each.key, index] as const))
   // A drop below any card without a plan makes the same move, so each move is ranked once.
-  const plans = new Map<string, CardPlan | undefined>()
-  const planOf = (move: DropMove) => {
+  const ranks = new Map<string, string | undefined>()
+  const rankOf = (move: DropMove) => {
     const { target } = move
-    const id = target._tag === "End" ? "" : JSON.stringify([target.afterKey, target.beforeKey])
-    if (!plans.has(id)) {
-      const placed = placeMove(cards, move, find)
-      plans.set(id, placed === undefined ? undefined : placedPlan(others, placed))
+    const id =
+      target._tag === "End" ? target.end : JSON.stringify([target.afterKey, target.beforeKey])
+    if (!ranks.has(id)) {
+      const place = moveNeighbours(cards, move, find)
+      const current = card.plan?.rank ?? null
+      ranks.set(id, place === undefined ? undefined : optimisticRank(others, { ...place, current }))
     }
-    return plans.get(id)
+    return ranks.get(id)
   }
   return (drop) => {
     if (own !== null && own.afterKey === drop.afterKey && own.beforeKey === drop.beforeKey) {
       return stay
     }
-    const move = plannedMove((cardKey) => find(cardKey)?.plan != null, { key, toColumn, ...drop })
+    const planned = plannedMove((cardKey) => find(cardKey)?.plan != null, {
+      key,
+      toColumn,
+      ...drop,
+    })
+    const { target } = planned
+    const move: DropMove =
+      target._tag === "Between" &&
+      target.afterKey === null &&
+      target.beforeKey !== null &&
+      target.beforeKey === first
+        ? { key, toColumn, target: { _tag: "End", end: "top" } }
+        : planned
     if (around !== null) {
-      const { target } = move
       const inPlace =
-        target._tag === "End"
-          ? around.below === null
-          : target.afterKey !== null
-            ? target.afterKey === around.above
-            : target.beforeKey === null || target.beforeKey === around.below
+        move.target._tag === "End"
+          ? move.target.end === "top"
+            ? around.above === null
+            : around.below === null
+          : move.target.afterKey !== null
+            ? move.target.afterKey === around.above
+            : move.target.beforeKey === null || move.target.beforeKey === around.below
       if (inPlace) return stay
     }
-    const plan = planOf(move)
-    if (plan === undefined) {
+    const rank = rankOf(move)
+    if (rank === undefined) {
       // The server refuses the move, so the card shows where the pointer put it until it does.
       const index = drop.afterKey === null ? 0 : (intoIndex.get(drop.afterKey) ?? -1) + 1
       return { move, index, above: into[index - 1]?.key ?? null }
     }
-    const landed = { ...card, column: toColumn, plan }
+    const landed = { ...card, column: toColumn, plan: { ...(card.plan ?? NEW_PLAN), rank } }
     if (!visible(landed)) return { move, index: -1, above: null }
     const index = orderIndex(into, landed)
     return { move, index, above: into[index - 1]?.key ?? null }
@@ -537,122 +545,112 @@ export const undoMove = (card: BoardCard): CardMove => ({
 })
 
 /**
- * `board`, any board of the organization, as it will look once the server has applied `placed`:
- * the card ranked by the server's rule among the board's own cards, and placed as the server's
- * answer will be (`withCard`), so it joins a board that hid the column it leaves and leaves a
- * board that hides the column it goes to. Unchanged when no rank fits.
- */
-const landMove = (board: Board, placed: PlacedMove, now: string): Board => {
-  const { card, toColumn } = placed
-  const plan = placedPlan(rankedOthers(board.cards, card.key), placed)
-  if (plan === undefined) return board
-  const closed = toColumn === "done"
-  return withCard(board, {
-    ...card,
-    column: toColumn,
-    plan,
-    state: closed ? "closed" : "open",
-    closedAt: closed ? (card.closedAt ?? now) : null,
-  })
-}
-
-/**
- * The board as it will look once the server has applied `move`, made on it, ranked by the
- * server's rule. Unchanged when the move does not fit the board.
- */
-export const applyMove = (board: Board, move: CardMove, now: string): Board => {
-  const placed = placeMove(board.cards, move)
-  return placed === undefined ? board : landMove(board, placed, now)
-}
-
-/**
  * A card move on its way to the server. `cardMove` is what the member chose; the neighbours it
  * names, the column it says the card is in, and the Undo it offers come from the board as the
  * server has it when the move's turn comes (`sentMove`).
  */
 export type MoveWrite = {
+  readonly _tag: "Move"
   /** The board it was made on. */
   readonly board: string
   readonly cardMove: CardMove
   /** When it was made, which a move to Done shows as the card's close until the server answers. */
   readonly madeAt: string
+  /** Whether it is an Undo, which offers no Undo of its own. */
+  readonly undoing: boolean
   /**
-   * The member's moves of the same card that were on their way when this one was made, in the
-   * order they were made. Where the board showed the card rests on them, so this move goes only
-   * once the server has saved them all.
+   * The organization's moves and placements that were on their way when it was made, in the order
+   * they were made. Where the board showed the card and its neighbours rests on them.
    */
-  readonly ahead: ReadonlyArray<MoveWrite>
+  readonly ahead: ReadonlyArray<OrgWrite>
   /**
-   * The request and Undo as the board showed them, with the column it showed the card in; Undo is
-   * null for a move that is an Undo. Sent as they are when the board has no card to send from.
+   * The request as the board showed it, with the column it showed the card in. Sent as it is when
+   * the board has no card to send from.
    */
-  readonly shown: { readonly request: MoveCardRequest; readonly undo: CardMove | null }
+  readonly request: MoveCardRequest
 }
 
 /**
- * The boards as they show: `boards`, keyed by id, as the server has them, with `writes`, the
- * organization's moves on their way, in the order they were made. The server stores them one at
- * a time in that order, so each one names its neighbours, or for Undo its rank, from the board it
- * was made on as the moves before it leave that board (`sentMove`). Every board takes the card as
- * the board the move was made on has it, and places it as it will place the server's answer
- * (`withCard`), ranked by those neighbours among its own cards: between them, or where a card
- * between them sorts when the board does not show them. So no board shows a move where the server
- * will not put it. A move whose board is not in `boards`, or that no longer fits that board,
- * leaves the card where it was until the server answers. Without moves, each board is the one in
- * `boards`.
+ * The move a member makes on `board`, which shows the writes on their way, of which `ahead` lists
+ * the organization's. `shownColumn` is the column the member sees the card in, which a held board
+ * may keep from before someone else moved it, so the server refuses a move made on a layout that
+ * is out of date. Undefined when the board does not show the card.
  */
-export const withMoves = (
-  boards: ReadonlyMap<string, Board>,
-  writes: ReadonlyArray<MoveWrite>,
-): ReadonlyMap<string, Board> => {
-  const shown = new Map(boards)
-  for (const write of writes) {
-    const madeOn = shown.get(write.board)
-    const placed = madeOn === undefined ? undefined : placeMove(madeOn.cards, write.cardMove)
-    if (placed === undefined) continue
-    for (const [id, board] of shown) shown.set(id, landMove(board, placed, write.madeAt))
+export const madeMove = (
+  board: Board,
+  cardMove: CardMove,
+  made: {
+    readonly ahead: ReadonlyArray<OrgWrite>
+    readonly undoing: boolean
+    readonly madeAt: string
+    readonly shownColumn?: string | undefined
+  },
+): MoveWrite | undefined => {
+  const card = board.cards.find((each) => each.key === cardMove.key)
+  if (card === undefined) return undefined
+  return {
+    _tag: "Move",
+    board: board.board.id,
+    cardMove,
+    madeAt: made.madeAt,
+    undoing: made.undoing,
+    ahead: made.ahead,
+    request: {
+      org: board.org,
+      repo: card.repo,
+      number: card.number,
+      fromColumn: made.shownColumn ?? card.column,
+      toColumn: cardMove.toColumn,
+      ...movePlace(board.cards, cardMove),
+    },
   }
-  return shown
 }
+
+/** The member's moves of the same card that were on their way when `write` was made. */
+const earlierMoves = (write: MoveWrite) =>
+  write.ahead.filter(
+    (earlier): earlier is MoveWrite =>
+      earlier._tag === "Move" && earlier.cardMove.key === write.cardMove.key,
+  )
 
 /**
  * The first of the member's earlier moves of the same card that the server did not save, among
- * `unsaved`, the organization's moves that ended without being saved. The board showed `write`'s
+ * `unsaved`, the organization's writes that ended without being saved. The board showed `write`'s
  * card where that move would have put it, so `write` is not sent. Undefined when there is none.
  */
-export const unsavedBasis = (write: MoveWrite, unsaved: ReadonlyArray<MoveWrite>) =>
-  write.ahead.find((earlier) => unsaved.includes(earlier))
+export const unsavedBasis = (write: MoveWrite, unsaved: ReadonlyArray<OrgWrite>) =>
+  earlierMoves(write).find((earlier) => unsaved.includes(earlier))
 
 /**
  * Whether a later move of the same card, made on top of `write`, is among `pending`. It is not
  * sent when `write` fails, and its notice tells how both went.
  */
-export const movedAgain = (write: MoveWrite, pending: ReadonlyArray<MoveWrite>) =>
-  pending.some((later) => later.ahead.includes(write))
+export const movedAgain = (write: MoveWrite, pending: ReadonlyArray<OrgWrite>) =>
+  pending.some((later) => later._tag === "Move" && earlierMoves(later).includes(write))
 
 /**
  * What a move sends when its turn comes, and the Undo it then offers, from `stored`: the board it
  * was made on as the server has it once the writes made before it are stored. An end of a column
- * names its card there, and Undo takes the card back to the column and rank the server has. A
- * move made on top of the member's own earlier moves of the card, which the server saved since,
- * names the column the server has. Any other move names the column the board showed, so the
- * server refuses a move made on a layout that someone else has changed. Without the card, as when
- * the board has left the cache, the move goes as the board showed it.
+ * names its card there, also when a settings save since changed the board's repositories or
+ * columns, and Undo takes the card back to the column and rank the server has. A move made on top
+ * of the member's own earlier moves of the card, which the server saved since, names the column
+ * the server has. Any other move names the column the board showed, so the server refuses a move
+ * made on a layout that someone else has changed. Without the card, as when the board has left the
+ * cache, the move goes as the board showed it, without an Undo.
  */
 export const sentMove = (
   stored: Board | undefined,
   write: MoveWrite,
 ): { readonly request: MoveCardRequest; readonly undo: CardMove | null } => {
   const card = stored?.cards.find((each) => each.key === write.cardMove.key)
-  if (stored === undefined || card === undefined) return write.shown
-  const { request, undo } = write.shown
+  if (stored === undefined || card === undefined) return { request: write.request, undo: null }
   return {
     request: {
-      ...request,
-      fromColumn: write.ahead.length === 0 ? request.fromColumn : card.column,
+      ...write.request,
+      fromColumn: earlierMoves(write).length === 0 ? write.request.fromColumn : card.column,
       ...movePlace(stored.cards, write.cardMove),
     },
-    undo: undo === null ? null : undoMove(card),
+    undo: write.undoing ? null : undoMove(card),
   }
 }
 

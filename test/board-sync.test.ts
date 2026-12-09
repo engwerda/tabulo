@@ -6,20 +6,21 @@ import {
   createWrites,
   MoveSkipped,
   moveWrites,
+  orgReads,
   storeBoardCard,
   storePlacement,
   syncBoardsWithWrites,
+  undoWhenSaved,
 } from "../src/client/board/board-sync.ts"
 import {
   boardQueryKey,
   boardWriteKey,
   type CardMove,
   type MoveWrite,
-  movePlace,
+  madeMove,
   replaceCard,
-  undoMove,
-  withMoves,
 } from "../src/client/board/board-view.ts"
+import { type OrgWrite, project } from "../src/client/board/projection.ts"
 import {
   placeMutationKey,
   placeRequest,
@@ -312,32 +313,23 @@ describe("a confirmed write of the one order", () => {
   })
 })
 
-/** A card move as the board makes it on `board`, which shows no moves on their way. */
-const moveOn = (board: Board, cardMove: CardMove): MoveWrite => {
-  const card = board.cards.find((each) => each.key === cardMove.key)
-  if (card === undefined) throw new Error(`no card ${cardMove.key}`)
-  return {
-    board: board.board.id,
-    cardMove,
-    madeAt: "2026-11-09T12:00:00Z",
-    ahead: [],
-    shown: {
-      request: {
-        org: board.org,
-        repo: card.repo,
-        number: card.number,
-        fromColumn: card.column,
-        toColumn: cardMove.toColumn,
-        ...movePlace(board.cards, cardMove),
-      },
-      undo: undoMove(card),
-    },
-  }
+/** A card move as the board makes it on `board`, which shows the writes `ahead` on their way. */
+const moveOn = (
+  board: Board,
+  cardMove: CardMove,
+  ahead: ReadonlyArray<OrgWrite> = [],
+): MoveWrite => {
+  const write = madeMove(board, cardMove, { ahead, undoing: false, madeAt: "2026-11-09T12:00:00Z" })
+  if (write === undefined) throw new Error(`no card ${cardMove.key}`)
+  return write
 }
 
 /** `board` as it shows with `writes`, moves made on it, on their way. */
-const shownWith = (board: Board, writes: ReadonlyArray<MoveWrite>) =>
-  withMoves(new Map([[board.board.id, board]]), writes).get(board.board.id) ?? board
+const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+  project(
+    { boards: new Map([[board.board.id, { data: board, readAt: 1 }]]), plans: new Map() },
+    writes,
+  ).boards.get(board.board.id) ?? board
 
 /** Reads for writes that never read a board or plan again. */
 const NO_READS: BoardReads = {
@@ -379,7 +371,6 @@ describe("a queued card move", () => {
       toColumn: "Status/Blocked",
       target: { _tag: "End", end: "top" },
     })
-    expect(write.shown.undo).toMatchObject({ target: { rank: "a3" } })
     const moved = new MutationObserver(
       queryClient,
       moveWrites(queryClient, "acme", send, NO_READS),
@@ -599,14 +590,11 @@ describe("a move made on top of an earlier move of the same card", () => {
     toColumn: "Status/Blocked",
     target: { _tag: "End", end: "top" },
   })
-  const toDone = {
-    ...moveOn(shownWith(board, [toBlocked]), {
-      key: "acme/api#71",
-      toColumn: "done",
-      target: { _tag: "End", end: "top" },
-    }),
-    ahead: [toBlocked],
-  }
+  const toDone = moveOn(
+    shownWith(board, [toBlocked]),
+    { key: "acme/api#71", toColumn: "done", target: { _tag: "End", end: "top" } },
+    [toBlocked],
+  )
 
   /** Sends `writes` in turn as the board does, with `answer` as the server. */
   const sendAll = (
@@ -656,14 +644,11 @@ describe("a move made on top of an earlier move of the same card", () => {
       undefined,
     )
     // Made once the move to Blocked had failed, as the board showed #71 in Done.
-    const back = {
-      ...moveOn(shownWith(board, [toDone]), {
-        key: "acme/api#71",
-        toColumn: "todo",
-        target: { _tag: "End", end: "top" },
-      }),
-      ahead: [toDone],
-    }
+    const back = moveOn(
+      shownWith(board, [toDone]),
+      { key: "acme/api#71", toColumn: "todo", target: { _tag: "End", end: "top" } },
+      [toDone],
+    )
     const { sent, results } = sendAll(() => Promise.reject(refused), [toBlocked, toDone, back])
     const [first, second, third] = await results
 
@@ -673,5 +658,57 @@ describe("a move made on top of an earlier move of the same card", () => {
       expect(skipped).toMatchObject({ status: "rejected", reason: expect.any(MoveSkipped) })
       expect(skipped).toMatchObject({ reason: { after: toBlocked, reason: refused } })
     }
+  })
+})
+
+describe("Undo", () => {
+  it("waits while a write of the organization is pending, and goes once none is", async () => {
+    const queryClient = new QueryClient()
+    const saving = deferred<void>()
+    const write = new MutationObserver(queryClient, {
+      mutationKey: [...boardWriteKey("acme"), "move"],
+      mutationFn: () => saving.promise,
+    }).mutate()
+    const undone: Array<string> = []
+    const offered: Array<() => void> = []
+
+    undoWhenSaved(
+      queryClient,
+      "Acme",
+      () => undone.push("undo"),
+      (again) => offered.push(again),
+    )
+    expect(undone).toEqual([])
+    expect(offered).toHaveLength(1)
+    // Offered again while the write still waits, it waits again.
+    offered[0]?.()
+    expect(undone).toEqual([])
+    expect(offered).toHaveLength(2)
+
+    saving.resolve()
+    await write
+    offered[1]?.()
+    expect(undone).toEqual(["undo"])
+  })
+})
+
+describe("a confirmed write", () => {
+  it("keeps when each board and plan was read, so the newest read still says whose plans win", () => {
+    const queryClient = new QueryClient()
+    const cards = [issue(1, "a1"), issue(2, "a2")]
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards), { updatedAt: 10 })
+    queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards), { updatedAt: 20 })
+
+    storeBoardCard(queryClient, "acme", issue(1, "a3"))
+    storePlacement(queryClient, "acme", {
+      key: "acme/api#2",
+      plan: { rank: "a0", sprint: null, points: null, epic: null },
+    })
+
+    const { boards, plans } = orgReads(queryClient, "acme")
+    expect(boards.get("default")?.readAt).toBe(10)
+    expect(plans.get("default")?.readAt).toBe(20)
+    expect(rankIn(boards.get("default")?.data.cards, 1)).toBe("a3")
+    expect(rankIn(plans.get("default")?.data.items, 2)).toBe("a0")
   })
 })

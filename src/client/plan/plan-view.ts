@@ -13,6 +13,7 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { boardWriteKey, everyBoardQueryKey, readsRepo } from "../board/board-view.ts"
+import type { OrgWrite } from "../board/projection.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
 
@@ -164,12 +165,6 @@ const placedItemPlan = (plan: Plan, place: PlannedPlace): CardPlan | undefined =
   return { rank, sprint: null, points: moved.plan?.points ?? null, epic: moved.plan?.epic ?? null }
 }
 
-/** The plan after an optimistic placement; unchanged when the placement does not fit it. */
-export const applyPlace = (plan: Plan, place: PlannedPlace): Plan => {
-  const placed = placedItemPlan(plan, place)
-  return placed === undefined ? plan : withItemPlan(plan, place.key, placed)
-}
-
 /**
  * The neighbours a placement names in `plan`: an end of the backlog without the issue itself, or
  * the issues the member saw around a drop. Undefined when the placement does not fit `plan`, as
@@ -186,52 +181,35 @@ export const resolvePlace = (plan: Plan, { key, target }: Placement): PlannedPla
   return placedItemPlan(plan, place) === undefined ? undefined : place
 }
 
-/** A placement on its way to the server, made on the plan of `board`. */
-export type QueuedPlacement = { readonly board: string; readonly placement: Placement }
-
 /**
- * The plans the page shows: `plans`, keyed by board, as the server last answered, with the
- * placements still on their way applied in the order the member made them. The server stores
- * them one at a time in that order, so each one takes the neighbours it resolves to on the plan
- * of the board it was made on, as the placements before it leave that plan. A plan that lists
- * those neighbours shows the issue between them. A plan that does not, a placement whose board's
- * plan is not at hand, and a placement that no longer fits leave the issue where it was until
- * the server answers.
+ * A placement on its way to the server, made on the plan of `board`. Its neighbours come from that
+ * plan as the server has it when its turn comes (`sentPlacement`).
  */
-export const queuedPlans = (
-  plans: ReadonlyMap<string, Plan>,
-  queue: ReadonlyArray<QueuedPlacement>,
-): ReadonlyMap<string, Plan> => {
-  const shown = new Map(plans)
-  for (const { board, placement } of queue) {
-    const madeOn = shown.get(board)
-    const place = madeOn === undefined ? undefined : resolvePlace(madeOn, placement)
-    if (place === undefined) continue
-    for (const [id, plan] of shown) shown.set(id, applyPlace(plan, place))
-  }
-  return shown
+export type PlaceWrite = {
+  readonly _tag: "Place"
+  readonly board: string
+  readonly placement: Placement
+  /** The issue as the member saw it. */
+  readonly shown: PlanItem
+  /** The request as the page showed the plan, for when that plan has left the cache. */
+  readonly request: PlaceIssueRequest
+  /**
+   * The organization's moves and placements that were on their way when the member made this one,
+   * among which the page showed the issues it was placed beside.
+   */
+  readonly ahead: ReadonlyArray<OrgWrite>
 }
 
 /**
- * The issue that a placement no longer fits beside: the last of its neighbours whose own
- * placement, among `unsaved`, was made before it and not saved. Undefined for a placement at an
- * end, which takes its neighbours when it is sent, or when no neighbour's placement failed.
- */
-export const unsavedNeighbour = (
-  { target }: Placement,
-  unsaved: ReadonlyArray<Placement>,
-): string | undefined =>
-  target._tag === "End"
-    ? undefined
-    : unsaved.findLast(({ key }) => key === target.afterKey || key === target.beforeKey)?.key
-
-/**
  * Whether a later placement of the same issue is on its way, so that one decides where the issue
- * ends and a failure of `write` needs no notice. An organization's placements go one at a time,
- * so every other placement of the issue in `pending` was made after `write`.
+ * ends and a failure of `write` needs no notice. An organization's writes go one at a time, so
+ * every other placement of the issue in `pending` was made after `write`.
  */
-export const placedAgain = (write: QueuedPlacement, pending: ReadonlyArray<QueuedPlacement>) =>
-  pending.some((other) => other !== write && other.placement.key === write.placement.key)
+export const placedAgain = (write: PlaceWrite, pending: ReadonlyArray<OrgWrite>) =>
+  pending.some(
+    (other) =>
+      other !== write && other._tag === "Place" && other.placement.key === write.placement.key,
+  )
 
 /**
  * The request for a placement, resolved against `plan` once the placements before it are stored:
@@ -254,6 +232,22 @@ export const placeRequest = (plan: Plan, placement: Placement): PlaceIssueReques
 }
 
 /**
+ * The placement a member makes on `plan`, which shows the writes on their way, of which `ahead`
+ * lists the organization's. Undefined when the plan does not list the issue or the placement does
+ * not fit it.
+ */
+export const madePlacement = (
+  plan: Plan,
+  placement: Placement,
+  ahead: ReadonlyArray<OrgWrite>,
+): PlaceWrite | undefined => {
+  const shown = plan.items.find((item) => item.key === placement.key)
+  const request = placeRequest(plan, placement)
+  if (shown === undefined || request === undefined) return undefined
+  return { _tag: "Place", board: plan.board.id, placement, shown, request, ahead }
+}
+
+/**
  * What a placement sends when its turn comes: resolved against `stored`, the plan of the board it
  * was made on as the server has it once the writes made before it are stored, or undefined when
  * it no longer fits there. Without that plan, the request as the page showed it.
@@ -269,10 +263,10 @@ export const placedPlan = (plan: Plan, result: PlanResult): Plan =>
   withItemPlan(plan, result.key, result.plan)
 
 /**
- * The plan with a card as a board move or new issue answered it, so a placement queued behind
- * the write takes its neighbours from the order as the server stored it. The plan lists open
- * issues, so a closed card leaves it, and a new open issue joins it when the plan's board shows
- * its repository and its read of it did not fail.
+ * The plan with a card as a board move or new issue answered it, or for a move on its way will
+ * answer it, so a placement queued behind the write takes its neighbours from the order as the
+ * server stored it. The plan lists open issues, so a closed card leaves it, and a new open issue
+ * joins it when the plan's board shows its repository and its read of it did not fail.
  */
 export const withBoardCard = (plan: Plan, card: BoardCard): Plan => {
   const listed = plan.items.some((item) => item.key === card.key)

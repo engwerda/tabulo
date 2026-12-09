@@ -1,4 +1,9 @@
-import { type QueryClient, QueryObserver } from "@tanstack/react-query"
+import {
+  type QueryClient,
+  type QueryFilters,
+  type QueryKey,
+  QueryObserver,
+} from "@tanstack/react-query"
 import type {
   Board,
   BoardCard,
@@ -6,11 +11,21 @@ import type {
   CreateCardResult,
   MoveCardRequest,
   MoveCardResult,
+  PlaceIssueRequest,
   Plan,
   PlanResult,
 } from "../../shared/api.ts"
-import { RequestFailed } from "../api.ts"
-import { everyPlanQueryKey, placedPlan, placeScope, withBoardCard } from "../plan/plan-view.ts"
+import { isNotFound, RequestFailed } from "../api.ts"
+import {
+  everyPlanQueryKey,
+  type PlaceWrite,
+  placedPlan,
+  placeMutationKey,
+  placeScope,
+  planQueryKey,
+  sentPlacement,
+  withBoardCard,
+} from "../plan/plan-view.ts"
 import {
   boardQueryKey,
   boardWriteKey,
@@ -25,6 +40,14 @@ import {
   withCard,
   withCardPlan,
 } from "./board-view.ts"
+import {
+  type OrgReads,
+  type OrgViews,
+  type OrgWrite,
+  project,
+  type Read,
+  unsavedNeighbour,
+} from "./projection.ts"
 
 const [BOARD_WRITE] = boardWriteKey("")
 
@@ -83,28 +106,121 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
 }
 
 /**
+ * Changes a cached board or plan without changing when the server answered it, which says whose
+ * plans are newest when two caches disagree (`project`). Nothing when it is not cached.
+ */
+export const editCached = <A>(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  edit: (data: A) => A,
+) => {
+  const readAt = queryClient.getQueryState(queryKey)?.dataUpdatedAt
+  queryClient.setQueryData<A>(
+    queryKey,
+    (data) => (data === undefined ? data : edit(data)),
+    readAt === undefined ? {} : { updatedAt: readAt },
+  )
+}
+
+/** `editCached` for every cached query that `filters` finds. */
+const editEveryCached = <A>(
+  queryClient: QueryClient,
+  filters: QueryFilters,
+  edit: (data: A) => A,
+) => {
+  for (const { queryKey } of queryClient.getQueryCache().findAll(filters)) {
+    editCached(queryClient, queryKey, edit)
+  }
+}
+
+/**
  * Shows a board move or new issue as the server answered it on every cached plan and board of the
  * organization: in its column and at its rank on every board that shows that column and its
  * repository, and off every board that hides the column. A write queued behind it resolves its
- * neighbours from these boards and plans when its turn comes.
+ * neighbours from these boards and plans when its turn comes. A move on its way shows on them by
+ * the same rules (`project`).
  */
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
-  queryClient.setQueriesData<Plan>({ queryKey: everyPlanQueryKey(org) }, (plan) =>
-    plan === undefined ? plan : withBoardCard(plan, card),
+  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
+    withBoardCard(plan, card),
   )
-  queryClient.setQueriesData<Board>(everyBoardOnly(org), (board) =>
-    board === undefined ? board : withCard(board, card),
-  )
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => withCard(board, card))
 }
 
 /** Shows a placement's stored plan on every cached plan and board of the organization. */
 export const storePlacement = (queryClient: QueryClient, org: string, result: PlanResult) => {
-  queryClient.setQueriesData<Plan>({ queryKey: everyPlanQueryKey(org) }, (plan) =>
-    plan === undefined ? plan : placedPlan(plan, result),
+  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
+    placedPlan(plan, result),
   )
-  queryClient.setQueriesData<Board>(everyBoardOnly(org), (board) =>
-    board === undefined ? board : withCardPlan(board, result.key, result.plan),
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
+    withCardPlan(board, result.key, result.plan),
   )
+}
+
+/**
+ * The organization's cached boards and plans as the server answered them, and when. A board that
+ * answered 404 keeps its last answer in the cache, which nothing may act on.
+ */
+export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
+  const boards = new Map<string, Read<Board>>()
+  const plans = new Map<string, Read<Plan>>()
+  const boardKeyLength = boardQueryKey(org, "").length
+  for (const { queryKey, state } of queryClient
+    .getQueryCache()
+    .findAll({ queryKey: everyBoardQueryKey(org) })) {
+    if (state.data === undefined || isNotFound(state.error)) continue
+    const id = String(queryKey.at(-1))
+    const readAt = state.dataUpdatedAt
+    if (queryKey.length === boardKeyLength) boards.set(id, { data: state.data as Board, readAt })
+    else plans.set(id, { data: state.data as Plan, readAt })
+  }
+  return { boards, plans }
+}
+
+const isOrgWrite = (variables: unknown): variables is OrgWrite => {
+  const tag = (variables as { readonly _tag?: unknown } | undefined)?._tag
+  return tag === "Move" || tag === "Place"
+}
+
+/** The organization's moves and placements in `status`, in the order the member made them. */
+const orgWrites = (queryClient: QueryClient, org: string, status: "pending" | "error") =>
+  queryClient
+    .getMutationCache()
+    .findAll({ mutationKey: boardWriteKey(org), status })
+    .flatMap((mutation) => {
+      const { variables, error } = mutation.state
+      return isOrgWrite(variables) ? [{ write: variables, error }] : []
+    })
+
+/** The organization's moves and placements on their way, in the order the member made them. */
+export const pendingWrites = (queryClient: QueryClient, org: string): ReadonlyArray<OrgWrite> =>
+  orgWrites(queryClient, org, "pending").map(({ write }) => write)
+
+/** The organization's moves and placements that ended without being saved, and why. */
+export const failedWrites = (queryClient: QueryClient, org: string) =>
+  new Map(
+    orgWrites(queryClient, org, "error").flatMap(({ write, error }) =>
+      error === null ? [] : [[write, error] as const],
+    ),
+  )
+
+/** The organization's cached boards and plans as they show now, with every write on its way. */
+export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
+  project(orgReads(queryClient, org), pendingWrites(queryClient, org))
+
+/**
+ * Runs `undo` once no write of the organization is pending; otherwise `wait` says so and offers it
+ * again. Undo names the rank a card had, which the board can show where the server will put it
+ * only among ranks the server has stored, never among the ranks the writes on their way show.
+ */
+export const undoWhenSaved = (
+  queryClient: QueryClient,
+  org: string,
+  undo: () => void,
+  wait: (again: () => void) => void,
+) => {
+  const attempt = () => (writingBoards(queryClient, org) ? wait(attempt) : undo())
+  attempt()
 }
 
 /** How a board write reads a board or plan of the organization. */
@@ -136,6 +252,27 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
 }
 
 /**
+ * A move or placement that was not sent because it was dropped beside an issue whose own write,
+ * made before it, was not saved, so the page showed that issue where it is not.
+ */
+export class NeighbourNotSaved extends Error {
+  /** The neighbour's write that was not saved. */
+  readonly neighbour: OrgWrite
+
+  constructor(neighbour: OrgWrite) {
+    super("A neighbour's move was not saved")
+    this.neighbour = neighbour
+  }
+}
+
+/** A placement that no longer fit the plan when its turn came, so it was not sent. */
+export class PlaceSkipped extends Error {
+  constructor() {
+    super("The placement no longer fits the plan")
+  }
+}
+
+/**
  * A move that was not sent because an earlier move of the same card, which the board showed it
  * after, was not saved. A move skipped in turn names the move that failed first.
  */
@@ -153,13 +290,23 @@ export class MoveSkipped extends Error {
 }
 
 /**
+ * Throws `NeighbourNotSaved` when `write` was dropped beside an issue whose own write, made before
+ * it, was not saved.
+ */
+const refuseUnsavedNeighbour = (write: OrgWrite, unsaved: ReadonlyMap<OrgWrite, Error>) => {
+  const neighbour = unsavedNeighbour(write, [...unsaved.keys()])
+  if (neighbour !== undefined) throw new NeighbourNotSaved(neighbour)
+}
+
+/**
  * What every card move of the organization shares, wherever it is made: it waits for the writes
  * made before it, the Plan page's placements among them, and what it sends comes from the board it
  * was made on as the server has it when its turn comes. It is not sent when an earlier move of the
- * same card was not saved (`MoveSkipped`). `send` makes the request; its answer comes back with
- * the request and the Undo the move then offers. A move that Forgejo applied only in part changed
- * the issue in ways the client cannot tell, so every cached board and plan of the organization is
- * read again with `reads` before the write queued behind it starts.
+ * same card was not saved (`MoveSkipped`), or when it was dropped beside an issue whose move or
+ * placement made before it was not saved (`NeighbourNotSaved`). `send` makes the request; its
+ * answer comes back with the request and the Undo the move then offers. A move that Forgejo
+ * applied only in part changed the issue in ways the client cannot tell, so every cached board and
+ * plan of the organization is read again with `reads` before the write queued behind it starts.
  */
 export const moveWrites = (
   queryClient: QueryClient,
@@ -170,17 +317,11 @@ export const moveWrites = (
   mutationKey: moveMutationKey(org),
   scope: placeScope(org),
   mutationFn: async (write: MoveWrite) => {
-    const unsaved = new Map(
-      queryClient
-        .getMutationCache()
-        .findAll({ mutationKey: moveMutationKey(org), status: "error" })
-        .flatMap(({ state }) =>
-          state.error === null ? [] : [[state.variables as MoveWrite, state.error] as const],
-        ),
-    )
+    const unsaved = failedWrites(queryClient, org)
     const after = unsavedBasis(write, [...unsaved.keys()])
     const reason = after === undefined ? undefined : unsaved.get(after)
     if (after !== undefined && reason !== undefined) throw new MoveSkipped(after, reason)
+    refuseUnsavedNeighbour(write, unsaved)
     const sent = sentMove(queryClient.getQueryData<Board>(boardQueryKey(org, write.board)), write)
     try {
       return { ...(await send(sent.request)), ...sent }
@@ -190,6 +331,31 @@ export const moveWrites = (
       }
       throw error
     }
+  },
+})
+
+/**
+ * What every placement of the organization shares: it waits for the writes made before it, the
+ * board's moves among them, and its neighbours come from the plan it was made on as the server has
+ * it when its turn comes. It is not sent when it was dropped beside an issue whose move or
+ * placement made before it was not saved (`NeighbourNotSaved`), or when it no longer fits that
+ * plan (`PlaceSkipped`).
+ */
+export const placeWrites = (
+  queryClient: QueryClient,
+  org: string,
+  send: (request: PlaceIssueRequest) => Promise<PlanResult>,
+) => ({
+  mutationKey: placeMutationKey(org),
+  scope: placeScope(org),
+  mutationFn: async (write: PlaceWrite) => {
+    refuseUnsavedNeighbour(write, failedWrites(queryClient, org))
+    const request = sentPlacement(
+      queryClient.getQueryData<Plan>(planQueryKey(org, write.board)),
+      write,
+    )
+    if (request === undefined) throw new PlaceSkipped()
+    return send(request)
   },
 })
 
