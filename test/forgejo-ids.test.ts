@@ -1,0 +1,102 @@
+import { Effect, Redacted } from "effect"
+import { describe, expect, it } from "vitest"
+import { makeForgejoClient } from "../src/worker/forgejo/client.ts"
+import { pkceChallenge } from "../src/worker/token-crypto.ts"
+import { createFakeForgejo, FORGEJO_URL } from "./fake-forgejo.ts"
+import { acme, boardIssue, boardRepo, grace } from "./fixtures.ts"
+
+// A plan names an issue by its repository's Forgejo id, so the fake must keep ids as Forgejo does.
+
+const setup = () => {
+  const forgejo = createFakeForgejo({
+    otherUsers: [grace],
+    orgs: [
+      acme([
+        boardRepo("api", { issues: [boardIssue("api", 1)] }),
+        boardRepo("web", { issues: [boardIssue("web", 3)] }),
+        boardRepo("secret", { id: 40, hiddenFrom: ["grace"] }),
+      ]),
+    ],
+  })
+  const client = makeForgejoClient(
+    {
+      baseUrl: FORGEJO_URL,
+      clientId: "test-client-id",
+      clientSecret: Redacted.make("test-client-secret"),
+      redirectUri: "https://tabulo.example/auth/callback",
+    },
+    forgejo.fetch,
+  )
+  const signIn = (login: string) =>
+    Effect.gen(function* () {
+      const verifier = "a-code-verifier-long-enough-for-pkce-0123456789"
+      const code = forgejo.approve(yield* pkceChallenge(verifier), login)
+      return (yield* client.exchangeCode(code, verifier)).accessToken
+    })
+  return { forgejo, client, signIn }
+}
+
+describe("the fake Forgejo's repository ids", () => {
+  it("gives each repository its own id, in its own payloads and its issues'", async () => {
+    const { client, signIn } = setup()
+
+    const read = await Effect.runPromise(
+      Effect.gen(function* () {
+        const token = yield* signIn("ada")
+        return {
+          api: yield* client.repo(token, { owner: "acme", name: "api" }),
+          web: yield* client.repo(token, { owner: "acme", name: "web" }),
+          listed: yield* client.orgRepos(token, "acme"),
+          apiIssue: yield* client.issue(token, { owner: "acme", name: "api" }, 1),
+          webIssues: yield* client.repoIssues(
+            token,
+            { owner: "acme", name: "web" },
+            { state: "open" },
+          ),
+        }
+      }),
+    )
+
+    expect(read.api.id).not.toBe(read.web.id)
+    expect(read.listed.map(({ name, id }) => ({ name, id }))).toEqual([
+      { name: "api", id: read.api.id },
+      { name: "web", id: read.web.id },
+      { name: "secret", id: 40 },
+    ])
+    expect(read.apiIssue.repository.id).toBe(read.api.id)
+    expect(read.webIssues.items.map((issue) => issue.repository.id)).toEqual([read.web.id])
+  })
+
+  it("keep a repository's id when it is renamed, at its old path and by id", async () => {
+    const { forgejo, client, signIn } = setup()
+    const token = await Effect.runPromise(signIn("ada"))
+    const before = await Effect.runPromise(client.repo(token, { owner: "acme", name: "web" }))
+
+    forgejo.renameRepo("acme", "web", "site")
+    const atOldPath = await Effect.runPromise(client.repo(token, { owner: "acme", name: "web" }))
+    const byId = await Effect.runPromise(client.repoById(token, before.id))
+
+    expect(atOldPath).toMatchObject({ id: before.id, full_name: "acme/site" })
+    expect(byId).toMatchObject({ id: before.id, full_name: "acme/site" })
+  })
+
+  it("answer a repository by id only to a user who can read it", async () => {
+    const { client, signIn } = setup()
+
+    const read = await Effect.runPromise(
+      Effect.gen(function* () {
+        const ada = yield* signIn("ada")
+        const grace = yield* signIn("grace")
+        return {
+          ada: yield* client.repoById(ada, 40),
+          grace: yield* Effect.flip(client.repoById(grace, 40)),
+          unknown: yield* Effect.flip(client.repoById(ada, 999)),
+        }
+      }),
+    )
+
+    expect(read.ada).toMatchObject({ id: 40, full_name: "acme/secret" })
+    expect(read.grace._tag).toBe("ForgejoNotFound")
+    expect(read.unknown._tag).toBe("ForgejoNotFound")
+  })
+})

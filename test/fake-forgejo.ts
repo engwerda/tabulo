@@ -88,6 +88,11 @@ export type FakeIssue = {
 }
 
 export type FakeRepo = {
+  /**
+   * Forgejo's id, which a rename keeps. Left out, the fake numbers the repository after the
+   * highest id given. Every repository and issue payload carries it.
+   */
+  id?: number
   name: string
   private: boolean
   archived: boolean
@@ -252,6 +257,19 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       (notification) => !readThreads.has((notification as { id: number }).id),
     )
   const orgs = structuredClone(fixtures.orgs) as Array<FakeOrg>
+  const allRepos = orgs.flatMap((org) => org.repos.map((repo) => ({ org, repo })))
+  const repoIds = new Map<FakeRepo, number>()
+  let lastRepoId = Math.max(0, ...allRepos.map(({ repo }) => repo.id ?? 0))
+  for (const { repo } of allRepos) {
+    const id = repo.id ?? ++lastRepoId
+    repoIds.set(repo, id)
+    for (const issue of repo.issues) issue.repository.id = id
+  }
+  const repoId = (repo: FakeRepo) => {
+    const id = repoIds.get(repo)
+    if (id === undefined) throw new Error(`repository ${repo.name} has no id`)
+    return id
+  }
   const issueComments = new Map<FakeIssue, Array<FakeComment>>()
   const issueTimelines = new Map<FakeIssue, ReadonlyArray<FakeTimelineEvent>>()
   let lastCommentId = Math.max(
@@ -385,7 +403,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
   }
 
   const repoJson = (owner: string, repo: FakeRepo, login: string) => ({
-    id: 100,
+    id: repoId(repo),
     name: repo.name,
     full_name: `${owner}/${repo.name}`,
     owner: { id: 1, login: owner },
@@ -530,7 +548,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       closed_at: null,
       comments: 0,
       pull_request: null,
-      repository: { id: 100, name: repo.name, owner, full_name: `${owner}/${repo.name}` },
+      repository: { id: repoId(repo), name: repo.name, owner, full_name: `${owner}/${repo.name}` },
       body: text ?? "",
     }
     if (canWriteIssues(repo, login)) {
@@ -844,6 +862,13 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
               .map((repo) => repoJson(org.name, repo, login)),
             query,
           )
+    }
+    const repoById = /^\/api\/v1\/repositories\/(\d+)$/.exec(path)
+    if (repoById !== null) {
+      const found = allRepos.find(({ repo }) => repoId(repo) === Number(repoById[1]))
+      if (found === undefined || shownOrg(found.org.name, login) === undefined) return notFound()
+      if (found.repo.hiddenFrom?.includes(login)) return notFound()
+      return json(repoJson(found.org.name, found.repo, login))
     }
     const insightsResponse = insightsApi(path, query, login)
     if (insightsResponse !== undefined) return insightsResponse
