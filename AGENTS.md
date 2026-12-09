@@ -103,11 +103,11 @@ major version.
 - A client write that changes what boards show (a card move, new issue, card edit, comment,
   board settings, board delete, or plan placement) runs under `boardWriteKey(org)`.
   `syncBoardsWithWrites` in `src/client/board/board-sync.ts` then stops the organization's board
-  reads when it starts, and reads every board of the organization again once its last pending
-  write ends. The Plan page's query key, `planQueryKey`, sits under `everyBoardQueryKey(org)`, so
-  the plan is one of those reads. While
-  `writingBoards` is true a refresh of a loaded board does nothing, and the settings dialog's
-  409 reload reads past the cache.
+  reads when it starts. Once its last pending write ends, it stops the reads that started
+  meanwhile, a board's first read among them, and reads every board of the organization again.
+  The Plan page's query key, `planQueryKey`, sits under `everyBoardQueryKey(org)`, so the plan is
+  one of those reads. While `writingBoards` is true a refresh of a loaded board does nothing, and
+  the settings dialog's 409 reload reads past the cache.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's
   `CardPanel` composes it with the status menu, the pickers, and previous and next; the

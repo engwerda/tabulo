@@ -2,6 +2,7 @@ import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-qu
 import { describe, expect, it, vi } from "vitest"
 import { syncBoardsWithWrites } from "../src/client/board/board-sync.ts"
 import { boardQueryKey, boardWriteKey } from "../src/client/board/board-view.ts"
+import { planQueryKey } from "../src/client/plan/plan-view.ts"
 
 const deferred = <A>() => {
   let resolve: (value: A) => void = () => {}
@@ -79,6 +80,30 @@ describe("board writes", () => {
 
     expect(whileSaving).toBe(1)
     expect(await settledReads()).toBe(2)
+  })
+
+  it.each([
+    ["board", boardQueryKey("acme", "other")],
+    ["plan", planQueryKey("acme", "other")],
+  ])("read a %s again after the writes when its first read started during one", async (_, key) => {
+    const { queryClient, write } = await boardOnScreen()
+    const save = deferred<void>()
+    const before = deferred<Answer>()
+    const answers = [before.promise, Promise.resolve({ read: 2 })]
+    const saved = write("place", save.promise)
+    const opened = new QueryObserver(queryClient, {
+      queryKey: key,
+      queryFn: () => answers.shift() ?? Promise.resolve({ read: 3 }),
+    })
+    opened.subscribe(() => {})
+
+    save.resolve()
+    await saved
+    before.resolve({ read: 1 })
+    await vi.waitFor(() => expect(opened.getCurrentResult().isSuccess).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(opened.getCurrentResult()).toMatchObject({ fetchStatus: "idle", data: { read: 2 } })
   })
 
   it("stop a board read in flight without an error and keep data written meanwhile", async () => {
