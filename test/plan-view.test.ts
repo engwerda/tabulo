@@ -3,6 +3,8 @@ import {
   applyPlace,
   dropIndex,
   dropNeighbours,
+  enteringIndex,
+  enteringRow,
   findPlanPreview,
   type Placement,
   type PlannedPlace,
@@ -155,6 +157,26 @@ describe("dropIndex and dropNeighbours", () => {
     expect(dropIndex(keys(list), "acme/api#3", null)).toBe(2)
     expect(dropIndex(keys(list), "acme/api#9", null)).toBe(4)
     expect(dropIndex(keys(list), "acme/api#9", "acme/api#2")).toBe(1)
+  })
+})
+
+describe("enteringIndex and enteringRow", () => {
+  // Backlog rows 40 high from 100: middles at 120, 160, 200.
+  const rows = [0, 1, 2].map((index) => ({ top: 100 + index * 40, height: 40 }))
+  const row = (top: number) => ({ top, height: 52 })
+
+  it("puts a New issue on the side of the row it is over that its own row is on", () => {
+    expect(enteringIndex(row(130), { top: 100, height: 40 }, 0)).toBe(1)
+    expect(enteringIndex(row(110), { top: 100, height: 40 }, 0)).toBe(0)
+    expect(enteringIndex(row(400), { top: 180, height: 40 }, 2)).toBe(3)
+  })
+
+  it("moves a New issue by keyboard into the backlog beside where its row was", () => {
+    // Beside the first row, between the second and third, and below the last.
+    expect(enteringRow(rows, row(100))).toBe(0)
+    expect(enteringRow(rows, row(170))).toBe(2)
+    expect(enteringRow(rows, row(400))).toBe(3)
+    expect(enteringRow([], row(100))).toBe(0)
   })
 })
 

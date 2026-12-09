@@ -1,4 +1,5 @@
 import {
+  type Active,
   type Announcements,
   type CollisionDetection,
   closestCorners,
@@ -6,8 +7,10 @@ import {
   type DragEndEvent,
   type DragOverEvent,
   DragOverlay,
+  type KeyboardCoordinateGetter,
   KeyboardSensor,
   MouseSensor,
+  type Over,
   TouchSensor,
   type UniqueIdentifier,
   useDroppable,
@@ -19,7 +22,7 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useRef, useState } from "react"
 import type { BoardColumn, Plan, PlanItem } from "../../shared/api.ts"
 import { previewSection } from "../issue/use-issue-preview.tsx"
 import { Glyph } from "../palette/icons.tsx"
@@ -30,6 +33,8 @@ import { OverlayRow, PLAN_ROWS, type RowActions, rowOf, SortableRow } from "./Pl
 import {
   dropIndex,
   dropNeighbours,
+  enteringIndex,
+  enteringRow,
   type Placement,
   type PlanListId,
   type PlanLists,
@@ -209,20 +214,45 @@ export const PlanSections = ({
   onPlace,
   onDragChange,
 }: PlanSectionsProps) => {
-  const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 6 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-      // Enter on a row opens its preview, so only Space picks a row up.
-      keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] },
-    }),
-  )
   useFocusFollows(lists, PLAN_ROWS)
   const [activeKey, setActiveKey] = useState<string | null>(null)
   const [overBacklog, setOverBacklog] = useState(false)
   // A New issue dragged over the backlog shows there, so the backlog opens a gap where it lands.
   const [arriving, setArriving] = useState<Arriving | null>(null)
+  const byKeyboard = useRef(false)
+  // The keyboard sensor keeps the coordinate getter it started with, so it reads these here.
+  const entering = useRef({ backlogKeys: [] as ReadonlyArray<string>, arrived: false })
+  entering.current = {
+    backlogKeys: lists.backlog.map((item) => item.key),
+    arrived: arriving !== null,
+  }
+
+  /**
+   * A New issue's first keyboard move into the backlog puts its row beside where it was, so it
+   * lands, and is announced, in the place that it shows; later moves go from row to row.
+   */
+  const keyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
+    const next = sortableKeyboardCoordinates(event, args)
+    const { active, droppableRects } = args.context
+    const start = active?.rect.current.initial
+    const { backlogKeys, arrived } = entering.current
+    if (next === undefined || active == null || start == null || arrived) return next
+    if (backlogKeys.includes(String(active.id))) return next
+    const rows = backlogKeys.flatMap((key) => droppableRects.get(key) ?? [])
+    const index = enteringRow(rows, start)
+    const row = rows[index] ?? rows.at(-1)
+    if (row === undefined) return next
+    return { x: row.left, y: index < rows.length ? row.top : row.bottom }
+  }
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 6 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: keyboardCoordinates,
+      // Enter on a row opens its preview, so only Space picks a row up.
+      keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] },
+    }),
+  )
 
   const arrangeable = plan.viewerCanArrange
   const showRepo = plan.board.repos.length > 1
@@ -237,34 +267,48 @@ export const PlanSections = ({
     const item = itemsByKey.get(String(id))
     return item === undefined ? "the issue" : `${item.repo}#${item.number} ${item.title}`
   }
-  /** Where a drop on `overId` puts the dragged issue, in words: "3 of 12". */
-  const position = (activeId: UniqueIdentifier, overId: UniqueIdentifier) => {
-    const key = String(activeId)
-    const index = dropIndex(backlogShown, key, overId === BACKLOG ? null : String(overId))
-    const count = backlogShown.length + (backlogShown.includes(key) ? 0 : 1)
-    return `${index + 1} of ${count}`
+  /**
+   * Where a drop on `over` puts the dragged issue in the backlog as shown. A New issue the
+   * backlog does not show yet goes beside the row it is over, on the side its own row is on.
+   */
+  const landingIndex = (active: Active, over: Over) => {
+    const key = String(active.id)
+    const overIndex = backlogKeys.indexOf(String(over.id))
+    const dragged = byKeyboard.current
+      ? active.rect.current.initial
+      : active.rect.current.translated
+    if (backlogShown.includes(key) || overIndex === -1 || dragged === null) {
+      return dropIndex(backlogShown, key, over.id === BACKLOG ? null : String(over.id))
+    }
+    return enteringIndex(dragged, over.rect, overIndex)
+  }
+  /** Where a drop on `over` puts the dragged issue, in words: "3 of 12". */
+  const position = (active: Active, over: Over) => {
+    const count = backlogShown.length + (backlogShown.includes(String(active.id)) ? 0 : 1)
+    return `${landingIndex(active, over) + 1} of ${count}`
   }
   const announcements: Announcements = {
     onDragStart: ({ active }) => `Picked up ${describe(active.id)}.`,
     onDragOver: ({ active, over }) =>
       over === null || !inBacklog(over.id)
         ? `${describe(active.id)} is not over the backlog.`
-        : `${describe(active.id)} is at ${position(active.id, over.id)} in the backlog.`,
+        : `${describe(active.id)} is at ${position(active, over)} in the backlog.`,
     onDragEnd: ({ active, over }) =>
       over === null || !inBacklog(over.id)
         ? `${describe(active.id)} was dropped outside the backlog and did not move.`
-        : `${describe(active.id)} was dropped at ${position(active.id, over.id)} in the backlog.`,
+        : `${describe(active.id)} was dropped at ${position(active, over)} in the backlog.`,
     onDragCancel: ({ active }) => `Moving ${describe(active.id)} was cancelled.`,
   }
 
   /**
-   * Only the backlog takes a drop, and only while the pointer is over it (the dragged row's
-   * middle for a keyboard drag); there, the closest corners pick the place among its rows.
+   * Only the backlog takes a drop, and only while the pointer is over it (for a keyboard drag, the
+   * middle of the dragged row's top edge, which sits at the backlog's bottom after its last row);
+   * there, the closest corners pick the place among its rows.
    */
   const collision: CollisionDetection = (args) => {
     const point = args.pointerCoordinates ?? {
       x: args.collisionRect.left + args.collisionRect.width / 2,
-      y: args.collisionRect.top + args.collisionRect.height / 2,
+      y: args.collisionRect.top,
     }
     const area = args.droppableRects.get(BACKLOG)
     if (
@@ -301,21 +345,14 @@ export const PlanSections = ({
       return
     }
     if (arriving !== null) return
-    const overIndex = backlogKeys.indexOf(String(over.id))
-    const dragged = active.rect.current.translated
-    const below = dragged !== null && dragged.top > over.rect.top + over.rect.height / 2
-    setArriving({
-      key,
-      index: overIndex === -1 ? backlogKeys.length : overIndex + (below ? 1 : 0),
-    })
+    setArriving({ key, index: landingIndex(active, over) })
   }
 
   const dropped = ({ active, over }: DragEndEvent) => {
     const key = String(active.id)
-    const shown = backlogShown
+    const index = over === null ? -1 : landingIndex(active, over)
     finish()
     if (over === null || !inBacklog(over.id)) return
-    const index = dropIndex(shown, key, over.id === BACKLOG ? null : String(over.id))
     const neighbours = dropNeighbours(lists.backlog, key, index)
     const from = backlogKeys.indexOf(key)
     if (from !== -1) {
@@ -361,7 +398,8 @@ export const PlanSections = ({
       collisionDetection={collision}
       accessibility={{ announcements, screenReaderInstructions }}
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
-      onDragStart={({ active }) => {
+      onDragStart={({ active, activatorEvent }) => {
+        byKeyboard.current = activatorEvent instanceof KeyboardEvent
         setActiveKey(String(active.id))
         onDragChange(true)
       }}

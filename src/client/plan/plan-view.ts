@@ -59,6 +59,26 @@ export const dropIndex = (
   return from === -1 ? keys.length : from
 }
 
+/** Where a row is on screen, as far as a drop needs it. */
+type RowBox = { readonly top: number; readonly height: number }
+
+/**
+ * Where a New issue enters the backlog's rows when dragged over `over`, the row at `overIndex`:
+ * after it when the dragged row's top is below its middle, before it otherwise. A keyboard drag
+ * passes where the row started, as each key press puts the row right on a backlog row.
+ */
+export const enteringIndex = (dragged: RowBox, over: RowBox, overIndex: number): number =>
+  overIndex + (dragged.top > over.top + over.height / 2 ? 1 : 0)
+
+/**
+ * The backlog row that a New issue's first keyboard move goes to, beside where its row started:
+ * the first row whose middle is below the row's top, or `rows.length`, after the last row.
+ */
+export const enteringRow = (rows: ReadonlyArray<RowBox>, dragged: RowBox): number => {
+  const index = rows.findIndex((row) => enteringIndex(dragged, row, 0) === 0)
+  return index === -1 ? rows.length : index
+}
+
 /** The keys shown directly above and below a drop at `index` of `list`, without the dragged one. */
 export const dropNeighbours = (
   list: ReadonlyArray<{ readonly key: string }>,
