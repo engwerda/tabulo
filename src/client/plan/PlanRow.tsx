@@ -532,7 +532,7 @@ type SortableRowProps = {
   readonly saving: boolean
   /** The row just landed here from a menu, so it shows where it went. */
   readonly landed: boolean
-  /** Whether Tab stops at this row. Only a list's first row is a Tab stop. */
+  /** Whether Tab stops at this row: the row of its list that had focus last, or its first. */
   readonly tabbable: boolean
   readonly actions: RowActions
 }

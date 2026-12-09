@@ -22,7 +22,7 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
-import { type ReactNode, useRef, useState } from "react"
+import { type FocusEvent, type ReactNode, useRef, useState } from "react"
 import type { BoardColumn, Plan, PlanItem } from "../../shared/api.ts"
 import { previewSection } from "../issue/use-issue-preview.tsx"
 import { Glyph } from "../palette/icons.tsx"
@@ -38,6 +38,7 @@ import {
   type Placement,
   type PlanListId,
   type PlanLists,
+  tabStop,
 } from "./plan-view.ts"
 
 /** A list's own drop target, for a drop below its rows or into an empty list. */
@@ -219,6 +220,11 @@ export const PlanSections = ({
   const [overBacklog, setOverBacklog] = useState(false)
   // A New issue dragged over the backlog shows there, so the backlog opens a gap where it lands.
   const [arriving, setArriving] = useState<Arriving | null>(null)
+  // Tab comes back to the row of each list that had focus last.
+  const [lastFocused, setLastFocused] = useState<Record<PlanListId, string | null>>({
+    backlog: null,
+    fresh: null,
+  })
   const byKeyboard = useRef(false)
   // The keyboard sensor keeps the coordinate getter it started with, so it reads these here.
   const entering = useRef({ backlogKeys: [] as ReadonlyArray<string>, arrived: false })
@@ -262,6 +268,19 @@ export const PlanSections = ({
   const backlogShown = withArriving(backlogKeys, arriving)
   const freshShown = lists.fresh.filter((item) => item.key !== arriving?.key)
   const inBacklog = (id: UniqueIdentifier) => id === BACKLOG || backlogShown.includes(String(id))
+  const stops: Record<PlanListId, string | undefined> = {
+    backlog: tabStop(backlogShown, lastFocused.backlog),
+    fresh: tabStop(
+      freshShown.map((item) => item.key),
+      lastFocused.fresh,
+    ),
+  }
+  const focused = (list: PlanListId) => (event: FocusEvent<HTMLUListElement>) => {
+    const key = event.target.closest("[data-plan-key]")?.getAttribute("data-plan-key") ?? null
+    if (key !== null && key !== lastFocused[list]) {
+      setLastFocused((last) => ({ ...last, [list]: key }))
+    }
+  }
 
   const describe = (id: UniqueIdentifier) => {
     const item = itemsByKey.get(String(id))
@@ -385,7 +404,7 @@ export const PlanSections = ({
       selected={selectedKey === item.key}
       saving={saving.has(item.key)}
       landed={landed === item.key}
-      tabbable={index === 0}
+      tabbable={stops[list] === item.key}
       actions={actions}
     />
   )
@@ -419,6 +438,7 @@ export const PlanSections = ({
           <SortableContext items={backlogShown} strategy={verticalListSortingStrategy}>
             <ul
               data-plan-list="backlog"
+              onFocus={focused("backlog")}
               aria-labelledby="plan-backlog-heading"
               className="divide-y divide-zinc-100 dark:divide-zinc-800/80"
             >
@@ -451,6 +471,7 @@ export const PlanSections = ({
           >
             <ul
               data-plan-list="fresh"
+              onFocus={focused("fresh")}
               aria-labelledby="plan-new-heading"
               className="scroll-thin min-h-0 flex-1 divide-y divide-zinc-100 overflow-y-auto dark:divide-zinc-800/80"
             >

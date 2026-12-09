@@ -13,6 +13,7 @@ import {
   planLists,
   planPreviewMiss,
   queuedPlan,
+  tabStop,
 } from "../src/client/plan/plan-view.ts"
 import type { CardPlan, Plan, PlanItem } from "../src/shared/api.ts"
 
@@ -157,6 +158,16 @@ describe("dropIndex and dropNeighbours", () => {
     expect(dropIndex(keys(list), "acme/api#3", null)).toBe(2)
     expect(dropIndex(keys(list), "acme/api#9", null)).toBe(4)
     expect(dropIndex(keys(list), "acme/api#9", "acme/api#2")).toBe(1)
+  })
+})
+
+describe("tabStop", () => {
+  it("stops at the row focused last, or at the first while the list no longer shows it", () => {
+    const list = ["acme/api#1", "acme/api#2", "acme/api#3"]
+    expect(tabStop(list, "acme/api#3")).toBe("acme/api#3")
+    expect(tabStop(list, null)).toBe("acme/api#1")
+    expect(tabStop(list, "acme/api#9")).toBe("acme/api#1")
+    expect(tabStop([], "acme/api#9")).toBeUndefined()
   })
 })
 

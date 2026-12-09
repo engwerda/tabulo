@@ -59,6 +59,10 @@ export const dropIndex = (
   return from === -1 ? keys.length : from
 }
 
+/** The row Tab stops at in a list: the one focused last, while the list shows it, or the first. */
+export const tabStop = (keys: ReadonlyArray<string>, last: string | null): string | undefined =>
+  last !== null && keys.includes(last) ? last : keys[0]
+
 /** Where a row is on screen, as far as a drop needs it. */
 type RowBox = { readonly top: number; readonly height: number }
 
