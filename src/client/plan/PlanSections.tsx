@@ -237,7 +237,8 @@ export const PlanSections = ({
 
   /**
    * A New issue's first keyboard move into the backlog puts its row beside where it was, so it
-   * lands, and is announced, in the place that it shows; later moves go from row to row.
+   * lands, and is announced, in the place that it shows; later moves go from row to row. Into an
+   * empty backlog, the row goes onto the empty state.
    */
   const keyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
     const next = sortableKeyboardCoordinates(event, args)
@@ -249,7 +250,10 @@ export const PlanSections = ({
     const rows = backlogKeys.flatMap((key) => droppableRects.get(key) ?? [])
     const index = enteringRow(rows, start)
     const row = rows[index] ?? rows.at(-1)
-    if (row === undefined) return next
+    if (row === undefined) {
+      const zone = backlogList.current?.getBoundingClientRect()
+      return zone === undefined ? next : { x: zone.left, y: zone.top }
+    }
     return { x: row.left, y: index < rows.length ? row.top : row.bottom }
   }
   const sensors = useSensors(
@@ -372,7 +376,9 @@ export const PlanSections = ({
     setOverBacklog(overList)
     // A backlog row sorts within its own list.
     if (backlogKeys.includes(key)) return
-    if (!overList || over === null) {
+    // An empty backlog keeps its empty state as the drop zone: a row in its place would shrink
+    // the backlog out from under the pointer.
+    if (!overList || over === null || backlogKeys.length === 0) {
       if (arriving !== null) setArriving(null)
       return
     }
