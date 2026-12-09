@@ -1233,22 +1233,23 @@ export const nextSprintDraft: (sprints: ReadonlyArray<Sprint>, today: string) =>
 /** The keys shown directly above and below a drop at `index` of `list`, without the dragged one. */
 export const dropNeighbours: (list: ReadonlyArray<PlanItem>, dragged: string, index: number) =>
   { readonly afterKey: string | null; readonly beforeKey: string | null }
-/** The plan after an optimistic placement; unchanged when the placement does not fit it. */
-export const applyPlace: (plan: Plan, place: PlannedPlace) => Plan
-/**
- * The plans the page shows: the server's answers, keyed by board, with the placements on their
- * way applied in the order the member made them. A placement that fails leaves the queue, so the
- * stored plan shows again; nothing reverts it.
- */
-export const queuedPlans: (
-  plans: ReadonlyMap<string, Plan>,
-  queue: ReadonlyArray<QueuedPlacement>,
-) => ReadonlyMap<string, Plan>
 ```
 
 In #30, `board-view.ts` builds a drop's neighbours from planned cards only: a drop among the
 cards without a plan names the column's last planned card as `afterKey`, and the optimistic
-update places the card there with `rankBetween`, as the server will. In #25,
+update places the card there with `rankBetween`, as the server will. #30 also replaces the Plan
+page's own projection of its placements (#23's `applyPlace` and `queuedPlans`) with one projection
+of the organization's moves and placements on their way, which every board and plan shows:
+
+```ts
+// src/client/board/projection.ts
+/**
+ * Every cached board and plan of the organization as it shows: each write, in the order made,
+ * names its neighbours on the board or plan it was made on and is ranked once among every plan
+ * the client knows, as placementRank ranks it among every plan of the organization.
+ */
+export const project: (reads: OrgReads, writes: ReadonlyArray<OrgWrite>) => OrgViews
+``` In #25,
 `board-view.ts` gains `sprint` in `BoardFilters` (`"active" | "all"`, from `sprint=all`), and
 `matchesFilters` takes the board's active sprint, so `heldBoard` and `nextHold` treat a plan
 change that takes a card out of the sprint like a label change that takes it out of a filter.

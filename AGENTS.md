@@ -90,35 +90,45 @@ major version.
   (`dragLandings`) while the board and the card's column stay, and `cardLanding` asks it about one
   drop, `columnItems` and `landingSlot`, which place the divider above a column's cards without a
   plan and the gap among them, `undoMove`, which puts a planned card back at its rank,
-  `movePlace`, which names an end of a column (the top for the card menu and new issues, the
-  bottom for a drop among the cards without a plan and for Undo of a card without a plan),
-  `withMoves`, which shows the organization's moves on their way over its boards as the server
-  has them, each named on the board it was made on, ranked by those neighbours on every board, and
-  placed on each by `withCard`, the rule that places a confirmed move's answer,
-  `sentMove` and `sentCreate`, which build a queued move's or new issue's request, and the move's
-  Undo, from that board when the write's turn comes, `heldBoard` with `nextHold`, which keep the
-  layout still while the person uses the board by holding each card's column and rank, and
+  `movePlace`, which names an end of a column (the top for the card menu, new issues, and a drop
+  directly above the column's first planned card with nothing filtered above it, the bottom for a
+  drop among the cards without a plan and for Undo of a card without a plan), `madeMove`, which
+  builds a move as the member makes it on the board as it shows, `withCard`, the rule that places
+  a move's answer, or a move on its way, on a board, `sentMove` and `sentCreate`, which build a
+  queued move's or new issue's request, and the move's Undo, from that board when the write's turn
+  comes, `heldBoard` with `nextHold`, which keep the layout still while the person uses the board
+  by holding each card's column and rank, and hold nothing while a write is pending, and
   `nextSeen`, which decides what screen readers hear as it lands), and `board-settings.ts` the
   board settings dialog's (the draft, its requests, and the rebase after a 409). The column drag
   on the board builds its order there too, with `dropColumn`, `placeColumnAsIn` for Undo and
   Retry, and `withColumnOrder`.
   `src/client/plan/plan-view.ts` holds the Plan page's: its lists (`planLists`), a drop's place
-  and neighbours (`dropIndex`, `dropNeighbours`), the optimistic placement (`applyPlace`, ranked
-  with `rankBetween` as the server ranks it), the placements on their way (`queuedPlans`, which
-  shows them over the stored plans, each as the plan of the board it was made on sends it, and
-  `placeRequest`, which names a placement's neighbours when its turn comes), and what `?item=`
-  names (`findPlanPreview`). The worker tsconfig includes all three so tests can import them. The
-  Plan page's placements, the board's moves, and its new issues share one mutation scope per
-  organization (`placeScope`, whatever the address's spelling of its name), because they write
-  the same ranks, so they reach the server one at a time in the order the member made them.
+  and neighbours (`dropIndex`, `dropNeighbours`), a placement on its way (`PlaceWrite`, which
+  `madePlacement` builds as the member makes it, and `placeRequest`, which names a placement's
+  neighbours when its turn comes), and what `?item=` names (`findPlanPreview`). The worker
+  tsconfig includes these with `projection.ts` so tests can import them. The Plan page's
+  placements, the board's moves, and its new issues share one mutation scope per organization
+  (`placeScope`, whatever the address's spelling of its name), because they write the same ranks,
+  so they reach the server one at a time in the order the member made them.
+- `project` in `src/client/board/projection.ts` is the one projection of an organization's
+  moves and placements on their way (`OrgWrite`), which every board and the Plan page show
+  through `useOrgViews`. It reads every cached board and plan of the organization (`orgReads` in
+  `board-sync.ts`), where the newest read of a card wins when two disagree on its plan. Then, in
+  the order the member made them, each write names its neighbours on the board or plan it was
+  made on as the writes before it leave it, is ranked once among every plan the client knows, as
+  `placementRank` ranks it among every plan of the organization, and goes on every board and plan
+  by the functions that place a confirmed answer (`withCard`, `withBoardCard`, `placedPlan`,
+  `withCardPlan`). So every board and plan shows the cards they share in one order. A projected
+  rank is compared only with ranks of the same run: no request, Undo, cache, or held board
+  carries one. New issues have no key until the server answers, so the projection skips them.
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
   contents: the notices, the empty and missing states, the options menu, `useNow`, and
   `useOnline`. `BoardSwitcher` takes the view its links open, so switching boards stays on the
   page.
 - `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. What the board shows
-  can be a held board, so writes build from the query cache with the board's moves on their way
-  over it (`withMoves`), and only a move's `fromColumn` comes from the shown board, so the server
-  refuses a move made on a held layout.
+  can be a held board, so writes build from the projection (`orgViews` in `board-sync.ts`), and
+  only a move's `fromColumn` comes from the shown board, so the server refuses a move made on a
+  held layout.
 - `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, because
   the cards' context must wrap every column. Each kind's collisions, keyboard moves,
   announcements, drag-over, drop, and overlay are its entry in a
@@ -139,21 +149,25 @@ major version.
   its answer on every cached plan and board of the organization (`storeBoardCard`), in its column
   on a board that shows the column and the repository and off a board that hides it (`withCard`),
   and a placement its plan (`storePlacement`), in `onSuccess`, which the shared scope runs before
-  the next write starts, so a queued placement resolves against the order the server stored.
+  the next write starts, so a queued placement resolves against the order the server stored. A
+  cached board's or plan's `dataUpdatedAt` is when the server last answered it: every client edit
+  of one goes through `editCached`, which keeps it, so the projection knows the newest read.
 - The board and plan caches hold only what the server answered and what confirmed writes stored.
   The one exception is a column drag, which writes the new column order to its board's cache
-  before the save and puts the order back when the save fails. A move on its way shows from the
-  mutation cache on every board of the organization (`withMoves`, which reads the boards the
-  moves were made on), as a placement does on the Plan page (`queuedPlans`), so a failed move
-  leaves nothing to take back. Every write that carries a
-  position takes only the member's intent when it is made, such as a drop's neighbours or the top
-  of a column, and resolves the rest from those caches when its turn comes: `moveWrites` and
-  `createWrites` in `board-sync.ts` give the board's moves and new issues their scope and the
-  mutation function that does so, and the Plan page's placement does the same with
-  `sentPlacement`. A move names the member's moves of the same card on their way when it is made
-  (`MoveWrite.ahead`); `moveWrites` does not send it when one of those failed (`MoveSkipped`), and
-  after a move that Forgejo applied only in part it reads every cached board and plan of the
-  organization again, past the query cache, before the next write starts.
+  before the save and puts the order back when the save fails. Moves and placements on their way
+  show from the mutation cache (`project`), so a failed write leaves nothing to take back. Every
+  write that carries a position takes only the member's intent when it is made, such as a drop's
+  neighbours or the top of a column, and resolves the rest from those caches when its turn comes:
+  `moveWrites`, `placeWrites`, and `createWrites` in `board-sync.ts` give the board's moves, the
+  Plan page's placements, and new issues their scope and the mutation function that does so. A
+  move or placement names the organization's moves and placements on their way when it is made
+  (`ahead`). `moveWrites` does not send a move when an earlier move of the same card failed
+  (`MoveSkipped`), and neither sends a write dropped beside an issue whose own earlier write
+  failed (`NeighbourNotSaved`, `unsavedNeighbour`); a write to an end of a column or the backlog
+  still goes. Undo, and its Retry, start only once no write of the organization is pending
+  (`undoWhenSaved`), since the rank Undo names can be placed exactly only among stored ranks.
+  After a move that Forgejo applied only in part, `moveWrites` reads every cached board and plan
+  of the organization again, past the query cache, before the next write starts.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's
   `CardPanel` composes it with the status menu, the pickers, and previous and next; the
