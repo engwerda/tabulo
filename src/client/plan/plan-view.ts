@@ -1,5 +1,5 @@
 import type { CardPlan, PlaceIssueRequest, Plan, PlanItem, PlanResult } from "../../shared/api.ts"
-import { compareCardOrder, rankBetween } from "../../shared/card-order.ts"
+import { compareCardOrder, optimisticRank, type RankedKey } from "../../shared/card-order.ts"
 import { boardWriteKey, everyBoardQueryKey } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
@@ -40,16 +40,12 @@ const isPlanned = (item: PlanItem): item is PlannedItem => item.plan !== null
 
 const inBacklog = (item: PlanItem): item is PlannedItem => item.plan?.sprint === null
 
-const planOrder = (a: PlannedItem, b: PlannedItem) =>
-  compareCardOrder({ rank: a.plan.rank, key: a.key }, { rank: b.plan.rank, key: b.key })
-
-const newestFirst = (a: PlanItem, b: PlanItem) =>
-  Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+const ranked = (item: PlannedItem): RankedKey => ({ key: item.key, rank: item.plan.rank })
 
 /** Splits the items into lists; a plan without a sprint is in the backlog. */
 export const planLists = (plan: Pick<Plan, "items">): PlanLists => ({
-  backlog: plan.items.filter(inBacklog).sort(planOrder),
-  fresh: plan.items.filter((item) => item.plan === null).sort(newestFirst),
+  backlog: plan.items.filter(inBacklog).sort(compareCardOrder),
+  fresh: plan.items.filter((item) => item.plan === null).sort(compareCardOrder),
 })
 
 /**
@@ -128,31 +124,15 @@ export type PlaceTarget =
 /** A member's placement of the issue `key`. */
 export type Placement = { readonly key: string; readonly target: PlaceTarget }
 
-/**
- * The end of an optimistic rank. The server ends a rank in the issue's own suffix, which needs
- * its repository's id; any base 62 digits that do not end in 0 serve until its answer comes.
- */
-const OPTIMISTIC_SUFFIX = "V"
-
-const lowest = (ranks: ReadonlyArray<string>) =>
-  ranks.reduce<string | null>((low, rank) => (low === null || rank < low ? rank : low), null)
-
-const highest = (ranks: ReadonlyArray<string>) =>
-  ranks.reduce<string | null>((high, rank) => (high === null || rank > high ? rank : high), null)
-
 const withItemPlan = (plan: Plan, key: string, itemPlan: CardPlan | null): Plan => ({
   ...plan,
   items: plan.items.map((item) => (item.key === key ? { ...item, plan: itemPlan } : item)),
 })
 
 /**
- * The issue's plan after a placement, ranked as the server ranks it among the plans the page has:
- * directly after `afterKey` and before the next rank at or above it, or with no issue above,
- * directly before `beforeKey` and after the next rank at or below it. With neither, the issue
- * keeps its rank, or ranks after every other when it had none. Undefined when the placement does
- * not fit `plan`, as the server then answers 409: an issue the plan does not list, a neighbour
- * outside the backlog, `beforeKey` sorting before `afterKey`, or a neighbour that shares its
- * rank, with no rank between them.
+ * The issue's plan after a placement, ranked by `optimisticRank` among the plans the page has.
+ * Undefined when the placement does not fit `plan`, as the server then answers 409: an issue the
+ * plan does not list, a neighbour outside the backlog, or no rank that fits.
  */
 const placedItemPlan = (plan: Plan, place: PlannedPlace): CardPlan | undefined => {
   const moved = plan.items.find((item) => item.key === place.key)
@@ -163,24 +143,11 @@ const placedItemPlan = (plan: Plan, place: PlannedPlace): CardPlan | undefined =
   const after = neighbour(place.afterKey)
   const before = neighbour(place.beforeKey)
   if (after === undefined || before === undefined) return undefined
-  if (after !== null && before !== null && planOrder(after, before) >= 0) return undefined
-  const ranksBeside = (shown: PlannedItem) =>
-    others.filter((item) => item.key !== shown.key).map((item) => item.plan.rank)
-  const rank =
-    after !== null
-      ? rankBetween(
-          after.plan.rank,
-          lowest(ranksBeside(after).filter((rank) => rank >= after.plan.rank)),
-          OPTIMISTIC_SUFFIX,
-        )
-      : before !== null
-        ? rankBetween(
-            highest(ranksBeside(before).filter((rank) => rank <= before.plan.rank)),
-            before.plan.rank,
-            OPTIMISTIC_SUFFIX,
-          )
-        : (moved.plan?.rank ??
-          rankBetween(highest(others.map((item) => item.plan.rank)), null, OPTIMISTIC_SUFFIX))
+  const rank = optimisticRank(others.map(ranked), {
+    after: after === null ? null : ranked(after),
+    before: before === null ? null : ranked(before),
+    current: moved.plan?.rank ?? null,
+  })
   if (rank === undefined) return undefined
   return { rank, sprint: null, points: moved.plan?.points ?? null, epic: moved.plan?.epic ?? null }
 }

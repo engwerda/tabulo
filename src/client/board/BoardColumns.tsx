@@ -52,6 +52,7 @@ import {
   columnCards,
   type DragPreview,
   neighboursAfterDrop,
+  plannedMove,
   previewKeys,
 } from "./board-view.ts"
 
@@ -616,7 +617,7 @@ export const BoardColumns = ({
         return
       }
     }
-    onMove({ key, toColumn, ...neighbours })
+    onMove(plannedMove(board.cards, { key, toColumn, ...neighbours }))
     requestAnimationFrame(() => {
       if (collapsed.has(toColumn)) {
         // The card is hidden in the collapsed column, so the keyboard lands on its rail.

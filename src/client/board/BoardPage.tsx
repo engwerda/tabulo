@@ -30,6 +30,7 @@ import { absoluteTime, relativeTime } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
+import { placeScope } from "../plan/plan-view.ts"
 import { ORGS, OrgSwitcher } from "../scope/OrgPicker.tsx"
 import { forgetBoard, rememberBoard } from "../scope/remembered.ts"
 import {
@@ -71,6 +72,7 @@ import {
   isFiltered,
   ME,
   matchesFilters,
+  plannedMove,
   readFilters,
   replaceCard,
   revertMove,
@@ -367,6 +369,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   const move = useMutation({
     mutationKey: [...writeKey, "move"],
+    // A move places the card in the organization's one order, as the Plan page's placements do,
+    // so they reach the server one at a time in the order the member made them on either page.
+    scope: placeScope(org),
     mutationFn: ({
       request,
     }: {
@@ -471,12 +476,12 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     }
     const column = columnCards(current.cards, card.column)
     const index = column.findIndex((candidate) => candidate.key === card.key)
-    const back: CardMove = {
+    const back = plannedMove(current.cards, {
       key: card.key,
       toColumn: card.column,
       afterKey: column[index - 1]?.key ?? null,
       beforeKey: column[index + 1]?.key ?? null,
-    }
+    })
     // The board shows the move in the same render that ends the drag, so the dropped card's
     // overlay settles into its new place rather than flying back to the old one.
     queryClient.setQueryData<Board>(
@@ -505,7 +510,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     const first = columnCards(current.cards, toColumn).find(
       (candidate) => candidate.key !== card.key && visible(candidate),
     )
-    startMove({ key: card.key, toColumn, afterKey: null, beforeKey: first?.key ?? null })
+    startMove(
+      plannedMove(current.cards, {
+        key: card.key,
+        toColumn,
+        afterKey: null,
+        beforeKey: first?.key ?? null,
+      }),
+    )
   }
 
   /** `action` comes back on the notice, since the toast that offered it closes when clicked. */
@@ -624,6 +636,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   const create = useMutation({
     mutationKey: [...writeKey, "create"],
+    // The new issue's plan ranks before a card whose own plan may be a move on its way.
+    scope: placeScope(org),
     mutationFn: createCard,
     onSuccess: ({ card, orderSaved }) => {
       putCard(card)
@@ -1337,7 +1351,17 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                             "The new issue is created in Forgejo once you are back online.",
                           )
                         }
-                        await create.mutateAsync({ org: data.org, repo, title, column: composing })
+                        const first = columnCards(
+                          queryClient.getQueryData<Board>(boardKey)?.cards ?? [],
+                          composing,
+                        )[0]
+                        await create.mutateAsync({
+                          org: data.org,
+                          repo,
+                          title,
+                          column: composing,
+                          beforeKey: first?.plan == null ? null : first.key,
+                        })
                       }}
                     />
                   )

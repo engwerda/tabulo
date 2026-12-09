@@ -1,16 +1,16 @@
 import { Effect, Schema } from "effect"
-import type { CardPlan, PlaceIssueRequest, Plan, PlanItem, PlanResult } from "../shared/api.ts"
-import { compareCardOrder, rankBetween, rankSuffix } from "../shared/card-order.ts"
+import type { PlaceIssueRequest, Plan, PlanResult } from "../shared/api.ts"
 import {
   boardRepos,
-  cardIssue,
   cardKey,
   openBoard,
   parseCardKey,
   parseName,
+  plannedCards,
+  readShownIssue,
   refuseArchived,
   requireMember,
-  toBoardCard,
+  toCardPlan,
 } from "./board.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import type { BoardId } from "./board-store.ts"
@@ -19,16 +19,14 @@ import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
 import {
   type PlanIssue,
   PlanStore,
+  placementRank,
   planKey,
-  type RankSeek,
+  type RankedNeighbour,
   SprintIdNumber,
-  type StoredPlan,
   toRepoId,
 } from "./plan-store.ts"
 
 const TOO_MANY_ISSUES = "Too many open issues for Tabulo to read in one request"
-
-const toCardPlan = (plan: StoredPlan): CardPlan => ({ ...plan, epic: null })
 
 /**
  * The board's plan: every open issue of its repositories that the user can read, whatever
@@ -49,28 +47,15 @@ export const loadPlan = (
           ? { _tag: "Failed", name: result.repo.name, message: TOO_MANY_ISSUES }
           : result,
     )
-    const issues = results.flatMap((result) =>
-      result._tag === "Loaded"
-        ? result.issues.map((issue) => ({
-            repo: result.repo,
-            issue,
-            named: { repoId: toRepoId(result.repo.id), number: issue.number },
-          }))
-        : [],
-    )
-    const plans = yield* PlanStore.use((store) =>
-      store.plansOf(
-        query.org,
-        issues.map(({ named }) => named),
+    const items = yield* plannedCards(
+      layout,
+      query.org,
+      results.flatMap((result) =>
+        result._tag === "Loaded"
+          ? result.issues.map((issue) => ({ repo: result.repo, issue }))
+          : [],
       ),
     )
-    const items = issues.map(({ repo, issue, named }): PlanItem => {
-      const plan = plans.get(planKey(named))
-      return {
-        ...toBoardCard(layout, query.org, repo, issue),
-        plan: plan === undefined ? null : toCardPlan(plan),
-      }
-    })
     return {
       org: query.org,
       ...boardRepos(board, results),
@@ -124,29 +109,13 @@ const planTarget = (
   })
 
 /**
- * The issue a neighbour key names, as the user reads it now, or undefined when the user cannot
- * read it, it is a pull request or closed, or its repository answers under another name: none of
- * those is in a list the user was shown.
+ * The issue a neighbour key names, as `readShownIssue` reads it, or undefined when it is also
+ * closed: none of those is in a list the user was shown.
  */
 const readNeighbour = (token: AccessToken, key: string) =>
-  Effect.gen(function* () {
-    const named = cardIssue(key)
-    if (named === undefined) return undefined
-    const issue = yield* ForgejoClient.use((forgejo) =>
-      forgejo.issue(token, named.repo, named.number),
-    ).pipe(
-      Effect.catchTag(["ForgejoNotFound", "ForgejoForbidden"], () => Effect.succeed(undefined)),
-    )
-    if (
-      issue === undefined ||
-      issue.pull_request != null ||
-      issue.state !== "open" ||
-      issue.repository.full_name.toLowerCase() !== `${named.repo.owner}/${named.repo.name}`
-    ) {
-      return undefined
-    }
-    return { key, issue: { repoId: toRepoId(issue.repository.id), number: issue.number } }
-  })
+  Effect.map(readShownIssue(token, key), (shown) =>
+    shown?.issue.state === "open" ? shown : undefined,
+  )
 
 const toSprintId = Schema.decodeUnknownSync(Schema.NullOr(SprintIdNumber))
 
@@ -185,31 +154,23 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
     const store = yield* PlanStore
     const plans = yield* store.plansOf(
       org,
-      [target, after, before].flatMap((issue) => (issue === null ? [] : [issue.issue])),
+      [target.issue, after?.named, before?.named].filter((each) => each !== undefined),
     )
     /** The neighbour's place in the backlog, or undefined when it is not in the backlog. */
-    const inBacklog = (shown: { readonly key: string; readonly issue: PlanIssue }) => {
-      const plan = plans.get(planKey(shown.issue))
-      return plan?.sprint === null ? { ...shown, rank: plan.rank } : undefined
+    const inBacklog = (shown: { readonly key: string; readonly named: PlanIssue }) => {
+      const plan = plans.get(planKey(shown.named))
+      return plan?.sprint === null
+        ? ({ key: shown.key, issue: shown.named, rank: plan.rank } satisfies RankedNeighbour)
+        : undefined
     }
     const lower = after === null ? null : inBacklog(after)
     const upper = before === null ? null : inBacklog(before)
     if (lower === undefined || upper === undefined) return yield* new PlanChanged()
-    if (lower !== null && upper !== null && compareCardOrder(lower, upper) >= 0) {
-      return yield* new PlanChanged()
-    }
-
-    const seekAround = (seek: RankSeek) => store.neighbourRank(org, target.issue, seek)
-    const current = plans.get(planKey(target.issue))
-    const suffix = rankSuffix(target.issue)
-    // A neighbour that shares its rank with another plan leaves no rank between them, and the
-    // drop cannot be stored where the user made it.
-    const rank =
-      lower !== null
-        ? rankBetween(lower.rank, yield* seekAround({ above: lower }), suffix)
-        : upper !== null
-          ? rankBetween(yield* seekAround({ below: upper }), upper.rank, suffix)
-          : (current?.rank ?? rankBetween(yield* seekAround("last"), null, suffix))
+    const rank = yield* placementRank(org, target.issue, {
+      lower,
+      upper,
+      current: plans.get(planKey(target.issue))?.rank ?? null,
+    })
     if (rank === undefined) return yield* new PlanChanged()
     const plan = yield* store.place(
       org,

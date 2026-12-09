@@ -18,14 +18,20 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: null,
   column,
-  rank,
+  plan: { rank, sprint: null, points: null, epic: null },
   readOnlyReason: null,
+})
+
+const unplanned = (number: number, createdAt: string): BoardCard => ({
+  ...card(number, "todo", ""),
+  plan: null,
+  createdAt,
 })
 
 const keys = (numbers: ReadonlyArray<number>) => numbers.map((number) => `acme/api#${number}`)
 
 describe("board column order", () => {
-  it("orders by rank code units, then by key when ranks are equal", () => {
+  it("orders planned cards by rank code units, then by key when ranks are equal", () => {
     // "Zz" is the key fractional-indexing generates before "a0", so it sorts first by code unit
     // although a locale-aware comparison puts it last.
     const cards = [
@@ -36,5 +42,16 @@ describe("board column order", () => {
       card(5, "done", "a0"),
     ]
     expect(columnCards(cards, "todo").map((c) => c.key)).toEqual(keys([4, 1, 2, 3]))
+  })
+
+  it("lists planned cards first, then cards without a plan, most recently created first", () => {
+    const cards = [
+      unplanned(7, "2026-10-01T00:00:00Z"),
+      card(2, "todo", "a1"),
+      unplanned(9, "2026-10-03T00:00:00Z"),
+      unplanned(6, "2026-10-01T00:00:00Z"),
+      card(1, "todo", "a0"),
+    ]
+    expect(columnCards(cards, "todo").map((c) => c.key)).toEqual(keys([1, 2, 9, 6, 7]))
   })
 })

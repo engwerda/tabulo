@@ -42,7 +42,6 @@ import {
 } from "./board.ts"
 import { BoardStore, makeBoardStore } from "./board-store.ts"
 import { createBoard, deleteBoard, listBoards, updateBoard } from "./boards.ts"
-import { CardRanks, makeCardRanks } from "./card-ranks.ts"
 import { loadConfig } from "./config.ts"
 import { loadDashboardSections } from "./dashboard.ts"
 import { EpicsConfig, loadEpics } from "./epics.ts"
@@ -204,7 +203,7 @@ export const createApp = (dependencies: Dependencies) => {
     program: Effect.Effect<
       Response,
       AppError,
-      BoardConfig | BoardStore | CardRanks | EpicsConfig | ForgejoClient | PlanStore | SessionStore
+      BoardConfig | BoardStore | EpicsConfig | ForgejoClient | PlanStore | SessionStore
     >,
   ): Promise<Response> => {
     const exit = await Effect.runPromiseExit(
@@ -218,7 +217,6 @@ export const createApp = (dependencies: Dependencies) => {
           Effect.provideService(SessionStore, makeSessionStore(c.env.DB, config.tokenKey)),
           Effect.provideService(BoardConfig, config.board),
           Effect.provideService(EpicsConfig, { label: config.epicLabel }),
-          Effect.provideService(CardRanks, makeCardRanks(c.env.DB)),
           Effect.provideService(BoardStore, makeBoardStore(c.env.DB)),
           Effect.provideService(PlanStore, makePlanStore(c.env.DB)),
         )
@@ -382,8 +380,8 @@ export const createApp = (dependencies: Dependencies) => {
     run(
       c,
       Effect.flatMap(parseBoardQuery(c.req.query("org"), c.req.query("board")), (query) =>
-        withAccessToken(getCookie(c, SESSION_COOKIE), (token, session) =>
-          loadBoard(token, session.user.login, query).pipe(Effect.map((board) => c.json(board))),
+        withAccessToken(getCookie(c, SESSION_COOKIE), (token) =>
+          loadBoard(token, query).pipe(Effect.map((board) => c.json(board))),
         ),
       ),
     ),
@@ -492,11 +490,7 @@ export const createApp = (dependencies: Dependencies) => {
         token: AccessToken,
         login: string,
         request: A,
-      ) => Effect.Effect<
-        R,
-        AppError,
-        BoardConfig | BoardStore | CardRanks | ForgejoClient | PlanStore
-      >,
+      ) => Effect.Effect<R, AppError, BoardConfig | BoardStore | ForgejoClient | PlanStore>,
     ) =>
     (c: AppContext) =>
       run(

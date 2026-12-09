@@ -1,4 +1,5 @@
 import { Clock, Context, Effect, Schema } from "effect"
+import { compareRanks, type RankedKey, rankBetween, rankSuffix } from "../shared/card-order.ts"
 import { PlanChanged } from "./errors.ts"
 
 const RepoIdNumber = Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.brand("RepoId"))
@@ -23,9 +24,9 @@ export type StoredPlan = {
   readonly points: number | null
 }
 
-/** Where a placement puts the issue. #23 lets `to` name a sprint. */
+/** Where a placement puts the issue: a planned or active sprint, or null for the backlog. */
 export type Placement = {
-  readonly to: null
+  readonly to: SprintId | null
   /** Where the client showed it: the compare and swap of P6. */
   readonly from: SprintId | null
   readonly rank: string
@@ -242,3 +243,35 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
       }),
   }
 }
+
+/** A neighbour of a drop with a plan: its card key, its issue, and its rank. */
+export type RankedNeighbour = RankedIssue & RankedKey
+
+/**
+ * The rank the Order rule gives `moved` when it is dropped between `lower` and `upper`, the
+ * planned issues shown directly above and below the drop: directly after `lower` and before the
+ * next rank at or above it, or with nothing above, directly before `upper` and after the next
+ * rank at or below it, so issues the user cannot see keep their places. With neither, `current`,
+ * or a rank after every other when the issue has no plan. Undefined when `upper` does not sort
+ * after `lower`, or when a neighbour shares its rank with another plan, which leaves no rank
+ * between them.
+ */
+export const placementRank = (
+  org: string,
+  moved: PlanIssue,
+  drop: {
+    readonly lower: RankedNeighbour | null
+    readonly upper: RankedNeighbour | null
+    readonly current: string | null
+  },
+) =>
+  Effect.gen(function* () {
+    const { lower, upper, current } = drop
+    if (lower !== null && upper !== null && compareRanks(lower, upper) >= 0) return undefined
+    const store = yield* PlanStore
+    const seek = (where: RankSeek) => store.neighbourRank(org, moved, where)
+    const suffix = rankSuffix(moved)
+    if (lower !== null) return rankBetween(lower.rank, yield* seek({ above: lower }), suffix)
+    if (upper !== null) return rankBetween(yield* seek({ below: upper }), upper.rank, suffix)
+    return current ?? rankBetween(yield* seek("last"), null, suffix)
+  })

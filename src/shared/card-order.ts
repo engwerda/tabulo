@@ -1,56 +1,38 @@
 import { generateKeyBetween } from "fractional-indexing"
 
-/** A card's place on the board: its column and its rank within the column. */
-export type CardPlace = { readonly column: string; readonly rank: string }
+/** An issue with a place in the organization's one order: its card key and its plan's rank. */
+export type RankedKey = { readonly key: string; readonly rank: string }
 
 /**
- * Board order within a column: by rank, then by key. Ranks are fractional-indexing keys, which
+ * The order of planned issues: by rank, then by key. Ranks are fractional-indexing keys, which
  * sort by code unit, so localeCompare would misorder them. Concurrent writers can store equal
  * ranks, and the key keeps their order the same for everyone.
  */
-export const compareCardOrder = (
-  a: { readonly rank: string; readonly key: string },
-  b: { readonly rank: string; readonly key: string },
-) => {
+export const compareRanks = (a: RankedKey, b: RankedKey) => {
   if (a.rank !== b.rank) return a.rank < b.rank ? -1 : 1
   return a.key < b.key ? -1 : a.key > b.key ? 1 : 0
 }
 
-/** Where a card is dropped: the cards shown directly above and below it, if any. */
-export type CardDrop = {
-  readonly movedKey: string
-  readonly column: string
-  readonly afterKey: string | null
-  readonly beforeKey: string | null
+/** A card or plan item as the order sees it. */
+type OrderedCard = {
+  readonly key: string
+  readonly createdAt: string
+  readonly plan: { readonly rank: string } | null
 }
 
 /**
- * The rank that puts the moved card directly after `afterKey` in the column's order across the
- * whole organization, or at the top when `afterKey` is null. Cards the dropper cannot see keep
- * their places. Undefined when the neighbours do not match `places`: the dropper's board is
- * out of date.
+ * The order of a board column and of a plan's lists: planned cards by rank and key, then cards
+ * without a plan, most recently created first.
  */
-export const rankForDrop = (
-  places: ReadonlyMap<string, CardPlace>,
-  drop: CardDrop,
-): string | undefined => {
-  const neighbour = (key: string | null) => {
-    if (key === null) return null
-    const place = places.get(key)
-    return place?.column === drop.column ? { key, rank: place.rank } : undefined
+export const compareCardOrder = (a: OrderedCard, b: OrderedCard) => {
+  if (a.plan !== null && b.plan !== null) {
+    return compareRanks({ key: a.key, rank: a.plan.rank }, { key: b.key, rank: b.plan.rank })
   }
-  const after = neighbour(drop.afterKey)
-  const before = neighbour(drop.beforeKey)
-  if (after === undefined || before === undefined) return undefined
-  if (after !== null && before !== null && compareCardOrder(before, after) <= 0) return undefined
-  const lower = after?.rank ?? null
-  let upper: string | null = null
-  for (const [key, place] of places) {
-    if (key === drop.movedKey || place.column !== drop.column) continue
-    if (lower !== null && place.rank <= lower) continue
-    if (upper === null || place.rank < upper) upper = place.rank
-  }
-  return generateKeyBetween(lower, upper)
+  if (a.plan !== null || b.plan !== null) return a.plan !== null ? -1 : 1
+  return (
+    Date.parse(b.createdAt) - Date.parse(a.createdAt) ||
+    (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+  )
 }
 
 const BASE_62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -94,4 +76,47 @@ export const rankBetween = (lower: string | null, upper: string | null, suffix: 
     if (upper === null || !upper.startsWith(middle)) return middle + suffix
     below = middle
   }
+}
+
+/**
+ * The end of an optimistic rank. The server ends a rank in the issue's own suffix, which needs
+ * its repository's id; any base 62 digits that do not end in 0 serve until its answer comes.
+ */
+const OPTIMISTIC_SUFFIX = "V"
+
+const lowest = (ranks: ReadonlyArray<string>) =>
+  ranks.reduce<string | null>((low, rank) => (low === null || rank < low ? rank : low), null)
+
+const highest = (ranks: ReadonlyArray<string>) =>
+  ranks.reduce<string | null>((high, rank) => (high === null || rank > high ? rank : high), null)
+
+/**
+ * The rank a drop shows until the server answers, worked out as the server ranks it among
+ * `others`, the plans the client has besides the dropped issue's: directly after `after` and
+ * before the next rank at or above it, or with nothing above, directly before `before` and
+ * after the next rank at or below it. With neither, `current`, or a rank after every other when
+ * the issue has none. Undefined when the server answers 409 instead: `before` does not sort after
+ * `after`, or a neighbour shares its rank with another plan, which leaves no rank between them.
+ */
+export const optimisticRank = (
+  others: ReadonlyArray<RankedKey>,
+  drop: {
+    readonly after: RankedKey | null
+    readonly before: RankedKey | null
+    readonly current: string | null
+  },
+): string | undefined => {
+  const { after, before, current } = drop
+  if (after !== null && before !== null && compareRanks(after, before) >= 0) return undefined
+  const ranksBeside = (shown: RankedKey) =>
+    others.filter((other) => other.key !== shown.key).map((other) => other.rank)
+  if (after !== null) {
+    const upper = lowest(ranksBeside(after).filter((rank) => rank >= after.rank))
+    return rankBetween(after.rank, upper, OPTIMISTIC_SUFFIX)
+  }
+  if (before !== null) {
+    const lower = highest(ranksBeside(before).filter((rank) => rank <= before.rank))
+    return rankBetween(lower, before.rank, OPTIMISTIC_SUFFIX)
+  }
+  return current ?? rankBetween(highest(others.map((other) => other.rank)), null, OPTIMISTIC_SUFFIX)
 }

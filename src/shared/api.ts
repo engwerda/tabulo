@@ -1,4 +1,4 @@
-import { Schema, Struct } from "effect"
+import { Schema } from "effect"
 
 export const Label = Schema.Struct({ id: Schema.Number, name: Schema.String, color: Schema.String })
 
@@ -94,6 +94,17 @@ export const BoardColumn = Schema.Union([
 ])
 export type BoardColumn = typeof BoardColumn.Type
 
+/** An issue's place in the plan. */
+export const CardPlan = Schema.Struct({
+  /** Position in the organization's one plan order; sort with compareCardOrder. */
+  rank: Schema.String,
+  /** The planned or active sprint the issue is in, on any board; null in the backlog. */
+  sprint: Schema.NullOr(Schema.Number),
+  points: Schema.NullOr(Schema.Number),
+  epic: Schema.NullOr(Schema.Struct({ id: Schema.Number, title: Schema.String })),
+})
+export type CardPlan = typeof CardPlan.Type
+
 export const BoardCard = Schema.Struct({
   /** `owner/repo#number`. */
   key: Schema.String,
@@ -115,8 +126,11 @@ export const BoardCard = Schema.Struct({
   closedAt: Schema.NullOr(Schema.String),
   /** The key of the column the card is in. */
   column: Schema.String,
-  /** Position within the column; sort with compareCardOrder in card-order.ts. */
-  rank: Schema.String,
+  /**
+   * The issue's place in the organization's one order, or null for a New issue; a column sorts
+   * its cards with compareCardOrder in card-order.ts.
+   */
+  plan: Schema.NullOr(CardPlan),
   /** Why nobody can move the card, whoever is viewing; null when it can be moved. */
   readOnlyReason: Schema.NullOr(Schema.Literal("archived")),
 })
@@ -227,16 +241,18 @@ export const MoveCardRequest = Schema.Struct({
   /** The column the client showed the card in; a mismatch with Forgejo answers 409. */
   fromColumn: Schema.String,
   toColumn: Schema.String,
-  /** The key of the card shown directly above the drop, or null at the top of the column. */
+  /**
+   * The planned cards shown directly above and below the drop, or null. A drop among the cards
+   * without a plan names the column's last planned card as `afterKey` and null as `beforeKey`.
+   */
   afterKey: Schema.NullOr(Schema.String),
-  /** The key of the card shown directly below the drop, or null at the bottom. */
   beforeKey: Schema.NullOr(Schema.String),
 })
 export type MoveCardRequest = typeof MoveCardRequest.Type
 
 export const MoveCardResult = Schema.Struct({
   card: BoardCard,
-  /** False when Forgejo applied the move but Tabulo could not store the card's rank. */
+  /** False when Forgejo applied the move but Tabulo could not store the card's plan. */
   orderSaved: Schema.Boolean,
 })
 export type MoveCardResult = typeof MoveCardResult.Type
@@ -248,13 +264,15 @@ export const CreateCardRequest = Schema.Struct({
   title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(255)),
   /** A Todo or Status column key; Done is refused. */
   column: Schema.String,
+  /** The first planned card the client shows in the column, or null. */
+  beforeKey: Schema.NullOr(Schema.String),
 })
 export type CreateCardRequest = typeof CreateCardRequest.Type
 
 export const CreateCardResult = Schema.Struct({
-  /** The new card, ranked at the top of its column. */
+  /** The new card, whose plan ranks it first in its column. */
   card: BoardCard,
-  /** False when Forgejo created the issue but Tabulo could not store the card's rank. */
+  /** False when Forgejo created the issue but Tabulo could not store the card's plan. */
   orderSaved: Schema.Boolean,
 })
 export type CreateCardResult = typeof CreateCardResult.Type
@@ -383,24 +401,9 @@ export const Sprint = Schema.Struct({
 })
 export type Sprint = typeof Sprint.Type
 
-/** An issue's place in the plan. */
-export const CardPlan = Schema.Struct({
-  /** Position in the organization's one plan order; sort with compareCardOrder. */
-  rank: Schema.String,
-  /** The planned or active sprint the issue is in, on any board; null in the backlog. */
-  sprint: Schema.NullOr(Schema.Number),
-  points: Schema.NullOr(Schema.Number),
-  epic: Schema.NullOr(Schema.Struct({ id: Schema.Number, title: Schema.String })),
-})
-export type CardPlan = typeof CardPlan.Type
-
-/** An issue on the Plan page: a board card without its column rank, and its plan or null. */
-export const PlanItem = Schema.Struct({
-  ...Struct.omit(BoardCard.fields, ["rank"]),
-  /** Null for a New issue, which has no plan. */
-  plan: Schema.NullOr(CardPlan),
-})
-export type PlanItem = typeof PlanItem.Type
+/** An issue on the Plan page is a board card: its plan, or null for a New issue. */
+export const PlanItem = BoardCard
+export type PlanItem = BoardCard
 
 export const Plan = Schema.Struct({
   org: Schema.String,

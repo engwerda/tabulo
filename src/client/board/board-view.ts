@@ -1,5 +1,5 @@
-import type { Board, BoardCard } from "../../shared/api.ts"
-import { compareCardOrder, rankForDrop } from "../../shared/card-order.ts"
+import type { Board, BoardCard, CardPlan } from "../../shared/api.ts"
+import { compareCardOrder, optimisticRank, type RankedKey } from "../../shared/card-order.ts"
 
 // Organization names compare without regard to case, and the board's own `org` is lowercased
 // while the address keeps the case it was typed in.
@@ -12,7 +12,7 @@ export const boardListQueryKey = (org: string) => ["boards", org] as const
 
 export const boardWriteKey = (org: string) => ["board-write", org.toLowerCase()] as const
 
-/** Every card of a column in board order. */
+/** Every card of a column in the organization's one order. */
 export const columnCards = (cards: ReadonlyArray<BoardCard>, column: string) =>
   cards.filter((card) => card.column === column).sort(compareCardOrder)
 
@@ -126,7 +126,10 @@ export const filterChoices = (cards: ReadonlyArray<BoardCard>) => {
   }
 }
 
-/** Where a card goes: a column, and the cards shown directly above and below it there. */
+/**
+ * Where a card goes: a column, and the planned cards shown directly above and below it there,
+ * as `plannedMove` names them.
+ */
 export type CardMove = {
   readonly key: string
   readonly toColumn: string
@@ -167,22 +170,61 @@ export const neighboursAfterDrop = (
 }
 
 /**
+ * The move with the planned cards around the drop as its neighbours, given the cards shown
+ * directly above and below it. Cards without a plan have no place to drop between, so a drop
+ * below one lands directly after the column's last planned card, and a card without a plan below
+ * the drop is no neighbour.
+ */
+export const plannedMove = (cards: ReadonlyArray<BoardCard>, move: CardMove): CardMove => {
+  const planned = (key: string | null) =>
+    key !== null && cards.some((card) => card.key === key && card.plan !== null)
+  if (move.afterKey !== null && !planned(move.afterKey)) {
+    const last = columnCards(cards, move.toColumn).findLast(
+      (card) => card.plan !== null && card.key !== move.key,
+    )
+    return { ...move, afterKey: last?.key ?? null, beforeKey: null }
+  }
+  return planned(move.beforeKey) ? move : { ...move, beforeKey: null }
+}
+
+const NEW_PLAN = { sprint: null, points: null, epic: null } as const
+
+/**
+ * The card's plan once the server has applied `move`, ranked by `optimisticRank` among the
+ * board's planned cards. Undefined when the move does not fit the board, as the server then
+ * answers 409: a neighbour without a plan or in another column, or no rank that fits.
+ */
+const movedPlan = (board: Board, move: CardMove): CardPlan | undefined => {
+  const moved = board.cards.find((card) => card.key === move.key)
+  if (moved === undefined) return undefined
+  const others = board.cards.flatMap(
+    (card): Array<RankedKey> =>
+      card.plan === null || card.key === move.key ? [] : [{ key: card.key, rank: card.plan.rank }],
+  )
+  const neighbour = (key: string | null) => {
+    if (key === null) return null
+    const card = board.cards.find((each) => each.key === key && each.column === move.toColumn)
+    return card?.plan == null ? undefined : { key, rank: card.plan.rank }
+  }
+  const after = neighbour(move.afterKey)
+  const before = neighbour(move.beforeKey)
+  if (after === undefined || before === undefined) return undefined
+  const rank = optimisticRank(others, { after, before, current: moved.plan?.rank ?? null })
+  return rank === undefined ? undefined : { ...(moved.plan ?? NEW_PLAN), rank }
+}
+
+/**
  * The board as it will look once the server has applied `move`, ranked by the server's rule.
  * Unchanged when the move does not fit the board.
  */
 export const applyMove = (board: Board, move: CardMove, now: string): Board => {
-  const rank = rankForDrop(new Map(board.cards.map((card) => [card.key, card] as const)), {
-    movedKey: move.key,
-    column: move.toColumn,
-    afterKey: move.afterKey,
-    beforeKey: move.beforeKey,
-  })
-  if (rank === undefined) return board
+  const plan = movedPlan(board, move)
+  if (plan === undefined) return board
   const closed = move.toColumn === "done"
   return replaceCard(board, move.key, (card) => ({
     ...card,
     column: move.toColumn,
-    rank,
+    plan,
     state: closed ? "closed" : "open",
     closedAt: closed ? (card.closedAt ?? now) : null,
   }))
@@ -199,8 +241,8 @@ export const revertMove = (board: Board, before: BoardCard): Board => {
     cards: board.cards.flatMap((card) => {
       if (card.key !== before.key) return [card]
       if (!shown) return []
-      const { column, rank, state, closedAt } = before
-      return [{ ...card, column, rank, state, closedAt }]
+      const { column, plan, state, closedAt } = before
+      return [{ ...card, column, plan, state, closedAt }]
     }),
   }
 }
@@ -211,7 +253,10 @@ export const replaceCard = (board: Board, key: string, change: (card: BoardCard)
 })
 
 const samePlacement = (a: BoardCard, b: BoardCard) =>
-  a.column === b.column && a.rank === b.rank && a.state === b.state && a.closedAt === b.closedAt
+  a.column === b.column &&
+  a.plan?.rank === b.plan?.rank &&
+  a.state === b.state &&
+  a.closedAt === b.closedAt
 
 export const sameKeys = (a: ReadonlyArray<{ key: string }>, b: ReadonlyArray<{ key: string }>) =>
   a.length === b.length && a.every((column, index) => column.key === b[index]?.key)
@@ -249,8 +294,8 @@ export const heldBoard = (
     const now = liveCards.get(card.key)
     if (now === undefined || visible(card) !== visible(now)) return card
     if (samePlacement(card, now)) return now
-    const { column, rank, state, closedAt } = card
-    const placed = { ...now, column, rank, state, closedAt }
+    const { column, plan, state, closedAt } = card
+    const placed = { ...now, column, plan, state, closedAt }
     return sameFields(placed, card) ? card : placed
   })
   const board = { ...live, columns: held.columns, allColumns: held.allColumns }

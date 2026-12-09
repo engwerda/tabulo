@@ -425,7 +425,7 @@ describe("applySavedBoard", () => {
     updatedAt: "2026-11-01T00:00:00Z",
     closedAt: null,
     column,
-    rank: "a0",
+    plan: null,
     readOnlyReason: null,
   })
   const loaded: Board = {

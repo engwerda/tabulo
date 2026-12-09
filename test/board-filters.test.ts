@@ -27,7 +27,7 @@ const card = (number: number, fields: Partial<BoardCard> = {}): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: null,
   column: "todo",
-  rank: "a0",
+  plan: null,
   readOnlyReason: null,
   ...fields,
 })

@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
+import type { CardPlan, Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import {
@@ -25,7 +26,7 @@ import { defaultBoardRepos, signIn, tabulo } from "./harness.ts"
 type Card = {
   key: string
   column: string
-  rank: string
+  plan: CardPlan | null
   labels: Array<{ name: string }>
   readOnlyReason: string | null
 }
@@ -40,7 +41,7 @@ beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM oauth_states"),
-    env.DB.prepare("DELETE FROM card_ranks"),
+    env.DB.prepare("DELETE FROM issue_plans"),
     env.DB.prepare("DELETE FROM boards"),
   ])
 })
@@ -149,7 +150,7 @@ describe("GET /api/board", () => {
         updatedAt: "2026-11-01T08:00:00Z",
         closedAt: null,
         column: "todo",
-        rank: expect.any(String),
+        plan: null,
         readOnlyReason: null,
       },
       {
@@ -168,7 +169,7 @@ describe("GET /api/board", () => {
         updatedAt: "2026-11-06T10:00:00Z",
         closedAt: null,
         column: "Status/In Progress",
-        rank: expect.any(String),
+        plan: null,
         readOnlyReason: null,
       },
       expect.objectContaining({
@@ -198,7 +199,7 @@ describe("GET /api/board", () => {
         updatedAt: "2026-11-01T08:00:00Z",
         closedAt: null,
         column: "Status/Review",
-        rank: expect.any(String),
+        plan: null,
         readOnlyReason: null,
       },
     ])
@@ -394,10 +395,10 @@ const writes = (forgejo: ReturnType<typeof createFakeForgejo>) =>
     .filter((r) => r.method !== "GET" && r.path.startsWith("/api/v1/"))
     .map((r) => ({ method: r.method, path: r.path, body: r.json }))
 
-const rankRows = async () =>
+const planRows = async () =>
   (
     await env.DB.prepare(
-      "SELECT org, issue_key, column_key, rank, updated_at, updated_by FROM card_ranks ORDER BY issue_key",
+      "SELECT org, repo_id, number, rank, sprint_id, updated_at, updated_by FROM issue_plans ORDER BY repo_id, number",
     ).all()
   ).results
 
@@ -618,7 +619,7 @@ describe("POST /api/board/move", () => {
     )
     expect(labelNames(forgejo.issue("acme", "api", 3))).toEqual(["Status/In Progress"])
     expect(forgejo.issue("acme", "api", 3)?.state).toBe("closed")
-    expect(await rankRows()).toEqual([])
+    expect(await planRows()).toEqual([])
   })
 
   it("moving to Todo removes each status column label, an organization label by name, and keeps the others", async () => {
@@ -703,7 +704,7 @@ describe("POST /api/board/move", () => {
     expect(response.status).toBe(403)
     expect(forgejo.issue("acme", "api", 3)?.state).toBe("closed")
     expect(writes(forgejo).filter((write) => write.method === "PATCH")).toEqual([])
-    expect(await rankRows()).toEqual([])
+    expect(await planRows()).toEqual([])
   })
 
   it("removes a repository's non-exclusive label with a column's name when the card moves to another column", async () => {
@@ -743,7 +744,7 @@ describe("POST /api/board/move", () => {
 
     expect(response.status).toBe(200)
     expect(labelNames(forgejo.issue("acme", "web", 9))).toEqual(["Status/In Progress"])
-    expect(await rankRows()).toMatchObject([{ issue_key: "acme/web#9", updated_by: "grace" }])
+    expect(await planRows()).toMatchObject([{ number: 9, updated_by: "grace" }])
   })
 
   it("refuses arranging to someone outside the organization and shows them the board read-only", async () => {
@@ -753,14 +754,14 @@ describe("POST /api/board/move", () => {
       number: 6,
       toColumn: "todo",
     })
-    const before = await rankRows()
+    const before = await planRows()
     const outsiderCookie = await signIn(call, forgejo, "linus")
 
     const reorder = await move({ repo: "api", number: 1, toColumn: "todo" }, outsiderCookie)
 
     expect(reorder.status).toBe(403)
     expect(writes(forgejo)).toEqual([])
-    expect(await rankRows()).toEqual(before)
+    expect(await planRows()).toEqual(before)
     expect((await board(outsiderCookie)).viewerCanArrange).toBe(false)
     expect((await board()).viewerCanArrange).toBe(true)
   })
@@ -774,14 +775,14 @@ describe("POST /api/board/move", () => {
     forgejo.renameUser("grace", "linus")
 
     const shown = await call("/api/board?org=acme", { headers: { cookie: outsiderCookie } })
-    const before = await rankRows()
+    const before = await planRows()
     const reorder = await move({ repo: "api", number: 1, toColumn: "todo" }, outsiderCookie)
 
     expect(shown.status).toBe(200)
     expect(((await shown.json()) as BoardBody).viewerCanArrange).toBe(false)
     expect(reorder.status).toBe(403)
     expect(writes(forgejo)).toEqual([])
-    expect(await rankRows()).toEqual(before)
+    expect(await planRows()).toEqual(before)
   })
 
   it("shows the cards of an archived repository read-only and refuses to move them", async () => {
@@ -792,7 +793,7 @@ describe("POST /api/board/move", () => {
     const { forgejo, cookie, move, board } = await boardSession({ orgs: [org] })
 
     const view = await board(cookie, "api,old")
-    const before = await rankRows()
+    const before = await planRows()
     const response = await move({
       repo: "old",
       number: 1,
@@ -803,7 +804,7 @@ describe("POST /api/board/move", () => {
     expect(view.cards.find((card) => card.key === "acme/api#1")?.readOnlyReason).toBe(null)
     expect(response.status).toBe(403)
     expect(writes(forgejo)).toEqual([])
-    expect(await rankRows()).toEqual(before)
+    expect(await planRows()).toEqual(before)
   })
 
   it("answers 403 and keeps the order when Forgejo refuses the write", async () => {
@@ -813,7 +814,7 @@ describe("POST /api/board/move", () => {
       number: 6,
       toColumn: "todo",
     })
-    const before = await rankRows()
+    const before = await planRows()
 
     const response = await move({
       repo: "api",
@@ -823,7 +824,7 @@ describe("POST /api/board/move", () => {
 
     expect(response.status).toBe(403)
     expect(writes(forgejo).map((write) => write.method)).toEqual(["DELETE"])
-    expect(await rankRows()).toEqual(before)
+    expect(await planRows()).toEqual(before)
     expect(labelNames(forgejo.issue("acme", "api", 2))).toEqual(["Kind/Bug", "Status/In Progress"])
   })
 
@@ -845,32 +846,45 @@ describe("POST /api/board/move", () => {
 
     expect(response.status).toBe(400)
     expect(writes(forgejo)).toEqual([])
-    expect(await rankRows()).toEqual([])
+    expect(await planRows()).toEqual([])
   })
 
-  it("keeps the move in Forgejo and says so when the order cannot be saved", async () => {
-    const { forgejo, move } = await boardSession({}, { DB: failingRankWrites(env.DB) })
+  it.each([
+    ["D1 fails", "fail"],
+    ["D1 refuses the placement, as when the plan changed meanwhile", "refuse"],
+  ] as const)("keeps the move in Forgejo and says so when %s", async (_, outcome) => {
+    const { forgejo, move } = await boardSession({}, { DB: placingPlans(outcome, env.DB) })
 
     const response = await move({ repo: "api", number: 2, toColumn: "Status/Review" })
 
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({
-      card: { key: "acme/api#2", column: "Status/Review" },
+      card: { key: "acme/api#2", column: "Status/Review", plan: null },
       orderSaved: false,
     })
     expect(labelNames(forgejo.issue("acme", "api", 2))).toEqual(["Kind/Bug", "Status/Review"])
-    expect(await rankRows()).toEqual([])
+    expect(await planRows()).toEqual([])
   })
 })
 
-/** A D1 database whose card_ranks writes fail, as when D1 is unavailable. */
-const failingRankWrites = (db: D1Database): D1Database =>
+/**
+ * A D1 database whose plan placements fail, as when D1 is unavailable, or store nothing, as when
+ * the placement's statement refuses it because the plan changed since it was read.
+ */
+const placingPlans = (outcome: "fail" | "refuse", db: D1Database): D1Database =>
   new Proxy(db, {
     get: (target, property) => {
       if (property === "prepare") {
         return (sql: string) =>
-          sql.includes("INSERT INTO card_ranks")
-            ? { bind: () => ({ run: () => Promise.reject(new Error("D1 is unavailable")) }) }
+          sql.startsWith("INSERT INTO issue_plans")
+            ? {
+                bind: () => ({
+                  first: () =>
+                    outcome === "fail"
+                      ? Promise.reject(new Error("D1 is unavailable"))
+                      : Promise.resolve(null),
+                }),
+              }
             : target.prepare(sql)
       }
       const value: unknown = Reflect.get(target, property)
@@ -878,119 +892,166 @@ const failingRankWrites = (db: D1Database): D1Database =>
     },
   })
 
+/** The keys of a column's cards in the order the board answers them. */
 const columnOrder = (body: BoardBody, column: string) =>
-  body.cards
-    .filter((card) => card.column === column)
-    .sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.key < b.key ? -1 : 1))
-    .map((card) => card.key)
+  body.cards.filter((card) => card.column === column).map((card) => card.key)
 
+// Todo holds api#1, api#2, web#1, and web#2, created on different days; In Progress holds web#3
+// and Review api#3.
 const orderOrg = () =>
   acme([
     boardRepo("api", {
       writers: ["ada", "grace"],
       issues: [
-        boardIssue("api", 1, { updated_at: "2026-11-04T00:00:00Z" }),
-        boardIssue("api", 2, { updated_at: "2026-11-01T00:00:00Z" }),
+        boardIssue("api", 1, { created_at: "2026-11-04T00:00:00Z" }),
+        boardIssue("api", 2, { created_at: "2026-11-01T00:00:00Z" }),
+        boardIssue("api", 3, { created_at: "2026-10-20T00:00:00Z", labels: [review] }),
       ],
     }),
     boardRepo("web", {
       writers: ["ada", "grace"],
       issues: [
-        boardIssue("web", 1, { updated_at: "2026-11-05T00:00:00Z" }),
-        boardIssue("web", 2, { updated_at: "2026-11-03T00:00:00Z" }),
-        boardIssue("web", 3, { labels: [inProgress] }),
+        boardIssue("web", 1, { created_at: "2026-11-05T00:00:00Z" }),
+        boardIssue("web", 2, { created_at: "2026-11-03T00:00:00Z" }),
+        boardIssue("web", 3, { created_at: "2026-10-25T00:00:00Z", labels: [inProgress] }),
       ],
     }),
   ])
 
-describe("card order", () => {
-  it("keeps the ranks of a repository whose issues do not fit in the pages it reads", async () => {
-    const issues = Array.from({ length: 101 }, (_, index) => boardIssue("api", index + 1))
-    const { board } = await boardSession({
-      orgs: [acme([boardRepo("api", { issues })])],
-      maxPageSize: 1,
-    })
-    await env.DB.prepare(
-      `INSERT INTO card_ranks (org, issue_key, column_key, rank, updated_at, updated_by)
-       VALUES ('acme', 'acme/api#101', 'todo', 'a0', 0, 'ada')`,
-    ).run()
-
-    const shown = await board(undefined, "api")
-
-    expect(shown.cards.map((card) => card.key)).not.toContain("acme/api#101")
-    expect(await rankRows()).toContainEqual(
-      expect.objectContaining({ issue_key: "acme/api#101", column_key: "todo", rank: "a0" }),
-    )
-  })
-
-  it("ranks unranked cards on read after the organization's stored order, newest first", async () => {
-    const { board } = await boardSession({ orgs: [orderOrg()] })
-
-    await board(undefined, "web")
-    const view = await board(undefined, "api")
-
-    expect(view.cards.every((card) => typeof card.rank === "string")).toBe(true)
-    const rows = await rankRows()
-    expect(
-      [...rows]
-        .filter((row) => row.column_key === "todo")
-        .sort((a, b) => (String(a.rank) < String(b.rank) ? -1 : 1))
-        .map((row) => row.issue_key),
-    ).toEqual(["acme/web#1", "acme/web#2", "acme/api#1", "acme/api#2"])
-    for (const card of view.cards) {
-      expect(rows.find((row) => row.issue_key === card.key)).toMatchObject({
-        column_key: card.column,
-        rank: card.rank,
-      })
+/** A board session over `orderOrg` with `plan` placing Todo cards one after another. */
+const orderSession = async () => {
+  const context = await boardSession({ orgs: [orderOrg()] })
+  const plan = async (cards: ReadonlyArray<[repo: string, number: number]>) => {
+    let afterKey: string | null = null
+    for (const [repo, number] of cards) {
+      const response = await context.move({ repo, number, toColumn: "todo", afterKey })
+      expect(response.status).toBe(200)
+      afterKey = `acme/${repo}#${number}`
     }
+  }
+  const planFor = async (key: string) => {
+    const answer = (await (
+      await context.call("/api/plan?org=acme", { headers: { cookie: context.cookie } })
+    ).json()) as Plan
+    return answer.items.find((item) => item.key === key)?.plan ?? null
+  }
+  return { ...context, plan, planFor }
+}
+
+describe("card order", () => {
+  it("lists a column's planned cards in plan order, then the others newest first, and the read writes nothing", async () => {
+    const { board, plan } = await orderSession()
+    const unplanned = await board()
+    await plan([
+      ["web", 2],
+      ["api", 2],
+    ])
+    const before = await planRows()
+
+    const view = await board()
+
+    expect(columnOrder(unplanned, "todo")).toEqual([
+      "acme/web#1",
+      "acme/api#1",
+      "acme/web#2",
+      "acme/api#2",
+    ])
+    expect(columnOrder(view, "todo")).toEqual([
+      "acme/web#2",
+      "acme/api#2",
+      "acme/web#1",
+      "acme/api#1",
+    ])
+    expect(view.cards.find((card) => card.key === "acme/web#2")?.plan).toEqual({
+      rank: expect.any(String),
+      sprint: null,
+      points: null,
+      epic: null,
+    })
+    expect(view.cards.find((card) => card.key === "acme/web#1")?.plan).toBeNull()
+    expect(view.cards.some((card) => "rank" in card)).toBe(false)
+    expect(await planRows()).toEqual(before)
   })
 
-  it("re-ranks a card moved in Forgejo and forgets issues gone from the selected repositories only", async () => {
-    const org = orderOrg()
-    const { forgejo, clock, board } = await boardSession({ orgs: [org] })
-    await board()
-    clock.advance(60_000)
-    const issue = forgejo.issue("acme", "api", 1)
-    if (issue === undefined) throw new Error("fixture has no acme/api#1")
-    issue.labels = [inProgress]
-    const api = forgejo.issue("acme", "api", 2)
-    if (api === undefined) throw new Error("fixture has no acme/api#2")
-    api.state = "closed"
-    api.closed_at = "2026-09-01T00:00:00Z"
-    const before = await rankRows()
-
-    const view = await board(undefined, "api")
-
-    expect(view.cards.map((card) => card.key)).toEqual(["acme/api#1"])
-    const after = await rankRows()
-    expect(after.map((row) => row.issue_key)).toEqual([
-      "acme/api#1",
-      "acme/web#1",
-      "acme/web#2",
-      "acme/web#3",
+  it("ranks a card dropped between two planned cards between them, as the Plan page shows", async () => {
+    const { move, board, plan, planFor } = await orderSession()
+    await plan([
+      ["web", 1],
+      ["api", 1],
     ])
-    const webRows = (rows: typeof after) =>
-      rows.filter((row) => String(row.issue_key).startsWith("acme/web"))
-    expect(webRows(after)).toEqual(webRows(before))
-    expect(columnOrder(await board(undefined, "api,web"), "Status/In Progress")).toEqual([
+
+    const response = await move({
+      repo: "web",
+      number: 3,
+      toColumn: "todo",
+      afterKey: "acme/web#1",
+      beforeKey: "acme/api#1",
+    })
+
+    expect(response.status).toBe(200)
+    const [above, moved, below] = await Promise.all(
+      ["acme/web#1", "acme/web#3", "acme/api#1"].map(planFor),
+    )
+    expect(above !== null && moved !== null && below !== null).toBe(true)
+    expect((above?.rank ?? "") < (moved?.rank ?? "")).toBe(true)
+    expect((moved?.rank ?? "") < (below?.rank ?? "")).toBe(true)
+    expect(((await response.json()) as CardResult).card).toMatchObject({
+      column: "todo",
+      plan: moved,
+    })
+    expect(columnOrder(await board(), "todo")).toEqual([
+      "acme/web#1",
       "acme/web#3",
       "acme/api#1",
+      "acme/web#2",
+      "acme/api#2",
+    ])
+  })
+
+  it("puts a card dropped after the column's last planned card directly after it, which takes it out of New", async () => {
+    const { move, board, plan, planFor } = await orderSession()
+    await plan([
+      ["web", 1],
+      ["api", 1],
+    ])
+    expect(await planFor("acme/api#2")).toBeNull()
+
+    const response = await move({
+      repo: "api",
+      number: 2,
+      toColumn: "todo",
+      afterKey: "acme/api#1",
+    })
+
+    expect(response.status).toBe(200)
+    expect(await planFor("acme/api#2")).toMatchObject({ sprint: null })
+    expect(columnOrder(await board(), "todo")).toEqual([
+      "acme/web#1",
+      "acme/api#1",
+      "acme/api#2",
+      "acme/web#2",
     ])
   })
 
   it("keeps one order for boards of different repositories while their users interleave moves", async () => {
-    const { forgejo, call, cookie, move, board } = await boardSession({ orgs: [orderOrg()] })
+    const { forgejo, call, cookie, move, board, plan } = await orderSession()
     const graceCookie = await signIn(call, forgejo, "grace")
+    await board(cookie, "api,web")
+    await plan([
+      ["web", 1],
+      ["web", 2],
+      ["api", 1],
+    ])
     const views = async () => ({
       ada: columnOrder(await board(cookie, "api,web"), "todo"),
       grace: columnOrder(await board(graceCookie, "web"), "todo"),
     })
     const tiedRanks = async () => {
-      const ranks = (await rankRows()).map((row) => `${row.column_key} ${row.rank}`)
+      const ranks = (await planRows()).map((row) => String(row.rank))
       return ranks.filter((rank, index) => ranks.indexOf(rank) !== index)
     }
     expect(await views()).toEqual({
-      ada: ["acme/web#1", "acme/api#1", "acme/web#2", "acme/api#2"],
+      ada: ["acme/web#1", "acme/web#2", "acme/api#1", "acme/api#2"],
       grace: ["acme/web#1", "acme/web#2"],
     })
 
@@ -999,9 +1060,8 @@ describe("card order", () => {
       graceCookie,
     )
     expect(graceMoves.status).toBe(200)
-    expect(await tiedRanks()).toEqual([])
     expect(await views()).toEqual({
-      ada: ["acme/web#1", "acme/web#3", "acme/api#1", "acme/web#2", "acme/api#2"],
+      ada: ["acme/web#1", "acme/web#3", "acme/web#2", "acme/api#1", "acme/api#2"],
       grace: ["acme/web#1", "acme/web#3", "acme/web#2"],
     })
 
@@ -1025,10 +1085,14 @@ describe("card order", () => {
     })
   })
 
-  it("writes only the moved card's rank", async () => {
-    const { clock, move, board } = await boardSession({ orgs: [orderOrg()] })
-    await board()
-    const before = await rankRows()
+  it("writes only the moved card's plan", async () => {
+    const { clock, move, board, plan } = await orderSession()
+    await plan([
+      ["web", 1],
+      ["api", 1],
+      ["api", 2],
+    ])
+    const before = await planRows()
     clock.advance(60_000)
 
     const response = await move({
@@ -1036,16 +1100,14 @@ describe("card order", () => {
       number: 2,
       toColumn: "todo",
       afterKey: null,
-      beforeKey: "acme/api#1",
+      beforeKey: "acme/web#1",
     })
 
     expect(response.status).toBe(200)
-    const after = await rankRows()
-    expect(after.filter((row) => row.issue_key !== "acme/api#2")).toEqual(
-      before.filter((row) => row.issue_key !== "acme/api#2"),
-    )
-    expect(after.find((row) => row.issue_key === "acme/api#2")).toMatchObject({
-      column_key: "todo",
+    const after = await planRows()
+    const others = (rows: typeof after) => rows.filter((row) => row.number !== 2)
+    expect(others(after)).toEqual(others(before))
+    expect(after.find((row) => row.number === 2)).toMatchObject({
       updated_by: "ada",
       updated_at: Date.parse("2026-11-07T09:01:00Z"),
     })
@@ -1057,51 +1119,105 @@ describe("card order", () => {
     ])
   })
 
-  it.each([
-    ["a card above that has no rank", { afterKey: "acme/api#99", beforeKey: null }],
-    ["a card above in another column", { afterKey: "acme/web#3", beforeKey: null }],
-    ["a card below in another column", { afterKey: null, beforeKey: "acme/web#3" }],
-    ["a card below that sorts above", { afterKey: "acme/api#2", beforeKey: "acme/api#1" }],
-  ])("answers 409 to %s and changes nothing", async (_, neighbours) => {
-    const { forgejo, move, board } = await boardSession({ orgs: [orderOrg()] })
-    await board()
-    const before = await rankRows()
+  it("reads each neighbour's issue once and nothing else a move did not read before", async () => {
+    const { forgejo, move, plan } = await orderSession()
+    await plan([
+      ["web", 1],
+      ["api", 1],
+    ])
+    const start = forgejo.requests.length
 
-    const response = await move({ repo: "web", number: 1, toColumn: "todo", ...neighbours })
+    const response = await move({
+      repo: "api",
+      number: 2,
+      toColumn: "todo",
+      afterKey: "acme/web#1",
+      beforeKey: "acme/api#1",
+    })
+
+    expect(response.status).toBe(200)
+    expect(
+      forgejo.requests
+        .slice(start)
+        .filter((request) => request.method === "GET")
+        .map((request) => request.path)
+        .sort(),
+    ).toEqual(
+      [
+        "/api/v1/user/orgs",
+        "/api/v1/repos/acme/api",
+        "/api/v1/repos/acme/api/issues/2",
+        "/api/v1/orgs/acme/labels",
+        "/api/v1/repos/acme/web/issues/1",
+        "/api/v1/repos/acme/api/issues/1",
+      ].sort(),
+    )
+  })
+
+  it.each([
+    ["a card above without a plan", { afterKey: "acme/web#2" }],
+    ["a card above that is no issue", { afterKey: "acme/api#99" }],
+    ["a card above in another column", { afterKey: "acme/api#3" }],
+    ["a card below in another column", { beforeKey: "acme/api#3" }],
+    ["a card below that sorts above", { afterKey: "acme/api#1", beforeKey: "acme/web#1" }],
+    ["a card that is no longer in the column the client saw", { fromColumn: "todo" }],
+  ])("answers 409 board_changed to %s and changes nothing", async (_, fields) => {
+    const { forgejo, move, plan } = await orderSession()
+    await plan([
+      ["web", 1],
+      ["api", 1],
+    ])
+    await move({ repo: "api", number: 3, toColumn: "Status/Review" })
+    const before = await planRows()
+    const start = writes(forgejo).length
+
+    const response = await move({ repo: "web", number: 3, toColumn: "todo", ...fields })
 
     expect(response.status).toBe(409)
-    expect(writes(forgejo)).toEqual([])
-    expect(await rankRows()).toEqual(before)
+    expect(await response.json()).toMatchObject({ code: "board_changed" })
+    expect(writes(forgejo).slice(start)).toEqual([])
+    expect(await planRows()).toEqual(before)
   })
 
   it.each([
     ["a repository the user cannot see", { hiddenFrom: ["grace"] }],
     ["a repository whose issues the user cannot read", { issuesHiddenFrom: ["grace"] }],
-  ])("answers a neighbour in %s as one without a rank", async (_, access) => {
+  ])("answers a neighbour in %s as one that does not exist", async (_, access) => {
     const org = orderOrg()
     org.repos.push(
       boardRepo("secret", { ...access, issues: [boardIssue("secret", 1, { title: "Plans" })] }),
     )
     const { forgejo, move, board, call } = await boardSession({ orgs: [org] })
     await board(undefined, "api,web,secret")
+    expect((await move({ repo: "secret", number: 1, toColumn: "todo" })).status).toBe(200)
     const graceCookie = await signIn(call, forgejo, "grace")
-    const before = await rankRows()
-    expect(before.find((row) => row.issue_key === "acme/secret#1")).toMatchObject({
-      column_key: "todo",
-    })
+    const before = await planRows()
+    const start = writes(forgejo).length
 
-    const statuses = []
+    const answers = []
     for (const afterKey of ["acme/secret#1", "acme/secret#2"]) {
       const response = await move(
-        { repo: "api", number: 1, toColumn: "todo", afterKey },
+        { repo: "web", number: 3, toColumn: "todo", afterKey },
         graceCookie,
       )
-      statuses.push(response.status)
+      answers.push({ status: response.status, body: await response.json() })
     }
 
-    expect(statuses).toEqual([409, 409])
+    expect(answers[0]).toEqual(answers[1])
+    expect(answers[0]).toMatchObject({ status: 409, body: { code: "board_changed" } })
+    expect(writes(forgejo).slice(start)).toEqual([])
+    expect(await planRows()).toEqual(before)
+  })
+
+  it("answers 409 to a card whose repository was renamed since the board was read", async () => {
+    const { forgejo, move } = await orderSession()
+    forgejo.renameRepo("acme", "web", "site")
+
+    const response = await move({ repo: "web", number: 3, toColumn: "todo" })
+
+    expect(response.status).toBe(409)
     expect(writes(forgejo)).toEqual([])
-    expect(await rankRows()).toEqual(before)
+    expect(await planRows()).toEqual([])
   })
 })
 
@@ -1111,25 +1227,30 @@ type CardResult = {
 }
 
 describe("POST /api/board/issues", () => {
-  it("creates an issue in a column as the user and ranks it first in that column", async () => {
-    const { forgejo, board, post } = await boardSession({ orgs: [orderOrg()] })
-    await board()
+  it("creates an issue first in its column: before the first planned card, or after every plan", async () => {
+    const { forgejo, board, post, plan, planFor } = await orderSession()
+    await plan([
+      ["web", 1],
+      ["api", 1],
+    ])
 
     const inTodo = await post("/api/board/issues", {
       org: "acme",
       repo: "api",
       title: "Write the changelog",
       column: "todo",
+      beforeKey: "acme/web#1",
     })
     const inProgressColumn = await post("/api/board/issues", {
       org: "acme",
       repo: "web",
       title: "Cache the avatars",
       column: "Status/In Progress",
+      beforeKey: null,
     })
 
     expect([inTodo.status, inProgressColumn.status]).toEqual([200, 200])
-    expect(writes(forgejo)).toEqual([
+    expect(writes(forgejo).slice(-2)).toEqual([
       {
         method: "POST",
         path: "/api/v1/repos/acme/api/issues",
@@ -1141,13 +1262,14 @@ describe("POST /api/board/issues", () => {
         body: { title: "Cache the avatars", labels: [11] },
       },
     ])
-    expect(await inTodo.json()).toEqual({
+    const created = (await inTodo.json()) as CardResult
+    expect(created).toEqual({
       card: {
-        key: "acme/api#3",
+        key: "acme/api#4",
         repo: "api",
-        number: 3,
+        number: 4,
         title: "Write the changelog",
-        url: "https://forgejo.example/acme/api/issues/3",
+        url: "https://forgejo.example/acme/api/issues/4",
         state: "open",
         labels: [],
         assignees: [],
@@ -1158,19 +1280,26 @@ describe("POST /api/board/issues", () => {
         updatedAt: "2026-11-07T09:00:00Z",
         closedAt: null,
         column: "todo",
-        rank: expect.any(String),
+        plan: { rank: expect.any(String), sprint: null, points: null, epic: null },
         readOnlyReason: null,
       },
       orderSaved: true,
     })
-    expect(await inProgressColumn.json()).toMatchObject({
+    expect(created.card.plan).toEqual(await planFor("acme/api#4"))
+    const ranks = (await planRows()).map((row) => String(row.rank)).sort()
+    const web1 = (await planFor("acme/web#1"))?.rank
+    // Directly before web#1, with no other plan between them.
+    expect(ranks.indexOf(web1 ?? "") - ranks.indexOf(created.card.plan?.rank ?? "")).toBe(1)
+    const fresh = (await inProgressColumn.json()) as CardResult
+    expect(fresh).toMatchObject({
       card: { key: "acme/web#4", column: "Status/In Progress", labels: [] },
       orderSaved: true,
     })
+    expect(ranks.at(-1)).toBe(fresh.card.plan?.rank)
     expect(labelNames(forgejo.issue("acme", "web", 4))).toEqual(["Status/In Progress"])
     const view = await board()
     expect(columnOrder(view, "todo")).toEqual([
-      "acme/api#3",
+      "acme/api#4",
       "acme/web#1",
       "acme/api#1",
       "acme/web#2",
@@ -1179,13 +1308,43 @@ describe("POST /api/board/issues", () => {
     expect(columnOrder(view, "Status/In Progress")).toEqual(["acme/web#4", "acme/web#3"])
   })
 
+  it.each([
+    ["without a plan", "acme/web#2"],
+    ["in another column", "acme/api#3"],
+    ["that is no issue", "acme/api#99"],
+  ])("ranks a new issue after every plan when beforeKey names a card %s", async (_, beforeKey) => {
+    const { move, post, plan } = await orderSession()
+    await plan([["web", 1]])
+    await move({ repo: "api", number: 3, toColumn: "Status/Review" })
+
+    const response = await post("/api/board/issues", {
+      org: "acme",
+      repo: "api",
+      title: "Write the changelog",
+      column: "todo",
+      beforeKey,
+    })
+
+    expect(response.status).toBe(200)
+    const { card } = (await response.json()) as CardResult
+    const ranks = (await planRows()).map((row) => String(row.rank)).sort()
+    expect(ranks).toHaveLength(3)
+    expect(ranks.at(-1)).toBe(card.plan?.rank)
+  })
+
   it("puts the card in Todo when Forgejo drops the status label of a user who cannot write issues", async () => {
     const { forgejo, call, post } = await boardSession()
     const graceCookie = await signIn(call, forgejo, "grace")
 
     const response = await post(
       "/api/board/issues",
-      { org: "acme", repo: "api", title: "Found a typo", column: "Status/Review" },
+      {
+        org: "acme",
+        repo: "api",
+        title: "Found a typo",
+        column: "Status/Review",
+        beforeKey: null,
+      },
       graceCookie,
     )
 
@@ -1195,9 +1354,7 @@ describe("POST /api/board/issues", () => {
       card: { key: "acme/api#7", column: "todo", author: { login: "grace" } },
       orderSaved: true,
     })
-    expect(await rankRows()).toMatchObject([
-      { issue_key: "acme/api#7", column_key: "todo", updated_by: "grace" },
-    ])
+    expect(await planRows()).toMatchObject([{ number: 7, updated_by: "grace" }])
   })
 
   it.each([
@@ -1206,6 +1363,7 @@ describe("POST /api/board/issues", () => {
     ["a title with surrounding spaces", { title: " Padded " }, 400],
     ["a title over 255 characters", { title: "x".repeat(256) }, 400],
     ["an invalid repository name", { repo: ".." }, 400],
+    ["a beforeKey of another organization", { beforeKey: "globex/api#1" }, 400],
     ["a status column the board no longer has", { column: "Status/Shipped" }, 409],
   ])("answers %s with HTTP %i and creates nothing", async (_, fields, status) => {
     const { forgejo, post } = await boardSession()
@@ -1215,6 +1373,7 @@ describe("POST /api/board/issues", () => {
       repo: "api",
       title: "New issue",
       column: "todo",
+      beforeKey: null,
       ...fields,
     })
 
@@ -1223,7 +1382,7 @@ describe("POST /api/board/issues", () => {
       expect(await response.json()).toMatchObject({ code: "board_changed" })
     }
     expect(writes(forgejo)).toEqual([])
-    expect(await rankRows()).toEqual([])
+    expect(await planRows()).toEqual([])
   })
 
   it("refuses someone outside the organization, an archived repository, and a cross-origin request", async () => {
@@ -1231,7 +1390,7 @@ describe("POST /api/board/issues", () => {
     org.repos.push(boardRepo("old", { archived: true }))
     const { forgejo, call, cookie, post } = await boardSession({ orgs: [org] })
     const outsiderCookie = await signIn(call, forgejo, "linus")
-    const body = { org: "acme", repo: "api", title: "New issue", column: "todo" }
+    const body = { org: "acme", repo: "api", title: "New issue", column: "todo", beforeKey: null }
 
     const outsider = await post("/api/board/issues", body, outsiderCookie)
     const archived = await post("/api/board/issues", { ...body, repo: "old" })
@@ -1243,26 +1402,30 @@ describe("POST /api/board/issues", () => {
 
     expect([outsider.status, archived.status, crossOrigin.status]).toEqual([403, 403, 403])
     expect(writes(forgejo)).toEqual([])
-    expect(await rankRows()).toEqual([])
+    expect(await planRows()).toEqual([])
   })
 
-  it("keeps the new issue and says so when its rank cannot be saved", async () => {
-    const { forgejo, post } = await boardSession({}, { DB: failingRankWrites(env.DB) })
+  it.each([
+    ["D1 fails", "fail"],
+    ["D1 refuses the placement", "refuse"],
+  ] as const)("keeps the new issue and says so when %s", async (_, outcome) => {
+    const { forgejo, post } = await boardSession({}, { DB: placingPlans(outcome, env.DB) })
 
     const response = await post("/api/board/issues", {
       org: "acme",
       repo: "api",
       title: "New issue",
       column: "Status/Backlog",
+      beforeKey: null,
     })
 
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({
-      card: { key: "acme/api#7", column: "Status/Backlog", rank: expect.any(String) },
+      card: { key: "acme/api#7", column: "Status/Backlog", plan: null },
       orderSaved: false,
     })
     expect(forgejo.issue("acme", "api", 7)?.title).toBe("New issue")
-    expect(await rankRows()).toEqual([])
+    expect(await planRows()).toEqual([])
   })
 })
 
@@ -1279,9 +1442,12 @@ const assignOrg = () => {
 describe("POST /api/board/assignees", () => {
   const assigneeLogins = (body: CardResult) => body.card.assignees.map((a) => a.login)
 
-  it("adds the user and keeps the other assignees", async () => {
-    const { forgejo, board, post } = await boardSession({ orgs: [assignOrg()] })
-    const before = await board()
+  it("adds the user and keeps the other assignees and the card's plan", async () => {
+    const { forgejo, move, post } = await boardSession({ orgs: [assignOrg()] })
+    const placed = (await (
+      await move({ repo: "web", number: 9, toColumn: "Status/Review" })
+    ).json()) as CardResult
+    const start = writes(forgejo).length
 
     const response = await post("/api/board/assignees", {
       org: "acme",
@@ -1292,7 +1458,7 @@ describe("POST /api/board/assignees", () => {
     })
 
     expect(response.status).toBe(200)
-    expect(writes(forgejo)).toEqual([
+    expect(writes(forgejo).slice(start)).toEqual([
       {
         method: "PATCH",
         path: "/api/v1/repos/acme/web/issues/9",
@@ -1304,10 +1470,11 @@ describe("POST /api/board/assignees", () => {
       { login: "grace", avatarUrl: "https://forgejo.example/avatars/grace" },
       { login: "ada", avatarUrl: "https://forgejo.example/avatars/ada" },
     ])
+    expect(placed.card.plan).toMatchObject({ rank: expect.any(String) })
     expect(body.card).toMatchObject({
       key: "acme/web#9",
       column: "Status/Review",
-      rank: before.cards.find((card) => card.key === "acme/web#9")?.rank,
+      plan: placed.card.plan,
     })
   })
 
@@ -1337,7 +1504,7 @@ describe("POST /api/board/assignees", () => {
     expect(assigneeLogins((await added.json()) as CardResult)).toEqual(["grace"])
     const body = (await removed.json()) as CardResult
     expect(assigneeLogins(body)).toEqual(["grace"])
-    expect(body.card).toMatchObject({ column: "Status/Backlog", rank: expect.any(String) })
+    expect(body.card).toMatchObject({ column: "Status/Backlog", plan: null })
   })
 
   it.each([
@@ -1440,7 +1607,7 @@ describe("POST /api/board/labels", () => {
     expect(body.card).toMatchObject({
       key: "acme/api#2",
       column: "Status/In Progress",
-      rank: before.cards.find((card) => card.key === "acme/api#2")?.rank,
+      plan: before.cards.find((card) => card.key === "acme/api#2")?.plan,
     })
     expect(labelNames(forgejo.issue("acme", "api", 2))).toEqual([
       "Kind/Bug",
@@ -1551,7 +1718,7 @@ describe("POST /api/board/milestone", () => {
       key: "acme/api#1",
       milestone: "2.0",
       column: "todo",
-      rank: before.cards.find((card) => card.key === "acme/api#1")?.rank,
+      plan: before.cards.find((card) => card.key === "acme/api#1")?.plan,
     })
     expect(((await cleared.json()) as CardResult).card).toMatchObject({ milestone: null })
     expect(forgejo.issue("acme", "web", 9)?.milestone).toBeNull()

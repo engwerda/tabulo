@@ -43,7 +43,7 @@ const placing = async (issues: ReadonlyArray<FakeIssue> = []) => {
   const backlog = async () => {
     const answer = await plan(await context.get("/api/plan?org=acme"))
     return answer.items
-      .flatMap((item: PlanItem) => (item.plan === null ? [] : [{ ...item, rank: item.plan.rank }]))
+      .filter((item: PlanItem) => item.plan !== null)
       .sort(compareCardOrder)
       .map((item) => item.key)
   }

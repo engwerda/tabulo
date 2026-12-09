@@ -8,6 +8,7 @@ import type {
   BoardLabel,
   CardComment,
   CardDetail,
+  CardPlan,
   CardPullRequest,
   CardPullRequests,
   CardUpdateResult,
@@ -23,7 +24,7 @@ import type {
   SetMilestoneRequest,
 } from "../shared/api.ts"
 import { MAX_REPOS } from "../shared/api.ts"
-import { rankForDrop } from "../shared/card-order.ts"
+import { compareCardOrder } from "../shared/card-order.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -34,7 +35,6 @@ import {
   toSavedBoard,
   unchangedDefault,
 } from "./board-store.ts"
-import { CardRanks, rankCards, rankOf, topRank } from "./card-ranks.ts"
 import type { BoardSettings } from "./config.ts"
 import {
   BoardChanged,
@@ -46,6 +46,7 @@ import {
   ForgejoForbidden,
   ForgejoMovePartlyApplied,
   PageBudgetExhausted,
+  PlanChanged,
 } from "./errors.ts"
 import {
   type AccessToken,
@@ -63,6 +64,15 @@ import {
   type ForgejoRepoIssue,
   labelHexColor,
 } from "./forgejo/schemas.ts"
+import {
+  type PlanIssue,
+  PlanStore,
+  placementRank,
+  planKey,
+  type RankedNeighbour,
+  type StoredPlan,
+  toRepoId,
+} from "./plan-store.ts"
 
 export class BoardConfig extends Context.Service<BoardConfig, BoardSettings>()(
   "tabulo/BoardConfig",
@@ -171,19 +181,25 @@ export const boardLayout = (
   }
 }
 
-// Forgejo matches owner and repository names without regard to case, so keys and the rank
-// table do too.
+// Forgejo matches owner and repository names without regard to case, so keys do too.
 export const cardKey = (org: string, repo: string, number: number) =>
   `${org}/${repo}#${number}`.toLowerCase()
 
-type UnrankedCard = Omit<BoardCard, "rank">
+/** The issue as a plan names it: its repository's Forgejo id, which a rename keeps, and its number. */
+export const planIssueOf = (issue: ForgejoRepoIssue): PlanIssue => ({
+  repoId: toRepoId(issue.repository.id),
+  number: issue.number,
+})
 
+export const toCardPlan = (plan: StoredPlan): CardPlan => ({ ...plan, epic: null })
+
+/** A card's fields from Forgejo, without its plan. */
 export const toBoardCard = (
   layout: BoardLayout,
   org: string,
   repo: ForgejoRepo,
   issue: ForgejoRepoIssue,
-): UnrankedCard => ({
+): Omit<BoardCard, "plan"> => ({
   key: cardKey(org, repo.name, issue.number),
   repo: repo.name,
   number: issue.number,
@@ -204,6 +220,34 @@ export const toBoardCard = (
   column: layout.columnOf(issue),
   readOnlyReason: repo.archived ? "archived" : null,
 })
+
+/** The issue's plan among `plans`, a `plansOf` answer, as a card shows it. */
+const cardPlanIn = (plans: ReadonlyMap<string, StoredPlan>, issue: ForgejoRepoIssue) => {
+  const plan = plans.get(planKey(planIssueOf(issue)))
+  return plan === undefined ? null : toCardPlan(plan)
+}
+
+/** The cards of the issues, each with its stored plan or null, read with one `plansOf`. */
+export const plannedCards = (
+  layout: BoardLayout,
+  org: string,
+  issues: ReadonlyArray<{ readonly repo: ForgejoRepo; readonly issue: ForgejoRepoIssue }>,
+) =>
+  PlanStore.use((store) =>
+    store.plansOf(
+      org,
+      issues.map(({ issue }) => planIssueOf(issue)),
+    ),
+  ).pipe(
+    Effect.map((plans) =>
+      issues.map(
+        ({ repo, issue }): BoardCard => ({
+          ...toBoardCard(layout, org, repo, issue),
+          plan: cardPlanIn(plans, issue),
+        }),
+      ),
+    ),
+  )
 
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/
 const isName = (value: string) => NAME.test(value) && value !== "." && value !== ".."
@@ -227,6 +271,46 @@ export const parseCardKey = (org: string, what: string, value: string | null) =>
     key.startsWith(`${org}/`)
     ? Effect.succeed(key)
     : Effect.fail(new BoardRequestInvalid({ message: `${what} is not a card of ${org}` }))
+}
+
+/** An issue that a drop names as its neighbour, as the user reads it now. */
+export type ShownIssue = {
+  readonly key: string
+  readonly issue: ForgejoRepoIssue
+  readonly named: PlanIssue
+}
+
+/**
+ * The issue a card key names, as the user reads it now, or undefined when the user cannot read
+ * it, it is a pull request, or its repository answers under another name: none of those is a
+ * card or plan item the user was shown.
+ */
+export const readShownIssue = (token: AccessToken, key: string) =>
+  Effect.gen(function* () {
+    const named = cardIssue(key)
+    if (named === undefined) return undefined
+    const issue = yield* ForgejoClient.use((forgejo) =>
+      forgejo.issue(token, named.repo, named.number),
+    ).pipe(
+      Effect.catchTag(["ForgejoNotFound", "ForgejoForbidden"], () => Effect.succeed(undefined)),
+    )
+    if (
+      issue === undefined ||
+      issue.pull_request != null ||
+      issue.repository.full_name.toLowerCase() !== `${named.repo.owner}/${named.repo.name}`
+    ) {
+      return undefined
+    }
+    return { key, issue, named: planIssueOf(issue) } satisfies ShownIssue
+  })
+
+/** The shown issue with its rank among `plans`, a `plansOf` answer; undefined without a plan. */
+const rankedIn = (
+  plans: ReadonlyMap<string, StoredPlan>,
+  shown: ShownIssue,
+): RankedNeighbour | undefined => {
+  const plan = plans.get(planKey(shown.named))
+  return plan === undefined ? undefined : { key: shown.key, issue: shown.named, rank: plan.rank }
 }
 
 /** An organization or repository name that is safe to put in a Forgejo API path. */
@@ -398,10 +482,12 @@ export const boardRepos = (board: BoardRecord, results: ReadonlyArray<RepoIssues
   ),
 })
 
-/** Cards of hidden columns are ranked like the others, then left out. */
+/**
+ * The board's shown cards in the organization's one order, each with its plan. Cards of hidden
+ * columns are left out before the plans are read. Writes nothing.
+ */
 export const loadBoard = (
   token: AccessToken,
-  login: string,
   query: { readonly org: string; readonly board: BoardId | null },
 ) =>
   Effect.gen(function* () {
@@ -413,33 +499,19 @@ export const loadBoard = (
     const closedInWindow = (issue: ForgejoRepoIssue) =>
       issue.closed_at !== null && Date.parse(issue.closed_at) >= windowStart
 
-    const readStartedAt = yield* Clock.currentTimeMillis
     const results = yield* readBoardRepos(token, query.org, board.repos, updatedSince, orgRepos)
-    const loaded = results.flatMap((result) => (result._tag === "Loaded" ? [result] : []))
-    const ranks = yield* CardRanks
-    const storedRanks = yield* ranks.forOrg(query.org)
-    const { kept, fresh } = rankCards(
-      storedRanks,
-      loaded.flatMap(({ repo, issues }) =>
-        issues
-          .filter((issue) => issue.state === "open" || closedInWindow(issue))
-          .map((issue) => toBoardCard(layout, query.org, repo, issue)),
-      ),
+    const shown = results.flatMap((result) =>
+      result._tag === "Loaded"
+        ? result.issues
+            .filter(
+              (issue) =>
+                (issue.state === "open" || closedInWindow(issue)) &&
+                !layout.hidden.has(layout.columnOf(issue)),
+            )
+            .map((issue) => ({ repo: result.repo, issue }))
+        : [],
     )
-    const listed = new Set([...kept, ...fresh].map((card) => card.key))
-    const fullyListedRepos = new Set(
-      loaded.flatMap((result) => (result.complete ? [result.repo.name.toLowerCase()] : [])),
-    )
-    const removed = [...storedRanks.keys()].filter(
-      (key) => !listed.has(key) && fullyListedRepos.has(cardIssue(key)?.repo.name ?? ""),
-    )
-    yield* ranks.materialize(
-      query.org,
-      fresh.map(({ key, column, rank }) => ({ key, column, rank })),
-      removed,
-      login,
-      readStartedAt,
-    )
+    const cards = yield* plannedCards(layout, query.org, shown)
     const { board: saved, failedRepos } = boardRepos(board, results)
     return {
       org: query.org,
@@ -447,7 +519,7 @@ export const loadBoard = (
       viewerCanArrange,
       columns: layout.columns.filter((column) => !layout.hidden.has(column.key)),
       allColumns: layout.columns,
-      cards: [...kept, ...fresh].filter((card) => !layout.hidden.has(card.column)),
+      cards: cards.sort(compareCardOrder),
       failedRepos,
     } satisfies Board
   })
@@ -562,9 +634,10 @@ const applyWrites = (issue: ForgejoRepoIssue, writes: ReadonlyArray<IssueWrite>)
 
 /**
  * Moves a card as the user who owns `token`: changes the issue's state and status label in
- * Forgejo when the column changes, then stores the card's rank directly after `afterKey`.
- * Only organization members may arrange cards, and never those of an archived repository;
- * Forgejo decides each issue write. No rank is stored if a Forgejo write fails.
+ * Forgejo when the column changes, then places its plan between the planned cards `afterKey` and
+ * `beforeKey` in the organization's one order, in the sprint it is in. Only organization members
+ * may arrange cards, and never those of an archived repository; Forgejo decides each issue write.
+ * Every check comes before the first write, and no plan is stored if a Forgejo write fails.
  */
 export const moveCard = (token: AccessToken, login: string, request: MoveCardRequest) =>
   Effect.gen(function* () {
@@ -585,23 +658,15 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
 
     const forgejo = yield* ForgejoClient
     yield* requireMember(token, org, `Only members of ${org} can arrange its board`)
-    const canRead = (key: string | null) => {
-      const neighbour = key === null ? undefined : cardIssue(key)
-      return neighbour === undefined
-        ? Effect.succeed(true)
-        : forgejo.issue(token, neighbour.repo, neighbour.number).pipe(
-            Effect.as(true),
-            Effect.catchTag(["ForgejoNotFound", "ForgejoForbidden"], () => Effect.succeed(false)),
-          )
-    }
-    const [repo, issue, orgLabels, neighboursReadable] = yield* Effect.all(
+    const neighbour = (key: string | null) =>
+      key === null ? Effect.succeed(null) : readShownIssue(token, key)
+    const [repo, issue, orgLabels, after, before] = yield* Effect.all(
       [
         forgejo.repo(token, repoRef),
         forgejo.issue(token, repoRef, request.number),
         readOrgLabels(token, org),
-        Effect.all([canRead(afterKey), canRead(beforeKey)], { concurrency: "unbounded" }).pipe(
-          Effect.map((readable) => readable.every(Boolean)),
-        ),
+        neighbour(afterKey),
+        neighbour(beforeKey),
       ],
       { concurrency: "unbounded" },
     )
@@ -620,16 +685,38 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     }
 
     // A card that left the column the client saw was moved by someone else; acting on the
-    // stale view would undo their status change in Forgejo.
-    if (layout.columnOf(issue) !== request.fromColumn) return yield* new BoardChanged()
-    if (!neighboursReadable) return yield* new BoardChanged()
+    // stale view would undo their status change in Forgejo. A repository renamed or transferred
+    // since is no longer on the board under its name, and an issue of another repository than
+    // the one read means a rename moved the name between the two reads.
+    if (
+      repo.full_name.toLowerCase() !== `${org}/${repoRef.name}` ||
+      issue.repository.id !== repo.id ||
+      layout.columnOf(issue) !== request.fromColumn
+    ) {
+      return yield* new BoardChanged()
+    }
+    // A neighbour the user cannot read answers as one in another column, so the answer does not
+    // tell which issues of a repository they cannot read exist.
+    const inTarget = (shown: ShownIssue | null | undefined) =>
+      shown === undefined || shown === null || layout.columnOf(shown.issue) === target.key
+    if (after === undefined || before === undefined || !inTarget(after) || !inTarget(before)) {
+      return yield* new BoardChanged()
+    }
 
-    const ranks = yield* CardRanks
-    const rank = rankForDrop(yield* ranks.forOrg(org), {
-      movedKey,
-      column: target.key,
-      afterKey,
-      beforeKey,
+    const named = planIssueOf(issue)
+    const store = yield* PlanStore
+    const plans = yield* store.plansOf(
+      org,
+      [named, after?.named, before?.named].filter((each) => each !== undefined),
+    )
+    const current = plans.get(planKey(named))
+    const lower = after === null ? null : rankedIn(plans, after)
+    const upper = before === null ? null : rankedIn(plans, before)
+    if (lower === undefined || upper === undefined) return yield* new BoardChanged()
+    const rank = yield* placementRank(org, named, {
+      lower,
+      upper,
+      current: current?.rank ?? null,
     })
     if (rank === undefined) return yield* new BoardChanged()
 
@@ -657,8 +744,8 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       layout.columnOf(issue) === target.key
         ? issue
         : yield* applyWrites(issue, columnWrites(token, layout, orgLabels, repoRef, issue, target))
-    // Forgejo can leave a label in place without an error; storing a rank for a column the
-    // issue is not in would show the card there until the next board read.
+    // Forgejo can leave a label in place without an error; a card answered in a column the
+    // issue is not in would show there until the next board read.
     if (layout.columnOf(moved) !== target.key) {
       // Only column labels count: someone may have changed other labels meanwhile.
       const labelsOf = (candidate: ForgejoRepoIssue) =>
@@ -674,30 +761,44 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
           })
     }
 
+    // A move never changes the sprint: it places the plan in the one it is in.
+    const sprint = current?.sprint ?? null
     const saved = yield* Effect.exit(
-      ranks.place(org, { key: movedKey, column: target.key, rank }, login),
+      store.place(org, named, { from: sprint, to: sprint, rank }, login),
     )
-    if (Exit.isFailure(saved)) console.error(`Storing the rank of ${movedKey} failed`, saved.cause)
+    if (Exit.isFailure(saved)) console.error(`Storing the plan of ${movedKey} failed`, saved.cause)
+    const plan = Exit.isSuccess(saved) ? saved.value : current
     return {
-      card: { ...toBoardCard(layout, org, repo, moved), rank },
+      card: {
+        ...toBoardCard(layout, org, repo, moved),
+        plan: plan === undefined ? null : toCardPlan(plan),
+      },
       orderSaved: Exit.isSuccess(saved),
     } satisfies MoveCardResult
   })
 
 /**
- * Creates an issue in the column as the user who owns `token`, then stores its rank at the top
- * of the column it landed in. Forgejo drops the status label when the user cannot write the
- * repository's issues, and the card then lands in Todo.
+ * Creates an issue in the column as the user who owns `token`, then gives it a plan ranked
+ * directly before `beforeKey`, the first planned card the client shows in the column, so it
+ * shows first there. Forgejo drops the status label when the user cannot write the repository's
+ * issues, and the card then lands in Todo. A `beforeKey` without a plan, that the user cannot
+ * read, or in another column than the issue landed in ranks it after every other plan, as null
+ * does, which shows it first in a column without planned cards.
  */
 export const createCard = (token: AccessToken, login: string, request: CreateCardRequest) =>
   Effect.gen(function* () {
     const org = yield* parseName("org", request.org)
     const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
+    const beforeKey = yield* parseCardKey(org, "beforeKey", request.beforeKey)
     const settings = yield* BoardConfig
     const forgejo = yield* ForgejoClient
     yield* requireMember(token, org, `Only members of ${org} can add cards to its board`)
-    const [repo, orgLabels] = yield* Effect.all(
-      [forgejo.repo(token, repoRef), readOrgLabels(token, org)],
+    const [repo, orgLabels, before] = yield* Effect.all(
+      [
+        forgejo.repo(token, repoRef),
+        readOrgLabels(token, org),
+        beforeKey === null ? Effect.succeed(undefined) : readShownIssue(token, beforeKey),
+      ],
       { concurrency: "unbounded" },
     )
     if (repo.archived) {
@@ -714,20 +815,30 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     const column = layout.column(request.column)
     if (column === undefined) return yield* new BoardChanged()
 
-    const ranks = yield* CardRanks
-    const stored = yield* ranks.forOrg(org)
     const created = yield* forgejo.createIssue(token, repoRef, {
       title: request.title,
       labelIds: column._tag === "Status" ? [column.label.id] : [],
     })
     const card = toBoardCard(layout, org, repo, created)
-    const rank = topRank(stored, card.column)
+    const named = planIssueOf(created)
     const saved = yield* Effect.exit(
-      ranks.place(org, { key: card.key, column: card.column, rank }, login),
+      Effect.gen(function* () {
+        const store = yield* PlanStore
+        const below =
+          before !== undefined && layout.columnOf(before.issue) === card.column ? before : undefined
+        const plans = yield* store.plansOf(org, below === undefined ? [] : [below.named])
+        const rank = yield* placementRank(org, named, {
+          lower: null,
+          upper: (below === undefined ? undefined : rankedIn(plans, below)) ?? null,
+          current: null,
+        })
+        if (rank === undefined) return yield* new PlanChanged()
+        return yield* store.place(org, named, { from: null, to: null, rank }, login)
+      }),
     )
-    if (Exit.isFailure(saved)) console.error(`Storing the rank of ${card.key} failed`, saved.cause)
+    if (Exit.isFailure(saved)) console.error(`Storing the plan of ${card.key} failed`, saved.cause)
     return {
-      card: { ...card, rank },
+      card: { ...card, plan: Exit.isSuccess(saved) ? toCardPlan(saved.value) : null },
       orderSaved: Exit.isSuccess(saved),
     } satisfies CreateCardResult
   })
@@ -803,9 +914,10 @@ const editCard = <E>(
     const updated = edit.isApplied(issue) ? issue : yield* edit.write(issue)
     if (!edit.isApplied(updated)) return yield* new ForgejoForbidden()
 
-    const card = toBoardCard(layout, org, repo, updated)
-    const stored = yield* (yield* CardRanks).forOrg(org)
-    return { card: { ...card, rank: rankOf(stored, card) } } satisfies CardUpdateResult
+    const plans = yield* PlanStore.use((store) => store.plansOf(org, [planIssueOf(updated)]))
+    return {
+      card: { ...toBoardCard(layout, org, repo, updated), plan: cardPlanIn(plans, updated) },
+    } satisfies CardUpdateResult
   })
 
 /**

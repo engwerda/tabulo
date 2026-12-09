@@ -29,9 +29,11 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: column === "done" ? "2026-11-08T00:00:00Z" : null,
   column,
-  rank,
+  plan: { rank, sprint: null, points: null, epic: null },
   readOnlyReason: null,
 })
+
+const planned = (rank: string) => ({ rank, sprint: null, points: null, epic: null })
 
 const loaded: Board = {
   org: "acme",
@@ -50,8 +52,8 @@ const loaded: Board = {
   cards: [
     card(1, "todo", "a0"),
     card(2, "todo", "a1"),
-    card(3, "Status/Review", "a0"),
-    card(4, "done", "a0"),
+    card(3, "Status/Review", "a2"),
+    card(4, "done", "a3"),
   ],
   failedRepos: [],
 }
@@ -65,11 +67,73 @@ const original = (number: number) => find(loaded, number)
 const move = (board: Board, number: number, toColumn: string) =>
   applyMove(board, { key: `acme/api#${number}`, toColumn, afterKey: null, beforeKey: null }, NOW)
 
+const rankOf = (board: Board, number: number) => find(board, number).plan?.rank ?? ""
+const between = (
+  board: Board,
+  number: number,
+  toColumn: string,
+  after: number | null,
+  before: number | null,
+) =>
+  applyMove(
+    board,
+    {
+      key: `acme/api#${number}`,
+      toColumn,
+      afterKey: after === null ? null : `acme/api#${after}`,
+      beforeKey: before === null ? null : `acme/api#${before}`,
+    },
+    NOW,
+  )
+
+describe("applyMove ranks the card as the server will", () => {
+  it("ranks it after the card above and before the next rank of the organization", () => {
+    const moved = between(loaded, 4, "todo", 1, 2)
+    expect(rankOf(moved, 4) > "a0" && rankOf(moved, 4) < "a1").toBe(true)
+    expect(find(moved, 4)).toMatchObject({ column: "todo", state: "open", closedAt: null })
+  })
+
+  it("ranks it at the top of a column before the card below and after the next rank below", () => {
+    const moved = between(loaded, 2, "Status/Review", null, 3)
+    expect(rankOf(moved, 2) > "a0" && rankOf(moved, 2) < "a2").toBe(true)
+  })
+
+  it("gives a card without a plan a plan after every other rank, and keeps a planned card's", () => {
+    const fresh = replaceCard(loaded, "acme/api#2", (each) => ({ ...each, plan: null }))
+    const moved = between(fresh, 2, "Status/Review", null, null)
+    expect(find(moved, 2).plan).toEqual({
+      rank: expect.any(String),
+      sprint: null,
+      points: null,
+      epic: null,
+    })
+    expect(rankOf(moved, 2) > "a3").toBe(true)
+    expect(rankOf(between(loaded, 1, "Status/Review", null, null), 1)).toBe("a0")
+  })
+
+  it("leaves the board as it is when the server will refuse the move", () => {
+    const fresh = replaceCard(loaded, "acme/api#2", (each) => ({ ...each, plan: null }))
+    expect(between(fresh, 4, "todo", 2, null)).toBe(fresh)
+    expect(between(loaded, 4, "todo", 3, null)).toBe(loaded)
+    expect(between(loaded, 4, "todo", 2, 1)).toBe(loaded)
+    // api#3 shares api#1's rank, which leaves no rank directly after api#1.
+    const tied = replaceCard(loaded, "acme/api#3", (each) => ({ ...each, plan: planned("a0") }))
+    expect(between(tied, 4, "todo", 1, 2)).toBe(tied)
+  })
+})
+
 describe("revertMove after a move failed", () => {
   it("puts the card back in its column and place", () => {
     const moved = move(loaded, 1, "Status/Review")
     expect(find(moved, 1).column).toBe("Status/Review")
     expect(revertMove(moved, original(1))).toEqual(loaded)
+  })
+
+  it("takes back the plan a card without one got", () => {
+    const fresh = replaceCard(loaded, "acme/api#2", (each) => ({ ...each, plan: null }))
+    const moved = move(fresh, 2, "Status/Review")
+    expect(find(moved, 2).plan).not.toBeNull()
+    expect(revertMove(moved, find(fresh, 2))).toEqual(fresh)
   })
 
   it("closes a card again whose move out of Done failed", () => {

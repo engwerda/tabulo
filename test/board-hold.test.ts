@@ -25,6 +25,8 @@ const REVIEW: BoardColumn = {
 }
 const DONE: BoardColumn = { _tag: "Done", key: "done", title: "Done" }
 
+const planned = (rank: string) => ({ rank, sprint: null, points: null, epic: null })
+
 const card = (number: number, column: string, rank: string): BoardCard => ({
   key: `acme/api#${number}`,
   repo: "api",
@@ -41,7 +43,7 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: column === "done" ? "2026-11-08T00:00:00Z" : null,
   column,
-  rank,
+  plan: planned(rank),
   readOnlyReason: null,
 })
 
@@ -74,7 +76,7 @@ const change = (board: Board, number: number, fields: Partial<BoardCard>): Board
 })
 const find = (board: Board, number: number) => board.cards.find((each) => each.number === number)
 const toReview = (board: Board, number: number) =>
-  change(board, number, { column: "Status/Review", rank: "a5" })
+  change(board, number, { column: "Status/Review", plan: planned("a5") })
 
 const NO_FILTERS: BoardFilters = { assignee: [], milestone: null, label: [], text: "" }
 const filtered =
@@ -106,7 +108,7 @@ describe("heldBoard while someone uses the board", () => {
     const assignees = [{ login: "grace", avatarUrl: "" }]
     const live = change(held, 2, {
       column: "done",
-      rank: "a9",
+      plan: planned("a9"),
       state: "closed",
       closedAt: "2026-11-09T00:00:00Z",
       title: "Shipped",
@@ -117,6 +119,28 @@ describe("heldBoard while someone uses the board", () => {
       title: "Shipped",
       assignees,
     })
+  })
+
+  it("is the live board itself when a read answers the same plans", () => {
+    const live = {
+      ...held,
+      cards: held.cards.map((each) => ({
+        ...each,
+        plan: each.plan === null ? null : { ...each.plan },
+      })),
+    }
+    expect(heldBoard(held, live, anyCard)).toBe(live)
+  })
+
+  it("keeps a card where it was when it gets a plan or another rank, with live's content", () => {
+    const unplanned = change(held, 2, { plan: null })
+    for (const before of [unplanned, held]) {
+      const live = change(before, 2, { plan: planned("Zz"), title: "Renamed" })
+      expect(find(heldBoard(before, live, anyCard), 2)).toEqual({
+        ...find(before, 2),
+        title: "Renamed",
+      })
+    }
   })
 
   it("leaves out a card that only the live board has", () => {
@@ -220,7 +244,7 @@ describe("layoutChanges when a layout change lands", () => {
   })
 
   it("counts nothing, and says nothing, when only the order within a column changed", () => {
-    const after = change(held, 2, { rank: "Zz" })
+    const after = change(held, 2, { plan: planned("Zz") })
     expect(layoutChanges(held, after, anyCard)).toEqual({ added: 0, removed: 0, moved: 0 })
     expect(announceLayout(layoutChanges(held, after, anyCard))).toBeNull()
   })
@@ -262,7 +286,7 @@ describe("nextHold as the board is used, written, and read", () => {
     const optimistic = toReview(held, 2)
     const writing = nextHold(began, optimistic, { ...USING, writing: true }, anyCard)
     expect(writing.snapshot).toBe(optimistic)
-    const rolledBack = change(optimistic, 2, { column: "todo", rank: "a1" })
+    const rolledBack = change(optimistic, 2, { column: "todo", plan: planned("a1") })
     const ended = nextHold(writing, rolledBack, { ...USING, reading: true }, anyCard)
     expect(ended.snapshot).toBe(rolledBack)
     const reread = toReview(rolledBack, 3)
@@ -405,7 +429,7 @@ describe("nextSeen as layout changes land", () => {
   })
 
   it("says nothing when a read changes only the order in a column or a card's content", () => {
-    const reordered = change(held, 2, { rank: "Zz" })
+    const reordered = change(held, 2, { plan: planned("Zz") })
     const ordered = read(opened(held), reordered)
     expect(said(ordered)).toBeNull()
     expect(said(read(ordered, change(reordered, 1, { title: "Renamed" })))).toBeNull()
