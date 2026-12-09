@@ -206,10 +206,10 @@ the board.
   in the order and the columns the server stored.
   A move to the top of a column, a new issue, a drop among the cards without a plan, and Undo of a
   card without a plan name the column's first or last planned card when they are sent, not when
-  they are made, so moves made after them do not count and writes made before them do; a drop
-  between planned cards keeps the neighbours it was dropped between. Undo puts a card back at the
-  column and rank the server had for it when the move was sent, so a placement or move made
-  before the move counts. Ranks span repositories that different users can read, so the ranks a
+  they are made, however long they wait and wherever in Tabulo the member goes meanwhile. So moves
+  made after them do not count and writes made before them do. A drop between planned cards keeps
+  the neighbours it was dropped between. Undo puts a card back at the column and rank the server
+  had for it when the move was sent, so a placement or move made before the move counts. Ranks span repositories that different users can read, so the ranks a
   user sees can show that cards they cannot read lie between two of theirs, though never which
   issues those are.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to

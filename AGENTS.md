@@ -124,7 +124,9 @@ major version.
 - A client write that changes what boards show (a card move, new issue, card edit, comment,
   board settings, board delete, or plan placement) runs under `boardWriteKey(org)`.
   `syncBoardsWithWrites` in `src/client/board/board-sync.ts` then stops the organization's board
-  reads when it starts. Once its last pending write ends, it stops the reads that started
+  reads when it starts, and keeps every cached board and plan of the organization, shown or not,
+  until no write of the organization is pending, so a queued write always finds the board or plan
+  it resolves its place from. Once its last pending write ends, it stops the reads that started
   meanwhile, a board's first read among them, and reads every board of the organization again.
   The Plan page's query key, `planQueryKey`, sits under `everyBoardQueryKey(org)`, so the plan is
   one of those reads. While `writingBoards` is true a refresh of a loaded board does nothing, and

@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query"
+import { type QueryClient, QueryObserver } from "@tanstack/react-query"
 import type {
   Board,
   BoardCard,
@@ -32,13 +32,40 @@ export const writingBoards = (queryClient: QueryClient, org: string) =>
 
 /**
  * Makes every mutation keyed under `boardWriteKey(org)` a board write. When one starts, it stops
- * the organization's board reads in flight, whose answers predate it. When the organization's
- * last pending write ends, it stops the reads that started meanwhile and reads the boards again,
- * once, however many writes ended with it. A board's first read would otherwise not restart: the
- * read again joins a read in flight while the board has no answer yet.
+ * the organization's board reads in flight, whose answers predate it, and keeps every board and
+ * plan of the organization in the cache, also once no page shows it, since a write queued behind
+ * it resolves its place from them when its turn comes. When the organization's last pending write
+ * ends, it stops the reads that started meanwhile and reads the boards again, once, however many
+ * writes ended with it, and lets the boards and plans it kept go. A board's first read would
+ * otherwise not restart: the read again joins a read in flight while the board has no answer yet.
  */
-export const syncBoardsWithWrites = (queryClient: QueryClient) =>
-  queryClient.getMutationCache().subscribe((event) => {
+export const syncBoardsWithWrites = (queryClient: QueryClient) => {
+  // By organization, a way to let go of each board or plan kept, by its query's hash.
+  const kept = new Map<string, Map<string, () => void>>()
+  const keep = (org: string) => {
+    const held = kept.get(org) ?? new Map<string, () => void>()
+    kept.set(org, held)
+    for (const query of queryClient
+      .getQueryCache()
+      .findAll({ queryKey: everyBoardQueryKey(org) })) {
+      if (held.has(query.queryHash)) continue
+      // An observer that never reads keeps the query, and the query's own options stay as they are.
+      const observer = new QueryObserver(queryClient, {
+        ...query.options,
+        queryKey: query.queryKey,
+        enabled: false,
+      })
+      held.set(
+        query.queryHash,
+        observer.subscribe(() => {}),
+      )
+    }
+  }
+  const letGo = (org: string) => {
+    for (const release of kept.get(org)?.values() ?? []) release()
+    kept.delete(org)
+  }
+  return queryClient.getMutationCache().subscribe((event) => {
     if (event.type !== "updated") return
     const [scope, org] = event.mutation.options.mutationKey ?? []
     if (scope !== BOARD_WRITE || typeof org !== "string") return
@@ -49,8 +76,13 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) =>
     if (!started && !ended) return
     const boards = { queryKey: everyBoardQueryKey(org) }
     void queryClient.cancelQueries(boards)
-    if (ended) void queryClient.invalidateQueries(boards)
+    if (started) keep(org)
+    if (ended) {
+      void queryClient.invalidateQueries(boards)
+      letGo(org)
+    }
   })
+}
 
 /**
  * Shows a board move or new issue as the server answered it on every cached plan and board of the
