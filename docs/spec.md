@@ -408,8 +408,8 @@ hides. No page shows it yet.
   an issue gives it a rank directly after the issue shown above the drop and before the next
   larger rank in the organization, so issues the user cannot see keep their places. With no
   issue above, it ranks directly before the issue below and after the next smaller rank. A rank
-  ends in four digits that the issue's key decides, so two issues placed into one gap at once
-  get different ranks.
+  ends in a suffix that encodes the issue's repository id and number, and no other issue's
+  suffix ends it, so two issues placed into one gap at once get different ranks.
 - **Who plans.** Anyone who can see the organization in Forgejo can read its plans. Only its
   members, as `/user/orgs` lists them for the user's token, can change them. A plan write reads
   the issue as the user first, so a user plans only issues they can read.

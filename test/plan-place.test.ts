@@ -127,7 +127,7 @@ describe("POST /api/plan/place", () => {
   })
 
   it("gives any two issues placed into the same gap at once different ranks", async () => {
-    // The card keys acme/worker#918 and acme/web#1120 hash alike.
+    // The old four-digit hash of the card key gave acme/worker#918 and acme/web#1120 one suffix.
     const { place, placed, backlog } = await placing([
       boardIssue("worker", 918),
       boardIssue("web", 1120),
