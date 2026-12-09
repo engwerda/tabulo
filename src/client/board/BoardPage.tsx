@@ -11,6 +11,7 @@ import {
   type Board,
   type BoardCard,
   type CardUpdateResult,
+  type CreateCardRequest,
   DEFAULT_BOARD_ID,
   DEFAULT_BOARD_NAME,
   MAX_BOARDS,
@@ -72,11 +73,13 @@ import {
   isFiltered,
   ME,
   matchesFilters,
-  plannedMove,
+  movePlace,
+  plannedEnd,
   readFilters,
   replaceCard,
   revertMove,
   sameKeys,
+  storedBoard,
   undoMove,
   withFilter,
 } from "./board-view.ts"
@@ -162,6 +165,19 @@ const readCollapsed = (key: string): ReadonlySet<string> => {
 
 /** `repo#number`, the card parameter's value. */
 const cardRef = (card: BoardCard) => `${card.repo}#${card.number}`
+
+/** A card move on its way to the server. */
+type MoveWrite = {
+  /** The board it was made on, which shows it already. */
+  readonly board: string
+  readonly cardMove: CardMove
+  /** The card before the move, which a failed move puts back. */
+  readonly before: BoardCard
+  /** The move that takes it back, or null for a move that is an Undo. */
+  readonly undo: CardMove | null
+  /** The request as the board showed it, sent as it is once the board has left the cache. */
+  readonly request: MoveCardRequest
+}
 
 const BoardSkeleton = () => (
   <div className="flex h-full gap-3 overflow-hidden px-4 pb-4 sm:px-6" aria-hidden="true">
@@ -360,27 +376,46 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     }
   }, [online])
 
+  const moveKey = [...writeKey, "move"]
   // Cards whose move Forgejo has not confirmed yet, for example while offline.
   const saving = new Set(
     useMutationState({
-      filters: { mutationKey: [...writeKey, "move"], status: "pending" },
-      select: (mutation) => (mutation.state.variables as { cardMove: CardMove }).cardMove.key,
+      filters: { mutationKey: moveKey, status: "pending" },
+      select: (mutation) => (mutation.state.variables as MoveWrite).cardMove.key,
     }),
   )
 
+  /**
+   * This board as the server has it when a write's turn comes: as cached, without the moves made
+   * on it that wait behind the write. Writes go one at a time, so every other pending move waits.
+   * Undefined once the board has left the cache.
+   */
+  const storedNow = (write?: MoveWrite) => {
+    const cached = queryClient.getQueryData<Board>(boardKey)
+    if (cached === undefined) return undefined
+    const later = queryClient
+      .getMutationCache()
+      .findAll({ mutationKey: moveKey, status: "pending" })
+      .map((mutation) => mutation.state.variables as MoveWrite)
+      .filter((other) => other !== write && other.board === boardId)
+      .map((other) => other.before)
+    return storedBoard(cached, later)
+  }
+
   const move = useMutation({
-    mutationKey: [...writeKey, "move"],
+    mutationKey: moveKey,
     // A move places the card in the organization's one order, as the Plan page's placements do,
     // so they reach the server one at a time in the order the member made them on either page.
     scope: placeScope(org),
-    mutationFn: ({
-      request,
-    }: {
-      request: MoveCardRequest
-      cardMove: CardMove
-      before: BoardCard
-      undo: CardMove | null
-    }) => moveCard(request),
+    // An end of a column names its card now, in the order the writes before it left.
+    mutationFn: (write: MoveWrite) => {
+      const stored = storedNow(write)
+      return moveCard(
+        stored === undefined
+          ? write.request
+          : { ...write.request, ...movePlace(stored.cards, write.cardMove) },
+      )
+    },
     onSuccess: ({ card, orderSaved }, { request, undo }) => {
       queryClient.setQueryData<Board>(boardKey, (current) =>
         current === undefined ? current : replaceCard(current, card.key, () => card),
@@ -476,7 +511,6 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (!navigator.onLine) {
       offlineNotice(`${card.repo}#${card.number} moves in Forgejo once you are back online.`)
     }
-    const back = undoMove(current.cards, card)
     // The board shows the move in the same render that ends the drag, so the dropped card's
     // overlay settles into its new place rather than flying back to the old one.
     queryClient.setQueryData<Board>(
@@ -484,36 +518,28 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       applyMove(current, cardMove, new Date().toISOString()),
     )
     move.mutate({
+      board: boardId,
       cardMove,
       before: card,
-      undo: undo === undefined ? back : undo,
+      undo: undo === undefined ? undoMove(card) : undo,
       request: {
         org: current.org,
         repo: card.repo,
         number: card.number,
         fromColumn,
         toColumn: cardMove.toColumn,
-        afterKey: cardMove.afterKey,
-        beforeKey: cardMove.beforeKey,
-        rank: cardMove.rank ?? null,
+        ...movePlace(current.cards, cardMove),
       },
     })
   }
 
+  /**
+   * Puts a card first in another column, before its first planned card whether or not a filter
+   * hides it, as a new issue goes, so it shows first in every view.
+   */
   const moveToTop = (card: BoardCard, toColumn: string) => {
-    const current = queryClient.getQueryData<Board>(boardKey)
-    if (current === undefined || toColumn === card.column) return
-    const first = columnCards(current.cards, toColumn).find(
-      (candidate) => candidate.key !== card.key && visible(candidate),
-    )
-    startMove(
-      plannedMove(current.cards, {
-        key: card.key,
-        toColumn,
-        afterKey: null,
-        beforeKey: first?.key ?? null,
-      }),
-    )
+    if (toColumn === card.column) return
+    startMove({ key: card.key, toColumn, target: { _tag: "End", end: "top" } })
   }
 
   /** `action` comes back on the notice, since the toast that offered it closes when clicked. */
@@ -634,7 +660,15 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     mutationKey: [...writeKey, "create"],
     // The new issue's plan ranks before a card whose own plan may be a move on its way.
     scope: placeScope(org),
-    mutationFn: createCard,
+    // The column's first planned card as the writes before it left the order.
+    mutationFn: (request: CreateCardRequest) => {
+      const stored = storedNow()
+      return createCard(
+        stored === undefined
+          ? request
+          : { ...request, beforeKey: plannedEnd(stored.cards, request.column, "top") },
+      )
+    },
     onSuccess: ({ card, orderSaved }) => {
       putCard(card)
       storeBoardCard(queryClient, org, card)
@@ -1348,16 +1382,16 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                             "The new issue is created in Forgejo once you are back online.",
                           )
                         }
-                        const first = columnCards(
-                          queryClient.getQueryData<Board>(boardKey)?.cards ?? [],
-                          composing,
-                        )[0]
                         await create.mutateAsync({
                           org: data.org,
                           repo,
                           title,
                           column: composing,
-                          beforeKey: first?.plan == null ? null : first.key,
+                          beforeKey: plannedEnd(
+                            queryClient.getQueryData<Board>(boardKey)?.cards ?? [],
+                            composing,
+                            "top",
+                          ),
                         })
                       }}
                     />

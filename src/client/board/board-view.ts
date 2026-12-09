@@ -133,16 +133,76 @@ export const filterChoices = (cards: ReadonlyArray<BoardCard>) => {
   }
 }
 
-/**
- * Where a card goes: a column, and the planned cards shown directly above and below it there,
- * as `plannedMove` names them, or with neither, the rank to put it back at, as Undo does.
- */
-export type CardMove = {
+/** Where a card was dropped: a column, and the cards shown directly above and below the drop. */
+export type CardDrop = {
   readonly key: string
   readonly toColumn: string
   readonly afterKey: string | null
   readonly beforeKey: string | null
-  readonly rank?: string
+}
+
+/** An end of a column's planned cards. */
+export type ColumnEnd = "top" | "bottom"
+
+/**
+ * Where a card goes in its column: between the planned cards around a drop, as `plannedMove`
+ * names them; before the column's first planned card or after its last, which the move names
+ * when it is sent, so moves and new issues made before it count; or where a rank it had sorts,
+ * as Undo puts a planned card back.
+ */
+export type MoveTarget =
+  | {
+      readonly _tag: "Between"
+      readonly afterKey: string | null
+      readonly beforeKey: string | null
+    }
+  | { readonly _tag: "End"; readonly end: ColumnEnd }
+  | { readonly _tag: "Rank"; readonly rank: string }
+
+export type CardMove = {
+  readonly key: string
+  readonly toColumn: string
+  readonly target: MoveTarget
+}
+
+/** A move to the planned cards around a drop. */
+export type DropMove = CardMove & { readonly target: Extract<MoveTarget, { _tag: "Between" }> }
+
+/** The neighbours or the rank a move sends. */
+export type MovePlace = {
+  readonly afterKey: string | null
+  readonly beforeKey: string | null
+  readonly rank: string | null
+}
+
+/** The planned card at `end` of `column` among `cards`, leaving out `key`, the card that moves. */
+export const plannedEnd = (
+  cards: ReadonlyArray<BoardCard>,
+  column: string,
+  end: ColumnEnd,
+  key: string | null = null,
+): string | null => {
+  const planned = columnCards(cards, column).filter(
+    (card) => card.plan !== null && card.key !== key,
+  )
+  return (end === "top" ? planned[0] : planned.at(-1))?.key ?? null
+}
+
+/** What `move` sends, with an end of its column named among `cards`. */
+export const movePlace = (cards: ReadonlyArray<BoardCard>, move: CardMove): MovePlace => {
+  const { target } = move
+  switch (target._tag) {
+    case "Between":
+      return { afterKey: target.afterKey, beforeKey: target.beforeKey, rank: null }
+    case "Rank":
+      return { afterKey: null, beforeKey: null, rank: target.rank }
+    case "End": {
+      const neighbour = plannedEnd(cards, move.toColumn, target.end, move.key)
+      return target.end === "top"
+        ? { afterKey: null, beforeKey: neighbour, rank: null }
+        : { afterKey: neighbour, beforeKey: null, rank: null }
+    }
+  }
 }
 
 /** While a card is dragged over another column: that column, and its index among the shown cards. */
@@ -183,16 +243,21 @@ export const neighboursAfterDrop = (
  * below one lands directly after the column's last planned card, and a card without a plan below
  * the drop is no neighbour.
  */
-export const plannedMove = (cards: ReadonlyArray<BoardCard>, move: CardMove): CardMove => {
-  const planned = (key: string | null) =>
-    key !== null && cards.some((card) => card.key === key && card.plan !== null)
-  if (move.afterKey !== null && !planned(move.afterKey)) {
-    const last = columnCards(cards, move.toColumn).findLast(
-      (card) => card.plan !== null && card.key !== move.key,
-    )
-    return { ...move, afterKey: last?.key ?? null, beforeKey: null }
+export const plannedMove = (
+  cards: ReadonlyArray<BoardCard>,
+  { key, toColumn, afterKey, beforeKey }: CardDrop,
+): DropMove => {
+  const planned = (shown: string | null) =>
+    shown !== null && cards.some((card) => card.key === shown && card.plan !== null)
+  const between = (after: string | null, before: string | null): DropMove => ({
+    key,
+    toColumn,
+    target: { _tag: "Between", afterKey: after, beforeKey: before },
+  })
+  if (afterKey !== null && !planned(afterKey)) {
+    return between(plannedEnd(cards, toColumn, "bottom", key), null)
   }
-  return planned(move.beforeKey) ? move : { ...move, beforeKey: null }
+  return between(afterKey, planned(beforeKey) ? beforeKey : null)
 }
 
 const NEW_PLAN = { sprint: null, points: null, epic: null } as const
@@ -214,10 +279,11 @@ const movedPlan = (cards: ReadonlyArray<BoardCard>, move: CardMove): CardPlan | 
     const card = cards.find((each) => each.key === key && each.column === move.toColumn)
     return card?.plan == null ? undefined : { key, rank: card.plan.rank }
   }
-  const after = neighbour(move.afterKey)
-  const before = neighbour(move.beforeKey)
+  const place = movePlace(cards, move)
+  const after = neighbour(place.afterKey)
+  const before = neighbour(place.beforeKey)
   if (after === undefined || before === undefined) return undefined
-  const current = move.rank ?? moved.plan?.rank ?? null
+  const current = place.rank ?? moved.plan?.rank ?? null
   const rank = optimisticRank(others, { after, before, current })
   return rank === undefined ? undefined : { ...(moved.plan ?? NEW_PLAN), rank }
 }
@@ -238,7 +304,7 @@ const plannedAround = (cards: ReadonlyArray<BoardCard>, card: BoardCard) => {
  * directly above it there.
  */
 export type Landing = {
-  readonly move: CardMove | null
+  readonly move: DropMove | null
   readonly index: number
   readonly above: string | null
 }
@@ -254,13 +320,13 @@ export type Landing = {
 export const cardLanding = (
   cards: ReadonlyArray<BoardCard>,
   visible: (card: BoardCard) => boolean,
-  drop: CardMove,
+  drop: CardDrop,
 ): Landing => {
   const shown = (list: ReadonlyArray<BoardCard>, column: string) =>
     columnCards(list, column)
       .filter(visible)
       .map((card) => card.key)
-  const at = (keys: ReadonlyArray<string>, move: CardMove | null): Landing => {
+  const at = (keys: ReadonlyArray<string>, move: DropMove | null): Landing => {
     const index = keys.indexOf(drop.key)
     return { move, index, above: keys[index - 1] ?? null }
   }
@@ -274,11 +340,8 @@ export const cardLanding = (
   const move = plannedMove(cards, drop)
   if (drop.toColumn === card.column && card.plan !== null) {
     const { above, below } = plannedAround(cards, card)
-    if (
-      move.afterKey !== null
-        ? move.afterKey === above
-        : move.beforeKey === null || move.beforeKey === below
-    ) {
+    const { afterKey, beforeKey } = move.target
+    if (afterKey !== null ? afterKey === above : beforeKey === null || beforeKey === below) {
       return stay
     }
   }
@@ -334,20 +397,16 @@ export const landingSlot = (
 
 /**
  * The move that puts `card` back where it is, made before it moves. A planned card names its
- * rank, which takes it back among the plans of other columns and the backlog too; one without a
- * plan lands directly after its column's last planned card, as a drop there does.
+ * rank, which takes it back among the plans of other columns and the backlog too. Nothing takes
+ * an issue back out of the plan, so one without a plan lands directly after its column's last
+ * planned card, as a drop among the column's cards without a plan does.
  */
-export const undoMove = (cards: ReadonlyArray<BoardCard>, card: BoardCard): CardMove => {
-  const base = { key: card.key, toColumn: card.column, afterKey: null, beforeKey: null }
-  if (card.plan !== null) return { ...base, rank: card.plan.rank }
-  const column = columnCards(cards, card.column)
-  const index = column.findIndex((candidate) => candidate.key === card.key)
-  return plannedMove(cards, {
-    ...base,
-    afterKey: column[index - 1]?.key ?? null,
-    beforeKey: column[index + 1]?.key ?? null,
-  })
-}
+export const undoMove = (card: BoardCard): CardMove => ({
+  key: card.key,
+  toColumn: card.column,
+  target:
+    card.plan === null ? { _tag: "End", end: "bottom" } : { _tag: "Rank", rank: card.plan.rank },
+})
 
 /**
  * The board as it will look once the server has applied `move`, ranked by the server's rule.
@@ -382,6 +441,15 @@ export const revertMove = (board: Board, before: BoardCard): Board => {
     }),
   }
 }
+
+/**
+ * The board as the server has it when a write's turn comes, once the writes made before it are
+ * stored: `board`, as the page holds it, without the moves made after the write, which
+ * `applyMove` shows as soon as the member makes them. `later` holds the card each of those moves
+ * moves, as it was before, in the order the member made them.
+ */
+export const storedBoard = (board: Board, later: ReadonlyArray<BoardCard>): Board =>
+  later.reduceRight(revertMove, board)
 
 export const replaceCard = (board: Board, key: string, change: (card: BoardCard) => BoardCard) => ({
   ...board,

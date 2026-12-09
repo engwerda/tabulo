@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest"
 import { applySavedBoard } from "../src/client/board/board-settings.ts"
-import { applyMove, replaceCard, revertMove, undoMove } from "../src/client/board/board-view.ts"
+import {
+  applyMove,
+  type CardMove,
+  movePlace,
+  plannedEnd,
+  replaceCard,
+  revertMove,
+  storedBoard,
+  undoMove,
+  withCardPlan,
+} from "../src/client/board/board-view.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
@@ -65,7 +75,15 @@ const find = (board: Board, number: number) => {
 }
 const original = (number: number) => find(loaded, number)
 const move = (board: Board, number: number, toColumn: string) =>
-  applyMove(board, { key: `acme/api#${number}`, toColumn, afterKey: null, beforeKey: null }, NOW)
+  applyMove(
+    board,
+    {
+      key: `acme/api#${number}`,
+      toColumn,
+      target: { _tag: "Between", afterKey: null, beforeKey: null },
+    },
+    NOW,
+  )
 
 const rankOf = (board: Board, number: number) => find(board, number).plan?.rank ?? ""
 const between = (
@@ -80,8 +98,11 @@ const between = (
     {
       key: `acme/api#${number}`,
       toColumn,
-      afterKey: after === null ? null : `acme/api#${after}`,
-      beforeKey: before === null ? null : `acme/api#${before}`,
+      target: {
+        _tag: "Between",
+        afterKey: after === null ? null : `acme/api#${after}`,
+        beforeKey: before === null ? null : `acme/api#${before}`,
+      },
     },
     NOW,
   )
@@ -127,13 +148,67 @@ describe("Undo after a move", () => {
     // #3 is Review's only card and third in the plan; a move takes it to the top of Todo.
     const top = between(loaded, 3, "todo", null, 1)
     expect(rankOf(top, 3) < rankOf(top, 1)).toBe(true)
-    const undone = applyMove(top, undoMove(loaded.cards, original(3)), NOW)
+    const undone = applyMove(top, undoMove(original(3)), NOW)
     expect(find(undone, 3)).toEqual(original(3))
     expect(
       [...undone.cards]
         .sort((a, b) => (rankOf(undone, a.number) < rankOf(undone, b.number) ? -1 : 1))
         .map((each) => each.number),
     ).toEqual([1, 2, 3, 4])
+  })
+})
+
+describe("a queued move or new issue at the top of a column", () => {
+  const toTop = (number: number, toColumn: string): CardMove => ({
+    key: `acme/api#${number}`,
+    toColumn,
+    target: { _tag: "End", end: "top" },
+  })
+
+  it("names the column's first planned card as the writes stored before it left it", () => {
+    // Made offline: #3 to the top of Todo, which names #1, and a new issue at the top of Todo.
+    expect(movePlace(loaded.cards, toTop(3, "todo")).beforeKey).toBe("acme/api#1")
+    expect(plannedEnd(loaded.cards, "todo", "top")).toBe("acme/api#1")
+    // Back online, a placement made before them stores #2 first in the plan.
+    const placed = withCardPlan(loaded, "acme/api#2", planned("Zz"))
+
+    expect(movePlace(storedBoard(placed, []).cards, toTop(3, "todo"))).toEqual({
+      afterKey: null,
+      beforeKey: "acme/api#2",
+      rank: null,
+    })
+    expect(plannedEnd(storedBoard(placed, []).cards, "todo", "top")).toBe("acme/api#2")
+  })
+
+  it("leaves out the moves made after it, which the board shows before the server has them", () => {
+    // A new issue waits to be sent; meanwhile #4 goes to the top of Todo, and #3 to Done.
+    const shown = move(applyMove(loaded, toTop(4, "todo"), NOW), 3, "done")
+    expect(plannedEnd(shown.cards, "todo", "top")).toBe("acme/api#4")
+
+    const stored = storedBoard(shown, [original(4), original(3)])
+
+    expect(stored).toEqual(loaded)
+    expect(plannedEnd(stored.cards, "todo", "top")).toBe("acme/api#1")
+  })
+
+  it("takes the card as it was before the first of its moves that wait", () => {
+    const once = applyMove(loaded, toTop(4, "todo"), NOW)
+    const twice = move(once, 4, "Status/Review")
+
+    expect(storedBoard(twice, [original(4), find(once, 4)])).toEqual(loaded)
+  })
+
+  it("puts a card without a plan back after the column's planned cards as they are when sent", () => {
+    const fresh = replaceCard(loaded, "acme/api#2", (each) => ({ ...each, plan: null }))
+    const undo = undoMove(find(fresh, 2))
+    expect(movePlace(fresh.cards, undo)).toEqual({
+      afterKey: "acme/api#1",
+      beforeKey: null,
+      rank: null,
+    })
+    // #4 joins Todo's planned cards before the Undo is sent.
+    const joined = move(fresh, 4, "todo")
+    expect(movePlace(joined.cards, undo).afterKey).toBe("acme/api#4")
   })
 })
 

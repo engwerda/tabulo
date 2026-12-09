@@ -54,6 +54,7 @@ import {
   columnCards,
   columnItems,
   type DragPreview,
+  type DropMove,
   isDivider,
   type Landing,
   landingSlot,
@@ -611,7 +612,7 @@ export const BoardColumns = ({
   }
 
   /** "to the top of Todo", or "in Todo, after api#12". */
-  const landingPlace = ({ move, above }: Landing & { move: CardMove }) =>
+  const landingPlace = ({ move, above }: Landing & { move: DropMove }) =>
     above === null
       ? `to the top of ${columnTitle(move.toColumn)}`
       : `in ${columnTitle(move.toColumn)}, after ${reference(above)}`
