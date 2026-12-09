@@ -9,6 +9,7 @@ import type {
   Plan,
   PlanResult,
 } from "../../shared/api.ts"
+import { RequestFailed } from "../api.ts"
 import { everyPlanQueryKey, placedPlan, placeScope, withBoardCard } from "../plan/plan-view.ts"
 import {
   boardQueryKey,
@@ -105,22 +106,60 @@ export const storePlacement = (queryClient: QueryClient, org: string, result: Pl
   )
 }
 
+/** How a board write reads a board or plan of the organization. */
+export type BoardReads = {
+  readonly board: (org: string, board: string) => Promise<Board>
+  readonly plan: (org: string, board: string) => Promise<Plan>
+}
+
+/**
+ * Reads every cached board and plan of the organization again and stores the answers. The reads
+ * go past the query cache, so a write that starts meanwhile, which stops the organization's
+ * reads, does not stop these. A read that fails leaves its board or plan as it was.
+ */
+const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardReads) => {
+  const cache = queryClient.getQueryCache()
+  const reading = [
+    ...cache.findAll(everyBoardOnly(org)).map(({ queryKey }) => ({
+      queryKey,
+      read: () => reads.board(org, String(queryKey.at(-1))),
+    })),
+    ...cache.findAll({ queryKey: everyPlanQueryKey(org) }).map(({ queryKey }) => ({
+      queryKey,
+      read: () => reads.plan(org, String(queryKey.at(-1))),
+    })),
+  ]
+  return Promise.allSettled(
+    reading.map(async ({ queryKey, read }) => queryClient.setQueryData(queryKey, await read())),
+  )
+}
+
 /**
  * What every card move of the organization shares, wherever it is made: it waits for the writes
  * made before it, the Plan page's placements among them, and what it sends comes from the board it
  * was made on as the server has it when its turn comes. `send` makes the request; its answer comes
- * back with the request and the Undo the move then offers.
+ * back with the request and the Undo the move then offers. A move that Forgejo applied only in
+ * part changed the issue in ways the client cannot tell, so every cached board and plan of the
+ * organization is read again with `reads` before the write queued behind it starts.
  */
 export const moveWrites = (
   queryClient: QueryClient,
   org: string,
   send: (request: MoveCardRequest) => Promise<MoveCardResult>,
+  reads: BoardReads,
 ) => ({
   mutationKey: moveMutationKey(org),
   scope: placeScope(org),
   mutationFn: async (write: MoveWrite) => {
     const sent = sentMove(queryClient.getQueryData<Board>(boardQueryKey(org, write.board)), write)
-    return { ...(await send(sent.request)), ...sent }
+    try {
+      return { ...(await send(sent.request)), ...sent }
+    } catch (error) {
+      if (error instanceof RequestFailed && error.code === "move_partly_applied") {
+        await readBoardsAgain(queryClient, org, reads)
+      }
+      throw error
+    }
   },
 })
 

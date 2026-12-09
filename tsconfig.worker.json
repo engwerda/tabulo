@@ -9,6 +9,7 @@
   "include": [
     "src/worker",
     "src/shared",
+    "src/client/api.ts",
     "src/client/format.ts",
     "src/client/board/board-commands.ts",
     "src/client/board/board-settings.ts",

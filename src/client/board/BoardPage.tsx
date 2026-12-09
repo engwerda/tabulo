@@ -20,6 +20,7 @@ import {
   fetchBoard,
   fetchOrgRepos,
   fetchOrgs,
+  fetchPlan,
   isNotFound,
   moveCard,
   RequestFailed,
@@ -61,7 +62,6 @@ import {
 } from "./board-settings.ts"
 import { createWrites, moveWrites, storeBoardCard, writingBoards } from "./board-sync.ts"
 import {
-  applyMove,
   boardQueryKey,
   boardWriteKey,
   type CardMove,
@@ -390,7 +390,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   }
 
   const move = useMutation({
-    ...moveWrites(queryClient, org, moveCard),
+    ...moveWrites(queryClient, org, moveCard, { board: fetchBoard, plan: fetchPlan }),
     onSuccess: ({ card, orderSaved, request, undo }, { cardMove }) => {
       storeBoardCard(queryClient, org, card)
       if (!orderSaved) {
@@ -421,14 +421,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       })
     },
     // A failed move leaves the queue, so the board shows the card where the server has it.
-    onError: (error, { board: madeOn, cardMove, madeAt, shown }) => {
+    onError: (error, { cardMove, shown }) => {
       const { request } = shown
-      // A partly applied move changed Forgejo, so the read after the organization's writes end
-      // shows the truth; putting the card back would show a state that no longer exists.
+      // The move changed Forgejo in part. The boards were read again before the next write, so
+      // they show the issue as it is now.
       if (error instanceof RequestFailed && error.code === "move_partly_applied") {
-        queryClient.setQueryData<Board>(boardQueryKey(org, madeOn), (current) =>
-          current === undefined ? current : applyMove(current, cardMove, madeAt),
-        )
         toast({
           tone: "error",
           title: "The move was only partly applied",

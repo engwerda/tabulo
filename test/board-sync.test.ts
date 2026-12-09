@@ -1,6 +1,8 @@
 import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
+import { RequestFailed } from "../src/client/api.ts"
 import {
+  type BoardReads,
   createWrites,
   moveWrites,
   storeBoardCard,
@@ -13,6 +15,7 @@ import {
   type CardMove,
   type MoveWrite,
   movePlace,
+  replaceCard,
   undoMove,
 } from "../src/client/board/board-view.ts"
 import {
@@ -330,6 +333,12 @@ const moveOn = (board: Board, cardMove: CardMove): MoveWrite => {
   }
 }
 
+/** Reads for writes that never read a board or plan again. */
+const NO_READS: BoardReads = {
+  board: () => Promise.reject(new Error("No board read expected")),
+  plan: () => Promise.reject(new Error("No plan read expected")),
+}
+
 /** A server that moves each card at once; `sent` holds each request. */
 const moveServer = () => {
   const sent: Array<MoveCardRequest> = []
@@ -365,9 +374,10 @@ describe("a queued card move", () => {
       target: { _tag: "End", end: "top" },
     })
     expect(write.shown.undo).toMatchObject({ target: { rank: "a3" } })
-    const moved = new MutationObserver(queryClient, moveWrites(queryClient, "acme", send)).mutate(
-      write,
-    )
+    const moved = new MutationObserver(
+      queryClient,
+      moveWrites(queryClient, "acme", send, NO_READS),
+    ).mutate(write)
     placed.resolve({
       key: "acme/api#3",
       plan: { rank: "a0V", sprint: null, points: null, epic: null },
@@ -394,11 +404,15 @@ describe("a confirmed card move or new issue", () => {
     // Offline, #5 goes to the top of Todo on the default board; then, on the saved board, a new
     // issue goes to the top of Todo, where #1 is first as that board shows it.
     const move = new MutationObserver(queryClient, {
-      ...moveWrites(queryClient, "acme", (request) =>
-        Promise.resolve({
-          card: { ...issue(request.number, "a0V"), column: request.toColumn },
-          orderSaved: true,
-        }),
+      ...moveWrites(
+        queryClient,
+        "acme",
+        (request) =>
+          Promise.resolve({
+            card: { ...issue(request.number, "a0V"), column: request.toColumn },
+            orderSaved: true,
+          }),
+        NO_READS,
       ),
       // As the board does, before the write behind it starts.
       onSuccess: ({ card }) => storeBoardCard(queryClient, "acme", card),
@@ -453,5 +467,119 @@ describe("a confirmed card move or new issue", () => {
     expect(numbers("default")).toEqual(["1 Status/Blocked", "5 todo", "9 todo"])
     expect(numbers("hiding")).toEqual(["5 todo", "9 todo"])
     expect(numbers("web")).toEqual([])
+  })
+})
+
+const DONE = { _tag: "Done", key: "done", title: "Done" } as const
+const BLOCKED_LABEL = BLOCKED.label
+
+/** A board with Todo, Blocked, and Done. */
+const fullBoard = (cards: ReadonlyArray<BoardCard>): Board => ({
+  ...boardOf(cards),
+  board: { ...SAVED, columns: ["todo", "Status/Blocked", "done"] },
+  columns: [TODO, BLOCKED, DONE],
+  allColumns: [TODO, BLOCKED, DONE],
+})
+
+const inColumn = (card: BoardCard, column: string): BoardCard => ({
+  ...card,
+  column,
+  state: column === "done" ? "closed" : "open",
+  closedAt: column === "done" ? "2026-11-08T00:00:00Z" : null,
+})
+
+describe("a move that Forgejo applied only in part", () => {
+  it("reads every board and plan again before a new issue queued behind it, past a write that starts meanwhile", async () => {
+    const queryClient = new QueryClient()
+    syncBoardsWithWrites(queryClient)
+    const cards = [
+      inColumn(issue(57, "a5"), "done"),
+      inColumn(issue(63, "a1"), "Status/Blocked"),
+      inColumn(issue(64, "a2"), "Status/Blocked"),
+    ]
+    const board = fullBoard(cards)
+    queryClient.setQueryData(boardQueryKey("acme", "default"), board)
+    queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards.slice(1)))
+    // Forgejo added Blocked to #57, then refused to reopen it, so #57 stays in Done.
+    const now = replaceCard(board, "acme/api#57", (card) => ({ ...card, labels: [BLOCKED_LABEL] }))
+    const read = deferred<Board>()
+    const happened: Array<string> = []
+    const reads: BoardReads = {
+      board: (org, id) => {
+        happened.push(`read board ${org} ${id}`)
+        return read.promise
+      },
+      plan: (org, id) => {
+        happened.push(`read plan ${org} ${id}`)
+        return Promise.resolve(planOf(cards.slice(1)))
+      },
+    }
+
+    // Offline, #57 goes to the top of Blocked; then a new issue goes to the top of Blocked, which
+    // shows #57 first.
+    const move = new MutationObserver(
+      queryClient,
+      moveWrites(
+        queryClient,
+        "acme",
+        () =>
+          Promise.reject(
+            new RequestFailed(
+              "Forgejo applied part of the move, then failed (Forgejo answered 403)",
+              502,
+              "move_partly_applied",
+            ),
+          ),
+        reads,
+      ),
+    ).mutate(
+      moveOn(board, {
+        key: "acme/api#57",
+        toColumn: "Status/Blocked",
+        target: { _tag: "End", end: "top" },
+      }),
+    )
+    const create = new MutationObserver(
+      queryClient,
+      createWrites(queryClient, "acme", (request) => {
+        happened.push(`create before ${request.beforeKey}`)
+        return Promise.resolve({
+          card: inColumn(issue(90, "a0"), request.column),
+          orderSaved: true,
+        })
+      }),
+    ).mutate({
+      board: "default",
+      request: {
+        org: "acme",
+        repo: "api",
+        title: "New",
+        column: "Status/Blocked",
+        beforeKey: "acme/api#57",
+      },
+    })
+    await vi.waitFor(() => expect(happened).toContain("read board acme default"))
+    // A write that starts now stops the organization's board reads.
+    const saving = deferred<void>()
+    const saved = new MutationObserver(queryClient, {
+      mutationKey: [...boardWriteKey("acme"), "settings"],
+      mutationFn: () => saving.promise,
+    }).mutate()
+    read.resolve(now)
+    await expect(move).rejects.toThrow("Forgejo applied part of the move")
+    await create
+    saving.resolve()
+    await saved
+
+    expect(happened).toEqual([
+      "read board acme default",
+      "read plan acme default",
+      "create before acme/api#63",
+    ])
+    const stored = queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))
+    expect(stored?.cards.find((card) => card.number === 57)).toMatchObject({
+      column: "done",
+      labels: [BLOCKED_LABEL],
+    })
   })
 })
