@@ -1,6 +1,6 @@
 import type { CardPlan, PlaceIssueRequest, Plan, PlanItem, PlanResult } from "../../shared/api.ts"
 import { compareCardOrder, rankBetween } from "../../shared/card-order.ts"
-import { everyBoardQueryKey } from "../board/board-view.ts"
+import { boardWriteKey, everyBoardQueryKey } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
 
@@ -12,6 +12,15 @@ export const everyPlanQueryKey = (org: string) => [...everyBoardQueryKey(org), "
 
 export const planQueryKey = (org: string, board: string) =>
   [...everyPlanQueryKey(org), board] as const
+
+/** The mutation key of an organization's placements, which are board writes. */
+export const placeMutationKey = (org: string) => [...boardWriteKey(org), "place"] as const
+
+/**
+ * The scope that sends an organization's placements one at a time, in the order the member made
+ * them, however the address spells its name.
+ */
+export const placeScope = (org: string) => ({ id: placeMutationKey(org).join(":") })
 
 /** An issue with a plan, which has a place in the organization's one order. */
 export type PlannedItem = PlanItem & { readonly plan: CardPlan }

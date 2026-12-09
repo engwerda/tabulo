@@ -10,6 +10,7 @@ import {
   type PlannedPlace,
   placedPlan,
   placeRequest,
+  placeScope,
   planLists,
   planPreviewMiss,
   queuedPlan,
@@ -349,6 +350,13 @@ describe("queuedPlan and placeRequest", () => {
       afterKey: "acme/api#3",
       beforeKey: null,
     })
+  })
+})
+
+describe("placeScope", () => {
+  it("queues an organization's placements together however the address spells its name", () => {
+    expect(placeScope("ACME")).toEqual(placeScope("acme"))
+    expect(placeScope("acme")).not.toEqual(placeScope("acme-labs"))
   })
 })
 

@@ -54,7 +54,9 @@ import {
   findPlanPreview,
   type Placement,
   placedPlan,
+  placeMutationKey,
   placeRequest,
+  placeScope,
   planLists,
   planPreviewMiss,
   planQueryKey,
@@ -182,7 +184,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     refetchOnMount: settled,
   })
   // Placements the server has not stored yet, in the order the member made them.
-  const placeKey = [...writeKey, "place"] as const
+  const placeKey = placeMutationKey(org)
   const queued = useMutationState({
     filters: { mutationKey: placeKey, status: "pending" },
     select: (mutation) => mutation.state.variables as PlaceWrite,
@@ -269,7 +271,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     mutationKey: placeKey,
     // One at a time in the order the member made them: a placement can name an issue that the
     // one before it put in the backlog, and a later move of the same issue must land last.
-    scope: { id: `plan-place:${org}` },
+    scope: placeScope(org),
     mutationFn: async ({ board, placement, request: shownRequest }: PlaceWrite) => {
       const stored = queryClient.getQueryData<Plan>(planQueryKey(org, board))
       const request = stored === undefined ? shownRequest : placeRequest(stored, placement)
