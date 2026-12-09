@@ -441,7 +441,8 @@ server:
    the repository is archived. Forgejo answers 404 for an issue the user cannot read. A
    repository that Forgejo answers under another full name, because it was renamed or
    transferred, answers 404 as well, as the board leaves it out until a member saves the new
-   name.
+   name. The server checks membership before any other read, and the repository's name before
+   whether it is archived.
 2. Answers 409 with the code `plan_changed` and changes nothing when the issue is no longer
    where `fromSprint` says, when `afterKey` or `beforeKey` names an issue that is not in the
    target list or that the user cannot read, when `beforeKey` sorts before `afterKey`, or when

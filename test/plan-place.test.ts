@@ -200,6 +200,31 @@ describe("POST /api/plan/place", () => {
     expect(await storedRows()).toEqual(before)
   })
 
+  it("refuses a non-member before reading the neighbours", async () => {
+    const org = planOrg()
+    org.repos.push(
+      boardRepo("flaky", {
+        private: false,
+        failIssueReads: true,
+        issues: [boardIssue("flaky", 1, { title: "Unreadable today" })],
+      }),
+    )
+    const { post, cookies, forgejo } = await session({ orgs: [org] })
+    const before = await storedRows()
+
+    const response = await post(
+      "/api/plan/place",
+      { ...backlogPlacement("api", 1), afterKey: "acme/flaky#1" },
+      cookies.linus,
+    )
+
+    expect(response.status).toBe(403)
+    expect(forgejo.requests.map(({ path }) => path)).not.toContain(
+      "/api/v1/repos/acme/flaky/issues/1",
+    )
+    expect(await storedRows()).toEqual(before)
+  })
+
   it.each([
     ["a non-member", "api", 1, {}, "linus", 403],
     ["an archived repository", "old", 7, {}, "ada", 403],

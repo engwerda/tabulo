@@ -110,6 +110,8 @@ export type FakeRepo = {
   issues: Array<FakeIssue>
   /** Issue listings answer HTTP 500. */
   failIssueListing: boolean
+  /** Reads of one issue answer HTTP 500. */
+  failIssueReads?: boolean
   // Insights reads.
   updated_at?: string
   default_branch?: string
@@ -979,7 +981,10 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
           ? issueCommentsEndpoint(method, repo, issue, login, body)
           : notFound()
       }
-      return method === "PATCH" ? editIssue(repo, issue, login, body) : json(issue)
+      if (method === "PATCH") return editIssue(repo, issue, login, body)
+      return repo.failIssueReads === true
+        ? json({ message: "internal error" }, { status: 500 })
+        : json(issue)
     }
     return notFound()
   }

@@ -5,10 +5,10 @@ import {
   boardRepos,
   cardIssue,
   cardKey,
-  editableIssue,
   openBoard,
   parseCardKey,
   parseName,
+  refuseArchived,
   requireMember,
   toBoardCard,
 } from "./board.ts"
@@ -79,10 +79,10 @@ export const loadPlan = (
   })
 
 /**
- * The issue a plan write names, read as the user: refuses a non-member, a pull request, and an
- * archived repository before anything is written. Forgejo answers 404 for an issue the user
- * cannot read, and a repository Forgejo answers under another full name than `<org>/<repo>`
- * (renamed or transferred) answers 404 too, as `loadBoard` treats it.
+ * The issue a plan write names, read as the user. Refuses, in this order, a non-member before
+ * any other read, then an issue the user cannot read (Forgejo's 404), a repository Forgejo
+ * answers under another full name than `<org>/<repo>` (renamed or transferred, 404 as
+ * `loadBoard` treats it), a pull request, and an archived repository.
  */
 const planTarget = (
   token: AccessToken,
@@ -92,10 +92,18 @@ const planTarget = (
     const org = yield* parseName("org", request.org)
     const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
     yield* requireMember(token, org, `Only members of ${org} can change its plans`)
-    const { repo, issue } = yield* editableIssue(token, repoRef, request.number)
+    const forgejo = yield* ForgejoClient
+    const [repo, issue] = yield* Effect.all(
+      [forgejo.repo(token, repoRef), forgejo.issue(token, repoRef, request.number)],
+      { concurrency: "unbounded" },
+    )
     if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
       return yield* new ForgejoNotFound()
     }
+    if (issue.pull_request != null) {
+      return yield* new BoardRequestInvalid({ message: "Pull requests have no plan" })
+    }
+    yield* refuseArchived(repo)
     return {
       key: cardKey(org, repo.name, issue.number),
       issue: { repoId: toRepoId(repo.id), number: issue.number } satisfies PlanIssue,
@@ -153,10 +161,10 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
 
     const neighbour = (key: string | null) =>
       key === null ? Effect.succeed(null) : readNeighbour(token, key)
-    const [target, after, before] = yield* Effect.all(
-      [planTarget(token, request), neighbour(afterKey), neighbour(beforeKey)],
-      { concurrency: "unbounded" },
-    )
+    const target = yield* planTarget(token, request)
+    const [after, before] = yield* Effect.all([neighbour(afterKey), neighbour(beforeKey)], {
+      concurrency: "unbounded",
+    })
     // No sprint exists until sprints land, so a placement into one names a sprint that is gone.
     if (request.toSprint !== null) return yield* new PlanChanged()
     if (after === undefined || before === undefined) return yield* new PlanChanged()

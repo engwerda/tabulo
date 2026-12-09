@@ -736,7 +736,8 @@ const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
 type IssueRequest = { readonly org: string; readonly repo: string; readonly number: number }
 
-const refuseArchived = (repo: ForgejoRepo) =>
+/** Refuses a write to an archived repository, which Forgejo answers 423 to. */
+export const refuseArchived = (repo: ForgejoRepo) =>
   repo.archived
     ? Effect.fail(
         new BoardWriteForbidden({
@@ -746,10 +747,10 @@ const refuseArchived = (repo: ForgejoRepo) =>
     : Effect.void
 
 /**
- * Reads the repository and issue a card edit or plan write names. Refuses a pull request and an
- * issue of an archived repository before anything is written.
+ * Reads the repository and issue a card edit names. Refuses a pull request and an issue of an
+ * archived repository before anything is written.
  */
-export const editableIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
+const editableIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
     const [repo, issue] = yield* Effect.all(
