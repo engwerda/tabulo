@@ -411,11 +411,13 @@ bottom of the backlog, and a New issue's row also adds it at the bottom with one
 says where the plan has the issue: a backlog issue's place, such as 3 of 12, or New, with Add to
 backlog, which adds it at the bottom. A non-member sees the same lists, without drag handles or any
 way to place an issue. The page shows a placement at once. It sends the organization's placements
-one at a time, in the order the member made them, and names each one's neighbours from the plan as
-the placements before it left it, so a placement can name an issue that an earlier one put in the
-backlog, and an issue's last move lands last. When the server refuses a placement, its issue goes
-back. A later placement at an end of the backlog still goes to that end; a later drop beside an
-issue that went back no longer fits, so the page does not send it and says the issue did not move.
+one at a time, in the order the member made them, and names each one's neighbours from the plan of
+the board it was made on as the placements before it left it, so a placement can name an issue that
+an earlier one put in the backlog, and an issue's last move lands last. Another board shows a
+placement on its way between those neighbours, or leaves its issue where it was while it does not
+list them. When the server refuses a placement, its issue goes back. A later placement at an end of
+the backlog still goes to that end; a later drop beside an issue that went back no longer fits, so
+the page does not send it and says the issue did not move, naming the issue that went back.
 After a 409 the page reads the plan again and says so, and it never sends a refused placement again
 by itself, because the same placement can answer 409 again.
 
