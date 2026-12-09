@@ -26,35 +26,39 @@ const queryPlan = async (sql: string) => {
   return results.map((step) => step.detail)
 }
 
-const STORED_TABLES = ["boards", "sprints", "epics", "issue_plans"] as const
-
-/**
- * The names `sql` reads each stored table by: its own and every alias it gives it. A word after a
- * table name that is no alias, such as WHERE, adds a name no query plan step uses.
- */
-const tableNames = (sql: string) => {
-  const names = new Map<string, string>(STORED_TABLES.map((table) => [table, table]))
-  for (const [, table = "", alias = ""] of sql.matchAll(
-    /\b(boards|sprints|epics|issue_plans)\s+(?:AS\s+)?(\w+)/gi,
-  )) {
-    names.set(alias, table.toLowerCase())
-  }
-  return names
+/** The indexes of issue_plans, which hold fewer columns than some statements read. */
+const issuePlanIndexes = async () => {
+  const { results } = await env.DB.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'issue_plans'",
+  ).all<{ name: string }>()
+  return new Set(results.map((index) => index.name))
 }
 
-/** The steps that read more of a stored table than the statement's keys name. */
-const wideReads = (name: string, sql: string, steps: ReadonlyArray<string>) => {
-  const names = tableNames(sql)
+/**
+ * The steps that read more of a stored table than the statement's keys name. Every SCAN counts
+ * unless it reads a constant row, a virtual table such as json_each, or a subquery the plan
+ * builds itself, so no spelling of an alias hides a stored table.
+ */
+const wideReads = async (name: string, steps: ReadonlyArray<string>) => {
+  const partial = await issuePlanIndexes()
+  const built = new Set(
+    steps.flatMap((step) => /^(?:CO-ROUTINE|MATERIALIZE) (\S+)$/.exec(step)?.[1] ?? []),
+  )
   return steps.filter((step) => {
-    const [, kind, table] = /^(SCAN|SEARCH) (\w+)/.exec(step) ?? []
-    const stored = table === undefined ? undefined : names.get(table)
-    if (stored === undefined) return false
+    const scanned = /^SCAN (\S+)/.exec(step)?.[1]
+    if (scanned !== undefined) {
+      return !(
+        step === "SCAN CONSTANT ROW" ||
+        /^SCAN \S+ VIRTUAL TABLE INDEX \d+:/.test(step) ||
+        (built.has(scanned) && step === `SCAN ${scanned}`)
+      )
+    }
+    const index = / USING INDEX (\S+)/.exec(step)?.[1]
     return (
-      kind === "SCAN" ||
       // read-last-rank reads one entry from the end of the organization's ranks.
-      (name !== "read-last-rank" && /\(org=\?\)$/.test(step)) ||
+      (name !== "read-last-rank" && /^SEARCH .*\(org=\?\)$/.test(step)) ||
       // An index that does not hold every column read looks up each entry's row as well.
-      (stored === "issue_plans" && / USING INDEX /.test(step))
+      (index !== undefined && partial.has(index))
     )
   })
 }
@@ -64,13 +68,27 @@ describe("PlanStore's statements on D1", () => {
     const steps = await queryPlan(sql)
 
     expect(steps.length).toBeGreaterThan(0)
-    expect(wideReads(name, sql, steps)).toEqual([])
+    expect(await wideReads(name, steps)).toEqual([])
   })
 
   it.each([
     ["scans", "SELECT rank FROM issue_plans WHERE points = ?1"],
     ["scans through an alias", "SELECT p.rank FROM issue_plans AS p WHERE p.points = ?1"],
     ["scans through an alias without AS", "SELECT p.rank FROM issue_plans p WHERE p.points = ?1"],
+    ["scans through a quoted alias", 'SELECT p.rank FROM issue_plans AS "p" WHERE p.points = ?1'],
+    [
+      "scans through a backquoted alias",
+      "SELECT p.rank FROM issue_plans AS `p` WHERE p.points = ?1",
+    ],
+    ["scans through a bracketed alias", "SELECT p.rank FROM issue_plans [p] WHERE p.points = ?1"],
+    [
+      "scans inside a materialized subquery",
+      "WITH c AS MATERIALIZED (SELECT rank FROM issue_plans WHERE points = ?1) SELECT rank FROM c",
+    ],
+    [
+      "looks up each row through a quoted alias",
+      'SELECT p.updated_by FROM issue_plans AS "p" WHERE p.org = ?1 AND p.sprint_id = ?2',
+    ],
     [
       "reads a whole organization",
       "SELECT rank FROM issue_plans WHERE org = ?1 AND updated_by = ?2",
@@ -80,7 +98,7 @@ describe("PlanStore's statements on D1", () => {
       "SELECT updated_by FROM issue_plans WHERE org = ?1 AND sprint_id = ?2",
     ],
   ])("would fail a statement that %s", async (_, sql) => {
-    expect(wideReads("negative", sql, await queryPlan(sql))).toHaveLength(1)
+    expect(await wideReads("negative", await queryPlan(sql))).toHaveLength(1)
   })
 })
 

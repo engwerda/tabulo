@@ -26,11 +26,26 @@ if printf '%s\n' "$checks" | grep -Eq '^(FAIL|Parse error|Error: )' \
 fi
 echo '== Query plans'
 plans_failed=0
-# The aliases statement $2 gives the stored tables $1 names, each after a |.
-aliases() {
-  grep -v '^--' "$2" | grep -oiE "\\b($1)[[:space:]]+(AS[[:space:]]+)?[A-Za-z_]+" \
-    | awk '{ printf "|%s", $NF }'
+# The SCAN steps of a query plan on stdin, except those that read a constant row, a virtual table
+# such as json_each, or a subquery the plan builds itself (a CO-ROUTINE or MATERIALIZE step names
+# it). Any other SCAN reads a stored table, under whatever alias.
+wide_scans() {
+  awk '{ sub(/^[|`[:space:]-]*/, "") }
+    /^(CO-ROUTINE|MATERIALIZE) [^ ]+$/ { built[$2] = 1 }
+    /^SCAN / { scans[++n] = $0 }
+    END {
+      for (i = 1; i <= n; i++) {
+        split(scans[i], word, " ")
+        if (scans[i] == "SCAN CONSTANT ROW" || scans[i] ~ /^SCAN [^ ]+ VIRTUAL TABLE INDEX [0-9]+:/ \
+          || (word[2] in built && scans[i] == "SCAN " word[2])) continue
+        print scans[i]
+      }
+    }'
 }
+# The indexes of issue_plans, which hold fewer columns than some statements read, each after a |.
+partial=$({ cat "$REPO/migrations/0004_boards.sql" schema.sql
+  echo "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'issue_plans';"; } \
+  | sqlite3 :memory: | awk '{ printf "|%s", $0 }')
 for f in statements/*.sql; do
   plan=$({ cat "$REPO/migrations/0004_boards.sql" schema.sql; printf 'EXPLAIN QUERY PLAN '; cat "$f"; } \
     | sqlite3 :memory: 2>&1)
@@ -40,9 +55,7 @@ for f in statements/*.sql; do
     echo "FAIL $f does not parse"
     plans_failed=1
   fi
-  stored="boards|sprints|epics|issue_plans$(aliases 'boards|sprints|epics|issue_plans' "$f")"
-  plans="issue_plans$(aliases issue_plans "$f")"
-  if printf '%s\n' "$plan" | grep -Eq "SCAN ($stored)( |\$)"; then
+  if [ -n "$(printf '%s\n' "$plan" | wide_scans)" ]; then
     echo "FAIL $f scans a stored table"
     plans_failed=1
   fi
@@ -51,7 +64,7 @@ for f in statements/*.sql; do
     echo "FAIL $f reads every row of the organization"
     plans_failed=1
   fi
-  if printf '%s\n' "$plan" | grep -Eq "SEARCH ($plans) USING INDEX "; then
+  if printf '%s\n' "$plan" | grep -Eq " USING INDEX (${partial#|})( |\$)"; then
     echo "FAIL $f reads issue_plans through an index that does not cover it"
     plans_failed=1
   fi
