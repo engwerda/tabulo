@@ -1019,8 +1019,16 @@ SELECT 'acme', 12, 400, 'g0', (SELECT id FROM sprints WHERE org = 'acme' AND nam
   (SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign'), 0, 'ada';
 .parameter clear
 .parameter set ?1 "'acme'"
-.parameter set ?2 "'[[11,3],[11,99],[12,300],[12,400]]'"
+.parameter set ?2 11
+.parameter set ?3 3
+.parameter set ?4 99
+.parameter set ?5 99
 .output plans.tmp
+.read statements/read-plans.sql
+.parameter set ?2 12
+.parameter set ?3 300
+.parameter set ?4 400
+.parameter set ?5 400
 .read statements/read-plans.sql
 .output stdout
 INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen and none for a New one, with the sprint and epic it names, a closed sprint too',
@@ -1030,6 +1038,17 @@ INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen
     || '12|400|g0||' || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|'
     || (SELECT id FROM epics WHERE title = 'Checkout redesign')
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 11
+.parameter set ?3 3
+.parameter set ?4 3
+.parameter set ?5 3
+.parameter set ?1 "'other'"
+.output plans-other.tmp
+.read statements/read-plans.sql
+.output stdout
+INSERT INTO result SELECT 'R plansOf answers no plan of another organization',
+  trim(readfile('plans-other.tmp'), char(10)) = '' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?1 "'acme'"
 .parameter set ?2 "json_array((SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3'), (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1'), (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1'), (SELECT id FROM sprints WHERE org = 'other' AND name = 'Other org'))"
 .output sprint-states.tmp
 .read statements/read-sprint-states.sql

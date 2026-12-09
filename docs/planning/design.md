@@ -486,7 +486,7 @@ issues the worker passes in; `read-last-rank.sql` may seek by `org` because it r
 The second guard exists because `WITHOUT ROWID` made SQLite prefer a primary key range over the
 organization to an index that then needs a lookup. So `points` is the last column of the sprint
 and epic indexes, and the delete and close statements name issues by key, which keeps every read
-on an index. The run reports 97 checks, 0 failed.
+on an index. The run reports 98 checks, 0 failed.
 
 Replacing guards with wrong versions (a sprint limit of 2000, a close that ignores the issues
 left behind, a close that moves only the finished issues, totals counted before the move, ten
@@ -582,7 +582,9 @@ export class PlanStore extends Context.Service<
     readonly sprint: (org: string, id: SprintId) => Effect.Effect<SprintRecord | undefined>
     /**
      * The plans of the given issues, by `planKey`; issues without a plan are absent. One
-     * primary key probe per issue and no join (`read-plans.sql`), then one row per distinct
+     * `read-plans.sql` statement per repository and per 98 issues, with the numbers as bound
+     * parameters, all in one `db.batch`, which D1 counts as one query. Each is a primary key
+     * probe per issue with no join. Then one row per distinct
      * sprint (`read-sprint-states.sql`) and epic (`read-epic-titles.sql`). A plan whose sprint
      * is closed answers `sprint: null`, as the backlog.
      */
@@ -785,8 +787,8 @@ numbers are inferred, not measured):
 
 | Request | Statements | Rows read |
 |---|---|---|
-| `GET /api/board`, every refresh | `activeSprint`, `plansOf(cards)` | 1, plus one row per answered card with a plan, plus one per distinct sprint and epic among them. A board of 300 cards with 60 planned in 2 sprints and 5 epics reads about 68; with all 300 planned, about 310. Cards without a plan cost nothing. |
-| `GET /api/plan` | `openSprints`, `plansOf(items)`, `sprintIssues(open sprints)` | At most 20 + 1 per planned item + distinct sprints and epics + the open sprints' issues (at most 20 × 200; typically 2 sprints of 30). |
+| `GET /api/board`, every refresh | `activeSprint`, `plansOf(cards)` | 1, plus about two rows per answered card with a plan and one per `read-plans.sql` statement, plus one per distinct sprint and epic among them. A board of 300 cards with 60 planned in 2 sprints and 5 epics reads about 130; with all 300 planned, about 610. Cards without a plan cost almost nothing. |
+| `GET /api/plan` | `openSprints`, `plansOf(items)`, `sprintIssues(open sprints)` | At most 20 + about 2 per planned item + 1 per `read-plans.sql` statement + distinct sprints and epics + the open sprints' issues (at most 20 × 200; typically 2 sprints of 30). |
 | `GET /api/sprints` | `openSprints`, `closedSprints(12)` | At most 33, read when the history opens, not on a timer. |
 | `GET /api/epics`, every minute while open | `shownEpics`, `epicIssues` | The shown epics plus their issues: at most 100 × 200, typically 10 epics of 15 issues. |
 | `POST /api/plan/place` | `plansOf(3)`, one rank seek, the upsert | About 5, plus the target sprint's index entries counted by the 200 guard. |
@@ -796,16 +798,18 @@ No read happens per issue the board does not show, and no read touches closed sp
 `sprintIssues` and `plansOf` filter by sprint id and by the issues passed in. Plans are never
 written during a read, unlike the card ranks they replace.
 
-The board is the hot path. With ten people keeping it open eight hours at one refresh a minute
-(4,800 refreshes a day), the plan reads above add about 330,000 rows a day for a board with 60
-planned cards and about 1.5 million with all 300 planned (inferred, not measured).
-`issue_plans` is `WITHOUT ROWID`, so a primary key probe reads one row and no table row behind an
-index entry. Today's `CardRanks.forOrg` reads every rank of the organization on every refresh:
+The board is the hot path. D1 counts the rows a statement visits, which was measured on
+miniflare's D1 (the engine the tests run on) against a table of 2,000 plans: `read-plans.sql`
+reads about two rows per plan found and one per statement, and nothing for the plans it is not
+asked for. 300 issues with 60 plans read 123 rows. Passing the issues as a `json_each` list
+instead would read one row per issue passed as well, 360 for the same 300 issues, which is why
+the numbers are bound parameters. With ten people keeping one board open eight hours at one
+refresh a minute (4,800 refreshes a day), the plan reads add about 620,000 rows a day for a board
+of 300 cards with 60 planned and about 2.9 million with all 300 planned (inferred from the
+measured rule). Today's `CardRanks.forOrg` reads every rank of the organization on every refresh:
 at 1,000 ranks that is 4.8 million rows a day on its own, close to the free plan's 5 million.
-Issue 3 deletes it, so the board then reads only the plan rows above. Issue 2 measures
-`meta.rows_read` of `plansOf` once on a remote D1 with a known number of planned issues and
-writes the figure in its pull request. On miniflare's local D1, `read-plans.sql` reported 5 rows
-read for 3 keys passed and 2 plans found (measured locally, so the remote figure is still open).
+Issue 3 deletes it. Issue 2's tests hold `plansOf` to the measured rule with `meta.rows_read` on
+the test D1.
 
 Forgejo requests do not change for the board. `GET /api/plan` makes the board's Forgejo
 requests. Closing makes one open listing per board repository. `GET /api/epics` stays within
@@ -1267,8 +1271,7 @@ changes. Changes principle 1 and the Architecture line, and documents the plan t
 Adds `GET /api/plan`, `POST /api/plan/place` for the backlog (`toSprint: null`), `PlanStore`
 with the reads and the placement, `rankBetween` in `src/shared/card-order.ts`, the Plan view, and
 the page's New and backlog lists with drag to rank and the issue panel. A member triages by
-dragging a New issue into the backlog. The pull request notes `meta.rows_read` of one `plansOf`
-on a remote D1 with a known number of planned issues.
+dragging a New issue into the backlog.
 
 - **Spec:** 1.4 the Plan row; 1.5 **Plans** and **Backlog**; 1.8 the intro, **New**,
   **Order**, **Who plans**, **Address**, the `GET /api/plan` row and paragraph, the
@@ -1304,7 +1307,10 @@ on a remote D1 with a known number of planned issues.
      board: "team0001" })` is `/plan/acme/team0001`; `g` then `p` resolves to the plan view.
      `planLists` lists New newest first and the backlog in plan order; `dropNeighbours`,
      `applyPlace`, and `revertPlace` behave as section 5.3 says.
-  9. In the browser on the demo Forgejo, a member drags a New issue into the backlog, reloads,
+  9. With 300 issues of two repositories passed, 60 of them planned, `plansOf` reads at most two
+     rows per plan found plus one per statement (124 here), and with none planned at most one
+     per statement, measured with `meta.rows_read` on the test D1.
+  10. In the browser on the demo Forgejo, a member drags a New issue into the backlog, reloads,
      and finds it there; a 409 restores the list and shows the reload notice; `?item=` opens the
      panel.
 - **Depends on:** 1. **Size:** L.
@@ -1316,9 +1322,10 @@ the plan rank, so the board and the Plan page show one order. Deletes the `card_
 `CardRanks`. Every board read today reads every rank row of the organization, about 4.8 million
 rows a day at 1,000 ranks and ten people, close to the 5 million a day that D1 allows on Workers
 Free (inferred, not measured), and writes ranks for cards that have none. Afterwards a board read
-reads one plan row per planned card and writes nothing. A move needs no new Forgejo request:
-`moveCard` already reads each neighbour's issue (`canRead` in `src/worker/board.ts`) and discards
-it, so it keeps that answer for the neighbour's column and repository id (section 3.5). Existing
+reads about two plan rows per planned card and writes nothing. A move needs no new Forgejo
+request: `moveCard` already reads each neighbour's issue (`canRead` in `src/worker/board.ts`) and
+discards it, so it keeps that answer for the neighbour's column and repository id (section 3.5).
+Existing
 card order is not migrated:
 `card_ranks` names issues by repository name, and the spec treats card order as a saved view. The
 pull request and the README say the order starts over once.
