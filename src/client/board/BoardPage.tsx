@@ -395,10 +395,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   const move = useMutation({
     ...moveWrites(queryClient, org, moveCard),
-    onSuccess: ({ card, orderSaved, request, undo }, { board: madeOn, cardMove }) => {
-      queryClient.setQueryData<Board>(boardQueryKey(org, madeOn), (current) =>
-        current === undefined ? current : replaceCard(current, card.key, () => card),
-      )
+    onSuccess: ({ card, orderSaved, request, undo }, { cardMove }) => {
       storeBoardCard(queryClient, org, card)
       if (!orderSaved) {
         toast({
@@ -645,7 +642,6 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const create = useMutation({
     ...createWrites(queryClient, org, createCard),
     onSuccess: ({ card, orderSaved }) => {
-      putCard(card)
       storeBoardCard(queryClient, org, card)
       toast({
         tone: orderSaved ? "success" : "warning",

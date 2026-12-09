@@ -201,7 +201,9 @@ the board.
   the plan. The board sends a member's moves and new issues one at a time with their Plan page
   placements, in the order the member made them, so a move can name a card that an earlier move
   gave a plan. Each answer updates the boards and plans the page holds before the next write is
-  sent, so a placement queued behind a move names its neighbours in the order the server stored.
+  sent. The card shows in its column on every board that shows that column and its repository,
+  and leaves a board that hides the column, so a write queued behind a move names its neighbours
+  in the order and the columns the server stored.
   A move to the top of a column, a new issue, a drop among the cards without a plan, and Undo of a
   card without a plan name the column's first or last planned card when they are sent, not when
   they are made, so moves made after them do not count and writes made before them do; a drop

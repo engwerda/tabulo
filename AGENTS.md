@@ -129,7 +129,8 @@ major version.
   The Plan page's query key, `planQueryKey`, sits under `everyBoardQueryKey(org)`, so the plan is
   one of those reads. While `writingBoards` is true a refresh of a loaded board does nothing, and
   the settings dialog's 409 reload reads past the cache. A move or new issue that succeeds puts
-  its answer on every cached plan and board of the organization (`storeBoardCard`), and a
+  its answer on every cached plan and board of the organization (`storeBoardCard`), in its column
+  on a board that shows the column and the repository and off a board that hides it, and a
   placement its plan (`storePlacement`), in `onSuccess`, which the shared scope runs before the
   next write starts, so a queued placement resolves against the order the server stored.
 - The board and plan caches hold only what the server answered and what confirmed writes stored.

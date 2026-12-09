@@ -1,6 +1,7 @@
 import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
 import {
+  createWrites,
   moveWrites,
   storeBoardCard,
   storePlacement,
@@ -23,6 +24,7 @@ import {
 import type {
   Board,
   BoardCard,
+  CreateCardRequest,
   MoveCardRequest,
   MoveCardResult,
   Plan,
@@ -341,5 +343,79 @@ describe("a queued card move", () => {
       toColumn: "todo",
       target: { _tag: "Rank", rank: "a0V" },
     })
+  })
+})
+
+describe("a confirmed card move or new issue", () => {
+  it("reaches the column of every board held, before a new issue queued behind it resolves", async () => {
+    const queryClient = new QueryClient()
+    const cards = [issue(1, "a1"), issue(2, "a2"), { ...issue(5, "a5"), column: "Status/Blocked" }]
+    const saved = { ...boardOf(cards), board: { ...SAVED, id: "k3x9q2m7" } }
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards))
+    queryClient.setQueryData(boardQueryKey("acme", "k3x9q2m7"), saved)
+    const created: Array<CreateCardRequest> = []
+
+    // Offline, #5 goes to the top of Todo on the default board; then, on the saved board, a new
+    // issue goes to the top of Todo, where #1 is first as that board shows it.
+    const move = new MutationObserver(queryClient, {
+      ...moveWrites(queryClient, "acme", (request) =>
+        Promise.resolve({
+          card: { ...issue(request.number, "a0V"), column: request.toColumn },
+          orderSaved: true,
+        }),
+      ),
+      // As the board does, before the write behind it starts.
+      onSuccess: ({ card }) => storeBoardCard(queryClient, "acme", card),
+    }).mutate(
+      moveOn(boardOf(cards), {
+        key: "acme/api#5",
+        toColumn: "todo",
+        target: { _tag: "End", end: "top" },
+      }),
+    )
+    const create = new MutationObserver(
+      queryClient,
+      createWrites(queryClient, "acme", (request) => {
+        created.push(request)
+        return Promise.resolve({ card: issue(9, "a0F"), orderSaved: true })
+      }),
+    ).mutate({
+      board: "k3x9q2m7",
+      request: { org: "acme", repo: "api", title: "New", column: "todo", beforeKey: "acme/api#1" },
+    })
+    await move
+    await create
+
+    expect(created).toEqual([expect.objectContaining({ beforeKey: "acme/api#5" })])
+    const todo = queryClient
+      .getQueryData<Board>(boardQueryKey("acme", "k3x9q2m7"))
+      ?.cards.filter((card) => card.column === "todo")
+    expect(todo?.map((card) => card.number)).toEqual([1, 2, 5])
+  })
+
+  it("leaves a board that hides its column, and joins a board that shows its repository", () => {
+    const queryClient = new QueryClient()
+    const cards = [issue(1, "a1"), { ...issue(5, "a5"), column: "Status/Blocked" }]
+    const hiding = {
+      ...boardOf(cards.slice(0, 1)),
+      board: { ...SAVED, id: "hiding", hidden: ["Status/Blocked"] },
+      columns: [TODO],
+    }
+    const web = { ...boardOf([]), board: { ...SAVED, id: "web", repos: ["web"] } }
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards))
+    queryClient.setQueryData(boardQueryKey("acme", "hiding"), hiding)
+    queryClient.setQueryData(boardQueryKey("acme", "web"), web)
+    const numbers = (board: string) =>
+      queryClient
+        .getQueryData<Board>(boardQueryKey("acme", board))
+        ?.cards.map((card) => `${card.number} ${card.column}`)
+
+    storeBoardCard(queryClient, "acme", { ...issue(1, "a1"), column: "Status/Blocked" })
+    storeBoardCard(queryClient, "acme", { ...issue(5, "a5"), column: "todo" })
+    storeBoardCard(queryClient, "Acme", issue(9, "a0"))
+
+    expect(numbers("default")).toEqual(["1 Status/Blocked", "5 todo", "9 todo"])
+    expect(numbers("hiding")).toEqual(["5 todo", "9 todo"])
+    expect(numbers("web")).toEqual([])
   })
 })

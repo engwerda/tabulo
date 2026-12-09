@@ -21,6 +21,7 @@ import {
   sentCreate,
   sentMove,
   withCardPlan,
+  withStoredCard,
 } from "./board-view.ts"
 
 const [BOARD_WRITE] = boardWriteKey("")
@@ -52,16 +53,17 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) =>
   })
 
 /**
- * Shows a board move or new issue as the server answered it on every cached plan of the
- * organization, and its plan on every cached board that shows the card. A Plan page placement
- * queued behind the write resolves its neighbours from these plans when its turn comes.
+ * Shows a board move or new issue as the server answered it on every cached plan and board of the
+ * organization: in its column and at its rank on every board that shows that column and its
+ * repository, and off every board that hides the column. A write queued behind it resolves its
+ * neighbours from these boards and plans when its turn comes.
  */
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
   queryClient.setQueriesData<Plan>({ queryKey: everyPlanQueryKey(org) }, (plan) =>
     plan === undefined ? plan : withBoardCard(plan, card),
   )
   queryClient.setQueriesData<Board>(everyBoardOnly(org), (board) =>
-    board === undefined ? board : withCardPlan(board, card.key, card.plan),
+    board === undefined ? board : withStoredCard(board, card),
   )
 }
 

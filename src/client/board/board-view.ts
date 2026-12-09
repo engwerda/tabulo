@@ -522,6 +522,24 @@ export const replaceCard = (board: Board, key: string, change: (card: BoardCard)
   cards: board.cards.map((card) => (card.key === key ? change(card) : card)),
 })
 
+/**
+ * The board with a card as the server answered a move or new issue: in its column when the board
+ * shows that column and the card's repository, and off the board otherwise, as when it moved to a
+ * column the board hides.
+ */
+export const withStoredCard = (board: Board, card: BoardCard): Board => {
+  const shown =
+    board.columns.some((column) => column.key === card.column) &&
+    board.board.repos.some((repo) => repo.toLowerCase() === card.repo.toLowerCase())
+  const listed = board.cards.some((each) => each.key === card.key)
+  if (!shown) {
+    return listed ? { ...board, cards: board.cards.filter((each) => each.key !== card.key) } : board
+  }
+  return listed
+    ? replaceCard(board, card.key, () => card)
+    : { ...board, cards: [...board.cards, card] }
+}
+
 /** The board with the plan the server stored for the card `key`, if the board shows it. */
 export const withCardPlan = (board: Board, key: string, plan: CardPlan | null): Board =>
   board.cards.some((card) => card.key === key)
