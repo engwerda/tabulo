@@ -270,22 +270,36 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     if (id === undefined) throw new Error(`repository ${repo.name} has no id`)
     return id
   }
-  // The dashboard's search and notification fixtures name repositories the orgs may not hold.
+  // The dashboard's search and notification fixtures name repositories by the full name they had
+  // when the fake started, and may name repositories the orgs do not hold.
+  const fixtureRepos = new Map(
+    allRepos.map(({ org, repo }) => [`${org.name}/${repo.name}`.toLowerCase(), { org, repo }]),
+  )
   const namedRepoIds = new Map<string, number>()
-  const idOfRepo = (fullName: string) => {
-    const key = fullName.toLowerCase()
-    const known = allRepos.find(({ org, repo }) => `${org.name}/${repo.name}`.toLowerCase() === key)
-    if (known !== undefined) return repoId(known.repo)
-    const id = namedRepoIds.get(key) ?? ++lastRepoId
-    namedRepoIds.set(key, id)
-    return id
-  }
-  /** A fixture payload whose `repository` carries the id every other payload gives it. */
+  /**
+   * A fixture payload whose `repository` is the one every other payload shows: the same id, and
+   * after a rename the new name.
+   */
   const withRepoId = (item: unknown) => {
     const { repository } = item as { repository?: { full_name: string } }
-    return repository === undefined
-      ? item
-      : { ...(item as object), repository: { ...repository, id: idOfRepo(repository.full_name) } }
+    if (repository === undefined) return item
+    const key = repository.full_name.toLowerCase()
+    const known = fixtureRepos.get(key)
+    if (known !== undefined) {
+      const { org, repo } = known
+      return {
+        ...(item as object),
+        repository: {
+          ...repository,
+          id: repoId(repo),
+          name: repo.name,
+          full_name: `${org.name}/${repo.name}`,
+        },
+      }
+    }
+    const id = namedRepoIds.get(key) ?? ++lastRepoId
+    namedRepoIds.set(key, id)
+    return { ...(item as object), repository: { ...repository, id } }
   }
   const issueComments = new Map<FakeIssue, Array<FakeComment>>()
   const issueTimelines = new Map<FakeIssue, ReadonlyArray<FakeTimelineEvent>>()
@@ -1024,11 +1038,13 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     renameRepo: (owner: string, from: string, to: string) => {
       const repo = findRepo(owner, from)
       if (repo === undefined) throw new Error(`no repository ${owner}/${from}`)
+      const escaped = `/${owner}/${repo.name}/`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      const issuePath = new RegExp(escaped, "i")
       repo.name = to
       repoRedirects.set(`${owner}/${from}`.toLowerCase(), to)
       for (const issue of repo.issues) {
         issue.repository = { ...issue.repository, name: to, full_name: `${owner}/${to}` }
-        issue.html_url = issue.html_url.replace(`/${owner}/${from}/`, `/${owner}/${to}/`)
+        issue.html_url = issue.html_url.replace(issuePath, `/${owner}/${to}/`)
       }
     },
     renameUser: (from: string, to: string) => {

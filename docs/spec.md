@@ -15,10 +15,9 @@ Forgejo stays the single source of truth: Tabulo stores only what Forgejo cannot
 ## Principles
 
 1. **Forgejo owns the work, Tabulo owns the plan.** An issue's title, description, state, status
-   column, assignees, labels, milestone, and comments live in Forgejo, and Tabulo never copies
-   them into its database. Epics are Forgejo labels and issue references. Sprints, the backlog
-   order, and estimates live in Tabulo's database. Removing Tabulo loses the plan, card order,
-   and boards.
+   column, assignees, labels, milestone, and comments live in Forgejo, which decides them. Epics
+   are Forgejo labels and issue references. Sprints, the backlog order, and estimates live in
+   Tabulo's database. Removing Tabulo loses the plan, card order, and boards.
 2. **Act as the signed-in user.** Every Forgejo API call uses that user's OAuth token. Forgejo
    permissions apply unchanged, and the issue history attributes each change to the person who
    made it.

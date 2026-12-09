@@ -109,7 +109,8 @@ describe("the fake Forgejo's repository ids", () => {
     const token = await Effect.runPromise(signIn("ada"))
     const before = await Effect.runPromise(client.repo(token, { owner: "acme", name: "web" }))
 
-    forgejo.renameRepo("acme", "web", "site")
+    // Forgejo matches names case-insensitively, so the old path may be spelled differently.
+    forgejo.renameRepo("acme", "WEB", "site")
     const atOldPath = await Effect.runPromise(client.repo(token, { owner: "acme", name: "web" }))
     const byId = await Effect.runPromise(client.repoById(token, before.id))
 
@@ -117,6 +118,20 @@ describe("the fake Forgejo's repository ids", () => {
     expect(byId).toMatchObject({ id: before.id, full_name: "acme/site" })
     const issue = await Effect.runPromise(client.issue(token, { owner: "acme", name: "site" }, 3))
     expect(issue.repository).toMatchObject({ id: before.id, full_name: "acme/site" })
+    expect(issue.html_url).toBe(`${FORGEJO_URL}/acme/site/issues/3`)
+  })
+
+  it("show a renamed repository's new name and old id in searches and notifications", async () => {
+    const { forgejo, client, signIn, repoIdsAt } = setup()
+    const token = await Effect.runPromise(signIn("ada"))
+    const before = await Effect.runPromise(client.repo(token, { owner: "acme", name: "api" }))
+
+    forgejo.renameRepo("acme", "api", "backend")
+
+    const renamed = [["acme/backend", before.id]]
+    expect(await repoIdsAt(token, "/repos/issues/search?review_requested=true")).toEqual(renamed)
+    expect(await repoIdsAt(token, "/repos/issues/search?q=rate&state=all")).toEqual(renamed)
+    expect(await repoIdsAt(token, "/notifications")).toEqual(renamed)
   })
 
   it("answer a repository by id only to a user who can read it", async () => {
