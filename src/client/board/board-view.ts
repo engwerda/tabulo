@@ -1,4 +1,10 @@
-import type { Board, BoardCard, CardPlan } from "../../shared/api.ts"
+import type {
+  Board,
+  BoardCard,
+  CardPlan,
+  CreateCardRequest,
+  MoveCardRequest,
+} from "../../shared/api.ts"
 import { compareCardOrder, optimisticRank, type RankedKey } from "../../shared/card-order.ts"
 
 // Organization names compare without regard to case, and the board's own `org` is lowercased
@@ -18,6 +24,8 @@ export const everyBoardOnly = (org: string) => ({
 })
 
 export const boardWriteKey = (org: string) => ["board-write", org.toLowerCase()] as const
+
+export const moveMutationKey = (org: string) => [...boardWriteKey(org), "move"] as const
 
 /** Every card of a column in the organization's one order. */
 export const columnCards = (cards: ReadonlyArray<BoardCard>, column: string) =>
@@ -147,8 +155,8 @@ export type ColumnEnd = "top" | "bottom"
 /**
  * Where a card goes in its column: between the planned cards around a drop, as `plannedMove`
  * names them; before the column's first planned card or after its last, which the move names
- * when it is sent, so moves and new issues made before it count; or where a rank it had sorts,
- * as Undo puts a planned card back.
+ * when it is sent, so the writes made before it count; or where a rank it had sorts, as Undo
+ * puts a planned card back.
  */
 export type MoveTarget =
   | {
@@ -165,8 +173,12 @@ export type CardMove = {
   readonly target: MoveTarget
 }
 
-/** A move to the planned cards around a drop. */
-export type DropMove = CardMove & { readonly target: Extract<MoveTarget, { _tag: "Between" }> }
+/** A drop's move: between the planned cards around it, or after the column's last planned card. */
+export type DropMove = CardMove & {
+  readonly target:
+    | Extract<MoveTarget, { _tag: "Between" }>
+    | { readonly _tag: "End"; readonly end: "bottom" }
+}
 
 /** The neighbours or the rank a move sends. */
 export type MovePlace = {
@@ -240,8 +252,8 @@ export const neighboursAfterDrop = (
 /**
  * The move with the planned cards around the drop as its neighbours, given the cards shown
  * directly above and below it. Cards without a plan have no place to drop between, so a drop
- * below one lands directly after the column's last planned card, and a card without a plan below
- * the drop is no neighbour.
+ * below one lands directly after the column's last planned card, which the move names when it is
+ * sent, and a card without a plan below the drop is no neighbour.
  */
 export const plannedMove = (
   cards: ReadonlyArray<BoardCard>,
@@ -249,15 +261,14 @@ export const plannedMove = (
 ): DropMove => {
   const planned = (shown: string | null) =>
     shown !== null && cards.some((card) => card.key === shown && card.plan !== null)
-  const between = (after: string | null, before: string | null): DropMove => ({
+  if (afterKey !== null && !planned(afterKey)) {
+    return { key, toColumn, target: { _tag: "End", end: "bottom" } }
+  }
+  return {
     key,
     toColumn,
-    target: { _tag: "Between", afterKey: after, beforeKey: before },
-  })
-  if (afterKey !== null && !planned(afterKey)) {
-    return between(plannedEnd(cards, toColumn, "bottom", key), null)
+    target: { _tag: "Between", afterKey, beforeKey: planned(beforeKey) ? beforeKey : null },
   }
-  return between(afterKey, planned(beforeKey) ? beforeKey : null)
 }
 
 const NEW_PLAN = { sprint: null, points: null, epic: null } as const
@@ -340,10 +351,14 @@ export const cardLanding = (
   const move = plannedMove(cards, drop)
   if (drop.toColumn === card.column && card.plan !== null) {
     const { above, below } = plannedAround(cards, card)
-    const { afterKey, beforeKey } = move.target
-    if (afterKey !== null ? afterKey === above : beforeKey === null || beforeKey === below) {
-      return stay
-    }
+    const { target } = move
+    const inPlace =
+      target._tag === "End"
+        ? below === null
+        : target.afterKey !== null
+          ? target.afterKey === above
+          : target.beforeKey === null || target.beforeKey === below
+    if (inPlace) return stay
   }
   const plan = movedPlan(cards, move)
   if (plan === undefined) {
@@ -407,10 +422,10 @@ export const landingSlot = (
 }
 
 /**
- * The move that puts `card` back where it is, made before it moves. A planned card names its
- * rank, which takes it back among the plans of other columns and the backlog too. Nothing takes
- * an issue back out of the plan, so one without a plan lands directly after its column's last
- * planned card, as a drop among the column's cards without a plan does.
+ * The move that puts `card` back where it is. A planned card names its rank, which takes it back
+ * among the plans of other columns and the backlog too. Nothing takes an issue back out of the
+ * plan, so one without a plan lands directly after its column's last planned card, as a drop
+ * among the column's cards without a plan does.
  */
 export const undoMove = (card: BoardCard): CardMove => ({
   key: card.key,
@@ -437,30 +452,70 @@ export const applyMove = (board: Board, move: CardMove, now: string): Board => {
 }
 
 /**
- * Only what `applyMove` changed goes back, so whatever else changed meanwhile stays, such as
- * saved settings, another card's move, or this card's assignees.
+ * A card move on its way to the server. `cardMove` is what the member chose; the neighbours it
+ * names, the column it says the card is in, and the Undo it offers come from the board as the
+ * server has it when the move's turn comes (`sentMove`).
  */
-export const revertMove = (board: Board, before: BoardCard): Board => {
-  const shown = board.columns.some((column) => column.key === before.column)
-  return {
-    ...board,
-    cards: board.cards.flatMap((card) => {
-      if (card.key !== before.key) return [card]
-      if (!shown) return []
-      const { column, plan, state, closedAt } = before
-      return [{ ...card, column, plan, state, closedAt }]
-    }),
-  }
+export type MoveWrite = {
+  /** The board it was made on, which shows it until the server answers. */
+  readonly board: string
+  readonly cardMove: CardMove
+  /** When it was made, which a move to Done shows as the card's close until the server answers. */
+  readonly madeAt: string
+  /** The column the server had the card in when the move was made. */
+  readonly storedColumn: string
+  /**
+   * The request and Undo as the board showed them, with the column it showed the card in; Undo is
+   * null for a move that is an Undo. Sent as they are when the board has no card to send from.
+   */
+  readonly shown: { readonly request: MoveCardRequest; readonly undo: CardMove | null }
 }
 
 /**
- * The board as the server has it when a write's turn comes, once the writes made before it are
- * stored: `board`, as the page holds it, without the moves made after the write, which
- * `applyMove` shows as soon as the member makes them. `later` holds the moved card of each of
- * those moves as it was before the move, in the order the member made them.
+ * The board as it shows: `stored`, as the server has it, with `writes`, the moves made on it that
+ * are on their way, in the order they were made. Without them it is `stored` itself.
  */
-export const storedBoard = (board: Board, later: ReadonlyArray<BoardCard>): Board =>
-  later.reduceRight(revertMove, board)
+export const withMoves = (stored: Board, writes: ReadonlyArray<MoveWrite>): Board =>
+  writes.reduce((board, write) => applyMove(board, write.cardMove, write.madeAt), stored)
+
+/**
+ * What a move sends when its turn comes, and the Undo it then offers, from `stored`: the board it
+ * was made on as the server has it once the writes made before it are stored. An end of a column
+ * names its card there, and Undo takes the card back to the column and rank the server has. When
+ * a write of the member's own has moved the card since, the column the board showed is out of
+ * date, so the request names the column the server has; otherwise it names the one the board
+ * showed, and the server refuses a move made on a layout that someone else has changed. Without
+ * the card, as when the board has left the cache, the move goes as the board showed it.
+ */
+export const sentMove = (
+  stored: Board | undefined,
+  write: MoveWrite,
+): { readonly request: MoveCardRequest; readonly undo: CardMove | null } => {
+  const card = stored?.cards.find((each) => each.key === write.cardMove.key)
+  if (stored === undefined || card === undefined) return write.shown
+  const { request, undo } = write.shown
+  return {
+    request: {
+      ...request,
+      fromColumn: card.column === write.storedColumn ? request.fromColumn : card.column,
+      ...movePlace(stored.cards, write.cardMove),
+    },
+    undo: undo === null ? null : undoMove(card),
+  }
+}
+
+/** A new issue on its way to the server, made on `board`. */
+export type CreateWrite = { readonly board: string; readonly request: CreateCardRequest }
+
+/**
+ * What a new issue sends when its turn comes: before the first planned card of its column on
+ * `stored`, the board it was made on as the server has it once the writes made before it are
+ * stored. Without that board, the request as the board showed it.
+ */
+export const sentCreate = (stored: Board | undefined, request: CreateCardRequest) =>
+  stored === undefined
+    ? request
+    : { ...request, beforeKey: plannedEnd(stored.cards, request.column, "top") }
 
 export const replaceCard = (board: Board, key: string, change: (card: BoardCard) => BoardCard) => ({
   ...board,

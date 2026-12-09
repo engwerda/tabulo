@@ -1,7 +1,27 @@
 import type { QueryClient } from "@tanstack/react-query"
-import type { Board, BoardCard, Plan, PlanResult } from "../../shared/api.ts"
-import { everyPlanQueryKey, placedPlan, withBoardCard } from "../plan/plan-view.ts"
-import { boardWriteKey, everyBoardOnly, everyBoardQueryKey, withCardPlan } from "./board-view.ts"
+import type {
+  Board,
+  BoardCard,
+  CreateCardRequest,
+  CreateCardResult,
+  MoveCardRequest,
+  MoveCardResult,
+  Plan,
+  PlanResult,
+} from "../../shared/api.ts"
+import { everyPlanQueryKey, placedPlan, placeScope, withBoardCard } from "../plan/plan-view.ts"
+import {
+  boardQueryKey,
+  boardWriteKey,
+  type CreateWrite,
+  everyBoardOnly,
+  everyBoardQueryKey,
+  type MoveWrite,
+  moveMutationKey,
+  sentCreate,
+  sentMove,
+  withCardPlan,
+} from "./board-view.ts"
 
 const [BOARD_WRITE] = boardWriteKey("")
 
@@ -54,3 +74,37 @@ export const storePlacement = (queryClient: QueryClient, org: string, result: Pl
     board === undefined ? board : withCardPlan(board, result.key, result.plan),
   )
 }
+
+/**
+ * What every card move of the organization shares, wherever it is made: it waits for the writes
+ * made before it, the Plan page's placements among them, and what it sends comes from the board it
+ * was made on as the server has it when its turn comes. `send` makes the request; its answer comes
+ * back with the request and the Undo the move then offers.
+ */
+export const moveWrites = (
+  queryClient: QueryClient,
+  org: string,
+  send: (request: MoveCardRequest) => Promise<MoveCardResult>,
+) => ({
+  mutationKey: moveMutationKey(org),
+  scope: placeScope(org),
+  mutationFn: async (write: MoveWrite) => {
+    const sent = sentMove(queryClient.getQueryData<Board>(boardQueryKey(org, write.board)), write)
+    return { ...(await send(sent.request)), ...sent }
+  },
+})
+
+/**
+ * What every new issue of the organization shares: it waits for the writes made before it, and
+ * goes first in its column as the board it was made on has it when its turn comes.
+ */
+export const createWrites = (
+  queryClient: QueryClient,
+  org: string,
+  send: (request: CreateCardRequest) => Promise<CreateCardResult>,
+) => ({
+  mutationKey: [...boardWriteKey(org), "create"],
+  scope: placeScope(org),
+  mutationFn: ({ board, request }: CreateWrite) =>
+    send(sentCreate(queryClient.getQueryData<Board>(boardQueryKey(org, board)), request)),
+})

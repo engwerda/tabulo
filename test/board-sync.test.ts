@@ -1,18 +1,33 @@
 import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
 import {
+  moveWrites,
   storeBoardCard,
   storePlacement,
   syncBoardsWithWrites,
 } from "../src/client/board/board-sync.ts"
-import { boardQueryKey, boardWriteKey } from "../src/client/board/board-view.ts"
+import {
+  boardQueryKey,
+  boardWriteKey,
+  type CardMove,
+  type MoveWrite,
+  movePlace,
+  undoMove,
+} from "../src/client/board/board-view.ts"
 import {
   placeMutationKey,
   placeRequest,
   placeScope,
   planQueryKey,
 } from "../src/client/plan/plan-view.ts"
-import type { Board, BoardCard, Plan, PlanItem } from "../src/shared/api.ts"
+import type {
+  Board,
+  BoardCard,
+  MoveCardRequest,
+  MoveCardResult,
+  Plan,
+  PlanItem,
+} from "../src/shared/api.ts"
 
 const deferred = <A>() => {
   let resolve: (value: A) => void = () => {}
@@ -161,18 +176,24 @@ const SAVED = {
   name: "Board",
   repos: ["api"],
   unreadableRepos: 0,
-  columns: ["todo"],
+  columns: ["todo", "Status/Blocked"],
   hidden: [],
   version: 1,
 }
 const TODO = { _tag: "Todo", key: "todo", title: "Todo" } as const
+const BLOCKED = {
+  _tag: "Status",
+  key: "Status/Blocked",
+  title: "Blocked",
+  label: { id: 3, name: "Status/Blocked", color: "ef4444" },
+} as const
 
 const boardOf = (cards: ReadonlyArray<BoardCard>): Board => ({
   org: "acme",
   board: SAVED,
   viewerCanArrange: true,
-  columns: [TODO],
-  allColumns: [TODO],
+  columns: [TODO, BLOCKED],
+  allColumns: [TODO, BLOCKED],
   cards,
   failedRepos: [],
 })
@@ -245,5 +266,80 @@ describe("a confirmed write of the one order", () => {
     expect(
       rankIn(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards, 2),
     ).toBe("a0V")
+  })
+})
+
+/** A card move as the board makes it on `board`, which shows no moves on their way. */
+const moveOn = (board: Board, cardMove: CardMove): MoveWrite => {
+  const card = board.cards.find((each) => each.key === cardMove.key)
+  if (card === undefined) throw new Error(`no card ${cardMove.key}`)
+  return {
+    board: board.board.id,
+    cardMove,
+    madeAt: "2026-11-09T12:00:00Z",
+    storedColumn: card.column,
+    shown: {
+      request: {
+        org: board.org,
+        repo: card.repo,
+        number: card.number,
+        fromColumn: card.column,
+        toColumn: cardMove.toColumn,
+        ...movePlace(board.cards, cardMove),
+      },
+      undo: undoMove(card),
+    },
+  }
+}
+
+/** A server that moves each card at once; `sent` holds each request. */
+const moveServer = () => {
+  const sent: Array<MoveCardRequest> = []
+  const send = (request: MoveCardRequest): Promise<MoveCardResult> => {
+    sent.push(request)
+    return Promise.resolve({
+      card: { ...issue(request.number, "a9"), column: request.toColumn },
+      orderSaved: true,
+    })
+  }
+  return { sent, send }
+}
+
+describe("a queued card move", () => {
+  it("offers Undo to the rank a placement made before it stored", async () => {
+    const queryClient = new QueryClient()
+    const cards = [issue(1, "a1"), issue(2, "a2"), issue(3, "a3")]
+    queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards))
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards))
+    const placed = deferred<{ key: string; plan: NonNullable<BoardCard["plan"]> }>()
+    const { send } = moveServer()
+
+    // Offline, a placement puts #3 first in the plan; then the board moves #3 out of Todo.
+    const placement = new MutationObserver(queryClient, {
+      mutationKey: placeMutationKey("acme"),
+      scope: placeScope("acme"),
+      mutationFn: () => placed.promise,
+      onSuccess: (result) => storePlacement(queryClient, "acme", result),
+    }).mutate()
+    const write = moveOn(boardOf(cards), {
+      key: "acme/api#3",
+      toColumn: "Status/Blocked",
+      target: { _tag: "End", end: "top" },
+    })
+    expect(write.shown.undo).toMatchObject({ target: { rank: "a3" } })
+    const moved = new MutationObserver(queryClient, moveWrites(queryClient, "acme", send)).mutate(
+      write,
+    )
+    placed.resolve({
+      key: "acme/api#3",
+      plan: { rank: "a0V", sprint: null, points: null, epic: null },
+    })
+    await placement
+
+    expect((await moved).undo).toEqual({
+      key: "acme/api#3",
+      toColumn: "todo",
+      target: { _tag: "Rank", rank: "a0V" },
+    })
   })
 })

@@ -85,6 +85,10 @@ const between = (
   beforeKey: string | null,
 ) => ({ key, toColumn, target: { _tag: "Between", afterKey, beforeKey } }) satisfies CardMove
 
+/** A move after the column's last planned card, which it names when it is sent. */
+const afterPlanned = (key: string, toColumn: string) =>
+  ({ key, toColumn, target: { _tag: "End", end: "bottom" } }) satisfies CardMove
+
 describe("the neighbours a card drop names", () => {
   it("names the planned cards around a drop between them", () => {
     expect(plannedMove(cards, drop("z", "todo", "a", "b"))).toEqual(between("z", "todo", "a", "b"))
@@ -98,23 +102,31 @@ describe("the neighbours a card drop names", () => {
   })
 
   it("lands a drop among the cards without a plan after the column's last planned card", () => {
-    expect(plannedMove(cards, drop("z", "todo", "x", "y"))).toEqual(between("z", "todo", "b", null))
-    expect(plannedMove(cards, drop("z", "todo", "y", null))).toEqual(
-      between("z", "todo", "b", null),
-    )
+    const move = plannedMove(cards, drop("z", "todo", "x", "y"))
+    expect(move).toEqual(afterPlanned("z", "todo"))
+    expect(plannedMove(cards, drop("z", "todo", "y", null))).toEqual(afterPlanned("z", "todo"))
+    expect(movePlace(cards, move)).toEqual({ afterKey: "b", beforeKey: null, rank: null })
+  })
+
+  it("names the column's last planned card when the move is sent, not when it is dropped", () => {
+    const move = plannedMove(cards, drop("z", "todo", "x", "y"))
+    // A write made before the drop gives x a plan before the move is sent.
+    const sent = cards.map((each) => (each.key === "x" ? card("x", "todo", "a2") : each))
+    expect(movePlace(sent, move).afterKey).toBe("x")
   })
 
   it("never names the dragged card as the column's last planned card", () => {
-    expect(plannedMove(cards, drop("b", "todo", "x", "y"))).toEqual(between("b", "todo", "a", null))
+    const move = plannedMove(cards, drop("b", "todo", "x", "y"))
+    expect(move).toEqual(afterPlanned("b", "todo"))
+    expect(movePlace(cards, move).afterKey).toBe("a")
   })
 
   it("names no neighbour in a column without planned cards", () => {
     expect(plannedMove(cards, drop("a", "review", null, "z"))).toEqual(
       between("a", "review", null, null),
     )
-    expect(plannedMove(cards, drop("a", "review", "z", null))).toEqual(
-      between("a", "review", null, null),
-    )
+    const below = plannedMove(cards, drop("a", "review", "z", null))
+    expect(movePlace(cards, below)).toEqual({ afterKey: null, beforeKey: null, rank: null })
   })
 })
 
@@ -131,7 +143,7 @@ const land = (
 describe("where a dropped card lands", () => {
   it("snaps a drop among the cards without a plan to directly after the column's last planned card", () => {
     expect(land("z", "todo", "x", "y")).toEqual({
-      move: between("z", "todo", "b", null),
+      move: afterPlanned("z", "todo"),
       index: 2,
       above: "b",
     })
@@ -144,7 +156,7 @@ describe("where a dropped card lands", () => {
 
   it("moves an earlier planned card dropped there to directly after the last planned card", () => {
     expect(land("a", "todo", "x", "y")).toEqual({
-      move: between("a", "todo", "b", null),
+      move: afterPlanned("a", "todo"),
       index: 1,
       above: "b",
     })
@@ -163,7 +175,7 @@ describe("where a dropped card lands", () => {
       above: "b",
     })
     expect(land("x", "todo", "y", null)).toEqual({
-      move: between("x", "todo", "b", null),
+      move: afterPlanned("x", "todo"),
       index: 2,
       above: "b",
     })
@@ -176,7 +188,7 @@ describe("where a dropped card lands", () => {
     const hidingB = (each: BoardCard) => each.key !== "b"
     // a goes after b, which the filters hide, so it shows where it was.
     expect(land("a", "todo", "y", null, hidingB)).toEqual({
-      move: between("a", "todo", "b", null),
+      move: afterPlanned("a", "todo"),
       index: 0,
       above: null,
     })
@@ -184,7 +196,7 @@ describe("where a dropped card lands", () => {
 
   it("lands a card in an empty column or one without planned cards at its top", () => {
     expect(land("a", "review", "z", null)).toEqual({
-      move: between("a", "review", null, null),
+      move: afterPlanned("a", "review"),
       index: 0,
       above: null,
     })
@@ -271,7 +283,7 @@ describe("the places a keyboard move counts as one", () => {
     const stays = land("x", "todo", "b", "y")
     const joins = land("x", "todo", "y", null)
     expect(stays).toMatchObject({ move: null, index: 2 })
-    expect(joins).toMatchObject({ move: between("x", "todo", "b", null), index: 2 })
+    expect(joins).toMatchObject({ move: afterPlanned("x", "todo"), index: 2 })
     expect(sameLanding(stays, joins)).toBe(false)
   })
 })

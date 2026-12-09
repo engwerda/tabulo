@@ -3,13 +3,15 @@ import { applySavedBoard } from "../src/client/board/board-settings.ts"
 import {
   applyMove,
   type CardMove,
+  type MoveWrite,
   movePlace,
   plannedEnd,
   replaceCard,
-  revertMove,
-  storedBoard,
+  sentCreate,
+  sentMove,
   undoMove,
   withCardPlan,
+  withMoves,
 } from "../src/client/board/board-view.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
 
@@ -158,44 +160,61 @@ describe("Undo after a move", () => {
   })
 })
 
-describe("a queued move or new issue at the top of a column", () => {
-  const toTop = (number: number, toColumn: string): CardMove => ({
-    key: `acme/api#${number}`,
-    toColumn,
-    target: { _tag: "End", end: "top" },
-  })
+/** A move as the board makes it when the member makes it on `board`. */
+const writeOn = (board: Board, cardMove: CardMove): MoveWrite => {
+  const moved = find(board, Number(cardMove.key.split("#")[1]))
+  return {
+    board: board.board.id,
+    cardMove,
+    madeAt: NOW,
+    storedColumn: moved.column,
+    shown: {
+      request: {
+        org: board.org,
+        repo: moved.repo,
+        number: moved.number,
+        fromColumn: moved.column,
+        toColumn: cardMove.toColumn,
+        ...movePlace(board.cards, cardMove),
+      },
+      undo: undoMove(moved),
+    },
+  }
+}
 
+const toTop = (number: number, toColumn: string): CardMove => ({
+  key: `acme/api#${number}`,
+  toColumn,
+  target: { _tag: "End", end: "top" },
+})
+
+const newIssue = { org: "acme", repo: "api", title: "New", column: "todo" }
+
+describe("a queued move or new issue at the top of a column", () => {
   it("names the column's first planned card as the writes stored before it left it", () => {
     // Made offline: #3 to the top of Todo, which names #1, and a new issue at the top of Todo.
-    expect(movePlace(loaded.cards, toTop(3, "todo")).beforeKey).toBe("acme/api#1")
-    expect(plannedEnd(loaded.cards, "todo", "top")).toBe("acme/api#1")
+    const write = writeOn(loaded, toTop(3, "todo"))
+    expect(write.shown.request.beforeKey).toBe("acme/api#1")
+    const created = { ...newIssue, beforeKey: plannedEnd(loaded.cards, "todo", "top") }
+    expect(created.beforeKey).toBe("acme/api#1")
     // Back online, a placement made before them stores #2 first in the plan.
-    const placed = withCardPlan(loaded, "acme/api#2", planned("Zz"))
+    const stored = withCardPlan(loaded, "acme/api#2", planned("Zz"))
 
-    expect(movePlace(storedBoard(placed, []).cards, toTop(3, "todo"))).toEqual({
+    expect(sentMove(stored, write).request).toMatchObject({
       afterKey: null,
       beforeKey: "acme/api#2",
       rank: null,
     })
-    expect(plannedEnd(storedBoard(placed, []).cards, "todo", "top")).toBe("acme/api#2")
+    expect(sentCreate(stored, created).beforeKey).toBe("acme/api#2")
   })
 
-  it("leaves out the moves made after it, which the board shows before the server has them", () => {
-    // A new issue waits to be sent; meanwhile #4 goes to the top of Todo, and #3 to Done.
-    const shown = move(applyMove(loaded, toTop(4, "todo"), NOW), 3, "done")
-    expect(plannedEnd(shown.cards, "todo", "top")).toBe("acme/api#4")
+  it("sends as the board showed it once the board has no card to send from", () => {
+    const write = writeOn(loaded, toTop(3, "todo"))
+    const created = { ...newIssue, beforeKey: "acme/api#1" }
 
-    const stored = storedBoard(shown, [original(4), original(3)])
-
-    expect(stored).toEqual(loaded)
-    expect(plannedEnd(stored.cards, "todo", "top")).toBe("acme/api#1")
-  })
-
-  it("takes the card as it was before the first of its moves that wait", () => {
-    const once = applyMove(loaded, toTop(4, "todo"), NOW)
-    const twice = move(once, 4, "Status/Review")
-
-    expect(storedBoard(twice, [original(4), find(once, 4)])).toEqual(loaded)
+    expect(sentMove(undefined, write)).toBe(write.shown)
+    expect(sentMove({ ...loaded, cards: [original(1)] }, write)).toBe(write.shown)
+    expect(sentCreate(undefined, created)).toBe(created)
   })
 
   it("puts a card without a plan back after the column's planned cards as they are when sent", () => {
@@ -212,58 +231,84 @@ describe("a queued move or new issue at the top of a column", () => {
   })
 })
 
-describe("revertMove after a move failed", () => {
-  it("puts the card back in its column and place", () => {
-    const moved = move(loaded, 1, "Status/Review")
-    expect(find(moved, 1).column).toBe("Status/Review")
-    expect(revertMove(moved, original(1))).toEqual(loaded)
+describe("the Undo a queued move offers", () => {
+  it("takes the card back to the column and rank the server has when the move is sent", () => {
+    // Offline, a placement puts #2 first in the plan, then a move takes #2 from Todo to Review.
+    const write = writeOn(loaded, toTop(2, "Status/Review"))
+    expect(write.shown.undo).toMatchObject({ target: { _tag: "Rank", rank: "a1" } })
+    // Back online, the placement is stored before the move is sent.
+    const stored = withCardPlan(loaded, "acme/api#2", planned("Zz"))
+
+    const { undo } = sentMove(stored, write)
+
+    expect(undo).toEqual({
+      key: "acme/api#2",
+      toColumn: "todo",
+      target: { _tag: "Rank", rank: "Zz" },
+    })
+    const moved = applyMove(stored, write.cardMove, NOW)
+    const undone = undo === null ? moved : applyMove(moved, undo, NOW)
+    expect(find(undone, 2).column).toBe("todo")
+    expect(rankOf(undone, 2) < rankOf(undone, 1)).toBe(true)
   })
 
-  it("takes back the plan a card without one got", () => {
-    const fresh = replaceCard(loaded, "acme/api#2", (each) => ({ ...each, plan: null }))
-    const moved = move(fresh, 2, "Status/Review")
-    expect(find(moved, 2).plan).not.toBeNull()
-    expect(revertMove(moved, find(fresh, 2))).toEqual(fresh)
+  it("offers none for a move that is an Undo", () => {
+    const write = writeOn(loaded, toTop(2, "Status/Review"))
+    expect(sentMove(loaded, { ...write, shown: { ...write.shown, undo: null } }).undo).toBeNull()
+  })
+})
+
+describe("the column a queued move says the card is in", () => {
+  it("is the one the server has once a write of the member's own moved the card", () => {
+    // #1 shows in Todo here while a move made on another board takes it to Review.
+    const write = writeOn(loaded, toTop(1, "done"))
+    const stored = replaceCard(loaded, "acme/api#1", (each) => ({
+      ...each,
+      column: "Status/Review",
+    }))
+
+    expect(sentMove(stored, write).request.fromColumn).toBe("Status/Review")
   })
 
-  it("closes a card again whose move out of Done failed", () => {
-    const moved = move(loaded, 4, "todo")
-    expect(find(moved, 4)).toMatchObject({ state: "open", closedAt: null })
-    expect(find(revertMove(moved, original(4)), 4)).toEqual(original(4))
-  })
+  it("stays the one the board showed when someone else moved the card before the move was made", () => {
+    // The server already had #1 in Review, but the board held it in Todo while the member used it.
+    const read = replaceCard(loaded, "acme/api#1", (each) => ({ ...each, column: "Status/Review" }))
+    const write = { ...writeOn(loaded, toTop(1, "done")), storedColumn: "Status/Review" }
 
-  it("keeps the settings saved after the move started", () => {
-    const moved = move(loaded, 1, "Status/Review")
+    expect(sentMove(read, write).request.fromColumn).toBe("todo")
+  })
+})
+
+describe("the board with its moves on their way", () => {
+  it("shows each over what the server stored since it was made", () => {
+    const write = writeOn(loaded, toTop(1, "Status/Review"))
     const saved = applySavedBoard(
-      moved,
+      loaded,
       { ...loaded.board, name: "Product", columns: ["done", "todo", "Status/Review"], version: 5 },
       ["done", "todo", "Status/Review"],
     )
-    const reverted = revertMove(saved, original(1))
-    expect(reverted.board).toEqual(saved.board)
-    expect(reverted.allColumns).toEqual([DONE, TODO, REVIEW])
-    expect(find(reverted, 1)).toEqual(original(1))
-  })
-
-  it("keeps another card's move and what else changed on the card meanwhile", () => {
-    const both = move(move(loaded, 1, "Status/Review"), 2, "done")
-    const assigned = replaceCard(both, "acme/api#1", (each) => ({
+    const stored = replaceCard(saved, "acme/api#1", (each) => ({
       ...each,
       assignees: [{ login: "grace", avatarUrl: "" }],
     }))
-    const reverted = revertMove(assigned, original(1))
-    expect(find(reverted, 1)).toEqual({
-      ...original(1),
+
+    const shown = withMoves(stored, [write])
+
+    expect(shown.board).toEqual(stored.board)
+    expect(shown.allColumns).toEqual([DONE, TODO, REVIEW])
+    expect(find(shown, 1)).toMatchObject({
+      column: "Status/Review",
       assignees: [{ login: "grace", avatarUrl: "" }],
     })
-    expect(find(reverted, 2)).toEqual(find(both, 2))
   })
 
-  it("leaves the card off when its column is now hidden, and off when it is gone", () => {
-    const moved = move(loaded, 1, "Status/Review")
-    const hidingTodo = applySavedBoard(moved, { ...loaded.board, hidden: ["todo"], version: 5 })
-    expect(revertMove(hidingTodo, original(1)).cards.map((each) => each.number)).toEqual([3, 4])
-    const gone = { ...moved, cards: moved.cards.filter((each) => each.number !== 1) }
-    expect(revertMove(gone, original(1))).toEqual(gone)
+  it("shows a card moved twice where the later move puts it, and the board itself without moves", () => {
+    const shown = withMoves(loaded, [
+      writeOn(loaded, toTop(4, "todo")),
+      writeOn(loaded, toTop(4, "Status/Review")),
+    ])
+
+    expect(find(shown, 4)).toMatchObject({ column: "Status/Review", state: "open", closedAt: null })
+    expect(withMoves(loaded, [])).toBe(loaded)
   })
 })

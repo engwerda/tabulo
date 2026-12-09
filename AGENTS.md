@@ -87,11 +87,12 @@ major version.
   one rule for where a dropped card lands, which the drag's gap, its announcements, and the drop
   all follow, and which sends nothing for a drop that leaves the card in place, `columnItems` and
   `landingSlot`, which place the divider above a column's cards without a plan and the gap among
-  them, `undoMove`, which puts a planned card back at its rank, `movePlace` with `storedBoard`,
-  which name an end of a column (the top for the card menu and new issues, the bottom for Undo of
-  a card without a plan) when the write is sent, from the board as the server then has it, without
-  the moves made after it, the rollback of a failed move,
-  `heldBoard` with `nextHold`, which keep the layout still while the person uses the board by
+  them, `undoMove`, which puts a planned card back at its rank, `movePlace`, which names an end of
+  a column (the top for the card menu and new issues, the bottom for a drop among the cards
+  without a plan and for Undo of a card without a plan), `withMoves`, which shows a board's moves
+  on their way over the board as the server has it, `sentMove` and `sentCreate`, which build a
+  queued move's or new issue's request, and the move's Undo, from that board when the write's turn
+  comes, `heldBoard` with `nextHold`, which keep the layout still while the person uses the board by
   holding each card's column and rank, and `nextSeen`, which decides what screen readers hear as
   it lands), and `board-settings.ts` the board settings dialog's (the draft, its
   requests, and the rebase after a 409). The column drag on the board builds its order there
@@ -110,8 +111,9 @@ major version.
   `useOnline`. `BoardSwitcher` takes the view its links open, so switching boards stays on the
   page.
 - `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. What the board shows
-  can be a held board, so writes build from the query cache (`getQueryData`), and only a move's
-  `fromColumn` comes from the shown board, so the server refuses a move made on a held layout.
+  can be a held board, so writes build from the query cache with the board's moves on their way
+  over it (`withMoves`), and only a move's `fromColumn` comes from the shown board, so the server
+  refuses a move made on a held layout.
 - `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, because
   the cards' context must wrap every column. Each kind's collisions, keyboard moves,
   announcements, drag-over, drop, and overlay are its entry in a
@@ -130,6 +132,14 @@ major version.
   its answer on every cached plan and board of the organization (`storeBoardCard`), and a
   placement its plan (`storePlacement`), in `onSuccess`, which the shared scope runs before the
   next write starts, so a queued placement resolves against the order the server stored.
+- The board and plan caches hold only what the server answered and what confirmed writes stored.
+  A move on its way shows from the mutation cache (`withMoves`), as a placement does on the Plan
+  page (`queuedPlans`), so a failed move leaves nothing to take back. Every write that carries a
+  position takes only the member's intent when it is made, such as a drop's neighbours or the top
+  of a column, and resolves the rest from those caches when its turn comes: `moveWrites` and
+  `createWrites` in `board-sync.ts` give the board's moves and new issues their scope and the
+  mutation function that does so, and the Plan page's placement does the same with
+  `placeRequest`.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's
   `CardPanel` composes it with the status menu, the pickers, and previous and next; the
