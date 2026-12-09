@@ -49,14 +49,12 @@ export const loadPlan = (
           ? { _tag: "Failed", name: result.repo.name, message: TOO_MANY_ISSUES }
           : result,
     )
-    // Each issue names its own repository's id: a repository renamed between its read and its
-    // listing's leaves the listing another repository's issues.
     const issues = results.flatMap((result) =>
       result._tag === "Loaded"
         ? result.issues.map((issue) => ({
             repo: result.repo,
             issue,
-            named: { repoId: toRepoId(issue.repository.id), number: issue.number },
+            named: { repoId: toRepoId(result.repo.id), number: issue.number },
           }))
         : [],
     )
