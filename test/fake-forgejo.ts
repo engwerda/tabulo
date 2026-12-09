@@ -197,6 +197,8 @@ export type FakeForgejoFixtures = {
   readonly heatmap: ReadonlyArray<{ readonly timestamp: number; readonly contributions: number }>
 }
 
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
 /** Forgejo's Label.ExclusiveScope: the name up to its last `/`, for exclusive labels only. */
 const exclusiveScope = (label: FakeLabel) => {
   const slash = label.name.lastIndexOf("/")
@@ -287,8 +289,11 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     const known = fixtureRepos.get(key)
     if (known !== undefined) {
       const { org, repo } = known
+      // Forgejo builds every link from the repository's current path.
+      const oldPath = new RegExp(`/${escapeRegExp(repository.full_name)}/`, "gi")
+      const moved = JSON.stringify(item).replace(oldPath, `/${org.name}/${repo.name}/`)
       return {
-        ...(item as object),
+        ...(JSON.parse(moved) as object),
         repository: {
           ...repository,
           id: repoId(repo),
@@ -1038,8 +1043,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     renameRepo: (owner: string, from: string, to: string) => {
       const repo = findRepo(owner, from)
       if (repo === undefined) throw new Error(`no repository ${owner}/${from}`)
-      const escaped = `/${owner}/${repo.name}/`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-      const issuePath = new RegExp(escaped, "i")
+      const issuePath = new RegExp(`/${escapeRegExp(`${owner}/${repo.name}`)}/`, "i")
       repo.name = to
       repoRedirects.set(`${owner}/${from}`.toLowerCase(), to)
       for (const issue of repo.issues) {

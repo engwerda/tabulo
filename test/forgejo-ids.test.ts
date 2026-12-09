@@ -132,6 +132,14 @@ describe("the fake Forgejo's repository ids", () => {
     expect(await repoIdsAt(token, "/repos/issues/search?review_requested=true")).toEqual(renamed)
     expect(await repoIdsAt(token, "/repos/issues/search?q=rate&state=all")).toEqual(renamed)
     expect(await repoIdsAt(token, "/notifications")).toEqual(renamed)
+    const links = await forgejo.fetch(
+      new Request(`${FORGEJO_URL}/api/v1/notifications`, {
+        headers: { authorization: `Bearer ${Redacted.value(token)}` },
+      }),
+    )
+    expect(await links.json()).toMatchObject([
+      { subject: { html_url: `${FORGEJO_URL}/acme/backend/pulls/42` } },
+    ])
   })
 
   it("answer a repository by id only to a user who can read it", async () => {
