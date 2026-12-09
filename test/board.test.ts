@@ -844,6 +844,7 @@ describe("POST /api/board/move", () => {
     ["a rank beside a neighbour", { toColumn: "todo", afterKey: "acme/api#1", rank: "a0" }],
     ["an empty rank", { toColumn: "todo", rank: "" }],
     ["a rank with a digit outside base 62", { toColumn: "todo", rank: "a0-V" }],
+    ["a rank over 4,096 digits", { toColumn: "todo", rank: "a".repeat(4097) }],
   ])("answers 400 to %s and writes nothing", async (_, body) => {
     const { forgejo, move } = await boardSession()
 
