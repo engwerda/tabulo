@@ -15,6 +15,7 @@ import {
   planPreviewMiss,
   queuedPlans,
   tabStop,
+  unsavedNeighbour,
 } from "../src/client/plan/plan-view.ts"
 import type { CardPlan, Plan, PlanItem } from "../src/shared/api.ts"
 
@@ -335,6 +336,17 @@ describe("queuedPlans and placeRequest", () => {
     expect(numbers(planLists(shown).fresh)).toEqual([6, 5])
     expect(placeRequest(backlog, dropped)).toBeUndefined()
     expect(neighbours(backlog, moved)).toEqual({ afterKey: "acme/api#3", beforeKey: null })
+  })
+
+  it("names the neighbour whose placement before it was not saved as why a drop did not move", () => {
+    const failed = between(5, 3, null)
+    const dropped = between(6, 5, null)
+    expect(unsavedNeighbour(dropped, [failed])).toBe("acme/api#5")
+    // A drop after #6, which in turn did not move, names #6.
+    expect(unsavedNeighbour(between(2, 6, null), [failed, dropped])).toBe("acme/api#6")
+    expect(unsavedNeighbour(dropped, [between(1, 3, null)])).toBeUndefined()
+    // An end takes its neighbours when it is sent, so no failure before it moves them.
+    expect(unsavedNeighbour(atEnd(6, "bottom"), [failed])).toBeUndefined()
   })
 
   describe("on two boards", () => {

@@ -234,6 +234,19 @@ export const queuedPlans = (
 }
 
 /**
+ * The issue that a placement no longer fits beside: the last of its neighbours whose own
+ * placement, among `unsaved`, was made before it and not saved. Undefined for a placement at an
+ * end, which takes its neighbours when it is sent, or when no neighbour's placement failed.
+ */
+export const unsavedNeighbour = (
+  { target }: Placement,
+  unsaved: ReadonlyArray<Placement>,
+): string | undefined =>
+  target._tag === "End"
+    ? undefined
+    : unsaved.findLast(({ key }) => key === target.afterKey || key === target.beforeKey)?.key
+
+/**
  * The request for a placement, resolved against `plan` once the placements before it are stored:
  * an end of the backlog names the issues there now. Undefined when the placement no longer fits,
  * so it is not sent.

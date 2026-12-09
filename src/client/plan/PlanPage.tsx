@@ -62,6 +62,7 @@ import {
   planQueryKey,
   type QueuedPlacement,
   queuedPlans,
+  unsavedNeighbour,
 } from "./plan-view.ts"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
 
@@ -82,10 +83,20 @@ type PlaceWrite = QueuedPlacement & {
   readonly shown: PlanItem
   /** The request as the page showed the plan, for when that plan has left the cache. */
   readonly request: PlaceIssueRequest
+  /** The writes on their way when the member made this one, whose placements it was made among. */
+  readonly ahead: ReadonlyArray<PlaceWrite>
 }
 
 /** A placement that no longer fit the plan when its turn came, so it was not sent. */
-class PlaceSkipped extends Error {}
+class PlaceSkipped extends Error {
+  /** The neighbour it was placed beside whose own placement was not saved, when one was. */
+  readonly beside: PlanItem | undefined
+
+  constructor(beside: PlanItem | undefined) {
+    super("The placement no longer fits the plan")
+    this.beside = beside
+  }
+}
 
 /** The toast key of an issue: a newer toast about it replaces an older one. */
 const aboutIssue = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
@@ -262,7 +273,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   // Issues whose placement the server has not confirmed yet, for example while offline.
   const saving = new Set(queued.map((write) => write.placement.key))
 
-  const didNotMove = (item: Pick<PlanItem, "repo" | "number" | "title">) =>
+  const didNotMove = (
+    item: Pick<PlanItem, "repo" | "number">,
+    beside?: Pick<PlanItem, "repo" | "number">,
+  ) =>
     toast({
       tone: "warning",
       title: (
@@ -270,7 +284,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           <IssueRef repo={item.repo} number={item.number} /> did not move
         </>
       ),
-      detail: "The issues around the place you chose changed before it was saved.",
+      detail:
+        beside === undefined
+          ? "The issues around the place you chose changed before it was saved."
+          : `It was placed next to ${beside.repo}#${beside.number}, which could not be saved.`,
       key: aboutIssue(item),
     })
 
@@ -279,10 +296,24 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // One at a time in the order the member made them: a placement can name an issue that the
     // one before it put in the backlog, and a later move of the same issue must land last.
     scope: placeScope(org),
-    mutationFn: async ({ board, placement, request: shownRequest }: PlaceWrite) => {
+    mutationFn: async ({ board, placement, request: shownRequest, ahead }: PlaceWrite) => {
       const stored = queryClient.getQueryData<Plan>(planQueryKey(org, board))
       const request = stored === undefined ? shownRequest : placeRequest(stored, placement)
-      if (request === undefined) throw new PlaceSkipped()
+      if (request === undefined) {
+        // The writes before it that failed, or were skipped in turn, are why it no longer fits.
+        // A retry is a new write of the same placement, so a write names one attempt.
+        const notSaved = new Set(
+          queryClient
+            .getMutationCache()
+            .findAll({ mutationKey: placeKey, status: "error" })
+            .map((mutation) => mutation.state.variables as PlaceWrite),
+        )
+        const beside = unsavedNeighbour(
+          placement,
+          ahead.filter((earlier) => notSaved.has(earlier)).map((earlier) => earlier.placement),
+        )
+        throw new PlaceSkipped(stored?.items.find((item) => item.key === beside))
+      }
       return placeIssue(request)
     },
     onSuccess: (result, { shown }) => {
@@ -305,7 +336,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // The issue goes back to where the plan has it, as it leaves the queue the page shows.
     onError: (error, { shown, placement }) => {
       if (error instanceof PlaceSkipped) {
-        didNotMove(shown)
+        didNotMove(shown, error.beside)
         return
       }
       // The same placement would answer 409 again, as with two neighbours that share a rank, so
@@ -365,7 +396,13 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         `${item.repo}#${item.number} takes its place in the plan once you are back online.`,
       )
     }
-    place.mutate({ board: boardId, placement, shown: item, request })
+    place.mutate({
+      board: boardId,
+      placement,
+      shown: item,
+      request,
+      ahead: writes,
+    })
     return true
   }
 
