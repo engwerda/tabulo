@@ -1,0 +1,205 @@
+import type { CardPlan, Plan, PlanItem, PlanResult } from "../../shared/api.ts"
+import { compareCardOrder, rankBetween } from "../../shared/card-order.ts"
+import { everyBoardQueryKey } from "../board/board-view.ts"
+import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
+import type { MissNotice } from "../issue/preview.ts"
+
+/**
+ * Under the organization's board key, so the board writes' sync stops and reloads the plan as it
+ * does every board.
+ */
+export const planQueryKey = (org: string, board: string) =>
+  [...everyBoardQueryKey(org), "plan", board] as const
+
+/** An issue with a plan, which has a place in the organization's one order. */
+export type PlannedItem = PlanItem & { readonly plan: CardPlan }
+
+/** The Plan page's lists. */
+export type PlanLists = {
+  /** Planned issues outside a sprint, in plan order. */
+  readonly backlog: ReadonlyArray<PlannedItem>
+  /** Open issues without a plan, most recently created first. */
+  readonly fresh: ReadonlyArray<PlanItem>
+}
+
+/** Which list an issue is in; the page names `fresh` New. */
+export type PlanListId = keyof PlanLists
+
+const isPlanned = (item: PlanItem): item is PlannedItem => item.plan !== null
+
+const inBacklog = (item: PlanItem): item is PlannedItem => item.plan?.sprint === null
+
+const planOrder = (a: PlannedItem, b: PlannedItem) =>
+  compareCardOrder({ rank: a.plan.rank, key: a.key }, { rank: b.plan.rank, key: b.key })
+
+const newestFirst = (a: PlanItem, b: PlanItem) =>
+  Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+
+/** Splits the items into lists; a plan without a sprint is in the backlog. */
+export const planLists = (plan: Pick<Plan, "items">): PlanLists => ({
+  backlog: plan.items.filter(inBacklog).sort(planOrder),
+  fresh: plan.items.filter((item) => item.plan === null).sort(newestFirst),
+})
+
+/**
+ * Where `dragged` lands among the other keys of a list when dropped on `overKey`, as a sortable
+ * list shows it: in the place of the key it is over. Dropped on the list itself, it keeps the
+ * place it was shown in, or goes to the end when the list does not show it.
+ */
+export const dropIndex = (
+  keys: ReadonlyArray<string>,
+  dragged: string,
+  overKey: string | null,
+): number => {
+  const over = overKey === null ? -1 : keys.indexOf(overKey)
+  if (over !== -1) return over
+  const from = keys.indexOf(dragged)
+  return from === -1 ? keys.length : from
+}
+
+/** The keys shown directly above and below a drop at `index` of `list`, without the dragged one. */
+export const dropNeighbours = (
+  list: ReadonlyArray<{ readonly key: string }>,
+  dragged: string,
+  index: number,
+): { readonly afterKey: string | null; readonly beforeKey: string | null } => {
+  const others = list.filter((item) => item.key !== dragged)
+  const at = Math.min(Math.max(index, 0), others.length)
+  return { afterKey: others[at - 1]?.key ?? null, beforeKey: others[at]?.key ?? null }
+}
+
+/** Where a member puts an issue: in the backlog, between the issues shown directly around it. */
+export type PlannedPlace = {
+  readonly key: string
+  readonly afterKey: string | null
+  readonly beforeKey: string | null
+}
+
+/**
+ * The end of an optimistic rank. The server ends a rank in the issue's own suffix, which needs
+ * its repository's id; any base 62 digits that do not end in 0 serve until its answer comes.
+ */
+const OPTIMISTIC_SUFFIX = "V"
+
+const lowest = (ranks: ReadonlyArray<string>) =>
+  ranks.reduce<string | null>((low, rank) => (low === null || rank < low ? rank : low), null)
+
+const highest = (ranks: ReadonlyArray<string>) =>
+  ranks.reduce<string | null>((high, rank) => (high === null || rank > high ? rank : high), null)
+
+const withItemPlan = (plan: Plan, key: string, itemPlan: CardPlan | null): Plan => ({
+  ...plan,
+  items: plan.items.map((item) => (item.key === key ? { ...item, plan: itemPlan } : item)),
+})
+
+/**
+ * The plan after an optimistic placement, ranked as the server ranks it among the plans the page
+ * has: directly after `afterKey` and before the next rank at or above it, or with no issue above,
+ * directly before `beforeKey` and after the next rank at or below it. With neither, the issue
+ * keeps its rank, or ranks after every other when it had none. Unchanged when the placement does
+ * not fit what the page shows, as the server then answers 409: a neighbour outside the backlog,
+ * `beforeKey` sorting before `afterKey`, or a neighbour that shares its rank, with no rank
+ * between them.
+ */
+export const applyPlace = (plan: Plan, place: PlannedPlace): Plan => {
+  const moved = plan.items.find((item) => item.key === place.key)
+  if (moved === undefined) return plan
+  const others = plan.items.filter(isPlanned).filter((item) => item.key !== place.key)
+  const neighbour = (key: string | null) =>
+    key === null ? null : others.find((item) => item.key === key && inBacklog(item))
+  const after = neighbour(place.afterKey)
+  const before = neighbour(place.beforeKey)
+  if (after === undefined || before === undefined) return plan
+  if (after !== null && before !== null && planOrder(after, before) >= 0) return plan
+  const ranksBeside = (shown: PlannedItem) =>
+    others.filter((item) => item.key !== shown.key).map((item) => item.plan.rank)
+  const rank =
+    after !== null
+      ? rankBetween(
+          after.plan.rank,
+          lowest(ranksBeside(after).filter((rank) => rank >= after.plan.rank)),
+          OPTIMISTIC_SUFFIX,
+        )
+      : before !== null
+        ? rankBetween(
+            highest(ranksBeside(before).filter((rank) => rank <= before.plan.rank)),
+            before.plan.rank,
+            OPTIMISTIC_SUFFIX,
+          )
+        : (moved.plan?.rank ??
+          rankBetween(highest(others.map((item) => item.plan.rank)), null, OPTIMISTIC_SUFFIX))
+  if (rank === undefined) return plan
+  return withItemPlan(plan, place.key, {
+    rank,
+    sprint: null,
+    points: moved.plan?.points ?? null,
+    epic: moved.plan?.epic ?? null,
+  })
+}
+
+/**
+ * The plan restored when a placement fails: only the issue's plan goes back, so whatever else
+ * changed meanwhile stays. An issue the plan no longer lists stays out.
+ */
+export const revertPlace = (plan: Plan, before: PlanItem): Plan =>
+  withItemPlan(plan, before.key, before.plan)
+
+/** The plan with the server's answer to a placement, whose rank replaces the optimistic one. */
+export const placedPlan = (plan: Plan, result: PlanResult): Plan =>
+  withItemPlan(plan, result.key, result.plan)
+
+/** The issue a preview shows, and where the page lists it. */
+export type PlanPreview = {
+  readonly issue: PanelIssue
+  readonly item: PlanItem
+  readonly list: PlanListId
+  /** Its place in the list, from 0. */
+  readonly index: number
+  /** How many issues the list holds. */
+  readonly count: number
+}
+
+/** `owner/repo#number` of an item, as its row and `?item=` write it. */
+export const planItemRef = (org: string, item: Pick<PlanItem, "repo" | "number">) =>
+  `${org}/${item.repo}#${item.number}`
+
+/** The preview of `ref` among the lists of `org`'s plan, matching without regard to case. */
+export const findPlanPreview = (
+  org: string,
+  lists: PlanLists,
+  ref: string,
+): PlanPreview | undefined => {
+  const wanted = ref.toLowerCase()
+  for (const list of ["backlog", "fresh"] as const) {
+    const items: ReadonlyArray<PlanItem> = lists[list]
+    const index = items.findIndex((item) => planItemRef(org, item).toLowerCase() === wanted)
+    const item = items[index]
+    if (item !== undefined) {
+      return {
+        issue: panelIssue(`${org}/${item.repo}`, item.number, {
+          kind: "issue",
+          title: item.title,
+          url: item.url,
+          closed: item.state === "closed",
+        }),
+        item,
+        list,
+        index,
+        count: items.length,
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * The notice that closes a preview of `ref`, which the plan does not list; null while a
+ * repository failed to load, as the next read may list it.
+ */
+export const planPreviewMiss = (plan: Plan, ref: string): MissNotice | null =>
+  plan.failedRepos.length > 0
+    ? null
+    : {
+        title: `${ref} is not in this plan`,
+        detail: "It may be closed, a pull request, or in a repository the board does not show.",
+      }
