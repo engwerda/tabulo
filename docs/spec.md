@@ -2,7 +2,8 @@
 
 Tabulo is a planning companion for [Forgejo](https://forgejo.org). It gives a team a personal
 dashboard, a kanban board, and an epics view on top of Forgejo issues and pull requests.
-Forgejo stays the single source of truth: Tabulo stores only what Forgejo cannot.
+Forgejo stays the source of truth for the work, and Tabulo stores only the plan and the views
+that Forgejo has no place for.
 
 ## Users
 

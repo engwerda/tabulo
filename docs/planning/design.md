@@ -723,14 +723,19 @@ In `src/worker/errors.ts`, mapped in `errorResponse` only:
 // src/worker/board-read.ts: the per-repository reads that loadBoard makes today, unchanged.
 export type RepoIssues =
   | { readonly _tag: "Loaded"; readonly repo: ForgejoRepo; readonly issues: ReadonlyArray<ForgejoRepoIssue>; readonly complete: boolean }
-  | { readonly _tag: "Failed"; readonly repo: string; readonly message: string }
+  | { readonly _tag: "Failed"; readonly name: string; readonly message: string }
   | { readonly _tag: "Unreadable" }
-/** `closedSince` null reads only open issues, as closing a sprint needs. */
+/**
+ * `closedSince` null reads only open issues, as closing a sprint needs. `listed` is the
+ * organization's repository listing when the caller has read it already (the unchanged default
+ * board), so a repository whose access is unknown costs no second listing.
+ */
 export const readBoardRepos: (
   token: AccessToken,
   org: string,
   repos: ReadonlyArray<string>,
   closedSince: string | null,
+  listed?: ReadonlyArray<ForgejoRepo>,
 ) => Effect.Effect<ReadonlyArray<RepoIssues>, ForgejoError, ForgejoClient>
 
 // src/worker/plan.ts
