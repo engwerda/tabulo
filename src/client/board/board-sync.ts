@@ -21,6 +21,7 @@ import {
   moveMutationKey,
   sentCreate,
   sentMove,
+  unsavedBasis,
   withCardPlan,
   withStoredCard,
 } from "./board-view.ts"
@@ -135,12 +136,30 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
 }
 
 /**
+ * A move that was not sent because an earlier move of the same card, which the board showed it
+ * after, was not saved. A move skipped in turn names the move that failed first.
+ */
+export class MoveSkipped extends Error {
+  /** The earlier move that failed. */
+  readonly after: MoveWrite
+  /** Why the server did not save it. */
+  readonly reason: Error
+
+  constructor(after: MoveWrite, reason: Error) {
+    super("An earlier move of the card was not saved")
+    this.after = reason instanceof MoveSkipped ? reason.after : after
+    this.reason = reason instanceof MoveSkipped ? reason.reason : reason
+  }
+}
+
+/**
  * What every card move of the organization shares, wherever it is made: it waits for the writes
  * made before it, the Plan page's placements among them, and what it sends comes from the board it
- * was made on as the server has it when its turn comes. `send` makes the request; its answer comes
- * back with the request and the Undo the move then offers. A move that Forgejo applied only in
- * part changed the issue in ways the client cannot tell, so every cached board and plan of the
- * organization is read again with `reads` before the write queued behind it starts.
+ * was made on as the server has it when its turn comes. It is not sent when an earlier move of the
+ * same card was not saved (`MoveSkipped`). `send` makes the request; its answer comes back with
+ * the request and the Undo the move then offers. A move that Forgejo applied only in part changed
+ * the issue in ways the client cannot tell, so every cached board and plan of the organization is
+ * read again with `reads` before the write queued behind it starts.
  */
 export const moveWrites = (
   queryClient: QueryClient,
@@ -151,6 +170,17 @@ export const moveWrites = (
   mutationKey: moveMutationKey(org),
   scope: placeScope(org),
   mutationFn: async (write: MoveWrite) => {
+    const unsaved = new Map(
+      queryClient
+        .getMutationCache()
+        .findAll({ mutationKey: moveMutationKey(org), status: "error" })
+        .flatMap(({ state }) =>
+          state.error === null ? [] : [[state.variables as MoveWrite, state.error] as const],
+        ),
+    )
+    const after = unsavedBasis(write, [...unsaved.keys()])
+    const reason = after === undefined ? undefined : unsaved.get(after)
+    if (after !== undefined && reason !== undefined) throw new MoveSkipped(after, reason)
     const sent = sentMove(queryClient.getQueryData<Board>(boardQueryKey(org, write.board)), write)
     try {
       return { ...(await send(sent.request)), ...sent }

@@ -462,8 +462,12 @@ export type MoveWrite = {
   readonly cardMove: CardMove
   /** When it was made, which a move to Done shows as the card's close until the server answers. */
   readonly madeAt: string
-  /** The column the server had the card in when the move was made. */
-  readonly storedColumn: string
+  /**
+   * The member's moves of the same card that were on their way when this one was made, in the
+   * order they were made. Where the board showed the card rests on them, so this move goes only
+   * once the server has saved them all.
+   */
+  readonly ahead: ReadonlyArray<MoveWrite>
   /**
    * The request and Undo as the board showed them, with the column it showed the card in; Undo is
    * null for a move that is an Undo. Sent as they are when the board has no card to send from.
@@ -480,13 +484,28 @@ export const withMoves = (stored: Board, writes: ReadonlyArray<MoveWrite>): Boar
   writes.reduce((board, write) => applyMove(board, write.cardMove, write.madeAt), stored)
 
 /**
+ * The first of the member's earlier moves of the same card that the server did not save, among
+ * `unsaved`, the organization's moves that ended without being saved. The board showed `write`'s
+ * card where that move would have put it, so `write` is not sent. Undefined when there is none.
+ */
+export const unsavedBasis = (write: MoveWrite, unsaved: ReadonlyArray<MoveWrite>) =>
+  write.ahead.find((earlier) => unsaved.includes(earlier))
+
+/**
+ * Whether a later move of the same card, made on top of `write`, is among `pending`. It is not
+ * sent when `write` fails, and its notice tells how both went.
+ */
+export const movedAgain = (write: MoveWrite, pending: ReadonlyArray<MoveWrite>) =>
+  pending.some((later) => later.ahead.includes(write))
+
+/**
  * What a move sends when its turn comes, and the Undo it then offers, from `stored`: the board it
  * was made on as the server has it once the writes made before it are stored. An end of a column
- * names its card there, and Undo takes the card back to the column and rank the server has. When
- * a write of the member's own has moved the card since, the column the board showed is out of
- * date, so the request names the column the server has; otherwise it names the one the board
- * showed, and the server refuses a move made on a layout that someone else has changed. Without
- * the card, as when the board has left the cache, the move goes as the board showed it.
+ * names its card there, and Undo takes the card back to the column and rank the server has. A
+ * move made on top of the member's own earlier moves of the card, which the server saved since,
+ * names the column the server has. Any other move names the column the board showed, so the
+ * server refuses a move made on a layout that someone else has changed. Without the card, as when
+ * the board has left the cache, the move goes as the board showed it.
  */
 export const sentMove = (
   stored: Board | undefined,
@@ -498,7 +517,7 @@ export const sentMove = (
   return {
     request: {
       ...request,
-      fromColumn: card.column === write.storedColumn ? request.fromColumn : card.column,
+      fromColumn: write.ahead.length === 0 ? request.fromColumn : card.column,
       ...movePlace(stored.cards, write.cardMove),
     },
     undo: undo === null ? null : undoMove(card),

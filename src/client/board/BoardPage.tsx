@@ -60,7 +60,13 @@ import {
   toUpdateRequest,
   withColumnOrder,
 } from "./board-settings.ts"
-import { createWrites, moveWrites, storeBoardCard, writingBoards } from "./board-sync.ts"
+import {
+  createWrites,
+  MoveSkipped,
+  moveWrites,
+  storeBoardCard,
+  writingBoards,
+} from "./board-sync.ts"
 import {
   boardQueryKey,
   boardWriteKey,
@@ -71,6 +77,7 @@ import {
   ME,
   type MoveWrite,
   matchesFilters,
+  movedAgain,
   moveMutationKey,
   movePlace,
   plannedEnd,
@@ -421,8 +428,34 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       })
     },
     // A failed move leaves the queue, so the board shows the card where the server has it.
-    onError: (error, { cardMove, shown }) => {
+    onError: (error, write) => {
+      const { cardMove, shown } = write
       const { request } = shown
+      // A later move of the card, made on top of this one, is not sent now; its notice tells.
+      if (movedAgain(write, pendingMoves())) return
+      const retry = { label: "Retry", run: () => startMove(cardMove, shown.undo === null) }
+      if (error instanceof MoveSkipped) {
+        const { reason } = error
+        const partly = reason instanceof RequestFailed && reason.code === "move_partly_applied"
+        const earlier = columnTitle(error.after.cardMove.toColumn)
+        toast({
+          tone: "error",
+          title: (
+            <>
+              Could not move <IssueRef repo={request.repo} number={request.number} />
+            </>
+          ),
+          detail: [
+            `Its move to ${earlier} ${partly ? "was only partly applied" : "failed"},`,
+            `so its move to ${columnTitle(request.toColumn)} was not sent.`,
+            sentence(reason.message),
+            ...(partly ? ["The board shows the issue as it is now."] : []),
+          ].join(" "),
+          key: aboutCard(request),
+          action: retry,
+        })
+        return
+      }
       // The move changed Forgejo in part. The boards were read again before the next write, so
       // they show the issue as it is now.
       if (error instanceof RequestFailed && error.code === "move_partly_applied") {
@@ -452,18 +485,17 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         ),
         detail: error.message,
         key: aboutCard(request),
-        action: { label: "Retry", run: () => startMove(cardMove, shown.undo === null) },
+        action: retry,
       })
     },
   })
 
   /** Moves a card and offers to put it back where it was, unless the move is an Undo. */
   const startMove = (cardMove: CardMove, isUndo = false) => {
-    const stored = queryClient.getQueryData<Board>(boardKey)
-    const current = boardNow()
+    const writes = pendingMoves()
+    const current = boardNow(writes)
     const card = current?.cards.find((candidate) => candidate.key === cardMove.key)
-    const storedCard = stored?.cards.find((candidate) => candidate.key === cardMove.key)
-    if (current === undefined || card === undefined || storedCard === undefined) {
+    if (current === undefined || card === undefined) {
       const gone = shownBoard.current?.cards.find((candidate) => candidate.key === cardMove.key)
       if (gone !== undefined) {
         land()
@@ -494,7 +526,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       board: boardId,
       cardMove,
       madeAt: new Date().toISOString(),
-      storedColumn: storedCard.column,
+      ahead: writes.filter((write) => write.cardMove.key === card.key),
       shown: {
         request: {
           org: current.org,

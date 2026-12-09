@@ -4,6 +4,7 @@ import { RequestFailed } from "../src/client/api.ts"
 import {
   type BoardReads,
   createWrites,
+  MoveSkipped,
   moveWrites,
   storeBoardCard,
   storePlacement,
@@ -17,6 +18,7 @@ import {
   movePlace,
   replaceCard,
   undoMove,
+  withMoves,
 } from "../src/client/board/board-view.ts"
 import {
   placeMutationKey,
@@ -318,7 +320,7 @@ const moveOn = (board: Board, cardMove: CardMove): MoveWrite => {
     board: board.board.id,
     cardMove,
     madeAt: "2026-11-09T12:00:00Z",
-    storedColumn: card.column,
+    ahead: [],
     shown: {
       request: {
         org: board.org,
@@ -581,5 +583,91 @@ describe("a move that Forgejo applied only in part", () => {
       column: "done",
       labels: [BLOCKED_LABEL],
     })
+  })
+})
+
+describe("a move made on top of an earlier move of the same card", () => {
+  const cards = [issue(71, "a1"), issue(72, "a2")]
+  const board = fullBoard(cards)
+  // Offline, #71 goes from Todo to Blocked; then, as the board shows it in Blocked, to Done.
+  const toBlocked = moveOn(board, {
+    key: "acme/api#71",
+    toColumn: "Status/Blocked",
+    target: { _tag: "End", end: "top" },
+  })
+  const toDone = {
+    ...moveOn(withMoves(board, [toBlocked]), {
+      key: "acme/api#71",
+      toColumn: "done",
+      target: { _tag: "End", end: "top" },
+    }),
+    ahead: [toBlocked],
+  }
+
+  /** Sends `writes` in turn as the board does, with `answer` as the server. */
+  const sendAll = (
+    answer: (request: MoveCardRequest) => Promise<MoveCardResult>,
+    writes: ReadonlyArray<MoveWrite>,
+  ) => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(boardQueryKey("acme", "default"), board)
+    const sent: Array<MoveCardRequest> = []
+    const options = {
+      ...moveWrites(
+        queryClient,
+        "acme",
+        (request: MoveCardRequest) => {
+          sent.push(request)
+          return answer(request)
+        },
+        NO_READS,
+      ),
+      onSuccess: ({ card }: MoveCardResult) => storeBoardCard(queryClient, "acme", card),
+    }
+    const results = writes.map((write) => new MutationObserver(queryClient, options).mutate(write))
+    return { sent, results: Promise.allSettled(results) }
+  }
+
+  it("goes from the column the server has once the earlier one is saved", async () => {
+    const { sent, results } = sendAll(
+      (request) =>
+        Promise.resolve({
+          card: inColumn(issue(request.number, "a1"), request.toColumn),
+          orderSaved: true,
+        }),
+      [toBlocked, toDone],
+    )
+    await results
+
+    expect(sent.map(({ fromColumn, toColumn }) => [fromColumn, toColumn])).toEqual([
+      ["todo", "Status/Blocked"],
+      ["Status/Blocked", "done"],
+    ])
+  })
+
+  it("is not sent once the earlier one failed, and names it, also through a move skipped in turn", async () => {
+    const refused = new RequestFailed(
+      "Tabulo did not get an answer; try again in a moment",
+      500,
+      undefined,
+    )
+    // Made once the move to Blocked had failed, as the board showed #71 in Done.
+    const back = {
+      ...moveOn(withMoves(board, [toDone]), {
+        key: "acme/api#71",
+        toColumn: "todo",
+        target: { _tag: "End", end: "top" },
+      }),
+      ahead: [toDone],
+    }
+    const { sent, results } = sendAll(() => Promise.reject(refused), [toBlocked, toDone, back])
+    const [first, second, third] = await results
+
+    expect(sent).toHaveLength(1)
+    expect(first).toEqual({ status: "rejected", reason: refused })
+    for (const skipped of [second, third]) {
+      expect(skipped).toMatchObject({ status: "rejected", reason: expect.any(MoveSkipped) })
+      expect(skipped).toMatchObject({ reason: { after: toBlocked, reason: refused } })
+    }
   })
 })

@@ -4,12 +4,14 @@ import {
   applyMove,
   type CardMove,
   type MoveWrite,
+  movedAgain,
   movePlace,
   plannedEnd,
   replaceCard,
   sentCreate,
   sentMove,
   undoMove,
+  unsavedBasis,
   withCardPlan,
   withMoves,
 } from "../src/client/board/board-view.ts"
@@ -167,7 +169,7 @@ const writeOn = (board: Board, cardMove: CardMove): MoveWrite => {
     board: board.board.id,
     cardMove,
     madeAt: NOW,
-    storedColumn: moved.column,
+    ahead: [],
     shown: {
       request: {
         org: board.org,
@@ -259,9 +261,11 @@ describe("the Undo a queued move offers", () => {
 })
 
 describe("the column a queued move says the card is in", () => {
-  it("is the one the server has once a write of the member's own moved the card", () => {
-    // #1 shows in Todo here while a move made on another board takes it to Review.
-    const write = writeOn(loaded, toTop(1, "done"))
+  it("is the one the server has once the member's earlier moves of the card are saved", () => {
+    // #1 shows in Todo here while a move made on another board, which this board does not fit,
+    // takes it to Review.
+    const earlier = writeOn(loaded, toTop(1, "Status/Review"))
+    const write = { ...writeOn(loaded, toTop(1, "done")), ahead: [earlier] }
     const stored = replaceCard(loaded, "acme/api#1", (each) => ({
       ...each,
       column: "Status/Review",
@@ -273,9 +277,31 @@ describe("the column a queued move says the card is in", () => {
   it("stays the one the board showed when someone else moved the card before the move was made", () => {
     // The server already had #1 in Review, but the board held it in Todo while the member used it.
     const read = replaceCard(loaded, "acme/api#1", (each) => ({ ...each, column: "Status/Review" }))
-    const write = { ...writeOn(loaded, toTop(1, "done")), storedColumn: "Status/Review" }
+    const write = writeOn(loaded, toTop(1, "done"))
 
     expect(sentMove(read, write).request.fromColumn).toBe("todo")
+  })
+})
+
+describe("a move made on top of the member's earlier moves of the card", () => {
+  // Offline, #1 goes to Review, then Done, then back to Todo; #2 goes to Done meanwhile.
+  const toReview = writeOn(loaded, toTop(1, "Status/Review"))
+  const other = writeOn(loaded, toTop(2, "done"))
+  const toDone = { ...writeOn(withMoves(loaded, [toReview]), toTop(1, "done")), ahead: [toReview] }
+  const back = { ...writeOn(loaded, toTop(1, "todo")), ahead: [toReview, toDone] }
+
+  it("rests on the first of them that the server did not save", () => {
+    expect(unsavedBasis(toDone, [other, toReview])).toBe(toReview)
+    expect(unsavedBasis(back, [toDone, toReview])).toBe(toReview)
+    expect(unsavedBasis(back, [other])).toBeUndefined()
+    expect(unsavedBasis(other, [toReview])).toBeUndefined()
+  })
+
+  it("tells how an earlier move went in place of that move's own notice", () => {
+    expect(movedAgain(toReview, [toReview, other, toDone, back])).toBe(true)
+    expect(movedAgain(toDone, [toDone, back])).toBe(true)
+    expect(movedAgain(toDone, [toDone, other])).toBe(false)
+    expect(movedAgain(back, [toReview, toDone, back])).toBe(false)
   })
 })
 
