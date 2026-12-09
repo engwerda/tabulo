@@ -27,7 +27,7 @@ import {
   setAssignee,
 } from "../api.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
-import { copyIssueLink } from "../issue/IssuePanel.tsx"
+import { copyIssueLink } from "../issue/copy-link.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
 import { ORGS, OrgSwitcher } from "../scope/OrgPicker.tsx"

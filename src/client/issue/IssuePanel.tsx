@@ -19,6 +19,7 @@ import { IssueRef } from "../ui/IssueRef.tsx"
 import { ExternalIcon, IssueClosedIcon, LinkIcon, XIcon } from "../ui/icons.tsx"
 import { buttonClass, Kbd } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
+import { copyIssueLink } from "./copy-link.ts"
 import type { PanelIssue } from "./panel-issue.ts"
 
 /** The board and the dashboard read the same issue under the same key; Forgejo ignores case. */
@@ -87,23 +88,6 @@ export const Property = ({ name, children }: { name: string; children: ReactNode
     </dd>
   </>
 )
-
-/** Copies the address of an issue or pull request in Forgejo and says how that went. */
-export const copyIssueLink = (
-  toast: ReturnType<typeof useToast>,
-  url: string,
-  kind: PanelIssue["kind"],
-) => {
-  navigator.clipboard.writeText(url).then(
-    () =>
-      toast({
-        tone: "info",
-        title: kind === "pull" ? "Pull request link copied" : "Issue link copied",
-        detail: url,
-      }),
-    () => toast({ tone: "error", title: "Could not copy the link", detail: url }),
-  )
-}
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform)
 

@@ -29,7 +29,7 @@ import {
   useOnline,
 } from "../board/page-parts.tsx"
 import { absoluteTime, relativeTime } from "../format.ts"
-import { copyIssueLink } from "../issue/IssuePanel.tsx"
+import { copyIssueLink } from "../issue/copy-link.ts"
 import { PREVIEW_PARAM } from "../issue/preview.ts"
 import { useIssuePreview } from "../issue/use-issue-preview.tsx"
 import { ShortcutsDialog } from "../palette/ShortcutsDialog.tsx"
