@@ -302,6 +302,19 @@ describe("the board with its moves on their way", () => {
     })
   })
 
+  it("shows a move made on another board that fits it, and leaves out one that does not", () => {
+    const elsewhere = { ...writeOn(loaded, toTop(1, "Status/Review")), board: "default" }
+    const absent = { ...writeOn(loaded, toTop(4, "Status/Review")), board: "default" }
+
+    const shown = withMoves(
+      { ...loaded, cards: loaded.cards.filter((each) => each.number !== 4) },
+      [elsewhere, absent],
+    )
+
+    expect(find(shown, 1).column).toBe("Status/Review")
+    expect(shown.cards.some((each) => each.number === 4)).toBe(false)
+  })
+
   it("shows a card moved twice where the later move puts it, and the board itself without moves", () => {
     const shown = withMoves(loaded, [
       writeOn(loaded, toTop(4, "todo")),

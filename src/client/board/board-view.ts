@@ -457,7 +457,7 @@ export const applyMove = (board: Board, move: CardMove, now: string): Board => {
  * server has it when the move's turn comes (`sentMove`).
  */
 export type MoveWrite = {
-  /** The board it was made on, which shows it until the server answers. */
+  /** The board it was made on. */
   readonly board: string
   readonly cardMove: CardMove
   /** When it was made, which a move to Done shows as the card's close until the server answers. */
@@ -472,8 +472,9 @@ export type MoveWrite = {
 }
 
 /**
- * The board as it shows: `stored`, as the server has it, with `writes`, the moves made on it that
- * are on their way, in the order they were made. Without them it is `stored` itself.
+ * A board as it shows: `stored`, as the server has it, with `writes`, the organization's moves on
+ * their way, in the order they were made. A move that does not fit the board, such as one of a
+ * card it does not show, leaves it as it is. Without moves it is `stored` itself.
  */
 export const withMoves = (stored: Board, writes: ReadonlyArray<MoveWrite>): Board =>
   writes.reduce((board, write) => applyMove(board, write.cardMove, write.madeAt), stored)

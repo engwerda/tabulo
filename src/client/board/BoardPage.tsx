@@ -276,8 +276,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   })
   const columnsArea = useColumnsInUse()
   const moveKey = moveMutationKey(org)
-  // Moves the server has not confirmed yet, for example while offline, in the order they were
-  // made. The cache holds the board as the server has it, so this board shows its own on top.
+  // The organization's moves the server has not confirmed yet, for example while offline, in the
+  // order they were made, whichever board they were made on. The cache holds the board as the
+  // server has it, so the board shows them on top.
   const queuedMoves = useMutationState({
     filters: { mutationKey: moveKey, status: "pending" },
     select: (mutation) => mutation.state.variables as MoveWrite,
@@ -285,14 +286,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // A board that answered 404 keeps its last answer in the cache, which nothing may act on.
   const stored = isNotFound(board.error) ? undefined : board.data
   const live = useMemo(
-    () =>
-      stored === undefined
-        ? undefined
-        : withMoves(
-            stored,
-            queuedMoves.filter((write) => write.board === boardId),
-          ),
-    [stored, queuedMoves, boardId],
+    () => (stored === undefined ? undefined : withMoves(stored, queuedMoves)),
+    [stored, queuedMoves],
   )
   const visible = (card: BoardCard) => matchesFilters(card, boardFilters, viewer.login)
   // Judged on the live board: a held board keeps showing a column that a settings save hid, and
@@ -381,16 +376,17 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // Cards whose move Forgejo has not confirmed yet.
   const saving = new Set(queuedMoves.map((write) => write.cardMove.key))
 
-  /** This board as it shows before any hold: as the server has it, with its queued moves. */
-  const boardNow = () => {
-    const cached = queryClient.getQueryData<Board>(boardKey)
-    if (cached === undefined) return undefined
-    const queued = queryClient
+  /** The organization's moves on their way now, in the order they were made. */
+  const pendingMoves = () =>
+    queryClient
       .getMutationCache()
       .findAll({ mutationKey: moveKey, status: "pending" })
       .map((mutation) => mutation.state.variables as MoveWrite)
-      .filter((write) => write.board === boardId)
-    return withMoves(cached, queued)
+
+  /** This board as it shows before any hold: as the server has it, with the moves on their way. */
+  const boardNow = (writes = pendingMoves()) => {
+    const cached = queryClient.getQueryData<Board>(boardKey)
+    return cached === undefined ? undefined : withMoves(cached, writes)
   }
 
   const move = useMutation({
