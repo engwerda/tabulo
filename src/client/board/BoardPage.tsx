@@ -61,7 +61,7 @@ import {
   toUpdateRequest,
   withColumnOrder,
 } from "./board-settings.ts"
-import { writingBoards } from "./board-sync.ts"
+import { storeBoardCard, writingBoards } from "./board-sync.ts"
 import {
   applyMove,
   boardQueryKey,
@@ -385,6 +385,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       queryClient.setQueryData<Board>(boardKey, (current) =>
         current === undefined ? current : replaceCard(current, card.key, () => card),
       )
+      storeBoardCard(queryClient, org, card)
       if (!orderSaved) {
         toast({
           tone: "warning",
@@ -636,6 +637,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     mutationFn: createCard,
     onSuccess: ({ card, orderSaved }) => {
       putCard(card)
+      storeBoardCard(queryClient, org, card)
       toast({
         tone: orderSaved ? "success" : "warning",
         title: (

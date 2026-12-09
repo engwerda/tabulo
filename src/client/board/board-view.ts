@@ -10,6 +10,13 @@ export const boardQueryKey = (org: string, board: string) =>
 
 export const boardListQueryKey = (org: string) => ["boards", org] as const
 
+/** The organization's cached boards, without its plans, whose keys run one longer. */
+export const everyBoardOnly = (org: string) => ({
+  queryKey: everyBoardQueryKey(org),
+  predicate: ({ queryKey }: { readonly queryKey: ReadonlyArray<unknown> }) =>
+    queryKey.length === boardQueryKey(org, "").length,
+})
+
 export const boardWriteKey = (org: string) => ["board-write", org.toLowerCase()] as const
 
 /** Every card of a column in the organization's one order. */
@@ -270,6 +277,12 @@ export const replaceCard = (board: Board, key: string, change: (card: BoardCard)
   ...board,
   cards: board.cards.map((card) => (card.key === key ? change(card) : card)),
 })
+
+/** The board with the plan the server stored for the card `key`, if the board shows it. */
+export const withCardPlan = (board: Board, key: string, plan: CardPlan | null): Board =>
+  board.cards.some((card) => card.key === key)
+    ? replaceCard(board, key, (card) => ({ ...card, plan }))
+    : board
 
 const samePlacement = (a: BoardCard, b: BoardCard) =>
   a.column === b.column &&

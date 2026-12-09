@@ -16,7 +16,7 @@ import {
 } from "../../shared/api.ts"
 import { fetchOrgs, fetchPlan, isNotFound, placeIssue, RequestFailed } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
-import { writingBoards } from "../board/board-sync.ts"
+import { storePlacement, writingBoards } from "../board/board-sync.ts"
 import { boardWriteKey } from "../board/board-view.ts"
 import {
   BoardNotFound,
@@ -50,11 +50,9 @@ import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections, SECTION_IDS } from "./PlanSections.tsx"
 import {
   type BacklogEnd,
-  everyPlanQueryKey,
   findPlanPreview,
   type Placement,
   placedAgain,
-  placedPlan,
   placeMutationKey,
   placeRequest,
   placeScope,
@@ -331,10 +329,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     onSuccess: (result, { shown, placement }) => {
       failedNotices.get(placement.key)?.()
       failedNotices.delete(placement.key)
-      // Every plan of the organization shares the one order.
-      queryClient.setQueriesData<Plan>({ queryKey: everyPlanQueryKey(org) }, (current) =>
-        current === undefined ? current : placedPlan(current, result),
-      )
+      // Every plan and board of the organization shares the one order.
+      storePlacement(queryClient, org, result)
       if (shown.plan !== null) return
       toast({
         tone: "success",

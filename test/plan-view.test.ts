@@ -17,6 +17,7 @@ import {
   queuedPlans,
   tabStop,
   unsavedNeighbour,
+  withBoardCard,
 } from "../src/client/plan/plan-view.ts"
 import type { CardPlan, Plan, PlanItem } from "../src/shared/api.ts"
 
@@ -262,6 +263,29 @@ describe("placedPlan", () => {
     const answered = placedPlan(placed, { key: "acme/api#5", plan: planned("a1Gz4BC2") })
     expect(rankOf(answered, 5)).toBe("a1Gz4BC2")
     expect(backlogOf(answered)).toEqual([1, 5, 2, 3])
+  })
+})
+
+describe("withBoardCard", () => {
+  const top = (number: number): Placement => ({
+    key: `acme/api#${number}`,
+    target: { _tag: "End", end: "top" },
+  })
+
+  it("lets a placement queued behind a board move take its neighbours from the order the move stored", () => {
+    // A move on the board put #3 first; Move to top on #2 waited behind it.
+    const moved = withBoardCard(backlog, item(3, planned("a0V", { points: 5 })))
+    expect(backlogOf(moved)).toEqual([3, 1, 2])
+    expect(placeRequest(moved, top(2))).toMatchObject({ afterKey: null, beforeKey: "acme/api#3" })
+  })
+
+  it("lists a new issue of the board's repositories, and drops an issue a move closed", () => {
+    const created = withBoardCard(backlog, item(7, planned("a0V")))
+    expect(backlogOf(created)).toEqual([7, 1, 2, 3])
+    const elsewhere = withBoardCard(backlog, { ...item(7, planned("a0V")), repo: "web" })
+    expect(elsewhere).toBe(backlog)
+    const closed = withBoardCard(backlog, { ...item(1, planned("a1")), state: "closed" })
+    expect(backlogOf(closed)).toEqual([2, 3])
   })
 })
 

@@ -1,4 +1,11 @@
-import type { CardPlan, PlaceIssueRequest, Plan, PlanItem, PlanResult } from "../../shared/api.ts"
+import type {
+  BoardCard,
+  CardPlan,
+  PlaceIssueRequest,
+  Plan,
+  PlanItem,
+  PlanResult,
+} from "../../shared/api.ts"
 import { compareCardOrder, optimisticRank, type RankedKey } from "../../shared/card-order.ts"
 import { boardWriteKey, everyBoardQueryKey } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
@@ -244,6 +251,24 @@ export const placeRequest = (plan: Plan, placement: Placement): PlaceIssueReques
 /** The plan with the server's answer to a placement. */
 export const placedPlan = (plan: Plan, result: PlanResult): Plan =>
   withItemPlan(plan, result.key, result.plan)
+
+/**
+ * The plan with a card as a board move or new issue answered it, so a placement queued behind
+ * the write takes its neighbours from the order as the server stored it. The plan lists open
+ * issues, so a closed card leaves it, and a new open issue joins it when the plan's board shows
+ * its repository.
+ */
+export const withBoardCard = (plan: Plan, card: BoardCard): Plan => {
+  const listed = plan.items.some((item) => item.key === card.key)
+  if (card.state === "closed") {
+    return listed ? { ...plan, items: plan.items.filter((item) => item.key !== card.key) } : plan
+  }
+  if (listed) {
+    return { ...plan, items: plan.items.map((item) => (item.key === card.key ? card : item)) }
+  }
+  const shows = plan.board.repos.some((repo) => repo.toLowerCase() === card.repo.toLowerCase())
+  return shows ? { ...plan, items: [...plan.items, card] } : plan
+}
 
 /** The issue a preview shows, and where the page lists it. */
 export type PlanPreview = {

@@ -1,5 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
-import { boardWriteKey, everyBoardQueryKey } from "./board-view.ts"
+import type { Board, BoardCard, Plan, PlanResult } from "../../shared/api.ts"
+import { everyPlanQueryKey, placedPlan, withBoardCard } from "../plan/plan-view.ts"
+import { boardWriteKey, everyBoardOnly, everyBoardQueryKey, withCardPlan } from "./board-view.ts"
 
 const [BOARD_WRITE] = boardWriteKey("")
 
@@ -28,3 +30,27 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) =>
     void queryClient.cancelQueries(boards)
     if (ended) void queryClient.invalidateQueries(boards)
   })
+
+/**
+ * Shows a board move or new issue as the server answered it on every cached plan of the
+ * organization, and its plan on every cached board that shows the card. A Plan page placement
+ * queued behind the write resolves its neighbours from these plans when its turn comes.
+ */
+export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
+  queryClient.setQueriesData<Plan>({ queryKey: everyPlanQueryKey(org) }, (plan) =>
+    plan === undefined ? plan : withBoardCard(plan, card),
+  )
+  queryClient.setQueriesData<Board>(everyBoardOnly(org), (board) =>
+    board === undefined ? board : withCardPlan(board, card.key, card.plan),
+  )
+}
+
+/** Shows a placement's stored plan on every cached plan and board of the organization. */
+export const storePlacement = (queryClient: QueryClient, org: string, result: PlanResult) => {
+  queryClient.setQueriesData<Plan>({ queryKey: everyPlanQueryKey(org) }, (plan) =>
+    plan === undefined ? plan : placedPlan(plan, result),
+  )
+  queryClient.setQueriesData<Board>(everyBoardOnly(org), (board) =>
+    board === undefined ? board : withCardPlan(board, result.key, result.plan),
+  )
+}

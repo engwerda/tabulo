@@ -1,8 +1,18 @@
 import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
-import { syncBoardsWithWrites } from "../src/client/board/board-sync.ts"
+import {
+  storeBoardCard,
+  storePlacement,
+  syncBoardsWithWrites,
+} from "../src/client/board/board-sync.ts"
 import { boardQueryKey, boardWriteKey } from "../src/client/board/board-view.ts"
-import { planQueryKey } from "../src/client/plan/plan-view.ts"
+import {
+  placeMutationKey,
+  placeRequest,
+  placeScope,
+  planQueryKey,
+} from "../src/client/plan/plan-view.ts"
+import type { Board, BoardCard, Plan, PlanItem } from "../src/shared/api.ts"
 
 const deferred = <A>() => {
   let resolve: (value: A) => void = () => {}
@@ -123,5 +133,117 @@ describe("board writes", () => {
       error: null,
       data: { read: 99 },
     })
+  })
+})
+
+const issue = (number: number, rank: string | null): BoardCard => ({
+  key: `acme/api#${number}`,
+  repo: "api",
+  number,
+  title: `Issue ${number}`,
+  url: "",
+  state: "open",
+  labels: [],
+  assignees: [],
+  milestone: null,
+  author: { login: "ada", avatarUrl: "" },
+  comments: 0,
+  createdAt: "2026-10-01T00:00:00Z",
+  updatedAt: "2026-11-01T00:00:00Z",
+  closedAt: null,
+  column: "todo",
+  plan: rank === null ? null : { rank, sprint: null, points: null, epic: null },
+  readOnlyReason: null,
+})
+
+const SAVED = {
+  id: "default",
+  name: "Board",
+  repos: ["api"],
+  unreadableRepos: 0,
+  columns: ["todo"],
+  hidden: [],
+  version: 1,
+}
+const TODO = { _tag: "Todo", key: "todo", title: "Todo" } as const
+
+const boardOf = (cards: ReadonlyArray<BoardCard>): Board => ({
+  org: "acme",
+  board: SAVED,
+  viewerCanArrange: true,
+  columns: [TODO],
+  allColumns: [TODO],
+  cards,
+  failedRepos: [],
+})
+
+const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
+  org: "acme",
+  board: SAVED,
+  viewerCanArrange: true,
+  columns: [TODO],
+  sprints: [],
+  items,
+  unlisted: {},
+  failedRepos: [],
+})
+
+const rankIn = (cards: ReadonlyArray<BoardCard> | undefined, number: number) =>
+  cards?.find((card) => card.number === number)?.plan?.rank
+
+describe("a confirmed write of the one order", () => {
+  it("reaches the plans and boards held, before the placement queued behind it resolves", async () => {
+    const queryClient = new QueryClient()
+    const cards = [issue(1, "a1"), issue(2, "a2"), issue(3, "a3")]
+    queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards))
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards))
+    queryClient.setQueryData(boardQueryKey("acme", "k3x9q2m7"), boardOf(cards))
+    const moved = deferred<BoardCard>()
+
+    // Offline, a board move puts #3 first; then Move to top on #2 waits behind it.
+    const move = new MutationObserver(queryClient, {
+      mutationKey: [...boardWriteKey("acme"), "move"],
+      scope: placeScope("acme"),
+      mutationFn: () => moved.promise,
+      onSuccess: (card: BoardCard) => storeBoardCard(queryClient, "acme", card),
+    }).mutate()
+    const sent = new MutationObserver(queryClient, {
+      mutationKey: placeMutationKey("acme"),
+      scope: placeScope("acme"),
+      mutationFn: async () => {
+        const plan = queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+        return (
+          plan && placeRequest(plan, { key: "acme/api#2", target: { _tag: "End", end: "top" } })
+        )
+      },
+    }).mutate()
+    moved.resolve(issue(3, "a0V"))
+    await move
+
+    expect(await sent).toMatchObject({ afterKey: null, beforeKey: "acme/api#3" })
+    for (const board of ["default", "k3x9q2m7"]) {
+      expect(rankIn(queryClient.getQueryData<Board>(boardQueryKey("acme", board))?.cards, 3)).toBe(
+        "a0V",
+      )
+    }
+  })
+
+  it("shows a placement's stored plan on every board and plan held, and nothing on a plan as a board", () => {
+    const queryClient = new QueryClient()
+    const cards = [issue(1, "a1"), issue(2, null)]
+    queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards))
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards))
+
+    storePlacement(queryClient, "Acme", {
+      key: "acme/api#2",
+      plan: { rank: "a0V", sprint: null, points: null, epic: null },
+    })
+
+    const plan = queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+    expect(rankIn(plan?.items, 2)).toBe("a0V")
+    expect(plan && "cards" in plan).toBe(false)
+    expect(
+      rankIn(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards, 2),
+    ).toBe("a0V")
   })
 })
