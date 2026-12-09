@@ -114,7 +114,12 @@ export const readBoardRepos = (
       (reads.some((read) => read._tag === "AccessUnknown")
         ? yield* forgejo.orgRepos(token, org)
         : [])
+    // A rename between two repositories' reads can give both names the same repository, and
+    // neither name can then be trusted.
+    const loadedIds = reads.flatMap((read) => (read._tag === "Loaded" ? [read.repo.id] : []))
+    const shared = new Set(loadedIds.filter((id, index) => loadedIds.indexOf(id) !== index))
     return reads.map((read): RepoIssues => {
+      if (read._tag === "Loaded" && shared.has(read.repo.id)) return { _tag: "Unreadable" }
       if (read._tag !== "AccessUnknown") return read
       const shown = visible.find((repo) => repo.name.toLowerCase() === read.name)
       return shown === undefined
