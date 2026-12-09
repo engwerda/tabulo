@@ -1394,6 +1394,23 @@ describe("POST /api/board/issues", () => {
     expect(await planRows()).toMatchObject([{ number: 7, updated_by: "grace" }])
   })
 
+  it("takes a request without beforeKey, as a tab opened before the field sends it", async () => {
+    const { post, plan } = await orderSession()
+    await plan([["web", 1]])
+
+    const response = await post("/api/board/issues", {
+      org: "acme",
+      repo: "api",
+      title: "Write the changelog",
+      column: "todo",
+    })
+
+    expect(response.status).toBe(200)
+    const { card } = (await response.json()) as CardResult
+    const ranks = (await planRows()).map((row) => String(row.rank)).sort()
+    expect(ranks).toEqual([expect.any(String), card.plan?.rank])
+  })
+
   it.each([
     ["Done", { column: "done" }, 400],
     ["an empty title", { title: "" }, 400],

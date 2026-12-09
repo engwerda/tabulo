@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 
 export const Label = Schema.Struct({ id: Schema.Number, name: Schema.String, color: Schema.String })
 
@@ -264,8 +264,8 @@ export const CreateCardRequest = Schema.Struct({
   title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(255)),
   /** A Todo or Status column key; Done is refused. */
   column: Schema.String,
-  /** The first planned card the client shows in the column, or null. */
-  beforeKey: Schema.NullOr(Schema.String),
+  /** The column's first planned card, whether or not a filter hides it; null or absent if none. */
+  beforeKey: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 })
 export type CreateCardRequest = typeof CreateCardRequest.Type
 
