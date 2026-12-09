@@ -1,6 +1,6 @@
 import { generateKeyBetween } from "fractional-indexing"
 import { describe, expect, it } from "vitest"
-import { rankBetween, rankSuffix } from "../src/shared/card-order.ts"
+import { optimisticRank, rankBetween, rankOrder, rankSuffix } from "../src/shared/card-order.ts"
 
 /** A rank the plan stores: valid for fractional-indexing and for the schema's base 62 CHECK. */
 const expectValidRank = (rank: string | undefined) => {
@@ -82,5 +82,25 @@ describe("rankSuffix", () => {
     )
 
     expect(ends.filter((end) => all.has(end))).toEqual([])
+  })
+})
+
+describe("optimisticRank of the rank Undo names", () => {
+  const others = rankOrder([
+    { key: "acme/api#1", rank: "a1" },
+    { key: "acme/api#3", rank: "a3" },
+  ])
+
+  it("ranks between the plans at or below and at or above it, as placementRank does", () => {
+    const rank = optimisticRank(others, { after: null, before: null, at: "a2", current: "a9" })
+    expect("a1" < (rank ?? "") && (rank ?? "") < "a3").toBe(true)
+    const first = optimisticRank(others, { after: null, before: null, at: "Zz", current: null })
+    expect((first ?? "") < "a1").toBe(true)
+  })
+
+  it("finds no rank when another plan holds it, as the server then answers 409", () => {
+    expect(optimisticRank(others, { after: null, before: null, at: "a3", current: null })).toBe(
+      undefined,
+    )
   })
 })

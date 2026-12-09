@@ -105,33 +105,41 @@ const firstPast = (ranked: ReadonlyArray<RankedKey>, isPast: (rank: string) => b
 }
 
 /**
- * The rank a drop shows until the server answers, worked out as the server ranks it among
- * `others`, the plans the client has besides the dropped issue's: directly after `after` and
- * before the next rank at or above it, or with nothing above, directly before `before` and
- * after the next rank at or below it. With neither, `current`, or a rank after every other when
- * the issue has none. Undefined when the server answers 409 instead: `before` does not sort after
- * `after`, or a neighbour shares its rank with another plan, which leaves no rank between them.
+ * The rank a drop shows until the server answers, worked out as `placementRank` in
+ * src/worker/plan-store.ts ranks it among `others`, the plans the client has besides the dropped
+ * issue's: directly after `after` and before the next rank at or above it, or with nothing above,
+ * directly before `before` and after the next rank at or below it. With neither, between the next
+ * ranks at or below and at or above `at`, the rank Undo names, then `current`, or a rank after
+ * every other when the issue has none. Undefined when the server answers 409 instead: `before`
+ * does not sort after `after`, or a neighbour or `at` shares its rank with another plan, which
+ * leaves no rank between them.
  */
 export const optimisticRank = (
   { ranked }: RankOrder,
   drop: {
     readonly after: RankedKey | null
     readonly before: RankedKey | null
+    readonly at?: string | null
     readonly current: string | null
   },
 ): string | undefined => {
-  const { after, before, current } = drop
+  const { after, before, at = null, current } = drop
   if (after !== null && before !== null && compareRanks(after, before) >= 0) return undefined
   if (after !== null) {
     // The plans at or above `after`'s rank start here, ties ordered by key, `after` among them.
-    const at = firstPast(ranked, (rank) => rank >= after.rank)
-    const next = ranked[at]?.key === after.key ? ranked[at + 1] : ranked[at]
+    const from = firstPast(ranked, (rank) => rank >= after.rank)
+    const next = ranked[from]?.key === after.key ? ranked[from + 1] : ranked[from]
     return rankBetween(after.rank, next?.rank ?? null, OPTIMISTIC_SUFFIX)
   }
   if (before !== null) {
-    const at = firstPast(ranked, (rank) => rank > before.rank) - 1
-    const previous = ranked[at]?.key === before.key ? ranked[at - 1] : ranked[at]
+    const to = firstPast(ranked, (rank) => rank > before.rank) - 1
+    const previous = ranked[to]?.key === before.key ? ranked[to - 1] : ranked[to]
     return rankBetween(previous?.rank ?? null, before.rank, OPTIMISTIC_SUFFIX)
+  }
+  if (at !== null) {
+    const below = ranked[firstPast(ranked, (rank) => rank > at) - 1]
+    const above = ranked[firstPast(ranked, (rank) => rank >= at)]
+    return rankBetween(below?.rank ?? null, above?.rank ?? null, OPTIMISTIC_SUFFIX)
   }
   return current ?? rankBetween(ranked.at(-1)?.rank ?? null, null, OPTIMISTIC_SUFFIX)
 }
