@@ -477,8 +477,9 @@ const overlayColumnSurface =
   "rotate-1 cursor-grabbing bg-zinc-100 shadow-lift ring-1 ring-zinc-900/5 dark:bg-zinc-900 dark:ring-white/5"
 
 /**
- * Where a column's cards without a plan start, below its planned cards. It is sortable, never a
- * drop target, so the gap a drag opens moves it along with the cards.
+ * Where a column's cards without a plan start, below its planned cards. It stays droppable, since
+ * dnd-kit measures only droppables and the gap a drag opens moves it along with the cards by its
+ * measured place, but collisions and keyboard moves skip it, so no card is ever over it.
  */
 const PlanDivider = ({ id }: { id: string }) => {
   const sortable = useSortable({ id, disabled: { draggable: true, droppable: false } })
