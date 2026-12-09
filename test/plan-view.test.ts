@@ -15,6 +15,7 @@ import {
   planLists,
   planPreviewMiss,
   queuedPlans,
+  sentPlacement,
   tabStop,
   unsavedNeighbour,
   withBoardCard,
@@ -484,6 +485,24 @@ describe("queuedPlans and placeRequest", () => {
       afterKey: "acme/api#3",
       beforeKey: null,
     })
+  })
+})
+
+describe("sentPlacement", () => {
+  it("names the top of the backlog as a board move stored before the placement left it", () => {
+    // Made offline: #3 to the top of the backlog, which then starts with #1.
+    const placement: Placement = { key: "acme/api#3", target: { _tag: "End", end: "top" } }
+    const request = placeRequest(backlog, placement)
+    if (request === undefined) throw new Error("no request")
+    expect(request.beforeKey).toBe("acme/api#1")
+    // Back online, a board move made before it puts #2 first.
+    const stored = withBoardCard(backlog, item(2, planned("a0V")))
+
+    expect(sentPlacement(stored, { placement, request })).toMatchObject({
+      afterKey: null,
+      beforeKey: "acme/api#2",
+    })
+    expect(sentPlacement(undefined, { placement, request })).toBe(request)
   })
 })
 

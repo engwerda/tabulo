@@ -142,7 +142,7 @@ major version.
   of a column, and resolves the rest from those caches when its turn comes: `moveWrites` and
   `createWrites` in `board-sync.ts` give the board's moves and new issues their scope and the
   mutation function that does so, and the Plan page's placement does the same with
-  `placeRequest`.
+  `sentPlacement`.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's
   `CardPanel` composes it with the status menu, the pickers, and previous and next; the

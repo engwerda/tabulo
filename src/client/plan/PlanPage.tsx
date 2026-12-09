@@ -62,6 +62,7 @@ import {
   planQueryKey,
   type QueuedPlacement,
   queuedPlans,
+  sentPlacement,
   unsavedNeighbour,
 } from "./plan-view.ts"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
@@ -306,9 +307,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // One at a time in the order the member made them: a placement can name an issue that the
     // one before it put in the backlog, and a later move of the same issue must land last.
     scope: placeScope(org),
-    mutationFn: async ({ board, placement, request: shownRequest, ahead }: PlaceWrite) => {
+    mutationFn: async (write: PlaceWrite) => {
+      const { board, placement, ahead } = write
       const stored = queryClient.getQueryData<Plan>(planQueryKey(org, board))
-      const request = stored === undefined ? shownRequest : placeRequest(stored, placement)
+      const request = sentPlacement(stored, write)
       if (request === undefined) {
         // The writes before it that failed, or were skipped in turn, are why it no longer fits.
         // A retry is a new write of the same placement, so a write names one attempt.

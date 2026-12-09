@@ -248,6 +248,17 @@ export const placeRequest = (plan: Plan, placement: Placement): PlaceIssueReques
   }
 }
 
+/**
+ * What a placement sends when its turn comes: resolved against `stored`, the plan of the board it
+ * was made on as the server has it once the writes made before it are stored, or undefined when
+ * it no longer fits there. Without that plan, the request as the page showed it.
+ */
+export const sentPlacement = (
+  stored: Plan | undefined,
+  { placement, request }: { readonly placement: Placement; readonly request: PlaceIssueRequest },
+): PlaceIssueRequest | undefined =>
+  stored === undefined ? request : placeRequest(stored, placement)
+
 /** The plan with the server's answer to a placement. */
 export const placedPlan = (plan: Plan, result: PlanResult): Plan =>
   withItemPlan(plan, result.key, result.plan)
