@@ -203,15 +203,22 @@ the board.
   gave a plan. Each answer updates the boards and plans the page holds before the next write is
   sent. The card shows in its column on every board that shows that column and its repository,
   and leaves a board that hides the column, so a write queued behind a move names its neighbours
-  in the order and the columns the server stored.
+  in the order and the columns the server stored. Until the server answers, a move shows on every
+  board of the organization that shows the card, and for a drop between planned cards, those cards.
   A move to the top of a column, a new issue, a drop among the cards without a plan, and Undo of a
   card without a plan name the column's first or last planned card when they are sent, not when
   they are made, however long they wait and wherever in Tabulo the member goes meanwhile. So moves
   made after them do not count and writes made before them do. A drop between planned cards keeps
   the neighbours it was dropped between. Undo puts a card back at the column and rank the server
-  had for it when the move was sent, so a placement or move made before the move counts. Ranks span repositories that different users can read, so the ranks a
-  user sees can show that cards they cannot read lie between two of theirs, though never which
-  issues those are.
+  had for it when the move was sent, so a placement or move made before the move counts.
+  A move of a card made while an earlier move of the same card is on its way starts where the
+  earlier move puts the card. When the server does not save the earlier move, the later one is not
+  sent, and one notice says that the earlier move failed and why, and offers Retry of the later
+  move. When Forgejo applied a move only in part, the board reads every board and plan it holds
+  again before it sends the next write, so the writes queued behind the move name their
+  neighbours as the issues are now. Ranks span repositories that different users can read, so the
+  ranks a user sees can show that cards they cannot read lie between two of theirs, though never
+  which issues those are.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
   a card's title, labels, assignees, milestone, comments, or plan other than its rank shows at once,
   unless it takes the card into or out of the active filters. That, and a change to the layout, a
@@ -307,8 +314,8 @@ own reads answered the same repository, because a rename between the reads moved
 repository that fails to load is listed in `failedRepos` with a message, and the other
 repositories still show. When the repository's own read fails, the user can read it only if the
 organization's repository listing shows it. If that listing fails too, the board answers with
-the listing's error instead of guessing. The columns depend on every label, so when the labels need more
-than 100 pages, the board and `POST /api/board/move` answer HTTP 503 with
+the listing's error instead of guessing. The columns depend on every label, so when the labels
+need more than 100 pages, the board and `POST /api/board/move` answer HTTP 503 with
 `{ error: "Too many Forgejo pages for one request; choose fewer repositories" }` instead of
 using part of them. It then reads the plans of the cards it answers. Each card carries its
 `plan`, as the Plan section describes it, or null for a New issue, and the cards come in the
@@ -317,15 +324,15 @@ Moves, new issues, and card edits do not name a board. A move changes the issue'
 every board.
 
 `POST /api/board/move` takes
-`{ org, repo, number, fromColumn, toColumn, afterKey, beforeKey, rank }`. `fromColumn` is the
-column the client showed the card in. `afterKey` and `beforeKey` are the keys of the planned
-cards shown directly above and below the drop, or null; a drop among the cards without a plan
-names the column's last planned card as `afterKey` and null as `beforeKey`. Keys are
-`owner/repo#number`, lowercased, in the request's organization, at most 200 characters. `rank`
-is the rank the card had before a move that Undo takes back: base 62 digits, as many as the plan
-stores, since ranks grow as drops narrow a gap, up to 4,096. Other moves send null or leave it
-out. The
-server:
+`{ org, repo, number, fromColumn, toColumn, afterKey, beforeKey, rank }`. `fromColumn` is the column
+the client showed the card in, or, for a move made while the member's earlier moves of the card were
+on their way, the column the server answered for them. `afterKey` and `beforeKey` are the keys of
+the planned cards shown directly above and below the drop, or null; a drop among the cards without a
+plan names the column's last planned card as `afterKey` and null as `beforeKey`. Keys are
+`owner/repo#number`, lowercased, in the request's organization, at most 200 characters. `rank` is
+the rank the card had before a move that Undo takes back: base 62 digits, as many as the plan
+stores, since ranks grow as drops narrow a gap, up to 4,096. Other moves send null or leave it out.
+The server:
 
 1. Answers 400 to an invalid key or rank, a `rank` with `afterKey` or `beforeKey`, and 403
    unless the user is a member of the organization or if the repository is archived.
@@ -456,19 +463,19 @@ to the button when the server refuses the add. **Open on board** goes to the iss
 board while the board shows its repository and column. When a refresh no longer lists the issue,
 the preview says it is no longer in this plan, or, when its repository failed to load, that its
 place could not be refreshed and why, and offers neither Add to backlog nor Open on board. A
-non-member sees the same lists, without drag handles or any way to place an issue. The page shows a placement at once. It sends the organization's placements
-one at a time, in the order the member made them, and names each one's neighbours from the plan of
-the board it was made on as the placements before it left it, so a placement can name an issue that
-an earlier one put in the backlog, and an issue's last move lands last. Another board shows a
-placement on its way between those neighbours, or leaves its issue where it was while it does not
-list them. When the server refuses a placement, its issue goes back. A later placement at an end of
-the backlog still goes to that end; a later drop beside an issue that went back no longer fits, so
-the page does not send it and says the issue did not move, naming the issue that went back.
-After a 409 the page reads the plan again and says so, and it never sends a refused placement again
-by itself, because the same placement can answer 409 again. A refused placement says nothing while
-a later placement of the same issue is on its way, which decides where the issue ends, and a
-stored placement takes back an earlier notice that its issue did not move, on whichever board's
-plan either was made.
+non-member sees the same lists, without drag handles or any way to place an issue. The page shows a
+placement at once. It sends the organization's placements one at a time, in the order the member
+made them, and names each one's neighbours from the plan of the board it was made on as the
+placements before it left it, so a placement can name an issue that an earlier one put in the
+backlog, and an issue's last move lands last. Another board shows a placement on its way between
+those neighbours, or leaves its issue where it was while it does not list them. When the server
+refuses a placement, its issue goes back. A later placement at an end of the backlog still goes to
+that end; a later drop beside an issue that went back no longer fits, so the page does not send it
+and says the issue did not move, naming the issue that went back. After a 409 the page reads the
+plan again and says so, and it never sends a refused placement again by itself, because the same
+placement can answer 409 again. A refused placement says nothing while a later placement of the same
+issue is on its way, which decides where the issue ends, and a stored placement takes back an
+earlier notice that its issue did not move, on whichever board's plan either was made.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog or on a board, or creating it on a board, gives it a plan. Nothing returns an issue to

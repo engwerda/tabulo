@@ -136,13 +136,18 @@ major version.
   placement its plan (`storePlacement`), in `onSuccess`, which the shared scope runs before the
   next write starts, so a queued placement resolves against the order the server stored.
 - The board and plan caches hold only what the server answered and what confirmed writes stored.
-  A move on its way shows from the mutation cache (`withMoves`), as a placement does on the Plan
+  The one exception is a column drag, which writes the new column order to its board's cache
+  before the save and puts the order back when the save fails. A move on its way shows from the
+  mutation cache on every board of the organization (`withMoves`), as a placement does on the Plan
   page (`queuedPlans`), so a failed move leaves nothing to take back. Every write that carries a
   position takes only the member's intent when it is made, such as a drop's neighbours or the top
   of a column, and resolves the rest from those caches when its turn comes: `moveWrites` and
   `createWrites` in `board-sync.ts` give the board's moves and new issues their scope and the
   mutation function that does so, and the Plan page's placement does the same with
-  `sentPlacement`.
+  `sentPlacement`. A move names the member's moves of the same card on their way when it is made
+  (`MoveWrite.ahead`); `moveWrites` does not send it when one of those failed (`MoveSkipped`), and
+  after a move that Forgejo applied only in part it reads every cached board and plan of the
+  organization again, past the query cache, before the next write starts.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's
   `CardPanel` composes it with the status menu, the pickers, and previous and next; the

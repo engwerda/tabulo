@@ -259,9 +259,10 @@ opens the card, and the period key opens its menu, which can also move it to the
 column. Tabulo then changes the issue in Forgejo as you: it adds the column's status label,
 removes it when the card goes to Todo, or closes or reopens the issue. Other labels stay as they
 are. Forgejo decides whether you may change the issue, so a triage member who can write issues
-but not code can move cards too. After a move, **Undo** in the notification puts the card back
-where it was, in its column and in the plan. A card that was not in the plan yet stays in it,
-after the column's planned cards, since a move gave it its place.
+but not code can move cards too. After a move to another column, **Undo** in the notification
+puts the card back where it was, in its column and in the plan. A card that was not in the plan
+yet stays in it, after the column's planned cards, since a move gave it its place. A move within
+a column offers no Undo.
 
 When you add a card with the **+** in a column header or **New issue**, Tabulo creates the
 issue in Forgejo as you, with the column's status label, and puts the card first in the column.
