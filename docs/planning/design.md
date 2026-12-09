@@ -1316,7 +1316,10 @@ the plan rank, so the board and the Plan page show one order. Deletes the `card_
 `CardRanks`. Every board read today reads every rank row of the organization, about 4.8 million
 rows a day at 1,000 ranks and ten people, close to the 5 million a day that D1 allows on Workers
 Free (inferred, not measured), and writes ranks for cards that have none. Afterwards a board read
-reads one plan row per planned card and writes nothing. Existing card order is not migrated:
+reads one plan row per planned card and writes nothing. A move needs no new Forgejo request:
+`moveCard` already reads each neighbour's issue (`canRead` in `src/worker/board.ts`) and discards
+it, so it keeps that answer for the neighbour's column and repository id (section 3.5). Existing
+card order is not migrated:
 `card_ranks` names issues by repository name, and the spec treats card order as a saved view. The
 pull request and the README say the order starts over once.
 
