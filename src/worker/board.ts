@@ -697,11 +697,10 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     }
     // A neighbour the user cannot read answers as one in another column, so the answer does not
     // tell which issues of a repository they cannot read exist.
-    const inTarget = (shown: ShownIssue | null | undefined) =>
-      shown === undefined || shown === null || layout.columnOf(shown.issue) === target.key
-    if (after === undefined || before === undefined || !inTarget(after) || !inTarget(before)) {
-      return yield* new BoardChanged()
-    }
+    if (after === undefined || before === undefined) return yield* new BoardChanged()
+    const inTarget = (shown: ShownIssue | null) =>
+      shown === null || layout.columnOf(shown.issue) === target.key
+    if (!inTarget(after) || !inTarget(before)) return yield* new BoardChanged()
 
     const named = planIssueOf(issue)
     const store = yield* PlanStore
