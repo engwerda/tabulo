@@ -284,6 +284,16 @@ const sameFields = <T extends object>(a: T, b: T) =>
   (Object.keys(a) as Array<keyof T>).every((field) => a[field] === b[field])
 
 /**
+ * A held card's plan: its held rank, which places it, with the rest of its plan as it is now.
+ * Without a plan in either, the held one, which places the card among those without a plan.
+ */
+const heldPlan = (held: CardPlan | null, live: CardPlan | null): CardPlan | null => {
+  if (held === null || live === null) return held
+  const plan = { ...live, rank: held.rank }
+  return sameFields(plan, held) ? held : plan
+}
+
+/**
  * The board with `held`'s layout, its columns and where each card is, and everything else from
  * `live`. A card that only `live` has waits, and one that `live` no longer has stays. So does
  * all of `held`'s version of a card that `visible`, the board's filters, judges differently in
@@ -313,8 +323,8 @@ export const heldBoard = (
     const now = liveCards.get(card.key)
     if (now === undefined || visible(card) !== visible(now)) return card
     if (samePlacement(card, now)) return now
-    const { column, plan, state, closedAt } = card
-    const placed = { ...now, column, plan, state, closedAt }
+    const { column, state, closedAt } = card
+    const placed = { ...now, column, plan: heldPlan(card.plan, now.plan), state, closedAt }
     return sameFields(placed, card) ? card : placed
   })
   const board = { ...live, columns: held.columns, allColumns: held.allColumns }

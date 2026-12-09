@@ -143,6 +143,13 @@ describe("heldBoard while someone uses the board", () => {
     }
   })
 
+  it("keeps only a moved card's rank, so the rest of its plan shows at once", () => {
+    const live = change(held, 2, { plan: { ...planned("Zz"), points: 3, sprint: 9 } })
+    const shown = heldBoard(held, live, anyCard)
+    expect(find(shown, 2)?.plan).toEqual({ ...planned("a1"), points: 3, sprint: 9 })
+    expect(heldBoard(shown, live, anyCard)).toBe(shown)
+  })
+
   it("leaves out a card that only the live board has", () => {
     const live = { ...held, cards: [...held.cards, card(5, "todo", "Zz")] }
     const shown = heldBoard(held, live, anyCard)
