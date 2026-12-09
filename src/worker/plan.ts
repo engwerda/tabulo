@@ -164,11 +164,11 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
     const neighbour = (key: string | null) =>
       key === null ? Effect.succeed(null) : readNeighbour(token, key)
     const target = yield* planTarget(token, request)
+    // No sprint exists until sprints land, so a placement into one names a sprint that is gone.
+    if (request.toSprint !== null) return yield* new PlanChanged()
     const [after, before] = yield* Effect.all([neighbour(afterKey), neighbour(beforeKey)], {
       concurrency: "unbounded",
     })
-    // No sprint exists until sprints land, so a placement into one names a sprint that is gone.
-    if (request.toSprint !== null) return yield* new PlanChanged()
     if (after === undefined || before === undefined) return yield* new PlanChanged()
 
     const store = yield* PlanStore

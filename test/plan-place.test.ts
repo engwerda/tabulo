@@ -200,6 +200,29 @@ describe("POST /api/plan/place", () => {
     expect(await storedRows()).toEqual(before)
   })
 
+  it("answers plan_changed for a toSprint before reading the neighbours", async () => {
+    const org = planOrg()
+    org.repos.push(
+      boardRepo("flaky", {
+        private: false,
+        failIssueReads: true,
+        issues: [boardIssue("flaky", 1, { title: "Unreadable today" })],
+      }),
+    )
+    const { post } = await session({ orgs: [org] })
+    const before = await storedRows()
+
+    const response = await post("/api/plan/place", {
+      ...backlogPlacement("web", 9),
+      toSprint: 1,
+      afterKey: "acme/flaky#1",
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "plan_changed" })
+    expect(await storedRows()).toEqual(before)
+  })
+
   it("refuses a non-member before reading the neighbours", async () => {
     const org = planOrg()
     org.repos.push(
