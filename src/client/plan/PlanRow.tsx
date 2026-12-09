@@ -336,10 +336,10 @@ const RowFace = ({
 const glyphClass = "mt-0.5 flex size-5 shrink-0 items-center justify-center"
 
 /**
- * A New row's Add button. Where a pointer can hover it floats over the assignees while the row is
- * hovered or focused, so it takes no room from the title; on touch it sits in the row.
+ * A New row's Add button, in the row's tools beside its menu. It is an icon where a pointer can
+ * hover and on a phone; a touch screen with room for it also shows its label.
  */
-const quickAddClass = `inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium whitespace-nowrap text-zinc-700 transition hover:bg-indigo-50 hover:text-indigo-700 dark:text-zinc-200 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-200 [@media(hover:hover)]:absolute [@media(hover:hover)]:top-1/2 [@media(hover:hover)]:right-8 [@media(hover:hover)]:-translate-y-1/2 [@media(hover:hover)]:bg-white [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:shadow-card [@media(hover:hover)]:ring-1 [@media(hover:hover)]:ring-zinc-200 group-focus-within/row:opacity-100 group-hover/row:opacity-100 dark:[@media(hover:hover)]:bg-zinc-800 dark:[@media(hover:hover)]:ring-zinc-700 ${touchTarget}`
+const quickAddClass = `inline-flex h-6 min-w-6 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium whitespace-nowrap text-zinc-500 transition hover:bg-indigo-50 hover:text-indigo-700 dark:text-zinc-400 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-200 [@media(hover:none)]:text-zinc-700 dark:[@media(hover:none)]:text-zinc-200 ${touchTarget}`
 
 /** A grip where a member can drag the row, an archive mark where nobody can, or the issue mark. */
 const RowGlyph = ({
@@ -480,26 +480,29 @@ const RowContents = memo(function RowContents({
               Saving
             </span>
           )}
-          {list === "fresh" && movable && (
-            <button
-              type="button"
-              // The menu offers the same to the keyboard, so the row keeps one Tab stop.
-              tabIndex={-1}
-              onClick={() => actions.placeAt(item, "bottom")}
-              aria-label={`Add ${item.repo}#${item.number} to the backlog`}
-              title="Add to the bottom of the backlog"
-              className={quickAddClass}
-            >
-              <BacklogAddIcon className="size-4" />
-              <span className="max-sm:sr-only">Backlog</span>
-            </button>
-          )}
-          {/* The menu shows on hover or focus where a pointer can hover, and always on touch. */}
+          {/*
+            The add button and the menu keep their room in the row and show on hover or focus
+            where a pointer can hover, and always on touch.
+          */}
           <span
-            className={`flex transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100 ${
+            className={`flex items-center gap-0.5 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100 ${
               menuOpen ? "opacity-100" : "opacity-0"
             }`}
           >
+            {list === "fresh" && movable && (
+              <button
+                type="button"
+                // The menu offers the same to the keyboard, so the row keeps one Tab stop.
+                tabIndex={-1}
+                onClick={() => actions.placeAt(item, "bottom")}
+                aria-label={`Add ${item.repo}#${item.number} to the backlog`}
+                title="Add to the bottom of the backlog"
+                className={quickAddClass}
+              >
+                <BacklogAddIcon className="size-4" />
+                <span className="max-sm:sr-only [@media(hover:hover)]:sr-only">Backlog</span>
+              </button>
+            )}
             <RowMenu
               item={item}
               previewRef={ref}
