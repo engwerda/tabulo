@@ -12,6 +12,7 @@ import {
   MAX_BOARDS,
   MarkNotificationReadRequest,
   MoveCardRequest,
+  PlaceIssueRequest,
   SetAssigneeRequest,
   SetLabelRequest,
   SetMilestoneRequest,
@@ -59,6 +60,7 @@ import {
   type OAuthGrantRejected,
   type OAuthStateInvalid,
   type PageBudgetExhausted,
+  type PlanChanged,
   type SessionNotFound,
 } from "./errors.ts"
 import {
@@ -71,6 +73,8 @@ import {
 } from "./forgejo/client.ts"
 import { loadActivity, loadInsights, parseInsightsQuery, parseTimeZone } from "./load-insights.ts"
 import { markNotificationRead } from "./notifications.ts"
+import { loadPlan, placeIssue } from "./plan.ts"
+import { makePlanStore, PlanStore } from "./plan-store.ts"
 import { parseSearchQuery, searchItems } from "./search.ts"
 import {
   makeSessionStore,
@@ -100,6 +104,7 @@ type AppError =
   | OAuthStateInvalid
   | BoardWriteForbidden
   | PageBudgetExhausted
+  | PlanChanged
   | SessionNotFound
 
 type AppContext = Context<{ Bindings: Env }>
@@ -151,6 +156,8 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
       return c.json({ error: error.message }, 400)
     case "BoardChanged":
       return c.json({ error: "The board changed since it was loaded", code: "board_changed" }, 409)
+    case "PlanChanged":
+      return c.json({ error: "The plan changed since it was loaded", code: "plan_changed" }, 409)
     case "BoardNotFound":
       return c.json({ error: "There is no such board", code: "board_not_found" }, 404)
     case "BoardLimitReached":
@@ -197,7 +204,7 @@ export const createApp = (dependencies: Dependencies) => {
     program: Effect.Effect<
       Response,
       AppError,
-      BoardConfig | BoardStore | CardRanks | EpicsConfig | ForgejoClient | SessionStore
+      BoardConfig | BoardStore | CardRanks | EpicsConfig | ForgejoClient | PlanStore | SessionStore
     >,
   ): Promise<Response> => {
     const exit = await Effect.runPromiseExit(
@@ -213,6 +220,7 @@ export const createApp = (dependencies: Dependencies) => {
           Effect.provideService(EpicsConfig, { label: config.epicLabel }),
           Effect.provideService(CardRanks, makeCardRanks(c.env.DB)),
           Effect.provideService(BoardStore, makeBoardStore(c.env.DB)),
+          Effect.provideService(PlanStore, makePlanStore(c.env.DB)),
         )
       }).pipe(Effect.provideService(Clock.Clock, dependencies.clock ?? Clock.Clock.defaultValue())),
     )
@@ -381,6 +389,17 @@ export const createApp = (dependencies: Dependencies) => {
     ),
   )
 
+  app.get("/api/plan", (c) =>
+    run(
+      c,
+      Effect.flatMap(parseBoardQuery(c.req.query("org"), c.req.query("board")), (query) =>
+        withAccessToken(getCookie(c, SESSION_COOKIE), (token) =>
+          loadPlan(token, query).pipe(Effect.map((plan) => c.json(plan))),
+        ),
+      ),
+    ),
+  )
+
   app.get("/api/epics", (c) =>
     run(
       c,
@@ -473,7 +492,11 @@ export const createApp = (dependencies: Dependencies) => {
         token: AccessToken,
         login: string,
         request: A,
-      ) => Effect.Effect<R, AppError, BoardConfig | BoardStore | CardRanks | ForgejoClient>,
+      ) => Effect.Effect<
+        R,
+        AppError,
+        BoardConfig | BoardStore | CardRanks | ForgejoClient | PlanStore
+      >,
     ) =>
     (c: AppContext) =>
       run(
@@ -494,6 +517,7 @@ export const createApp = (dependencies: Dependencies) => {
   app.post("/api/board/labels", jsonWrite(SetLabelRequest, setLabel))
   app.post("/api/board/milestone", jsonWrite(SetMilestoneRequest, setMilestone))
   app.post("/api/board/comment", jsonWrite(AddCommentRequest, addComment))
+  app.post("/api/plan/place", jsonWrite(PlaceIssueRequest, placeIssue))
   app.post("/api/notifications/read", jsonWrite(MarkNotificationReadRequest, markNotificationRead))
 
   return app

@@ -63,6 +63,13 @@ browser; a tab whose session changes to another user reloads.
   repositories, a column order, and the columns it hides. Every organization has a default
   board. Boards are shared, and any member of the organization may change them. Their cards
   stay Forgejo issues, and every board shows the same status labels as the same columns.
+- **Plans.** The plan of an issue is its place in the backlog order, its sprint, its estimate,
+  and its epic. Plans belong to the organization, so an issue has one plan whichever boards
+  show it. Tabulo names an issue in a plan by its repository's Forgejo id and its number, so a
+  rename or a transfer of the repository keeps the plan. Pull requests have no plan.
+- **Backlog.** An open issue without a plan is New. An open issue with a plan is in its sprint
+  while that sprint is planned or active, whichever board it belongs to, and in the backlog
+  otherwise.
 
 ## Architecture
 
@@ -388,6 +395,57 @@ shows the section between the card's properties and its description, and only wh
 request references the issue, when the read fails, or when `complete` is false; while the read
 is in flight it shows nothing. It writes the reference as `#12` in the card's repository,
 `repo#12` in another repository of the organization, and `owner/repo#12` beyond it.
+
+### Plan
+
+A board's plan lists the open issues of the board's repositories, whatever columns the board
+hides. No page shows it yet.
+
+- **Order.** Every plan has a rank. Ranks are compared by code unit, then by card key. One
+  order spans the organization's plans, and each list shows its issues in that order. Placing
+  an issue gives it a rank directly after the issue shown above the drop and before the next
+  larger rank in the organization, so issues the user cannot see keep their places. With no
+  issue above, it ranks directly before the issue below and after the next smaller rank.
+- **Who plans.** Anyone who can see the organization in Forgejo can read its plans. Only its
+  members, as `/user/orgs` lists them for the user's token, can change them. A plan write reads
+  the issue as the user first, so a user plans only issues they can read.
+
+| Endpoint | Result |
+|---|---|
+| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `unlisted`, and `failedRepos`. |
+| `POST /api/plan/place` | Puts an issue in the backlog, at a place in the order, and answers with `{ key, plan }`. |
+
+A plan is `{ rank, sprint, points, epic }`, where `sprint` is the id of the planned or active
+sprint the issue is in, or null in the backlog, also after its sprint closed, and `epic` is
+`{ id, title }` or null. An item is a card without `rank`, with its `plan` or null. `columns`
+holds every column in the board's order, hidden ones included. No sprint or epic exists yet, so
+`sprints` is empty, `unlisted` is `{}`, and every `sprint` and `epic` is null.
+
+`GET /api/plan` answers 404 when Forgejo does not show the organization to the user, and 404
+with the code `board_not_found` when the organization has no such board. It reads the board's
+repositories as `GET /api/board` does and answers `board` and `failedRepos` the same way. It
+writes nothing.
+
+`POST /api/plan/place` takes `{ org, repo, number, fromSprint, toSprint, afterKey, beforeKey }`.
+`fromSprint` is the planned or active sprint the client showed the issue in, or null for the
+backlog and New. `toSprint` is null for the backlog. `afterKey` and `beforeKey` are the card
+keys of the issues shown directly above and below the drop in the target list, or null. The
+server:
+
+1. Answers 400 to an invalid key, a key of another organization, a neighbour that is the issue
+   itself, or a pull request, and 403 unless the user is a member of the organization or when
+   the repository is archived. Forgejo answers 404 for an issue the user cannot read. A
+   repository that Forgejo answers under another full name, because it was renamed or
+   transferred, answers 404 as well, as the board leaves it out until a member saves the new
+   name.
+2. Answers 409 with the code `plan_changed` and changes nothing when the issue is no longer
+   where `fromSprint` says, when `afterKey` or `beforeKey` names an issue that is not in the
+   target list or that the user cannot read, when `beforeKey` sorts before `afterKey`, or when
+   `toSprint` is not null, because no sprint exists yet. A neighbour the user cannot read
+   answers as one that is not in the list, so the answer does not tell which issues the user
+   cannot read exist.
+3. Stores the plan with the rank the **Order** rule gives. With neither neighbour, the issue
+   keeps its rank, or ranks after every other when it had no plan.
 
 ### Insights
 

@@ -1,0 +1,166 @@
+import { beforeEach, describe, expect, it } from "vitest"
+import type { Plan } from "../src/shared/api.ts"
+import { boardRepo } from "./fixtures.ts"
+import {
+  backlogPlacement,
+  clearPlanTables,
+  plan,
+  planOrg,
+  saveDefault,
+  session,
+  storedRows,
+} from "./plan-session.ts"
+
+beforeEach(clearPlanTables)
+
+describe("GET /api/plan", () => {
+  it("lists every open issue of the board's repositories without a plan, hidden columns too", async () => {
+    const { post, get } = await session()
+    await saveDefault(post, ["api", "web", "secret"], ["Status/Review"])
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    expect(answer.items.map((item) => [item.key, item.column, item.plan])).toEqual([
+      ["acme/api#1", "todo", null],
+      ["acme/api#2", "Status/In Progress", null],
+      ["acme/web#9", "Status/Review", null],
+      ["acme/secret#4", "todo", null],
+    ])
+    expect(answer.items[1]).toEqual({
+      key: "acme/api#2",
+      repo: "api",
+      number: 2,
+      title: "Retry failed webhooks",
+      url: "https://forgejo.example/acme/api/issues/2",
+      state: "open",
+      labels: [{ id: 20, name: "Kind/Bug", color: "#d73a4a" }],
+      assignees: [],
+      milestone: null,
+      author: { login: "ada", avatarUrl: "https://forgejo.example/avatars/ada" },
+      comments: 0,
+      createdAt: "2026-10-01T08:00:00Z",
+      updatedAt: "2026-11-01T08:00:00Z",
+      closedAt: null,
+      column: "Status/In Progress",
+      readOnlyReason: null,
+      plan: null,
+    })
+    expect(answer).toMatchObject({
+      org: "acme",
+      board: { id: "default", repos: ["api", "web", "secret"], unreadableRepos: 0 },
+      viewerCanArrange: true,
+      sprints: [],
+      unlisted: {},
+      failedRepos: [],
+    })
+    expect(answer.columns.map((column) => column.key)).toEqual([
+      "todo",
+      "Status/Backlog",
+      "Status/In Progress",
+      "Status/Review",
+      "done",
+    ])
+  })
+
+  it("names no repository the user cannot read and counts it unreadable", async () => {
+    const { get, post, cookies } = await session()
+    await saveDefault(post, ["api", "web", "secret"])
+    expect((await post("/api/plan/place", backlogPlacement("secret", 4))).status).toBe(200)
+
+    const response = await get("/api/plan?org=acme", cookies.grace)
+    const text = await response.text()
+
+    expect(response.status).toBe(200)
+    expect(text).not.toMatch(/secret|Acquisition/i)
+    const answer = JSON.parse(text) as Plan
+    expect(answer.board).toMatchObject({ repos: ["api", "web"], unreadableRepos: 1 })
+    expect(answer.items.map((item) => item.key)).toEqual(["acme/api#1", "acme/api#2", "acme/web#9"])
+  })
+
+  it("names a repository whose listing fails and lists the others' issues", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("broken", { failIssueListing: true }))
+    const { get } = await session({ orgs: [org] })
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    expect(answer.failedRepos).toEqual([
+      { repo: "broken", message: "Forgejo had a problem (HTTP 500); try again in a moment" },
+    ])
+    // The unchanged default board lists the organization's repositories by name.
+    expect(answer.board.repos).toEqual(["api", "broken", "secret", "web"])
+    expect(answer.items.map((item) => item.key)).toEqual([
+      "acme/api#1",
+      "acme/api#2",
+      "acme/secret#4",
+      "acme/web#9",
+    ])
+  })
+
+  it("answers a plan with the issue's rank, sprint, estimate, and epic", async () => {
+    const { get, post } = await session()
+    const placed = await post("/api/plan/place", backlogPlacement("web", 9))
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    const { plan: stored } = (await placed.json()) as { plan: Plan["items"][number]["plan"] }
+    expect(answer.items.find((item) => item.key === "acme/web#9")?.plan).toEqual(stored)
+    expect(stored).toEqual({ rank: expect.any(String), sprint: null, points: null, epic: null })
+  })
+
+  it("answers 404 for an organization Forgejo hides and board_not_found for an unknown board", async () => {
+    const org = { ...planOrg(), hiddenFrom: ["linus"] }
+    const { get, cookies } = await session({ orgs: [org] })
+
+    const hidden = await get("/api/plan?org=acme", cookies.linus)
+    const unknown = await get("/api/plan?org=acme&board=abcd1234")
+
+    expect(hidden.status).toBe(404)
+    expect(unknown.status).toBe(404)
+    expect(await unknown.json()).toEqual({
+      error: "There is no such board",
+      code: "board_not_found",
+    })
+  })
+
+  it("writes no row", async () => {
+    const { get, post, cookies } = await session()
+    expect((await post("/api/plan/place", backlogPlacement("api", 2))).status).toBe(200)
+    const before = await storedRows()
+
+    await plan(await get("/api/plan?org=acme"))
+    await plan(await get("/api/plan?org=acme", cookies.grace))
+
+    expect(await storedRows()).toEqual(before)
+  })
+})
+
+describe("a renamed repository's plans", () => {
+  it("keep their rank once the board names the new name", async () => {
+    const { forgejo, get, post } = await session()
+    const placed = await post("/api/plan/place", backlogPlacement("web", 9))
+    const { plan: before } = (await placed.json()) as { plan: { rank: string } }
+    forgejo.renameRepo("acme", "web", "site")
+    await saveDefault(post, ["api", "site"])
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    expect(answer.items.find((item) => item.number === 9)).toMatchObject({
+      key: "acme/site#9",
+      repo: "site",
+      plan: { rank: before.rank, sprint: null },
+    })
+  })
+
+  it("answer 404 to a write that names the old name and write nothing", async () => {
+    const { forgejo, post } = await session()
+    expect((await post("/api/plan/place", backlogPlacement("web", 9))).status).toBe(200)
+    forgejo.renameRepo("acme", "web", "site")
+    const before = await storedRows()
+
+    const response = await post("/api/plan/place", backlogPlacement("web", 9))
+
+    expect(response.status).toBe(404)
+    expect(await storedRows()).toEqual(before)
+  })
+})
