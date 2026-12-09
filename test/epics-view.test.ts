@@ -11,6 +11,7 @@ import {
   epicSummary,
   findEpicPreview,
   incompleteNotice,
+  newestBoard,
   readEpicFilters,
   readOpenEpics,
   visibleEpics,
@@ -389,5 +390,26 @@ describe("epic preview", () => {
     expect(home("acme/web#5", [sub, second])).toBe("acme/api#3")
     expect(home("acme/api#2", [first, second])).toBe("acme/api#3")
     expect(home("acme/web#5", [sub])).toBeNull()
+  })
+})
+
+describe("newestBoard", () => {
+  const read = (repos: ReadonlyArray<string> | undefined, dataUpdatedAt: number) => ({
+    data: repos === undefined ? undefined : { id: "default", repos },
+    dataUpdatedAt,
+  })
+
+  it("links to the board as its newest read has it, from the board or its plan", () => {
+    // The plan read after the board no longer shows mobile.
+    expect(newestBoard([read(["api", "mobile"], 1000), read(["api"], 2000)])).toEqual({
+      id: "default",
+      repos: ["api"],
+    })
+    expect(newestBoard([read(["api", "mobile"], 3000), read(["api"], 2000)])?.repos).toEqual([
+      "api",
+      "mobile",
+    ])
+    expect(newestBoard([read(undefined, 0), read(["web"], 2000)])?.repos).toEqual(["web"])
+    expect(newestBoard([read(undefined, 0), read(undefined, 0)])).toBeUndefined()
   })
 })

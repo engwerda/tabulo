@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query"
 import { fetchBoard, fetchPlan } from "../api.ts"
-import type { LinkedBoard } from "../epics/epics-view.ts"
+import { type LinkedBoard, newestBoard } from "../epics/epics-view.ts"
 import { planQueryKey } from "../plan/plan-view.ts"
 import { rememberedBoard } from "../scope/remembered.ts"
 import { boardQueryKey } from "./board-view.ts"
 
 /**
- * The organization's last board as this tab loaded it on the board or its plan, or undefined.
+ * The organization's last board as this tab last read it, on the board or its plan, or undefined.
  * Links read only the cache: fetching the board to learn its repositories would load every card.
  */
 export const useLastBoard = (org: string): LinkedBoard | undefined => {
@@ -23,5 +23,5 @@ export const useLastBoard = (org: string): LinkedBoard | undefined => {
     enabled: false,
     select: (data) => data.board,
   })
-  return board.data ?? plan.data
+  return newestBoard([board, plan])
 }

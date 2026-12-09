@@ -10,6 +10,22 @@ export const shortRepo = (org: string, repo: string) =>
 /** A board as far as a link needs it: its id and the repositories it shows. */
 export type LinkedBoard = { readonly id: string; readonly repos: ReadonlyArray<string> }
 
+/** A cached read of a board, from the board or from its plan, and when it was read. */
+export type BoardRead = {
+  readonly data: LinkedBoard | undefined
+  readonly dataUpdatedAt: number
+}
+
+/** The board as its newest read has it, as a later read may show other repositories. */
+export const newestBoard = (reads: ReadonlyArray<BoardRead>): LinkedBoard | undefined =>
+  reads.reduce<BoardRead | undefined>(
+    (newest, read) =>
+      read.data !== undefined && (newest === undefined || read.dataUpdatedAt > newest.dataUpdatedAt)
+        ? read
+        : newest,
+    undefined,
+  )?.data
+
 /**
  * The address that opens an open issue of the organization in `board`'s side panel, when that
  * board shows the issue's repository. A closed issue may have left the Done column and a pull
