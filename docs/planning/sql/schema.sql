@@ -36,7 +36,8 @@ CREATE UNIQUE INDEX epics_by_issue ON epics (org, issue_repo_id, issue_number)
   WHERE issue_repo_id IS NOT NULL;
 
 -- A sprint of one board. The default board has no boards row until a member changes it, so
--- `board_id` is not a foreign key; PlanStore's insert checks that a stored board exists.
+-- `board_id` is not a foreign key; PlanStore's insert checks that a stored board exists, and
+-- board-delete-sprints.sql deletes a deleted board's closed sprints.
 CREATE TABLE sprints (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   org TEXT NOT NULL,
@@ -49,8 +50,9 @@ CREATE TABLE sprints (
   state TEXT NOT NULL CHECK (state IN ('planned', 'active', 'closed')),
   closed_at INTEGER,
   -- The sprint's history, frozen when it closes: how many issues it kept and the sum of their
-  -- points, an issue without an estimate counting 0. Nothing changes them afterwards, so a kept
-  -- issue that is reopened, placed elsewhere, or estimated again leaves them as they were.
+  -- points, an issue without an estimate counting 0. The close then returns the kept issues to
+  -- the backlog, and nothing changes the totals afterwards, so a kept issue that is reopened,
+  -- placed elsewhere, or estimated again leaves them as they were.
   done_issues INTEGER CHECK (typeof(done_issues) IN ('integer', 'null') AND done_issues >= 0),
   done_points INTEGER CHECK (typeof(done_points) IN ('integer', 'null') AND done_points >= 0),
   version INTEGER NOT NULL CHECK (version >= 1),
@@ -72,8 +74,8 @@ CREATE INDEX sprints_by_board ON sprints (org, board_id, state, starts_on);
 
 -- The plan of one issue in one organization: its rank in the organization's one backlog order,
 -- its estimate, its sprint, and its epic. An issue without a row is New. Rows outlive the
--- issue's state: a closed issue keeps its sprint and epic, which is how history and progress
--- count it.
+-- issue's state: a closed issue keeps its epic, which is how progress counts it, and its sprint
+-- until the sprint closes. No issue names a closed sprint; its totals are its history.
 --
 -- The table is WITHOUT ROWID, so its primary key is the table: a lookup by issue reads one
 -- b-tree, and each index below holds the issue's key after its own columns. Without statistics,
@@ -105,5 +107,5 @@ CREATE INDEX issue_plans_by_rank ON issue_plans (org, rank);
 -- totals a close freezes, and the 200 limit.
 CREATE INDEX issue_plans_by_sprint ON issue_plans (org, sprint_id, points);
 
--- An epic's issues and their points: the Epics page and the 200 limit.
-CREATE INDEX issue_plans_by_epic ON issue_plans (org, epic_id, points);
+-- An epic's issues in rank order with their points: the Epics page and the 200 limit.
+CREATE INDEX issue_plans_by_epic ON issue_plans (org, epic_id, rank, points);

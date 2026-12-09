@@ -1,4 +1,4 @@
--- PlanStore.closeSprint, batch statement 1 of 2 (org ?1, sprint ?2, rollover ?3 or NULL,
+-- PlanStore.closeSprint, batch statement 1 of 3 (org ?1, sprint ?2, rollover ?3 or NULL,
 -- closed issues ?4 as [[repoId, number], ...], now ?5, login ?6, version ?7). `closed` is the
 -- issues the closer read as closed. Moves every other issue of the sprint, so an issue the closer
 -- could not read, or one added after the read, rolls over too. It moves them only while the

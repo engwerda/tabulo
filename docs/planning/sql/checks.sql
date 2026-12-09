@@ -4,14 +4,24 @@
 --
 -- Each check runs a statement, then records whether the database is in the state the invariant
 -- requires. A statement that must fail on a constraint prints sqlite3's error just above its
--- check line. A batch (two statements in one D1 batch) runs here between BEGIN and COMMIT.
+-- check line. A batch (the statements of one D1 batch) runs here between BEGIN and COMMIT.
 -- Ids are AUTOINCREMENT from 1, so the fixtures below know them. A check whose condition is NULL
--- fails, so a missing row cannot pass for a matching one.
+-- fails, so a missing row cannot pass for a matching one, and run-checks.sh fails a run that
+-- records fewer results than this file has checks.
 
 .bail off
 .mode list
 .headers off
 CREATE TEMP TABLE result (name TEXT NOT NULL, ok INTEGER);
+-- `unchanged` says whether issue_plans and sprints hold exactly the rows of the last snapshot,
+-- which a check takes by copying both tables into snapshot_plans and snapshot_sprints.
+CREATE TEMP TABLE snapshot_plans AS SELECT * FROM issue_plans;
+CREATE TEMP TABLE snapshot_sprints AS SELECT * FROM sprints;
+CREATE TEMP VIEW unchanged AS SELECT
+  NOT EXISTS (SELECT * FROM issue_plans EXCEPT SELECT * FROM snapshot_plans)
+  AND NOT EXISTS (SELECT * FROM snapshot_plans EXCEPT SELECT * FROM issue_plans)
+  AND NOT EXISTS (SELECT * FROM sprints EXCEPT SELECT * FROM snapshot_sprints)
+  AND NOT EXISTS (SELECT * FROM snapshot_sprints EXCEPT SELECT * FROM sprints) AS ok;
 
 INSERT INTO boards VALUES ('acme', 'team0001', 'Team', '["web"]', '[]', '[]', 1, 0, 'ada');
 INSERT INTO boards VALUES ('acme', 'cap00001', 'Cap', '["web"]', '[]', '[]', 1, 0, 'ada');
@@ -435,6 +445,24 @@ INSERT INTO result SELECT 'P5 an estimate of a planned issue keeps its rank and 
   points = 0 AND rank = 'a2' AND sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 1')
   FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 1
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 47
+.parameter set ?5 NULL
+.output points-cleared.tmp
+.read statements/plan-points.sql
+.output stdout
+INSERT INTO result SELECT 'P11 clearing the estimate of a New issue gives it no plan and answers no row',
+  (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 47) = 0
+  AND trim(readfile('points-cleared.tmp'), char(10)) = ''
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 46
+.output points-cleared.tmp
+.read statements/plan-points.sql
+.output stdout
+INSERT INTO result SELECT 'P11 clearing the estimate of a planned issue clears it and keeps its plan',
+  (SELECT points IS NULL AND rank = 'd0' AND updated_at = 4300
+   FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 46)
+  AND trim(readfile('points-cleared.tmp'), char(10)) = 'd0|||'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 SELECT '== Closing a sprint';
 -- Sprint 1 (active, version 2) holds 11#1 (open), and gets 11#3 (open, 5 points), 11#4 (open),
@@ -465,6 +493,7 @@ BEGIN;
 .output discard.tmp
 .read statements/sprint-close-2.sql
 .output stdout
+.read statements/sprint-close-3.sql
 COMMIT;
 INSERT INTO result SELECT 'S7 a close with a stale version moves nothing and does not close the sprint',
   (SELECT state = 'active' AND done_issues IS NULL FROM sprints WHERE id = ?2)
@@ -478,6 +507,7 @@ BEGIN;
 .output discard.tmp
 .read statements/sprint-close-2.sql
 .output stdout
+.read statements/sprint-close-3.sql
 COMMIT;
 INSERT INTO result SELECT 'S9 a rollover into another board''s sprint moves nothing and does not close the sprint',
   (SELECT state = 'active' AND done_issues IS NULL FROM sprints WHERE id = ?2)
@@ -490,12 +520,50 @@ BEGIN;
 .output discard.tmp
 .read statements/sprint-close-2.sql
 .output stdout
+.read statements/sprint-close-3.sql
 COMMIT;
 INSERT INTO result SELECT 'S9 a rollover that would leave the target with more than 200 issues moves nothing and does not close the sprint',
   (SELECT state = 'active' AND done_issues IS NULL FROM sprints WHERE id = ?2)
   AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?2) = 7
   AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?3) = 200
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- The closer reads all seven issues as closed, so statement 1 has nothing to move; an invalid
+-- rollover must still refuse the close.
+.parameter set ?4 "'[[11,1],[11,3],[11,4],[11,5],[11,6],[11,9],[13,7]]'"
+DELETE FROM snapshot_plans; INSERT INTO snapshot_plans SELECT * FROM issue_plans;
+DELETE FROM snapshot_sprints; INSERT INTO snapshot_sprints SELECT * FROM sprints;
+.parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Team 2')"
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+.read statements/sprint-close-3.sql
+COMMIT;
+INSERT INTO result SELECT 'S9 a close with every issue finished and a rollover of another board changes nothing',
+  ok FROM unchanged RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')"
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+.read statements/sprint-close-3.sql
+COMMIT;
+INSERT INTO result SELECT 'S9 a close with every issue finished and the sprint itself as rollover changes nothing',
+  ok FROM unchanged RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 "(SELECT id FROM sprints WHERE org = 'other' AND name = 'Other org')"
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+.read statements/sprint-close-3.sql
+COMMIT;
+INSERT INTO result SELECT 'S9 a close with every issue finished and a rollover of another organization changes nothing',
+  ok FROM unchanged RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?4 "'[[11,5],[11,6],[11,9],[11,77]]'"
 
 -- Before the close lands, someone moves 11#4 (open) and 11#9 (closed) to the backlog and adds
 -- 11#8 (open, 2 points) to the sprint. The closer read none of that.
@@ -508,51 +576,65 @@ BEGIN;
 .output discard.tmp
 .read statements/sprint-close-2.sql
 .output stdout
+.read statements/sprint-close-3.sql
 COMMIT;
 INSERT INTO result SELECT 'S9 closing rolls over every issue not read as closed: the open ones, one the closer cannot read, and one added after the read',
   (SELECT group_concat(issue) FROM (SELECT repo_id || '#' || number AS issue FROM issue_plans
                                     WHERE sprint_id = ?3 ORDER BY repo_id, number))
     = '11#1,11#3,11#8,13#7'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-INSERT INTO result SELECT 'S9 closing keeps the issues read as closed, closes the sprint, and leaves issues moved away meanwhile where they are',
+INSERT INTO result SELECT 'S9 closing closes the sprint and leaves issues moved away meanwhile where they are',
   (SELECT state = 'closed' AND closed_at = 5000 AND version = 3 FROM sprints WHERE id = ?2)
-  AND (SELECT group_concat(issue) FROM (SELECT repo_id || '#' || number AS issue FROM issue_plans
-                                        WHERE sprint_id = ?2 ORDER BY repo_id, number))
-    = '11#5,11#6'
   AND (SELECT count(*) FROM issue_plans
-       WHERE org = 'acme' AND repo_id = 11 AND number IN (4, 9) AND sprint_id IS NULL) = 2
+       WHERE org = 'acme' AND repo_id = 11 AND number IN (4, 9) AND sprint_id IS NULL
+         AND updated_at = 0) = 2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'S12 closing returns the issues read as closed to the backlog, so no issue names the closed sprint',
+  (SELECT count(*) FROM issue_plans WHERE sprint_id = ?2) = 0
+  AND (SELECT group_concat(issue) FROM (SELECT repo_id || '#' || number || ' ' || rank AS issue
+                                        FROM issue_plans
+                                        WHERE org = 'acme' AND repo_id = 11 AND number IN (5, 6)
+                                          AND sprint_id IS NULL AND updated_at = 5000
+                                        ORDER BY number))
+    = '11#5 e5,11#6 e6'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 INSERT INTO result SELECT 'S11 closing freezes the count and points of the issues left in the sprint, no estimate counting 0',
   done_issues = 2 AND done_points = 3 FROM sprints WHERE id = ?2
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
-CREATE TEMP TABLE plans_before_reclose AS SELECT * FROM issue_plans;
-CREATE TEMP TABLE sprints_before_reclose AS SELECT * FROM sprints;
+DELETE FROM snapshot_plans; INSERT INTO snapshot_plans SELECT * FROM issue_plans;
+DELETE FROM snapshot_sprints; INSERT INTO snapshot_sprints SELECT * FROM sprints;
 BEGIN;
 .read statements/sprint-close-1.sql
 .output discard.tmp
 .read statements/sprint-close-2.sql
 .output stdout
+.read statements/sprint-close-3.sql
 COMMIT;
 INSERT INTO result SELECT 'S9 the same close batch again changes nothing',
-  NOT EXISTS (SELECT * FROM issue_plans EXCEPT SELECT * FROM plans_before_reclose)
-  AND NOT EXISTS (SELECT * FROM plans_before_reclose EXCEPT SELECT * FROM issue_plans)
-  AND NOT EXISTS (SELECT * FROM sprints EXCEPT SELECT * FROM sprints_before_reclose)
-  AND NOT EXISTS (SELECT * FROM sprints_before_reclose EXCEPT SELECT * FROM sprints)
-  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+  ok FROM unchanged RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
+-- 12#500 is written into the closed Sprint 1 directly, the only way a closed sprint holds an
+-- issue. A batch that did not close the sprint leaves it there.
+INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+SELECT 'acme', 12, 500, 'h0', id, 0, 'ada' FROM sprints WHERE org = 'acme' AND name = 'Sprint 1';
 .parameter set ?7 3
 BEGIN;
 .read statements/sprint-close-1.sql
 .output discard.tmp
 .read statements/sprint-close-2.sql
 .output stdout
+.read statements/sprint-close-3.sql
 COMMIT;
 INSERT INTO result SELECT 'S6 a closed sprint does not close again', version = 3 FROM sprints
   WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'S12 a close batch that did not close the sprint leaves its issues in it',
+  (SELECT sprint_id = ?2 AND updated_at = 0
+   FROM issue_plans WHERE org = 'acme' AND repo_id = 12 AND number = 500)
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
--- 11#5 is reopened in Forgejo, which writes nothing here. Its sprint is closed, so it is in the
--- backlog: a member places it in Sprint 3 and estimates it at 13.
+-- 11#5 is reopened in Forgejo, which writes nothing here. The close returned it to the backlog:
+-- a member places it in Sprint 3 and estimates it at 13.
 .parameter clear
 .parameter set ?1 "'acme'"
 .parameter set ?2 11
@@ -583,7 +665,7 @@ INSERT INTO result SELECT 'S11 a kept issue reopened, placed in another sprint, 
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 -- Close to the backlog: Sprint 3 starts and closes. The closer reads 11#3 as closed; 11#1, 11#5,
--- 11#8, and 13#7 go to the backlog.
+-- 11#8, and 13#7 go to the backlog, and 11#3 follows once the totals are frozen.
 .parameter clear
 .parameter set ?1 "'acme'"
 .parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3')"
@@ -606,13 +688,14 @@ BEGIN;
 .output discard.tmp
 .read statements/sprint-close-2.sql
 .output stdout
+.read statements/sprint-close-3.sql
 COMMIT;
-INSERT INTO result SELECT 'S9 closing to the backlog clears the sprint of every issue not read as closed',
+INSERT INTO result SELECT 'S9 closing to the backlog clears the sprint of every issue, those not read as closed and the one it kept',
   (SELECT state FROM sprints WHERE id = ?2) = 'closed'
-  AND (SELECT group_concat(number) FROM issue_plans WHERE sprint_id = ?2) = '3'
+  AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?2) = 0
   AND (SELECT count(*) FROM issue_plans
-       WHERE org = 'acme' AND sprint_id IS NULL
-         AND ((repo_id = 11 AND number IN (1, 5, 8)) OR (repo_id = 13 AND number = 7))) = 4
+       WHERE org = 'acme' AND sprint_id IS NULL AND updated_at = 6000
+         AND ((repo_id = 11 AND number IN (1, 3, 5, 8)) OR (repo_id = 13 AND number = 7))) = 5
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 INSERT INTO result SELECT 'S11 a close to the backlog freezes the totals of the issue it kept',
   done_issues = 1 AND done_points = 5 FROM sprints WHERE id = ?2
@@ -644,8 +727,30 @@ COMMIT;
 INSERT INTO result SELECT 'S8 deleting a sprint returns its issues to the backlog',
   (SELECT count(*) FROM sprints WHERE name = 'Sprint 2 renamed') = 0
   AND (SELECT count(*) FROM issue_plans
-       WHERE org = 'acme' AND repo_id = 12 AND number > 100 AND sprint_id IS NULL) = 200
+       WHERE org = 'acme' AND repo_id = 12 AND number BETWEEN 101 AND 300 AND sprint_id IS NULL) = 200
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- Closed sprints at their current version: Sprint 3 holds no issue, and Sprint 1 holds 12#500,
+-- written directly.
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3')"
+.parameter set ?5 3
+BEGIN;
+.read statements/sprint-delete-1.sql
+.read statements/sprint-delete-2.sql
+COMMIT;
+INSERT INTO result SELECT 'S6 a closed sprint is not deleted',
+  (SELECT count(*) FROM sprints WHERE id = ?2) = 1 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')"
+BEGIN;
+.read statements/sprint-delete-1.sql
+.read statements/sprint-delete-2.sql
+COMMIT;
+INSERT INTO result SELECT 'S6 deleting a closed sprint leaves the issues in it where they are',
+  (SELECT count(*) FROM sprints WHERE id = ?2) = 1
+  AND (SELECT sprint_id = ?2 AND updated_at = 0
+       FROM issue_plans WHERE org = 'acme' AND repo_id = 12 AND number = 500)
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+DELETE FROM issue_plans WHERE org = 'acme' AND repo_id = 12 AND number = 500;
 
 .parameter clear
 .parameter set ?1 "'acme'"
@@ -668,6 +773,7 @@ BEGIN;
 .output discard.tmp
 .read statements/sprint-close-2.sql
 .output stdout
+.read statements/sprint-close-3.sql
 COMMIT;
 INSERT INTO result SELECT 'S11 a close that keeps no issue freezes zero issues and zero points',
   state = 'closed' AND done_issues = 0 AND done_points = 0 FROM sprints WHERE id = ?2
@@ -683,6 +789,41 @@ DELETE FROM sprints WHERE name = 'Team 2';
 .read statements/board-delete.sql
 INSERT INTO result SELECT 'S10 a board whose sprints are all closed is deleted', count(*) = 0 FROM boards
   WHERE id = 'team0001' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- team0001 is gone; its closed Team 1 goes after it. cap00001 still exists, and the default
+-- board has no boards row but is never deleted, so both keep their closed sprints.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "'team0001'"
+.read statements/board-delete-sprints.sql
+INSERT INTO result SELECT 'S13 a deleted board''s closed sprints are deleted after it',
+  (SELECT count(*) FROM sprints WHERE org = 'acme' AND board_id = 'team0001') = 0
+  AND (SELECT count(*) FROM sprints WHERE org = 'acme' AND state = 'closed') = 3
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+DELETE FROM snapshot_plans; INSERT INTO snapshot_plans SELECT * FROM issue_plans;
+DELETE FROM snapshot_sprints; INSERT INTO snapshot_sprints SELECT * FROM sprints;
+.read statements/board-delete-sprints.sql
+INSERT INTO result SELECT 'S13 deleting a deleted board''s sprints again changes nothing', ok
+  FROM unchanged RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- No statement lets a deleted board keep a planned sprint; one written directly stays.
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('acme', 'team0001', 'Stray', '2027-01-01', '2027-01-14', 'planned', 1, 0, 'ada');
+.read statements/board-delete-sprints.sql
+INSERT INTO result SELECT 'S13 a deleted board''s sprints that are not closed are not deleted',
+  (SELECT count(*) FROM sprints WHERE org = 'acme' AND name = 'Stray') = 1 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+DELETE FROM sprints WHERE org = 'acme' AND name = 'Stray';
+.parameter set ?2 "'cap00001'"
+.read statements/board-delete-sprints.sql
+INSERT INTO result SELECT 'S13 a board that exists keeps its closed sprints', ok FROM unchanged
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "'default'"
+.read statements/board-delete-sprints.sql
+INSERT INTO result SELECT 'S13 the default board, which has no boards row, keeps its closed sprints', ok
+  FROM unchanged RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?1 "'other'"
+.parameter set ?2 "'cap00001'"
+.read statements/board-delete-sprints.sql
+INSERT INTO result SELECT 'S13 another organization that has no such board deletes none of this one''s sprints', ok
+  FROM unchanged RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter clear
 .parameter set ?1 "'acme'"
 .parameter set ?2 "'gone0001'"
@@ -746,7 +887,7 @@ INSERT INTO result SELECT 'E1 a title has 1 to 255 characters, closed_at is set 
   count(*) = 0 FROM epics WHERE title IN ('', 'Closed, no time', 'Half a link')
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
--- P9, P10, P2: membership. 11#3 is in the closed Sprint 3 with rank e3.
+-- P9, P10, P2: membership. 11#3 is in the backlog with rank e3 and 5 points since Sprint 3 closed.
 .parameter clear
 .parameter set ?1 "'acme'"
 .parameter set ?2 11
@@ -758,8 +899,8 @@ INSERT INTO result SELECT 'E1 a title has 1 to 255 characters, closed_at is set 
 .output discard.tmp
 .read statements/plan-epic.sql
 .output stdout
-INSERT INTO result SELECT 'P9 a planned issue joins an open epic and keeps its rank and sprint',
-  epic_id = ?5 AND rank = 'e3' AND sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 3')
+INSERT INTO result SELECT 'P9 a planned issue joins an open epic and keeps its rank, sprint, and estimate',
+  epic_id = ?5 AND rank = 'e3' AND sprint_id IS NULL AND points = 5
   FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 3
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?5 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Search')"
@@ -791,6 +932,29 @@ SELECT 'acme', 11, 60, 'f0', id, 0, 'ada' FROM epics WHERE org = 'other' AND tit
 INSERT INTO result SELECT 'P3 the foreign key refuses an epic of another organization written directly',
   count(*) = 0 FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 60
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 62
+.parameter set ?5 NULL
+.output epic-cleared.tmp
+.read statements/plan-epic.sql
+.output stdout
+INSERT INTO result SELECT 'P11 removing a New issue from an epic gives it no plan and answers no row',
+  (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 62) = 0
+  AND trim(readfile('epic-cleared.tmp'), char(10)) = ''
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- 12#300 (rank c200) is in Checkout redesign.
+UPDATE issue_plans SET epic_id = (SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign')
+WHERE org = 'acme' AND repo_id = 12 AND number = 300;
+.parameter set ?2 12
+.parameter set ?3 300
+.output epic-cleared.tmp
+.read statements/plan-epic.sql
+.output stdout
+INSERT INTO result SELECT 'P11 removing a planned issue from its epic clears the epic and keeps its plan',
+  (SELECT epic_id IS NULL AND rank = 'c200' AND updated_at = 9100
+   FROM issue_plans WHERE org = 'acme' AND repo_id = 12 AND number = 300)
+  AND trim(readfile('epic-cleared.tmp'), char(10)) = 'c200|||'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 11
 
 -- P10: Search holds 200 issues (11#3 and 12#101 to 12#299).
 UPDATE issue_plans SET epic_id = (SELECT id FROM epics WHERE title = 'Search')
@@ -1012,8 +1176,8 @@ INSERT INTO result SELECT 'R the next rank below a drop skips the moved issue',
 .output stdout
 INSERT INTO result SELECT 'R a new plan ranks after the last rank of its own organization',
   trim(readfile('last-rank.tmp'), char(10)) = 'a2' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
--- 11#3 (5 points) sits in the closed Sprint 3, 12#300 has no sprint, 12#400 is in the planned
--- Cap 1 of another board and in the closed epic Checkout redesign, and 11#99 has no plan.
+-- 11#3 (5 points) and 12#300 have no sprint and no epic, 12#400 is in the planned Cap 1 of
+-- another board and in the closed epic Checkout redesign, and 11#99 has no plan.
 INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, epic_id, updated_at, updated_by)
 SELECT 'acme', 12, 400, 'g0', (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1'),
   (SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign'), 0, 'ada';
@@ -1031,9 +1195,9 @@ SELECT 'acme', 12, 400, 'g0', (SELECT id FROM sprints WHERE org = 'acme' AND nam
 .parameter set ?5 400
 .read statements/read-plans.sql
 .output stdout
-INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen and none for a New one, with the sprint and epic it names, a closed sprint too',
+INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen and none for a New one, with the sprint and epic it names',
   trim(readfile('plans.tmp'), char(10)) =
-    '11|3|e3|5|' || (SELECT id FROM sprints WHERE name = 'Sprint 3') || '|' || char(10)
+    '11|3|e3|5||' || char(10)
     || '12|300|c200|||' || char(10)
     || '12|400|g0||' || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|'
     || (SELECT id FROM epics WHERE title = 'Checkout redesign')
@@ -1066,16 +1230,17 @@ INSERT INTO result SELECT 'R epicTitles answers each named epic of the organizat
   trim(readfile('epic-titles.tmp'), char(10)) =
     (SELECT id FROM epics WHERE title = 'Checkout redesign') || '|Checkout redesign'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?2 "(SELECT json_group_array(id) FROM sprints WHERE org = 'acme' AND name IN ('Sprint 1', 'Sprint 3'))"
+.parameter set ?2 "(SELECT json_group_array(id) FROM sprints WHERE org = 'acme' AND name IN ('Cap 1', 'Cap 2', 'Sprint 1'))"
 .output sprint-issues.tmp
 .read statements/read-sprint-issues.sql
 .output stdout
-INSERT INTO result SELECT 'R sprintIssues answers the issues of the given sprints',
-  length(trim(readfile('sprint-issues.tmp'), char(10))) - length(replace(trim(readfile('sprint-issues.tmp'), char(10)), char(10), '')) + 1 = 2
+INSERT INTO result SELECT 'R sprintIssues answers the issues of the given sprints, and none of a closed sprint',
+  trim(readfile('sprint-issues.tmp'), char(10)) =
+    (SELECT id FROM sprints WHERE name = 'Cap 1') || '|12|400'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
--- Closed sprints: Sprint 1 and Sprint 3 of the default board, Team 1 of the deleted team0001,
--- and Old of cap00001, whose other sprints are planned.
+-- Closed sprints: Sprint 1 and Sprint 3 of the default board, and Old of cap00001, whose other
+-- sprints are planned. Team 1 of team0001 went with its board.
 .parameter clear
 .parameter set ?1 "'acme'"
 .parameter set ?2 "'default'"
@@ -1104,11 +1269,8 @@ INSERT INTO result SELECT 'R closedSprints answers at most the limit',
 .output closed-sprints.tmp
 .read statements/read-closed-sprints.sql
 .output stdout
-INSERT INTO result SELECT 'R closedSprints answers the closed sprints of a deleted board',
-  trim(readfile('closed-sprints.tmp'), char(10)) =
-    (SELECT id FROM sprints WHERE name = 'Team 1')
-      || '|team0001|Team 1|2026-12-15|2026-12-28|closed|3|7100|0|0'
-  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'R closedSprints answers nothing for a deleted board once its sprints went with it',
+  trim(readfile('closed-sprints.tmp'), char(10)) = '' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 "'cap00001'"
 .output closed-sprints.tmp
 .read statements/read-closed-sprints.sql
@@ -1116,6 +1278,40 @@ INSERT INTO result SELECT 'R closedSprints answers the closed sprints of a delet
 INSERT INTO result SELECT 'R closedSprints leaves out planned and active sprints',
   trim(readfile('closed-sprints.tmp'), char(10)) =
     (SELECT id FROM sprints WHERE name = 'Old') || '|cap00001|Old|2026-01-01|2026-01-14|closed|2|5|4|7'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+
+-- Organization 'ep': Alpha (open), Beta (closed at 50), and Gamma (closed at 5, before the Done
+-- window starts at 10). Alpha holds 42#2 (rank a0, 5 points), 41#1 (a5, no estimate), and 41#3
+-- (b0, 2 points), so key order is not rank order; Beta holds 41#9 (c0, 1 point).
+INSERT INTO epics (org, title, state, closed_at, version, updated_at, updated_by)
+VALUES ('ep', 'Alpha', 'open', NULL, 1, 100, 'ada'), ('ep', 'Beta', 'closed', 50, 2, 200, 'ada'),
+  ('ep', 'Gamma', 'closed', 5, 2, 300, 'ada');
+INSERT INTO issue_plans (org, repo_id, number, rank, points, epic_id, updated_at, updated_by)
+SELECT 'ep', json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+  json_extract(value, '$[3]'),
+  (SELECT id FROM epics WHERE org = 'ep' AND title = json_extract(value, '$[4]')), 0, 'ada'
+FROM json_each('[[42,2,"a0",5,"Alpha"],[41,1,"a5",null,"Alpha"],[41,3,"b0",2,"Alpha"],[41,9,"c0",1,"Beta"]]');
+.parameter clear
+.parameter set ?1 "'ep'"
+.parameter set ?2 10
+.output epics.tmp
+.read statements/read-epics.sql
+.output stdout
+INSERT INTO result SELECT 'R shownEpics answers open epics and those closed since the Done window, with when each last changed',
+  trim(readfile('epics.tmp'), char(10)) =
+    (SELECT id FROM epics WHERE org = 'ep' AND title = 'Alpha') || '|Alpha|open||||1|100' || char(10)
+    || (SELECT id FROM epics WHERE org = 'ep' AND title = 'Beta') || '|Beta|closed|50|||2|200'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "json_array((SELECT id FROM epics WHERE org = 'ep' AND title = 'Beta'), (SELECT id FROM epics WHERE org = 'ep' AND title = 'Alpha'))"
+.output epic-issues.tmp
+.read statements/read-epic-issues.sql
+.output stdout
+INSERT INTO result SELECT 'R epicIssues answers each epic''s issues in rank order, with their ranks and points',
+  trim(readfile('epic-issues.tmp'), char(10)) =
+    (SELECT id || '|42|2|a0|5' || char(10) || id || '|41|1|a5|' || char(10) || id || '|41|3|b0|2'
+     FROM epics WHERE org = 'ep' AND title = 'Alpha') || char(10)
+    || (SELECT id || '|41|9|c0|1' FROM epics WHERE org = 'ep' AND title = 'Beta')
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 SELECT '== Summary';
