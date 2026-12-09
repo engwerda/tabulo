@@ -16,6 +16,11 @@ const muted = "text-zinc-500 dark:text-zinc-400"
 
 type PlanPanelProps = PreviewControls & {
   readonly preview: PlanPreview
+  /**
+   * Whether the plan lists the issue now. A preview stays open on an issue that a refresh took
+   * out of the plan, with its place as it was.
+   */
+  readonly listed: boolean
   readonly board: SavedBoard
   readonly columns: ReadonlyArray<BoardColumn>
   readonly viewerCanArrange: boolean
@@ -27,10 +32,22 @@ type PlanPanelProps = PreviewControls & {
 /** Where the plan has the issue: its place in the backlog, or New with a way to plan it. */
 const PlanPlace = ({
   preview,
+  listed,
   viewerCanArrange,
   onAddToBacklog,
-}: Pick<PlanPanelProps, "preview" | "viewerCanArrange" | "onAddToBacklog">) => {
+}: Pick<PlanPanelProps, "preview" | "listed" | "viewerCanArrange" | "onAddToBacklog">) => {
   const { item, list, index, count } = preview
+
+  if (!listed) {
+    return (
+      <span className={plain}>
+        No longer in this plan
+        <span className={`block text-xs ${muted}`}>
+          It may be closed, or in a repository the board no longer shows.
+        </span>
+      </span>
+    )
+  }
   if (list === "backlog") {
     return (
       <span className={plain}>
@@ -72,6 +89,7 @@ const PlanPlace = ({
  */
 export const PlanPanel = ({
   preview,
+  listed,
   board,
   columns,
   viewerCanArrange,
@@ -102,6 +120,7 @@ export const PlanPanel = ({
           <Property name="Plan">
             <PlanPlace
               preview={preview}
+              listed={listed}
               viewerCanArrange={viewerCanArrange}
               onAddToBacklog={onAddToBacklog}
             />

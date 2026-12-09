@@ -57,6 +57,7 @@ import {
   placeMutationKey,
   placeRequest,
   placeScope,
+  planItemRef,
   planLists,
   planPreviewMiss,
   planQueryKey,
@@ -453,9 +454,13 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     missing: (ref) => (data === undefined ? null : planPreviewMiss(data, ref)),
     homeSection: (previewed) => SECTION_IDS[previewed.list],
     render: (previewed, controls) =>
-      data !== undefined && (
+      data !== undefined &&
+      lists !== undefined && (
         <PlanPanel
           preview={previewed}
+          listed={
+            findPlanPreview(data.org, lists, planItemRef(data.org, previewed.item)) !== undefined
+          }
           board={data.board}
           columns={data.columns}
           viewerCanArrange={data.viewerCanArrange}
