@@ -136,7 +136,12 @@ export const PlanPanel = ({
 }: PlanPanelProps) => {
   const { issue, item } = preview
   const column = columns.find((candidate) => candidate.key === item.column)
-  const onBoard = board.hidden.includes(item.column)
+  // The board opens on the card only while it shows the issue's repository and column.
+  const onBoardShows =
+    listed &&
+    !board.hidden.includes(item.column) &&
+    board.repos.some((repo) => repo.toLowerCase() === item.repo.toLowerCase())
+  const onBoard = !onBoardShows
     ? null
     : boardViewHref(
         "board",
