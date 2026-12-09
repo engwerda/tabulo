@@ -416,7 +416,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           : { ...write.request, ...movePlace(stored.cards, write.cardMove) },
       )
     },
-    onSuccess: ({ card, orderSaved }, { request, undo }) => {
+    onSuccess: ({ card, orderSaved }, { request, cardMove, undo }) => {
       queryClient.setQueryData<Board>(boardKey, (current) =>
         current === undefined ? current : replaceCard(current, card.key, () => card),
       )
@@ -439,7 +439,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
             {undo === null ? "back to" : "to"} {columnTitle(request.toColumn)}
           </>
         ),
-        detail: card.title,
+        // Undo of a card that had no plan leaves it in the plan, after the column's planned cards.
+        detail:
+          undo === null && cardMove.target._tag === "End"
+            ? "It stays in the plan, below the column's planned cards."
+            : card.title,
         key: aboutCard(card),
         ...(undo === null ? {} : { action: { label: "Undo", run: () => startMove(undo, null) } }),
       })

@@ -87,7 +87,10 @@ major version.
   one rule for where a dropped card lands, which the drag's gap, its announcements, and the drop
   all follow, and which sends nothing for a drop that leaves the card in place, `columnItems` and
   `landingSlot`, which place the divider above a column's cards without a plan and the gap among
-  them, `undoMove`, which puts a planned card back at its rank, the rollback of a failed move,
+  them, `undoMove`, which puts a planned card back at its rank, `movePlace` with `storedBoard`,
+  which name an end of a column (the top for the card menu and new issues, the bottom for Undo of
+  a card without a plan) when the write is sent, from the board as the server then has it, without
+  the moves made after it, the rollback of a failed move,
   `heldBoard` with `nextHold`, which keep the layout still while the person uses the board by
   holding each card's column and rank, and `nextSeen`, which decides what screen readers hear as
   it lands), and `board-settings.ts` the board settings dialog's (the draft, its

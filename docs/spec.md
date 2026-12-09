@@ -189,12 +189,19 @@ the board.
   readers hear that place, such as "in Todo, after api#12". A drop that leaves the card where it is
   sends nothing: dropped in its own place, or for a planned card, between the planned cards it
   already sits between, as the column's last planned card dropped among the cards without a plan is.
-  Undo of a move puts the card back in its column at the rank it had, so it also gets back its place
-  among the plans of other columns and the backlog. The board sends a member's moves and new issues
-  one at a time with their Plan page placements, in the order the member made them, so a move can
-  name a card that an earlier move gave a plan. Each answer updates the boards and plans the page
-  holds before the next write is sent, so a placement queued behind a move names its neighbours in
-  the order the server stored. Ranks span repositories that different users can read, so the ranks a
+  A card's menu moves it to the top of another column, before the column's first planned card
+  whether or not a filter hides it, as a new issue goes. Undo of a move puts the card back in its
+  column at the rank it had, so it also gets back its place among the plans of other columns and
+  the backlog. Nothing takes an issue back out of the plan, so Undo of a move that gave a card its
+  plan puts the card directly after its column's last planned card, and the notice says it stays in
+  the plan. The board sends a member's moves and new issues one at a time with their Plan page
+  placements, in the order the member made them, so a move can name a card that an earlier move
+  gave a plan. Each answer updates the boards and plans the page holds before the next write is
+  sent, so a placement queued behind a move names its neighbours in the order the server stored.
+  A move to the top of a column, a new issue, and Undo of a card without a plan name the column's
+  first or last planned card when they are sent, not when they are made, so moves made after them
+  do not count and writes made before them do; a drop keeps the neighbours it was dropped
+  between. Ranks span repositories that different users can read, so the ranks a
   user sees can show that cards they cannot read lie between two of theirs, though never which
   issues those are.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to

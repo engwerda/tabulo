@@ -255,12 +255,13 @@ A member can also drag a column on the board itself, by the grip that shows in i
 Drag a card with the mouse, or press and hold it on a touch screen. The column under it opens a
 gap where the card will land. With the keyboard, Tab moves from column to column and the arrow
 keys from card to card. Space picks a card up, the arrow keys move it, and Space drops it; Enter
-opens the card, and the period key opens its menu, which can also move it. Tabulo then changes
-the issue in Forgejo as
-you: it adds the column's status label, removes it when the card goes to Todo, or closes or
-reopens the issue. Other labels stay as they are. Forgejo decides whether you may change the
-issue, so a triage member who can write issues but not code can move cards too. After a move,
-**Undo** in the notification puts the card back where it was, in its column and in the plan.
+opens the card, and the period key opens its menu, which can also move it to the top of another
+column. Tabulo then changes the issue in Forgejo as you: it adds the column's status label,
+removes it when the card goes to Todo, or closes or reopens the issue. Other labels stay as they
+are. Forgejo decides whether you may change the issue, so a triage member who can write issues
+but not code can move cards too. After a move, **Undo** in the notification puts the card back
+where it was, in its column and in the plan. A card that was not in the plan yet stays in it,
+after the column's planned cards, since a move gave it its place.
 
 When you add a card with the **+** in a column header or **New issue**, Tabulo creates the
 issue in Forgejo as you, with the column's status label, and puts the card first in the column.
