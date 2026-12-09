@@ -10,20 +10,21 @@ export const writingBoards = (queryClient: QueryClient, org: string) =>
 /**
  * Makes every mutation keyed under `boardWriteKey(org)` a board write. When one starts, it stops
  * the organization's board reads in flight, whose answers predate it. When the organization's
- * last pending write ends, the boards are read again, once, however many writes ended with it.
+ * last pending write ends, it stops the reads that started meanwhile and reads the boards again,
+ * once, however many writes ended with it. A board's first read would otherwise not restart: the
+ * read again joins a read in flight while the board has no answer yet.
  */
 export const syncBoardsWithWrites = (queryClient: QueryClient) =>
   queryClient.getMutationCache().subscribe((event) => {
     if (event.type !== "updated") return
     const [scope, org] = event.mutation.options.mutationKey ?? []
     if (scope !== BOARD_WRITE || typeof org !== "string") return
-    const boards = { queryKey: everyBoardQueryKey(org) }
-    if (event.action.type === "pending") {
-      void queryClient.cancelQueries(boards)
-    } else if (
+    const started = event.action.type === "pending"
+    const ended =
       (event.action.type === "success" || event.action.type === "error") &&
       !writingBoards(queryClient, org)
-    ) {
-      void queryClient.invalidateQueries(boards)
-    }
+    if (!started && !ended) return
+    const boards = { queryKey: everyBoardQueryKey(org) }
+    void queryClient.cancelQueries(boards)
+    if (ended) void queryClient.invalidateQueries(boards)
   })

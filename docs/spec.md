@@ -34,10 +34,11 @@ that Forgejo has no place for.
 |---|---|---|
 | My dashboard | 1 | My contribution calendar, review requests, open issues and pull requests assigned to me, mentions, items I created, and unread notifications. |
 | Board | 2, 4 | Shared boards per organization, each with its own repositories, column order, and hidden columns. Columns come from exclusive scoped labels. A card drag changes the issue's status label or closes or reopens it. |
+| Plan | 5 | A board's new issues and its ranked backlog. |
 | Insights | 2 | Throughput, backlog, merge time, CI health, needs attention, and repository health for chosen repositories. |
 | Epics | 3 | Each epic with its child issues and progress. |
 
-The board, insights, and epics are views of one organization. Insights and epics share its
+The board, plan, insights, and epics are views of one organization. Insights and epics share its
 chosen repositories, which the address holds in `?repos=a,b`. A board stores its own
 repositories, so everyone who opens it sees the same board. The browser remembers each
 organization's chosen repositories, its last board, and the last organization, so switching
@@ -190,6 +191,9 @@ the board.
   not count, and a change only to cards the filters hide never waits. Meanwhile the header shows
   a "Changes waiting" button, and the layout lands once the use ends. The user's own writes, the
   read that follows them, the user's filter changes, Refresh (`R`), and the button show at once.
+  Once the user's last pending write of the organization ends, every board and plan of it is
+  read again, also one first opened while the write was saving, so none keeps an answer read
+  before the write.
   A dropped card that is no longer on the board does not move, and a notice says so. A column
   dropped while the column order waits does not move, and a notice says to try again. Either
   way, what waits lands. When a layout change lands that the user did not make, Refresh's
@@ -402,9 +406,33 @@ is in flight it shows nothing. It writes the reference as `#12` in the card's re
 
 ### Plan
 
-A board's plan lists the open issues of the board's repositories, whatever columns the board
-hides. No page shows it yet.
+A board's plan is its New issues and its backlog. The Plan page lists the open issues of the board's
+repositories, whatever columns the board hides: the backlog in plan order beside New on a wide
+screen, above it on a narrow one. A member drags an issue from New into the backlog, or within the
+backlog, to place it there, by pointer or by keyboard. An issue's menu puts it at the top or the
+bottom of the backlog, and a New issue's row also adds it at the bottom with one press. The preview
+says where the plan has the issue: a backlog issue's place, such as 3 of 12, or New, with Add to
+backlog, which adds it at the bottom; focus on the button moves to the issue's new place, and back
+to the button when the server refuses the add. **Open on board** goes to the issue's card on the
+board while the board shows its repository and column. When a refresh no longer lists the issue,
+the preview says it is no longer in this plan, or, when its repository failed to load, that its
+place could not be refreshed and why, and offers neither Add to backlog nor Open on board. A
+non-member sees the same lists, without drag handles or any way to place an issue. The page shows a placement at once. It sends the organization's placements
+one at a time, in the order the member made them, and names each one's neighbours from the plan of
+the board it was made on as the placements before it left it, so a placement can name an issue that
+an earlier one put in the backlog, and an issue's last move lands last. Another board shows a
+placement on its way between those neighbours, or leaves its issue where it was while it does not
+list them. When the server refuses a placement, its issue goes back. A later placement at an end of
+the backlog still goes to that end; a later drop beside an issue that went back no longer fits, so
+the page does not send it and says the issue did not move, naming the issue that went back.
+After a 409 the page reads the plan again and says so, and it never sends a refused placement again
+by itself, because the same placement can answer 409 again. A refused placement says nothing while
+a later placement of the same issue is on its way, which decides where the issue ends, and a
+stored placement takes back an earlier notice that its issue did not move, on whichever board's
+plan either was made.
 
+- **New.** An open issue without a plan is New, most recently created first. Placing it in the
+  backlog gives it a plan. Nothing returns an issue to New.
 - **Order.** Every plan has a rank. Ranks are compared by code unit, then by card key. One
   order spans the organization's plans, and each list shows its issues in that order. Placing
   an issue gives it a rank directly after the issue shown above the drop and before the next
@@ -415,6 +443,9 @@ hides. No page shows it yet.
 - **Who plans.** Anyone who can see the organization in Forgejo can read its plans. Only its
   members, as `/user/orgs` lists them for the user's token, can change them. A plan write reads
   the issue as the user first, so a user plans only issues they can read.
+- **Address.** `/plan/<org>` opens the default board's plan and `/plan/<org>/<id>` another
+  board's. `item=<owner>/<repo>#<number>` opens the issue's preview, as on the dashboard, with
+  where the plan has the issue, its place in the backlog or New, beside its description.
 
 | Endpoint | Result |
 |---|---|
@@ -705,15 +736,16 @@ the last key.
 ### Keyboard shortcuts
 
 `Cmd` or `Ctrl` with `K` opens the menu, `?` opens the shortcut list, and `g` followed within a
-second by `d`, `b`, `i`, or `e` goes to the dashboard, board, insights, or epics, using the last
-organization, its last board, and its remembered repositories. Keys without `Cmd` or `Ctrl` do
-nothing while the focus is in an input, textarea, select, or editable element, or while a modal
-dialog is open.
+second by `d`, `b`, `p`, `i`, or `e` goes to the dashboard, board, plan, insights, or epics, using
+the last organization, its last board, and its remembered repositories. The board and its plan
+share the last board. Keys without `Cmd` or `Ctrl` do nothing while the focus is in an input,
+textarea, select, or editable element, or while a modal dialog is open.
 The shortcuts are one list in `src/client/palette/shortcuts.ts`, which the key handler and the
-shortcut list both read. On the board, `?` opens the board's own list in
-`src/client/board/ShortcutsDialog.tsx`, which includes these; the board handles its single-key
-shortcuts first, so they win over a sequence that starts with the same key. On the dashboard
-and the Epics page, the list also shows the preview's keys.
+shortcut list both read. On the board and the Plan page, `?` opens the page's own list, which
+includes these; the page handles its single-key shortcuts first, so they win over a sequence that
+starts with the same key. On the Plan page `R` refreshes the plan, and the arrow keys, Space, and
+the period key work on its issues as on the board's cards. On the dashboard, the Plan page, and
+the Epics page, the list also shows the preview's keys.
 
 ### Configuration
 

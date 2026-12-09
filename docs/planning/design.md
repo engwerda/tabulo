@@ -1164,12 +1164,14 @@ or batch, so a rerun writes once.
   both. `src/client/palette/shortcuts.ts` gains `g p`, and the palette's view group lists Plan.
 - **Plan page** (`/plan/<org>/<board?>`). The header composes `OrgSwitcher` and `BoardSwitcher`
   as the board's does; `BoardSwitcher` takes a `view` prop so its links stay on the Plan page.
-  The body is a single column of lists: the active sprint (name, days, days left, progress bar of
-  issues and points done, "N more not listed" from `unlisted`, Close), each planned sprint (Start,
-  Edit, Delete), the backlog, and New. A member drags rows between and within lists; a non-member
-  sees the same lists without handles. "New sprint" opens a dialog with the name and days.
-  **History** lists the board's closed sprints from `GET /api/sprints`, read when it opens, with
-  the issues and points each finished as a `BarList`, which is the team's velocity.
+  On a wide screen the body has two panes: the active sprint (name, days, days left, progress bar
+  of issues and points done, "N more not listed" from `unlisted`, Close), each planned sprint
+  (Start, Edit, Delete), and the backlog, with New beside them, which stays in view while they
+  scroll. On a narrow screen the lists stack in that order, the backlog before New. A member drags
+  rows between and within lists; a non-member sees the same lists without handles. "New sprint"
+  opens a dialog with the name and days. **History** lists the board's closed sprints from
+  `GET /api/sprints`, read when it opens, with the issues and points each finished as a
+  `BarList`, which is the team's velocity.
 - **Board.** The filter bar gains a sprint switch (the active sprint's name, or "All issues"),
   stored as `sprint=all` in the address. Cards show their points. The header shows the sprint's
   name, days left, and points done of total. The new-issue composer passes the active sprint
@@ -1231,9 +1233,17 @@ export const nextSprintDraft: (sprints: ReadonlyArray<Sprint>, today: string) =>
 /** The keys shown directly above and below a drop at `index` of `list`, without the dragged one. */
 export const dropNeighbours: (list: ReadonlyArray<PlanItem>, dragged: string, index: number) =>
   { readonly afterKey: string | null; readonly beforeKey: string | null }
-/** The plan after an optimistic placement, and the plan restored when the write fails. */
+/** The plan after an optimistic placement; unchanged when the placement does not fit it. */
 export const applyPlace: (plan: Plan, place: PlannedPlace) => Plan
-export const revertPlace: (plan: Plan, before: PlanItem) => Plan
+/**
+ * The plans the page shows: the server's answers, keyed by board, with the placements on their
+ * way applied in the order the member made them. A placement that fails leaves the queue, so the
+ * stored plan shows again; nothing reverts it.
+ */
+export const queuedPlans: (
+  plans: ReadonlyMap<string, Plan>,
+  queue: ReadonlyArray<QueuedPlacement>,
+) => ReadonlyMap<string, Plan>
 ```
 
 In #30, `board-view.ts` builds a drop's neighbours from planned cards only: a drop among the
@@ -1396,9 +1406,9 @@ The payloads are those of section 4.1 with these first shapes, which later issue
 
 ### #31 `feat(plan): add the Plan page with New and the backlog`
 
-Adds the Plan view and page: the New and backlog lists, drag to rank with an optimistic
-placement and its rollback, the issue panel opened by `?item=`, and `g p`. A member triages by
-dragging a New issue into the backlog.
+Adds the Plan view and page: the New and backlog lists, drag to rank with an optimistic placement
+that leaves the queue when it fails, the issue panel opened by `?item=`, and `g p`. A member
+triages by dragging a New issue into the backlog.
 
 - **Spec:** 1.4 the Plan row and the first sentence of the paragraph below the table; 1.8 the
   intro, **New**, and **Address**, where the panel shows the issue's plan (#22, #23, and #28 add
@@ -1412,7 +1422,7 @@ dragging a New issue into the backlog.
   1. `ORG_VIEWS` lists plan between board and insights; `orgViewHref("plan", { org: "acme",
      board: "team0001" })` is `/plan/acme/team0001`; `g` then `p` resolves to the plan view.
   2. `planLists` lists New newest first and the backlog in plan order; `dropNeighbours`,
-     `applyPlace`, and `revertPlace` behave as section 5.3 says.
+     `applyPlace`, and `queuedPlans` behave as section 5.3 says.
   3. In the browser on the demo Forgejo, a member drags a New issue into the backlog, reloads,
      and finds it there; a 409 restores the list and shows the reload notice; `?item=` opens the
      panel; a non-member sees the lists without drag handles.
@@ -1425,9 +1435,10 @@ the plan rank, so the board and the Plan page show one order. Deletes the `card_
 `CardRanks`. Every board read today reads every rank row of the organization, about 4.8 million
 rows a day at 1,000 ranks and ten people, close to the 5 million a day that D1 allows on Workers
 Free (inferred, not measured), and writes ranks for cards that have none. Afterwards a board read
-reads one row per card plus one per planned card (section 3.6) and writes nothing. A move needs no new Forgejo
-request: `moveCard` already reads each neighbour's issue (`canRead` in `src/worker/board.ts`) and
-discards it, so it keeps that answer for the neighbour's column and repository id (section 3.5).
+reads one row per card plus one per planned card (section 3.6) and writes nothing. A move needs
+no new Forgejo request: `moveCard` already reads each neighbour's issue (`canRead` in
+`src/worker/board.ts`) and discards it, so it keeps that answer for the neighbour's column and
+repository id (section 3.5).
 Existing card order is not migrated: `card_ranks` names issues by repository name, and the spec
 treats card order as a saved view. The pull request and the README say the order starts over
 once. The `card_ranks` table stays, unread, until #29 drops it: a migration runs before the new

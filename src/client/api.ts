@@ -24,6 +24,9 @@ import {
   MoveCardResult,
   Org,
   OrgRepo,
+  type PlaceIssueRequest,
+  Plan,
+  PlanResult,
   type SavedBoard,
   SavedBoardResult,
   SearchResults,
@@ -70,6 +73,8 @@ const decodeAddCommentResult = Schema.decodeUnknownPromise(AddCommentResult)
 const decodeIssueOptions = Schema.decodeUnknownPromise(IssueOptions)
 const decodeCardDetail = Schema.decodeUnknownPromise(CardDetail)
 const decodeCardPullRequests = Schema.decodeUnknownPromise(CardPullRequests)
+const decodePlan = Schema.decodeUnknownPromise(Plan)
+const decodePlanResult = Schema.decodeUnknownPromise(PlanResult)
 
 const requestJson = async (path: string, init?: RequestInit): Promise<unknown> => {
   const response = await fetch(path, {
@@ -182,6 +187,12 @@ export const fetchCardPullRequests = async (
       `/api/board/issue-pulls?${new URLSearchParams({ org, repo, number: String(number) })}`,
     ),
   )
+
+export const fetchPlan = async (org: string, board = DEFAULT_BOARD_ID): Promise<Plan> =>
+  decodePlan(await requestJson(`/api/plan?${new URLSearchParams({ org, board })}`))
+
+export const placeIssue = async (request: PlaceIssueRequest): Promise<PlanResult> =>
+  decodePlanResult(await postJson("/api/plan/place", request))
 
 export const fetchEpics = async (org: string, repos: ReadonlyArray<string>): Promise<Epics> =>
   decodeEpics(

@@ -27,6 +27,7 @@ export const usePalette = (): PaletteControls => {
 
 const GO_VIEWS: Partial<Record<ShortcutId, OrgViewId>> = {
   "go-board": "board",
+  "go-plan": "plan",
   "go-insights": "insights",
   "go-epics": "epics",
 }

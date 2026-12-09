@@ -12,6 +12,14 @@ export const ORG_VIEWS = [
     pickerHint: "A board shows the issues of its repositories in one organization.",
   },
   {
+    id: "plan",
+    path: "/plan",
+    route: "/:org/:board?",
+    label: "Plan",
+    icon: "plan",
+    pickerHint: "A plan ranks the backlog and triages the new issues of a board's repositories.",
+  },
+  {
     id: "insights",
     path: "/insights",
     route: "/:org",
@@ -46,9 +54,17 @@ export const isOrgViewPath = (view: OrgView, path: string) =>
 export const boardIdFromPath = (segment: string | undefined): string =>
   segment === undefined || segment === "" ? DEFAULT_BOARD_ID : segment.toLowerCase()
 
-export const boardHref = (org: string, board: string, params?: URLSearchParams): string => {
+/** The views that show one board: the board itself and its plan. */
+export type BoardView = Extract<OrgViewId, "board" | "plan">
+
+export const boardViewHref = (
+  view: BoardView,
+  org: string,
+  board: string,
+  params?: URLSearchParams,
+): string => {
   const id = board.toLowerCase()
-  const path = `${orgView("board").path}/${encodeURIComponent(org)}${
+  const path = `${orgView(view).path}/${encodeURIComponent(org)}${
     id === DEFAULT_BOARD_ID ? "" : `/${encodeURIComponent(id)}`
   }`
   const query = params?.toString() ?? ""
@@ -56,6 +72,7 @@ export const boardHref = (org: string, board: string, params?: URLSearchParams):
 }
 
 export const canonicalBoardHref = (
+  view: BoardView,
   org: string,
   segment: string | undefined,
   params: URLSearchParams,
@@ -67,7 +84,7 @@ export const canonicalBoardHref = (
   }
   const kept = new URLSearchParams(params)
   kept.delete("repos")
-  return boardHref(org, board, kept)
+  return boardViewHref(view, org, board, kept)
 }
 
 export type OrgScope = {
@@ -79,7 +96,9 @@ export type OrgScope = {
 export const orgViewHref = (view: OrgViewId, scope?: OrgScope): string => {
   const { path } = orgView(view)
   if (scope === undefined) return path
-  if (view === "board") return boardHref(scope.org, scope.board ?? DEFAULT_BOARD_ID)
+  if (view === "board" || view === "plan") {
+    return boardViewHref(view, scope.org, scope.board ?? DEFAULT_BOARD_ID)
+  }
   const repos = scope.repos ?? []
   const query = repos.length === 0 ? "" : `?${new URLSearchParams({ repos: repos.join(",") })}`
   return `${path}/${encodeURIComponent(scope.org)}${query}`

@@ -1,0 +1,649 @@
+import { useSortable } from "@dnd-kit/sortable"
+import { CSS as DndCSS } from "@dnd-kit/utilities"
+import {
+  type KeyboardEvent,
+  memo,
+  type ReactNode,
+  type RefObject,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
+import type { BoardColumn, PlanItem } from "../../shared/api.ts"
+import { AvatarStack } from "../Avatar.tsx"
+import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
+import { absoluteTime, shortAge } from "../format.ts"
+import { type OpenPreview, previewLink } from "../issue/use-issue-preview.tsx"
+import {
+  ArchiveIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  BacklogAddIcon,
+  CommentIcon,
+  ExternalIcon,
+  GripIcon,
+  IssueOpenIcon,
+  LinkIcon,
+  PanelIcon,
+  RefreshIcon,
+} from "../ui/icons.tsx"
+import { LabelList } from "../ui/LabelChip.tsx"
+import { Popover, touchTarget } from "../ui/primitives.tsx"
+import type { FocusedItems } from "../ui/use-focus-follows.ts"
+import { type BacklogEnd, type PlanListId, planItemRef } from "./plan-view.ts"
+
+/**
+ * What a row can do besides being dragged. Rows are memoized, so the page passes one object that
+ * keeps its identity across renders.
+ */
+export type RowActions = {
+  readonly preview: OpenPreview
+  readonly placeAt: (item: PlanItem, end: BacklogEnd) => void
+  readonly copyLink: (item: PlanItem) => void
+}
+
+/** The attribute that marks a list of rows, whose value is its `PlanListId`. */
+const LIST_ATTRIBUTE = "data-plan-list"
+const ROW_LINK = "a[data-row-link]"
+
+/** The row of the issue `key`, as the page finds it to scroll to or focus. */
+export const rowOf = (key: string) =>
+  document.querySelector<HTMLElement>(`[data-plan-key="${CSS.escape(key)}"]`)
+
+const rowLink = (key: string) => rowOf(key)?.querySelector<HTMLElement>(ROW_LINK) ?? null
+
+export const focusRow = (key: string) => rowLink(key)?.focus({ preventScroll: true })
+
+/**
+ * An issue that a refresh moves to the other list remounts, closing its menu; keyboard focus on
+ * its row or in its menu follows it to its row there.
+ */
+export const PLAN_ROWS: FocusedItems = {
+  keyOf: (focused) =>
+    focused.closest("[data-plan-key]")?.getAttribute("data-plan-key") ??
+    // A row's menu renders outside the row.
+    focused.closest("[data-plan-menu]")?.getAttribute("data-plan-menu") ??
+    null,
+  linkOf: rowLink,
+}
+
+/** The row link at `index` of the list beside `list`, or its last one, when that is shorter. */
+const besideLink = (list: HTMLElement, index: number, step: 1 | -1) => {
+  const lists = [...document.querySelectorAll<HTMLElement>(`[${LIST_ATTRIBUTE}]`)]
+  const links = [
+    ...(lists[lists.indexOf(list) + step]?.querySelectorAll<HTMLElement>(ROW_LINK) ?? []),
+  ]
+  return links[Math.min(index, links.length - 1)]
+}
+
+/**
+ * Arrow keys move focus between rows: up and down within a list, left and right to the other
+ * list's row at the same place. Home and End go to a list's ends.
+ */
+const focusNeighbour = (link: HTMLElement, key: string) => {
+  const list = link.closest<HTMLElement>(`[${LIST_ATTRIBUTE}]`)
+  if (list === null) return false
+  const links = [...list.querySelectorAll<HTMLElement>(ROW_LINK)]
+  const index = links.indexOf(link)
+  const target =
+    key === "Home"
+      ? links[0]
+      : key === "End"
+        ? links.at(-1)
+        : key === "ArrowDown" || key === "ArrowUp"
+          ? links[index + (key === "ArrowDown" ? 1 : -1)]
+          : besideLink(list, index, key === "ArrowRight" ? 1 : -1)
+  if (target === undefined) return false
+  target.focus()
+  target.scrollIntoView({ block: "nearest" })
+  return true
+}
+
+const menuItemClass =
+  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-zinc-700 transition pointer-coarse:min-h-11 hover:bg-zinc-100 focus-visible:bg-zinc-100 focus-visible:outline-none dark:text-zinc-300 dark:hover:bg-zinc-800 dark:focus-visible:bg-zinc-800"
+
+const RowMenu = ({
+  item,
+  previewRef,
+  list,
+  movable,
+  edges,
+  actions,
+  open,
+  onOpenChange,
+  link,
+}: {
+  item: PlanItem
+  /** What `?item=` names for the issue. */
+  previewRef: string
+  list: PlanListId
+  movable: boolean
+  edges: RowEdges
+  actions: RowActions
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** The row's link, which keeps the keyboard where the menu was opened from. */
+  link: RefObject<HTMLAnchorElement | null>
+}) => {
+  const name = `${item.repo}#${item.number}`
+  const ends: ReadonlyArray<{ end: BacklogEnd; label: string; shown: boolean }> =
+    list === "fresh"
+      ? [
+          { end: "top", label: "Add to top of backlog", shown: true },
+          { end: "bottom", label: "Add to bottom of backlog", shown: true },
+        ]
+      : [
+          { end: "top", label: "Move to top", shown: !edges.first },
+          { end: "bottom", label: "Move to bottom", shown: !edges.last },
+        ]
+  return (
+    <Popover
+      align="end"
+      chevron={false}
+      focusFirstItem
+      open={open}
+      onOpenChange={onOpenChange}
+      returnFocus={link}
+      accessibleLabel={`Actions for ${name}`}
+      triggerClass={`inline-flex size-6 items-center justify-center rounded-md text-zinc-500 transition hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-100 ${touchTarget}`}
+      triggerTabIndex={-1}
+      panelClass="w-60 p-1"
+      label={
+        <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="currentColor">
+          <circle cx="3.5" cy="8" r="1.25" />
+          <circle cx="8" cy="8" r="1.25" />
+          <circle cx="12.5" cy="8" r="1.25" />
+        </svg>
+      }
+    >
+      {(close) => (
+        <div role="menu" aria-label={`Actions for ${name}`} data-plan-menu={item.key}>
+          <button
+            type="button"
+            role="menuitem"
+            className={menuItemClass}
+            onClick={() => {
+              close()
+              if (link.current !== null) actions.preview(previewRef, link.current)
+            }}
+          >
+            <PanelIcon className="size-4 text-zinc-400" />
+            Open preview
+          </button>
+          {movable &&
+            ends.some(({ shown }) => shown) &&
+            ends.map(
+              ({ end, label, shown }) =>
+                shown && (
+                  <button
+                    key={end}
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => {
+                      close()
+                      actions.placeAt(item, end)
+                    }}
+                  >
+                    {end === "top" ? (
+                      <ArrowUpIcon className="size-4 text-zinc-400" />
+                    ) : (
+                      <ArrowDownIcon className="size-4 text-zinc-400" />
+                    )}
+                    {label}
+                  </button>
+                ),
+            )}
+          <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
+          <button
+            type="button"
+            role="menuitem"
+            className={menuItemClass}
+            onClick={() => {
+              close()
+              actions.copyLink(item)
+            }}
+          >
+            <LinkIcon className="size-4 text-zinc-400" />
+            Copy issue link
+          </button>
+          <a
+            role="menuitem"
+            href={item.url}
+            target="_blank"
+            rel="noreferrer"
+            className={menuItemClass}
+            onClick={close}
+          >
+            <ExternalIcon className="size-4 text-zinc-400" />
+            Open in Forgejo
+          </a>
+        </div>
+      )}
+    </Popover>
+  )
+}
+
+/** Whether a row is the first or the last of its list, where a move to that end does nothing. */
+type RowEdges = { readonly first: boolean; readonly last: boolean }
+
+const titleClass = "text-sm leading-5 font-medium break-words text-zinc-900 dark:text-zinc-100"
+
+/**
+ * The row's layout: the glyph, the title, and the tools on the first line; the quiet line and the
+ * labels below the title. On a phone they run under the tools too, so they keep the room the
+ * tools take beside the title.
+ */
+const faceGrid = "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3"
+
+/**
+ * A part of the quiet line, which starts with a dot that sets it apart from the part before it.
+ * The line sits 0.75rem to the left of its clipping box, so a part that starts a line hides its
+ * dot. Parts wrap whole; only a part longer than a whole line truncates.
+ */
+const MetaPart = ({
+  dot = true,
+  className = "",
+  children,
+  title,
+}: {
+  dot?: boolean
+  className?: string
+  children: ReactNode
+  title?: string
+}) => (
+  <span title={title} className={`flex min-w-0 items-center ${className}`}>
+    <span aria-hidden="true" className="w-3 shrink-0 text-center">
+      {dot ? "·" : ""}
+    </span>
+    <span className="flex min-w-0 items-center gap-1">{children}</span>
+  </span>
+)
+
+/**
+ * The row's face, shared by the sortable row and the drag overlay: a glyph, the title, then the
+ * quiet line of the reference, the status unless it is Todo, the age, the comments, and the
+ * labels, with the assignees and the tools at the end.
+ */
+const RowFace = ({
+  item,
+  column,
+  showRepo,
+  glyph,
+  title,
+  tools,
+}: {
+  item: PlanItem
+  column: BoardColumn | undefined
+  showRepo: boolean
+  glyph: ReactNode
+  title: ReactNode
+  /** Controls after the assignees, such as the row's menu. */
+  tools?: ReactNode
+}) => (
+  <>
+    {glyph}
+    <div className="min-w-0">{title}</div>
+    <span className="relative z-10 flex items-center gap-2 max-sm:-my-0.5 sm:row-span-2 sm:self-center">
+      {item.assignees.length > 0 && <AvatarStack people={item.assignees} size="xs" />}
+      {tools}
+    </span>
+    <div className="col-start-2 col-end-4 mt-0.5 min-w-0 overflow-hidden sm:col-end-3">
+      <div className="-ml-3 flex flex-wrap items-center gap-y-1 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+        <MetaPart className="font-medium text-zinc-600 dark:text-zinc-300">
+          {showRepo ? (
+            <RepoIssueRef repo={item.repo} number={item.number} />
+          ) : (
+            <span className="tabular-nums">#{item.number}</span>
+          )}
+        </MetaPart>
+        {column?._tag !== "Todo" && (
+          <MetaPart>
+            {column !== undefined && <ColumnDot column={column} />}
+            <span className="truncate">{column?.title ?? item.column}</span>
+          </MetaPart>
+        )}
+        <MetaPart>
+          <time
+            dateTime={item.createdAt}
+            title={`Opened ${absoluteTime(item.createdAt)}`}
+            className="tabular-nums"
+          >
+            <span className="sr-only">Opened </span>
+            {shortAge(item.createdAt)}
+          </time>
+        </MetaPart>
+        {item.comments > 0 && (
+          <MetaPart
+            title={`${item.comments} ${item.comments === 1 ? "comment" : "comments"}`}
+            className="tabular-nums"
+          >
+            <CommentIcon className="size-3.5" />
+            {item.comments}
+            <span className="sr-only">{item.comments === 1 ? " comment" : " comments"}</span>
+          </MetaPart>
+        )}
+        {item.labels.length > 0 && (
+          <MetaPart dot={false}>
+            <LabelList labels={item.labels} max={2} compact className="min-w-0" />
+          </MetaPart>
+        )}
+      </div>
+    </div>
+  </>
+)
+
+const glyphClass = "mt-0.5 flex size-5 shrink-0 items-center justify-center"
+
+/**
+ * A New row's Add button, in the row's tools beside its menu. It is an icon where a pointer can
+ * hover and on a phone; a touch screen with room for it also shows its label.
+ */
+const quickAddClass = `inline-flex h-6 min-w-6 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium whitespace-nowrap text-zinc-500 transition hover:bg-indigo-50 hover:text-indigo-700 dark:text-zinc-400 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-200 [@media(hover:none)]:text-zinc-700 dark:[@media(hover:none)]:text-zinc-200 ${touchTarget}`
+
+/** A grip where a member can drag the row, an archive mark where nobody can, or the issue mark. */
+const RowGlyph = ({
+  item,
+  arrangeable,
+  movable,
+}: {
+  item: PlanItem
+  arrangeable: boolean
+  movable: boolean
+}) =>
+  !arrangeable ? (
+    <span aria-hidden="true" className={`${glyphClass} text-zinc-400 dark:text-zinc-500`}>
+      <IssueOpenIcon />
+    </span>
+  ) : movable ? (
+    // Above the row's link, so a press on the grip drags without opening the preview.
+    <span
+      aria-hidden="true"
+      className={`${glyphClass} relative z-10 -ml-1 cursor-grab rounded text-zinc-300 transition-colors group-hover/row:text-zinc-500 active:cursor-grabbing dark:text-zinc-600 dark:group-hover/row:text-zinc-400`}
+    >
+      <GripIcon className="size-4" />
+    </span>
+  ) : (
+    <span
+      title={`${item.repo} is archived, so this issue cannot be planned.`}
+      className={`${glyphClass} relative z-10 -ml-1 text-zinc-400 dark:text-zinc-500`}
+    >
+      <ArchiveIcon className="size-3.5" />
+      <span className="sr-only">Archived</span>
+    </span>
+  )
+
+type RowContentsProps = {
+  readonly org: string
+  readonly item: PlanItem
+  readonly list: PlanListId
+  readonly column: BoardColumn | undefined
+  readonly showRepo: boolean
+  readonly arrangeable: boolean
+  readonly movable: boolean
+  readonly edges: RowEdges
+  readonly actions: RowActions
+  readonly tabbable: boolean
+  readonly saving: boolean
+  readonly dragging: boolean
+  /** dnd-kit's keyboard activation, which the row's link carries. */
+  readonly keyboard: {
+    readonly ref: (element: HTMLElement | null) => void
+    readonly describedBy: string | undefined
+    readonly onKeyDown: ((event: KeyboardEvent) => void) | undefined
+  }
+}
+
+/**
+ * Everything inside a row. dnd-kit re-renders every sortable row on each pointer move, so this
+ * part is memoized and only the outer list item follows the drag.
+ *
+ * The link is the row's one Tab stop: Enter opens the preview, Space picks the row up, arrow keys
+ * move between rows, and the period or the context menu key opens the row's menu.
+ */
+const RowContents = memo(function RowContents({
+  org,
+  item,
+  list,
+  column,
+  showRepo,
+  arrangeable,
+  movable,
+  edges,
+  actions,
+  tabbable,
+  saving,
+  dragging,
+  keyboard,
+}: RowContentsProps) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const link = useRef<HTMLAnchorElement | null>(null)
+  const ref = planItemRef(org, item)
+  const onKeyDown = (event: KeyboardEvent<HTMLAnchorElement>) => {
+    if (dragging) return
+    if (
+      event.key === "." ||
+      event.key === "ContextMenu" ||
+      (event.shiftKey && event.key === "F10")
+    ) {
+      event.preventDefault()
+      setMenuOpen(true)
+      return
+    }
+    if (
+      (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End") &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey
+    ) {
+      if (focusNeighbour(event.currentTarget, event.key)) event.preventDefault()
+      return
+    }
+    if (movable) keyboard.onKeyDown?.(event)
+  }
+  return (
+    <RowFace
+      item={item}
+      column={column}
+      showRepo={showRepo}
+      glyph={<RowGlyph item={item} arrangeable={arrangeable} movable={movable} />}
+      title={
+        <a
+          ref={(element) => {
+            link.current = element
+            if (movable) keyboard.ref(element)
+          }}
+          {...previewLink(ref, actions.preview)}
+          href={item.url}
+          target="_blank"
+          rel="noreferrer"
+          data-row-link=""
+          tabIndex={tabbable ? 0 : -1}
+          onKeyDown={onKeyDown}
+          draggable={false}
+          aria-describedby={movable ? keyboard.describedBy : undefined}
+          aria-keyshortcuts={movable ? "Enter Space ." : "Enter ."}
+          className={`block ${titleClass} after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-indigo-500`}
+        >
+          {item.title}
+          <span className="sr-only">{`, ${item.repo}#${item.number}`}</span>
+        </a>
+      }
+      tools={
+        <>
+          {saving && (
+            <span
+              title="Saving its place in the plan"
+              className="flex items-center gap-1 text-2xs text-zinc-500 dark:text-zinc-400"
+            >
+              <RefreshIcon className="size-3 animate-spin" />
+              Saving
+            </span>
+          )}
+          {/*
+            The add button and the menu keep their room in the row and show on hover or focus
+            where a pointer can hover, and always on touch.
+          */}
+          <span
+            className={`flex items-center gap-0.5 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100 ${
+              menuOpen ? "opacity-100" : "opacity-0"
+            }`}
+          >
+            {list === "fresh" && movable && (
+              <button
+                type="button"
+                // The menu offers the same to the keyboard, so the row keeps one Tab stop.
+                tabIndex={-1}
+                onClick={() => actions.placeAt(item, "bottom")}
+                aria-label={`Add ${item.repo}#${item.number} to the backlog`}
+                title="Add to the bottom of the backlog"
+                className={quickAddClass}
+              >
+                <BacklogAddIcon className="size-4" />
+                <span className="max-sm:sr-only [@media(hover:hover)]:sr-only">Backlog</span>
+              </button>
+            )}
+            <RowMenu
+              item={item}
+              previewRef={ref}
+              list={list}
+              movable={movable}
+              edges={edges}
+              actions={actions}
+              open={menuOpen}
+              onOpenChange={setMenuOpen}
+              link={link}
+            />
+          </span>
+        </>
+      }
+    />
+  )
+})
+
+type SortableRowProps = {
+  readonly org: string
+  readonly item: PlanItem
+  readonly list: PlanListId
+  readonly column: BoardColumn | undefined
+  readonly showRepo: boolean
+  /** Whether the viewer may change the plan; without it, no row shows a grip. */
+  readonly arrangeable: boolean
+  readonly first: boolean
+  readonly last: boolean
+  readonly selected: boolean
+  readonly saving: boolean
+  /** The row just landed here from a menu, so it shows where it went. */
+  readonly landed: boolean
+  /** Whether Tab stops at this row: the row of its list that had focus last, or its first. */
+  readonly tabbable: boolean
+  readonly actions: RowActions
+}
+
+export const SortableRow = memo(function SortableRow({
+  org,
+  item,
+  list,
+  column,
+  showRepo,
+  arrangeable,
+  first,
+  last,
+  selected,
+  saving,
+  landed,
+  tabbable,
+  actions,
+}: SortableRowProps) {
+  const movable = arrangeable && item.readOnlyReason === null
+  const sortable = useSortable({
+    id: item.key,
+    // Nothing returns an issue to New, so only the backlog's rows take a drop.
+    disabled: { draggable: !movable, droppable: list === "fresh" },
+  })
+  const { listeners, attributes, setActivatorNodeRef } = sortable
+  // The whole row drags with a mouse or a long press; only the link starts a keyboard drag.
+  const [pointerListeners, keyboard] = useMemo(() => {
+    const entries = Object.entries(listeners ?? {})
+    return [
+      Object.fromEntries(entries.filter(([name]) => name !== "onKeyDown")),
+      {
+        ref: setActivatorNodeRef,
+        describedBy: attributes["aria-describedby"],
+        onKeyDown: listeners?.onKeyDown as ((event: KeyboardEvent) => void) | undefined,
+      },
+    ] as const
+  }, [listeners, attributes, setActivatorNodeRef])
+  const edges = useMemo(() => ({ first, last }), [first, last])
+  return (
+    <li
+      ref={sortable.setNodeRef}
+      data-plan-key={item.key}
+      style={{
+        transform: DndCSS.Translate.toString(sortable.transform),
+        transition: sortable.transition,
+      }}
+      {...(movable ? pointerListeners : {})}
+      className={`group/row relative ${faceGrid} px-4 py-2.5 transition-colors select-none [-webkit-touch-callout:none] ${
+        sortable.isDragging
+          ? "bg-indigo-50/60 outline-1 -outline-offset-1 outline-indigo-300 outline-dashed dark:bg-indigo-500/[0.06] dark:outline-indigo-400/40 [&>*]:invisible"
+          : selected
+            ? "bg-indigo-50/70 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-indigo-500 dark:bg-indigo-500/10"
+            : `hover:bg-zinc-50 dark:hover:bg-zinc-800/50 ${landed ? "animate-row-landed" : ""}`
+      }`}
+    >
+      <RowContents
+        org={org}
+        item={item}
+        list={list}
+        column={column}
+        showRepo={showRepo}
+        arrangeable={arrangeable}
+        movable={movable}
+        edges={edges}
+        actions={actions}
+        tabbable={tabbable}
+        saving={saving}
+        dragging={sortable.isDragging}
+        keyboard={keyboard}
+      />
+    </li>
+  )
+})
+
+// dnd-kit measures the overlay's only child for collisions and keyboard moves, so the lift sits
+// one level down, as on the board's card overlay.
+export const OverlayRow = ({
+  item,
+  column,
+  showRepo,
+  width,
+}: {
+  item: PlanItem
+  column: BoardColumn | undefined
+  showRepo: boolean
+  /** The width of the list it is over, which it takes instead of its own row's. */
+  width: number | undefined
+}) => (
+  <div>
+    <div
+      style={{ width }}
+      className={`${faceGrid} cursor-grabbing rounded-lg border border-zinc-200 bg-white px-4 py-2.5 shadow-lift ring-1 ring-zinc-900/5 transition-[width] duration-150 ease-out dark:border-zinc-700 dark:bg-zinc-800 dark:ring-white/5`}
+    >
+      <RowFace
+        item={item}
+        column={column}
+        showRepo={showRepo}
+        glyph={
+          <span
+            aria-hidden="true"
+            className={`${glyphClass} -ml-1 text-zinc-500 dark:text-zinc-400`}
+          >
+            <GripIcon className="size-4" />
+          </span>
+        }
+        title={<p className={titleClass}>{item.title}</p>}
+      />
+    </div>
+  </div>
+)

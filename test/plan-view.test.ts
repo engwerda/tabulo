@@ -1,0 +1,500 @@
+import { describe, expect, it } from "vitest"
+import {
+  applyPlace,
+  dropIndex,
+  dropNeighbours,
+  enteringIndex,
+  enteringRow,
+  findPlanPreview,
+  type Placement,
+  type PlannedPlace,
+  placedAgain,
+  placedPlan,
+  placeRequest,
+  placeScope,
+  planLists,
+  planPreviewMiss,
+  queuedPlans,
+  tabStop,
+  unsavedNeighbour,
+} from "../src/client/plan/plan-view.ts"
+import type { CardPlan, Plan, PlanItem } from "../src/shared/api.ts"
+
+const planned = (rank: string, rest: Partial<CardPlan> = {}): CardPlan => ({
+  rank,
+  sprint: null,
+  points: null,
+  epic: null,
+  ...rest,
+})
+
+const item = (number: number, plan: CardPlan | null, createdAt = "2026-10-01T08:00:00Z") =>
+  ({
+    key: `acme/api#${number}`,
+    repo: "api",
+    number,
+    title: `Issue ${number}`,
+    url: `https://forgejo.example/acme/api/issues/${number}`,
+    state: "open",
+    labels: [],
+    assignees: [],
+    milestone: null,
+    author: { login: "ada", avatarUrl: "" },
+    comments: 0,
+    createdAt,
+    updatedAt: "2026-11-01T08:00:00Z",
+    closedAt: null,
+    column: "todo",
+    readOnlyReason: null,
+    plan,
+  }) satisfies PlanItem
+
+const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
+  org: "acme",
+  board: {
+    id: "default",
+    name: "Board",
+    repos: ["api"],
+    unreadableRepos: 0,
+    columns: ["todo", "done"],
+    hidden: [],
+    version: 1,
+  },
+  viewerCanArrange: true,
+  columns: [
+    { _tag: "Todo", key: "todo", title: "Todo" },
+    { _tag: "Done", key: "done", title: "Done" },
+  ],
+  sprints: [],
+  items,
+  unlisted: {},
+  failedRepos: [],
+})
+
+const keys = (items: ReadonlyArray<{ readonly key: string }>) => items.map((each) => each.key)
+const numbers = (items: ReadonlyArray<{ readonly number: number }>) =>
+  items.map((each) => each.number)
+
+/** The backlog in plan order, as the page shows it. */
+const backlogOf = (plan: Plan) => numbers(planLists(plan).backlog)
+
+const rankOf = (plan: Plan, number: number) =>
+  plan.items.find((each) => each.number === number)?.plan?.rank
+
+// Backlog A (#1), B (#2), C (#3); #4 sits in another board's sprint; #5 and #6 are New.
+const backlog = planOf([
+  item(2, planned("a2")),
+  item(5, null, "2026-10-03T08:00:00Z"),
+  item(1, planned("a1")),
+  item(4, planned("a15", { sprint: 7 })),
+  item(3, planned("a3", { points: 5 })),
+  item(6, null, "2026-10-05T08:00:00Z"),
+])
+
+const place = (key: number, afterKey: number | null, beforeKey: number | null): PlannedPlace => ({
+  key: `acme/api#${key}`,
+  afterKey: afterKey === null ? null : `acme/api#${afterKey}`,
+  beforeKey: beforeKey === null ? null : `acme/api#${beforeKey}`,
+})
+
+describe("planLists", () => {
+  it("lists the backlog in plan order and New newest first, leaving out issues in a sprint", () => {
+    const lists = planLists(backlog)
+    expect(numbers(lists.backlog)).toEqual([1, 2, 3])
+    expect(numbers(lists.fresh)).toEqual([6, 5])
+  })
+
+  it("orders equal ranks by key and issues created at once by key", () => {
+    const lists = planLists(
+      planOf([
+        item(9, planned("a1")),
+        item(8, planned("a1")),
+        item(12, null, "2026-10-01T08:00:00Z"),
+        item(11, null, "2026-10-01T08:00:00Z"),
+      ]),
+    )
+    expect(numbers(lists.backlog)).toEqual([8, 9])
+    expect(numbers(lists.fresh)).toEqual([11, 12])
+  })
+})
+
+describe("dropIndex and dropNeighbours", () => {
+  const list = [item(1, null), item(2, null), item(3, null), item(4, null)]
+
+  it("names the issues shown above and below the drop, without the dragged one", () => {
+    expect(dropNeighbours(list, "acme/api#9", 0)).toEqual({
+      afterKey: null,
+      beforeKey: "acme/api#1",
+    })
+    expect(dropNeighbours(list, "acme/api#9", 2)).toEqual({
+      afterKey: "acme/api#2",
+      beforeKey: "acme/api#3",
+    })
+    expect(dropNeighbours(list, "acme/api#9", 4)).toEqual({
+      afterKey: "acme/api#4",
+      beforeKey: null,
+    })
+    expect(dropNeighbours(list, "acme/api#2", 1)).toEqual({
+      afterKey: "acme/api#1",
+      beforeKey: "acme/api#3",
+    })
+    expect(dropNeighbours([], "acme/api#9", 0)).toEqual({ afterKey: null, beforeKey: null })
+  })
+
+  it("puts a dragged issue in the place of the one it is over, as a sortable list shows it", () => {
+    const shown = keys(list)
+    // #1 dropped on #3 lands where #3 was, between #3 and #4.
+    const down = dropIndex(shown, "acme/api#1", "acme/api#3")
+    expect(dropNeighbours(list, "acme/api#1", down)).toEqual({
+      afterKey: "acme/api#3",
+      beforeKey: "acme/api#4",
+    })
+    // #4 dropped on #2 lands where #2 was, between #1 and #2.
+    const up = dropIndex(shown, "acme/api#4", "acme/api#2")
+    expect(dropNeighbours(list, "acme/api#4", up)).toEqual({
+      afterKey: "acme/api#1",
+      beforeKey: "acme/api#2",
+    })
+  })
+
+  it("keeps the place shown on a drop on the list, and the end for an issue it does not show", () => {
+    expect(dropIndex(keys(list), "acme/api#3", null)).toBe(2)
+    expect(dropIndex(keys(list), "acme/api#9", null)).toBe(4)
+    expect(dropIndex(keys(list), "acme/api#9", "acme/api#2")).toBe(1)
+  })
+})
+
+describe("tabStop", () => {
+  it("stops at the row focused last, or at the first while the list no longer shows it", () => {
+    const list = ["acme/api#1", "acme/api#2", "acme/api#3"]
+    expect(tabStop(list, "acme/api#3")).toBe("acme/api#3")
+    expect(tabStop(list, null)).toBe("acme/api#1")
+    expect(tabStop(list, "acme/api#9")).toBe("acme/api#1")
+    expect(tabStop([], "acme/api#9")).toBeUndefined()
+  })
+})
+
+describe("enteringIndex and enteringRow", () => {
+  // Backlog rows 40 high from 100: middles at 120, 160, 200.
+  const rows = [0, 1, 2].map((index) => ({ top: 100 + index * 40, height: 40 }))
+  const row = (top: number) => ({ top, height: 52 })
+
+  it("puts a New issue on the side of the row it is over that its own row is on", () => {
+    expect(enteringIndex(row(130), { top: 100, height: 40 }, 0)).toBe(1)
+    expect(enteringIndex(row(110), { top: 100, height: 40 }, 0)).toBe(0)
+    expect(enteringIndex(row(400), { top: 180, height: 40 }, 2)).toBe(3)
+  })
+
+  it("moves a New issue by keyboard into the backlog beside where its row was", () => {
+    // Beside the first row, between the second and third, and below the last.
+    expect(enteringRow(rows, row(100))).toBe(0)
+    expect(enteringRow(rows, row(170))).toBe(2)
+    expect(enteringRow(rows, row(400))).toBe(3)
+    expect(enteringRow([], row(100))).toBe(0)
+  })
+})
+
+describe("applyPlace", () => {
+  it("ranks a New issue between its neighbours, as the server will", () => {
+    const placed = applyPlace(backlog, place(5, 1, 2))
+    expect(backlogOf(placed)).toEqual([1, 5, 2, 3])
+    expect(planLists(placed).fresh.map((each) => each.number)).toEqual([6])
+    const rank = rankOf(placed, 5) ?? ""
+    expect(rank > "a1" && rank < "a15").toBe(true)
+    expect(placed.items.find((each) => each.number === 5)?.plan).toEqual({
+      rank,
+      sprint: null,
+      points: null,
+      epic: null,
+    })
+  })
+
+  it("ranks after the issue above and before the next rank in the organization, a sprint's too", () => {
+    const placed = applyPlace(backlog, place(3, 1, 2))
+    const rank = rankOf(placed, 3) ?? ""
+    expect(backlogOf(placed)).toEqual([1, 3, 2])
+    expect(rank > "a1" && rank < "a15").toBe(true)
+    expect(placed.items.find((each) => each.number === 3)?.plan?.points).toBe(5)
+  })
+
+  it("ranks at the top directly before the issue below", () => {
+    const placed = applyPlace(backlog, place(6, null, 1))
+    expect(backlogOf(placed)).toEqual([6, 1, 2, 3])
+    expect((rankOf(placed, 6) ?? "") < "a1").toBe(true)
+  })
+
+  it("ranks a New issue after every other without neighbours, and keeps a planned one's rank", () => {
+    const placed = applyPlace(backlog, place(6, null, null))
+    expect(backlogOf(placed)).toEqual([1, 2, 3, 6])
+    expect(applyPlace(backlog, place(2, null, null))).toEqual(backlog)
+  })
+
+  it("ranks after the last issue of the backlog when the drop has no issue below", () => {
+    const placed = applyPlace(backlog, place(1, 3, null))
+    expect(backlogOf(placed)).toEqual([2, 3, 1])
+  })
+
+  it("changes nothing when the server would refuse the placement", () => {
+    // A neighbour that is New, or in a sprint, is not in the backlog.
+    expect(applyPlace(backlog, place(5, 6, null))).toBe(backlog)
+    expect(applyPlace(backlog, place(5, 4, null))).toBe(backlog)
+    // `beforeKey` sorts before `afterKey`.
+    expect(applyPlace(backlog, place(5, 3, 1))).toBe(backlog)
+    // An issue the plan does not list.
+    expect(applyPlace(backlog, place(42, 1, 2))).toBe(backlog)
+  })
+
+  it("changes nothing beside a neighbour that shares its rank, as no rank fits between them", () => {
+    const tied = planOf([
+      item(1, planned("a1")),
+      item(2, planned("a1")),
+      item(3, planned("a3")),
+      item(5, null),
+    ])
+    expect(applyPlace(tied, place(5, 1, 2))).toBe(tied)
+    expect(applyPlace(tied, place(5, 1, null))).toBe(tied)
+  })
+})
+
+describe("placedPlan", () => {
+  it("replaces the optimistic rank with the server's", () => {
+    const placed = applyPlace(backlog, place(5, 1, 2))
+    const answered = placedPlan(placed, { key: "acme/api#5", plan: planned("a1Gz4BC2") })
+    expect(rankOf(answered, 5)).toBe("a1Gz4BC2")
+    expect(backlogOf(answered)).toEqual([1, 5, 2, 3])
+  })
+})
+
+describe("queuedPlans and placeRequest", () => {
+  const atEnd = (key: number, end: "top" | "bottom"): Placement => ({
+    key: `acme/api#${key}`,
+    target: { _tag: "End", end },
+  })
+  const between = (key: number, afterKey: number | null, beforeKey: number | null): Placement => {
+    const { afterKey: after, beforeKey: before } = place(key, afterKey, beforeKey)
+    return {
+      key: `acme/api#${key}`,
+      target: { _tag: "Between", afterKey: after, beforeKey: before },
+    }
+  }
+  /** What the server answers once it stores `placement` in `plan`. */
+  const store = (plan: Plan, placement: Placement, rank: string) => {
+    if (placeRequest(plan, placement) === undefined) throw new Error("the server answers 409")
+    return placedPlan(plan, { key: placement.key, plan: planned(rank) })
+  }
+  const neighbours = (plan: Plan, placement: Placement) => {
+    const request = placeRequest(plan, placement)
+    return request && { afterKey: request.afterKey, beforeKey: request.beforeKey }
+  }
+  /** `plan` as the page shows it with `placements`, all made on its board, on their way. */
+  const queuedPlan = (plan: Plan, placements: ReadonlyArray<Placement>) =>
+    queuedPlans(
+      new Map([["default", plan]]),
+      placements.map((placement) => ({ board: "default", placement })),
+    ).get("default") as Plan
+
+  it("shows a later move of an issue over an earlier one still saving, and sends it last", () => {
+    // #2 goes to the top, then to the bottom, while the first save is slow.
+    const first = atEnd(2, "top")
+    const second = atEnd(2, "bottom")
+    expect(backlogOf(queuedPlan(backlog, [first]))).toEqual([2, 1, 3])
+    expect(backlogOf(queuedPlan(backlog, [first, second]))).toEqual([1, 3, 2])
+    // The first answer comes; the second, still queued, keeps the issue at the bottom.
+    const stored = store(backlog, first, "a0V")
+    expect(backlogOf(stored)).toEqual([2, 1, 3])
+    expect(backlogOf(queuedPlan(stored, [second]))).toEqual([1, 3, 2])
+    // Only then is the second sent, below the issues the first left.
+    expect(neighbours(stored, second)).toEqual({ afterKey: "acme/api#3", beforeKey: null })
+    expect(backlogOf(store(stored, second, "a4V"))).toEqual([1, 3, 2])
+  })
+
+  it("sends a placement that names an issue the one before it adds once that one is stored", () => {
+    const empty = planOf([
+      item(5, null, "2026-10-03T08:00:00Z"),
+      item(6, null, "2026-10-05T08:00:00Z"),
+    ])
+    // Triage: #5, then #6, to the bottom of an empty backlog, by menu and by drag.
+    const first = atEnd(5, "bottom")
+    for (const second of [atEnd(6, "bottom"), between(6, 5, null)]) {
+      expect(backlogOf(queuedPlan(empty, [first, second]))).toEqual([5, 6])
+      const stored = store(empty, first, "a0V")
+      expect(neighbours(stored, second)).toEqual({ afterKey: "acme/api#5", beforeKey: null })
+      expect(backlogOf(store(stored, second, "a1V"))).toEqual([5, 6])
+    }
+    // Sent before #5 was stored, a drop after #5 names an issue the server does not plan yet.
+    expect(placeRequest(empty, between(6, 5, null))).toBeUndefined()
+  })
+
+  it("puts a failed placement back, keeps an end, and drops a later drop that named its issue", () => {
+    // #5 is added after #3; then #6 is dropped after #5, and #1 moved to the bottom.
+    const failed = between(5, 3, null)
+    const dropped = between(6, 5, null)
+    const moved = atEnd(1, "bottom")
+    expect(backlogOf(queuedPlan(backlog, [failed, dropped, moved]))).toEqual([2, 3, 5, 6, 1])
+    // #5 fails: it goes back to New, #6 with it, and #1 still goes to the bottom.
+    const shown = queuedPlan(backlog, [dropped, moved])
+    expect(backlogOf(shown)).toEqual([2, 3, 1])
+    expect(numbers(planLists(shown).fresh)).toEqual([6, 5])
+    expect(placeRequest(backlog, dropped)).toBeUndefined()
+    expect(neighbours(backlog, moved)).toEqual({ afterKey: "acme/api#3", beforeKey: null })
+  })
+
+  it("leaves a failed placement's notice to a later placement of the same issue on its way", () => {
+    // #2 goes to the top while the first save is slow, then to the bottom; the first fails.
+    const first = { board: "default", placement: atEnd(2, "top") }
+    const second = { board: "default", placement: atEnd(2, "bottom") }
+    const other = { board: "default", placement: atEnd(3, "top") }
+    expect(placedAgain(first, [first, second])).toBe(true)
+    expect(placedAgain(first, [first, other])).toBe(false)
+    expect(placedAgain(second, [second])).toBe(false)
+  })
+
+  it("names the neighbour whose placement before it was not saved as why a drop did not move", () => {
+    const failed = between(5, 3, null)
+    const dropped = between(6, 5, null)
+    expect(unsavedNeighbour(dropped, [failed])).toBe("acme/api#5")
+    // A drop after #6, which in turn did not move, names #6.
+    expect(unsavedNeighbour(between(2, 6, null), [failed, dropped])).toBe("acme/api#6")
+    expect(unsavedNeighbour(dropped, [between(1, 3, null)])).toBeUndefined()
+    // An end takes its neighbours when it is sent, so no failure before it moves them.
+    expect(unsavedNeighbour(atEnd(6, "bottom"), [failed])).toBeUndefined()
+  })
+
+  describe("on two boards", () => {
+    const inRepo = (repo: string, number: number, plan: CardPlan | null): PlanItem => ({
+      ...item(number, plan),
+      key: `acme/${repo}#${number}`,
+      repo,
+      url: `https://forgejo.example/acme/${repo}/issues/${number}`,
+    })
+    // The api board lists api's issues. The default board lists mobile's too, and mobile#53
+    // ranks after every api issue.
+    const onApi = planOf([
+      inRepo("api", 1, planned("a1")),
+      inRepo("api", 2, planned("a3")),
+      inRepo("api", 64, null),
+    ])
+    const onDefault = planOf([
+      ...onApi.items,
+      inRepo("mobile", 53, planned("a5")),
+      inRepo("mobile", 54, null),
+    ])
+    const plans = new Map([
+      ["api", onApi],
+      ["default", onDefault],
+    ])
+    const backlogKeys = (plan: Plan | undefined) =>
+      plan === undefined ? undefined : keys(planLists(plan).backlog)
+    const toBottomOnApi = {
+      board: "api",
+      placement: { key: "acme/api#64", target: { _tag: "End", end: "bottom" } },
+    } as const
+
+    it("shows a placement on another board between the neighbours it is sent with", () => {
+      const shown = queuedPlans(plans, [toBottomOnApi])
+      expect(backlogKeys(shown.get("api"))).toEqual(["acme/api#1", "acme/api#2", "acme/api#64"])
+      expect(neighbours(onApi, toBottomOnApi.placement)).toEqual({
+        afterKey: "acme/api#2",
+        beforeKey: null,
+      })
+      // Directly after api#2 in the organization's order is before mobile#53, where the server's
+      // answer keeps it.
+      const order = ["acme/api#1", "acme/api#2", "acme/api#64", "acme/mobile#53"]
+      expect(backlogKeys(shown.get("default"))).toEqual(order)
+      const answered = placedPlan(onDefault, { key: "acme/api#64", plan: planned("a4") })
+      expect(backlogKeys(answered)).toEqual(order)
+      // A drop on the default board right below it, made while it is saving, stacks on it.
+      const below = {
+        board: "default",
+        placement: {
+          key: "acme/mobile#54",
+          target: { _tag: "Between", afterKey: "acme/api#64", beforeKey: "acme/mobile#53" },
+        },
+      } as const
+      expect(backlogKeys(queuedPlans(plans, [toBottomOnApi, below]).get("default"))).toEqual([
+        "acme/api#1",
+        "acme/api#2",
+        "acme/api#64",
+        "acme/mobile#54",
+        "acme/mobile#53",
+      ])
+    })
+
+    it("leaves an issue in place where its neighbours are not listed or its board is not at hand", () => {
+      const afterMobile = {
+        board: "default",
+        placement: {
+          key: "acme/api#64",
+          target: { _tag: "Between", afterKey: "acme/mobile#53", beforeKey: null },
+        },
+      } as const
+      const shown = queuedPlans(plans, [afterMobile])
+      expect(backlogKeys(shown.get("default"))).toEqual([
+        "acme/api#1",
+        "acme/api#2",
+        "acme/mobile#53",
+        "acme/api#64",
+      ])
+      expect(shown.get("api")).toBe(onApi)
+      const withoutApi = new Map([["default", onDefault]])
+      expect(queuedPlans(withoutApi, [toBottomOnApi]).get("default")).toBe(onDefault)
+    })
+  })
+
+  it("resolves an end against the backlog without the issue, and an issue the plan lost to nothing", () => {
+    expect(neighbours(backlog, atEnd(1, "top"))).toEqual({
+      afterKey: null,
+      beforeKey: "acme/api#2",
+    })
+    expect(neighbours(backlog, atEnd(5, "top"))).toEqual({
+      afterKey: null,
+      beforeKey: "acme/api#1",
+    })
+    expect(placeRequest(backlog, atEnd(42, "top"))).toBeUndefined()
+    expect(placeRequest(backlog, atEnd(5, "bottom"))).toEqual({
+      org: "acme",
+      repo: "api",
+      number: 5,
+      fromSprint: null,
+      toSprint: null,
+      afterKey: "acme/api#3",
+      beforeKey: null,
+    })
+  })
+})
+
+describe("placeScope", () => {
+  it("queues an organization's placements together however the address spells its name", () => {
+    expect(placeScope("ACME")).toEqual(placeScope("acme"))
+    expect(placeScope("acme")).not.toEqual(placeScope("acme-labs"))
+  })
+})
+
+describe("findPlanPreview and planPreviewMiss", () => {
+  it("finds an issue in its list whatever the case, with its place", () => {
+    const lists = planLists(backlog)
+    expect(findPlanPreview("acme", lists, "ACME/Api#2")).toMatchObject({
+      issue: { key: "acme/api#2", owner: "acme", repo: "api", number: 2, kind: "issue" },
+      list: "backlog",
+      index: 1,
+      count: 3,
+    })
+    expect(findPlanPreview("acme", lists, "acme/api#5")).toMatchObject({
+      list: "fresh",
+      index: 1,
+      count: 2,
+    })
+    // An issue in another board's sprint is in neither list.
+    expect(findPlanPreview("acme", lists, "acme/api#4")).toBeUndefined()
+  })
+
+  it("closes a preview the plan does not list, unless a repository failed to load", () => {
+    expect(planPreviewMiss(backlog, "acme/api#77")).toEqual({
+      title: "acme/api#77 is not in this plan",
+      detail: "It may be closed, a pull request, or in a repository the board does not show.",
+    })
+    expect(
+      planPreviewMiss({ ...backlog, failedRepos: [{ repo: "api", message: "down" }] }, "x"),
+    ).toBeNull()
+  })
+})

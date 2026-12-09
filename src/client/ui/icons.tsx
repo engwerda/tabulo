@@ -56,6 +56,12 @@ export const PlusIcon = ({ className }: IconProps) => (
     <path d="M8 3v10M3 8h10" />
   </Stroke>
 )
+/** The backlog's ranked lines with a plus: add to the backlog. */
+export const BacklogAddIcon = ({ className }: IconProps) => (
+  <Stroke className={className}>
+    <path d="M2.5 4h11M2.5 8h6M2.5 12h4M12 8.5v5M9.5 11h5" />
+  </Stroke>
+)
 export const XIcon = ({ className }: IconProps) => (
   <Stroke className={className}>
     <path d="m4 4 8 8M12 4l-8 8" />
@@ -317,5 +323,13 @@ export const EnterIcon = ({ className }: IconProps) => (
 export const SortIcon = ({ className }: IconProps) => (
   <Stroke className={className}>
     <path d="M2.75 4.25h10.5M4.75 8h6.5M6.75 11.75h2.5" />
+  </Stroke>
+)
+
+/** A tray that new issues arrive in. */
+export const InboxIcon = ({ className }: IconProps) => (
+  <Stroke className={className}>
+    <path d="M2.25 9h3l1 1.75h3.5l1-1.75h3" />
+    <path d="M4.1 3.25h7.8a1 1 0 0 1 .95.68l1.4 4.22v3.6a1 1 0 0 1-1 1H2.75a1 1 0 0 1-1-1v-3.6l1.4-4.22a1 1 0 0 1 .95-.68z" />
   </Stroke>
 )

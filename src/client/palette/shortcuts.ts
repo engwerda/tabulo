@@ -5,6 +5,7 @@ export type ShortcutId =
   | "shortcuts"
   | "go-dashboard"
   | "go-board"
+  | "go-plan"
   | "go-insights"
   | "go-epics"
 
@@ -44,6 +45,12 @@ export const SHORTCUTS: ReadonlyArray<Shortcut> = [
     group: "Go to",
     label: "Board",
     trigger: { type: "sequence", keys: ["g", "b"] },
+  },
+  {
+    id: "go-plan",
+    group: "Go to",
+    label: "Plan",
+    trigger: { type: "sequence", keys: ["g", "p"] },
   },
   {
     id: "go-insights",

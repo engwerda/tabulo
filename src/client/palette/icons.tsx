@@ -32,6 +32,11 @@ const GLYPHS = {
       <rect x="14" y="3.5" width="3" height="10.5" rx="1.25" />
     </>
   ),
+  plan: (
+    <>
+      <path d="M3.5 5h13M3.5 10h9.5M3.5 15h5.5" />
+    </>
+  ),
   insights: (
     <>
       <path d="M3.5 3.5v13h13" />
