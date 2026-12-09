@@ -13,7 +13,7 @@ import {
   placeScope,
   planLists,
   planPreviewMiss,
-  queuedPlan,
+  queuedPlans,
   tabStop,
 } from "../src/client/plan/plan-view.ts"
 import type { CardPlan, Plan, PlanItem } from "../src/shared/api.ts"
@@ -263,7 +263,7 @@ describe("placedPlan", () => {
   })
 })
 
-describe("queuedPlan and placeRequest", () => {
+describe("queuedPlans and placeRequest", () => {
   const atEnd = (key: number, end: "top" | "bottom"): Placement => ({
     key: `acme/api#${key}`,
     target: { _tag: "End", end },
@@ -284,6 +284,12 @@ describe("queuedPlan and placeRequest", () => {
     const request = placeRequest(plan, placement)
     return request && { afterKey: request.afterKey, beforeKey: request.beforeKey }
   }
+  /** `plan` as the page shows it with `placements`, all made on its board, on their way. */
+  const queuedPlan = (plan: Plan, placements: ReadonlyArray<Placement>) =>
+    queuedPlans(
+      new Map([["default", plan]]),
+      placements.map((placement) => ({ board: "default", placement })),
+    ).get("default") as Plan
 
   it("shows a later move of an issue over an earlier one still saving, and sends it last", () => {
     // #2 goes to the top, then to the bottom, while the first save is slow.
@@ -329,6 +335,87 @@ describe("queuedPlan and placeRequest", () => {
     expect(numbers(planLists(shown).fresh)).toEqual([6, 5])
     expect(placeRequest(backlog, dropped)).toBeUndefined()
     expect(neighbours(backlog, moved)).toEqual({ afterKey: "acme/api#3", beforeKey: null })
+  })
+
+  describe("on two boards", () => {
+    const inRepo = (repo: string, number: number, plan: CardPlan | null): PlanItem => ({
+      ...item(number, plan),
+      key: `acme/${repo}#${number}`,
+      repo,
+      url: `https://forgejo.example/acme/${repo}/issues/${number}`,
+    })
+    // The api board lists api's issues. The default board lists mobile's too, and mobile#53
+    // ranks after every api issue.
+    const onApi = planOf([
+      inRepo("api", 1, planned("a1")),
+      inRepo("api", 2, planned("a3")),
+      inRepo("api", 64, null),
+    ])
+    const onDefault = planOf([
+      ...onApi.items,
+      inRepo("mobile", 53, planned("a5")),
+      inRepo("mobile", 54, null),
+    ])
+    const plans = new Map([
+      ["api", onApi],
+      ["default", onDefault],
+    ])
+    const backlogKeys = (plan: Plan | undefined) =>
+      plan === undefined ? undefined : keys(planLists(plan).backlog)
+    const toBottomOnApi = {
+      board: "api",
+      placement: { key: "acme/api#64", target: { _tag: "End", end: "bottom" } },
+    } as const
+
+    it("shows a placement on another board between the neighbours it is sent with", () => {
+      const shown = queuedPlans(plans, [toBottomOnApi])
+      expect(backlogKeys(shown.get("api"))).toEqual(["acme/api#1", "acme/api#2", "acme/api#64"])
+      expect(neighbours(onApi, toBottomOnApi.placement)).toEqual({
+        afterKey: "acme/api#2",
+        beforeKey: null,
+      })
+      // Directly after api#2 in the organization's order is before mobile#53, where the server's
+      // answer keeps it.
+      const order = ["acme/api#1", "acme/api#2", "acme/api#64", "acme/mobile#53"]
+      expect(backlogKeys(shown.get("default"))).toEqual(order)
+      const answered = placedPlan(onDefault, { key: "acme/api#64", plan: planned("a4") })
+      expect(backlogKeys(answered)).toEqual(order)
+      // A drop on the default board right below it, made while it is saving, stacks on it.
+      const below = {
+        board: "default",
+        placement: {
+          key: "acme/mobile#54",
+          target: { _tag: "Between", afterKey: "acme/api#64", beforeKey: "acme/mobile#53" },
+        },
+      } as const
+      expect(backlogKeys(queuedPlans(plans, [toBottomOnApi, below]).get("default"))).toEqual([
+        "acme/api#1",
+        "acme/api#2",
+        "acme/api#64",
+        "acme/mobile#54",
+        "acme/mobile#53",
+      ])
+    })
+
+    it("leaves an issue in place where its neighbours are not listed or its board is not at hand", () => {
+      const afterMobile = {
+        board: "default",
+        placement: {
+          key: "acme/api#64",
+          target: { _tag: "Between", afterKey: "acme/mobile#53", beforeKey: null },
+        },
+      } as const
+      const shown = queuedPlans(plans, [afterMobile])
+      expect(backlogKeys(shown.get("default"))).toEqual([
+        "acme/api#1",
+        "acme/api#2",
+        "acme/mobile#53",
+        "acme/api#64",
+      ])
+      expect(shown.get("api")).toBe(onApi)
+      const withoutApi = new Map([["default", onDefault]])
+      expect(queuedPlans(withoutApi, [toBottomOnApi]).get("default")).toBe(onDefault)
+    })
   })
 
   it("resolves an end against the backlog without the issue, and an issue the plan lost to nothing", () => {

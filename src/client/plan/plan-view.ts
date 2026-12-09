@@ -207,17 +207,31 @@ export const resolvePlace = (plan: Plan, { key, target }: Placement): PlannedPla
   return placedItemPlan(plan, place) === undefined ? undefined : place
 }
 
+/** A placement on its way to the server, made on the plan of `board`. */
+export type QueuedPlacement = { readonly board: string; readonly placement: Placement }
+
 /**
- * The plan the page shows: `plan`, as the server last answered, with the placements still on
- * their way applied in the order the member made them. The server stores them one at a time in
- * that order, so each one ranks among the plans the ones before it leave. A placement that no
- * longer fits leaves its issue where it was.
+ * The plans the page shows: `plans`, keyed by board, as the server last answered, with the
+ * placements still on their way applied in the order the member made them. The server stores
+ * them one at a time in that order, so each one takes the neighbours it resolves to on the plan
+ * of the board it was made on, as the placements before it leave that plan. A plan that lists
+ * those neighbours shows the issue between them. A plan that does not, a placement whose board's
+ * plan is not at hand, and a placement that no longer fits leave the issue where it was until
+ * the server answers.
  */
-export const queuedPlan = (plan: Plan, queue: ReadonlyArray<Placement>): Plan =>
-  queue.reduce((shown, placement) => {
-    const place = resolvePlace(shown, placement)
-    return place === undefined ? shown : applyPlace(shown, place)
-  }, plan)
+export const queuedPlans = (
+  plans: ReadonlyMap<string, Plan>,
+  queue: ReadonlyArray<QueuedPlacement>,
+): ReadonlyMap<string, Plan> => {
+  const shown = new Map(plans)
+  for (const { board, placement } of queue) {
+    const madeOn = shown.get(board)
+    const place = madeOn === undefined ? undefined : resolvePlace(madeOn, placement)
+    if (place === undefined) continue
+    for (const [id, plan] of shown) shown.set(id, applyPlace(plan, place))
+  }
+  return shown
+}
 
 /**
  * The request for a placement, resolved against `plan` once the placements before it are stored:

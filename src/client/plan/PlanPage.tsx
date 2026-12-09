@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query"
-import { lazy, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
 import {
   DEFAULT_BOARD_ID,
@@ -60,7 +60,8 @@ import {
   planLists,
   planPreviewMiss,
   planQueryKey,
-  queuedPlan,
+  type QueuedPlacement,
+  queuedPlans,
 } from "./plan-view.ts"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
 
@@ -73,12 +74,10 @@ const LANDED_MS = 1600
 
 /**
  * A placement on its way to the server. The organization's placements go one at a time in the
- * order the member made them, and each one's request is resolved when its turn comes.
+ * order the member made them, and each one's request is resolved when its turn comes, on the
+ * plan of the board it was made on.
  */
-type PlaceWrite = {
-  /** The board whose plan the member placed it on. */
-  readonly board: string
-  readonly placement: Placement
+type PlaceWrite = QueuedPlacement & {
   /** The issue as the member saw it. */
   readonly shown: PlanItem
   /** The request as the page showed the plan, for when that plan has left the cache. */
@@ -189,18 +188,26 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     filters: { mutationKey: placeKey, status: "pending" },
     select: (mutation) => mutation.state.variables as PlaceWrite,
   })
+  /**
+   * This board's plan as the page shows it: `answered` with the placements in `writes` on their
+   * way, each placed as the plan of the board it was made on will send it.
+   */
+  const withWrites = useCallback(
+    (answered: Plan | undefined, writes: ReadonlyArray<PlaceWrite>) => {
+      if (answered === undefined) return undefined
+      const plans = new Map<string, Plan>()
+      for (const { board } of writes) {
+        const cached = queryClient.getQueryData<Plan>(planQueryKey(org, board))
+        if (cached !== undefined) plans.set(board, cached)
+      }
+      plans.set(boardId, answered)
+      return queuedPlans(plans, writes).get(boardId)
+    },
+    [queryClient, org, boardId],
+  )
   // A plan that answered 404 keeps its last answer in the cache, which nothing may act on.
   const answered = isNotFound(plan.error) ? undefined : plan.data
-  const data = useMemo(
-    () =>
-      answered === undefined
-        ? undefined
-        : queuedPlan(
-            answered,
-            queued.map((write) => write.placement),
-          ),
-    [answered, queued],
-  )
+  const data = useMemo(() => withWrites(answered, queued), [withWrites, answered, queued])
   const lists = useMemo(() => (data === undefined ? undefined : planLists(data)), [data])
   const boardMissing = plan.error instanceof RequestFailed && plan.error.code === "board_not_found"
   const orgMissing =
@@ -328,23 +335,24 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     },
   })
 
-  /** The plan as the page shows it now, with every placement on its way. */
-  const shownPlan = () => {
-    const cached = queryClient.getQueryData<Plan>(planKey)
-    if (cached === undefined) return undefined
-    const pending = queryClient
+  /** The placements on their way now, in the order the member made them. */
+  const pendingWrites = () =>
+    queryClient
       .getMutationCache()
       .findAll({ mutationKey: placeKey, status: "pending" })
-      .map((mutation) => (mutation.state.variables as PlaceWrite).placement)
-    return queuedPlan(cached, pending)
-  }
+      .map((mutation) => mutation.state.variables as PlaceWrite)
+
+  /** The plan as the page shows it now, with every placement on its way. */
+  const shownPlan = (writes = pendingWrites()) =>
+    withWrites(queryClient.getQueryData<Plan>(planKey), writes)
 
   /**
    * Shows the placement at once and queues it behind the organization's other placements; a
    * refusal puts the issue back. False when it did not start.
    */
   const startPlace = (placement: Placement) => {
-    const shown = shownPlan()
+    const writes = pendingWrites()
+    const shown = shownPlan(writes)
     const item = shown?.items.find((each) => each.key === placement.key)
     if (shown === undefined || item === undefined) return false
     const request = placeRequest(shown, placement)
