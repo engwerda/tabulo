@@ -1,0 +1,1103 @@
+-- checks.sql: every invariant of schema.sql, exercised through the statements PlanStore runs
+-- (statements/*.sql, read here unchanged). run-checks.sh feeds sqlite3 with
+-- `PRAGMA foreign_keys = ON;`, migrations/0004_boards.sql, schema.sql, then this file.
+--
+-- Each check runs a statement, then records whether the database is in the state the invariant
+-- requires. A statement that must fail on a constraint prints sqlite3's error just above its
+-- check line. A batch (two statements in one D1 batch) runs here between BEGIN and COMMIT.
+-- Ids are AUTOINCREMENT from 1, so the fixtures below know them. A check whose condition is NULL
+-- fails, so a missing row cannot pass for a matching one.
+
+.bail off
+.mode list
+.headers off
+CREATE TEMP TABLE result (name TEXT NOT NULL, ok INTEGER);
+
+INSERT INTO boards VALUES ('acme', 'team0001', 'Team', '["web"]', '[]', '[]', 1, 0, 'ada');
+INSERT INTO boards VALUES ('acme', 'cap00001', 'Cap', '["web"]', '[]', '[]', 1, 0, 'ada');
+INSERT INTO boards VALUES ('acme', 'gone0001', 'Gone', '["web"]', '[]', '[]', 1, 0, 'ada');
+
+SELECT '== Sprints';
+
+-- Sprint 1: default board, planned.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "'default'"
+.parameter set ?3 "'Sprint 1'"
+.parameter set ?4 "'2026-12-01'"
+.parameter set ?5 "'2026-12-14'"
+.parameter set ?6 1000
+.parameter set ?7 "'ada'"
+.output discard.tmp
+.read statements/sprint-create.sql
+.output stdout
+INSERT INTO result SELECT 'S1 a sprint on the unchanged default board is added, planned, at version 1',
+  count(*) = 1 FROM sprints
+  WHERE id = 1 AND org = 'acme' AND board_id = 'default' AND state = 'planned' AND version = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- Sprint 2: default board, planned.
+.parameter set ?3 "'Sprint 2'"
+.parameter set ?4 "'2026-12-15'"
+.parameter set ?5 "'2026-12-28'"
+.output discard.tmp
+.read statements/sprint-create.sql
+.output stdout
+-- Sprint 3: a stored board.
+.parameter set ?2 "'team0001'"
+.parameter set ?3 "'Team 1'"
+.output discard.tmp
+.read statements/sprint-create.sql
+.output stdout
+INSERT INTO result SELECT 'S1 a sprint on a stored board is added',
+  count(*) = 1 FROM sprints WHERE id = 3 AND board_id = 'team0001'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+.parameter set ?2 "'nope0001'"
+.output discard.tmp
+.read statements/sprint-create.sql
+.output stdout
+INSERT INTO result SELECT 'S1 a sprint on a board the organization does not have is refused',
+  count(*) = 0 FROM sprints WHERE board_id = 'nope0001'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+.parameter set ?1 "'other'"
+.parameter set ?2 "'team0001'"
+.output discard.tmp
+.read statements/sprint-create.sql
+.output stdout
+INSERT INTO result SELECT 'S1 another organization cannot use a board id it does not have',
+  count(*) = 0 FROM sprints WHERE org = 'other'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- S2: cap00001 has 19 open sprints and one closed one; the 20th open is added, the 21st refused.
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 19)
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+SELECT 'acme', 'cap00001', 'Cap ' || i, '2027-01-01', '2027-01-14', 'planned', 1, 0, 'ada' FROM n;
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, closed_at, done_issues,
+  done_points, version, updated_at, updated_by)
+VALUES ('acme', 'cap00001', 'Old', '2026-01-01', '2026-01-14', 'closed', 5, 4, 7, 2, 0, 'ada');
+.parameter set ?1 "'acme'"
+.parameter set ?2 "'cap00001'"
+.parameter set ?3 "'Cap 20'"
+.output discard.tmp
+.read statements/sprint-create.sql
+.output stdout
+INSERT INTO result SELECT 'S2 the 20th planned or active sprint of a board is added; closed ones do not count',
+  count(*) = 20 FROM sprints WHERE board_id = 'cap00001' AND state <> 'closed'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 "'Cap 21'"
+.output discard.tmp
+.read statements/sprint-create.sql
+.output stdout
+INSERT INTO result SELECT 'S2 the 21st planned or active sprint of a board is refused',
+  count(*) = 0 FROM sprints WHERE name = 'Cap 21'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- S3: the CHECKs refuse bad names, days, and board ids (each insert below prints an error).
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Bad day', '2026-02-30', '2026-03-10', 'planned', 1, 0, 'ada');
+INSERT INTO result SELECT 'S3 2026-02-30 is not a calendar day', count(*) = 0 FROM sprints
+  WHERE name = 'Bad day' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Bad form', '2026-3-1', '2026-03-10', 'planned', 1, 0, 'ada');
+INSERT INTO result SELECT 'S3 a day must be written YYYY-MM-DD', count(*) = 0 FROM sprints
+  WHERE name = 'Bad form' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Backwards', '2026-03-10', '2026-03-09', 'planned', 1, 0, 'ada');
+INSERT INTO result SELECT 'S3 the last day is not before the first', count(*) = 0 FROM sprints
+  WHERE name = 'Backwards' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'One day', '2026-03-10', '2026-03-10', 'planned', 1, 0, 'ada');
+INSERT INTO result SELECT 'S3 a one-day sprint is allowed', count(*) = 1 FROM sprints
+  WHERE name = 'One day' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+DELETE FROM sprints WHERE name = 'One day';
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('acme', 'default', '', '2026-03-10', '2026-03-11', 'planned', 1, 0, 'ada');
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('acme', 'default', printf('%.61c', 'x'), '2026-03-10', '2026-03-11', 'planned', 1, 0, 'ada');
+INSERT INTO result SELECT 'S3 a name has 1 to 60 characters', count(*) = 0 FROM sprints
+  WHERE name = '' OR length(name) > 60 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('acme', 'Team-001', 'Bad board', '2026-03-10', '2026-03-11', 'planned', 1, 0, 'ada');
+INSERT INTO result SELECT 'S3 a board id is default or 8 lowercase letters and digits', count(*) = 0
+  FROM sprints WHERE name = 'Bad board' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- S4: states and closed_at.
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Done?', '2026-03-10', '2026-03-11', 'done', 1, 0, 'ada');
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, done_issues, done_points,
+  version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Closed, no time', '2026-03-10', '2026-03-11', 'closed', 0, 0, 1, 0, 'ada');
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, closed_at, version, updated_at,
+  updated_by)
+VALUES ('acme', 'default', 'Planned, closed time', '2026-03-10', '2026-03-11', 'planned', 9, 1, 0, 'ada');
+INSERT INTO result SELECT 'S4 a sprint is planned, active, or closed, with closed_at exactly when closed',
+  count(*) = 0 FROM sprints WHERE name IN ('Done?', 'Closed, no time', 'Planned, closed time')
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- S4: the frozen totals. A closed sprint has both, an open one neither (each insert below prints
+-- an error), and they are whole numbers from 0.
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, closed_at, done_issues,
+  done_points, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Closed, no count', '2026-03-10', '2026-03-11', 'closed', 9, NULL, 0, 1, 0, 'ada');
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, closed_at, done_issues,
+  done_points, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Closed, no points', '2026-03-10', '2026-03-11', 'closed', 9, 0, NULL, 1, 0, 'ada');
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, closed_at, done_issues,
+  done_points, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Planned, totals', '2026-03-10', '2026-03-11', 'planned', NULL, 0, 0, 1, 0, 'ada');
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, closed_at, done_issues,
+  done_points, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Active, points', '2026-03-10', '2026-03-11', 'active', NULL, NULL, 0, 1, 0, 'ada');
+INSERT INTO result SELECT 'S4 a sprint has done_issues and done_points exactly when closed',
+  count(*) = 0 FROM sprints
+  WHERE name IN ('Closed, no count', 'Closed, no points', 'Planned, totals', 'Active, points')
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, closed_at, done_issues,
+  done_points, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Negative', '2026-03-10', '2026-03-11', 'closed', 9, -1, 0, 1, 0, 'ada');
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, closed_at, done_issues,
+  done_points, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Fraction', '2026-03-10', '2026-03-11', 'closed', 9, 1, 2.5, 1, 0, 'ada');
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, closed_at, done_issues,
+  done_points, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Text', '2026-03-10', '2026-03-11', 'closed', 9, 'two', 0, 1, 0, 'ada');
+INSERT INTO result SELECT 'S4 the totals are whole numbers from 0', count(*) = 0 FROM sprints
+  WHERE name IN ('Negative', 'Fraction', 'Text') RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, closed_at, done_issues,
+  done_points, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Closed, zero', '2026-03-10', '2026-03-11', 'closed', 9, 0, 0, 1, 0, 'ada');
+INSERT INTO result SELECT 'S4 a closed sprint with zero issues and zero points is allowed', count(*) = 1
+  FROM sprints WHERE name = 'Closed, zero' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+DELETE FROM sprints WHERE name = 'Closed, zero';
+
+-- S5, S6, S7: start.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')"
+.parameter set ?3 2000
+.parameter set ?4 "'ada'"
+.parameter set ?5 7
+.output discard.tmp
+.read statements/sprint-start.sql
+.output stdout
+INSERT INTO result SELECT 'S7 a start with a stale version changes nothing', state = 'planned' AND version = 1
+  FROM sprints WHERE name = 'Sprint 1' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 1
+.output discard.tmp
+.read statements/sprint-start.sql
+.output stdout
+INSERT INTO result SELECT 'S6 a planned sprint starts and its version goes up by 1',
+  state = 'active' AND version = 2 FROM sprints WHERE name = 'Sprint 1'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.output discard.tmp
+.read statements/sprint-start.sql
+.output stdout
+INSERT INTO result SELECT 'S6 an active sprint does not start again', version = 2 FROM sprints
+  WHERE name = 'Sprint 1' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2')"
+.parameter set ?5 1
+.output discard.tmp
+.read statements/sprint-start.sql
+.output stdout
+INSERT INTO result SELECT 'S5 a second sprint of the board does not start while one is active',
+  state = 'planned' FROM sprints WHERE name = 'Sprint 2' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+UPDATE sprints SET state = 'active' WHERE name = 'Sprint 2';
+INSERT INTO result SELECT 'S5 the sprints_active index refuses a second active sprint written directly',
+  (SELECT count(*) FROM sprints WHERE org = 'acme' AND board_id = 'default' AND state = 'active') = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Team 1')"
+.output discard.tmp
+.read statements/sprint-start.sql
+.output stdout
+INSERT INTO result SELECT 'S5 another board starts its own sprint meanwhile', state = 'active'
+  FROM sprints WHERE name = 'Team 1' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- S6, S7: update.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2')"
+.parameter set ?3 "'Sprint 2 renamed'"
+.parameter set ?4 "'2026-12-15'"
+.parameter set ?5 "'2026-12-29'"
+.parameter set ?6 3000
+.parameter set ?7 "'ada'"
+.parameter set ?8 9
+.output discard.tmp
+.read statements/sprint-update.sql
+.output stdout
+INSERT INTO result SELECT 'S7 an update with a stale version changes nothing', count(*) = 1
+  FROM sprints WHERE name = 'Sprint 2' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?8 1
+.output discard.tmp
+.read statements/sprint-update.sql
+.output stdout
+INSERT INTO result SELECT 'S7 an update at the current version renames and adds 1',
+  name = 'Sprint 2 renamed' AND ends_on = '2026-12-29' AND version = 2 FROM sprints WHERE name = 'Sprint 2 renamed'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Old')"
+.parameter set ?8 2
+.output discard.tmp
+.read statements/sprint-update.sql
+.output stdout
+INSERT INTO result SELECT 'S6 a closed sprint does not change', version = 2 AND ends_on = '2026-01-14' FROM sprints WHERE name = 'Old'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+SELECT '== Plans and placement';
+-- Repositories: 11 is acme/web, 12 is acme/api. On the default board, Sprint 1 is active and
+-- Sprint 2 renamed is planned. Old is a closed sprint of cap00001.
+
+-- P6, P7: place.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 11
+.parameter set ?3 1
+.parameter set ?4 "'a0'"
+.parameter set ?5 NULL
+.parameter set ?6 NULL
+.parameter set ?7 4000
+.parameter set ?8 "'ada'"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P6 a New issue placed in the backlog gets a plan', sprint_id IS NULL
+  AND rank = 'a0' FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?4 "'a1'"
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P7 a backlog issue placed in a planned sprint joins it',
+  sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 2 renamed') AND rank = 'a1'
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?4 "'a2'"
+.parameter set ?5 NULL
+.parameter set ?6 NULL
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P6 a placement that thinks the issue is in the backlog leaves it in its sprint',
+  sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 2 renamed') AND rank = 'a1'
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?6 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P6 a placement from the wrong sprint changes nothing',
+  sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 2 renamed')
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?6 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P6 a placement from the sprint it is in moves it to the active sprint',
+  sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 1') AND rank = 'a2'
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 2
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P6 an issue without a plan that the client showed in a sprint gets none',
+  count(*) = 0 FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Old')"
+.parameter set ?6 NULL
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P7 nothing joins a closed sprint', count(*) = 0 FROM issue_plans
+  WHERE org = 'acme' AND repo_id = 11 AND number = 2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('other', 'default', 'Other org', '2026-12-01', '2026-12-14', 'planned', 1, 0, 'eve');
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'other' AND name = 'Other org')"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P7 nothing joins a sprint of another organization', count(*) = 0
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+SELECT 'acme', 11, 2, 'b0', id, 0, 'ada' FROM sprints WHERE org = 'other' AND name = 'Other org';
+INSERT INTO result SELECT 'P3 the foreign key refuses a sprint of another organization written directly',
+  count(*) = 0 FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- P6: an issue whose sprint closed is in the backlog, so a placement from the backlog moves it.
+INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+SELECT 'acme', 12, 9, 'a5', id, 0, 'ada' FROM sprints WHERE org = 'acme' AND name = 'Old';
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 12
+.parameter set ?3 9
+.parameter set ?4 "'a6'"
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
+.parameter set ?6 NULL
+.parameter set ?7 4100
+.parameter set ?8 "'ada'"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P6 an issue of a closed sprint is in the backlog and can be placed from there',
+  sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 2 renamed')
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 12 AND number = 9
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- P8: Sprint 2 renamed holds 200 issues (12#101 to 12#300); a 201st is refused, a member
+-- reorders.
+DELETE FROM issue_plans WHERE org = 'acme' AND repo_id = 12 AND number = 9;
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+SELECT 'acme', 12, 100 + i, 'c' || i, (SELECT id FROM sprints WHERE name = 'Sprint 2 renamed'),
+  0, 'ada' FROM n;
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 11
+.parameter set ?3 3
+.parameter set ?4 "'a3'"
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
+.parameter set ?6 NULL
+.parameter set ?7 4200
+.parameter set ?8 "'ada'"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P8 a sprint with 200 issues takes no 201st',
+  (SELECT count(*) FROM issue_plans WHERE sprint_id = ?5) = 200
+  AND (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 3) = 0
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 12
+.parameter set ?3 101
+.parameter set ?4 "'c0'"
+.parameter set ?6 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P8 an issue of a full sprint can still move within it', rank = 'c0'
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 12 AND number = 101
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- P1, P4, P5: the primary key and the CHECKs.
+INSERT INTO issue_plans (org, repo_id, number, rank, updated_at, updated_by)
+VALUES ('acme', 11, 1, 'z0', 0, 'ada');
+INSERT INTO result SELECT 'P1 an issue has one plan per organization', count(*) = 1 FROM issue_plans
+  WHERE org = 'acme' AND repo_id = 11 AND number = 1 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO issue_plans (org, repo_id, number, rank, updated_at, updated_by)
+VALUES ('other', 11, 1, 'a0', 0, 'eve');
+INSERT INTO result SELECT 'P1 another organization keeps its own plan of the same issue', count(*) = 1
+  FROM issue_plans WHERE org = 'other' AND repo_id = 11 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO issue_plans (org, repo_id, number, rank, updated_at, updated_by)
+VALUES ('acme', 11, 40, '', 0, 'ada');
+INSERT INTO issue_plans (org, repo_id, number, rank, updated_at, updated_by)
+VALUES ('acme', 11, 41, 'a-1', 0, 'ada');
+INSERT INTO result SELECT 'P4 a rank is a non-empty base-62 key', count(*) = 0 FROM issue_plans
+  WHERE org = 'acme' AND number IN (40, 41) RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO issue_plans (org, repo_id, number, rank, points, updated_at, updated_by)
+VALUES ('acme', 11, 42, 'a0', 101, 0, 'ada');
+INSERT INTO issue_plans (org, repo_id, number, rank, points, updated_at, updated_by)
+VALUES ('acme', 11, 43, 'a0', -1, 0, 'ada');
+INSERT INTO issue_plans (org, repo_id, number, rank, points, updated_at, updated_by)
+VALUES ('acme', 11, 44, 'a0', 2.5, 0, 'ada');
+INSERT INTO issue_plans (org, repo_id, number, rank, points, updated_at, updated_by)
+VALUES ('acme', 11.5, 45, 'a0', NULL, 0, 'ada');
+INSERT INTO result SELECT 'P5 points are whole numbers from 0 to 100, and ids are whole numbers',
+  count(*) = 0 FROM issue_plans WHERE org = 'acme' AND number IN (42, 43, 44, 45)
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 11
+.parameter set ?3 46
+.parameter set ?4 "'d0'"
+.parameter set ?5 8
+.parameter set ?6 4300
+.parameter set ?7 "'ada'"
+.output discard.tmp
+.read statements/plan-points.sql
+.output stdout
+INSERT INTO result SELECT 'P5 an estimate gives a New issue a plan with the rank it is given',
+  points = 8 AND rank = 'd0' AND sprint_id IS NULL
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 46
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 1
+.parameter set ?5 0
+.output discard.tmp
+.read statements/plan-points.sql
+.output stdout
+INSERT INTO result SELECT 'P5 an estimate of a planned issue keeps its rank and sprint',
+  points = 0 AND rank = 'a2' AND sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 1')
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+SELECT '== Closing a sprint';
+-- Sprint 1 (active, version 2) holds 11#1 (open), and gets 11#3 (open, 5 points), 11#4 (open),
+-- 11#5 (closed, 3 points), 11#6 (closed, no estimate), 11#9 (closed, 20 points), and 13#7 (8
+-- points, in a repository the closer cannot read). The closer reads 11#5, 11#6, 11#9, and 11#77,
+-- which has no plan, as closed. Sprint 3 is a planned sprint of the default board; Team 2 is a
+-- planned sprint of team0001. Sprint 2 renamed holds 200 issues.
+INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, updated_at, updated_by)
+SELECT 'acme', json_extract(value, '$[0]'), json_extract(value, '$[1]'),
+  'e' || json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+  (SELECT id FROM sprints WHERE name = 'Sprint 1'), 0, 'ada'
+FROM json_each('[[11,3,5],[11,4,null],[11,5,3],[11,6,null],[11,9,20],[13,7,8]]');
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('acme', 'default', 'Sprint 3', '2026-12-29', '2027-01-11', 'planned', 1, 0, 'ada');
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('acme', 'team0001', 'Team 2', '2026-12-29', '2027-01-11', 'planned', 1, 0, 'ada');
+
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')"
+.parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3')"
+.parameter set ?4 "'[[11,5],[11,6],[11,9],[11,77]]'"
+.parameter set ?5 5000
+.parameter set ?6 "'ada'"
+.parameter set ?7 1
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'S7 a close with a stale version moves nothing and does not close the sprint',
+  (SELECT state = 'active' AND done_issues IS NULL FROM sprints WHERE id = ?2)
+  AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?2) = 7
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+.parameter set ?7 2
+.parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Team 2')"
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'S9 a rollover into another board''s sprint moves nothing and does not close the sprint',
+  (SELECT state = 'active' AND done_issues IS NULL FROM sprints WHERE id = ?2)
+  AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?2) = 7
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+.parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'S9 a rollover that would leave the target with more than 200 issues moves nothing and does not close the sprint',
+  (SELECT state = 'active' AND done_issues IS NULL FROM sprints WHERE id = ?2)
+  AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?2) = 7
+  AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?3) = 200
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- Before the close lands, someone moves 11#4 (open) and 11#9 (closed) to the backlog and adds
+-- 11#8 (open, 2 points) to the sprint. The closer read none of that.
+UPDATE issue_plans SET sprint_id = NULL WHERE org = 'acme' AND repo_id = 11 AND number IN (4, 9);
+INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, updated_at, updated_by)
+SELECT 'acme', 11, 8, 'e8', 2, id, 0, 'ada' FROM sprints WHERE org = 'acme' AND name = 'Sprint 1';
+.parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3')"
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'S9 closing rolls over every issue not read as closed: the open ones, one the closer cannot read, and one added after the read',
+  (SELECT group_concat(issue) FROM (SELECT repo_id || '#' || number AS issue FROM issue_plans
+                                    WHERE sprint_id = ?3 ORDER BY repo_id, number))
+    = '11#1,11#3,11#8,13#7'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'S9 closing keeps the issues read as closed, closes the sprint, and leaves issues moved away meanwhile where they are',
+  (SELECT state = 'closed' AND closed_at = 5000 AND version = 3 FROM sprints WHERE id = ?2)
+  AND (SELECT group_concat(issue) FROM (SELECT repo_id || '#' || number AS issue FROM issue_plans
+                                        WHERE sprint_id = ?2 ORDER BY repo_id, number))
+    = '11#5,11#6'
+  AND (SELECT count(*) FROM issue_plans
+       WHERE org = 'acme' AND repo_id = 11 AND number IN (4, 9) AND sprint_id IS NULL) = 2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'S11 closing freezes the count and points of the issues left in the sprint, no estimate counting 0',
+  done_issues = 2 AND done_points = 3 FROM sprints WHERE id = ?2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+CREATE TEMP TABLE plans_before_reclose AS SELECT * FROM issue_plans;
+CREATE TEMP TABLE sprints_before_reclose AS SELECT * FROM sprints;
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'S9 the same close batch again changes nothing',
+  NOT EXISTS (SELECT * FROM issue_plans EXCEPT SELECT * FROM plans_before_reclose)
+  AND NOT EXISTS (SELECT * FROM plans_before_reclose EXCEPT SELECT * FROM issue_plans)
+  AND NOT EXISTS (SELECT * FROM sprints EXCEPT SELECT * FROM sprints_before_reclose)
+  AND NOT EXISTS (SELECT * FROM sprints_before_reclose EXCEPT SELECT * FROM sprints)
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+.parameter set ?7 3
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'S6 a closed sprint does not close again', version = 3 FROM sprints
+  WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- 11#5 is reopened in Forgejo, which writes nothing here. Its sprint is closed, so it is in the
+-- backlog: a member places it in Sprint 3 and estimates it at 13.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 11
+.parameter set ?3 5
+.parameter set ?4 "'e5'"
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3')"
+.parameter set ?6 NULL
+.parameter set ?7 5100
+.parameter set ?8 "'ada'"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 11
+.parameter set ?3 5
+.parameter set ?4 "'z0'"
+.parameter set ?5 13
+.parameter set ?6 5200
+.parameter set ?7 "'ada'"
+.output discard.tmp
+.read statements/plan-points.sql
+.output stdout
+INSERT INTO result SELECT 'S11 a kept issue reopened, placed in another sprint, and estimated again leaves the closed sprint''s totals as they were',
+  (SELECT sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 3') AND points = 13
+   FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 5)
+  AND (SELECT done_issues = 2 AND done_points = 3 AND version = 3 FROM sprints WHERE name = 'Sprint 1')
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- Close to the backlog: Sprint 3 starts and closes. The closer reads 11#3 as closed; 11#1, 11#5,
+-- 11#8, and 13#7 go to the backlog.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3')"
+.parameter set ?3 6000
+.parameter set ?4 "'ada'"
+.parameter set ?5 1
+.output discard.tmp
+.read statements/sprint-start.sql
+.output stdout
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3')"
+.parameter set ?3 NULL
+.parameter set ?4 "'[[11,3]]'"
+.parameter set ?5 6000
+.parameter set ?6 "'ada'"
+.parameter set ?7 2
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'S9 closing to the backlog clears the sprint of every issue not read as closed',
+  (SELECT state FROM sprints WHERE id = ?2) = 'closed'
+  AND (SELECT group_concat(number) FROM issue_plans WHERE sprint_id = ?2) = '3'
+  AND (SELECT count(*) FROM issue_plans
+       WHERE org = 'acme' AND sprint_id IS NULL
+         AND ((repo_id = 11 AND number IN (1, 5, 8)) OR (repo_id = 13 AND number = 7))) = 4
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'S11 a close to the backlog freezes the totals of the issue it kept',
+  done_issues = 1 AND done_points = 5 FROM sprints WHERE id = ?2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+SELECT '== Deleting sprints and boards';
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
+.parameter set ?3 7000
+.parameter set ?4 "'ada'"
+.parameter set ?5 1
+BEGIN;
+.read statements/sprint-delete-1.sql
+.read statements/sprint-delete-2.sql
+COMMIT;
+INSERT INTO result SELECT 'S7 a delete with a stale version changes nothing',
+  (SELECT count(*) FROM sprints WHERE id = ?2) = 1
+  AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?2) = 200
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+DELETE FROM sprints WHERE id = ?2;
+INSERT INTO result SELECT 'S8 the foreign key refuses deleting a sprint that issues name',
+  count(*) = 1 FROM sprints WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 2
+BEGIN;
+.read statements/sprint-delete-1.sql
+.read statements/sprint-delete-2.sql
+COMMIT;
+INSERT INTO result SELECT 'S8 deleting a sprint returns its issues to the backlog',
+  (SELECT count(*) FROM sprints WHERE name = 'Sprint 2 renamed') = 0
+  AND (SELECT count(*) FROM issue_plans
+       WHERE org = 'acme' AND repo_id = 12 AND number > 100 AND sprint_id IS NULL) = 200
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "'team0001'"
+.parameter set ?3 1
+.read statements/board-delete.sql
+INSERT INTO result SELECT 'S10 a board with an active sprint is not deleted', count(*) = 1 FROM boards
+  WHERE id = 'team0001' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- Team 1 holds no issue. It closes to the backlog with nothing read as closed.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Team 1')"
+.parameter set ?3 NULL
+.parameter set ?4 "'[]'"
+.parameter set ?5 7100
+.parameter set ?6 "'ada'"
+.parameter set ?7 2
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'S11 a close that keeps no issue freezes zero issues and zero points',
+  state = 'closed' AND done_issues = 0 AND done_points = 0 FROM sprints WHERE id = ?2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "'team0001'"
+.parameter set ?3 1
+.read statements/board-delete.sql
+INSERT INTO result SELECT 'S10 a board with a planned sprint is not deleted', count(*) = 1 FROM boards
+  WHERE id = 'team0001' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+DELETE FROM sprints WHERE name = 'Team 2';
+.read statements/board-delete.sql
+INSERT INTO result SELECT 'S10 a board whose sprints are all closed is deleted', count(*) = 0 FROM boards
+  WHERE id = 'team0001' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "'gone0001'"
+.parameter set ?3 "'Late'"
+.parameter set ?4 "'2027-01-01'"
+.parameter set ?5 "'2027-01-14'"
+.parameter set ?6 8000
+.parameter set ?7 "'ada'"
+DELETE FROM boards WHERE id = 'gone0001';
+.output discard.tmp
+.read statements/sprint-create.sql
+.output stdout
+INSERT INTO result SELECT 'S1 a sprint for a board deleted meanwhile is refused', count(*) = 0 FROM sprints
+  WHERE name = 'Late' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+SELECT '== Epics';
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "'Checkout redesign'"
+.parameter set ?3 11
+.parameter set ?4 50
+.parameter set ?5 9000
+.parameter set ?6 "'ada'"
+.output discard.tmp
+.read statements/epic-create.sql
+.output stdout
+INSERT INTO result SELECT 'E3 an epic is added with the issue that describes it', count(*) = 1 FROM epics
+  WHERE title = 'Checkout redesign' AND issue_repo_id = 11 AND issue_number = 50
+    AND state = 'open' AND version = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "'Copy'"
+.output discard.tmp
+.read statements/epic-create.sql
+.output stdout
+INSERT INTO result SELECT 'E3 a second epic of the same issue is refused', count(*) = 0 FROM epics
+  WHERE title = 'Copy' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO epics (org, title, state, issue_repo_id, issue_number, version, updated_at, updated_by)
+VALUES ('acme', 'Copy', 'open', 11, 50, 1, 0, 'ada');
+INSERT INTO result SELECT 'E3 the epics_by_issue index refuses it written directly', count(*) = 0
+  FROM epics WHERE title = 'Copy' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "'Search'"
+.parameter set ?3 NULL
+.parameter set ?4 NULL
+.output discard.tmp
+.read statements/epic-create.sql
+.output stdout
+.parameter set ?2 "'Onboarding'"
+.output discard.tmp
+.read statements/epic-create.sql
+.output stdout
+INSERT INTO result SELECT 'E3 epics without an issue do not collide', count(*) = 2 FROM epics
+  WHERE title IN ('Search', 'Onboarding') RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+INSERT INTO epics (org, title, state, version, updated_at, updated_by)
+VALUES ('acme', '', 'open', 1, 0, 'ada');
+INSERT INTO epics (org, title, state, version, updated_at, updated_by)
+VALUES ('acme', 'Closed, no time', 'closed', 1, 0, 'ada');
+INSERT INTO epics (org, title, state, issue_repo_id, version, updated_at, updated_by)
+VALUES ('acme', 'Half a link', 'open', 11, 1, 0, 'ada');
+INSERT INTO result SELECT 'E1 a title has 1 to 255 characters, closed_at is set exactly when closed, and a link has both parts',
+  count(*) = 0 FROM epics WHERE title IN ('', 'Closed, no time', 'Half a link')
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- P9, P10, P2: membership. 11#3 is in the closed Sprint 3 with rank e3.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 11
+.parameter set ?3 3
+.parameter set ?4 "'f0'"
+.parameter set ?5 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign')"
+.parameter set ?6 9100
+.parameter set ?7 "'ada'"
+.output discard.tmp
+.read statements/plan-epic.sql
+.output stdout
+INSERT INTO result SELECT 'P9 a planned issue joins an open epic and keeps its rank and sprint',
+  epic_id = ?5 AND rank = 'e3' AND sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 3')
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 3
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Search')"
+.output discard.tmp
+.read statements/plan-epic.sql
+.output stdout
+INSERT INTO result SELECT 'P2 joining another epic leaves the first: an issue has one epic',
+  epic_id = ?5 FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 3
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+UPDATE epics SET state = 'closed', closed_at = 1 WHERE title = 'Onboarding';
+.parameter set ?3 60
+.parameter set ?5 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Onboarding')"
+.output discard.tmp
+.read statements/plan-epic.sql
+.output stdout
+INSERT INTO result SELECT 'P9 nothing joins a closed epic', count(*) = 0 FROM issue_plans
+  WHERE org = 'acme' AND repo_id = 11 AND number = 60 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO epics (org, title, state, version, updated_at, updated_by)
+VALUES ('other', 'Theirs', 'open', 1, 0, 'eve');
+.parameter set ?5 "(SELECT id FROM epics WHERE org = 'other' AND title = 'Theirs')"
+.output discard.tmp
+.read statements/plan-epic.sql
+.output stdout
+INSERT INTO result SELECT 'P9 nothing joins an epic of another organization', count(*) = 0
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 60
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO issue_plans (org, repo_id, number, rank, epic_id, updated_at, updated_by)
+SELECT 'acme', 11, 60, 'f0', id, 0, 'ada' FROM epics WHERE org = 'other' AND title = 'Theirs';
+INSERT INTO result SELECT 'P3 the foreign key refuses an epic of another organization written directly',
+  count(*) = 0 FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 60
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- P10: Search holds 200 issues (11#3 and 12#101 to 12#299).
+UPDATE issue_plans SET epic_id = (SELECT id FROM epics WHERE title = 'Search')
+WHERE org = 'acme' AND repo_id = 12 AND number BETWEEN 101 AND 299;
+.parameter set ?3 61
+.parameter set ?5 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Search')"
+.output discard.tmp
+.read statements/plan-epic.sql
+.output stdout
+INSERT INTO result SELECT 'P10 an epic with 200 issues takes no 201st',
+  (SELECT count(*) FROM issue_plans WHERE epic_id = ?5) = 200
+  AND (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 61) = 0
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- E2: at most 100 open epics. acme has 2 open (Checkout redesign, Search); 98 more make 100.
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 98)
+INSERT INTO epics (org, title, state, version, updated_at, updated_by)
+SELECT 'acme', 'Filler ' || i, 'open', 1, 0, 'ada' FROM n;
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "'One too many'"
+.parameter set ?3 NULL
+.parameter set ?4 NULL
+.parameter set ?5 9200
+.parameter set ?6 "'ada'"
+.output discard.tmp
+.read statements/epic-create.sql
+.output stdout
+INSERT INTO result SELECT 'E2 an organization with 100 open epics gets no 101st',
+  (SELECT count(*) FROM epics WHERE org = 'acme' AND state = 'open') = 100
+  AND (SELECT count(*) FROM epics WHERE title = 'One too many') = 0
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- E2, E4: update. Close Checkout redesign, fill its place, then try to reopen it.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign')"
+.parameter set ?3 "'Checkout redesign'"
+.parameter set ?4 "'closed'"
+.parameter set ?5 9300
+.parameter set ?6 0
+.parameter set ?7 NULL
+.parameter set ?8 NULL
+.parameter set ?9 "'ada'"
+.parameter set ?10 4
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+INSERT INTO result SELECT 'E4 an epic update with a stale version changes nothing', state = 'open'
+  FROM epics WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?10 1
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+INSERT INTO result SELECT 'E1 closing an epic stamps closed_at and keeps its link',
+  state = 'closed' AND closed_at = 9300 AND issue_number = 50 AND version = 2
+  FROM epics WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO epics (org, title, state, version, updated_at, updated_by)
+VALUES ('acme', 'Filler 99', 'open', 1, 0, 'ada');
+.parameter set ?4 "'open'"
+.parameter set ?10 2
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+INSERT INTO result SELECT 'E2 an epic does not reopen while 100 others are open', state = 'closed'
+  FROM epics WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Search')"
+.parameter set ?3 "'Search'"
+.parameter set ?6 1
+.parameter set ?7 11
+.parameter set ?8 50
+.parameter set ?10 1
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+INSERT INTO result SELECT 'E3 an epic cannot take an issue another epic already names',
+  issue_repo_id IS NULL AND version = 1 FROM epics WHERE id = ?2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?8 51
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+INSERT INTO result SELECT 'E3 an epic takes an issue no other epic names', issue_number = 51
+  AND version = 2 FROM epics WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- E5: delete Search, which 200 issues name.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Search')"
+.parameter set ?3 9400
+.parameter set ?4 "'ada'"
+.parameter set ?5 5
+BEGIN;
+.read statements/epic-delete-1.sql
+.read statements/epic-delete-2.sql
+COMMIT;
+INSERT INTO result SELECT 'E4 an epic delete with a stale version changes nothing',
+  (SELECT count(*) FROM epics WHERE id = ?2) = 1
+  AND (SELECT count(*) FROM issue_plans WHERE epic_id = ?2) = 200
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+DELETE FROM epics WHERE id = ?2;
+INSERT INTO result SELECT 'E5 the foreign key refuses deleting an epic that issues name', count(*) = 1
+  FROM epics WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 2
+BEGIN;
+.read statements/epic-delete-1.sql
+.read statements/epic-delete-2.sql
+COMMIT;
+INSERT INTO result SELECT 'E5 deleting an epic takes it off its issues and keeps their plans',
+  (SELECT count(*) FROM epics WHERE title = 'Search') = 0
+  AND (SELECT count(*) FROM issue_plans
+       WHERE org = 'acme' AND repo_id = 12 AND number BETWEEN 101 AND 299 AND epic_id IS NULL) = 199
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+SELECT '== Importing parsed epics';
+-- Organization 'imp'. Parsed epics are web#1 (open) and web#2 (closed) of repository 31. Their
+-- issues are 31#10 and 31#11 (web#1) and 32#20 (web#2). 31#11 already has an explicit epic.
+INSERT INTO epics (org, title, state, version, updated_at, updated_by)
+VALUES ('imp', 'Explicit', 'open', 1, 0, 'ada');
+INSERT INTO issue_plans (org, repo_id, number, rank, epic_id, updated_at, updated_by)
+SELECT 'imp', 31, 11, 'a0', id, 0, 'ada' FROM epics WHERE org = 'imp' AND title = 'Explicit';
+.parameter clear
+.parameter set ?1 "'imp'"
+.parameter set ?2 "json_array(json_object('repoId', 31, 'number', 1, 'title', 'Billing', 'state', 'open'), json_object('repoId', 31, 'number', 2, 'title', 'Reports', 'state', 'closed'))"
+.parameter set ?3 10000
+.parameter set ?4 "'ada'"
+.parameter set ?5 "json_array(json_object('repoId', 31, 'number', 10, 'epicRepoId', 31, 'epicNumber', 1, 'rank', 'b0'), json_object('repoId', 31, 'number', 11, 'epicRepoId', 31, 'epicNumber', 1, 'rank', 'b1'), json_object('repoId', 32, 'number', 20, 'epicRepoId', 31, 'epicNumber', 2, 'rank', 'b2'))"
+BEGIN;
+.output discard.tmp
+.read statements/epic-import-1.sql
+.output stdout
+.read statements/epic-import-2.sql
+COMMIT;
+INSERT INTO result SELECT 'E6 the import adds each parsed epic and its issues, and an issue keeps an explicit epic',
+  (SELECT count(*) FROM epics WHERE org = 'imp') = 3
+  AND (SELECT state = 'closed' AND closed_at = 10000 FROM epics WHERE org = 'imp' AND issue_number = 2)
+  AND (SELECT e.issue_number FROM issue_plans p JOIN epics e ON e.id = p.epic_id
+       WHERE p.org = 'imp' AND p.number = 10) = 1
+  AND (SELECT e.title FROM issue_plans p JOIN epics e ON e.id = p.epic_id
+       WHERE p.org = 'imp' AND p.number = 11) = 'Explicit'
+  AND (SELECT e.issue_number FROM issue_plans p JOIN epics e ON e.id = p.epic_id
+       WHERE p.org = 'imp' AND p.number = 20) = 2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+CREATE TEMP TABLE before_rerun AS SELECT * FROM issue_plans WHERE org = 'imp';
+BEGIN;
+.output discard.tmp
+.read statements/epic-import-1.sql
+.output stdout
+.read statements/epic-import-2.sql
+COMMIT;
+INSERT INTO result SELECT 'E6 rerunning the same import changes nothing',
+  (SELECT count(*) FROM epics WHERE org = 'imp') = 3
+  AND (SELECT count(*) FROM (SELECT * FROM issue_plans WHERE org = 'imp'
+                             EXCEPT SELECT * FROM before_rerun)) = 0
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- E2 in the import: 'imp' gets to 99 open epics; two new open parsed epics would make 101.
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 97)
+INSERT INTO epics (org, title, state, version, updated_at, updated_by)
+SELECT 'imp', 'Filler ' || i, 'open', 1, 0, 'ada' FROM n;
+.parameter set ?2 "json_array(json_object('repoId', 31, 'number', 3, 'title', 'A', 'state', 'open'), json_object('repoId', 31, 'number', 4, 'title', 'B', 'state', 'open'))"
+.parameter set ?5 "json_array(json_object('repoId', 31, 'number', 30, 'epicRepoId', 31, 'epicNumber', 3, 'rank', 'c0'))"
+BEGIN;
+.output discard.tmp
+.read statements/epic-import-1.sql
+.output stdout
+.read statements/epic-import-2.sql
+COMMIT;
+INSERT INTO result SELECT 'E2 an import that would pass 100 open epics adds no epic and no issue',
+  (SELECT count(*) FROM epics WHERE org = 'imp' AND state = 'open') = 99
+  AND (SELECT count(*) FROM issue_plans WHERE org = 'imp' AND number = 30) = 0
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- P10 in the import: Billing (31#1) holds 199 issues; two new ones would make 201, so neither
+-- joins, an issue already in Billing stays, and Reports (31#2) still takes its new issue.
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 198)
+INSERT INTO issue_plans (org, repo_id, number, rank, epic_id, updated_at, updated_by)
+SELECT 'imp', 33, i, 'd0', (SELECT id FROM epics WHERE org = 'imp' AND issue_number = 1), 0, 'ada'
+FROM n;
+.parameter set ?2 "json_array(json_object('repoId', 31, 'number', 1, 'title', 'Billing', 'state', 'open'), json_object('repoId', 31, 'number', 2, 'title', 'Reports', 'state', 'closed'))"
+.parameter set ?5 "json_array(json_object('repoId', 34, 'number', 1, 'epicRepoId', 31, 'epicNumber', 1, 'rank', 'e0'), json_object('repoId', 34, 'number', 2, 'epicRepoId', 31, 'epicNumber', 1, 'rank', 'e1'), json_object('repoId', 31, 'number', 10, 'epicRepoId', 31, 'epicNumber', 1, 'rank', 'e2'), json_object('repoId', 34, 'number', 3, 'epicRepoId', 31, 'epicNumber', 2, 'rank', 'e3'))"
+BEGIN;
+.output discard.tmp
+.read statements/epic-import-1.sql
+.output stdout
+.read statements/epic-import-2.sql
+COMMIT;
+INSERT INTO result SELECT 'P10 the import adds no issue to an epic it would take past 200, and still fills the others',
+  (SELECT count(*) FROM issue_plans p JOIN epics e ON e.id = p.epic_id
+   WHERE p.org = 'imp' AND e.issue_number = 1) = 199
+  AND (SELECT count(*) FROM issue_plans WHERE org = 'imp' AND repo_id = 34 AND number IN (1, 2)) = 0
+  AND (SELECT e.issue_number FROM issue_plans p JOIN epics e ON e.id = p.epic_id
+       WHERE p.org = 'imp' AND p.repo_id = 34 AND p.number = 3) = 2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+SELECT '== Reads';
+-- 'rk' holds a0, a1, a2 (11#1, 11#2, 11#3); 11#2 is the moved issue. Each read prints its rows,
+-- so its answer goes to a file that readfile() reads back.
+INSERT INTO issue_plans (org, repo_id, number, rank, updated_at, updated_by)
+VALUES ('rk', 11, 1, 'a0', 0, 'ada'), ('rk', 11, 2, 'a1', 0, 'ada'), ('rk', 11, 3, 'a2', 0, 'ada');
+.parameter clear
+.parameter set ?1 "'rk'"
+.parameter set ?2 "'a0'"
+.parameter set ?3 11
+.parameter set ?4 2
+.output rank-above.tmp
+.read statements/read-rank-above.sql
+.output stdout
+INSERT INTO result SELECT 'R the next rank above a drop skips the moved issue',
+  trim(readfile('rank-above.tmp'), char(10)) = 'a2' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "'a2'"
+.output rank-below.tmp
+.read statements/read-rank-below.sql
+.output stdout
+INSERT INTO result SELECT 'R the next rank below a drop skips the moved issue',
+  trim(readfile('rank-below.tmp'), char(10)) = 'a0' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.output last-rank.tmp
+.read statements/read-last-rank.sql
+.output stdout
+INSERT INTO result SELECT 'R a new plan ranks after the last rank of its own organization',
+  trim(readfile('last-rank.tmp'), char(10)) = 'a2' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- 11#3 (5 points) sits in the closed Sprint 3, 12#300 has no sprint, 12#400 is in the planned
+-- Cap 1 of another board and in the closed epic Checkout redesign, and 11#99 has no plan.
+INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, epic_id, updated_at, updated_by)
+SELECT 'acme', 12, 400, 'g0', (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1'),
+  (SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign'), 0, 'ada';
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "'[[11,3],[11,99],[12,300],[12,400]]'"
+.output plans.tmp
+.read statements/read-plans.sql
+.output stdout
+INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen and none for a New one, with the sprint and epic it names, a closed sprint too',
+  trim(readfile('plans.tmp'), char(10)) =
+    '11|3|e3|5|' || (SELECT id FROM sprints WHERE name = 'Sprint 3') || '|' || char(10)
+    || '12|300|c200|||' || char(10)
+    || '12|400|g0||' || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|'
+    || (SELECT id FROM epics WHERE title = 'Checkout redesign')
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "json_array((SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3'), (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1'), (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1'), (SELECT id FROM sprints WHERE org = 'other' AND name = 'Other org'))"
+.output sprint-states.tmp
+.read statements/read-sprint-states.sql
+.output stdout
+INSERT INTO result SELECT 'R sprintStates answers each named sprint of the organization once, with its board and state',
+  trim(readfile('sprint-states.tmp'), char(10)) =
+    (SELECT id FROM sprints WHERE name = 'Sprint 3') || '|default|closed' || char(10)
+    || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|cap00001|planned'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "json_array((SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign'), (SELECT id FROM epics WHERE org = 'other' AND title = 'Theirs'), (SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign'))"
+.output epic-titles.tmp
+.read statements/read-epic-titles.sql
+.output stdout
+INSERT INTO result SELECT 'R epicTitles answers each named epic of the organization once, with its title',
+  trim(readfile('epic-titles.tmp'), char(10)) =
+    (SELECT id FROM epics WHERE title = 'Checkout redesign') || '|Checkout redesign'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "(SELECT json_group_array(id) FROM sprints WHERE org = 'acme' AND name IN ('Sprint 1', 'Sprint 3'))"
+.output sprint-issues.tmp
+.read statements/read-sprint-issues.sql
+.output stdout
+INSERT INTO result SELECT 'R sprintIssues answers the issues of the given sprints',
+  length(trim(readfile('sprint-issues.tmp'), char(10))) - length(replace(trim(readfile('sprint-issues.tmp'), char(10)), char(10), '')) + 1 = 2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- Closed sprints: Sprint 1 and Sprint 3 of the default board, Team 1 of the deleted team0001,
+-- and Old of cap00001, whose other sprints are planned.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "'default'"
+.parameter set ?3 10
+.output closed-sprints.tmp
+.read statements/read-closed-sprints.sql
+.output stdout
+INSERT INTO result SELECT 'R closedSprints answers a board''s closed sprints, the latest first day first, with the totals frozen when each closed',
+  trim(readfile('closed-sprints.tmp'), char(10)) =
+    (SELECT id FROM sprints WHERE name = 'Sprint 3')
+      || '|default|Sprint 3|2026-12-29|2027-01-11|closed|3|6000|1|5' || char(10)
+    || (SELECT id FROM sprints WHERE name = 'Sprint 1')
+      || '|default|Sprint 1|2026-12-01|2026-12-14|closed|3|5000|2|3'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 1
+.output closed-sprints.tmp
+.read statements/read-closed-sprints.sql
+.output stdout
+INSERT INTO result SELECT 'R closedSprints answers at most the limit',
+  trim(readfile('closed-sprints.tmp'), char(10)) =
+    (SELECT id FROM sprints WHERE name = 'Sprint 3')
+      || '|default|Sprint 3|2026-12-29|2027-01-11|closed|3|6000|1|5'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "'team0001'"
+.parameter set ?3 10
+.output closed-sprints.tmp
+.read statements/read-closed-sprints.sql
+.output stdout
+INSERT INTO result SELECT 'R closedSprints answers the closed sprints of a deleted board',
+  trim(readfile('closed-sprints.tmp'), char(10)) =
+    (SELECT id FROM sprints WHERE name = 'Team 1')
+      || '|team0001|Team 1|2026-12-15|2026-12-28|closed|3|7100|0|0'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "'cap00001'"
+.output closed-sprints.tmp
+.read statements/read-closed-sprints.sql
+.output stdout
+INSERT INTO result SELECT 'R closedSprints leaves out planned and active sprints',
+  trim(readfile('closed-sprints.tmp'), char(10)) =
+    (SELECT id FROM sprints WHERE name = 'Old') || '|cap00001|Old|2026-01-01|2026-01-14|closed|2|5|4|7'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+SELECT '== Summary';
+SELECT count(*) || ' checks, ' || CAST(total(NOT coalesce(ok, 0)) AS INTEGER) || ' failed' FROM result;
