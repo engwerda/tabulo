@@ -45,7 +45,7 @@ import { ErrorNotice, sentence } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { buttonClass, cardClass, isTypingTarget, pageContainer } from "../ui/primitives.tsx"
 import { RepoPaletteProvider } from "../ui/repo-palette.tsx"
-import { useToast } from "../ui/toast.tsx"
+import { type ToastInput, useToast } from "../ui/toast.tsx"
 import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections, SECTION_IDS } from "./PlanSections.tsx"
 import {
@@ -53,6 +53,7 @@ import {
   everyPlanQueryKey,
   findPlanPreview,
   type Placement,
+  placedAgain,
   placedPlan,
   placeMutationKey,
   placeRequest,
@@ -274,11 +275,17 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   // Issues whose placement the server has not confirmed yet, for example while offline.
   const saving = new Set(queued.map((write) => write.placement.key))
 
+  // A notice that a placement failed, which a later placement of the same issue takes back once
+  // the server stores it.
+  const failedNotices = useRef(new Map<string, () => void>())
+  const placeFailed = (item: Pick<PlanItem, "key">, notice: ToastInput) =>
+    failedNotices.current.set(item.key, toast(notice))
+
   const didNotMove = (
-    item: Pick<PlanItem, "repo" | "number">,
+    item: Pick<PlanItem, "key" | "repo" | "number">,
     beside?: Pick<PlanItem, "repo" | "number">,
   ) =>
-    toast({
+    placeFailed(item, {
       tone: "warning",
       title: (
         <>
@@ -317,7 +324,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       }
       return placeIssue(request)
     },
-    onSuccess: (result, { shown }) => {
+    onSuccess: (result, { shown, placement }) => {
+      failedNotices.current.get(placement.key)?.()
+      failedNotices.current.delete(placement.key)
       // Every plan of the organization shares the one order.
       queryClient.setQueriesData<Plan>({ queryKey: everyPlanQueryKey(org) }, (current) =>
         current === undefined ? current : placedPlan(current, result),
@@ -335,7 +344,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       })
     },
     // The issue goes back to where the plan has it, as it leaves the queue the page shows.
-    onError: (error, { shown, placement }) => {
+    onError: (error, write) => {
+      // A later placement of the same issue decides where it ends, and tells how that went.
+      if (placedAgain(write, pendingWrites())) return
+      const { shown, placement } = write
       if (error instanceof PlaceSkipped) {
         didNotMove(shown, error.beside)
         return
@@ -343,7 +355,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       // The same placement would answer 409 again, as with two neighbours that share a rank, so
       // the plan reloads and the member places the issue anew.
       if (error instanceof RequestFailed && error.code === "plan_changed") {
-        toast({
+        placeFailed(shown, {
           tone: "warning",
           title: "Someone changed the plan meanwhile",
           detail: `${shown.repo}#${shown.number} did not move. The plan has been reloaded; try again.`,
@@ -352,7 +364,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         return
       }
       const name = <IssueRef repo={shown.repo} number={shown.number} />
-      toast({
+      placeFailed(shown, {
         tone: "error",
         title:
           shown.plan === null ? (

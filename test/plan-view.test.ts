@@ -8,6 +8,7 @@ import {
   findPlanPreview,
   type Placement,
   type PlannedPlace,
+  placedAgain,
   placedPlan,
   placeRequest,
   placeScope,
@@ -336,6 +337,16 @@ describe("queuedPlans and placeRequest", () => {
     expect(numbers(planLists(shown).fresh)).toEqual([6, 5])
     expect(placeRequest(backlog, dropped)).toBeUndefined()
     expect(neighbours(backlog, moved)).toEqual({ afterKey: "acme/api#3", beforeKey: null })
+  })
+
+  it("leaves a failed placement's notice to a later placement of the same issue on its way", () => {
+    // #2 goes to the top while the first save is slow, then to the bottom; the first fails.
+    const first = { board: "default", placement: atEnd(2, "top") }
+    const second = { board: "default", placement: atEnd(2, "bottom") }
+    const other = { board: "default", placement: atEnd(3, "top") }
+    expect(placedAgain(first, [first, second])).toBe(true)
+    expect(placedAgain(first, [first, other])).toBe(false)
+    expect(placedAgain(second, [second])).toBe(false)
   })
 
   it("names the neighbour whose placement before it was not saved as why a drop did not move", () => {

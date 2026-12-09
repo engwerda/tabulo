@@ -247,6 +247,14 @@ export const unsavedNeighbour = (
     : unsaved.findLast(({ key }) => key === target.afterKey || key === target.beforeKey)?.key
 
 /**
+ * Whether a later placement of the same issue is on its way, so that one decides where the issue
+ * ends and a failure of `write` needs no notice. An organization's placements go one at a time,
+ * so every other placement of the issue in `pending` was made after `write`.
+ */
+export const placedAgain = (write: QueuedPlacement, pending: ReadonlyArray<QueuedPlacement>) =>
+  pending.some((other) => other !== write && other.placement.key === write.placement.key)
+
+/**
  * The request for a placement, resolved against `plan` once the placements before it are stored:
  * an end of the backlog names the issues there now. Undefined when the placement no longer fits,
  * so it is not sent.
