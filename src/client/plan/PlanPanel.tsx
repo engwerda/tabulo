@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react"
 import { Link } from "wouter"
 import type { BoardColumn, PlanItem, SavedBoard } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
@@ -37,6 +38,16 @@ const PlanPlace = ({
   onAddToBacklog,
 }: Pick<PlanPanelProps, "preview" | "listed" | "viewerCanArrange" | "onAddToBacklog">) => {
   const { item, list, index, count } = preview
+  const place = useRef<HTMLSpanElement>(null)
+  // The issue added from here, and whether the add button had focus, which goes to the issue's
+  // place in the backlog as the button leaves.
+  const [added, setAdded] = useState<{ readonly key: string; readonly focus: boolean } | null>(null)
+  const landed = added !== null && added.key === item.key && listed && list === "backlog"
+  useEffect(() => {
+    if (!landed || !added.focus) return
+    const active = document.activeElement
+    if (active === null || active === document.body) place.current?.focus()
+  }, [landed, added])
 
   if (!listed) {
     return (
@@ -50,7 +61,11 @@ const PlanPlace = ({
   }
   if (list === "backlog") {
     return (
-      <span className={plain}>
+      <span
+        ref={place}
+        tabIndex={-1}
+        className={`${plain} w-fit rounded-sm ${landed ? "animate-row-landed" : ""}`}
+      >
         In the backlog
         <span className={`ml-2 tabular-nums ${muted}`}>
           {index + 1} of {count}
@@ -67,7 +82,10 @@ const PlanPlace = ({
       {canPlan && (
         <button
           type="button"
-          onClick={() => onAddToBacklog(item)}
+          onClick={(event) => {
+            setAdded({ key: item.key, focus: event.currentTarget === document.activeElement })
+            onAddToBacklog(item)
+          }}
           className={`${buttonClass.secondary} h-7 px-2 text-xs`}
         >
           <BacklogAddIcon className="size-3.5" />
