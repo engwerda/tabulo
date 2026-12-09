@@ -45,20 +45,16 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
   const keep = (org: string) => {
     const held = kept.get(org) ?? new Map<string, () => void>()
     kept.set(org, held)
-    for (const query of queryClient
-      .getQueryCache()
-      .findAll({ queryKey: everyBoardQueryKey(org) })) {
-      if (held.has(query.queryHash)) continue
-      // An observer that never reads keeps the query, and the query's own options stay as they are.
+    const queries = queryClient.getQueryCache().findAll({ queryKey: everyBoardQueryKey(org) })
+    for (const query of queries.filter((each) => !held.has(each.queryHash))) {
+      // An observer that never reads keeps the query, and leaves the query's options as they are.
       const observer = new QueryObserver(queryClient, {
         ...query.options,
         queryKey: query.queryKey,
         enabled: false,
       })
-      held.set(
-        query.queryHash,
-        observer.subscribe(() => {}),
-      )
+      const release = observer.subscribe(() => {})
+      held.set(query.queryHash, release)
     }
   }
   const letGo = (org: string) => {
