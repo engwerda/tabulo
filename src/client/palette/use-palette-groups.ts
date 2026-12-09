@@ -19,6 +19,7 @@ import { boardCardHref } from "../epics/epics-view.ts"
 import { ORGS } from "../scope/OrgPicker.tsx"
 import { rememberedScope, useLastScope } from "../scope/remembered.ts"
 import {
+  type BoardView,
   boardIdFromPath,
   boardViewHref,
   ORG_VIEWS,
@@ -167,6 +168,9 @@ export const usePaletteGroups = (query: string, active: boolean) => {
         ? undefined
         : route?.org
   const boardId = onBoard ? boardIdFromPath(boardRoute.board) : undefined
+  // On a board or its plan, the board items open that view and mark the board on screen.
+  const shownView: BoardView = onPlan ? "plan" : "board"
+  const shownBoard = onPlan ? boardIdFromPath(planRoute.board) : boardId
   const [params] = useSearchParams()
   // The board's own query; the palette only reads what the board has loaded.
   const board = useQuery({
@@ -269,7 +273,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
 
     const orgName = orgList?.find((entry) => entry.name === org)?.fullName || org
     const onOrgBoard = (id: string) =>
-      boardId === id && org !== undefined && viewOrg?.toLowerCase() === org.toLowerCase()
+      shownBoard === id && org !== undefined && viewOrg?.toLowerCase() === org.toLowerCase()
     const boardItems: ReadonlyArray<PaletteItem> =
       org === undefined
         ? []
@@ -277,11 +281,12 @@ export const usePaletteGroups = (query: string, active: boolean) => {
             id: `boards:${org}:${board.id}`,
             title: board.name,
             subtitle: orgName,
-            keywords: `board go ${org} ${orgName}`,
-            icon: "board",
+            keywords: `board ${shownView} go ${org} ${orgName}`,
+            icon: shownView,
             ...(onOrgBoard(board.id) ? { current: "Current" } : {}),
+            ...(shownView === "plan" ? { enterLabel: "Open its plan" } : {}),
             remember: true,
-            run: ({ navigate }) => navigate(boardViewHref("board", org, board.id)),
+            run: ({ navigate }) => navigate(boardViewHref(shownView, org, board.id)),
           }))
 
     const repositories: Array<PaletteItem> = []
@@ -441,7 +446,8 @@ export const usePaletteGroups = (query: string, active: boolean) => {
     org,
     boardList,
     viewOrg,
-    boardId,
+    shownView,
+    shownBoard,
     repos.data,
     forgejoUrl,
     dashboardData,
