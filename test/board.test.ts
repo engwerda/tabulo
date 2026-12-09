@@ -412,6 +412,7 @@ type MoveBody = {
   toColumn: string
   afterKey?: string | null
   beforeKey?: string | null
+  rank?: string | null
 }
 
 const boardSession = async (
@@ -840,6 +841,8 @@ describe("POST /api/board/move", () => {
     ["an issue number over ten digits", { toColumn: "todo", afterKey: "acme/api#12345678901" }],
     ["a repository name over 100 characters", { toColumn: "todo", repo: "a".repeat(101) }],
     ["the moved card as its own neighbour", { toColumn: "todo", afterKey: "acme/api#2" }],
+    ["a rank beside a neighbour", { toColumn: "todo", afterKey: "acme/api#1", rank: "a0" }],
+    ["a rank over 200 characters", { toColumn: "todo", rank: "a".repeat(201) }],
   ])("answers 400 to %s and writes nothing", async (_, body) => {
     const { forgejo, move } = await boardSession()
 
@@ -966,13 +969,19 @@ const orderSession = async () => {
       afterKey = `acme/${repo}#${number}`
     }
   }
-  const planFor = async (key: string) => {
-    const answer = (await (
+  const readPlan = async () =>
+    (await (
       await context.call("/api/plan?org=acme", { headers: { cookie: context.cookie } })
     ).json()) as Plan
-    return answer.items.find((item) => item.key === key)?.plan ?? null
-  }
-  return { ...context, plan, planFor }
+  const planFor = async (key: string) =>
+    (await readPlan()).items.find((item) => item.key === key)?.plan ?? null
+  /** The keys of the plan's issues in rank order. */
+  const backlog = async () =>
+    (await readPlan()).items
+      .flatMap((item) => (item.plan === null ? [] : [{ key: item.key, rank: item.plan.rank }]))
+      .sort((a, b) => (a.rank < b.rank ? -1 : 1))
+      .map((item) => item.key)
+  return { ...context, plan, planFor, backlog }
 }
 
 describe("card order", () => {
@@ -1255,6 +1264,42 @@ describe("card order", () => {
     expect(response.status).toBe(409)
     expect(writes(forgejo)).toEqual([])
     expect(await planRows()).toEqual([])
+  })
+
+  it("puts a card back where a rank it had sorts, as Undo sends it, and not only in its column", async () => {
+    const { forgejo, move, plan, planFor, backlog } = await orderSession()
+    await plan([
+      ["web", 1],
+      ["api", 1],
+      ["web", 2],
+      ["api", 2],
+    ])
+    // web#3, In Progress's only card, sits third in the plan.
+    await move({ repo: "web", number: 3, toColumn: "todo", afterKey: "acme/api#1" })
+    await move({ repo: "web", number: 3, toColumn: "Status/In Progress" })
+    const order = await backlog()
+    const third = (await planFor("acme/web#3"))?.rank ?? null
+    expect(order[2]).toBe("acme/web#3")
+    await move({ repo: "web", number: 3, toColumn: "todo", beforeKey: "acme/web#1" })
+    expect((await backlog())[0]).toBe("acme/web#3")
+
+    const undo = await move({ repo: "web", number: 3, toColumn: "Status/In Progress", rank: third })
+
+    expect(undo.status).toBe(200)
+    expect(((await undo.json()) as CardResult).card.column).toBe("Status/In Progress")
+    expect(await backlog()).toEqual(order)
+    // A rank another plan holds leaves no place beside it.
+    const before = await planRows()
+    const start = writes(forgejo).length
+    const tied = await move({
+      repo: "web",
+      number: 3,
+      toColumn: "todo",
+      rank: (await planFor("acme/web#1"))?.rank ?? null,
+    })
+    expect(tied.status).toBe(409)
+    expect(writes(forgejo).slice(start)).toEqual([])
+    expect(await planRows()).toEqual(before)
   })
 })
 

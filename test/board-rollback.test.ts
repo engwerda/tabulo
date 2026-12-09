@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { applySavedBoard } from "../src/client/board/board-settings.ts"
-import { applyMove, replaceCard, revertMove } from "../src/client/board/board-view.ts"
+import { applyMove, replaceCard, revertMove, undoMove } from "../src/client/board/board-view.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
@@ -119,6 +119,21 @@ describe("applyMove ranks the card as the server will", () => {
     // api#3 shares api#1's rank, which leaves no rank directly after api#1.
     const tied = replaceCard(loaded, "acme/api#3", (each) => ({ ...each, plan: planned("a0") }))
     expect(between(tied, 4, "todo", 1, 2)).toBe(tied)
+  })
+})
+
+describe("Undo after a move", () => {
+  it("puts a planned card back at its place in the order, not only in its column", () => {
+    // #3 is Review's only card and third in the plan; a move takes it to the top of Todo.
+    const top = between(loaded, 3, "todo", null, 1)
+    expect(rankOf(top, 3) < rankOf(top, 1)).toBe(true)
+    const undone = applyMove(top, undoMove(loaded.cards, original(3)), NOW)
+    expect(find(undone, 3)).toEqual(original(3))
+    expect(
+      [...undone.cards]
+        .sort((a, b) => (rankOf(undone, a.number) < rankOf(undone, b.number) ? -1 : 1))
+        .map((each) => each.number),
+    ).toEqual([1, 2, 3, 4])
   })
 })
 

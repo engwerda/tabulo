@@ -77,6 +77,7 @@ import {
   replaceCard,
   revertMove,
   sameKeys,
+  undoMove,
   withFilter,
 } from "./board-view.ts"
 import { CardComposer } from "./CardComposer.tsx"
@@ -474,14 +475,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (!navigator.onLine) {
       offlineNotice(`${card.repo}#${card.number} moves in Forgejo once you are back online.`)
     }
-    const column = columnCards(current.cards, card.column)
-    const index = column.findIndex((candidate) => candidate.key === card.key)
-    const back = plannedMove(current.cards, {
-      key: card.key,
-      toColumn: card.column,
-      afterKey: column[index - 1]?.key ?? null,
-      beforeKey: column[index + 1]?.key ?? null,
-    })
+    const back = undoMove(current.cards, card)
     // The board shows the move in the same render that ends the drag, so the dropped card's
     // overlay settles into its new place rather than flying back to the old one.
     queryClient.setQueryData<Board>(
@@ -500,6 +494,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         toColumn: cardMove.toColumn,
         afterKey: cardMove.afterKey,
         beforeKey: cardMove.beforeKey,
+        rank: cardMove.rank ?? null,
       },
     })
   }

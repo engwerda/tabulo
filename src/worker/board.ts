@@ -635,7 +635,8 @@ const applyWrites = (issue: ForgejoRepoIssue, writes: ReadonlyArray<IssueWrite>)
 /**
  * Moves a card as the user who owns `token`: changes the issue's state and status label in
  * Forgejo when the column changes, then places its plan between the planned cards `afterKey` and
- * `beforeKey` in the organization's one order, in the sprint it is in. Only organization members
+ * `beforeKey` in the organization's one order, or where `rank` sorts, in the sprint it is in.
+ * A refused placement answers the plan as stored. Only organization members
  * may arrange cards, and never those of an archived repository; Forgejo decides each issue write.
  * Every check comes before the first write, and no plan is stored if a Forgejo write fails.
  */
@@ -653,6 +654,11 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     ) {
       return yield* new BoardRequestInvalid({
         message: "afterKey and beforeKey must name two other cards",
+      })
+    }
+    if (request.rank !== null && (afterKey !== null || beforeKey !== null)) {
+      return yield* new BoardRequestInvalid({
+        message: "A rank names the card's place on its own, without afterKey or beforeKey",
       })
     }
 
@@ -715,6 +721,7 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     const rank = yield* placementRank(org, named, {
       lower,
       upper,
+      at: request.rank,
       current: current?.rank ?? null,
     })
     if (rank === undefined) return yield* new BoardChanged()

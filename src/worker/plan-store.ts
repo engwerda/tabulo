@@ -251,10 +251,11 @@ export type RankedNeighbour = RankedIssue & RankedKey
  * The rank the Order rule gives `moved` when it is dropped between `lower` and `upper`, the
  * planned issues shown directly above and below the drop: directly after `lower` and before the
  * next rank at or above it, or with nothing above, directly before `upper` and after the next
- * rank at or below it, so issues the user cannot see keep their places. With neither, `current`,
- * or a rank after every other when the issue has no plan. Undefined when `upper` does not sort
- * after `lower`, or when a neighbour shares its rank with another plan, which leaves no rank
- * between them.
+ * rank at or below it, so issues the user cannot see keep their places. With neither, a rank
+ * between the other plans around `at`, which puts the issue back where a rank it had sorts, or
+ * without `at`, `current`, or a rank after every other when the issue has no plan. Undefined
+ * when `upper` does not sort after `lower`, or when a neighbour, or `at`, shares its rank with
+ * another plan, which leaves no rank between them.
  */
 export const placementRank = (
   org: string,
@@ -262,16 +263,21 @@ export const placementRank = (
   drop: {
     readonly lower: RankedNeighbour | null
     readonly upper: RankedNeighbour | null
+    readonly at?: string | null
     readonly current: string | null
   },
 ) =>
   Effect.gen(function* () {
-    const { lower, upper, current } = drop
+    const { lower, upper, at = null, current } = drop
     if (lower !== null && upper !== null && compareRanks(lower, upper) >= 0) return undefined
     const store = yield* PlanStore
     const seek = (where: RankSeek) => store.neighbourRank(org, moved, where)
     const suffix = rankSuffix(moved)
     if (lower !== null) return rankBetween(lower.rank, yield* seek({ above: lower }), suffix)
     if (upper !== null) return rankBetween(yield* seek({ below: upper }), upper.rank, suffix)
+    if (at !== null) {
+      const place = { issue: moved, rank: at }
+      return rankBetween(yield* seek({ below: place }), yield* seek({ above: place }), suffix)
+    }
     return current ?? rankBetween(yield* seek("last"), null, suffix)
   })

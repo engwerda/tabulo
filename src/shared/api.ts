@@ -247,6 +247,13 @@ export const MoveCardRequest = Schema.Struct({
    */
   afterKey: Schema.NullOr(Schema.String),
   beforeKey: Schema.NullOr(Schema.String),
+  /**
+   * With neither neighbour, the rank to put the card back at, as Undo sends the rank it had: it
+   * lands where that rank sorts among the other plans. Null or absent keeps the card's rank.
+   */
+  rank: Schema.NullOr(Schema.String.check(Schema.isMaxLength(200))).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
 })
 export type MoveCardRequest = typeof MoveCardRequest.Type
 

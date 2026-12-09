@@ -4,6 +4,7 @@ import {
   neighboursAfterDrop,
   plannedMove,
   previewKeys,
+  undoMove,
 } from "../src/client/board/board-view.ts"
 import type { BoardCard } from "../src/shared/api.ts"
 
@@ -97,5 +98,22 @@ describe("the neighbours a card drop names", () => {
     expect(plannedMove(cards, drop("a", "review", "z", null))).toEqual(
       drop("a", "review", null, null),
     )
+  })
+})
+
+describe("the move Undo makes", () => {
+  it("puts a planned card back at its rank in its column", () => {
+    const [a] = cards
+    if (a === undefined) throw new Error("no card a")
+    expect(undoMove(cards, { ...a, column: "review" })).toEqual({
+      ...drop("a", "review", null, null),
+      rank: "a0",
+    })
+  })
+
+  it("puts a card without a plan directly after its column's last planned card", () => {
+    const y = cards.find((each) => each.key === "y")
+    if (y === undefined) throw new Error("no card y")
+    expect(undoMove(cards, y)).toEqual(drop("y", "todo", "b", null))
   })
 })

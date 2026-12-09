@@ -128,13 +128,14 @@ export const filterChoices = (cards: ReadonlyArray<BoardCard>) => {
 
 /**
  * Where a card goes: a column, and the planned cards shown directly above and below it there,
- * as `plannedMove` names them.
+ * as `plannedMove` names them, or with neither, the rank to put it back at, as Undo does.
  */
 export type CardMove = {
   readonly key: string
   readonly toColumn: string
   readonly afterKey: string | null
   readonly beforeKey: string | null
+  readonly rank?: string
 }
 
 /** While a card is dragged over another column: that column, and its index among the shown cards. */
@@ -209,8 +210,26 @@ const movedPlan = (board: Board, move: CardMove): CardPlan | undefined => {
   const after = neighbour(move.afterKey)
   const before = neighbour(move.beforeKey)
   if (after === undefined || before === undefined) return undefined
-  const rank = optimisticRank(others, { after, before, current: moved.plan?.rank ?? null })
+  const current = move.rank ?? moved.plan?.rank ?? null
+  const rank = optimisticRank(others, { after, before, current })
   return rank === undefined ? undefined : { ...(moved.plan ?? NEW_PLAN), rank }
+}
+
+/**
+ * The move that puts `card` back where it is, made before it moves. A planned card names its
+ * rank, which takes it back among the plans of other columns and the backlog too; one without a
+ * plan lands directly after its column's last planned card, as a drop there does.
+ */
+export const undoMove = (cards: ReadonlyArray<BoardCard>, card: BoardCard): CardMove => {
+  const base = { key: card.key, toColumn: card.column, afterKey: null, beforeKey: null }
+  if (card.plan !== null) return { ...base, rank: card.plan.rank }
+  const column = columnCards(cards, card.column)
+  const index = column.findIndex((candidate) => candidate.key === card.key)
+  return plannedMove(cards, {
+    ...base,
+    afterKey: column[index - 1]?.key ?? null,
+    beforeKey: column[index + 1]?.key ?? null,
+  })
 }
 
 /**
