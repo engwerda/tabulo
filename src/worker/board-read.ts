@@ -3,6 +3,7 @@ import { describeForgejoError, type ForgejoError, type ForgejoUnauthorized } fro
 import { type AccessToken, ForgejoClient, type Listing } from "./forgejo/client.ts"
 import type { ForgejoRepo, ForgejoRepoIssue } from "./forgejo/schemas.ts"
 
+// Each repository needs three Forgejo reads at once; Workers allow six open connections.
 const REPO_CONCURRENCY = 2
 
 /** What one repository of a board answers: its issues, a named failure, or nothing to name. */
@@ -14,7 +15,7 @@ export type RepoIssues =
       readonly issues: ReadonlyArray<ForgejoRepoIssue>
       readonly complete: boolean
     }
-  | { readonly _tag: "Failed"; readonly repo: string; readonly message: string }
+  | { readonly _tag: "Failed"; readonly name: string; readonly message: string }
   | { readonly _tag: "Unreadable" }
 
 type RepoRead =
@@ -87,7 +88,7 @@ export const readBoardRepos = (
             console.warn(`Board repository ${org}/${name} failed`, failure)
             const message = describeForgejoError(failure)
             return Result.isSuccess(repo)
-              ? { _tag: "Failed", repo: repo.success.name, message }
+              ? { _tag: "Failed", name: repo.success.name, message }
               : { _tag: "AccessUnknown", name, message }
           })
         }),
@@ -108,6 +109,6 @@ export const readBoardRepos = (
       const shown = visible.find((repo) => repo.name.toLowerCase() === read.name)
       return shown === undefined
         ? { _tag: "Unreadable" }
-        : { _tag: "Failed", repo: shown.name, message: read.message }
+        : { _tag: "Failed", name: shown.name, message: read.message }
     })
   })

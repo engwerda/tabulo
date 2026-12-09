@@ -68,7 +68,6 @@ export class BoardConfig extends Context.Service<BoardConfig, BoardSettings>()(
 ) {}
 
 const DAY_MS = 24 * 60 * 60 * 1000
-// Each repository needs three Forgejo reads at once; Workers allow six open connections.
 const TODO = { _tag: "Todo", key: "todo", title: "Todo" } as const satisfies BoardColumn
 const DONE = { _tag: "Done", key: "done", title: "Done" } as const satisfies BoardColumn
 
@@ -419,7 +418,7 @@ export const loadBoard = (
           result._tag === "Loaded"
             ? [result.repo.name]
             : result._tag === "Failed"
-              ? [result.repo]
+              ? [result.name]
               : [],
         ),
         results.filter((result) => result._tag === "Unreadable").length,
@@ -429,7 +428,7 @@ export const loadBoard = (
       allColumns: layout.columns,
       cards: [...kept, ...fresh].filter((card) => !layout.hidden.has(card.column)),
       failedRepos: results.flatMap((result) =>
-        result._tag === "Failed" ? [{ repo: result.repo, message: result.message }] : [],
+        result._tag === "Failed" ? [{ repo: result.name, message: result.message }] : [],
       ),
     } satisfies Board
   })

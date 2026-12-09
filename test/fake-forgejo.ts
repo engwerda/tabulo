@@ -270,6 +270,23 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     if (id === undefined) throw new Error(`repository ${repo.name} has no id`)
     return id
   }
+  // The dashboard's search and notification fixtures name repositories the orgs may not hold.
+  const namedRepoIds = new Map<string, number>()
+  const idOfRepo = (fullName: string) => {
+    const key = fullName.toLowerCase()
+    const known = allRepos.find(({ org, repo }) => `${org.name}/${repo.name}`.toLowerCase() === key)
+    if (known !== undefined) return repoId(known.repo)
+    const id = namedRepoIds.get(key) ?? ++lastRepoId
+    namedRepoIds.set(key, id)
+    return id
+  }
+  /** A fixture payload whose `repository` carries the id every other payload gives it. */
+  const withRepoId = (item: unknown) => {
+    const { repository } = item as { repository?: { full_name: string } }
+    return repository === undefined
+      ? item
+      : { ...(item as object), repository: { ...repository, id: idOfRepo(repository.full_name) } }
+  }
   const issueComments = new Map<FakeIssue, Array<FakeComment>>()
   const issueTimelines = new Map<FakeIssue, ReadonlyArray<FakeTimelineEvent>>()
   let lastCommentId = Math.max(
@@ -769,7 +786,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       )
     }
     if (path === "/api/v1/notifications") {
-      const unread = unreadNotifications()
+      const unread = unreadNotifications().map(withRepoId)
       return json(unread, { headers: { "x-total-count": String(unread.length) } })
     }
     const thread = /^\/api\/v1\/notifications\/threads\/(\d+)$/.exec(path)
@@ -797,7 +814,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
         .filter((issue) => !seen.has(issue.html_url) && seen.add(issue.html_url))
         .filter((issue) => issue.title.toLowerCase().includes(text))
         .filter((issue) => state === "all" || issue.state === state)
-      return paged(matches, query)
+      return paged(matches.map(withRepoId), query)
     }
     if (path === "/api/v1/repos/issues/search") {
       const filter = (["review_requested", "assigned", "mentioned", "created"] as const).find(
@@ -807,7 +824,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       if (fixtures.failingSearches.includes(filter)) {
         return json({ message: "internal error" }, { status: 500 })
       }
-      const items = fixtures.issues[filter] ?? []
+      const items = (fixtures.issues[filter] ?? []).map(withRepoId)
       return json(items, {
         headers: { "x-total-count": String(fixtures.totals[filter] ?? items.length) },
       })
@@ -1009,6 +1026,10 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       if (repo === undefined) throw new Error(`no repository ${owner}/${from}`)
       repo.name = to
       repoRedirects.set(`${owner}/${from}`.toLowerCase(), to)
+      for (const issue of repo.issues) {
+        issue.repository = { ...issue.repository, name: to, full_name: `${owner}/${to}` }
+        issue.html_url = issue.html_url.replace(`/${owner}/${from}/`, `/${owner}/${to}/`)
+      }
     },
     renameUser: (from: string, to: string) => {
       const index = users.findIndex((user) => user.login === from)

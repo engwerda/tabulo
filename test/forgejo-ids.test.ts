@@ -3,13 +3,23 @@ import { describe, expect, it } from "vitest"
 import { makeForgejoClient } from "../src/worker/forgejo/client.ts"
 import { pkceChallenge } from "../src/worker/token-crypto.ts"
 import { createFakeForgejo, FORGEJO_URL } from "./fake-forgejo.ts"
-import { acme, boardIssue, boardRepo, grace } from "./fixtures.ts"
+import {
+  acme,
+  assignedIssue,
+  boardIssue,
+  boardRepo,
+  grace,
+  reviewRequestPull,
+  unreadNotification,
+} from "./fixtures.ts"
 
 // A plan names an issue by its repository's Forgejo id, so the fake must keep ids as Forgejo does.
 
 const setup = () => {
   const forgejo = createFakeForgejo({
     otherUsers: [grace],
+    issues: { review_requested: [reviewRequestPull], assigned: [assignedIssue] },
+    notifications: [unreadNotification],
     orgs: [
       acme([
         boardRepo("api", { issues: [boardIssue("api", 1)] }),
@@ -33,7 +43,19 @@ const setup = () => {
       const code = forgejo.approve(yield* pkceChallenge(verifier), login)
       return (yield* client.exchangeCode(code, verifier)).accessToken
     })
-  return { forgejo, client, signIn }
+  /** The repository ids a raw Forgejo answer names, by full name. */
+  const repoIdsAt = async (token: Redacted.Redacted<string>, path: string) => {
+    const response = await forgejo.fetch(
+      new Request(`${FORGEJO_URL}/api/v1${path}`, {
+        headers: { authorization: `Bearer ${Redacted.value(token)}` },
+      }),
+    )
+    const items = (await response.json()) as ReadonlyArray<{
+      repository: { id: number; full_name: string }
+    }>
+    return items.map(({ repository }) => [repository.full_name, repository.id])
+  }
+  return { forgejo, client, signIn, repoIdsAt }
 }
 
 describe("the fake Forgejo's repository ids", () => {
@@ -67,6 +89,21 @@ describe("the fake Forgejo's repository ids", () => {
     expect(read.webIssues.items.map((issue) => issue.repository.id)).toEqual([read.web.id])
   })
 
+  it("give a repository the same id in the dashboard's searches and notifications", async () => {
+    const { client, signIn, repoIdsAt } = setup()
+    const token = await Effect.runPromise(signIn("ada"))
+    const listed = await Effect.runPromise(client.orgRepos(token, "acme"))
+    const idOf = (name: string) => listed.find((repo) => repo.name === name)?.id
+
+    expect(await repoIdsAt(token, "/repos/issues/search?review_requested=true")).toEqual([
+      ["acme/api", idOf("api")],
+    ])
+    expect(await repoIdsAt(token, "/repos/issues/search?assigned=true")).toEqual([
+      ["acme/web", idOf("web")],
+    ])
+    expect(await repoIdsAt(token, "/notifications")).toEqual([["acme/api", idOf("api")]])
+  })
+
   it("keep a repository's id when it is renamed, at its old path and by id", async () => {
     const { forgejo, client, signIn } = setup()
     const token = await Effect.runPromise(signIn("ada"))
@@ -78,6 +115,8 @@ describe("the fake Forgejo's repository ids", () => {
 
     expect(atOldPath).toMatchObject({ id: before.id, full_name: "acme/site" })
     expect(byId).toMatchObject({ id: before.id, full_name: "acme/site" })
+    const issue = await Effect.runPromise(client.issue(token, { owner: "acme", name: "site" }, 3))
+    expect(issue.repository).toMatchObject({ id: before.id, full_name: "acme/site" })
   })
 
   it("answer a repository by id only to a user who can read it", async () => {
