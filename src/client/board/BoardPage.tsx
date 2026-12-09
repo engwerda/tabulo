@@ -2,6 +2,7 @@ import {
   useIsMutating,
   useMutation,
   useMutationState,
+  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query"
@@ -212,6 +213,31 @@ const NoMatches = ({ query, onClear }: { query: string; onClear: () => void }) =
   </div>
 )
 
+/**
+ * The board `id` as it shows before any hold: `stored`, as the server has it, with `writes`, the
+ * organization's moves on their way, each where the board it was made on will send it. `madeOn`
+ * holds those boards by id, as the server has them.
+ */
+const boardWithMoves = (
+  id: string,
+  stored: Board,
+  writes: ReadonlyArray<MoveWrite>,
+  madeOn: ReadonlyMap<string, Board>,
+) => withMoves(new Map(madeOn).set(id, stored), writes).get(id) ?? stored
+
+/** The boards that `ids` name, as `boardData` reads them from the queries of those boards. */
+const boardsById = (ids: ReadonlyArray<string>, data: ReadonlyArray<Board | undefined>) =>
+  new Map(
+    ids.flatMap((id, index) => {
+      const board = data[index]
+      return board === undefined ? [] : [[id, board] as const]
+    }),
+  )
+
+/** The answer of each board query, in order; `useQueries` keeps the array while they stay. */
+const boardData = (results: ReadonlyArray<{ readonly data?: Board | undefined }>) =>
+  results.map((result) => result.data)
+
 export const BoardPage = ({ org, board }: OrgViewParams) => {
   const [params] = useSearchParams()
   const [, navigate] = useLocation()
@@ -290,11 +316,28 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     filters: { mutationKey: moveKey, status: "pending" },
     select: (mutation) => mutation.state.variables as MoveWrite,
   })
+  // The other boards those moves were made on, as the server has them, since each move shows where
+  // its own board sends it. The write sync keeps them cached while a write waits.
+  const madeOn = useMemo(
+    () => [...new Set(queuedMoves.map((write) => write.board))].filter((id) => id !== boardId),
+    [queuedMoves, boardId],
+  )
+  const madeOnData = useQueries({
+    queries: madeOn.map((id) => ({
+      queryKey: boardQueryKey(org, id),
+      queryFn: () => fetchBoard(org, id),
+      enabled: false,
+    })),
+    combine: boardData,
+  })
   // A board that answered 404 keeps its last answer in the cache, which nothing may act on.
   const stored = isNotFound(board.error) ? undefined : board.data
   const live = useMemo(
-    () => (stored === undefined ? undefined : withMoves(stored, queuedMoves)),
-    [stored, queuedMoves],
+    () =>
+      stored === undefined
+        ? undefined
+        : boardWithMoves(boardId, stored, queuedMoves, boardsById(madeOn, madeOnData)),
+    [boardId, stored, queuedMoves, madeOn, madeOnData],
   )
   const visible = (card: BoardCard) => matchesFilters(card, boardFilters, viewer.login)
   // Judged on the live board: a held board keeps showing a column that a settings save hid, and
@@ -393,7 +436,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   /** This board as it shows before any hold: as the server has it, with the moves on their way. */
   const boardNow = (writes = pendingMoves()) => {
     const cached = queryClient.getQueryData<Board>(boardKey)
-    return cached === undefined ? undefined : withMoves(cached, writes)
+    if (cached === undefined) return undefined
+    const ids = [...new Set(writes.map((write) => write.board))]
+    const data = ids.map((id) => queryClient.getQueryData<Board>(boardQueryKey(org, id)))
+    return boardWithMoves(boardId, cached, writes, boardsById(ids, data))
   }
 
   const move = useMutation({

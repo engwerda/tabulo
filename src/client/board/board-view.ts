@@ -274,29 +274,77 @@ export const plannedMove = (
 const NEW_PLAN = { sprint: null, points: null, epic: null } as const
 
 /**
- * The card's plan once the server has applied `move`, ranked by `optimisticRank` among the
- * planned cards of `cards`. Undefined when the move does not fit them, as the server then
- * answers 409: a neighbour without a plan or in another column, or no rank that fits.
+ * Where a move puts its card, as the board it is made on names it: the planned cards it goes
+ * between there, with their ranks, or the rank it names. The server ranks the card directly after
+ * `after`, or with none, directly before `before`, among every plan of the organization, so every
+ * board ranks it by these, whether or not it shows them.
  */
-const movedPlan = (cards: ReadonlyArray<BoardCard>, move: CardMove): CardPlan | undefined => {
-  const moved = cards.find((card) => card.key === move.key)
-  if (moved === undefined) return undefined
-  const others = cards.flatMap(
-    (card): Array<RankedKey> =>
-      card.plan === null || card.key === move.key ? [] : [{ key: card.key, rank: card.plan.rank }],
-  )
-  const neighbour = (key: string | null) => {
+type PlacedMove = {
+  readonly key: string
+  readonly toColumn: string
+  readonly after: RankedKey | null
+  readonly before: RankedKey | null
+  readonly rank: string | null
+}
+
+/**
+ * `move` with the neighbours it names among `cards`, the board it is made on, which `find` looks
+ * up by key, as `sentMove` names them. Undefined when the board does not show the card, which
+ * `sentMove` then sends as the board showed it, or when the server answers 409 instead: a
+ * neighbour without a plan or in another column.
+ */
+const placeMove = (
+  cards: ReadonlyArray<BoardCard>,
+  move: CardMove,
+  find: (key: string) => BoardCard | undefined = (key) => cards.find((card) => card.key === key),
+): PlacedMove | undefined => {
+  const neighbour = (key: string | null): RankedKey | null | undefined => {
     if (key === null) return null
-    const card = cards.find((each) => each.key === key && each.column === move.toColumn)
-    return card?.plan == null ? undefined : { key, rank: card.plan.rank }
+    const card = find(key)
+    return card?.plan == null || card.column !== move.toColumn
+      ? undefined
+      : { key, rank: card.plan.rank }
   }
+  if (find(move.key) === undefined) return undefined
   const place = movePlace(cards, move)
   const after = neighbour(place.afterKey)
   const before = neighbour(place.beforeKey)
   if (after === undefined || before === undefined) return undefined
-  const current = place.rank ?? moved.plan?.rank ?? null
-  const rank = optimisticRank(others, { after, before, current })
-  return rank === undefined ? undefined : { ...(moved.plan ?? NEW_PLAN), rank }
+  return { key: move.key, toColumn: move.toColumn, after, before, rank: place.rank }
+}
+
+/** The ranks of the planned cards among `cards`, leaving out `key`, the card that moves. */
+const rankedOthers = (cards: ReadonlyArray<BoardCard>, key: string) =>
+  cards.flatMap(
+    (card): Array<RankedKey> =>
+      card.plan === null || card.key === key ? [] : [{ key: card.key, rank: card.plan.rank }],
+  )
+
+/**
+ * The plan of `moved` once the server has applied `placed`, ranked by `optimisticRank` among
+ * `others`, the ranks of the board's other planned cards. Undefined when no rank fits, as the server then
+ * answers 409.
+ */
+const placedPlan = (
+  moved: BoardCard,
+  others: ReadonlyArray<RankedKey>,
+  { after, before, rank }: PlacedMove,
+): CardPlan | undefined => {
+  const placed = optimisticRank(others, {
+    after,
+    before,
+    current: rank ?? moved.plan?.rank ?? null,
+  })
+  return placed === undefined ? undefined : { ...(moved.plan ?? NEW_PLAN), rank: placed }
+}
+
+/** The card's plan once the server has applied `move`, made on `cards`: see `placeMove`. */
+const movedPlan = (cards: ReadonlyArray<BoardCard>, move: CardMove): CardPlan | undefined => {
+  const moved = cards.find((card) => card.key === move.key)
+  const placed = placeMove(cards, move)
+  return moved === undefined || placed === undefined
+    ? undefined
+    : placedPlan(moved, rankedOthers(cards, move.key), placed)
 }
 
 /**
@@ -435,20 +483,33 @@ export const undoMove = (card: BoardCard): CardMove => ({
 })
 
 /**
- * The board as it will look once the server has applied `move`, ranked by the server's rule.
- * Unchanged when the move does not fit the board.
+ * `board`, any board of the organization, as it will look once the server has applied `placed`,
+ * ranked by the server's rule. Unchanged when the board does not show the card, or no rank fits.
  */
-export const applyMove = (board: Board, move: CardMove, now: string): Board => {
-  const plan = movedPlan(board.cards, move)
+const landMove = (board: Board, placed: PlacedMove, now: string): Board => {
+  const moved = board.cards.find((card) => card.key === placed.key)
+  const plan =
+    moved === undefined
+      ? undefined
+      : placedPlan(moved, rankedOthers(board.cards, moved.key), placed)
   if (plan === undefined) return board
-  const closed = move.toColumn === "done"
-  return replaceCard(board, move.key, (card) => ({
+  const closed = placed.toColumn === "done"
+  return replaceCard(board, placed.key, (card) => ({
     ...card,
-    column: move.toColumn,
+    column: placed.toColumn,
     plan,
     state: closed ? "closed" : "open",
     closedAt: closed ? (card.closedAt ?? now) : null,
   }))
+}
+
+/**
+ * The board as it will look once the server has applied `move`, made on it, ranked by the
+ * server's rule. Unchanged when the move does not fit the board.
+ */
+export const applyMove = (board: Board, move: CardMove, now: string): Board => {
+  const placed = placeMove(board.cards, move)
+  return placed === undefined ? board : landMove(board, placed, now)
 }
 
 /**
@@ -476,12 +537,29 @@ export type MoveWrite = {
 }
 
 /**
- * A board as it shows: `stored`, as the server has it, with `writes`, the organization's moves on
- * their way, in the order they were made. A move that does not fit the board, such as one of a
- * card it does not show, leaves it as it is. Without moves it is `stored` itself.
+ * The boards as they show: `boards`, keyed by id, as the server has them, with `writes`, the
+ * organization's moves on their way, in the order they were made. The server stores them one at
+ * a time in that order, so each one names its neighbours, or for Undo its rank, from the board it
+ * was made on as the moves before it leave that board (`sentMove`). Every board that shows the
+ * card ranks it by those, among the cards it shows: between the neighbours, or where a card
+ * between them sorts when the board does not show them. So no board shows a move where the server
+ * will not put it. A move whose board is not in `boards`, or that no longer fits that board,
+ * leaves the card where it was until the server answers. Without moves, each board is the one in
+ * `boards`.
  */
-export const withMoves = (stored: Board, writes: ReadonlyArray<MoveWrite>): Board =>
-  writes.reduce((board, write) => applyMove(board, write.cardMove, write.madeAt), stored)
+export const withMoves = (
+  boards: ReadonlyMap<string, Board>,
+  writes: ReadonlyArray<MoveWrite>,
+): ReadonlyMap<string, Board> => {
+  const shown = new Map(boards)
+  for (const write of writes) {
+    const madeOn = shown.get(write.board)
+    const placed = madeOn === undefined ? undefined : placeMove(madeOn.cards, write.cardMove)
+    if (placed === undefined) continue
+    for (const [id, board] of shown) shown.set(id, landMove(board, placed, write.madeAt))
+  }
+  return shown
+}
 
 /**
  * The first of the member's earlier moves of the same card that the server did not save, among

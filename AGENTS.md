@@ -89,8 +89,10 @@ major version.
   `landingSlot`, which place the divider above a column's cards without a plan and the gap among
   them, `undoMove`, which puts a planned card back at its rank, `movePlace`, which names an end of
   a column (the top for the card menu and new issues, the bottom for a drop among the cards
-  without a plan and for Undo of a card without a plan), `withMoves`, which shows a board's moves
-  on their way over the board as the server has it, `sentMove` and `sentCreate`, which build a
+  without a plan and for Undo of a card without a plan), `withMoves`, which shows the
+  organization's moves on their way over its boards as the server has them, each named on the
+  board it was made on and ranked by those neighbours on every board, `sentMove` and
+  `sentCreate`, which build a
   queued move's or new issue's request, and the move's Undo, from that board when the write's turn
   comes, `heldBoard` with `nextHold`, which keep the layout still while the person uses the board by
   holding each card's column and rank, and `nextSeen`, which decides what screen readers hear as
@@ -138,8 +140,9 @@ major version.
 - The board and plan caches hold only what the server answered and what confirmed writes stored.
   The one exception is a column drag, which writes the new column order to its board's cache
   before the save and puts the order back when the save fails. A move on its way shows from the
-  mutation cache on every board of the organization (`withMoves`), as a placement does on the Plan
-  page (`queuedPlans`), so a failed move leaves nothing to take back. Every write that carries a
+  mutation cache on every board of the organization (`withMoves`, which reads the boards the
+  moves were made on), as a placement does on the Plan page (`queuedPlans`), so a failed move
+  leaves nothing to take back. Every write that carries a
   position takes only the member's intent when it is made, such as a drop's neighbours or the top
   of a column, and resolves the rest from those caches when its turn comes: `moveWrites` and
   `createWrites` in `board-sync.ts` give the board's moves and new issues their scope and the

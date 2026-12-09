@@ -335,6 +335,10 @@ const moveOn = (board: Board, cardMove: CardMove): MoveWrite => {
   }
 }
 
+/** `board` as it shows with `writes`, moves made on it, on their way. */
+const shownWith = (board: Board, writes: ReadonlyArray<MoveWrite>) =>
+  withMoves(new Map([[board.board.id, board]]), writes).get(board.board.id) ?? board
+
 /** Reads for writes that never read a board or plan again. */
 const NO_READS: BoardReads = {
   board: () => Promise.reject(new Error("No board read expected")),
@@ -596,7 +600,7 @@ describe("a move made on top of an earlier move of the same card", () => {
     target: { _tag: "End", end: "top" },
   })
   const toDone = {
-    ...moveOn(withMoves(board, [toBlocked]), {
+    ...moveOn(shownWith(board, [toBlocked]), {
       key: "acme/api#71",
       toColumn: "done",
       target: { _tag: "End", end: "top" },
@@ -653,7 +657,7 @@ describe("a move made on top of an earlier move of the same card", () => {
     )
     // Made once the move to Blocked had failed, as the board showed #71 in Done.
     const back = {
-      ...moveOn(withMoves(board, [toDone]), {
+      ...moveOn(shownWith(board, [toDone]), {
         key: "acme/api#71",
         toColumn: "todo",
         target: { _tag: "End", end: "top" },

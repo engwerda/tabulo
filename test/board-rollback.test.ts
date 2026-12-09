@@ -3,6 +3,8 @@ import { applySavedBoard } from "../src/client/board/board-settings.ts"
 import {
   applyMove,
   type CardMove,
+  cardLanding,
+  columnCards,
   type MoveWrite,
   movedAgain,
   movePlace,
@@ -15,7 +17,7 @@ import {
   withCardPlan,
   withMoves,
 } from "../src/client/board/board-view.ts"
-import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
+import type { Board, BoardCard, BoardColumn, MoveCardRequest } from "../src/shared/api.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const REVIEW: BoardColumn = {
@@ -184,6 +186,10 @@ const writeOn = (board: Board, cardMove: CardMove): MoveWrite => {
   }
 }
 
+/** `board` as it shows with `writes`, moves made on it, on their way. */
+const shownWith = (board: Board, writes: ReadonlyArray<MoveWrite>) =>
+  withMoves(new Map([[board.board.id, board]]), writes).get(board.board.id) ?? board
+
 const toTop = (number: number, toColumn: string): CardMove => ({
   key: `acme/api#${number}`,
   toColumn,
@@ -287,7 +293,7 @@ describe("a move made on top of the member's earlier moves of the card", () => {
   // Offline, #1 goes to Review, then Done, then back to Todo; #2 goes to Done meanwhile.
   const toReview = writeOn(loaded, toTop(1, "Status/Review"))
   const other = writeOn(loaded, toTop(2, "done"))
-  const toDone = { ...writeOn(withMoves(loaded, [toReview]), toTop(1, "done")), ahead: [toReview] }
+  const toDone = { ...writeOn(shownWith(loaded, [toReview]), toTop(1, "done")), ahead: [toReview] }
   const back = { ...writeOn(loaded, toTop(1, "todo")), ahead: [toReview, toDone] }
 
   it("rests on the first of them that the server did not save", () => {
@@ -318,7 +324,7 @@ describe("the board with its moves on their way", () => {
       assignees: [{ login: "grace", avatarUrl: "" }],
     }))
 
-    const shown = withMoves(stored, [write])
+    const shown = shownWith(stored, [write])
 
     expect(shown.board).toEqual(stored.board)
     expect(shown.allColumns).toEqual([DONE, TODO, REVIEW])
@@ -328,26 +334,136 @@ describe("the board with its moves on their way", () => {
     })
   })
 
-  it("shows a move made on another board that fits it, and leaves out one that does not", () => {
-    const elsewhere = { ...writeOn(loaded, toTop(1, "Status/Review")), board: "default" }
-    const absent = { ...writeOn(loaded, toTop(4, "Status/Review")), board: "default" }
+  it("shows a move made on another board, and leaves out one of a card it does not show", () => {
+    const other = { ...loaded, board: { ...loaded.board, id: "default" } }
+    const elsewhere = writeOn(other, toTop(1, "Status/Review"))
+    const absent = writeOn(other, toTop(4, "Status/Review"))
+    const here = { ...loaded, cards: loaded.cards.filter((each) => each.number !== 4) }
 
     const shown = withMoves(
-      { ...loaded, cards: loaded.cards.filter((each) => each.number !== 4) },
+      new Map([
+        ["default", other],
+        [here.board.id, here],
+      ]),
       [elsewhere, absent],
-    )
+    ).get(here.board.id)
 
-    expect(find(shown, 1).column).toBe("Status/Review")
-    expect(shown.cards.some((each) => each.number === 4)).toBe(false)
+    expect(shown === undefined ? undefined : find(shown, 1).column).toBe("Status/Review")
+    expect(shown?.cards.some((each) => each.number === 4)).toBe(false)
+  })
+
+  it("leaves a card where it was while the board its move was made on is not at hand", () => {
+    const elsewhere = { ...writeOn(loaded, toTop(1, "Status/Review")), board: "default" }
+    expect(shownWith(loaded, [elsewhere])).toBe(loaded)
   })
 
   it("shows a card moved twice where the later move puts it, and the board itself without moves", () => {
-    const shown = withMoves(loaded, [
+    const shown = shownWith(loaded, [
       writeOn(loaded, toTop(4, "todo")),
       writeOn(loaded, toTop(4, "Status/Review")),
     ])
 
     expect(find(shown, 4)).toMatchObject({ column: "Status/Review", state: "open", closedAt: null })
-    expect(withMoves(loaded, [])).toBe(loaded)
+    expect(shownWith(loaded, [])).toBe(loaded)
+  })
+})
+
+describe("a move on its way on a board over other repositories", () => {
+  const issue = (repo: string, number: number, column: string, rank: string): BoardCard => ({
+    ...card(number, column, rank),
+    key: `acme/${repo}#${number}`,
+    repo,
+  })
+  const boardOf = (id: string, repos: ReadonlyArray<string>, cards: ReadonlyArray<BoardCard>) => ({
+    ...loaded,
+    board: { ...loaded.board, id, repos },
+    cards: cards.filter((each) => repos.includes(each.repo)),
+  })
+  const todo = (board: Board | undefined) =>
+    columnCards(board?.cards ?? [], "todo").map((each) => each.key)
+  /** The server, which ranks among every plan of the organization, as a board of every repository shows them. */
+  const stores = (board: Board, request: MoveCardRequest) =>
+    applyMove(
+      board,
+      {
+        key: `acme/${request.repo}#${request.number}`,
+        toColumn: request.toColumn,
+        target:
+          request.rank === null
+            ? { _tag: "Between", afterKey: request.afterKey, beforeKey: request.beforeKey }
+            : { _tag: "Rank", rank: request.rank },
+      },
+      NOW,
+    )
+
+  it("shows it where its own board's request puts it, so a drag over it saves what the member saw", () => {
+    // Two of mobile's issues sit above web#58, the web board's first planned card in Todo.
+    const cards = [
+      issue("mobile", 54, "todo", "a0"),
+      issue("mobile", 55, "todo", "a0V"),
+      issue("web", 58, "todo", "a1"),
+      issue("web", 60, "Status/Review", "a2"),
+    ]
+    const web = boardOf("web", ["web"], cards)
+    const product = boardOf("product", ["web", "mobile"], cards)
+    const boards = new Map([
+      ["web", web],
+      ["product", product],
+    ])
+    // Offline, web#60 goes to the top of Todo on the web board, which sends it before web#58.
+    const toTodo = writeOn(web, {
+      key: "acme/web#60",
+      toColumn: "todo",
+      target: { _tag: "End", end: "top" },
+    })
+
+    const shown = withMoves(boards, [toTodo]).get("product")
+
+    expect(todo(shown)).toEqual(["acme/mobile#54", "acme/mobile#55", "acme/web#60", "acme/web#58"])
+    // On the product board, the member then drops mobile#54 directly below web#60.
+    const { move } = cardLanding(shown?.cards ?? [], () => true, {
+      key: "acme/mobile#54",
+      toColumn: "todo",
+      afterKey: "acme/web#60",
+      beforeKey: "acme/web#58",
+    })
+    if (move === null || shown === undefined) throw new Error("the drop makes no move")
+    const dropped = writeOn(shown, move)
+    const seen = todo(withMoves(boards, [toTodo, dropped]).get("product"))
+    expect(seen).toEqual(["acme/mobile#55", "acme/web#60", "acme/mobile#54", "acme/web#58"])
+
+    // Back online, the server stores each as its own board sends it when its turn comes.
+    const first = stores(product, sentMove(web, toTodo).request)
+    const second = stores(first, sentMove(first, dropped).request)
+    expect(todo(second)).toEqual(seen)
+  })
+
+  it("shows it where its rank sorts on a board that does not show its neighbours", () => {
+    const cards = [
+      issue("web", 57, "todo", "Zz"),
+      issue("mobile", 54, "todo", "a0"),
+      issue("web", 58, "todo", "a1"),
+      issue("web", 60, "Status/Review", "a2"),
+    ]
+    const web = boardOf("web", ["web"], cards)
+    const product = boardOf("product", ["web", "mobile"], cards)
+    // On the product board, web#60 goes directly below mobile#54, which the web board does not show.
+    const dropped = writeOn(product, {
+      key: "acme/web#60",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: "acme/mobile#54", beforeKey: "acme/web#58" },
+    })
+
+    const shown = withMoves(
+      new Map([
+        ["web", web],
+        ["product", product],
+      ]),
+      [dropped],
+    ).get("web")
+
+    expect(todo(shown)).toEqual(["acme/web#57", "acme/web#60", "acme/web#58"])
+    const stored = stores(product, sentMove(product, dropped).request)
+    expect(todo(shown)).toEqual(todo(boardOf("web", ["web"], stored.cards)))
   })
 })
