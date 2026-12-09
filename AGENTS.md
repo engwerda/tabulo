@@ -93,7 +93,8 @@ major version.
   `movePlace`, which names an end of a column (the top for the card menu and new issues, the
   bottom for a drop among the cards without a plan and for Undo of a card without a plan),
   `withMoves`, which shows the organization's moves on their way over its boards as the server
-  has them, each named on the board it was made on and ranked by those neighbours on every board,
+  has them, each named on the board it was made on, ranked by those neighbours on every board, and
+  placed on each by `withCard`, the rule that places a confirmed move's answer,
   `sentMove` and `sentCreate`, which build a queued move's or new issue's request, and the move's
   Undo, from that board when the write's turn comes, `heldBoard` with `nextHold`, which keep the
   layout still while the person uses the board by holding each card's column and rank, and
@@ -136,9 +137,9 @@ major version.
   one of those reads. While `writingBoards` is true a refresh of a loaded board does nothing, and
   the settings dialog's 409 reload reads past the cache. A move or new issue that succeeds puts
   its answer on every cached plan and board of the organization (`storeBoardCard`), in its column
-  on a board that shows the column and the repository and off a board that hides it, and a
-  placement its plan (`storePlacement`), in `onSuccess`, which the shared scope runs before the
-  next write starts, so a queued placement resolves against the order the server stored.
+  on a board that shows the column and the repository and off a board that hides it (`withCard`),
+  and a placement its plan (`storePlacement`), in `onSuccess`, which the shared scope runs before
+  the next write starts, so a queued placement resolves against the order the server stored.
 - The board and plan caches hold only what the server answered and what confirmed writes stored.
   The one exception is a column drag, which writes the new column order to its board's cache
   before the save and puts the order back when the save fails. A move on its way shows from the

@@ -22,8 +22,8 @@ import {
   sentCreate,
   sentMove,
   unsavedBasis,
+  withCard,
   withCardPlan,
-  withStoredCard,
 } from "./board-view.ts"
 
 const [BOARD_WRITE] = boardWriteKey("")
@@ -93,7 +93,7 @@ export const storeBoardCard = (queryClient: QueryClient, org: string, card: Boar
     plan === undefined ? plan : withBoardCard(plan, card),
   )
   queryClient.setQueriesData<Board>(everyBoardOnly(org), (board) =>
-    board === undefined ? board : withStoredCard(board, card),
+    board === undefined ? board : withCard(board, card),
   )
 }
 

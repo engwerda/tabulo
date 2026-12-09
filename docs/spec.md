@@ -203,10 +203,12 @@ the board.
   gave a plan. Each answer updates the boards and plans the page holds before the next write is
   sent. The card shows in its column on every board that shows that column and its repository,
   and leaves a board that hides the column, so a write queued behind a move names its neighbours
-  in the order and the columns the server stored. Until the server answers, a move shows on every
-  board of the organization that shows the card, where the server will put it: between the
-  neighbours it names on the board it was made on, or on a board that does not show them, where a
-  card between them sorts among the cards that board shows.
+  in the order and the columns the server stored. Until the server answers, every board of the
+  organization shows a move as it will show the answer: in its column on a board that shows that
+  column and its repository, also one that did not show the card before, and off a board that
+  hides the column. It shows where the server will put it: between the neighbours it names on the
+  board it was made on, or on a board that does not show them, where a card between them sorts
+  among the cards that board shows.
   A move to the top of a column, a new issue, a drop among the cards without a plan, and Undo of a
   card without a plan name the column's first or last planned card when they are sent, not when
   they are made, however long they wait and wherever in Tabulo the member goes meanwhile. So moves

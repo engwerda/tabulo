@@ -14,6 +14,7 @@ import {
   sentMove,
   undoMove,
   unsavedBasis,
+  withCard,
   withCardPlan,
   withMoves,
 } from "../src/client/board/board-view.ts"
@@ -334,24 +335,6 @@ describe("the board with its moves on their way", () => {
     })
   })
 
-  it("shows a move made on another board, and leaves out one of a card it does not show", () => {
-    const other = { ...loaded, board: { ...loaded.board, id: "default" } }
-    const elsewhere = writeOn(other, toTop(1, "Status/Review"))
-    const absent = writeOn(other, toTop(4, "Status/Review"))
-    const here = { ...loaded, cards: loaded.cards.filter((each) => each.number !== 4) }
-
-    const shown = withMoves(
-      new Map([
-        ["default", other],
-        [here.board.id, here],
-      ]),
-      [elsewhere, absent],
-    ).get(here.board.id)
-
-    expect(shown === undefined ? undefined : find(shown, 1).column).toBe("Status/Review")
-    expect(shown?.cards.some((each) => each.number === 4)).toBe(false)
-  })
-
   it("leaves a card where it was while the board its move was made on is not at hand", () => {
     const elsewhere = { ...writeOn(loaded, toTop(1, "Status/Review")), board: "default" }
     expect(shownWith(loaded, [elsewhere])).toBe(loaded)
@@ -368,34 +351,49 @@ describe("the board with its moves on their way", () => {
   })
 })
 
-describe("a move on its way on a board over other repositories", () => {
-  const issue = (repo: string, number: number, column: string, rank: string): BoardCard => ({
-    ...card(number, column, rank),
-    key: `acme/${repo}#${number}`,
-    repo,
-  })
-  const boardOf = (id: string, repos: ReadonlyArray<string>, cards: ReadonlyArray<BoardCard>) => ({
-    ...loaded,
-    board: { ...loaded.board, id, repos },
-    cards: cards.filter((each) => repos.includes(each.repo)),
-  })
-  const todo = (board: Board | undefined) =>
-    columnCards(board?.cards ?? [], "todo").map((each) => each.key)
-  /** The server, which ranks among every plan of the organization, as a board of every repository shows them. */
-  const stores = (board: Board, request: MoveCardRequest) =>
-    applyMove(
-      board,
-      {
-        key: `acme/${request.repo}#${request.number}`,
-        toColumn: request.toColumn,
-        target:
-          request.rank === null
-            ? { _tag: "Between", afterKey: request.afterKey, beforeKey: request.beforeKey }
-            : { _tag: "Rank", rank: request.rank },
-      },
-      NOW,
-    )
+const issue = (repo: string, number: number, column: string, rank: string): BoardCard => ({
+  ...card(number, column, rank),
+  key: `acme/${repo}#${number}`,
+  repo,
+})
 
+/** The board `id` over `repos` with the columns `hidden` hidden, as the server answers it. */
+const boardOf = (
+  id: string,
+  repos: ReadonlyArray<string>,
+  cards: ReadonlyArray<BoardCard>,
+  hidden: ReadonlyArray<string> = [],
+): Board => {
+  const columns = loaded.allColumns.filter((column) => !hidden.includes(column.key))
+  return {
+    ...loaded,
+    board: { ...loaded.board, id, repos, hidden },
+    columns,
+    cards: cards.filter(
+      (each) => repos.includes(each.repo) && columns.some((column) => column.key === each.column),
+    ),
+  }
+}
+
+const todo = (board: Board | undefined) =>
+  columnCards(board?.cards ?? [], "todo").map((each) => each.key)
+
+/** The server, which ranks among every plan of the organization, as a board of every repository shows them. */
+const stores = (board: Board, request: MoveCardRequest) =>
+  applyMove(
+    board,
+    {
+      key: `acme/${request.repo}#${request.number}`,
+      toColumn: request.toColumn,
+      target:
+        request.rank === null
+          ? { _tag: "Between", afterKey: request.afterKey, beforeKey: request.beforeKey }
+          : { _tag: "Rank", rank: request.rank },
+    },
+    NOW,
+  )
+
+describe("a move on its way on a board over other repositories", () => {
   it("shows it where its own board's request puts it, so a drag over it saves what the member saw", () => {
     // Two of mobile's issues sit above web#58, the web board's first planned card in Todo.
     const cards = [
@@ -465,5 +463,99 @@ describe("a move on its way on a board over other repositories", () => {
     expect(todo(shown)).toEqual(["acme/web#57", "acme/web#60", "acme/web#58"])
     const stored = stores(product, sentMove(product, dropped).request)
     expect(todo(shown)).toEqual(todo(boardOf("web", ["web"], stored.cards)))
+  })
+})
+
+/** The keys of the board's cards by column, in order: every column it shows, and any it holds a card in. */
+const layout = (board: Board | undefined) => {
+  const cards = board?.cards ?? []
+  const columns = new Set([
+    ...(board?.columns ?? []).map((column) => column.key),
+    ...cards.map((each) => each.column),
+  ])
+  return Object.fromEntries(
+    [...columns].map((column) => [column, columnCards(cards, column).map((each) => each.key)]),
+  )
+}
+
+describe("a move on its way places its card on each board as the server's answer does", () => {
+  const cards = [
+    issue("web", 57, "todo", "Zz"),
+    issue("mobile", 54, "todo", "a1"),
+    issue("api", 85, "todo", "a2"),
+    issue("web", 58, "todo", "a3"),
+    issue("api", 71, "Status/Review", "a5"),
+  ]
+  const everything = boardOf("everything", ["api", "mobile", "web"], cards)
+  // On a board of every repository, the member drops api#71 from Review between mobile#54 and api#85.
+  const dropped = writeOn(everything, {
+    key: "acme/api#71",
+    toColumn: "todo",
+    target: { _tag: "Between", afterKey: "acme/mobile#54", beforeKey: "acme/api#85" },
+  })
+  const answer = find(stores(everything, sentMove(everything, dropped).request), 71)
+
+  it.each([
+    {
+      board: "shows the card",
+      repos: ["api", "mobile"],
+      hidden: [],
+      shows: {
+        todo: ["acme/mobile#54", "acme/api#71", "acme/api#85"],
+        "Status/Review": [],
+        done: [],
+      },
+    },
+    {
+      board: "hides the column the card leaves",
+      repos: ["api", "mobile"],
+      hidden: ["Status/Review"],
+      shows: { todo: ["acme/mobile#54", "acme/api#71", "acme/api#85"], done: [] },
+    },
+    {
+      board: "does not show the card's repository",
+      repos: ["mobile", "web"],
+      hidden: [],
+      shows: {
+        todo: ["acme/web#57", "acme/mobile#54", "acme/web#58"],
+        "Status/Review": [],
+        done: [],
+      },
+    },
+    {
+      board: "hides the column the card goes to",
+      repos: ["api", "mobile"],
+      hidden: ["todo"],
+      shows: { "Status/Review": [], done: [] },
+    },
+    {
+      board: "hides both columns",
+      repos: ["api", "mobile"],
+      hidden: ["todo", "Status/Review"],
+      shows: { done: [] },
+    },
+    {
+      board: "does not show the card's neighbours",
+      repos: ["api", "web"],
+      hidden: [],
+      shows: {
+        todo: ["acme/web#57", "acme/api#71", "acme/api#85", "acme/web#58"],
+        "Status/Review": [],
+        done: [],
+      },
+    },
+  ])("on a board that $board", ({ repos, hidden, shows }) => {
+    const board = boardOf("other", repos, cards, hidden)
+
+    const pending = withMoves(
+      new Map([
+        ["everything", everything],
+        ["other", board],
+      ]),
+      [dropped],
+    ).get("other")
+
+    expect(layout(pending)).toEqual(shows)
+    expect(layout(withCard(board, answer))).toEqual(shows)
   })
 })
