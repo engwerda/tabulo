@@ -839,7 +839,9 @@ export type BoardActivity = {
  * The hold once the board is `live`. Use keeps the layout of the moment it began, and its end
  * lets the latest layout land. A write makes the hold follow `live` until the write has ended and
  * the read after it has landed, so the person's own changes, their rollbacks, and the board as
- * the server then has it show at once. `visible` is the board's filters.
+ * the server then has it show at once. While a write is pending nothing is held, so a held board
+ * never keeps a rank that only the writes on their way give a card. `visible` is the board's
+ * filters.
  */
 export const nextHold = (
   hold: BoardHold,
@@ -849,9 +851,9 @@ export const nextHold = (
 ): BoardHold => {
   const following = writing ? "write" : reading ? hold.following : false
   const snapshot =
-    live === undefined || !using
+    live === undefined || !using || writing
       ? null
-      : writing || hold.following !== false || hold.snapshot === null
+      : hold.following !== false || hold.snapshot === null
         ? live
         : heldBoard(hold.snapshot, live, visible)
   return snapshot === hold.snapshot && following === hold.following ? hold : { snapshot, following }

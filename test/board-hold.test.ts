@@ -292,7 +292,10 @@ describe("nextHold as the board is used, written, and read", () => {
     const began = nextHold(NO_HOLD, held, USING, anyCard)
     const optimistic = toReview(held, 2)
     const writing = nextHold(began, optimistic, { ...USING, writing: true }, anyCard)
-    expect(writing.snapshot).toBe(optimistic)
+    // Nothing is held while a write is pending, so no held board keeps a rank that only the
+    // writes on their way give a card.
+    expect(writing).toEqual({ snapshot: null, following: "write" })
+    expect(shownBy(writing, optimistic)).toBe(optimistic)
     const rolledBack = change(optimistic, 2, { column: "todo", plan: planned("a1") })
     const ended = nextHold(writing, rolledBack, { ...USING, reading: true }, anyCard)
     expect(ended.snapshot).toBe(rolledBack)
