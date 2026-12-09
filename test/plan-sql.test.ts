@@ -35,7 +35,7 @@ describe("PlanStore's SQL", () => {
   })
 
   it("tells a changed statement from its file", () => {
-    const changed = PLAN_SQL["read-rank-above"].replace("rank > ?2", "rank >= ?2")
+    const changed = PLAN_SQL["read-rank-above"].replace("rank >= ?2", "rank > ?2")
 
     expect(withoutComments(changed)).not.toBe(withoutComments(readRankAbove))
     expect(withoutComments(`-- a note\n${readRankAbove}`)).toBe(withoutComments(readRankAbove))

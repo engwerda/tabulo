@@ -31,8 +31,14 @@ export type Placement = {
   readonly rank: string
 }
 
-/** Where `neighbourRank` looks: the next rank above or below one, or the organization's last. */
-export type RankSeek = { readonly above: string } | { readonly below: string } | "last"
+/** A planned issue and its rank: where a placement starts to look for the next rank. */
+export type RankedIssue = { readonly issue: PlanIssue; readonly rank: string }
+
+/**
+ * Where `neighbourRank` looks: the next rank at or above one issue's rank, the next at or below,
+ * or the organization's last.
+ */
+export type RankSeek = { readonly above: RankedIssue } | { readonly below: RankedIssue } | "last"
 
 // The single copy of the plan SQL, by the name of its file in docs/planning/sql/statements/.
 // test/plan-sql.test.ts holds each one to its file, and test/plan-queries.test.ts to its query plan.
@@ -45,10 +51,12 @@ FROM (SELECT DISTINCT value FROM json_each(?2)) AS named
 CROSS JOIN sprints ON sprints.id = named.value AND sprints.org = ?1;`,
   "read-last-rank": `SELECT rank FROM issue_plans WHERE org = ?1 ORDER BY rank DESC LIMIT 1;`,
   "read-rank-above": `SELECT rank FROM issue_plans
-WHERE org = ?1 AND rank > ?2 AND NOT (repo_id = ?3 AND number = ?4)
+WHERE org = ?1 AND rank >= ?2 AND NOT (repo_id = ?3 AND number = ?4)
+  AND NOT (repo_id = ?5 AND number = ?6)
 ORDER BY rank LIMIT 1;`,
   "read-rank-below": `SELECT rank FROM issue_plans
-WHERE org = ?1 AND rank < ?2 AND NOT (repo_id = ?3 AND number = ?4)
+WHERE org = ?1 AND rank <= ?2 AND NOT (repo_id = ?3 AND number = ?4)
+  AND NOT (repo_id = ?5 AND number = ?6)
 ORDER BY rank DESC LIMIT 1;`,
   "plan-place": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at,
   updated_by)
@@ -94,7 +102,10 @@ export class PlanStore extends Context.Service<
       org: string,
       issues: ReadonlyArray<PlanIssue>,
     ) => Effect.Effect<ReadonlyMap<string, StoredPlan>>
-    /** The next rank above or below a rank, skipping `moved`, or the organization's last rank. */
+    /**
+     * The nearest rank of another plan at or above, or at or below, the seek's issue, skipping
+     * `moved`, or the organization's last rank. A rank equal to the seek's is a tie.
+     */
     readonly neighbourRank: (
       org: string,
       moved: PlanIssue,
@@ -194,16 +205,14 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
       }),
 
     neighbourRank: (org, moved, seek) => {
+      const around = (sql: string, { issue, rank }: RankedIssue) =>
+        db.prepare(sql).bind(org, rank, moved.repoId, moved.number, issue.repoId, issue.number)
       const statement =
         seek === "last"
           ? db.prepare(PLAN_SQL["read-last-rank"]).bind(org)
           : "above" in seek
-            ? db
-                .prepare(PLAN_SQL["read-rank-above"])
-                .bind(org, seek.above, moved.repoId, moved.number)
-            : db
-                .prepare(PLAN_SQL["read-rank-below"])
-                .bind(org, seek.below, moved.repoId, moved.number)
+            ? around(PLAN_SQL["read-rank-above"], seek.above)
+            : around(PLAN_SQL["read-rank-below"], seek.below)
       return query(() => statement.first()).pipe(
         Effect.map((row) => (row === null ? null : Schema.decodeUnknownSync(RankRow)(row).rank)),
       )

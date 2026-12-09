@@ -405,7 +405,9 @@ hides. No page shows it yet.
   order spans the organization's plans, and each list shows its issues in that order. Placing
   an issue gives it a rank directly after the issue shown above the drop and before the next
   larger rank in the organization, so issues the user cannot see keep their places. With no
-  issue above, it ranks directly before the issue below and after the next smaller rank.
+  issue above, it ranks directly before the issue below and after the next smaller rank. A rank
+  ends in four digits that the issue's key decides, so two issues placed into one gap at once
+  get different ranks.
 - **Who plans.** Anyone who can see the organization in Forgejo can read its plans. Only its
   members, as `/user/orgs` lists them for the user's token, can change them. A plan write reads
   the issue as the user first, so a user plans only issues they can read.
@@ -441,9 +443,11 @@ server:
 2. Answers 409 with the code `plan_changed` and changes nothing when the issue is no longer
    where `fromSprint` says, when `afterKey` or `beforeKey` names an issue that is not in the
    target list or that the user cannot read, when `beforeKey` sorts before `afterKey`, or when
-   `toSprint` is not null, because no sprint exists yet. A neighbour the user cannot read
-   answers as one that is not in the list, so the answer does not tell which issues the user
-   cannot read exist.
+   `toSprint` is not null, because no sprint exists yet. It answers the same when another plan
+   has the rank of the neighbour the drop starts from, because no rank fits between equal ranks;
+   placing either tied issue elsewhere ends the tie. A neighbour the user cannot read answers as
+   one that is not in the list, so the answer does not tell which issues the user cannot read
+   exist.
 3. Stores the plan with the rank the **Order** rule gives. With neither neighbour, the issue
    keeps its rank, or ranks after every other when it had no plan.
 

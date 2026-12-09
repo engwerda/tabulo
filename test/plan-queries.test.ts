@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers"
 import { Effect } from "effect"
+import { generateKeyBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
-import { rankBetween } from "../src/shared/card-order.ts"
 import {
   makePlanStore,
   PLAN_SQL,
@@ -114,7 +114,7 @@ describe("plansOf", () => {
       ...elsewhere.map((plan) => ["acme", plan] as const),
       ...planned.map((plan) => ["other", plan] as const),
     ]) {
-      rank = rankBetween(rank, null)
+      rank = generateKeyBetween(rank, null)
       await Effect.runPromise(store.place(org, plan, { from: null, to: null, rank }, "ada"))
     }
     const { db, reads } = measured(env.DB)

@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { PlaceIssueRequest, PlanItem } from "../src/shared/api.ts"
 import { compareCardOrder } from "../src/shared/card-order.ts"
@@ -103,6 +104,53 @@ describe("POST /api/plan/place", () => {
     )
 
     expect(await backlog()).toEqual(["acme/api#1", "acme/web#9", "acme/secret#4", "acme/api#2"])
+  })
+
+  it("gives two issues placed into the same gap at once different ranks", async () => {
+    const { place, placed, backlog, cookies } = await placing()
+    await placed(await place("api", 1))
+    await placed(await place("api", 2))
+    const between = { afterKey: "acme/api#1", beforeKey: "acme/api#2" }
+
+    const [web, secret] = await Promise.all([
+      place("web", 9, between),
+      place("secret", 4, between, cookies.ada),
+    ])
+
+    expect((await placed(web)).plan.rank).not.toBe((await placed(secret)).plan.rank)
+    expect(await backlog()).toHaveLength(4)
+  })
+
+  it("answers plan_changed and changes nothing for a drop between neighbours of equal rank", async () => {
+    const { place, placed } = await placing()
+    const first = await placed(await place("api", 1))
+    await placed(await place("api", 2))
+    await env.DB.prepare("UPDATE issue_plans SET rank = ?1 WHERE number = 2")
+      .bind(first.plan.rank)
+      .run()
+    const before = await storedRows()
+
+    const between = await place("web", 9, { afterKey: "acme/api#1", beforeKey: "acme/api#2" })
+    const above = await place("web", 9, { beforeKey: "acme/api#2" })
+
+    expect(between.status).toBe(409)
+    expect(await between.json()).toMatchObject({ code: "plan_changed" })
+    expect(above.status).toBe(409)
+    expect(await storedRows()).toEqual(before)
+  })
+
+  it("lets a tied issue move away from the issue it shares its rank with", async () => {
+    const { place, placed, backlog } = await placing()
+    const first = await placed(await place("api", 1))
+    await placed(await place("api", 2))
+    await placed(await place("web", 9))
+    await env.DB.prepare("UPDATE issue_plans SET rank = ?1 WHERE number = 2")
+      .bind(first.plan.rank)
+      .run()
+
+    await placed(await place("api", 2, { afterKey: "acme/web#9" }))
+
+    expect(await backlog()).toEqual(["acme/api#1", "acme/web#9", "acme/api#2"])
   })
 
   it.each([

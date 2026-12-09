@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
 import type { CardPlan, PlaceIssueRequest, Plan, PlanItem, PlanResult } from "../shared/api.ts"
-import { compareCardOrder, rankBetween } from "../shared/card-order.ts"
+import { compareCardOrder, rankBetween, rankSuffix } from "../shared/card-order.ts"
 import {
   boardRepos,
   cardIssue,
@@ -164,7 +164,7 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
     /** The neighbour's place in the backlog, or undefined when it is not in the backlog. */
     const inBacklog = (shown: { readonly key: string; readonly issue: PlanIssue }) => {
       const plan = plans.get(planKey(shown.issue))
-      return plan?.sprint === null ? { key: shown.key, rank: plan.rank } : undefined
+      return plan?.sprint === null ? { ...shown, rank: plan.rank } : undefined
     }
     const lower = after === null ? null : inBacklog(after)
     const upper = before === null ? null : inBacklog(before)
@@ -175,12 +175,16 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
 
     const seekAround = (seek: RankSeek) => store.neighbourRank(org, target.issue, seek)
     const current = plans.get(planKey(target.issue))
+    const suffix = rankSuffix(target.key)
+    // A neighbour that shares its rank with another plan leaves no rank between them, and the
+    // drop cannot be stored where the user made it.
     const rank =
       lower !== null
-        ? rankBetween(lower.rank, yield* seekAround({ above: lower.rank }))
+        ? rankBetween(lower.rank, yield* seekAround({ above: lower }), suffix)
         : upper !== null
-          ? rankBetween(yield* seekAround({ below: upper.rank }), upper.rank)
-          : (current?.rank ?? rankBetween(yield* seekAround("last"), null))
+          ? rankBetween(yield* seekAround({ below: upper }), upper.rank, suffix)
+          : (current?.rank ?? rankBetween(yield* seekAround("last"), null, suffix))
+    if (rank === undefined) return yield* new PlanChanged()
     const plan = yield* store.place(
       org,
       target.issue,
