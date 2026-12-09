@@ -24,6 +24,10 @@ type RepoRead =
 
 const NO_ISSUES: Listing<ForgejoRepoIssue> = { items: [], complete: true }
 
+const isIssueOf = (repo: ForgejoRepo, issue: ForgejoRepoIssue) =>
+  issue.repository.id === repo.id &&
+  issue.repository.full_name.toLowerCase() === repo.full_name.toLowerCase()
+
 /**
  * Reads each repository of a board as the user, in the order given. `closedSince` null reads
  * only open issues. `listed` is the organization's repository listing when the caller has read it
@@ -67,10 +71,16 @@ export const readBoardRepos = (
           const reads = Result.all([repo, open, closed])
           if (Result.isSuccess(reads)) {
             const [forgejoRepo, openIssues, closedIssues] = reads.success
+            const issues = [...openIssues.items, ...closedIssues.items]
+            // A listing read after a rename lists the issues of whichever repository holds the
+            // name by then, which the repository's own read does not describe.
+            if (issues.some((issue) => !isIssueOf(forgejoRepo, issue))) {
+              return Effect.succeed({ _tag: "Unreadable" })
+            }
             return Effect.succeed({
               _tag: "Loaded",
               repo: forgejoRepo,
-              issues: [...openIssues.items, ...closedIssues.items],
+              issues,
               complete: openIssues.complete && closedIssues.complete,
             })
           }

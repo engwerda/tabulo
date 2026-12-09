@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest"
-import type { Plan } from "../src/shared/api.ts"
+import type { Board, Plan } from "../src/shared/api.ts"
 import type { FakeForgejoFixtures } from "./fake-forgejo.ts"
 import { boardIssue, boardRepo } from "./fixtures.ts"
 import {
@@ -163,15 +163,19 @@ const REPLACED: ReadonlyArray<readonly [string, string]> = [
 ]
 
 /**
- * A session in which acme/next also has an issue 9. Once `rename` is called, Forgejo makes
- * `renames` after Tabulo's next read of acme/web and before it reads `issuesPath`.
+ * A session in which acme/next also has an issue 9, as has the archived acme/attic. Once `rename`
+ * is called, Forgejo makes `renames` after Tabulo's next read of acme/web and before it reads
+ * `issuesPath`.
  */
 const renamedBetweenReads = async (
   issuesPath: string,
   renames: ReadonlyArray<readonly [string, string]> = REPLACED,
 ) => {
   const org = planOrg()
-  org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
+  org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }), {
+    ...boardRepo("attic", { issues: [boardIssue("attic", 9, { title: "Archived" })] }),
+    archived: true,
+  })
   let armed: { readonly read: Promise<void>; readonly resolve: () => void } | undefined
   const intercept: FakeForgejoFixtures["intercept"] = (method, path) => {
     const repoRead = armed
@@ -287,10 +291,79 @@ describe("a renamed repository's plans", () => {
 
     const answer = await plan(await get("/api/plan?org=acme"))
 
-    expect(answer.items.find((item) => item.number === 9)).toMatchObject({
-      key: "acme/web#9",
-      title: "Replacement",
-      plan: null,
-    })
+    expect(answer.board).toMatchObject({ repos: ["api"], unreadableRepos: 1 })
+    expect(answer.items.map((item) => item.key)).toEqual(["acme/api#1", "acme/api#2"])
+  })
+})
+
+describe("a repository renamed between a board's reads", () => {
+  it("is unreadable on the plan when it was renamed after its own read", async () => {
+    const { post, get, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues", [
+      ["web", "site"],
+    ])
+    await saveDefault(post, ["api", "web"])
+    rename()
+
+    const response = await get("/api/plan?org=acme")
+    const text = await response.text()
+
+    expect(text).not.toMatch(/site/)
+    const answer = await plan(new Response(text))
+    expect(answer.board).toMatchObject({ repos: ["api"], unreadableRepos: 1 })
+    expect(answer.items.map((item) => item.key)).toEqual(["acme/api#1", "acme/api#2"])
+  })
+
+  it("is unreadable on the plan when an archived repository took its name after its read", async () => {
+    const { post, get, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues", [
+      ["web", "legacy"],
+      ["attic", "web"],
+    ])
+    await saveDefault(post, ["api", "web"])
+    rename()
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    expect(answer.board).toMatchObject({ repos: ["api"], unreadableRepos: 1 })
+    expect(answer.items.map((item) => item.key)).toEqual(["acme/api#1", "acme/api#2"])
+  })
+
+  it("lists no issue twice on the plan when two repositories swap names", async () => {
+    const { post, get, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues", [
+      ["web", "swap"],
+      ["next", "web"],
+      ["swap", "next"],
+    ])
+    await saveDefault(post, ["api", "web", "next"])
+    rename()
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    expect(answer.board).toMatchObject({ repos: ["api", "next"], unreadableRepos: 1 })
+    expect(answer.items.map((item) => [item.key, item.title])).toEqual([
+      ["acme/api#1", "Plain open issue"],
+      ["acme/api#2", "Retry failed webhooks"],
+      ["acme/next#9", "Dark mode toggle"],
+    ])
+  })
+
+  it("is unreadable on the board as on the plan, with no card under its old name", async () => {
+    const { post, get, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues", [
+      ["web", "site"],
+    ])
+    await saveDefault(post, ["api", "web"])
+    rename()
+
+    const response = await get("/api/board?org=acme")
+    const text = await response.text()
+
+    expect(response.status).toBe(200)
+    expect(text).not.toMatch(/site/)
+    const answer = JSON.parse(text) as { board: Board; cards: ReadonlyArray<{ key: string }> }
+    expect(answer.board).toMatchObject({ repos: ["api"], unreadableRepos: 1 })
+    expect(answer.cards.map((card) => card.key).sort()).toEqual([
+      "acme/api#1",
+      "acme/api#2",
+      "acme/api#3",
+    ])
   })
 })
