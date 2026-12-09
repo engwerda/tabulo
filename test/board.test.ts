@@ -1394,6 +1394,66 @@ describe("POST /api/board/issues", () => {
     expect(await planRows()).toMatchObject([{ number: 7, updated_by: "grace" }])
   })
 
+  it("ranks a new issue after every plan when it lands in another column than beforeKey's", async () => {
+    const { forgejo, call, move, post } = await boardSession()
+    // Review's first planned card, and a plan after it in Todo.
+    await move({ repo: "api", number: 2, toColumn: "Status/Review" })
+    await move({ repo: "api", number: 1, toColumn: "todo" })
+    const graceCookie = await signIn(call, forgejo, "grace")
+
+    const response = await post(
+      "/api/board/issues",
+      {
+        org: "acme",
+        repo: "api",
+        title: "Found a typo",
+        column: "Status/Review",
+        beforeKey: "acme/api#2",
+      },
+      graceCookie,
+    )
+
+    expect(response.status).toBe(200)
+    const { card } = (await response.json()) as CardResult
+    expect(card.column).toBe("todo")
+    const ranks = (await planRows()).map((row) => String(row.rank)).sort()
+    expect(ranks).toHaveLength(3)
+    expect(ranks.at(-1)).toBe(card.plan?.rank)
+  })
+
+  it.each([
+    ["a repository the user cannot see", { hiddenFrom: ["grace"] }],
+    ["a repository whose issues the user cannot read", { issuesHiddenFrom: ["grace"] }],
+  ])("ranks a new issue after every plan when beforeKey is a card in %s", async (_, access) => {
+    const org = orderOrg()
+    org.repos.push(
+      boardRepo("secret", { ...access, issues: [boardIssue("secret", 1, { title: "Plans" })] }),
+    )
+    const { forgejo, move, board, call, post } = await boardSession({ orgs: [org] })
+    await board(undefined, "api,web,secret")
+    await move({ repo: "secret", number: 1, toColumn: "todo" })
+    await move({ repo: "api", number: 1, toColumn: "todo", afterKey: "acme/secret#1" })
+    const graceCookie = await signIn(call, forgejo, "grace")
+
+    const response = await post(
+      "/api/board/issues",
+      {
+        org: "acme",
+        repo: "web",
+        title: "Cache the avatars",
+        column: "todo",
+        beforeKey: "acme/secret#1",
+      },
+      graceCookie,
+    )
+
+    expect(response.status).toBe(200)
+    const { card } = (await response.json()) as CardResult
+    const ranks = (await planRows()).map((row) => String(row.rank)).sort()
+    expect(ranks).toHaveLength(3)
+    expect(ranks.at(-1)).toBe(card.plan?.rank)
+  })
+
   it("takes a request without beforeKey, as a tab opened before the field sends it", async () => {
     const { post, plan } = await orderSession()
     await plan([["web", 1]])
