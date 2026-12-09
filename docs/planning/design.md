@@ -1231,9 +1231,17 @@ export const nextSprintDraft: (sprints: ReadonlyArray<Sprint>, today: string) =>
 /** The keys shown directly above and below a drop at `index` of `list`, without the dragged one. */
 export const dropNeighbours: (list: ReadonlyArray<PlanItem>, dragged: string, index: number) =>
   { readonly afterKey: string | null; readonly beforeKey: string | null }
-/** The plan after an optimistic placement, and the plan restored when the write fails. */
+/** The plan after an optimistic placement; unchanged when the placement does not fit it. */
 export const applyPlace: (plan: Plan, place: PlannedPlace) => Plan
-export const revertPlace: (plan: Plan, before: PlanItem) => Plan
+/**
+ * The plans the page shows: the server's answers, keyed by board, with the placements on their
+ * way applied in the order the member made them. A placement that fails leaves the queue, so the
+ * stored plan shows again; nothing reverts it.
+ */
+export const queuedPlans: (
+  plans: ReadonlyMap<string, Plan>,
+  queue: ReadonlyArray<QueuedPlacement>,
+) => ReadonlyMap<string, Plan>
 ```
 
 In #30, `board-view.ts` builds a drop's neighbours from planned cards only: a drop among the
@@ -1397,7 +1405,7 @@ The payloads are those of section 4.1 with these first shapes, which later issue
 ### #31 `feat(plan): add the Plan page with New and the backlog`
 
 Adds the Plan view and page: the New and backlog lists, drag to rank with an optimistic
-placement and its rollback, the issue panel opened by `?item=`, and `g p`. A member triages by
+placement that leaves the queue when it fails, the issue panel opened by `?item=`, and `g p`. A member triages by
 dragging a New issue into the backlog.
 
 - **Spec:** 1.4 the Plan row and the first sentence of the paragraph below the table; 1.8 the
@@ -1412,7 +1420,7 @@ dragging a New issue into the backlog.
   1. `ORG_VIEWS` lists plan between board and insights; `orgViewHref("plan", { org: "acme",
      board: "team0001" })` is `/plan/acme/team0001`; `g` then `p` resolves to the plan view.
   2. `planLists` lists New newest first and the backlog in plan order; `dropNeighbours`,
-     `applyPlace`, and `revertPlace` behave as section 5.3 says.
+     `applyPlace`, and `queuedPlans` behave as section 5.3 says.
   3. In the browser on the demo Forgejo, a member drags a New issue into the backlog, reloads,
      and finds it there; a 409 restores the list and shows the reload notice; `?item=` opens the
      panel; a non-member sees the lists without drag handles.
