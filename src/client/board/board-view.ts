@@ -456,8 +456,8 @@ export const revertMove = (board: Board, before: BoardCard): Board => {
 /**
  * The board as the server has it when a write's turn comes, once the writes made before it are
  * stored: `board`, as the page holds it, without the moves made after the write, which
- * `applyMove` shows as soon as the member makes them. `later` holds the card each of those moves
- * moves, as it was before, in the order the member made them.
+ * `applyMove` shows as soon as the member makes them. `later` holds the moved card of each of
+ * those moves as it was before the move, in the order the member made them.
  */
 export const storedBoard = (board: Board, later: ReadonlyArray<BoardCard>): Board =>
   later.reduceRight(revertMove, board)
