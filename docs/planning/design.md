@@ -1325,9 +1325,8 @@ Free (inferred, not measured), and writes ranks for cards that have none. Afterw
 reads about two plan rows per planned card and writes nothing. A move needs no new Forgejo
 request: `moveCard` already reads each neighbour's issue (`canRead` in `src/worker/board.ts`) and
 discards it, so it keeps that answer for the neighbour's column and repository id (section 3.5).
-Existing
-card order is not migrated:
-`card_ranks` names issues by repository name, and the spec treats card order as a saved view. The
+Existing card order is not migrated: `card_ranks` names issues by repository name, and the spec
+treats card order as a saved view. The
 pull request and the README say the order starts over once.
 
 - **Spec:** 1.5 **Order**; 1.6; 1.7 the **Card order** bullet, the deleted rank paragraph, the
