@@ -117,13 +117,13 @@ major version.
   properties, and Open on board. All four read the same `issue-detail` and `issue-pulls` queries
   and keep the same comment draft.
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=`
-  names on the dashboard, the Plan page, and the Epics page: the address, the history entry, the preview it holds
-  when a refresh no longer lists the issue, the notice for an address the page does not list, `O`
-  and `Escape`, and where focus returns. Its pure rules, `focusAfterPreview` among them, are in
-  `src/client/issue/preview.ts`. Rows open a preview through `previewLink`, inside elements
-  marked with `previewSection`. A page gives the hook its finder, whether its read is current,
-  its miss notice, the section a preview without an opener belongs to, its panel, and its own
-  keys for the shortcut list. The board keeps its own `?card=` history.
+  names on the dashboard, the Plan page, and the Epics page: the address, the history entry, the
+  preview it holds when a refresh no longer lists the issue, the notice for an address the page
+  does not list, `O` and `Escape`, and where focus returns. Its pure rules, `focusAfterPreview`
+  among them, are in `src/client/issue/preview.ts`. Rows open a preview through `previewLink`,
+  inside elements marked with `previewSection`. A page gives the hook its finder, whether its
+  read is current, its miss notice, the section a preview without an opener belongs to, its
+  panel, and its own keys for the shortcut list. The board keeps its own `?card=` history.
 - `src/client/dashboard-preview.ts` owns the dashboard's side of the preview: `findPreview` finds
   what `?item=` names in the loaded sections, `notificationRef` decides which notifications open
   a preview, and `notificationState` says whether Mark read applies. `findEpicPreview`,
