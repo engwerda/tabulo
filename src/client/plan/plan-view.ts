@@ -6,7 +6,12 @@ import type {
   PlanItem,
   PlanResult,
 } from "../../shared/api.ts"
-import { compareCardOrder, optimisticRank, type RankedKey } from "../../shared/card-order.ts"
+import {
+  compareCardOrder,
+  optimisticRank,
+  type RankedKey,
+  rankOrder,
+} from "../../shared/card-order.ts"
 import { boardWriteKey, everyBoardQueryKey } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
@@ -150,7 +155,7 @@ const placedItemPlan = (plan: Plan, place: PlannedPlace): CardPlan | undefined =
   const after = neighbour(place.afterKey)
   const before = neighbour(place.beforeKey)
   if (after === undefined || before === undefined) return undefined
-  const rank = optimisticRank(others.map(ranked), {
+  const rank = optimisticRank(rankOrder(others.map(ranked)), {
     after: after === null ? null : ranked(after),
     before: before === null ? null : ranked(before),
     current: moved.plan?.rank ?? null,

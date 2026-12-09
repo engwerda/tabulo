@@ -84,11 +84,25 @@ export const rankBetween = (lower: string | null, upper: string | null, suffix: 
  */
 const OPTIMISTIC_SUFFIX = "V"
 
-const lowest = (ranks: ReadonlyArray<string>) =>
-  ranks.reduce<string | null>((low, rank) => (low === null || rank < low ? rank : low), null)
+/** Plans in the organization's one order, which `optimisticRank` searches. Built by `rankOrder`. */
+export type RankOrder = { readonly ranked: ReadonlyArray<RankedKey> }
 
-const highest = (ranks: ReadonlyArray<string>) =>
-  ranks.reduce<string | null>((high, rank) => (high === null || rank > high ? rank : high), null)
+/** `ranked` in order, read once for any number of drops among them. */
+export const rankOrder = (ranked: ReadonlyArray<RankedKey>): RankOrder => ({
+  ranked: [...ranked].sort(compareRanks),
+})
+
+/** The index of the first plan in `ranked` whose rank `isPast` holds for; they hold from it on. */
+const firstPast = (ranked: ReadonlyArray<RankedKey>, isPast: (rank: string) => boolean) => {
+  let low = 0
+  let high = ranked.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (isPast(ranked[middle]?.rank ?? "")) high = middle
+    else low = middle + 1
+  }
+  return low
+}
 
 /**
  * The rank a drop shows until the server answers, worked out as the server ranks it among
@@ -99,7 +113,7 @@ const highest = (ranks: ReadonlyArray<string>) =>
  * `after`, or a neighbour shares its rank with another plan, which leaves no rank between them.
  */
 export const optimisticRank = (
-  others: ReadonlyArray<RankedKey>,
+  { ranked }: RankOrder,
   drop: {
     readonly after: RankedKey | null
     readonly before: RankedKey | null
@@ -108,15 +122,16 @@ export const optimisticRank = (
 ): string | undefined => {
   const { after, before, current } = drop
   if (after !== null && before !== null && compareRanks(after, before) >= 0) return undefined
-  const ranksBeside = (shown: RankedKey) =>
-    others.filter((other) => other.key !== shown.key).map((other) => other.rank)
   if (after !== null) {
-    const upper = lowest(ranksBeside(after).filter((rank) => rank >= after.rank))
-    return rankBetween(after.rank, upper, OPTIMISTIC_SUFFIX)
+    // The plans at or above `after`'s rank start here, ties ordered by key, `after` among them.
+    const at = firstPast(ranked, (rank) => rank >= after.rank)
+    const next = ranked[at]?.key === after.key ? ranked[at + 1] : ranked[at]
+    return rankBetween(after.rank, next?.rank ?? null, OPTIMISTIC_SUFFIX)
   }
   if (before !== null) {
-    const lower = highest(ranksBeside(before).filter((rank) => rank <= before.rank))
-    return rankBetween(lower, before.rank, OPTIMISTIC_SUFFIX)
+    const at = firstPast(ranked, (rank) => rank > before.rank) - 1
+    const previous = ranked[at]?.key === before.key ? ranked[at - 1] : ranked[at]
+    return rankBetween(previous?.rank ?? null, before.rank, OPTIMISTIC_SUFFIX)
   }
-  return current ?? rankBetween(highest(others.map((other) => other.rank)), null, OPTIMISTIC_SUFFIX)
+  return current ?? rankBetween(ranked.at(-1)?.rank ?? null, null, OPTIMISTIC_SUFFIX)
 }

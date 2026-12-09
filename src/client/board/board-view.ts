@@ -5,7 +5,13 @@ import type {
   CreateCardRequest,
   MoveCardRequest,
 } from "../../shared/api.ts"
-import { compareCardOrder, optimisticRank, type RankedKey } from "../../shared/card-order.ts"
+import {
+  compareCardOrder,
+  optimisticRank,
+  type RankedKey,
+  type RankOrder,
+  rankOrder,
+} from "../../shared/card-order.ts"
 
 // Organization names compare without regard to case, and the board's own `org` is lowercased
 // while the address keeps the case it was typed in.
@@ -232,42 +238,46 @@ export const previewKeys = (
   return [...others.slice(0, preview.index), preview.key, ...others.slice(preview.index)]
 }
 
+/** The cards shown directly above and below a drop. */
+export type DropNeighbours = Pick<CardDrop, "afterKey" | "beforeKey">
+
 /**
  * The cards above and below `key` once it is dropped on `overKey`, as a sortable list shows it:
  * it takes the place of the card it is over. `overKey` null keeps its place in `keys`, and a
- * card missing from `keys` goes to the end.
+ * card missing from `keys` goes to the end. `keys` is read once for every `overKey`.
  */
-export const neighboursAfterDrop = (
-  keys: ReadonlyArray<string>,
-  key: string,
-  overKey: string | null,
-) => {
+export const neighboursAfterDrop = (keys: ReadonlyArray<string>, key: string) => {
   const others = keys.filter((other) => other !== key)
   const from = keys.indexOf(key)
-  const to = overKey === null ? from : keys.indexOf(overKey)
-  const index = from === -1 ? others.length : to === -1 ? from : to
-  return { afterKey: others[index - 1] ?? null, beforeKey: others[index] ?? null }
+  const position = new Map(keys.map((each, index) => [each, index] as const))
+  return (overKey: string | null): DropNeighbours => {
+    const to = overKey === null ? from : (position.get(overKey) ?? -1)
+    const index = from === -1 ? others.length : to === -1 ? from : to
+    return { afterKey: others[index - 1] ?? null, beforeKey: others[index] ?? null }
+  }
 }
 
 /**
  * The move with the planned cards around the drop as its neighbours, given the cards shown
- * directly above and below it. Cards without a plan have no place to drop between, so a drop
- * below one lands directly after the column's last planned card, which the move names when it is
- * sent, and a card without a plan below the drop is no neighbour.
+ * directly above and below it, and which cards have a plan. Cards without a plan have no place to
+ * drop between, so a drop below one lands directly after the column's last planned card, which
+ * the move names when it is sent, and a card without a plan below the drop is no neighbour.
  */
 export const plannedMove = (
-  cards: ReadonlyArray<BoardCard>,
+  planned: (key: string) => boolean,
   { key, toColumn, afterKey, beforeKey }: CardDrop,
 ): DropMove => {
-  const planned = (shown: string | null) =>
-    shown !== null && cards.some((card) => card.key === shown && card.plan !== null)
   if (afterKey !== null && !planned(afterKey)) {
     return { key, toColumn, target: { _tag: "End", end: "bottom" } }
   }
   return {
     key,
     toColumn,
-    target: { _tag: "Between", afterKey, beforeKey: planned(beforeKey) ? beforeKey : null },
+    target: {
+      _tag: "Between",
+      afterKey,
+      beforeKey: beforeKey !== null && planned(beforeKey) ? beforeKey : null,
+    },
   }
 }
 
@@ -313,21 +323,23 @@ const placeMove = (
   return { key: move.key, toColumn: move.toColumn, after, before, rank: place.rank }
 }
 
-/** The ranks of the planned cards among `cards`, leaving out `key`, the card that moves. */
+/** The planned cards among `cards` in order, leaving out `key`, the card that moves. */
 const rankedOthers = (cards: ReadonlyArray<BoardCard>, key: string) =>
-  cards.flatMap(
-    (card): Array<RankedKey> =>
-      card.plan === null || card.key === key ? [] : [{ key: card.key, rank: card.plan.rank }],
+  rankOrder(
+    cards.flatMap(
+      (card): Array<RankedKey> =>
+        card.plan === null || card.key === key ? [] : [{ key: card.key, rank: card.plan.rank }],
+    ),
   )
 
 /**
  * The plan of `moved` once the server has applied `placed`, ranked by `optimisticRank` among
- * `others`, the ranks of the board's other planned cards. Undefined when no rank fits, as the server then
+ * `others`, the board's other planned cards. Undefined when no rank fits, as the server then
  * answers 409.
  */
 const placedPlan = (
   moved: BoardCard,
-  others: ReadonlyArray<RankedKey>,
+  others: RankOrder,
   { after, before, rank }: PlacedMove,
 ): CardPlan | undefined => {
   const placed = optimisticRank(others, {
@@ -336,15 +348,6 @@ const placedPlan = (
     current: rank ?? moved.plan?.rank ?? null,
   })
   return placed === undefined ? undefined : { ...(moved.plan ?? NEW_PLAN), rank: placed }
-}
-
-/** The card's plan once the server has applied `move`, made on `cards`: see `placeMove`. */
-const movedPlan = (cards: ReadonlyArray<BoardCard>, move: CardMove): CardPlan | undefined => {
-  const moved = cards.find((card) => card.key === move.key)
-  const placed = placeMove(cards, move)
-  return moved === undefined || placed === undefined
-    ? undefined
-    : placedPlan(moved, rankedOthers(cards, move.key), placed)
 }
 
 /**
@@ -368,57 +371,108 @@ export type Landing = {
   readonly above: string | null
 }
 
+/** The index in `cards`, a column's cards in order, of the first that sorts after `card`. */
+const orderIndex = (cards: ReadonlyArray<BoardCard>, card: BoardCard) => {
+  let low = 0
+  let high = cards.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    const other = cards[middle]
+    if (other !== undefined && compareCardOrder(other, card) < 0) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
 /**
- * Where a card lands when dropped with `drop`'s neighbours, the cards shown directly above and
- * below the drop, as `plannedMove` turns them into planned ones. It stays where it is when it is
- * dropped in its own place, or when a planned card lands between the planned cards it already
- * sits between, as a drop among its column's cards without a plan does for the column's last
- * planned card: a request would only move it past issues that other columns and the backlog
- * hold. `visible` is the board's filters.
+ * Where the card `key` lands when dropped in `toColumn` with each drop's neighbours, the cards
+ * shown directly above and below the drop, as `plannedMove` turns them into planned ones. It
+ * stays where it is when it is dropped in its own place, or when a planned card lands between the
+ * planned cards it already sits between, as a drop among its column's cards without a plan does
+ * for the column's last planned card: a request would only move it past issues that other columns
+ * and the backlog hold. `visible` is the board's filters. The board's order is read once for
+ * every drop, since a keyboard move asks where the card lands over each place of its column.
  */
+export const columnLandings = (
+  cards: ReadonlyArray<BoardCard>,
+  visible: (card: BoardCard) => boolean,
+  key: string,
+  toColumn: string,
+): ((drop: DropNeighbours) => Landing) => {
+  const byKey = new Map(cards.map((card) => [card.key, card] as const))
+  const find = (cardKey: string) => byKey.get(cardKey)
+  const card = find(key)
+  if (card === undefined) return () => ({ move: null, index: -1, above: null })
+  const shown = (column: string) => columnCards(cards, column).filter(visible)
+  const ownKeys = shown(card.column).map((each) => each.key)
+  const at = ownKeys.indexOf(key)
+  const stay: Landing = { move: null, index: at, above: ownKeys[at - 1] ?? null }
+  const own = toColumn === card.column ? neighboursAfterDrop(ownKeys, key)(null) : null
+  const around = own !== null && card.plan !== null ? plannedAround(cards, card) : null
+  const others = rankedOthers(cards, key)
+  const into = shown(toColumn).filter((each) => each.key !== key)
+  const intoIndex = new Map(into.map((each, index) => [each.key, index] as const))
+  // A drop below any card without a plan makes the same move, so each move is ranked once.
+  const plans = new Map<string, CardPlan | undefined>()
+  const planOf = (move: DropMove) => {
+    const { target } = move
+    const id = target._tag === "End" ? "" : JSON.stringify([target.afterKey, target.beforeKey])
+    if (!plans.has(id)) {
+      const placed = placeMove(cards, move, find)
+      plans.set(id, placed === undefined ? undefined : placedPlan(card, others, placed))
+    }
+    return plans.get(id)
+  }
+  return (drop) => {
+    if (own !== null && own.afterKey === drop.afterKey && own.beforeKey === drop.beforeKey) {
+      return stay
+    }
+    const move = plannedMove((cardKey) => find(cardKey)?.plan != null, { key, toColumn, ...drop })
+    if (around !== null) {
+      const { target } = move
+      const inPlace =
+        target._tag === "End"
+          ? around.below === null
+          : target.afterKey !== null
+            ? target.afterKey === around.above
+            : target.beforeKey === null || target.beforeKey === around.below
+      if (inPlace) return stay
+    }
+    const plan = planOf(move)
+    if (plan === undefined) {
+      // The server refuses the move, so the card shows where the pointer put it until it does.
+      const index = drop.afterKey === null ? 0 : (intoIndex.get(drop.afterKey) ?? -1) + 1
+      return { move, index, above: into[index - 1]?.key ?? null }
+    }
+    const landed = { ...card, column: toColumn, plan }
+    if (!visible(landed)) return { move, index: -1, above: null }
+    const index = orderIndex(into, landed)
+    return { move, index, above: into[index - 1]?.key ?? null }
+  }
+}
+
+/** Where a card lands when dropped with `drop`'s neighbours: see `columnLandings`. */
 export const cardLanding = (
   cards: ReadonlyArray<BoardCard>,
   visible: (card: BoardCard) => boolean,
   drop: CardDrop,
-): Landing => {
-  const shown = (list: ReadonlyArray<BoardCard>, column: string) =>
-    columnCards(list, column)
-      .filter(visible)
-      .map((card) => card.key)
-  const at = (keys: ReadonlyArray<string>, move: DropMove | null): Landing => {
-    const index = keys.indexOf(drop.key)
-    return { move, index, above: keys[index - 1] ?? null }
-  }
-  const card = cards.find((each) => each.key === drop.key)
-  if (card === undefined) return at([], null)
-  const stay = at(shown(cards, card.column), null)
-  if (drop.toColumn === card.column) {
-    const own = neighboursAfterDrop(shown(cards, card.column), card.key, null)
-    if (own.afterKey === drop.afterKey && own.beforeKey === drop.beforeKey) return stay
-  }
-  const move = plannedMove(cards, drop)
-  if (drop.toColumn === card.column && card.plan !== null) {
-    const { above, below } = plannedAround(cards, card)
-    const { target } = move
-    const inPlace =
-      target._tag === "End"
-        ? below === null
-        : target.afterKey !== null
-          ? target.afterKey === above
-          : target.beforeKey === null || target.beforeKey === below
-    if (inPlace) return stay
-  }
-  const plan = movedPlan(cards, move)
-  if (plan === undefined) {
-    // The server refuses the move, so the card shows where the pointer put it until it does.
-    const others = shown(cards, move.toColumn).filter((key) => key !== drop.key)
-    const index = drop.afterKey === null ? 0 : others.indexOf(drop.afterKey) + 1
-    return at([...others.slice(0, index), drop.key, ...others.slice(index)], move)
-  }
-  const landed = cards.map((each) =>
-    each.key === drop.key ? { ...each, column: move.toColumn, plan } : each,
-  )
-  return at(shown(landed, move.toColumn), move)
+): Landing => columnLandings(cards, visible, drop.key, drop.toColumn)(drop)
+
+/**
+ * Where the dragged card `key` lands over each place of `toColumn`, which shows `keys` during the
+ * drag: in the place of the card it is over, or over the column's list (null), the place it shows
+ * in, as `neighboursAfterDrop` and `columnLandings` decide them.
+ */
+export const dragLandings = (
+  cards: ReadonlyArray<BoardCard>,
+  visible: (card: BoardCard) => boolean,
+  key: string,
+  toColumn: string,
+  keys: ReadonlyArray<string>,
+): ((overKey: string | null) => Landing) => {
+  const landing = columnLandings(cards, visible, key, toColumn)
+  const neighbours = neighboursAfterDrop(keys, key)
+  return (overKey) => landing(neighbours(overKey))
 }
 
 /**

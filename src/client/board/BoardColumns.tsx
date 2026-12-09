@@ -57,10 +57,10 @@ import {
   columnItems,
   type DragPreview,
   type DropMove,
+  dragLandings,
   isDivider,
   type Landing,
   landingSlot,
-  neighboursAfterDrop,
   previewKeys,
   sameLanding,
 } from "./board-view.ts"
@@ -629,16 +629,26 @@ export const BoardColumns = ({
   }
   /** The column the dragged card `card` is in: the one it is dragged over, or its own. */
   const draggedColumn = (card: BoardCard) => preview?.column ?? card.column
+  // A keyboard move asks where the dragged card lands over every place of its column at each key
+  // press, so the board is read once for as long as the card, its column, and the board stay.
+  const landings = useRef<{
+    readonly inputs: ReadonlyArray<unknown>
+    readonly at: (overKey: string | null) => Landing
+  } | null>(null)
   /**
    * Where the dragged card lands over `overKey` in the column it is in, null for the column's
    * list: in the place of the card it is over, or for the list, the place it shows in.
    */
-  const landingIn = (key: string, toColumn: string, overKey: string | null) =>
-    cardLanding(board.cards, visible, {
-      key,
-      toColumn,
-      ...neighboursAfterDrop(shownDuringDrag(toColumn), key, overKey),
-    })
+  const landingIn = (key: string, toColumn: string, overKey: string | null) => {
+    const inputs = [board.cards, visible, preview, key, toColumn]
+    let held = landings.current
+    if (held === null || inputs.some((input, index) => input !== held?.inputs[index])) {
+      const keys = shownDuringDrag(toColumn)
+      held = { inputs, at: dragLandings(board.cards, visible, key, toColumn, keys) }
+      landings.current = held
+    }
+    return held.at(overKey)
+  }
 
   /**
    * Where the dragged card lands when dropped over `over`: in the place of the card it is over
@@ -807,14 +817,9 @@ export const BoardColumns = ({
     const slot = (activeIndex: number, overIndex: number) => {
       const key = items[activeIndex]
       if (key === undefined || draggedCard === undefined) return overIndex
-      const overKey = items[overIndex] ?? null
-      const neighbours = neighboursAfterDrop(
-        items.filter((item) => !isDivider(item)),
-        key,
-        overKey,
-      )
-      const landing = cardLanding(board.cards, visible, { key, toColumn: column, ...neighbours })
-      return landingSlot(items, key, landing)
+      // The column's items are the cards it shows during the drag and its divider, which no card
+      // takes the place of.
+      return landingSlot(items, key, landingIn(key, column, items[overIndex] ?? null))
     }
     return (args) => {
       if (last?.over !== args.overIndex) {

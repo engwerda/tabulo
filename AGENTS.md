@@ -81,24 +81,26 @@ major version.
 - `src/shared/card-order.ts` holds the order rules that the server and the client share:
   `compareCardOrder` sorts a board column and a plan's lists, `rankBetween` and `rankSuffix`
   build a rank, and `optimisticRank` ranks a drop on the client as `placementRank` does on the
-  server.
+  server, searching a `rankOrder` built once for any number of drops.
 - `src/client/board/board-view.ts` holds the client's pure board logic (column order, filters,
-  drop neighbours and `plannedMove`, which names a drop's planned neighbours, `cardLanding`, the
-  one rule for where a dropped card lands, which the drag's gap, its announcements, and the drop
-  all follow, and which sends nothing for a drop that leaves the card in place, `columnItems` and
-  `landingSlot`, which place the divider above a column's cards without a plan and the gap among
-  them, `undoMove`, which puts a planned card back at its rank, `movePlace`, which names an end of
-  a column (the top for the card menu and new issues, the bottom for a drop among the cards
-  without a plan and for Undo of a card without a plan), `withMoves`, which shows the
-  organization's moves on their way over its boards as the server has them, each named on the
-  board it was made on and ranked by those neighbours on every board, `sentMove` and
-  `sentCreate`, which build a
-  queued move's or new issue's request, and the move's Undo, from that board when the write's turn
-  comes, `heldBoard` with `nextHold`, which keep the layout still while the person uses the board by
-  holding each card's column and rank, and `nextSeen`, which decides what screen readers hear as
-  it lands), and `board-settings.ts` the board settings dialog's (the draft, its
-  requests, and the rebase after a 409). The column drag on the board builds its order there
-  too, with `dropColumn`, `placeColumnAsIn` for Undo and Retry, and `withColumnOrder`.
+  drop neighbours and `plannedMove`, which names a drop's planned neighbours, `columnLandings`,
+  the one rule for where a dropped card lands, which the drag's gap, its announcements, its
+  keyboard moves, and the drop all follow, and which sends nothing for a drop that leaves the card
+  in place; it reads the board once for every drop of a card in a column, so a drag keeps one
+  (`dragLandings`) while the board and the card's column stay, and `cardLanding` asks it about one
+  drop, `columnItems` and `landingSlot`, which place the divider above a column's cards without a
+  plan and the gap among them, `undoMove`, which puts a planned card back at its rank,
+  `movePlace`, which names an end of a column (the top for the card menu and new issues, the
+  bottom for a drop among the cards without a plan and for Undo of a card without a plan),
+  `withMoves`, which shows the organization's moves on their way over its boards as the server
+  has them, each named on the board it was made on and ranked by those neighbours on every board,
+  `sentMove` and `sentCreate`, which build a queued move's or new issue's request, and the move's
+  Undo, from that board when the write's turn comes, `heldBoard` with `nextHold`, which keep the
+  layout still while the person uses the board by holding each card's column and rank, and
+  `nextSeen`, which decides what screen readers hear as it lands), and `board-settings.ts` the
+  board settings dialog's (the draft, its requests, and the rebase after a 409). The column drag
+  on the board builds its order there too, with `dropColumn`, `placeColumnAsIn` for Undo and
+  Retry, and `withColumnOrder`.
   `src/client/plan/plan-view.ts` holds the Plan page's: its lists (`planLists`), a drop's place
   and neighbours (`dropIndex`, `dropNeighbours`), the optimistic placement (`applyPlace`, ranked
   with `rankBetween` as the server ranks it), the placements on their way (`queuedPlans`, which
