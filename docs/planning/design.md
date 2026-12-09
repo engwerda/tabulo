@@ -120,7 +120,8 @@ Add to the endpoint description of `GET /api/board`: "`sprint` is the board's ac
 null. Each card carries `plan`, its plan or null." Change `POST /api/board/issues`: "It takes an
 optional `sprint`. With it, the new issue joins that sprint after it is created, ranked after
 every other plan, and the answer's `planSaved` is false when it could not join, because the sprint
-closed or holds 200 issues." Add to the card edits: "Every answered card carries its plan."
+closed or holds 200 issues. It answers 400 and creates nothing when `sprint` belongs to a board
+that does not list `repo`." Add to the card edits: "Every answered card carries its plan."
 
 ### 1.8 New section: Plan (after Board)
 
@@ -143,8 +144,10 @@ closed or holds 200 issues." Add to the card edits: "Every answered card carries
 > - **Sprints.** A sprint has a name of 1 to 60 characters, a first and a last day as
 >   `YYYY-MM-DD` with the last not before the first, and a state: planned, active, or closed. A
 >   board has at most 20 planned or active sprints and at most one active sprint. A sprint holds
->   at most 200 issues. Starting a sprint changes no dates. A closed sprint cannot change, start
->   again, or take issues. Deleting a sprint returns its issues to the backlog.
+>   at most 200 issues, and takes only issues of its board's repositories. An issue whose
+>   repository later leaves the board stays in the sprint and counts in `unlisted`. Starting a
+>   sprint changes no dates. A closed sprint cannot change, start again, or take issues. Deleting a
+>   sprint returns its issues to the backlog.
 > - **Closing.** Closing keeps in the sprint the issues it finished and moves every other issue
 >   to a planned sprint of the same board or to the backlog, as the closer chooses. Tabulo reads
 >   the open issues of the board's repositories as the closer, as the board does. An issue
@@ -231,7 +234,8 @@ closed or holds 200 issues." Add to the card edits: "Every answered card carries
 >    target list or that the user cannot read, when `beforeKey` sorts before `afterKey`, or when
 >    `toSprint` is closed or gone. A neighbour the user cannot read answers as one that is not in
 >    the list, so the answer does not tell which issues the user cannot read exist.
-> 3. Answers 400 when `toSprint` holds 200 other issues.
+> 3. Answers 400 when `toSprint` belongs to a board that does not list the issue's repository,
+>    and when `toSprint` holds 200 other issues.
 > 4. Stores the plan with the rank the **Order** rule gives. With neither neighbour, the issue
 >    keeps its rank, or ranks after every other when it had no plan.
 >
@@ -440,10 +444,12 @@ issues the worker passes in; `read-last-rank.sql` may seek by `org` because it r
 The second guard exists because `WITHOUT ROWID` made SQLite prefer a primary key range over the
 organization to an index that then needs a lookup. So `points` is the last column of the sprint
 and epic indexes, and the delete and close statements name issues by key, which keeps every read
-on an index. The run reports 97 checks, 0 failed. Replacing guards with wrong versions (a sprint limit of
-2000, a close that ignores the issues left behind, a close that moves only the finished issues,
-totals counted before the move, ten mutations in all) makes checks fail, so the checks bite. Issue 2 runs the same
-must-fail statements against the test D1 in workerd, so the constraints are proven on D1 as well.
+on an index. The run reports 97 checks, 0 failed.
+
+Replacing guards with wrong versions (a sprint limit of 2000, a close that ignores the issues
+left behind, a close that moves only the finished issues, totals counted before the move, ten
+mutations in all) makes checks fail, so the checks bite. Issue 2 runs the same must-fail
+statements against the test D1 in workerd, so the constraints are proven on D1 as well.
 
 ## 3. Worker
 
@@ -686,8 +692,16 @@ export const setPoints: (token: AccessToken, login: string, request: SetPointsRe
   `moveCard` reads them (a neighbour that answers 403 or 404 counts as not in the list). Their
   `repository.id` gives their `PlanIssue`. One `plansOf` for the three; 409 unless each
   neighbour has a plan whose `sprint` is `to` (null for the backlog, which `plansOf` also answers
-  for a closed sprint) and `beforeKey` sorts after `afterKey`. Then `neighbourRank` and
+  for a closed sprint) and `beforeKey` sorts after `afterKey`. When `to` is a sprint,
+  `sprintBoardRepos` reads it (`PlanStore.sprint`) and its board's repositories
+  (`BoardStore.find`, or the organization's listing for the unchanged default board, as
+  `loadBoard` derives them), and the write answers 400 unless they include the issue's
+  repository, compared by name without regard to case. Then `neighbourRank` and
   `rankBetween(lower, upper)`, then `PlanStore.place`, whose statement is the guard (P6, P7, P8).
+  The board check is a rule of the worker, not an invariant of the database: `issue_plans` names
+  repositories by id and `boards` by name, and the default board has no row. A member who drops
+  the repository from the board after the check leaves the issue in the sprint, where it counts
+  in `unlisted`, as any issue of a repository that leaves the board does.
 - **`closeSprint`** (in `sprints.ts`). Reads the sprint (404, 409 if not active at `version`),
   its issues (`sprintIssues`), the board, and `readBoardRepos` with only the open listing. A
   failed repository answers 502, an incomplete listing 503; an unreadable one is no error. The
@@ -702,8 +716,9 @@ export const setPoints: (token: AccessToken, login: string, request: SetPointsRe
   the earlier of the Done window and the active sprint's first day; the closed-in-window filter
   keeps a closed card also when it is in the active sprint and closed since its first day. Card
   writes answer the card's plan with one `plansOf` for that issue. `createCard` with `sprint`
-  places the new issue after it stores the rank, as `PlanStore.place` with `from: null`, and
-  answers `planSaved`.
+  runs `sprintBoardRepos` before it creates the issue, so a sprint of a board without `repo`
+  answers 400 and creates nothing. It places the new issue after it stores the rank, as
+  `PlanStore.place` with `from: null`, and answers `planSaved`.
 
 ### 3.6 Keeping reads bounded (D1 quota)
 
@@ -1007,7 +1022,7 @@ the schema above (400 on failure). "Member" means `requireMember`; "visible" mea
 | `POST /api/sprints/start` | member | 403; 404 `sprint_not_found`; 409 `plan_changed` (stale, not planned, another active) |
 | `POST /api/sprints/close` | member | 400 rollover full; 403; 404; 409 `plan_changed`; 502 repository failed; 503 listing too long |
 | `POST /api/sprints/delete` | member | 403; 404; 409 `plan_changed` |
-| `POST /api/plan/place` | member, issue readable | 400 key, pull request, sprint full; 403 non-member, archived; 404 issue; 409 `plan_changed` |
+| `POST /api/plan/place` | member, issue readable | 400 key, pull request, sprint full, repository not on the sprint's board; 403 non-member, archived; 404 issue; 409 `plan_changed` |
 | `POST /api/plan/points` | member, issue readable | 400; 403; 404 |
 | `POST /api/boards/delete` | member | adds 409 `board_has_sprints` |
 | `GET /api/epics?org=` | visible | 404, 503 |
@@ -1056,7 +1071,7 @@ or batch, so a rerun writes once.
 | `PlanRow` (new) | Composes `RepoIssueRef`, `LabelName`, `ColumnDot`, and `Avatar` from `BoardCardView.tsx`; a row, not a card, so the backlog stays dense. |
 | Drag and drop | dnd-kit's `SortableContext` per list in one `DndContext`, with the keyboard sensor and announcements set up as `BoardColumns.tsx` sets up cards. Lists are vertical, so there is no column drag and no `DragKind` table. |
 | `PlanPanel` (new) | `IssuePanel` with `properties` from `PlanProperties`, opened through `useIssuePreview` (`?item=`), as `DashboardPanel` and `EpicPanel` do. |
-| `PlanProperties` (new) | Sprint, points, and (issue 10) epic pickers built from `MenuOption`/`Popover` in `primitives.tsx`, used by `PlanPanel` and by the board's `CardPanel` (issue 7). |
+| `PlanProperties` (new) | Sprint, points, and (issue 10) epic pickers built from `MenuOption`/`Popover` in `primitives.tsx`, used by `PlanPanel` and by the board's `CardPanel` (issue 7). The sprint picker offers only the planned and active sprints of the board on screen. |
 | Sprint dialogs (new) | `SprintDialog` (add, edit) and `CloseSprintDialog` (rollover choice), modelled on `BoardSettingsDialog`'s frame. |
 | Writes | Every plan, sprint, and epic write runs under `boardWriteKey(org)`, and the Plan page's query key is `[...everyBoardQueryKey(org), "plan", board]`, so `syncBoardsWithWrites` cancels and refreshes the plan and every board of the organization with no new code. Toasts and 409 handling follow `use-board-writes.ts`. |
 | Epics | `EpicCard`'s progress segments and legend, `EpicPanel` with "Epic" in place of "Part of", `epics-view.ts` filters and summary with `children` renamed `issues`. |
@@ -1307,7 +1322,9 @@ longer be deleted.
      `sprint_not_found`.
   4. Placing an issue into a planned sprint sets `plan.sprint`; placing within the sprint after
      another issue reorders it; placing into a deleted sprint answers 409; a sprint that holds
-     200 issues answers 400 to a 201st and still reorders its own.
+     200 issues answers 400 to a 201st and still reorders its own. Placing an issue of a
+     repository the sprint's board does not list answers 400 and changes nothing, on a stored
+     board and on the unchanged default board alike.
   5. Deleting a sprint returns its issues to the backlog with their ranks.
   6. An issue placed in a sprint whose repository then leaves the board is not an item and
      counts 1 in `unlisted[sprint]`. Two boards share a repository: an issue in board A's sprint
@@ -1370,7 +1387,8 @@ card panel gains `PlanProperties`.
      closed 18 days ago is in Done and an issue outside the sprint closed 18 days ago is absent.
   3. `POST /api/board/issues` with `sprint` answers `planSaved: true`, and `GET /api/plan` shows
      the issue in the sprint after every other plan; with a deleted sprint, the issue is created
-     and `planSaved` is false.
+     and `planSaved` is false; with a sprint of a board that does not list `repo`, it answers 400
+     and the fake Forgejo records no issue created.
   4. `POST /api/board/move` and the card edits answer `card.plan` as stored.
   5. `readFilters` reads `sprint=all`; `matchesFilters` leaves out a card outside the active
      sprint unless it is `all`; `heldBoard` holds a card whose plan leaves the sprint.
@@ -1504,6 +1522,9 @@ changes taken from the others or from the judge's review:
 - **Issues are vertical slices** (the third candidate): each lands its endpoint with its page,
   so no sprint exists that cannot hold issues.
 - **The constraints are proven on D1 as well as on SQLite** (the second and third candidates).
+- **A sprint takes only issues of its board's repositories** (the second candidate). The first
+  candidate let any issue of the organization join any board's sprint, where it would count as
+  unlisted from the start.
 - **Scoping card-rank reads is issue 1,** not a later item, because it is the largest D1 read
   today and the plan reads add to the same budget.
 
