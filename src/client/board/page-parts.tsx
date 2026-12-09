@@ -107,7 +107,7 @@ export const BoardNotFound = ({
       href={boardViewHref(view, org, DEFAULT_BOARD_ID)}
       className={`${buttonClass.primary} mt-6`}
     >
-      Open {defaultName}
+      {view === "plan" ? `Open ${defaultName}'s plan` : `Open ${defaultName}`}
     </Link>
   </NotFound>
 )
