@@ -42,6 +42,7 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM oauth_states"),
     env.DB.prepare("DELETE FROM issue_plans"),
+    env.DB.prepare("DELETE FROM sprints"),
     env.DB.prepare("DELETE FROM boards"),
   ])
 })
@@ -865,13 +866,49 @@ describe("POST /api/board/move", () => {
     expect(labelNames(forgejo.issue("acme", "api", 2))).toEqual(["Kind/Bug", "Status/Review"])
     expect(await planRows()).toEqual([])
   })
+
+  it("answers the plan as D1 holds it when D1 refuses the placement after another write", async () => {
+    let repoId = 0
+    // Someone puts api#2 in a sprint with an estimate between the move's read and its placement.
+    const meanwhile = () =>
+      env.DB.batch([
+        env.DB.prepare(
+          "INSERT INTO sprints (id, org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by) VALUES (99, 'acme', 'default', 'Sprint 9', '2026-11-02', '2026-11-13', 'active', 1, 0, 'grace')",
+        ),
+        env.DB.prepare(
+          "INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, updated_at, updated_by) VALUES ('acme', ?1, 2, 'a5', 3, 99, 0, 'grace')",
+        ).bind(repoId),
+      ])
+    const { forgejo, move } = await boardSession(
+      {},
+      { DB: placingPlans("refuse", env.DB, meanwhile) },
+    )
+    repoId = forgejo.issue("acme", "api", 2)?.repository.id ?? 0
+
+    const response = await move({ repo: "api", number: 2, toColumn: "Status/Review" })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      card: {
+        key: "acme/api#2",
+        column: "Status/Review",
+        plan: { rank: "a5", sprint: 99, points: 3, epic: null },
+      },
+      orderSaved: false,
+    })
+  })
 })
 
 /**
  * A D1 database whose plan placements fail, as when D1 is unavailable, or store nothing, as when
- * the placement's statement refuses it because the plan changed since it was read.
+ * the placement's statement refuses it because the plan changed since it was read. `meanwhile`
+ * is that change, made just before the refusal.
  */
-const placingPlans = (outcome: "fail" | "refuse", db: D1Database): D1Database =>
+const placingPlans = (
+  outcome: "fail" | "refuse",
+  db: D1Database,
+  meanwhile: () => Promise<unknown> = async () => {},
+): D1Database =>
   new Proxy(db, {
     get: (target, property) => {
       if (property === "prepare") {
@@ -882,7 +919,7 @@ const placingPlans = (outcome: "fail" | "refuse", db: D1Database): D1Database =>
                   first: () =>
                     outcome === "fail"
                       ? Promise.reject(new Error("D1 is unavailable"))
-                      : Promise.resolve(null),
+                      : meanwhile().then(() => null),
                 }),
               }
             : target.prepare(sql)

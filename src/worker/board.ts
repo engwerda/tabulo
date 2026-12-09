@@ -760,19 +760,28 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
           })
     }
 
-    // A move never changes the sprint: it places the plan in the one it is in.
+    // A move never changes the sprint: it places the plan in the one it is in. A placement the
+    // statement refuses means the plan changed since it was read, so the answer reads it again.
     const sprint = current?.sprint ?? null
     const saved = yield* Effect.exit(
-      store.place(org, named, { from: sprint, to: sprint, rank }, login),
+      store.place(org, named, { from: sprint, to: sprint, rank }, login).pipe(
+        Effect.map((plan) => ({ plan, stored: true })),
+        Effect.catchTag("PlanChanged", () =>
+          Effect.map(store.plansOf(org, [named]), (plans) => ({
+            plan: plans.get(planKey(named)),
+            stored: false,
+          })),
+        ),
+      ),
     )
     if (Exit.isFailure(saved)) console.error(`Storing the plan of ${movedKey} failed`, saved.cause)
-    const plan = Exit.isSuccess(saved) ? saved.value : current
+    const { plan, stored } = Exit.isSuccess(saved) ? saved.value : { plan: current, stored: false }
     return {
       card: {
         ...toBoardCard(layout, org, repo, moved),
         plan: plan === undefined ? null : toCardPlan(plan),
       },
-      orderSaved: Exit.isSuccess(saved),
+      orderSaved: stored,
     } satisfies MoveCardResult
   })
 
