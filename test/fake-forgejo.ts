@@ -192,9 +192,13 @@ export type FakeForgejoFixtures = {
   readonly beforeRefreshResponse: (outcome: "issued" | "rejected") => Promise<void>
   /**
    * Runs before each authenticated API request. A response answers the request instead of
-   * the fake, so a test can fail one step or change data between Tabulo's read and write.
+   * the fake, so a test can fail one step or change data between Tabulo's read and write. A
+   * promise holds the request until it settles, so a test can order two concurrent reads.
    */
-  readonly intercept: (method: string, path: string) => Response | undefined
+  readonly intercept: (
+    method: string,
+    path: string,
+  ) => Response | undefined | Promise<Response | undefined>
   /** The signed-in user's contribution heatmap, in 15-minute slots. */
   readonly heatmap: ReadonlyArray<{ readonly timestamp: number; readonly contributions: number }>
 }
@@ -1015,7 +1019,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     const token = authorization?.replace(/^Bearer /, "") ?? ""
     const login = validAccessTokens.get(token)
     if (login === undefined) return json({ message: "unauthorized" }, { status: 401 })
-    const intercepted = fixtures.intercept(request.method, url.pathname)
+    const intercepted = await fixtures.intercept(request.method, url.pathname)
     if (intercepted !== undefined) return intercepted
     return api(request.method, url.pathname, url.searchParams, login, parsed)
   }

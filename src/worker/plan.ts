@@ -49,12 +49,14 @@ export const loadPlan = (
           ? { _tag: "Failed", name: result.repo.name, message: TOO_MANY_ISSUES }
           : result,
     )
+    // Each issue names its own repository's id: a repository renamed between its read and its
+    // listing's leaves the listing another repository's issues.
     const issues = results.flatMap((result) =>
       result._tag === "Loaded"
         ? result.issues.map((issue) => ({
             repo: result.repo,
             issue,
-            named: { repoId: toRepoId(result.repo.id), number: issue.number },
+            named: { repoId: toRepoId(issue.repository.id), number: issue.number },
           }))
         : [],
     )
@@ -86,7 +88,8 @@ export const loadPlan = (
  * The issue a plan write names, read as the user. Refuses, in this order, a non-member before
  * any other read, then an issue the user cannot read (Forgejo's 404), a repository Forgejo
  * answers under another full name than `<org>/<repo>` (renamed or transferred, 404 as
- * `loadBoard` treats it), a pull request, and an archived repository.
+ * `loadBoard` treats it), an issue of another repository than the one read (one renamed into
+ * the name between the two reads, 404 alike), a pull request, and an archived repository.
  */
 const planTarget = (
   token: AccessToken,
@@ -106,6 +109,12 @@ const planTarget = (
       return yield* new ForgejoNotFound()
     }
     const issue = yield* Effect.fromResult(issueRead)
+    if (
+      issue.repository.id !== repo.id ||
+      issue.repository.full_name.toLowerCase() !== `${org}/${repoRef.name}`
+    ) {
+      return yield* new ForgejoNotFound()
+    }
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests have no plan" })
     }

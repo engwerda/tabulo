@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import type { Plan } from "../src/shared/api.ts"
+import type { FakeForgejoFixtures } from "./fake-forgejo.ts"
 import { boardIssue, boardRepo } from "./fixtures.ts"
 import {
   backlogPlacement,
@@ -155,6 +156,45 @@ describe("GET /api/plan", () => {
   })
 })
 
+/** acme/web becomes legacy, and acme/next, which also has an issue 9, takes the name web. */
+const REPLACED: ReadonlyArray<readonly [string, string]> = [
+  ["web", "legacy"],
+  ["next", "web"],
+]
+
+/**
+ * A session in which acme/next also has an issue 9. Once `rename` is called, Forgejo makes
+ * `renames` after Tabulo's next read of acme/web and before it reads `issuesPath`.
+ */
+const renamedBetweenReads = async (
+  issuesPath: string,
+  renames: ReadonlyArray<readonly [string, string]> = REPLACED,
+) => {
+  const org = planOrg()
+  org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
+  let armed: { readonly read: Promise<void>; readonly resolve: () => void } | undefined
+  const intercept: FakeForgejoFixtures["intercept"] = (method, path) => {
+    const repoRead = armed
+    if (method !== "GET" || repoRead === undefined) return undefined
+    if (path === "/api/v1/repos/acme/web") repoRead.resolve()
+    if (path !== issuesPath) return undefined
+    armed = undefined
+    return repoRead.read.then(() => {
+      for (const [from, to] of renames) context.forgejo.renameRepo("acme", from, to)
+      return undefined
+    })
+  }
+  const context = await session({ orgs: [org], intercept })
+  const rename = () => {
+    let resolve = () => {}
+    const read = new Promise<void>((settle) => {
+      resolve = settle
+    })
+    armed = { read, resolve }
+  }
+  return { ...context, rename }
+}
+
 describe("a renamed repository's plans", () => {
   it("keep their rank once the board names the new name", async () => {
     const { forgejo, get, post } = await session()
@@ -213,5 +253,44 @@ describe("a renamed repository's plans", () => {
     expect(response.status).toBe(404)
     expect(await response.text()).not.toMatch(/site/)
     expect(await storedRows()).toEqual(before)
+  })
+
+  it("answer 404 to a write whose repository another took the name of between its reads", async () => {
+    const { post, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues/9")
+    const before = await storedRows()
+    rename()
+
+    const response = await post("/api/plan/place", backlogPlacement("web", 9))
+
+    expect(response.status).toBe(404)
+    expect(await storedRows()).toEqual(before)
+  })
+
+  it("answer 404 to a write whose repository was renamed between its reads", async () => {
+    const { post, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues/9", [
+      ["web", "site"],
+    ])
+    const before = await storedRows()
+    rename()
+
+    const response = await post("/api/plan/place", backlogPlacement("web", 9))
+
+    expect(response.status).toBe(404)
+    expect(await storedRows()).toEqual(before)
+  })
+
+  it("never show one repository's plan on another's issue renamed into its name between reads", async () => {
+    const { post, get, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues")
+    expect((await post("/api/plan/place", backlogPlacement("web", 9))).status).toBe(200)
+    await saveDefault(post, ["api", "web"])
+    rename()
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    expect(answer.items.find((item) => item.number === 9)).toMatchObject({
+      key: "acme/web#9",
+      title: "Replacement",
+      plan: null,
+    })
   })
 })
