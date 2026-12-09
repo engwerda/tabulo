@@ -26,8 +26,8 @@ Files beside this one:
 - `sql/statements/*.sql` is the SQL of `PlanStore` and the changed `BoardStore.remove`, one
   statement per file. An implementer copies them into the stores.
 - `sql/checks.sql` exercises every invariant through those statements. `sql/run-checks.sh` runs
-  it with `sqlite3` and foreign keys on, then fails if any statement's query plan scans a stored
-  table:
+  it with `sqlite3` and foreign keys on, then fails if any statement reads all of a stored table or
+  index:
 
   ```sh
   docs/planning/sql/run-checks.sh

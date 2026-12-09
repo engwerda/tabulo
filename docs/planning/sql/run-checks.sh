@@ -2,9 +2,10 @@
 # Runs checks.sql against the boards migration and schema.sql with foreign keys on, then prints
 # the query plan of every statement in statements/. It exits 1 when a check fails, when sqlite3
 # cannot parse or open a statement, when the run records fewer results than checks.sql has
-# checks, or when a statement scans a stored table, seeks one by the organization alone, which
-# reads every row the organization has, or reads issue_plans through an index that does not hold
-# every column it wants, which looks up each entry's row as well. Otherwise it exits 0.
+# checks, or when a statement reads all of a stored table or index (a scan, or the build of an
+# automatic index), seeks one by the organization alone, which reads every row the organization
+# has, or reads issue_plans through an index that does not hold every column it wants, which looks
+# up each entry's row as well. Otherwise it exits 0.
 # Usage: ./run-checks.sh > checks.out. REPO is the Tabulo checkout whose migrations it loads; it
 # defaults to the checkout that holds this folder (docs/planning/sql).
 set -u
@@ -26,26 +27,20 @@ if printf '%s\n' "$checks" | grep -Eq '^(FAIL|Parse error|Error: )' \
 fi
 echo '== Query plans'
 plans_failed=0
-# The SCAN steps of a query plan on stdin, except those that read a constant row, a virtual table
-# such as json_each, or a subquery the plan builds itself (a CO-ROUTINE or MATERIALIZE step names
-# it). Any other SCAN reads a stored table, under whatever alias.
-wide_scans() {
-  awk '{ sub(/^[|`[:space:]-]*/, "") }
-    /^(CO-ROUTINE|MATERIALIZE) [^ ]+$/ { built[$2] = 1 }
-    /^SCAN / { scans[++n] = $0 }
-    END {
-      for (i = 1; i <= n; i++) {
-        split(scans[i], word, " ")
-        if (scans[i] == "SCAN CONSTANT ROW" || scans[i] ~ /^SCAN [^ ]+ VIRTUAL TABLE INDEX [0-9]+:/ \
-          || (word[2] in built && scans[i] == "SCAN " word[2])) continue
-        print scans[i]
-      }
-    }'
+# The instructions of a program (EXPLAIN) on stdin that start reading a stored table or index from
+# one end, which reads all of it: Rewind or Last on a cursor that OpenRead or OpenWrite opened on a
+# root page other than sqlite_sequence's, the one row per table that AUTOINCREMENT reads. The
+# program names a stored b-tree by its root page, so no alias or subquery name hides one.
+full_reads() {
+  awk -v sequence="$sequence" '($2 == "OpenRead" || $2 == "OpenWrite") && $4 != sequence { stored[$3] = 1 }
+    ($2 == "Rewind" || $2 == "Last") && ($3 in stored) { print }'
 }
 # The indexes of issue_plans, which hold fewer columns than some statements read, each after a |.
 partial=$({ cat "$REPO/migrations/0004_boards.sql" schema.sql
   echo "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'issue_plans';"; } \
   | sqlite3 :memory: | awk '{ printf "|%s", $0 }')
+sequence=$({ cat "$REPO/migrations/0004_boards.sql" schema.sql
+  echo "SELECT rootpage FROM sqlite_master WHERE name = 'sqlite_sequence';"; } | sqlite3 :memory:)
 for f in statements/*.sql; do
   plan=$({ cat "$REPO/migrations/0004_boards.sql" schema.sql; printf 'EXPLAIN QUERY PLAN '; cat "$f"; } \
     | sqlite3 :memory: 2>&1)
@@ -55,8 +50,9 @@ for f in statements/*.sql; do
     echo "FAIL $f does not parse"
     plans_failed=1
   fi
-  if [ -n "$(printf '%s\n' "$plan" | wide_scans)" ]; then
-    echo "FAIL $f scans a stored table"
+  if [ -n "$({ cat "$REPO/migrations/0004_boards.sql" schema.sql; printf 'EXPLAIN '; cat "$f"; } \
+    | sqlite3 :memory: 2>&1 | full_reads)" ]; then
+    echo "FAIL $f reads all of a stored table or index"
     plans_failed=1
   fi
   # read-last-rank.sql reads one entry from the end of the organization's ranks.
@@ -70,7 +66,7 @@ for f in statements/*.sql; do
   fi
 done
 if [ "$plans_failed" = 0 ]; then
-  echo 'ok   no statement scans a stored table or reads all of an organization; each seeks a key or an index, and issue_plans only a covering one'
+  echo 'ok   no statement reads all of a stored table or of an organization; each seeks a key or an index, and issue_plans only a covering one'
 else
   failed=1
 fi

@@ -17,13 +17,27 @@ beforeEach(async () => {
   await env.DB.prepare("DELETE FROM issue_plans").run()
 })
 
+/** The values for the `?N` parameters of `sql`, all null. */
+const nullParameters = (sql: string) =>
+  Array.from(
+    { length: Math.max(0, ...[...sql.matchAll(/\?(\d+)/g)].map((match) => Number(match[1]))) },
+    () => null,
+  )
+
 /** What D1 plans for `sql`, one line per step. */
 const queryPlan = async (sql: string) => {
-  const parameters = Math.max(0, ...[...sql.matchAll(/\?(\d+)/g)].map((match) => Number(match[1])))
   const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
-    .bind(...Array.from({ length: parameters }, () => null))
+    .bind(...nullParameters(sql))
     .all<{ detail: string }>()
   return results.map((step) => step.detail)
+}
+
+/** The program D1 compiles `sql` to, one row per instruction. */
+const program = async (sql: string) => {
+  const { results } = await env.DB.prepare(`EXPLAIN ${sql}`)
+    .bind(...nullParameters(sql))
+    .all<{ addr: number; opcode: string; p1: number; p2: number }>()
+  return results
 }
 
 /** The indexes of issue_plans, which hold fewer columns than some statements read. */
@@ -34,41 +48,61 @@ const issuePlanIndexes = async () => {
   return new Set(results.map((index) => index.name))
 }
 
+/** The root page of sqlite_sequence, the one row per table that AUTOINCREMENT reads. */
+const sequenceRoot = async () =>
+  (
+    await env.DB.prepare(
+      "SELECT rootpage FROM sqlite_master WHERE name = 'sqlite_sequence'",
+    ).first<{ rootpage: number }>()
+  )?.rootpage
+
 /**
- * The steps that read more of a stored table than the statement's keys name. Every SCAN counts
- * unless it reads a constant row, a virtual table such as json_each, or a subquery the plan
- * builds itself, so no spelling of an alias hides a stored table.
+ * The instructions that start reading a stored table or index from one end (Rewind or Last),
+ * which reads all of it: a scan, or the build of an automatic index. The program names a stored
+ * b-tree by its root page whatever the statement calls it, so no alias or subquery name hides
+ * one. sqlite_sequence is left out.
  */
-const wideReads = async (name: string, steps: ReadonlyArray<string>) => {
-  const partial = await issuePlanIndexes()
-  const built = new Set(
-    steps.flatMap((step) => /^(?:CO-ROUTINE|MATERIALIZE) (\S+)$/.exec(step)?.[1] ?? []),
+const fullReads = async (sql: string) => {
+  const steps = await program(sql)
+  const sequence = await sequenceRoot()
+  const stored = new Set(
+    steps.flatMap((step) =>
+      (step.opcode === "OpenRead" || step.opcode === "OpenWrite") && step.p2 !== sequence
+        ? [step.p1]
+        : [],
+    ),
   )
-  return steps.filter((step) => {
-    const scanned = /^SCAN (\S+)/.exec(step)?.[1]
-    if (scanned !== undefined) {
-      return !(
-        step === "SCAN CONSTANT ROW" ||
-        /^SCAN \S+ VIRTUAL TABLE INDEX \d+:/.test(step) ||
-        (built.has(scanned) && step === `SCAN ${scanned}`)
+  return steps
+    .filter((step) => (step.opcode === "Rewind" || step.opcode === "Last") && stored.has(step.p1))
+    .map((step) => `${step.addr} ${step.opcode} cursor ${step.p1}`)
+}
+
+/**
+ * The steps that read more of a stored table than the statement's keys name: a full read of a
+ * table or index, a seek by the organization alone, or a lookup through an index that does not
+ * cover the statement.
+ */
+const wideReads = async (name: string, sql: string) => {
+  const partial = await issuePlanIndexes()
+  const steps = await queryPlan(sql)
+  return [
+    ...(await fullReads(sql)),
+    ...steps.filter((step) => {
+      const index = / USING INDEX (\S+)/.exec(step)?.[1]
+      return (
+        // read-last-rank reads one entry from the end of the organization's ranks.
+        (name !== "read-last-rank" && /^SEARCH .*\(org=\?\)$/.test(step)) ||
+        // An index that does not hold every column read looks up each entry's row as well.
+        (index !== undefined && partial.has(index))
       )
-    }
-    const index = / USING INDEX (\S+)/.exec(step)?.[1]
-    return (
-      // read-last-rank reads one entry from the end of the organization's ranks.
-      (name !== "read-last-rank" && /^SEARCH .*\(org=\?\)$/.test(step)) ||
-      // An index that does not hold every column read looks up each entry's row as well.
-      (index !== undefined && partial.has(index))
-    )
-  })
+    }),
+  ]
 }
 
 describe("PlanStore's statements on D1", () => {
   it.each(Object.entries(PLAN_SQL))("%s seeks a key or an index", async (name, sql) => {
-    const steps = await queryPlan(sql)
-
-    expect(steps.length).toBeGreaterThan(0)
-    expect(await wideReads(name, steps)).toEqual([])
+    expect((await queryPlan(sql)).length).toBeGreaterThan(0)
+    expect(await wideReads(name, sql)).toEqual([])
   })
 
   it.each([
@@ -86,6 +120,18 @@ describe("PlanStore's statements on D1", () => {
       "WITH c AS MATERIALIZED (SELECT rank FROM issue_plans WHERE points = ?1) SELECT rank FROM c",
     ],
     [
+      "scans a table under the name of a materialized subquery",
+      "WITH p AS MATERIALIZED (SELECT * FROM issue_plans AS p WHERE points = ?1) SELECT p.rank FROM p",
+    ],
+    [
+      "scans a table in a subquery under the name of a materialized one",
+      "WITH p AS MATERIALIZED (SELECT * FROM issue_plans WHERE org = ?1 AND repo_id = ?2 AND number = ?3) SELECT rank FROM p WHERE updated_by IN (SELECT updated_by FROM issue_plans AS p WHERE points = ?4)",
+    ],
+    [
+      "builds an automatic index on a stored table",
+      "SELECT b.rank FROM json_each(?1) AS j CROSS JOIN json_each(?2) AS k CROSS JOIN issue_plans AS b WHERE b.updated_by = j.value",
+    ],
+    [
       "looks up each row through a quoted alias",
       'SELECT p.updated_by FROM issue_plans AS "p" WHERE p.org = ?1 AND p.sprint_id = ?2',
     ],
@@ -98,7 +144,7 @@ describe("PlanStore's statements on D1", () => {
       "SELECT updated_by FROM issue_plans WHERE org = ?1 AND sprint_id = ?2",
     ],
   ])("would fail a statement that %s", async (_, sql) => {
-    expect(await wideReads("negative", await queryPlan(sql))).toHaveLength(1)
+    expect(await wideReads("negative", sql)).toHaveLength(1)
   })
 })
 
