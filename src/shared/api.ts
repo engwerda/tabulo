@@ -434,6 +434,7 @@ export type PlaceIssueRequest = typeof PlaceIssueRequest.Type
 /** The issue's plan after the write. */
 export const PlanResult = Schema.Struct({ key: Schema.String, plan: CardPlan })
 export type PlanResult = typeof PlanResult.Type
+
 // Insights and activity.
 
 export const INSIGHT_DAYS = [1, 7, 30, 90, 180, 365] as const
