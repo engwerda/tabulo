@@ -5,7 +5,9 @@ backlog, plan a sprint, work it on the board, close it and roll its open issues 
 progress. Forgejo keeps the work. Tabulo keeps the plan in D1.
 
 The design in one paragraph: one table row per planned issue (`issue_plans`) holds the issue's
-rank in one organization-wide order, its estimate, its sprint, and its epic. The row names the
+rank in the organization's one order, its estimate, its sprint, and its epic. The backlog, the
+sprints, and the board's columns all show that order, so card order is the plan's rank and
+`card_ranks` goes away. The row names the
 issue by its repository's Forgejo id and the issue number. Sprints belong to a board, and an
 issue without a row is New, which is the triage list. A closed sprint keeps the issues it
 finished and stores their count and points, which gives the team its velocity. Epics become
@@ -58,7 +60,8 @@ Replace principles 1 and 3:
 > 1. **Forgejo owns the work, Tabulo owns the plan.** An issue's title, description, state,
 >    status column, assignees, labels, milestone, and comments live in Forgejo, and Tabulo never
 >    copies them into its database. Epics, sprints, the backlog order, and estimates live in
->    Tabulo's database. Removing Tabulo loses the plan, card order, and boards.
+>    Tabulo's database. Removing Tabulo loses the plan, which orders the board's cards too, and
+>    boards.
 >
 > 3. **Instance specifics are configuration.** The Forgejo URL and the column labels are
 >    settings. The code contains no organization names.
@@ -81,15 +84,19 @@ The paragraph below the table changes its first two sentences:
 
 ### 1.5 Data rules
 
-Replace **Epics** and add four rules after **Boards**:
+Replace **Card order** and **Epics**, and add three rules after **Boards**:
 
+> - **Order.** Forgejo has no rank field, so Tabulo keeps one order of the organization's planned
+>   issues. The board's columns, the backlog, and each sprint show their issues in that order:
+>   planned issues by rank, then issues without a plan, most recently created first. The order
+>   belongs to the organization, so everyone sees the same order on every board and page.
 > - **Plans.** The plan of an issue is its place in the backlog order, its sprint, its estimate,
 >   and its epic. Plans belong to the organization, so an issue has one plan whichever boards
 >   show it. Tabulo names an issue in a plan by its repository's Forgejo id and its number, so a
 >   rename or a transfer of the repository keeps the plan. Pull requests have no plan.
 > - **Backlog.** An open issue without a plan is New. An open issue with a plan is in its sprint
 >   while that sprint is planned or active, whichever board it belongs to, and in the backlog
->   otherwise. One order spans the organization's backlog and sprints.
+>   otherwise.
 > - **Sprints.** A sprint belongs to one board. A board has at most one active sprint. An issue
 >   is done when Forgejo has it closed.
 > - **Epics.** An epic is a Tabulo record of one organization: a title, open or closed, and its
@@ -97,17 +104,52 @@ Replace **Epics** and add four rules after **Boards**:
 
 ### 1.6 Architecture
 
-> - D1 (SQLite) stores sessions, card order, boards, and plans, and caches later. …
+> - D1 (SQLite) stores sessions, boards, and plans, and caches later. …
 
 ### 1.7 Board section additions
 
 Add to **Boards**: "A board with a planned or active sprint cannot be deleted." Change the
 sentence "Deleting a board deletes only the board; the card order stays." to "Deleting a board
-deletes only the board; the card order and its closed sprints stay."
+deletes only the board; the plan and the board's closed sprints stay."
 
 Add to **Card column**: "A closed issue of the board's active sprint that was closed on or after
 the sprint's first day (UTC) is in Done too, however long ago, so the sprint's finished work stays
 on its board."
+
+Replace the **Card order** bullet:
+
+> - **Card order.** A column shows its cards in the organization's one order (**Order** in the
+>   data rules): planned cards by rank, compared by code unit and then by key, then cards without
+>   a plan, most recently created first. Dragging a card places it in that order, as the Plan page
+>   does, so a card without a plan gets one and leaves New. A drop among the cards without a plan
+>   lands directly after the column's last planned card, because cards without a plan have no
+>   place to drop between. Two moves that land in the same gap at the same moment can store equal
+>   ranks; the key then orders them the same way for everyone. Ranks span repositories that
+>   different users can read, so the ranks a user sees can show that cards they cannot read lie
+>   between two of theirs, though never which issues those are.
+
+Delete the paragraph that begins "Before it answers, it stores ranks in one D1 batch" with its
+three bullets, and replace "Cards in hidden columns are ranked like the others, then left out of
+the answer, so hiding a column never deletes a rank." with "A board read writes nothing, and
+hiding a column changes no plan."
+
+In `POST /api/board/move`, `afterKey` and `beforeKey` become "the planned cards shown directly
+above and below the drop, or null; a drop among the cards without a plan names the column's last
+planned card as `afterKey` and null as `beforeKey`." Step 2 answers 409 "if `afterKey` or
+`beforeKey` has no plan, is not in the destination column, or names an issue the user cannot
+read". Step 4 becomes: "Stores the moved card's rank by the **Order** rule of the plan, directly
+after `afterKey` and before the next larger rank in the organization, or directly before
+`beforeKey` without `afterKey`, and keeps its sprint, points, and epic. With neither, a planned
+card keeps its rank and a card without a plan ranks after every other plan. Cards the user cannot
+see keep their places. If D1 fails here, it answers 200 with `orderSaved: false`."
+
+`POST /api/board/issues` takes `{ org, repo, title, column, beforeKey }`, where `beforeKey` is
+the first planned card the client shows in the column, or null. Step 4 becomes: "Gives the new
+issue a plan ranked directly before `beforeKey`, so it shows first in its column. With `beforeKey`
+null, without a plan, or in another column than the issue landed in, it ranks after every other
+plan. If D1 fails here, it answers 200 with `orderSaved: false`." In the card edits, "with its
+stored rank or the rank a board read would give it" becomes "with its plan". `BoardCard` loses
+`rank` and gains `plan`.
 
 Add a bullet after **Card order**:
 
@@ -117,11 +159,10 @@ Add a bullet after **Card order**:
 >   shows the sprint joins the sprint.
 
 Add to the endpoint description of `GET /api/board`: "`sprint` is the board's active sprint or
-null. Each card carries `plan`, its plan or null." Change `POST /api/board/issues`: "It takes an
-optional `sprint`. With it, the new issue joins that sprint after it is created, ranked after
-every other plan, and the answer's `planSaved` is false when it could not join, because the sprint
-closed or holds 200 issues. It answers 400 and creates nothing when `sprint` belongs to a board
-that does not list `repo`." Add to the card edits: "Every answered card carries its plan."
+null." Change `POST /api/board/issues`: "It takes an optional `sprint`. With it, the new issue's
+plan is in that sprint, at the rank step 4 gives, and the answer's `planSaved` is false when it
+could not join, because the sprint closed or holds 200 issues. It answers 400 and creates nothing
+when `sprint` belongs to a board that does not list `repo`."
 
 ### 1.8 New section: Plan (after Board)
 
@@ -132,10 +173,11 @@ that does not list `repo`." Add to the card edits: "Every answered card carries 
 > its planned and active sprints that the board lists. An issue in another board's sprint is in
 > none of its lists, and the page says how many there are.
 >
-> - **New.** An open issue without a plan is New, most recently created first. Placing,
->   estimating, or adding an issue to an epic gives it a plan. Nothing returns an issue to New.
-> - **Order.** Every plan has a rank. Ranks are compared by code unit, then by card key, as card
->   order is. One order spans the organization's backlog and sprints, and each list shows its
+> - **New.** An open issue without a plan is New, most recently created first. Placing it here
+>   or on a board, estimating it, adding it to an epic, or creating it on a board gives it a plan.
+>   Nothing returns an issue to New.
+> - **Order.** Every plan has a rank. Ranks are compared by code unit, then by card key. One
+>   order spans the organization's backlog, sprints, and board columns, and each list shows its
 >   issues in that order. Placing an issue gives it a rank directly after the issue shown above
 >   the drop and before the next larger rank in the organization, so issues the user cannot see
 >   keep their places. With no issue above, it ranks directly before the issue below and after the
@@ -191,8 +233,8 @@ that does not list `repo`." Add to the card edits: "Every answered card carries 
 >
 > `GET /api/plan` answers 404 when Forgejo does not show the organization to the user, and 404
 > with the code `board_not_found` when the organization has no such board. It reads the board's
-> repositories as `GET /api/board` does, without reading or storing card order, and answers
-> `failedRepos` the same way.
+> repositories as `GET /api/board` does and answers `failedRepos` the same way. It writes
+> nothing.
 >
 > `POST /api/sprints` takes `{ org, board, name, startsOn, endsOn }`.
 > `POST /api/sprints/update` takes `{ org, sprint, version, name, startsOn, endsOn }`.
@@ -347,7 +389,7 @@ It adds three tables:
 | `sprints` | sprint of a board | name, first and last day, planned, active, or closed, version, and, once closed, `done_issues` and `done_points` |
 | `issue_plans` | planned issue of an organization, `WITHOUT ROWID` | rank, points, sprint, epic, keyed by `(org, repo_id, number)` |
 
-Three tables, one migration. All three land in issue 2, because `issue_plans` has foreign keys to
+Three tables, one migration. All three land in issue 1, because `issue_plans` has foreign keys to
 both others; `epics` stays empty until issue 8.
 
 `date(x) IS x` accepts only canonical calendar days: SQLite rewrites `2026-02-30` to `2026-03-02`
@@ -366,11 +408,11 @@ repository's Forgejo id, and the issue number.
 - **Renames and transfers.** Forgejo keeps a repository's id when it is renamed or transferred,
   and keeps an issue's number within its repository, so the plan follows the issue. A repository
   deleted and created again under the same name gets a new id, so old plans do not attach to its
-  new issue #5, which a text key would do. `checks` cannot see Forgejo, so issue 3 has an HTTP
+  new issue #5, which a text key would do. `checks` cannot see Forgejo, so issue 2 has an HTTP
   test that renames a repository in the fake Forgejo and reads the same plan.
-- **Joins with `card_ranks`.** None in SQL. Both tables are read for the cards on screen, and the
-  board read already holds each card's repository (id and name) in memory, so each lookup uses
-  its own key. If `card_ranks` later moves to repository ids (section 8, item 3), the keys line up.
+- **`card_ranks`.** Issue 3 deletes it, because the plan rank orders the board. Until then,
+  both tables are read for the cards on screen, each by its own key, with no join in SQL; the
+  board read already holds each card's repository (id and name) in memory.
 - **The board's existing reads.** The board reads each repository (`GET /repos/{owner}/{repo}`)
   and its issues. Both payloads carry the id; the decoders declare `id` on `ForgejoRepo` and
   `repository.id` on `ForgejoRepoIssue`, which the plan code then reads. The board makes no new
@@ -427,8 +469,8 @@ table as it was before the statement (checks S9 and P10 in the import).
 
 Ranks are the one place that reads before it writes: the store reads the neighbouring ranks
 (`read-rank-above.sql`, `read-rank-below.sql`, `read-last-rank.sql`) and then writes. That is the
-board's accepted rule for card order: two placements in one gap at once store equal ranks, and the
-key orders them the same way for everyone. Order is not an invariant; nothing else reads first.
+rule card order has always had: two placements in one gap at once store equal ranks, and the key
+orders them the same way for everyone. Order is not an invariant; nothing else reads first.
 
 ### 2.4 Running the checks
 
@@ -448,7 +490,7 @@ on an index. The run reports 97 checks, 0 failed.
 
 Replacing guards with wrong versions (a sprint limit of 2000, a close that ignores the issues
 left behind, a close that moves only the finished issues, totals counted before the move, ten
-mutations in all) makes checks fail, so the checks bite. Issue 2 runs the same must-fail
+mutations in all) makes checks fail, so the checks bite. Issue 1 runs the same must-fail
 statements against the test D1 in workerd, so the constraints are proven on D1 as well.
 
 ## 3. Worker
@@ -459,13 +501,14 @@ statements against the test D1 in workerd, so the constraints are proven on D1 a
 |---|---|
 | `src/worker/plan-store.ts` (new) | `PlanStore`: the `epics`, `sprints`, and `issue_plans` tables, and every statement in `statements/` except `board-delete.sql`. Nothing else writes these tables. |
 | `src/worker/board-store.ts` | `BoardStore.remove` gains the `NOT EXISTS` sprint guard (`board-delete.sql`) and a third refusal, `BoardHasSprints`. Guards may read another store's table; only the owner writes it. |
-| `src/worker/board-read.ts` (new, issue 2) | `readBoardRepos`: the per-repository reads of a board, moved out of `loadBoard` unchanged, so `loadBoard`, `loadPlan`, and `closeSprint` read a board the same way. |
-| `src/worker/board.ts` | `boardLayout` stays the only code that decides columns. `loadBoard` adds the active sprint, the cards' plans, and the longer closed listing (issue 7). `editableIssue` is exported for plan writes. |
+| `src/worker/board-read.ts` (new, issue 1) | `readBoardRepos`: the per-repository reads of a board, moved out of `loadBoard` unchanged, so `loadBoard`, `loadPlan`, and `closeSprint` read a board the same way. |
+| `src/worker/board.ts` | `boardLayout` stays the only code that decides columns. `loadBoard` sorts each column by the cards' plans and stops writing ranks (issue 3), then adds the active sprint and the longer closed listing (issue 7). `editableIssue` is exported for plan writes. |
 | `src/worker/plan.ts` (new) | `loadPlan`, `placeIssue`, `setPoints`, and (issue 8) `setEpic`. `planTarget` is the one check every plan write makes before it writes. |
 | `src/worker/sprints.ts` (new) | The sprint endpoints, like `boards.ts` for boards: membership, validation, and the close flow. |
 | `src/worker/epics.ts` | Issue 8 moves today's file to `parsed-epics.ts` and starts this one with epic CRUD; issue 10 adds the explicit `loadEpics`. |
 | `src/worker/epic-import.ts` (issue 9) | The one-time importer. Issue 11 deletes it with `parsed-epics.ts` and `epic-links.ts`. |
-| `src/shared/card-order.ts` | Gains `rankBetween(lower, upper)`, the rank the server stores and the client's optimistic placement shows. Plan order reuses `compareCardOrder`. |
+| `src/shared/card-order.ts` | Gains `rankBetween(lower, upper)`, the rank the server stores and the client's optimistic placement shows. `compareCardOrder` sorts planned cards by rank and key, then cards without a plan newest first, for the board and the plan alike. |
+| `src/worker/card-ranks.ts` | Issue 3 deletes it with the `card_ranks` table; `loadBoard`, `moveCard`, and `createCard` read and write the plan through `PlanStore`. |
 
 ### 3.2 Types
 
@@ -711,14 +754,20 @@ export const setPoints: (token: AccessToken, login: string, request: SetPointsRe
   `PlanStore.closeSprint` with the finished issues; its two statements decide. The finished
   list holds decoded integers only: a pair with a NULL in it would make `NOT IN` match nothing
   and keep every issue in the closed sprint.
-- **The board (issue 7).** `loadBoard` adds `activeSprint` to its first parallel reads and, after
-  the repository reads, one `plansOf` for every card it answers. The closed listing reads back to
+- **The board's order (issue 3).** `loadBoard` reads one `plansOf` for every card it answers,
+  after the repository reads, and sorts each column with `compareCardOrder`; it writes nothing.
+  `moveCard` reads the moved card's plan and its neighbours' plans with one `plansOf`, answers
+  409 when a neighbour has none, and places the card with `PlanStore.place`, `from` and `to` both
+  its current sprint, so a move never changes a sprint. `createCard` places the new issue before
+  `beforeKey` the same way, with `from: null`.
+- **The board's sprint (issue 7).** `loadBoard` adds `activeSprint` to its first parallel reads.
+  The closed listing reads back to
   the earlier of the Done window and the active sprint's first day; the closed-in-window filter
-  keeps a closed card also when it is in the active sprint and closed since its first day. Card
-  writes answer the card's plan with one `plansOf` for that issue. `createCard` with `sprint`
+  keeps a closed card also when it is in the active sprint and closed since its first day.
+  `createCard` with `sprint`
   runs `sprintBoardRepos` before it creates the issue, so a sprint of a board without `repo`
-  answers 400 and creates nothing. It places the new issue after it stores the rank, as
-  `PlanStore.place` with `from: null`, and answers `planSaved`.
+  answers 400 and creates nothing, and its placement names the sprint as `to`; it answers
+  `planSaved`.
 
 ### 3.6 Keeping reads bounded (D1 quota)
 
@@ -741,21 +790,21 @@ numbers are inferred, not measured):
 
 No read happens per issue the board does not show, and no read touches closed sprints' history:
 `sprintIssues` and `plansOf` filter by sprint id and by the issues passed in. Plans are never
-written during a read, unlike card ranks.
+written during a read, unlike the card ranks they replace.
 
 The board is the hot path. With ten people keeping it open eight hours at one refresh a minute
 (4,800 refreshes a day), the plan reads above add about 330,000 rows a day for a board with 60
 planned cards and about 1.5 million with all 300 planned (inferred, not measured).
 `issue_plans` is `WITHOUT ROWID`, so a primary key probe reads one row and no table row behind an
-index entry. The larger term is today's `CardRanks.forOrg`, which reads every rank of the
-organization on every refresh: at 1,000 ranks that is 4.8 million rows a day on its own, close to
-the free plan's 5 million. Issue 1 scopes it before any plan read lands. Issue 3 measures
+index entry. Today's `CardRanks.forOrg` reads every rank of the organization on every refresh:
+at 1,000 ranks that is 4.8 million rows a day on its own, close to the free plan's 5 million.
+Issue 3 deletes it, so the board then reads only the plan rows above. Issue 2 measures
 `meta.rows_read` of `plansOf` once on a remote D1 with a known number of planned issues and
 writes the figure in its pull request. On miniflare's local D1, `read-plans.sql` reported 5 rows
 read for 3 keys passed and 2 plans found (measured locally, so the remote figure is still open).
 
-Forgejo requests do not change for the board. `GET /api/plan` makes the board's requests minus
-card order. Closing makes one open listing per board repository. `GET /api/epics` stays within
+Forgejo requests do not change for the board. `GET /api/plan` makes the board's Forgejo
+requests. Closing makes one open listing per board repository. `GET /api/epics` stays within
 the 800-page budget, as today, and drops the timeline reads.
 
 ## 4. API
@@ -859,13 +908,13 @@ export const CardPlan = Schema.Struct({
 })
 export type CardPlan = typeof CardPlan.Type
 
-// BoardCard (issue 7) gains: plan: Schema.NullOr(CardPlan)
+// BoardCard (issue 3) loses `rank` and gains: plan: Schema.NullOr(CardPlan)
+// CreateCardRequest (issue 3) gains: beforeKey: Schema.NullOr(Schema.String)
 // Board (issue 7) gains: sprint: Schema.NullOr(Sprint)
 
-const { rank: _cardRank, ...unrankedCard } = BoardCard.fields
-/** A card on the Plan page: no card order, and its plan or null for a New issue. */
-export const PlanItem = Schema.Struct({ ...unrankedCard, plan: Schema.NullOr(CardPlan) })
-export type PlanItem = typeof PlanItem.Type
+/** A card on the Plan page is a board card: its plan, or null for a New issue. */
+export const PlanItem = BoardCard
+export type PlanItem = BoardCard
 
 export const Plan = Schema.Struct({
   org: Schema.String,
@@ -1118,6 +1167,9 @@ export const applyPlace: (plan: Plan, place: PlannedPlace) => Plan
 export const revertPlace: (plan: Plan, before: PlanItem) => Plan
 ```
 
+In issue 3, `board-view.ts` builds a drop's neighbours from planned cards only: a drop among the
+cards without a plan names the column's last planned card as `afterKey`, and the optimistic
+update places the card there with `rankBetween`, as the server will. In issue 7,
 `board-view.ts` gains `sprint` in `BoardFilters` (`"active" | "all"`, from `sprint=all`), and
 `matchesFilters` takes the board's active sprint, so `heldBoard` and `nextHold` treat a plan
 change that takes a card out of the sprint like a label change that takes it out of a filter.
@@ -1171,43 +1223,18 @@ work adds worker tests for its pure modules and a browser check on the demo Forg
 numbers are given when a migration lands; this document calls the plan migration
 `0005_plans.sql`. Sizes: S is about a day, M two or three, L four or five.
 
-The issues are filed as GitHub issues #19 (issue 1) to #29 (issue 11), in order, under the
-tracking issue #18.
+The issues are filed on GitHub under the tracking issue #18: 1 is #20, 2 #21, 3 #30, 4 #22, 5
+#23, 6 #24, 7 #25, 8 #26, 9 #27, 10 #28, and 11 #29. #19 was superseded by #30.
 
 ```
-1 card-rank reads (independent)
-
-2 tables and ids ── 3 Plan page and backlog ──┬── 4 points ─────────────────────┐
-                                              ├── 5 sprints ──┬── 6 close and velocity
-                                              │               └───────────── 7 board sprint ──┐
-                                              └── 8 epics ── 9 import ─────────────────────── 10 Epics page ── 11 delete parser
+1 tables and ids ── 2 Plan page ──┬── 3 board order ──┐
+                                  ├── 4 points ───────┼── 7 board sprint ──┐
+                                  ├── 5 sprints ──────┤                    ├── 10 Epics page ── 11 delete parser
+                                  │     └── 6 close and velocity           │
+                                  └── 8 epics ── 9 import ─────────────────┘
 ```
 
-### Issue 1. `perf(board): read only the card ranks a board shows`
-
-Every board read calls `CardRanks.forOrg`, which reads every rank row of the organization. The
-board reads itself every minute in every open tab, so at 1,000 ranks and ten people this one
-query reads about 4.8 million rows a day, close to the 5 million a day that D1 allows on Workers
-Free (inferred, not measured). The board then reads the ranks of the cards it lists, the largest
-rank of each column, and, for each repository read to its end, only that repository's rows to
-prune. The plan reads of the later issues add to this budget, so this issue lands first.
-
-- **Spec:** the board's **Card order** and rank paragraph keep their rules; add "A board read
-  reads the ranks of the cards it lists, not the organization's."
-- **Files:** `src/worker/card-ranks.ts`, `src/worker/board.ts`, a migration that adds an index on
-  `card_ranks (org, column_key, rank)`, `test/board-order.test.ts`, `docs/spec.md`.
-- **Acceptance:**
-  1. With 1,000 stored ranks in repositories the board does not list, a board read reads at most
-     the listed cards' rows, one row per column, and the listed repositories' rows from
-     `card_ranks`, measured with `meta.rows_read` in the test.
-  2. A card without a stored rank still gets a rank after the largest stored rank of its column
-     across the organization, including ranks in repositories the board does not list.
-  3. Rows of issues a fully read repository no longer lists are deleted; rows of other
-     repositories are kept; a row written after the read started is kept.
-  4. Every existing board, move, and order test passes unchanged.
-- **Depends on:** nothing. **Size:** M.
-
-### Issue 2. `feat(plan): add the planning tables and Forgejo ids`
+### Issue 1. `feat(plan): add the planning tables and Forgejo ids`
 
 Adds `migrations/0005_plans.sql` (`sql/schema.sql`) with all three tables, declares the ids the
 plan needs, and moves the board's repository reads into `readBoardRepos`. Nothing a user sees
@@ -1231,7 +1258,7 @@ changes. Changes principle 1 and the Architecture line, and documents the plan t
   3. Every existing test passes unchanged, and `GET /api/board` answers exactly as before.
 - **Depends on:** nothing. **Size:** M.
 
-### Issue 3. `feat(plan): add the Plan page with New and the backlog`
+### Issue 2. `feat(plan): add the Plan page with New and the backlog`
 
 Adds `GET /api/plan`, `POST /api/plan/place` for the backlog (`toSprint: null`), `PlanStore`
 with the reads and the placement, `rankBetween` in `src/shared/card-order.ts`, the Plan view, and
@@ -1276,6 +1303,52 @@ on a remote D1 with a known number of planned issues.
   9. In the browser on the demo Forgejo, a member drags a New issue into the backlog, reloads,
      and finds it there; a 409 restores the list and shows the reload notice; `?item=` opens the
      panel.
+- **Depends on:** 1. **Size:** L.
+
+### Issue 3. `refactor(board): order cards by plan rank and delete card_ranks`
+
+The board's columns sort by the plan order, and a card drag or a new issue on the board writes
+the plan rank, so the board and the Plan page show one order. Deletes the `card_ranks` table and
+`CardRanks`. Every board read today reads every rank row of the organization, about 4.8 million
+rows a day at 1,000 ranks and ten people, close to the 5 million a day that D1 allows on Workers
+Free (inferred, not measured), and writes ranks for cards that have none. Afterwards a board read
+reads one plan row per planned card and writes nothing. Existing card order is not migrated:
+`card_ranks` names issues by repository name, and the spec treats card order as a saved view. The
+pull request and the README say the order starts over once.
+
+- **Spec:** 1.5 **Order**; 1.6; 1.7 the **Card order** bullet, the deleted rank paragraph, the
+  `POST /api/board/move` and `POST /api/board/issues` rules, and the card edits sentence; 1.8
+  **New** (the board part).
+- **Files:** `src/worker/board.ts`, `src/worker/card-ranks.ts` (deleted), `src/worker/plan.ts`,
+  `src/worker/plan-store.ts`, `src/worker/app.ts`, `src/shared/api.ts`,
+  `src/shared/card-order.ts`, `src/client/board/board-view.ts`,
+  `src/client/board/BoardColumns.tsx`, `src/client/board/use-board-writes.ts`,
+  `src/client/board/CardComposer.tsx`, a migration that drops `card_ranks`, `test/board.test.ts`,
+  `test/board-order.test.ts`, `test/board-concurrency.test.ts`, `test/board-drag.test.ts`,
+  `test/board-rollback.test.ts`, `docs/spec.md`, `AGENTS.md`, `README.md`.
+- **Acceptance:**
+  1. `GET /api/board` answers each card with `plan` and without `rank`. A column lists its planned
+     cards in plan order, then its cards without a plan, newest first. The read writes no D1 row.
+  2. Dragging a card between planned cards A and B of a column (`afterKey` A, `beforeKey` B)
+     gives it a rank between theirs, and `GET /api/plan` shows A, the card, and B in the same
+     order in their list.
+  3. A drop among the cards without a plan names the column's last planned card as `afterKey`,
+     and the card then shows directly after it. A card without a plan that is dragged gets a plan
+     and leaves New.
+  4. Moving a card to another column keeps its sprint, points, and epic.
+  5. Each answers 409 and changes nothing in Forgejo or D1: a neighbour without a plan, a
+     neighbour in another column, a neighbour the user cannot read, a `beforeKey` that sorts
+     before `afterKey`, and a card no longer in `fromColumn`.
+  6. `POST /api/board/issues` with `beforeKey` set to the column's first planned card answers a
+     card whose plan ranks directly before it. With `beforeKey` null, the new issue ranks after
+     every other plan and shows first in a column without planned cards. A D1 failure answers
+     `orderSaved: false` and the issue exists.
+  7. `POST /api/board/move` and the card edits answer `card.plan` as stored.
+  8. Reordering a column on one board shows on a second board over the same repositories.
+  9. No `card_ranks`, `CardRanks`, or `forOrg` is left in `src` or `test`, except the migration
+     that drops the table.
+  10. In the browser, a member drags a card within a column and across columns, reloads, and finds
+     the order kept, and the Plan page lists those issues in the same relative order.
 - **Depends on:** 2. **Size:** L.
 
 ### Issue 4. `feat(plan): estimate issues in points`
@@ -1294,7 +1367,7 @@ points chip on plan rows.
   3. 101, -1, 2.5, and `"5"` answer 400.
   4. A non-member 403, an archived repository 403, a pull request 400, an unreadable issue 404.
   5. In the browser, a member sets 3 points in the panel and the row shows 3.
-- **Depends on:** 3. **Size:** S.
+- **Depends on:** 2. **Size:** S.
 
 ### Issue 5. `feat(sprints): plan sprints on the Plan page`
 
@@ -1333,7 +1406,7 @@ longer be deleted.
      after the sprint is deleted, the board deletes.
   8. In the browser, a member adds a sprint, drags issues into it, and starts it, and the lists
      update without a reload.
-- **Depends on:** 3. **Size:** L.
+- **Depends on:** 2. **Size:** L.
 
 ### Issue 6. `feat(sprints): close a sprint, roll over, and show velocity`
 
@@ -1370,9 +1443,9 @@ sprints, the close dialog with the rollover choice, and the History section with
 
 ### Issue 7. `feat(board): show the active sprint on the board`
 
-The board answers its active sprint and each card's plan, keeps the sprint's finished work in
-Done, filters to the sprint by default, shows points, and adds new issues to the sprint. The
-card panel gains `PlanProperties`.
+The board answers its active sprint, keeps the sprint's finished work in Done, filters to the
+sprint by default, shows points, and adds new issues to the sprint. The card panel gains
+`PlanProperties`.
 
 - **Spec:** 1.4 the Board row; 1.7 all of it.
 - **Files:** `src/worker/board.ts`, `src/worker/plan-store.ts`, `src/shared/api.ts`,
@@ -1382,19 +1455,18 @@ card panel gains `PlanProperties`.
   `test/board-sprint.test.ts`, `test/board-filters.test.ts`, `test/board-hold.test.ts`,
   `docs/spec.md`.
 - **Acceptance:**
-  1. `GET /api/board` answers `sprint` (the active sprint, or null) and each card's `plan`.
+  1. `GET /api/board` answers `sprint`, the active sprint, or null.
   2. With `BOARD_DONE_DAYS` 14 and an active sprint that started 20 days ago, a sprint issue
      closed 18 days ago is in Done and an issue outside the sprint closed 18 days ago is absent.
   3. `POST /api/board/issues` with `sprint` answers `planSaved: true`, and `GET /api/plan` shows
-     the issue in the sprint after every other plan; with a deleted sprint, the issue is created
+     the issue in the sprint; with a deleted sprint, the issue is created
      and `planSaved` is false; with a sprint of a board that does not list `repo`, it answers 400
      and the fake Forgejo records no issue created.
-  4. `POST /api/board/move` and the card edits answer `card.plan` as stored.
-  5. `readFilters` reads `sprint=all`; `matchesFilters` leaves out a card outside the active
+  4. `readFilters` reads `sprint=all`; `matchesFilters` leaves out a card outside the active
      sprint unless it is `all`; `heldBoard` holds a card whose plan leaves the sprint.
-  6. In the browser, the board opens on the sprint, "All issues" shows the rest, and the card
+  5. In the browser, the board opens on the sprint, "All issues" shows the rest, and the card
      panel sets the sprint and points.
-- **Depends on:** 4, 5. **Size:** L.
+- **Depends on:** 3, 4, 5. **Size:** L.
 
 ### Issue 8. `feat(epics): store epics and their issues`
 
@@ -1420,7 +1492,7 @@ Adds the epic writes and `POST /api/plan/epic`, and `epic` in every plan. No cli
   5. Deleting an epic leaves its issues with `plan.epic: null` and their sprint and points.
   6. A 101st open epic answers 400; a non-member gets 403 from every write.
   7. The existing `GET /api/epics?org=&repos=` tests pass unchanged.
-- **Depends on:** 3. **Size:** M.
+- **Depends on:** 2. **Size:** M.
 
 ### Issue 9. `feat(epics): import parsed epics`
 
@@ -1498,8 +1570,8 @@ production. Then deletes `docs/planning/`, once `docs/spec.md` holds every rule 
    exporting user reads them. This answers "removing Tabulo loses the plan".
 2. **A burndown and a committed total,** which need the sprint's issues and points stored when
    it starts.
-3. **Key Tabulo's data by repository and organization id,** so a rename keeps boards, card
-   order, and plans; `card_ranks` and `boards.repos` still use names.
+3. **Key Tabulo's data by repository and organization id,** so a rename keeps boards and
+   plans; `boards.repos` still uses names.
 4. **Back to New and bulk triage:** remove an issue's plan, and place several issues at once.
 5. **Mirror the active sprint to Forgejo,** for example as a milestone, if people miss it on
    Forgejo's issue pages.
@@ -1525,8 +1597,10 @@ changes taken from the others or from the judge's review:
 - **A sprint takes only issues of its board's repositories** (the second candidate). The first
   candidate let any issue of the organization join any board's sprint, where it would count as
   unlisted from the start.
-- **Scoping card-rank reads is issue 1,** not a later item, because it is the largest D1 read
-  today and the plan reads add to the same budget.
+- **One order for the board and the plan** (decided with the maintainer while reviewing this
+  design). The board's columns sort by the plan rank and a board drag sets it, so the board and
+  the Plan page never disagree about what comes next. This deletes `card_ranks`, the rank writes
+  every board read made, and the largest D1 read the board makes today.
 
 What was rejected, and why:
 
@@ -1539,5 +1613,6 @@ What was rejected, and why:
 | The text key `owner/repo#number` | none | A rename or transfer orphans the plan, and stored names would make every answer depend on readers filtering them. |
 | An import script that prints SQL | second, third | Works only for a deployment whose maintainer can run Wrangler against its D1. A temporary route works for every deployment, D1 or SQLite, and issue 11 deletes it. |
 | A sprint filter the user turns on | second, third | The active sprint is the board filtered to it; a team running sprints opens the board to see the sprint, and `sprint=all` shows the rest. |
+| Two orders: card order per column, and plan order | all three | The board and the Plan page could disagree about what comes next, and the board would keep a second rank scheme, keyed by repository name, that writes on every read. |
 | One backlog order per board | first, third | Boards that share a repository would disagree about the same issue, and an issue moved from a sprint back to the backlog would need a new place. One order per organization, like card order, keeps it. |
 | One table per relation (`sprint_issues`, `epic_issues`, estimates, ranks) | all considered | Four lookups per card and a unique index per table for "one sprint, one epic", where one row makes both the shape of the row. |
