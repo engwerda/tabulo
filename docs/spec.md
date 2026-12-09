@@ -191,6 +191,9 @@ the board.
   not count, and a change only to cards the filters hide never waits. Meanwhile the header shows
   a "Changes waiting" button, and the layout lands once the use ends. The user's own writes, the
   read that follows them, the user's filter changes, Refresh (`R`), and the button show at once.
+  Once the user's last pending write of the organization ends, every board and plan of it is
+  read again, also one first opened while the write was saving, so none keeps an answer read
+  before the write.
   A dropped card that is no longer on the board does not move, and a notice says so. A column
   dropped while the column order waits does not move, and a notice says to try again. Either
   way, what waits lands. When a layout change lands that the user did not make, Refresh's
@@ -409,7 +412,9 @@ screen, above it on a narrow one. A member drags an issue from New into the back
 backlog, to place it there, by pointer or by keyboard. An issue's menu puts it at the top or the
 bottom of the backlog, and a New issue's row also adds it at the bottom with one press. The preview
 says where the plan has the issue: a backlog issue's place, such as 3 of 12, or New, with Add to
-backlog, which adds it at the bottom. A non-member sees the same lists, without drag handles or any
+backlog, which adds it at the bottom; focus on the button moves to the issue's new place. When a
+refresh no longer lists the issue, the preview says it is no longer in this plan and offers no
+Add to backlog. A non-member sees the same lists, without drag handles or any
 way to place an issue. The page shows a placement at once. It sends the organization's placements
 one at a time, in the order the member made them, and names each one's neighbours from the plan of
 the board it was made on as the placements before it left it, so a placement can name an issue that
@@ -419,7 +424,9 @@ list them. When the server refuses a placement, its issue goes back. A later pla
 the backlog still goes to that end; a later drop beside an issue that went back no longer fits, so
 the page does not send it and says the issue did not move, naming the issue that went back.
 After a 409 the page reads the plan again and says so, and it never sends a refused placement again
-by itself, because the same placement can answer 409 again.
+by itself, because the same placement can answer 409 again. A refused placement says nothing while
+a later placement of the same issue is on its way, which decides where the issue ends, and a
+stored placement takes back an earlier notice that its issue did not move.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog gives it a plan. Nothing returns an issue to New.
