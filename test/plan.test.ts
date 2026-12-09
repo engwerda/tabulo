@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import type { Plan } from "../src/shared/api.ts"
-import { boardRepo } from "./fixtures.ts"
+import { boardIssue, boardRepo } from "./fixtures.ts"
 import {
   backlogPlacement,
   clearPlanTables,
@@ -95,6 +95,24 @@ describe("GET /api/plan", () => {
       "acme/secret#4",
       "acme/web#9",
     ])
+  })
+
+  it("answers 503 rather than a plan from part of a repository's open issues", async () => {
+    // At two issues a page, 201 open issues need more than the 100 pages one listing may take.
+    const org = planOrg()
+    org.repos.push(
+      boardRepo("huge", {
+        issues: Array.from({ length: 201 }, (_, index) => boardIssue("huge", index + 1)),
+      }),
+    )
+    const { get } = await session({ orgs: [org], maxPageSize: 2 })
+
+    const response = await get("/api/plan?org=acme")
+
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({
+      error: "Too many Forgejo pages for one request; choose fewer repositories",
+    })
   })
 
   it("answers a plan with the issue's rank, sprint, estimate, and epic", async () => {

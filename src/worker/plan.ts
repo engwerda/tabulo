@@ -14,7 +14,7 @@ import {
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
 import type { BoardId } from "./board-store.ts"
-import { BoardRequestInvalid, ForgejoNotFound, PlanChanged } from "./errors.ts"
+import { BoardRequestInvalid, ForgejoNotFound, PageBudgetExhausted, PlanChanged } from "./errors.ts"
 import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
 import {
   type PlanIssue,
@@ -31,7 +31,7 @@ const toCardPlan = (plan: StoredPlan): CardPlan => ({ ...plan, epic: null })
 /**
  * The board's plan: every open issue of its repositories that the user can read, whatever
  * columns the board hides, with its plan or null. Reads the board as `loadBoard` does and writes
- * nothing.
+ * nothing; a listing that needs more than 100 pages answers PageBudgetExhausted.
  */
 export const loadPlan = (
   token: AccessToken,
@@ -40,6 +40,11 @@ export const loadPlan = (
   Effect.gen(function* () {
     const { board, layout, viewerCanArrange, listed } = yield* openBoard(token, query)
     const results = yield* readBoardRepos(token, query.org, board.repos, null, listed)
+    // A plan from part of a listing would show planned issues as missing, so a listing that needs
+    // more than 100 pages answers 503, as labels do.
+    if (results.some((result) => result._tag === "Loaded" && !result.complete)) {
+      return yield* new PageBudgetExhausted()
+    }
     const issues = results.flatMap((result) =>
       result._tag === "Loaded"
         ? result.issues.map((issue) => ({
