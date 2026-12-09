@@ -758,6 +758,8 @@ export const BoardColumns = ({
     const key = String(active.id)
     const card = cardsByKey.get(key)
     const toColumn = targetColumn(over?.id)
+    // Once the card has moved, "cannot go lower" no longer holds.
+    setAtEdge(null)
     setOverColumn(toColumn ?? null)
     if (card === undefined || toColumn === undefined) return
     if (toColumn === (preview?.column ?? card.column)) return
