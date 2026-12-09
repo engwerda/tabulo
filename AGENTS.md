@@ -48,6 +48,14 @@ major version.
   swap on the version the writer read, and its insert enforces the board limit. Board CRUD lives
   in `src/worker/boards.ts`, which checks membership and repository access and does every Forgejo
   read before the one D1 write. An answer never names a repository the user cannot read.
+- `migrations/0005_plans.sql` holds the plan tables: `epics`, `sprints`, and `issue_plans`. A plan
+  names an issue by its repository's Forgejo id (`ForgejoRepo.id`, `repository.id` on an issue)
+  and its number, never by a name, so a rename or a transfer keeps it. Each invariant is a
+  constraint or one conditional statement; `docs/planning/sql/checks.sql` exercises them, and
+  `test/plan-schema.test.ts` proves the constraints on D1. The fake Forgejo keeps a repository's
+  id across `renameRepo` and serves `GET /api/v1/repositories/{id}`.
+- `readBoardRepos` in `src/worker/board-read.ts` makes a board's per-repository reads, so every
+  reader of a board treats renamed, unreadable, and failed repositories alike.
 - Board writes live in `src/worker/board.ts`. `moveCard` and `createCard` check organization
   membership before any Forgejo write; the card edits (`setAssignee`, `setLabel`,
   `setMilestone`, `addComment`) refuse archived repositories and let Forgejo decide the rest.
