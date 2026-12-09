@@ -426,7 +426,8 @@ the page does not send it and says the issue did not move, naming the issue that
 After a 409 the page reads the plan again and says so, and it never sends a refused placement again
 by itself, because the same placement can answer 409 again. A refused placement says nothing while
 a later placement of the same issue is on its way, which decides where the issue ends, and a
-stored placement takes back an earlier notice that its issue did not move.
+stored placement takes back an earlier notice that its issue did not move, on whichever board's
+plan either was made.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog gives it a plan. Nothing returns an issue to New.

@@ -100,6 +100,13 @@ class PlaceSkipped extends Error {
   }
 }
 
+/**
+ * Notices that a placement failed, by card key, which names the organization and the issue. A
+ * later placement of the issue takes its notice back once the server stores it, on whichever
+ * board's plan it was made, so the notices outlive the page that showed them.
+ */
+const failedNotices = new Map<string, () => void>()
+
 /** The toast key of an issue: a newer toast about it replaces an older one. */
 const aboutIssue = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
   `plan:${repo}#${number}`
@@ -275,11 +282,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   // Issues whose placement the server has not confirmed yet, for example while offline.
   const saving = new Set(queued.map((write) => write.placement.key))
 
-  // A notice that a placement failed, which a later placement of the same issue takes back once
-  // the server stores it.
-  const failedNotices = useRef(new Map<string, () => void>())
   const placeFailed = (item: Pick<PlanItem, "key">, notice: ToastInput) =>
-    failedNotices.current.set(item.key, toast(notice))
+    failedNotices.set(item.key, toast(notice))
 
   const didNotMove = (
     item: Pick<PlanItem, "key" | "repo" | "number">,
@@ -325,8 +329,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       return placeIssue(request)
     },
     onSuccess: (result, { shown, placement }) => {
-      failedNotices.current.get(placement.key)?.()
-      failedNotices.current.delete(placement.key)
+      failedNotices.get(placement.key)?.()
+      failedNotices.delete(placement.key)
       // Every plan of the organization shares the one order.
       queryClient.setQueriesData<Plan>({ queryKey: everyPlanQueryKey(org) }, (current) =>
         current === undefined ? current : placedPlan(current, result),
