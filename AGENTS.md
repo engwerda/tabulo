@@ -59,8 +59,8 @@ major version.
   `PLAN_SQL` is the single copy of their SQL in code, keyed by the statement's file in
   `docs/planning/sql/statements/`. `test/plan-sql.test.ts` fails when a constant differs from
   its file outside comments, and `test/plan-queries.test.ts` fails when D1 runs one by reading
-  all of a stored table or index, or every plan of an organization. Change a statement's file and its
-  constant together, and run `docs/planning/sql/run-checks.sh`.
+  all of a stored table or index, or every plan of an organization. Change a statement's file
+  and its constant together, and run `docs/planning/sql/run-checks.sh`.
 - Plan reads and writes live in `src/worker/plan.ts`. `planTarget` is the one check every plan
   write makes before it writes: membership, the issue read as the user, and its repository's
   current name. Every Forgejo read comes before the one D1 write.

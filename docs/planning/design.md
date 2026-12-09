@@ -635,11 +635,17 @@ export class PlanStore extends Context.Service<
       org: string,
       sprints: ReadonlyArray<SprintId>,
     ) => Effect.Effect<ReadonlyArray<PlanIssue & { readonly sprint: SprintId }>>
-    /** The next rank above `rank` or below it, skipping `moved`, or the organization's last. */
+    /**
+     * The nearest rank of another plan at or above, or at or below, the seek's issue, skipping
+     * `moved` and the seek's own issue, or the organization's last rank. A rank equal to the
+     * seek's is a tie, which the caller refuses. `RankSeek` is
+     * `{ above: RankedIssue } | { below: RankedIssue } | "last"`, with
+     * `RankedIssue = { issue: PlanIssue; rank: string }`.
+     */
     readonly neighbourRank: (
       org: string,
       moved: PlanIssue,
-      around: { readonly above: string } | { readonly below: string } | "last",
+      seek: RankSeek,
     ) => Effect.Effect<string | null>
 
     // Sprint writes. A statement that returns no row is followed by one read that tells why.
@@ -745,10 +751,10 @@ export const readBoardRepos: (
 
 /**
  * The issue a plan write names, read as the user. It checks membership first, then reads the
- * repository and the issue, and answers 404 when the repository's full name is not
- * `<org>/<repo>` (renamed or transferred, as `loadBoard` treats it) or the issue's repository id
- * or full name differs from it, before it passes on a failed issue read. Only then does it refuse
- * a pull request and an archived repository. Forgejo answers 404 for an issue the user cannot
+ * repository and the issue. It answers 404 when the repository's full name is not
+ * `<org>/<repo>` (renamed or transferred, as `loadBoard` treats it), before it passes on a failed
+ * issue read, and then 404 when the issue's repository id or full name differs from the
+ * repository read. Only then does it refuse a pull request and an archived repository. Forgejo answers 404 for an issue the user cannot
  * read. Reuses `requireMember` and `refuseArchived` from board.ts; every later plan write calls
  * it, so the order holds for all of them.
  */

@@ -84,10 +84,10 @@ export const loadPlan = (
 
 /**
  * The issue a plan write names, read as the user. Refuses, in this order, a non-member before
- * any other read, then an issue the user cannot read (Forgejo's 404), a repository Forgejo
- * answers under another full name than `<org>/<repo>` (renamed or transferred, 404 as
- * `loadBoard` treats it), an issue of another repository than the one read (one renamed into
- * the name between the two reads, 404 alike), a pull request, and an archived repository.
+ * any other read, then a repository Forgejo answers under another full name than `<org>/<repo>`
+ * (renamed or transferred, 404 as `loadBoard` treats it), an issue the user cannot read
+ * (Forgejo's 404), an issue of another repository than the one read (one renamed into the name
+ * between the two reads, 404 alike), a pull request, and an archived repository.
  */
 const planTarget = (
   token: AccessToken,

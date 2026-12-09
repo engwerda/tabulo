@@ -20,6 +20,12 @@ export type RepoIssues =
 
 type RepoRead =
   | RepoIssues
+  /** A repository whose own read answered but whose listings failed. */
+  | {
+      readonly _tag: "ListingFailed"
+      readonly repo: ForgejoRepo
+      readonly message: string
+    }
   | { readonly _tag: "AccessUnknown"; readonly name: string; readonly message: string }
 
 const NO_ISSUES: Listing<ForgejoRepoIssue> = { items: [], complete: true }
@@ -98,7 +104,7 @@ export const readBoardRepos = (
             console.warn(`Board repository ${org}/${name} failed`, failure)
             const message = describeForgejoError(failure)
             return Result.isSuccess(repo)
-              ? { _tag: "Failed", name: repo.success.name, message }
+              ? { _tag: "ListingFailed", repo: repo.success, message }
               : { _tag: "AccessUnknown", name, message }
           })
         }),
@@ -116,10 +122,17 @@ export const readBoardRepos = (
         : [])
     // A rename between two repositories' reads can give both names the same repository, and
     // neither name can then be trusted.
-    const loadedIds = reads.flatMap((read) => (read._tag === "Loaded" ? [read.repo.id] : []))
-    const shared = new Set(loadedIds.filter((id, index) => loadedIds.indexOf(id) !== index))
+    const readIds = reads.flatMap((read) =>
+      read._tag === "Loaded" || read._tag === "ListingFailed" ? [read.repo.id] : [],
+    )
+    const shared = new Set(readIds.filter((id, index) => readIds.indexOf(id) !== index))
     return reads.map((read): RepoIssues => {
-      if (read._tag === "Loaded" && shared.has(read.repo.id)) return { _tag: "Unreadable" }
+      if ((read._tag === "Loaded" || read._tag === "ListingFailed") && shared.has(read.repo.id)) {
+        return { _tag: "Unreadable" }
+      }
+      if (read._tag === "ListingFailed") {
+        return { _tag: "Failed", name: read.repo.name, message: read.message }
+      }
       if (read._tag !== "AccessUnknown") return read
       const shown = visible.find((repo) => repo.name.toLowerCase() === read.name)
       return shown === undefined

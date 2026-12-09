@@ -383,6 +383,43 @@ describe("a repository renamed between a board's reads", () => {
     expect(answer.items.map((item) => item.key)).toEqual(["acme/hold#4"])
   })
 
+  it("are both unreadable when the second name's listing fails after it read the same repository", async () => {
+    const org = planOrg()
+    org.repos.push(
+      boardRepo("hold", { issues: [boardIssue("hold", 4, { title: "Held" })] }),
+      boardRepo("next", { issues: [boardIssue("next", 7, { title: "Replacement" })] }),
+    )
+    let armed = false
+    let release = () => {}
+    const held = new Promise<void>((settle) => {
+      release = settle
+    })
+    const intercept: FakeForgejoFixtures["intercept"] = (method, path) => {
+      if (!armed || method !== "GET") return undefined
+      if (path.startsWith("/api/v1/repos/acme/hold")) return held.then(() => undefined)
+      if (path === "/api/v1/repos/acme/next/issues") {
+        return new Response(JSON.stringify({ message: "internal error" }), { status: 500 })
+      }
+      if (path === "/api/v1/repos/acme/next") {
+        forgejo.renameRepo("acme", "next", "gone")
+        forgejo.renameRepo("acme", "web", "next")
+        release()
+      }
+      return undefined
+    }
+    const { forgejo, get, post } = await session({ orgs: [org], intercept })
+    await saveDefault(post, ["web", "hold", "next"])
+    armed = true
+
+    const response = await get("/api/plan?org=acme")
+
+    expect(response.status).toBe(200)
+    const answer = await plan(response)
+    expect(answer.board).toMatchObject({ repos: ["hold"], unreadableRepos: 2 })
+    expect(answer.failedRepos).toEqual([])
+    expect(answer.items.map((item) => item.key)).toEqual(["acme/hold#4"])
+  })
+
   it("is unreadable on the board as on the plan, with no card under its old name", async () => {
     const { post, get, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues", [
       ["web", "site"],
