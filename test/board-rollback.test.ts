@@ -378,7 +378,11 @@ const boardOf = (
 const todo = (board: Board | undefined) =>
   columnCards(board?.cards ?? [], "todo").map((each) => each.key)
 
-/** The server, which ranks among every plan of the organization, as a board of every repository shows them. */
+/**
+ * The server, which ranks among every plan of the organization, as a board of every repository
+ * shows them. test/queued-move.test.ts checks the client's moves on their way against the server
+ * itself, through HTTP.
+ */
 const stores = (board: Board, request: MoveCardRequest) =>
   applyMove(
     board,
