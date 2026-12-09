@@ -164,6 +164,8 @@ export class ForgejoClient extends Context.Service<
       budget?: PageBudget,
     ) => Effect.Effect<Listing<ForgejoLabel>, ForgejoError>
     readonly repo: (token: AccessToken, repo: RepoRef) => Effect.Effect<ForgejoRepo, ForgejoError>
+    /** ForgejoNotFound when no repository has the id or the user cannot read it. */
+    readonly repoById: (token: AccessToken, id: number) => Effect.Effect<ForgejoRepo, ForgejoError>
     readonly repoIssues: (
       token: AccessToken,
       repo: RepoRef,
@@ -675,6 +677,8 @@ export const makeForgejoClient = (
       listing(token, `/orgs/${encodeURIComponent(org)}/labels`, {}, ForgejoLabel, budget),
     repo: (token, repo) =>
       api(token, repoPath(repo), {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
+    repoById: (token, id) =>
+      api(token, `/repositories/${id}`, {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
     repoIssues: (token, repo, issues) =>
       listRepoIssues(token, repo, issues, ForgejoRepoIssue, { remaining: MAX_PAGES }),
     repoEpicIssues: (token, repo, issues, budget) =>

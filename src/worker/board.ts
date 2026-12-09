@@ -1,4 +1,4 @@
-import { Clock, Context, Effect, Exit, Result } from "effect"
+import { Clock, Context, Effect, Exit } from "effect"
 import type {
   AddCommentRequest,
   AddCommentResult,
@@ -24,6 +24,7 @@ import type {
 } from "../shared/api.ts"
 import { MAX_REPOS } from "../shared/api.ts"
 import { rankForDrop } from "../shared/card-order.ts"
+import { readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
   BoardStore,
@@ -43,7 +44,6 @@ import {
   type ForgejoError,
   ForgejoForbidden,
   ForgejoMovePartlyApplied,
-  type ForgejoUnauthorized,
   PageBudgetExhausted,
 } from "./errors.ts"
 import {
@@ -68,9 +68,6 @@ export class BoardConfig extends Context.Service<BoardConfig, BoardSettings>()(
 ) {}
 
 const DAY_MS = 24 * 60 * 60 * 1000
-// Each repository needs three Forgejo reads at once; Workers allow six open connections.
-const REPO_CONCURRENCY = 2
-
 const TODO = { _tag: "Todo", key: "todo", title: "Todo" } as const satisfies BoardColumn
 const DONE = { _tag: "Done", key: "done", title: "Done" } as const satisfies BoardColumn
 
@@ -332,20 +329,6 @@ export const listOrgRepos = (token: AccessToken, org: string) =>
     ),
   )
 
-type RepoCards =
-  | {
-      readonly _tag: "Loaded"
-      readonly repo: string
-      readonly cards: ReadonlyArray<UnrankedCard>
-      readonly complete: boolean
-    }
-  | { readonly _tag: "Failed"; readonly repo: string; readonly message: string }
-  | { readonly _tag: "Unreadable" }
-
-type RepoRead =
-  | RepoCards
-  | { readonly _tag: "AccessUnknown"; readonly name: string; readonly message: string }
-
 /**
  * Every label of the organization, read from `budget` (100 pages by default). Fails rather than
  * return part of them, because columns and label writes depend on all of them.
@@ -394,94 +377,28 @@ export const loadBoard = (
     const closedInWindow = (issue: ForgejoRepoIssue) =>
       issue.closed_at !== null && Date.parse(issue.closed_at) >= windowStart
 
-    const repoCards = (name: string): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
-      const ref = { owner: query.org, name }
-      return Effect.all(
-        [
-          forgejo.repo(token, ref),
-          forgejo.repoIssues(token, ref, { state: "open" }),
-          forgejo.repoIssues(token, ref, { state: "closed", updatedSince }),
-        ],
-        { concurrency: "unbounded", mode: "result" },
-      ).pipe(
-        Effect.flatMap(([repo, open, closed]): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
-          // A refused token refreshes, whichever read failed first.
-          const outcomes: ReadonlyArray<Result.Result<unknown, ForgejoError>> = [repo, open, closed]
-          for (const read of outcomes) {
-            if (Result.isFailure(read) && read.failure._tag === "ForgejoUnauthorized") {
-              return Effect.fail(read.failure)
-            }
-          }
-          // Forgejo answers a renamed or transferred repository's old path with the repository it
-          // is now, which the stored name no longer names.
-          if (
-            Result.isSuccess(repo) &&
-            repo.success.full_name.toLowerCase() !== `${query.org}/${name}`
-          ) {
-            return Effect.succeed({ _tag: "Unreadable" })
-          }
-          const reads = Result.all([repo, open, closed])
-          if (Result.isSuccess(reads)) {
-            const [forgejoRepo, openIssues, closedIssues] = reads.success
-            return Effect.succeed({
-              _tag: "Loaded",
-              repo: forgejoRepo.name,
-              cards: [...openIssues.items, ...closedIssues.items.filter(closedInWindow)].map(
-                (issue) => toBoardCard(layout, query.org, forgejoRepo, issue),
-              ),
-              complete: openIssues.complete && closedIssues.complete,
-            })
-          }
-          const failure = reads.failure
-          // A 404 or 403 on the repository's own read means the user cannot read it. A listing
-          // refused after that read succeeded, as for a team without the issues unit, is a named
-          // failure.
-          if (
-            Result.isFailure(repo) &&
-            (repo.failure._tag === "ForgejoNotFound" || repo.failure._tag === "ForgejoForbidden")
-          ) {
-            return Effect.succeed({ _tag: "Unreadable" })
-          }
-          return Effect.sync((): RepoRead => {
-            console.warn(`Board repository ${query.org}/${name} failed`, failure)
-            const message = describeForgejoError(failure)
-            return Result.isSuccess(repo)
-              ? { _tag: "Failed", repo: repo.success.name, message }
-              : { _tag: "AccessUnknown", name, message }
-          })
-        }),
-      )
-    }
-
     const readStartedAt = yield* Clock.currentTimeMillis
-    const repoReads = yield* Effect.forEach(board.repos, repoCards, {
-      concurrency: REPO_CONCURRENCY,
-    })
-    // The organization's listing shows only repositories the user can read. One listing serves
-    // every unknown repository. When it fails, the read fails: counting them unreadable would let
-    // a save drop a repository the user can read.
-    const visible = unchanged
-      ? orgRepos
-      : repoReads.some((read) => read._tag === "AccessUnknown")
-        ? yield* forgejo.orgRepos(token, query.org)
-        : []
-    const results = repoReads.map((read): RepoCards => {
-      if (read._tag !== "AccessUnknown") return read
-      const shown = visible.find((repo) => repo.name.toLowerCase() === read.name)
-      return shown === undefined
-        ? { _tag: "Unreadable" }
-        : { _tag: "Failed", repo: shown.name, message: read.message }
-    })
+    const results = yield* readBoardRepos(
+      token,
+      query.org,
+      board.repos,
+      updatedSince,
+      unchanged ? orgRepos : undefined,
+    )
     const loaded = results.flatMap((result) => (result._tag === "Loaded" ? [result] : []))
     const ranks = yield* CardRanks
     const storedRanks = yield* ranks.forOrg(query.org)
     const { kept, fresh } = rankCards(
       storedRanks,
-      loaded.flatMap((result) => result.cards),
+      loaded.flatMap(({ repo, issues }) =>
+        issues
+          .filter((issue) => issue.state === "open" || closedInWindow(issue))
+          .map((issue) => toBoardCard(layout, query.org, repo, issue)),
+      ),
     )
     const listed = new Set([...kept, ...fresh].map((card) => card.key))
     const fullyListedRepos = new Set(
-      loaded.flatMap((result) => (result.complete ? [result.repo.toLowerCase()] : [])),
+      loaded.flatMap((result) => (result.complete ? [result.repo.name.toLowerCase()] : [])),
     )
     const removed = [...storedRanks.keys()].filter(
       (key) => !listed.has(key) && fullyListedRepos.has(cardIssue(key)?.repo.name ?? ""),
@@ -497,7 +414,13 @@ export const loadBoard = (
       org: query.org,
       board: toSavedBoard(
         board,
-        results.flatMap((result) => (result._tag === "Unreadable" ? [] : [result.repo])),
+        results.flatMap((result) =>
+          result._tag === "Loaded"
+            ? [result.repo.name]
+            : result._tag === "Failed"
+              ? [result.name]
+              : [],
+        ),
         results.filter((result) => result._tag === "Unreadable").length,
       ),
       viewerCanArrange,
@@ -505,7 +428,7 @@ export const loadBoard = (
       allColumns: layout.columns,
       cards: [...kept, ...fresh].filter((card) => !layout.hidden.has(card.column)),
       failedRepos: results.flatMap((result) =>
-        result._tag === "Failed" ? [{ repo: result.repo, message: result.message }] : [],
+        result._tag === "Failed" ? [{ repo: result.name, message: result.message }] : [],
       ),
     } satisfies Board
   })

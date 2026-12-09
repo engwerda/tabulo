@@ -90,7 +90,7 @@ export const ForgejoRepoIssue = Schema.Struct({
   updated_at: Schema.String,
   closed_at: Schema.NullOr(Schema.String),
   pull_request: Schema.optionalKey(Schema.NullOr(Schema.Struct({}))),
-  repository: Schema.Struct({ full_name: Schema.String }),
+  repository: Schema.Struct({ id: Schema.Number, full_name: Schema.String }),
 })
 export type ForgejoRepoIssue = typeof ForgejoRepoIssue.Type
 
@@ -108,6 +108,7 @@ export type ForgejoEpicIssue = typeof ForgejoEpicIssue.Type
 export const ForgejoReferringIssue = Schema.Struct({
   ...ForgejoEpicIssue.fields,
   repository: Schema.Struct({
+    id: Schema.Number,
     owner: Schema.String,
     name: Schema.String,
     full_name: Schema.String,
@@ -152,18 +153,24 @@ export const ForgejoOrg = Schema.Struct({
 })
 export type ForgejoOrg = typeof ForgejoOrg.Type
 
-export const ForgejoRepo = Schema.Struct({
+const repoFields = {
   name: Schema.String,
   full_name: Schema.String,
   private: Schema.Boolean,
   archived: Schema.Boolean,
+}
+
+export const ForgejoRepo = Schema.Struct({
+  /** Kept when the repository is renamed or transferred. */
+  id: Schema.Number,
+  ...repoFields,
 })
 export type ForgejoRepo = typeof ForgejoRepo.Type
 
 // Insights and activity reads.
 
 export const ForgejoInsightRepo = Schema.Struct({
-  ...ForgejoRepo.fields,
+  ...repoFields,
   html_url: Schema.String,
   default_branch: Schema.String,
   updated_at: Schema.String,

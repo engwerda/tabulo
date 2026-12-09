@@ -1,0 +1,114 @@
+import { Effect, Result } from "effect"
+import { describeForgejoError, type ForgejoError, type ForgejoUnauthorized } from "./errors.ts"
+import { type AccessToken, ForgejoClient, type Listing } from "./forgejo/client.ts"
+import type { ForgejoRepo, ForgejoRepoIssue } from "./forgejo/schemas.ts"
+
+// Each repository needs three Forgejo reads at once; Workers allow six open connections.
+const REPO_CONCURRENCY = 2
+
+/** What one repository of a board answers: its issues, a named failure, or nothing to name. */
+export type RepoIssues =
+  | {
+      readonly _tag: "Loaded"
+      readonly repo: ForgejoRepo
+      /** The open issues, then the closed issues updated since `closedSince`. */
+      readonly issues: ReadonlyArray<ForgejoRepoIssue>
+      readonly complete: boolean
+    }
+  | { readonly _tag: "Failed"; readonly name: string; readonly message: string }
+  | { readonly _tag: "Unreadable" }
+
+type RepoRead =
+  | RepoIssues
+  | { readonly _tag: "AccessUnknown"; readonly name: string; readonly message: string }
+
+const NO_ISSUES: Listing<ForgejoRepoIssue> = { items: [], complete: true }
+
+/**
+ * Reads each repository of a board as the user, in the order given. `closedSince` null reads
+ * only open issues. `listed` is the organization's repository listing when the caller has read it
+ * already; otherwise it is read only when a repository's own read leaves its access unknown.
+ */
+export const readBoardRepos = (
+  token: AccessToken,
+  org: string,
+  repos: ReadonlyArray<string>,
+  closedSince: string | null,
+  listed?: ReadonlyArray<ForgejoRepo>,
+) =>
+  Effect.gen(function* () {
+    const forgejo = yield* ForgejoClient
+
+    const readRepo = (name: string): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
+      const ref = { owner: org, name }
+      return Effect.all(
+        [
+          forgejo.repo(token, ref),
+          forgejo.repoIssues(token, ref, { state: "open" }),
+          closedSince === null
+            ? Effect.succeed(NO_ISSUES)
+            : forgejo.repoIssues(token, ref, { state: "closed", updatedSince: closedSince }),
+        ],
+        { concurrency: "unbounded", mode: "result" },
+      ).pipe(
+        Effect.flatMap(([repo, open, closed]): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
+          // A refused token refreshes, whichever read failed first.
+          const outcomes: ReadonlyArray<Result.Result<unknown, ForgejoError>> = [repo, open, closed]
+          for (const read of outcomes) {
+            if (Result.isFailure(read) && read.failure._tag === "ForgejoUnauthorized") {
+              return Effect.fail(read.failure)
+            }
+          }
+          // Forgejo answers a renamed or transferred repository's old path with the repository it
+          // is now, which the stored name no longer names.
+          if (Result.isSuccess(repo) && repo.success.full_name.toLowerCase() !== `${org}/${name}`) {
+            return Effect.succeed({ _tag: "Unreadable" })
+          }
+          const reads = Result.all([repo, open, closed])
+          if (Result.isSuccess(reads)) {
+            const [forgejoRepo, openIssues, closedIssues] = reads.success
+            return Effect.succeed({
+              _tag: "Loaded",
+              repo: forgejoRepo,
+              issues: [...openIssues.items, ...closedIssues.items],
+              complete: openIssues.complete && closedIssues.complete,
+            })
+          }
+          const failure = reads.failure
+          // A 404 or 403 on the repository's own read means the user cannot read it. A listing
+          // refused after that read succeeded, as for a team without the issues unit, is a named
+          // failure.
+          if (
+            Result.isFailure(repo) &&
+            (repo.failure._tag === "ForgejoNotFound" || repo.failure._tag === "ForgejoForbidden")
+          ) {
+            return Effect.succeed({ _tag: "Unreadable" })
+          }
+          return Effect.sync((): RepoRead => {
+            console.warn(`Board repository ${org}/${name} failed`, failure)
+            const message = describeForgejoError(failure)
+            return Result.isSuccess(repo)
+              ? { _tag: "Failed", name: repo.success.name, message }
+              : { _tag: "AccessUnknown", name, message }
+          })
+        }),
+      )
+    }
+
+    const reads = yield* Effect.forEach(repos, readRepo, { concurrency: REPO_CONCURRENCY })
+    // The organization's listing shows only repositories the user can read. One listing serves
+    // every unknown repository. When it fails, the read fails: counting them unreadable would let
+    // a save drop a repository the user can read.
+    const visible =
+      listed ??
+      (reads.some((read) => read._tag === "AccessUnknown")
+        ? yield* forgejo.orgRepos(token, org)
+        : [])
+    return reads.map((read): RepoIssues => {
+      if (read._tag !== "AccessUnknown") return read
+      const shown = visible.find((repo) => repo.name.toLowerCase() === read.name)
+      return shown === undefined
+        ? { _tag: "Unreadable" }
+        : { _tag: "Failed", name: shown.name, message: read.message }
+    })
+  })

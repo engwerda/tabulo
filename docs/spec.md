@@ -2,7 +2,8 @@
 
 Tabulo is a planning companion for [Forgejo](https://forgejo.org). It gives a team a personal
 dashboard, a kanban board, and an epics view on top of Forgejo issues and pull requests.
-Forgejo stays the single source of truth: Tabulo stores only what Forgejo cannot.
+Forgejo stays the source of truth for the work, and Tabulo stores only the plan and the views
+that Forgejo has no place for.
 
 ## Users
 
@@ -14,9 +15,10 @@ Forgejo stays the single source of truth: Tabulo stores only what Forgejo cannot
 
 ## Principles
 
-1. **Forgejo is the source of truth.** Board columns, epics, and assignments are Forgejo labels,
-   issue references, and issue fields. Removing Tabulo loses only card order and boards, which
-   are saved views.
+1. **Forgejo owns the work, Tabulo owns the plan.** An issue's title, description, state, status
+   column, assignees, labels, milestone, and comments live in Forgejo, which decides them. Epics
+   are Forgejo labels and issue references. Sprints, the backlog order, and estimates live in
+   Tabulo's database. Removing Tabulo loses the plan, card order, and boards.
 2. **Act as the signed-in user.** Every Forgejo API call uses that user's OAuth token. Forgejo
    permissions apply unchanged, and the issue history attributes each change to the person who
    made it.
@@ -67,7 +69,7 @@ browser; a tab whose session changes to another user reloads.
 - One Cloudflare Worker serves the API and the React single-page app.
 - The server uses Hono for HTTP and Effect for the Forgejo client, storage, and errors.
   Forgejo responses are decoded with Effect Schema at the boundary.
-- D1 (SQLite) stores sessions, card order, and boards, and caches later. D1 is strongly
+- D1 (SQLite) stores sessions, card order, boards, and plans, and caches later. D1 is strongly
   consistent, so a refreshed token is never read stale. A Docker build with a SQLite file can
   replace D1 later through the same storage service.
 - The client uses React, TanStack Query, Tailwind CSS, wouter for routing, and dnd-kit for drag
