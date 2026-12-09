@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react"
 import { Link } from "wouter"
 import { DEFAULT_BOARD_ID } from "../../shared/api.ts"
-import { boardHref, orgViewHref } from "../scope/views.ts"
+import { type BoardView, boardViewHref, orgViewHref } from "../scope/views.ts"
 import { sentence } from "../ui/ErrorNotice.tsx"
 import { InfoIcon, KeyboardIcon, RefreshIcon } from "../ui/icons.tsx"
 import { buttonClass, Kbd, Popover } from "../ui/primitives.tsx"
@@ -79,23 +79,34 @@ const NotFound = ({ title, children }: { title: string; children: ReactNode }) =
   </div>
 )
 
-export const OrgNotFound = ({ org }: { org: string }) => (
+export const OrgNotFound = ({ org, view }: { org: string; view: BoardView }) => (
   <NotFound title={`No organization named ${org}`}>
     <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">
       It does not exist, or your Forgejo account cannot see it.
     </p>
-    <Link href={orgViewHref("board")} className={`${buttonClass.primary} mt-6`}>
+    <Link href={orgViewHref(view)} className={`${buttonClass.primary} mt-6`}>
       Choose an organization
     </Link>
   </NotFound>
 )
 
-export const BoardNotFound = ({ org, defaultName }: { org: string; defaultName: string }) => (
+export const BoardNotFound = ({
+  org,
+  view,
+  defaultName,
+}: {
+  org: string
+  view: BoardView
+  defaultName: string
+}) => (
   <NotFound title="There is no such board">
     <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">
       Someone may have deleted it, or the address is not quite right.
     </p>
-    <Link href={boardHref(org, DEFAULT_BOARD_ID)} className={`${buttonClass.primary} mt-6`}>
+    <Link
+      href={boardViewHref(view, org, DEFAULT_BOARD_ID)}
+      className={`${buttonClass.primary} mt-6`}
+    >
       Open {defaultName}
     </Link>
   </NotFound>

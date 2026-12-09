@@ -33,8 +33,8 @@ import { usePageCommands } from "../palette/use-palette-groups.ts"
 import { ORGS, OrgSwitcher } from "../scope/OrgPicker.tsx"
 import { forgetBoard, rememberBoard } from "../scope/remembered.ts"
 import {
-  boardHref,
   boardIdFromPath,
+  boardViewHref,
   canonicalBoardHref,
   type OrgViewParams,
 } from "../scope/views.ts"
@@ -204,7 +204,7 @@ const NoMatches = ({ query, onClear }: { query: string; onClear: () => void }) =
 export const BoardPage = ({ org, board }: OrgViewParams) => {
   const [params] = useSearchParams()
   const [, navigate] = useLocation()
-  const canonical = canonicalBoardHref(org, board, params)
+  const canonical = canonicalBoardHref("board", org, board, params)
   useEffect(() => {
     if (canonical !== null) navigate(canonical, { replace: true })
   }, [canonical, navigate])
@@ -326,7 +326,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       title: "The board you used last is gone",
       detail: "Someone deleted it, so Tabulo opened the default board.",
     })
-    navigate(boardHref(org, DEFAULT_BOARD_ID), { replace: true })
+    navigate(boardViewHref("board", org, DEFAULT_BOARD_ID), { replace: true })
   }, [boardMissing, org, boardId, loadedBefore, toast, navigate])
 
   const setCardParam = (value: string | null, replace: boolean) =>
@@ -1019,6 +1019,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                   /
                 </span>
                 <BoardSwitcher
+                  view="board"
                   org={org}
                   boardId={boardId}
                   name={boardMissing ? "No such board" : data?.board.name}
@@ -1179,10 +1180,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         {/* The board area, under the toolbar: on a wide screen the card panel sits inside it. */}
         <div className="relative flex min-h-0 flex-1 flex-col">
           {orgMissing ? (
-            <OrgNotFound org={org} />
+            <OrgNotFound org={org} view="board" />
           ) : boardMissing ? (
             <BoardNotFound
               org={org}
+              view="board"
               defaultName={
                 boards.data?.boards.find((listed) => listed.id === DEFAULT_BOARD_ID)?.name ??
                 DEFAULT_BOARD_NAME

@@ -4,7 +4,7 @@ import { Link } from "wouter"
 import { MAX_BOARDS } from "../../shared/api.ts"
 import { fetchBoards } from "../api.ts"
 import { Glyph } from "../palette/icons.tsx"
-import { boardHref } from "../scope/views.ts"
+import { type BoardView, boardViewHref } from "../scope/views.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { CheckIcon, PlusIcon, SlidersIcon } from "../ui/icons.tsx"
 import { Popover } from "../ui/primitives.tsx"
@@ -63,12 +63,15 @@ const ActionItem = ({
 )
 
 export const BoardSwitcher = ({
+  view,
   org,
   boardId,
   name,
   onEdit,
   onCreate,
 }: {
+  /** The view its links open, so switching boards stays on the board or on the plan. */
+  readonly view: BoardView
   readonly org: string
   readonly boardId: string
   readonly name: string | undefined
@@ -146,7 +149,7 @@ export const BoardSwitcher = ({
                   return (
                     <Link
                       key={board.id}
-                      href={boardHref(org, board.id)}
+                      href={boardViewHref(view, org, board.id)}
                       role="menuitemradio"
                       aria-checked={current}
                       onClick={(event) => {

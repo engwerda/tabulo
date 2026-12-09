@@ -1,7 +1,7 @@
 import type { Epic, EpicChild, Epics } from "../../shared/api.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
-import { boardHref } from "../scope/views.ts"
+import { boardViewHref } from "../scope/views.ts"
 
 /** A repository of the page's organization by its bare name, as the epic and the board name it. */
 export const shortRepo = (org: string, repo: string) =>
@@ -28,7 +28,12 @@ export const boardCardHref = (
   const repo = shortRepo(org, issue.repo)
   if (issue.state !== "open" || issue.kind === "pull" || repo.includes("/")) return null
   if (!board?.repos.some((shown) => shown.toLowerCase() === repo.toLowerCase())) return null
-  return boardHref(org, board.id, new URLSearchParams({ card: `${repo}#${issue.number}` }))
+  return boardViewHref(
+    "board",
+    org,
+    board.id,
+    new URLSearchParams({ card: `${repo}#${issue.number}` }),
+  )
 }
 
 export const completion = ({ total, done }: Pick<Epic["progress"], "total" | "done">) =>

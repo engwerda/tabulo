@@ -19,8 +19,8 @@ import { boardCardHref } from "../epics/epics-view.ts"
 import { ORGS } from "../scope/OrgPicker.tsx"
 import { rememberedScope, useLastScope } from "../scope/remembered.ts"
 import {
-  boardHref,
   boardIdFromPath,
+  boardViewHref,
   ORG_VIEWS,
   type OrgViewId,
   type OrgViewParams,
@@ -69,6 +69,7 @@ const THEME_LABELS: Record<ThemePreference, { label: string; icon: GlyphName }> 
 
 const VIEW_SHORTCUTS: Record<OrgViewId, ShortcutId> = {
   board: "go-board",
+  plan: "go-plan",
   insights: "go-insights",
   epics: "go-epics",
 }
@@ -153,10 +154,18 @@ export const usePaletteGroups = (query: string, active: boolean) => {
   })
 
   const boardView = orgView("board")
+  const planView = orgView("plan")
   const [onBoard, boardRoute] = useRoute<OrgViewParams>(`${boardView.path}${boardView.route}`)
+  const [onPlan, planRoute] = useRoute<OrgViewParams>(`${planView.path}${planView.route}`)
   const [onOrgPage, route] = useRoute("/:view/:org")
   const view = onOrgPage ? ORG_VIEWS.find(({ path }) => path === `/${route.view}`) : undefined
-  const viewOrg = onBoard ? boardRoute.org : view === undefined ? undefined : route?.org
+  const viewOrg = onBoard
+    ? boardRoute.org
+    : onPlan
+      ? planRoute.org
+      : view === undefined
+        ? undefined
+        : route?.org
   const boardId = onBoard ? boardIdFromPath(boardRoute.board) : undefined
   const [params] = useSearchParams()
   // The board's own query; the palette only reads what the board has loaded.
@@ -173,7 +182,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
     return (card: BoardCard) => {
       const next = new URLSearchParams(pageSearch)
       next.set("card", `${card.repo}#${card.number}`)
-      return boardHref(viewOrg, boardId, next)
+      return boardViewHref("board", viewOrg, boardId, next)
     }
   }, [viewOrg, boardId, boardData, pageSearch])
   const lastBoard = useLastBoard(viewOrg ?? "")
@@ -272,7 +281,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
             icon: "board",
             ...(onOrgBoard(board.id) ? { current: "Current" } : {}),
             remember: true,
-            run: ({ navigate }) => navigate(boardHref(org, board.id)),
+            run: ({ navigate }) => navigate(boardViewHref("board", org, board.id)),
           }))
 
     const repositories: Array<PaletteItem> = []

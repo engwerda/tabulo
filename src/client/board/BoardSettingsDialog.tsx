@@ -5,7 +5,7 @@ import { type Board, DEFAULT_BOARD_ID, MAX_BOARD_NAME, MAX_REPOS } from "../../s
 import { fetchBoard, fetchOrgRepos, RequestFailed } from "../api.ts"
 import { RepoChecklist } from "../scope/RepoPicker.tsx"
 import { forgetBoard } from "../scope/remembered.ts"
-import { boardHref } from "../scope/views.ts"
+import { boardViewHref } from "../scope/views.ts"
 import { ErrorNotice, sentence } from "../ui/ErrorNotice.tsx"
 import { LockIcon, XIcon } from "../ui/icons.tsx"
 import { buttonClass, inputClass } from "../ui/primitives.tsx"
@@ -146,7 +146,7 @@ export const BoardSettingsDialog = ({
     if (!isOpen()) return
     focusNextBoardSwitcher()
     close()
-    navigate(boardHref(org, board), { replace })
+    navigate(boardViewHref("board", org, board), { replace })
   }
 
   const boardGone = (current: SettingsBase) => {

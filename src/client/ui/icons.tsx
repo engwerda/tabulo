@@ -319,3 +319,11 @@ export const SortIcon = ({ className }: IconProps) => (
     <path d="M2.75 4.25h10.5M4.75 8h6.5M6.75 11.75h2.5" />
   </Stroke>
 )
+
+/** A tray that new issues arrive in. */
+export const InboxIcon = ({ className }: IconProps) => (
+  <Stroke className={className}>
+    <path d="M2.25 9h3l1 1.75h3.5l1-1.75h3" />
+    <path d="M4.1 3.25h7.8a1 1 0 0 1 .95.68l1.4 4.22v3.6a1 1 0 0 1-1 1H2.75a1 1 0 0 1-1-1v-3.6l1.4-4.22a1 1 0 0 1 .95-.68z" />
+  </Stroke>
+)

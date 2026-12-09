@@ -1,0 +1,174 @@
+import { Link } from "wouter"
+import type { BoardColumn, PlanItem, SavedBoard } from "../../shared/api.ts"
+import { Avatar } from "../Avatar.tsx"
+import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
+import { absoluteTime, relativeTime } from "../format.ts"
+import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
+import type { PreviewControls } from "../issue/use-issue-preview.tsx"
+import { boardViewHref } from "../scope/views.ts"
+import { PlusIcon } from "../ui/icons.tsx"
+import { LabelList } from "../ui/LabelChip.tsx"
+import { buttonClass } from "../ui/primitives.tsx"
+import type { PlanPreview } from "./plan-view.ts"
+
+const plain = "block px-1.5 py-1"
+const muted = "text-zinc-500 dark:text-zinc-400"
+
+type PlanPanelProps = PreviewControls & {
+  readonly preview: PlanPreview
+  readonly board: SavedBoard
+  readonly columns: ReadonlyArray<BoardColumn>
+  readonly viewerCanArrange: boolean
+  /** Puts a New issue at the bottom of the backlog. */
+  readonly onAddToBacklog: (item: PlanItem) => void
+  readonly onCommented: (key: string) => void
+}
+
+/** Where the plan has the issue: its place in the backlog, or New with a way to plan it. */
+const PlanPlace = ({
+  preview,
+  viewerCanArrange,
+  onAddToBacklog,
+}: Pick<PlanPanelProps, "preview" | "viewerCanArrange" | "onAddToBacklog">) => {
+  const { item, list, index, count } = preview
+  if (list === "backlog") {
+    return (
+      <span className={plain}>
+        In the backlog
+        <span className={`ml-2 tabular-nums ${muted}`}>
+          {index + 1} of {count}
+        </span>
+      </span>
+    )
+  }
+  const canPlan = viewerCanArrange && item.readOnlyReason === null
+  return (
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1.5 py-1">
+      <span>
+        New <span className={muted}>· not in the plan yet</span>
+      </span>
+      {canPlan && (
+        <button
+          type="button"
+          onClick={() => onAddToBacklog(item)}
+          className={`${buttonClass.secondary} h-7 px-2 text-xs`}
+        >
+          <PlusIcon className="size-3.5" />
+          Add to backlog
+        </button>
+      )}
+      {viewerCanArrange && item.readOnlyReason === "archived" && (
+        <span className={`basis-full text-xs ${muted}`}>
+          {item.repo} is archived, so this issue cannot be planned.
+        </span>
+      )}
+    </span>
+  )
+}
+
+/**
+ * The Plan page's preview of an issue: its description and comments, a comment box, where the
+ * plan has it, and what the board shows about it, read-only.
+ */
+export const PlanPanel = ({
+  preview,
+  board,
+  columns,
+  viewerCanArrange,
+  onAddToBacklog,
+  onCommented,
+  close,
+  restoreFocus,
+}: PlanPanelProps) => {
+  const { issue, item } = preview
+  const column = columns.find((candidate) => candidate.key === item.column)
+  const onBoard = board.hidden.includes(item.column)
+    ? null
+    : boardViewHref(
+        "board",
+        issue.owner,
+        board.id,
+        new URLSearchParams({ card: `${item.repo}#${item.number}` }),
+      )
+  return (
+    <IssuePanel
+      issue={issue}
+      name={`${item.repo}#${item.number}`}
+      reference={<RepoIssueRef repo={item.repo} number={item.number} />}
+      placement="over"
+      canComment
+      properties={
+        <>
+          <Property name="Plan">
+            <PlanPlace
+              preview={preview}
+              viewerCanArrange={viewerCanArrange}
+              onAddToBacklog={onAddToBacklog}
+            />
+          </Property>
+          <Property name="Status">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 py-1">
+              <span className="flex items-center gap-1.5">
+                {column !== undefined && <ColumnDot column={column} />}
+                {column?.title ?? item.column}
+              </span>
+              {onBoard !== null && (
+                <Link
+                  href={onBoard}
+                  className="rounded-sm text-xs font-medium text-indigo-700 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center dark:text-indigo-300"
+                >
+                  Open on board
+                </Link>
+              )}
+            </span>
+          </Property>
+          <Property name="Assignees">
+            {item.assignees.length === 0 ? (
+              <span className={`${plain} ${muted}`}>Nobody</span>
+            ) : (
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 py-1">
+                {item.assignees.map((person) => (
+                  <span key={person.login} className="flex items-center gap-1.5">
+                    <Avatar url={person.avatarUrl} name={person.login} size="xs" />
+                    {person.login}
+                  </span>
+                ))}
+              </span>
+            )}
+          </Property>
+          <Property name="Labels">
+            {item.labels.length === 0 ? (
+              <span className={`${plain} ${muted}`}>None</span>
+            ) : (
+              <LabelList labels={item.labels} size="md" className="px-1.5 py-1" />
+            )}
+          </Property>
+          {item.milestone !== null && (
+            <Property name="Milestone">
+              <span className={plain}>{item.milestone}</span>
+            </Property>
+          )}
+          <Property name="Opened">
+            <span className="flex flex-wrap items-center gap-1.5 px-1.5 py-1">
+              <Avatar url={item.author.avatarUrl} name={item.author.login} size="xs" />
+              {item.author.login}
+              <span aria-hidden="true" className="text-zinc-400 dark:text-zinc-500">
+                ·
+              </span>
+              <time
+                dateTime={item.createdAt}
+                title={absoluteTime(item.createdAt)}
+                className={muted}
+              >
+                {relativeTime(item.createdAt)}
+              </time>
+            </span>
+          </Property>
+        </>
+      }
+      onCommented={() => onCommented(item.key)}
+      restoreFocus={restoreFocus}
+      onClose={close}
+    />
+  )
+}

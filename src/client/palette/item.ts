@@ -5,6 +5,7 @@ import type { Searchable } from "./rank.ts"
 export type GlyphName =
   | "dashboard"
   | "board"
+  | "plan"
   | "insights"
   | "epics"
   | "repository"

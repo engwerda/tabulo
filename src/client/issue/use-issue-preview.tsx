@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, Suspense, useEffect, useRef } from "react"
+import { type MouseEvent, type ReactNode, Suspense, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "wouter"
 import { isMac } from "../palette/keys.tsx"
 import { type ShortcutSection, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
@@ -40,7 +40,9 @@ const PREVIEW_SHORTCUTS: ReadonlyArray<ShortcutSection> = [
   },
 ]
 
-/** Marks the element whose row links focus returns to: a dashboard section or an epic's card. */
+const NO_SHORTCUTS: ReadonlyArray<ShortcutSection> = []
+
+/** Marks what focus returns to after a preview: a dashboard section, an epic's card, a list. */
 export const previewSection = (id: string) => ({ "data-preview-section": id })
 
 /**
@@ -105,6 +107,8 @@ export type PreviewSource<P extends { readonly issue: PanelIssue }> = {
   readonly homeSection: (preview: P) => string | null
   /** The page's panel, inside a Suspense boundary for a lazily loaded one. */
   readonly render: (preview: P, controls: PreviewControls) => ReactNode
+  /** The page's own keys, which the shortcut list shows before the preview's; a constant. */
+  readonly shortcuts?: ReadonlyArray<ShortcutSection>
 }
 
 /**
@@ -118,6 +122,7 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   missing,
   homeSection,
   render,
+  shortcuts: pageKeys = NO_SHORTCUTS,
 }: PreviewSource<P>) => {
   const toast = useToast()
   const [params, setParams] = useSearchParams()
@@ -196,7 +201,7 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
     setRef(null, { replace: true })
   })
 
-  usePageShortcuts(PREVIEW_SHORTCUTS)
+  usePageShortcuts(useMemo(() => [...pageKeys, ...PREVIEW_SHORTCUTS], [pageKeys]))
   const shortcuts = useRef<(event: KeyboardEvent) => void>(() => {})
   shortcuts.current = (event) => {
     if (shown === undefined) return

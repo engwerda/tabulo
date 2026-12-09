@@ -40,8 +40,10 @@ describe("resolveKey", () => {
         [press("b"), 100],
         [press("g"), 200],
         [press("e"), 300],
+        [press("g"), 400],
+        [press("p"), 500],
       ]),
-    ).toEqual([null, "go-board", null, "go-epics"])
+    ).toEqual([null, "go-board", null, "go-epics", null, "go-plan"])
   })
 
   it("forgets g after the timeout, after another key, and when the second key is wrong", () => {

@@ -72,6 +72,8 @@
   --animate-palette-in: palette-in 140ms cubic-bezier(0.16, 1, 0.3, 1);
   --animate-palette-fade: palette-fade 120ms ease-out;
   --animate-sketch-in: sketch-in 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  /* A row that a menu just moved shows where it went, on light and dark surfaces alike. */
+  --animate-row-landed: row-landed 1600ms ease-out;
 
   @keyframes fade-in {
     from {
@@ -111,6 +113,11 @@
     from {
       opacity: 0;
       transform: translateY(6px);
+    }
+  }
+  @keyframes row-landed {
+    from {
+      background-color: color-mix(in oklab, var(--color-indigo-500) 18%, transparent);
     }
   }
   @keyframes palette-fade {

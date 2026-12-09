@@ -113,9 +113,11 @@ const useRouteTitle = () => {
     queryFn: () => fetchBoards(org ?? ""),
     enabled: false,
   })
-  const boardId = view?.id === "board" ? boardIdFromPath(segments[3]) : undefined
+  const boardId =
+    view?.id === "board" || view?.id === "plan" ? boardIdFromPath(segments[3]) : undefined
   const boardName = boards.data?.boards.find((board) => board.id === boardId)?.name
-  const label = boardName ?? view?.label
+  const label =
+    boardName === undefined ? view?.label : view?.id === "plan" ? `${boardName} plan` : boardName
   useDocumentTitle(
     path === "/"
       ? "Dashboard"
@@ -217,6 +219,7 @@ const SignInPage = () => (
 // Each view loads on first visit, so the dashboard does not download drag and drop or charts.
 const ORG_VIEW_PAGES: Record<OrgViewId, ComponentType<OrgViewParams>> = {
   board: lazy(() => import("./board/BoardPage.tsx").then((m) => ({ default: m.BoardPage }))),
+  plan: lazy(() => import("./plan/PlanPage.tsx").then((m) => ({ default: m.PlanPage }))),
   insights: lazy(() =>
     import("./insights/InsightsPage.tsx").then((m) => ({ default: m.InsightsPage })),
   ),
@@ -391,7 +394,10 @@ const TabBar = () => {
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/80 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg md:hidden dark:border-zinc-800/80 dark:bg-zinc-950/90"
     >
-      <ul className="grid h-14 grid-cols-4">
+      <ul
+        className="grid h-14"
+        style={{ gridTemplateColumns: `repeat(${nav.length}, minmax(0, 1fr))` }}
+      >
         {nav.map(({ href, label, icon, active }) => (
           <li key={label} className="flex">
             <Link
