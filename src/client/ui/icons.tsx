@@ -56,6 +56,12 @@ export const PlusIcon = ({ className }: IconProps) => (
     <path d="M8 3v10M3 8h10" />
   </Stroke>
 )
+/** The backlog's ranked lines with a plus: add to the backlog. */
+export const BacklogAddIcon = ({ className }: IconProps) => (
+  <Stroke className={className}>
+    <path d="M2.5 4h11M2.5 8h6M2.5 12h4M12 8.5v5M9.5 11h5" />
+  </Stroke>
+)
 export const XIcon = ({ className }: IconProps) => (
   <Stroke className={className}>
     <path d="m4 4 8 8M12 4l-8 8" />

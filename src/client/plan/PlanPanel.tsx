@@ -6,7 +6,7 @@ import { absoluteTime, relativeTime } from "../format.ts"
 import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
 import type { PreviewControls } from "../issue/use-issue-preview.tsx"
 import { boardViewHref } from "../scope/views.ts"
-import { PlusIcon } from "../ui/icons.tsx"
+import { BacklogAddIcon } from "../ui/icons.tsx"
 import { LabelList } from "../ui/LabelChip.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
 import type { PlanPreview } from "./plan-view.ts"
@@ -53,7 +53,7 @@ const PlanPlace = ({
           onClick={() => onAddToBacklog(item)}
           className={`${buttonClass.secondary} h-7 px-2 text-xs`}
         >
-          <PlusIcon className="size-3.5" />
+          <BacklogAddIcon className="size-3.5" />
           Add to backlog
         </button>
       )}

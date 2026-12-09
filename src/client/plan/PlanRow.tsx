@@ -18,7 +18,7 @@ import {
   ArchiveIcon,
   ArrowDownIcon,
   ArrowUpIcon,
-  PlusIcon,
+  BacklogAddIcon,
   CommentIcon,
   ExternalIcon,
   GripIcon,
@@ -490,7 +490,7 @@ const RowContents = memo(function RowContents({
               title="Add to the bottom of the backlog"
               className={quickAddClass}
             >
-              <PlusIcon className="size-3.5" />
+              <BacklogAddIcon className="size-4" />
               <span className="max-sm:sr-only">Backlog</span>
             </button>
           )}
