@@ -46,15 +46,20 @@ const PlanPlace = ({
 >) => {
   const { item, list, index, count } = preview
   const place = useRef<HTMLSpanElement>(null)
-  // The issue added from here, and whether the add button had focus, which goes to the issue's
-  // place in the backlog as the button leaves.
+  const addButton = useRef<HTMLButtonElement>(null)
+  // The issue added from here, and whether the add button had focus, which follows the issue to
+  // its place in the backlog, and back to the button when the add fails and the issue is New again.
   const [added, setAdded] = useState<{ readonly key: string; readonly focus: boolean } | null>(null)
-  const landed = added !== null && added.key === item.key && listed && list === "backlog"
+  const ours = added !== null && added.key === item.key && listed
+  const landed = ours && list === "backlog"
+  const returned = ours && list === "fresh"
   useEffect(() => {
-    if (!landed || !added.focus) return
+    if (added === null || !added.focus || !(landed || returned)) return
     const active = document.activeElement
-    if (active === null || active === document.body) place.current?.focus()
-  }, [landed, added])
+    if (active !== null && active !== document.body) return
+    if (landed) place.current?.focus()
+    else addButton.current?.focus()
+  }, [landed, returned, added])
 
   if (!listed && failure !== undefined) {
     return (
@@ -98,6 +103,7 @@ const PlanPlace = ({
       </span>
       {canPlan && (
         <button
+          ref={addButton}
           type="button"
           onClick={(event) => {
             setAdded({ key: item.key, focus: event.currentTarget === document.activeElement })
