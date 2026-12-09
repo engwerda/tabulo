@@ -26,6 +26,11 @@ if printf '%s\n' "$checks" | grep -Eq '^(FAIL|Parse error|Error: )' \
 fi
 echo '== Query plans'
 plans_failed=0
+# The aliases statement $2 gives the stored tables $1 names, each after a |.
+aliases() {
+  grep -v '^--' "$2" | grep -oiE "\\b($1)[[:space:]]+(AS[[:space:]]+)?[A-Za-z_]+" \
+    | awk '{ printf "|%s", $NF }'
+}
 for f in statements/*.sql; do
   plan=$({ cat "$REPO/migrations/0004_boards.sql" schema.sql; printf 'EXPLAIN QUERY PLAN '; cat "$f"; } \
     | sqlite3 :memory: 2>&1)
@@ -35,7 +40,9 @@ for f in statements/*.sql; do
     echo "FAIL $f does not parse"
     plans_failed=1
   fi
-  if printf '%s\n' "$plan" | grep -Eq 'SCAN (boards|sprints|epics|issue_plans|target|active|other|found)( |$)'; then
+  stored="boards|sprints|epics|issue_plans$(aliases 'boards|sprints|epics|issue_plans' "$f")"
+  plans="issue_plans$(aliases issue_plans "$f")"
+  if printf '%s\n' "$plan" | grep -Eq "SCAN ($stored)( |\$)"; then
     echo "FAIL $f scans a stored table"
     plans_failed=1
   fi
@@ -44,7 +51,7 @@ for f in statements/*.sql; do
     echo "FAIL $f reads every row of the organization"
     plans_failed=1
   fi
-  if printf '%s\n' "$plan" | grep -q 'SEARCH issue_plans USING INDEX'; then
+  if printf '%s\n' "$plan" | grep -Eq "SEARCH ($plans) USING INDEX "; then
     echo "FAIL $f reads issue_plans through an index that does not cover it"
     plans_failed=1
   fi

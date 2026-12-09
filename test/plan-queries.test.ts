@@ -26,37 +26,61 @@ const queryPlan = async (sql: string) => {
   return results.map((step) => step.detail)
 }
 
+const STORED_TABLES = ["boards", "sprints", "epics", "issue_plans"] as const
+
+/**
+ * The names `sql` reads each stored table by: its own and every alias it gives it. A word after a
+ * table name that is no alias, such as WHERE, adds a name no query plan step uses.
+ */
+const tableNames = (sql: string) => {
+  const names = new Map<string, string>(STORED_TABLES.map((table) => [table, table]))
+  for (const [, table = "", alias = ""] of sql.matchAll(
+    /\b(boards|sprints|epics|issue_plans)\s+(?:AS\s+)?(\w+)/gi,
+  )) {
+    names.set(alias, table.toLowerCase())
+  }
+  return names
+}
+
 /** The steps that read more of a stored table than the statement's keys name. */
-const wideReads = (name: string, steps: ReadonlyArray<string>) =>
-  steps.filter(
-    (step) =>
-      /^SCAN (boards|sprints|epics|issue_plans)\b/.test(step) ||
+const wideReads = (name: string, sql: string, steps: ReadonlyArray<string>) => {
+  const names = tableNames(sql)
+  return steps.filter((step) => {
+    const [, kind, table] = /^(SCAN|SEARCH) (\w+)/.exec(step) ?? []
+    const stored = table === undefined ? undefined : names.get(table)
+    if (stored === undefined) return false
+    return (
+      kind === "SCAN" ||
       // read-last-rank reads one entry from the end of the organization's ranks.
-      (name !== "read-last-rank" && /^SEARCH \w+ .*\(org=\?\)$/.test(step)) ||
+      (name !== "read-last-rank" && /\(org=\?\)$/.test(step)) ||
       // An index that does not hold every column read looks up each entry's row as well.
-      /^SEARCH issue_plans USING INDEX/.test(step),
-  )
+      (stored === "issue_plans" && / USING INDEX /.test(step))
+    )
+  })
+}
 
 describe("PlanStore's statements on D1", () => {
   it.each(Object.entries(PLAN_SQL))("%s seeks a key or an index", async (name, sql) => {
     const steps = await queryPlan(sql)
 
     expect(steps.length).toBeGreaterThan(0)
-    expect(wideReads(name, steps)).toEqual([])
+    expect(wideReads(name, sql, steps)).toEqual([])
   })
 
-  it("would fail a statement that scans or reads a whole organization", async () => {
-    const scan = await queryPlan("SELECT rank FROM issue_plans WHERE points = ?1")
-    const wholeOrg = await queryPlan(
+  it.each([
+    ["scans", "SELECT rank FROM issue_plans WHERE points = ?1"],
+    ["scans through an alias", "SELECT p.rank FROM issue_plans AS p WHERE p.points = ?1"],
+    ["scans through an alias without AS", "SELECT p.rank FROM issue_plans p WHERE p.points = ?1"],
+    [
+      "reads a whole organization",
       "SELECT rank FROM issue_plans WHERE org = ?1 AND updated_by = ?2",
-    )
-    const lookups = await queryPlan(
+    ],
+    [
+      "looks up each row an index entry names",
       "SELECT updated_by FROM issue_plans WHERE org = ?1 AND sprint_id = ?2",
-    )
-
-    expect(wideReads("scan", scan)).toHaveLength(1)
-    expect(wideReads("whole-org", wholeOrg)).toHaveLength(1)
-    expect(wideReads("lookups", lookups)).toHaveLength(1)
+    ],
+  ])("would fail a statement that %s", async (_, sql) => {
+    expect(wideReads("negative", sql, await queryPlan(sql))).toHaveLength(1)
   })
 })
 
