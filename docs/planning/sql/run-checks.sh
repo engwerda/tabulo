@@ -2,10 +2,10 @@
 # Runs checks.sql against the boards migration and schema.sql with foreign keys on, then prints
 # the query plan of every statement in statements/. It exits 1 when a check fails, when sqlite3
 # cannot parse or open a statement, when the run records fewer results than checks.sql has
-# checks, or when a statement reads all of a stored table or index (a scan, or the build of an
-# automatic index), seeks one by the organization alone, which reads every row the organization
-# has, or reads issue_plans through an index that does not hold every column it wants, which looks
-# up each entry's row as well. Otherwise it exits 0.
+# checks, or when a statement reads all of a stored table or index (a scan, a count, or the build
+# of an automatic index), seeks one by the organization alone or by a range of organizations,
+# which reads every row of each, or reads issue_plans through an index that does not hold every
+# column it wants, which looks up each entry's row as well. Otherwise it exits 0.
 # Usage: ./run-checks.sh > checks.out. REPO is the Tabulo checkout whose migrations it loads; it
 # defaults to the checkout that holds this folder (docs/planning/sql).
 set -u
@@ -27,13 +27,13 @@ if printf '%s\n' "$checks" | grep -Eq '^(FAIL|Parse error|Error: )' \
 fi
 echo '== Query plans'
 plans_failed=0
-# The instructions of a program (EXPLAIN) on stdin that start reading a stored table or index from
-# one end, which reads all of it: Rewind or Last on a cursor that OpenRead or OpenWrite opened on a
-# root page other than sqlite_sequence's, the one row per table that AUTOINCREMENT reads. The
-# program names a stored b-tree by its root page, so no alias or subquery name hides one.
+# The instructions of a program (EXPLAIN) on stdin that read all of a stored table or index: Rewind
+# or Last, which start reading it from one end, or Count, on a cursor that OpenRead or OpenWrite
+# opened on a root page other than sqlite_sequence's, the one row per table that AUTOINCREMENT
+# reads. The program names a stored b-tree by its root page, so no alias or subquery name hides one.
 full_reads() {
   awk -v sequence="$sequence" '($2 == "OpenRead" || $2 == "OpenWrite") && $4 != sequence { stored[$3] = 1 }
-    ($2 == "Rewind" || $2 == "Last") && ($3 in stored) { print }'
+    ($2 == "Rewind" || $2 == "Last" || $2 == "Count") && ($3 in stored) { print }'
 }
 # The indexes of issue_plans, which hold fewer columns than some statements read, each after a |.
 partial=$({ cat "$REPO/migrations/0004_boards.sql" schema.sql
@@ -56,8 +56,8 @@ for f in statements/*.sql; do
     plans_failed=1
   fi
   # read-last-rank.sql reads one entry from the end of the organization's ranks.
-  if [ "$f" != statements/read-last-rank.sql ] && printf '%s\n' "$plan" | grep -Eq 'SEARCH .*\(org=\?\)$'; then
-    echo "FAIL $f reads every row of the organization"
+  if [ "$f" != statements/read-last-rank.sql ] && printf '%s\n' "$plan" | grep -Eq 'SEARCH .*\(org[<>=]+\?( AND org[<>=]+\?)?\)$'; then
+    echo "FAIL $f reads every row of an organization or of a range of them"
     plans_failed=1
   fi
   if printf '%s\n' "$plan" | grep -Eq " USING INDEX (${partial#|})( |\$)"; then

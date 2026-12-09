@@ -56,11 +56,13 @@ const sequenceRoot = async () =>
     ).first<{ rootpage: number }>()
   )?.rootpage
 
+const WHOLE_READS = new Set(["Rewind", "Last", "Count"])
+
 /**
- * The instructions that start reading a stored table or index from one end (Rewind or Last),
- * which reads all of it: a scan, or the build of an automatic index. The program names a stored
- * b-tree by its root page whatever the statement calls it, so no alias or subquery name hides
- * one. sqlite_sequence is left out.
+ * The instructions that read all of a stored table or index: Rewind or Last, which start reading
+ * it from one end (a scan, or the build of an automatic index), and Count, which counts every
+ * entry. The program names a stored b-tree by its root page whatever the statement calls it, so
+ * no alias or subquery name hides one. sqlite_sequence is left out.
  */
 const fullReads = async (sql: string) => {
   const steps = await program(sql)
@@ -73,14 +75,14 @@ const fullReads = async (sql: string) => {
     ),
   )
   return steps
-    .filter((step) => (step.opcode === "Rewind" || step.opcode === "Last") && stored.has(step.p1))
+    .filter((step) => WHOLE_READS.has(step.opcode) && stored.has(step.p1))
     .map((step) => `${step.addr} ${step.opcode} cursor ${step.p1}`)
 }
 
 /**
  * The steps that read more of a stored table than the statement's keys name: a full read of a
- * table or index, a seek by the organization alone, or a lookup through an index that does not
- * cover the statement.
+ * table or index, a seek by the organization alone or by a range of organizations, or a lookup
+ * through an index that does not cover the statement.
  */
 const wideReads = async (name: string, sql: string) => {
   const partial = await issuePlanIndexes()
@@ -91,7 +93,7 @@ const wideReads = async (name: string, sql: string) => {
       const index = / USING INDEX (\S+)/.exec(step)?.[1]
       return (
         // read-last-rank reads one entry from the end of the organization's ranks.
-        (name !== "read-last-rank" && /^SEARCH .*\(org=\?\)$/.test(step)) ||
+        (name !== "read-last-rank" && /^SEARCH .*\(org[<>=]+\?( AND org[<>=]+\?)?\)$/.test(step)) ||
         // An index that does not hold every column read looks up each entry's row as well.
         (index !== undefined && partial.has(index))
       )
@@ -135,6 +137,12 @@ describe("PlanStore's statements on D1", () => {
       "looks up each row through a quoted alias",
       'SELECT p.updated_by FROM issue_plans AS "p" WHERE p.org = ?1 AND p.sprint_id = ?2',
     ],
+    ["counts a whole table", "SELECT count(*) FROM issue_plans"],
+    ["seeks a range of organizations", "SELECT rank FROM issue_plans WHERE org > ?1"],
+    [
+      "seeks between two organizations",
+      "SELECT rank FROM issue_plans WHERE org >= ?1 AND org < ?2",
+    ],
     [
       "reads a whole organization",
       "SELECT rank FROM issue_plans WHERE org = ?1 AND updated_by = ?2",
@@ -145,6 +153,15 @@ describe("PlanStore's statements on D1", () => {
     ],
   ])("would fail a statement that %s", async (_, sql) => {
     expect(await wideReads("negative", sql)).toHaveLength(1)
+  })
+
+  it("finds a count by what it reads: all of the table, or each row a filter tests", async () => {
+    expect(await fullReads("SELECT count(*) FROM issue_plans")).toEqual([
+      expect.stringMatching(/ Count cursor /),
+    ])
+    expect(await fullReads("SELECT count(*) FROM issue_plans WHERE points = ?1")).toEqual([
+      expect.stringMatching(/ Rewind cursor /),
+    ])
   })
 })
 
