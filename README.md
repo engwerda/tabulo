@@ -169,9 +169,11 @@ npm run deploy
 The build comes first so that a failing build stops you before the migration changes the
 remote database.
 
-The version that orders board cards by the plan starts the card order over once. Its columns
-list every card newest first until members drag them into place, because the order that earlier
-versions stored is not carried over.
+The version that orders board cards by the plan starts the board's card order over once: the
+order that earlier versions stored is not carried over. Issues already placed on the Plan page
+keep their order and show first in their columns; every other card follows, newest first, until
+members drag it into place. Board tabs left open across the deploy cannot read the board until
+they are reloaded.
 
 After you change `wrangler.deploy.jsonc`, run `npm run deploy` to apply it. Always deploy with
 `npm run deploy`, which builds first. `npx wrangler deploy` on its own deploys the last build.
@@ -258,7 +260,7 @@ the issue in Forgejo as
 you: it adds the column's status label, removes it when the card goes to Todo, or closes or
 reopens the issue. Other labels stay as they are. Forgejo decides whether you may change the
 issue, so a triage member who can write issues but not code can move cards too. After a move,
-**Undo** in the notification puts the card back.
+**Undo** in the notification puts the card back where it was, in its column and in the plan.
 
 When you add a card with the **+** in a column header or **New issue**, Tabulo creates the
 issue in Forgejo as you, with the column's status label, and puts the card first in the column.
@@ -279,8 +281,9 @@ details panel.
 
 The order of cards is the organization's plan, shared by everyone on every board and on the Plan
 page. A column lists the cards that have a place in the plan first, in that order, then the
-others, newest first. Dragging a card gives it a place in the plan; a card dropped among the
-cards without one goes directly after the column's last placed card.
+others, newest first, below a line that reads "Not in the plan yet". Dragging a card gives it a
+place in the plan; a card dropped among the cards without one goes directly after the column's
+last placed card, and the gap shows where it will land while you drag.
 Only members of the organization can move, reorder, and add cards and change boards; others see
 the boards read-only. Cards of archived repositories cannot be changed. A board shows each person
 only the repositories they can read in Forgejo.

@@ -179,25 +179,33 @@ the board.
   open issue is in Todo. Such labels are hidden from the card; other labels in the scope, such
   as a repository's `Status/Abandoned`, show as ordinary labels. `boardLayout` in
   `src/worker/board.ts` is the only code that applies this rule.
-- **Card order.** A column shows its cards in the organization's one order (**Order** in the
-  data rules): planned cards by rank, compared as the plan's **Order** compares them, then cards
-  without a plan, most recently created first. Dragging a card places it in that order, as the
-  Plan page does, so a card without a plan gets one and leaves New. A drop among the cards
-  without a plan lands directly after the column's last planned card, because cards without a
-  plan have no place to drop between. The board sends a member's moves and new issues one at a
-  time with their Plan page placements, in the order the member made them, so a move can name a
-  card that an earlier move gave a plan. Ranks span repositories that different users can read,
-  so the ranks a user sees can show that cards they cannot read lie between two of theirs,
-  though never which issues those are.
-- **Refresh.** The board reads itself again every minute and when the window gets focus. A
-  change to a card's title, labels, assignees, milestone, or comments shows at once, unless it
-  takes the card into or out of the active filters. That, and a change to the layout, a card
-  added, removed, moved, or reordered, or a column added, removed, or moved, wait while the user
-  uses the board: while a mouse or pen is over the columns or a card's menu, for a second after
-  a touch or a scroll in them, while the new-issue composer shows, and during a drag. Focus does
-  not count, and a change only to cards the filters hide never waits. Meanwhile the header shows
-  a "Changes waiting" button, and the layout lands once the use ends. The user's own writes, the
-  read that follows them, the user's filter changes, Refresh (`R`), and the button show at once.
+- **Card order.** A column shows its cards in the organization's one order (**Order** in the data
+  rules): planned cards by rank, compared as the plan's **Order** compares them, then cards without
+  a plan, most recently created first. Dragging a card places it in that order, as the Plan page
+  does, so a card without a plan gets one and leaves New. A drop among the cards without a plan
+  lands directly after the column's last planned card, because cards without a plan have no place to
+  drop between. In a column with both, a line reading "Not in the plan yet, newest first" sits
+  above the cards without a plan. During a drag, the gap opens where the card will land, and screen
+  readers hear that place, such as "in Todo, after api#12". A drop that leaves the card where it is
+  sends nothing: dropped in its own place, or for a planned card, between the planned cards it
+  already sits between, as the column's last planned card dropped among the cards without a plan is.
+  Undo of a move puts the card back in its column at the rank it had, so it also gets back its place
+  among the plans of other columns and the backlog. The board sends a member's moves and new issues
+  one at a time with their Plan page placements, in the order the member made them, so a move can
+  name a card that an earlier move gave a plan. Each answer updates the boards and plans the page
+  holds before the next write is sent, so a placement queued behind a move names its neighbours in
+  the order the server stored. Ranks span repositories that different users can read, so the ranks a
+  user sees can show that cards they cannot read lie between two of theirs, though never which
+  issues those are.
+- **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
+  a card's title, labels, assignees, milestone, comments, or plan other than its rank shows at once,
+  unless it takes the card into or out of the active filters. That, and a change to the layout, a
+  card added, removed, moved, or reordered, or a column added, removed, or moved, wait while the
+  user uses the board: while a mouse or pen is over the columns or a card's menu, for a second after
+  a touch or a scroll in them, while the new-issue composer shows, and during a drag. Focus does not
+  count, and a change only to cards the filters hide never waits. Meanwhile the header shows a
+  "Changes waiting" button, and the layout lands once the use ends. The user's own writes, the read
+  that follows them, the user's filter changes, Refresh (`R`), and the button show at once.
   Once the user's last pending write of the organization ends, every board and plan of it is
   read again, also one first opened while the write was saving, so none keeps an answer read
   before the write.
@@ -293,25 +301,27 @@ order **Card order** gives. A board read writes nothing, and hiding a column cha
 Moves, new issues, and card edits do not name a board. A move changes the issue's column on
 every board.
 
-`POST /api/board/move` takes `{ org, repo, number, fromColumn, toColumn, afterKey, beforeKey }`.
-`fromColumn` is the column the client showed the card in. `afterKey` and `beforeKey` are the
-keys of the planned cards shown directly above and below the drop, or null; a drop among the
-cards without a plan names the column's last planned card as `afterKey` and null as
-`beforeKey`. Keys are `owner/repo#number`, lowercased, in the request's organization, at most
-200 characters. The server:
+`POST /api/board/move` takes
+`{ org, repo, number, fromColumn, toColumn, afterKey, beforeKey, rank }`. `fromColumn` is the
+column the client showed the card in. `afterKey` and `beforeKey` are the keys of the planned
+cards shown directly above and below the drop, or null; a drop among the cards without a plan
+names the column's last planned card as `afterKey` and null as `beforeKey`. Keys are
+`owner/repo#number`, lowercased, in the request's organization, at most 200 characters. `rank`,
+at most 200 characters, is the rank the card had before a move that Undo takes back; other moves
+send null or leave it out. The server:
 
-1. Answers 400 to an invalid key, and 403 unless the user is a member of the organization or
-   if the repository is archived.
+1. Answers 400 to an invalid key, a `rank` with `afterKey` or `beforeKey`, and 403 unless the
+   user is a member of the organization or if the repository is archived.
 2. Checks that the user's board is current. If Forgejo has the card in another column than
    `fromColumn` or answers its repository under another full name, because it was renamed or
    transferred, if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
    names an issue the user cannot read, or if `beforeKey` sorts before `afterKey`, it answers
    409 with the code `board_changed` and changes nothing in Forgejo or in the plan. It answers
-   the same when another plan has the rank of the neighbour the drop starts from, because no
-   rank fits between equal ranks. Acting on the stale view could undo someone else's change. A
-   neighbour the user cannot read answers as one that is not in the column, so the answer does
-   not tell which issues of a repository they cannot read exist. It reads each neighbour's
-   issue once, and that read gives its column and its repository's id.
+   the same when another plan has the rank of the neighbour the drop starts from, or `rank`
+   itself, because no rank fits between equal ranks. Acting on the stale view could undo someone
+   else's change. A neighbour the user cannot read answers as one that is not in the column, so
+   the answer does not tell which issues of a repository they cannot read exist. It reads each
+   neighbour's issue once, and that read gives its column and its repository's id.
 3. If the column changes, writes to Forgejo as the user. To a status column it adds that label,
    and Forgejo removes the issue's other labels in the same exclusive scope; Tabulo then
    removes any other label named like a column that is left, such as a repository's
@@ -326,14 +336,18 @@ cards without a plan names the column's last planned card as `afterKey` and null
    applied part of the move. A move that leaves the issue in another column stores no plan.
 4. Stores the moved card's rank by the plan's **Order** rule, directly after `afterKey` and
    before the next larger rank in the organization, or directly before `beforeKey` without
-   `afterKey`, and keeps its sprint and estimate. With neither, a planned card keeps its rank and
-   a card without a plan ranks after every other plan. Cards the user cannot see keep their
-   places. If D1 fails or refuses the placement here, after the Forgejo write, it answers 200
-   with `orderSaved: false`. The answer's card has its plan as stored.
+   `afterKey`, and keeps its sprint and estimate. With neither, `rank` puts the card where that
+   rank sorts among the other plans; without it, a planned card keeps its rank and a card
+   without a plan ranks after every other plan. Cards the user cannot see keep their places. If
+   D1 fails or refuses the placement here, after the Forgejo write, it answers 200 with
+   `orderSaved: false`. The answer's card has its plan as stored; after a refusal the server
+   reads it again, since someone else changed it.
 
 `POST /api/board/issues` takes `{ org, repo, title, column, beforeKey }`. The title is trimmed
-text of 1 to 255 characters. `beforeKey` is the first planned card the client shows in the
-column, or null. The server:
+text of 1 to 255 characters. `beforeKey` is the column's first planned card, whether or not a
+filter hides it, or null; a request without it counts as null. A new issue shows first in its
+column in every view, so it ranks before a card the filters hide too, which keeps it first once
+the filters change. The server:
 
 1. Answers 400 to an invalid name, title, or key, and 403 unless the user is a member of the
    organization or if the repository is archived.

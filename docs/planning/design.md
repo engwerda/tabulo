@@ -148,13 +148,13 @@ see keep their places. If D1 fails or refuses the placement here, after the Forg
 answers 200 with `orderSaved: false`." A refusal found before any write answers 409 with the code
 `board_changed`, as today.
 
-`POST /api/board/issues` takes `{ org, repo, title, column, beforeKey }`, where `beforeKey` is
-the first planned card the client shows in the column, or null. Step 4 becomes: "Gives the new
-issue a plan ranked directly before `beforeKey`, so it shows first in its column. With `beforeKey`
-null, without a plan, or in another column than the issue landed in, it ranks after every other
-plan. If D1 fails here, it answers 200 with `orderSaved: false`." In the card edits, "with its
-stored rank or the rank a board read would give it" becomes "with its plan". `BoardCard` loses
-`rank` and gains `plan`.
+`POST /api/board/issues` takes `{ org, repo, title, column, beforeKey }`, where `beforeKey` is the
+column's first planned card, whether or not a filter hides it, or null. Step 4 becomes: "Gives the
+new issue a plan ranked directly before `beforeKey`, so it shows first in its column. With
+`beforeKey` null, without a plan, or in another column than the issue landed in, it ranks after
+every other plan. If D1 fails here, it answers 200 with `orderSaved: false`." In the card edits,
+"with its stored rank or the rank a board read would give it" becomes "with its plan". `BoardCard`
+loses `rank` and gains `plan`.
 
 Add a bullet after **Card order**:
 

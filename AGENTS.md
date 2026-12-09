@@ -83,10 +83,14 @@ major version.
   build a rank, and `optimisticRank` ranks a drop on the client as `placementRank` does on the
   server.
 - `src/client/board/board-view.ts` holds the client's pure board logic (column order, filters,
-  drop neighbours and `plannedMove`, which names a drop's planned neighbours, the rollback of a
-  failed move, `heldBoard` with `nextHold`, which keep the
-  layout still while the person uses the board, and `nextSeen`, which decides what screen readers
-  hear as it lands), and `board-settings.ts` the board settings dialog's (the draft, its
+  drop neighbours and `plannedMove`, which names a drop's planned neighbours, `cardLanding`, the
+  one rule for where a dropped card lands, which the drag's gap, its announcements, and the drop
+  all follow, and which sends nothing for a drop that leaves the card in place, `columnItems` and
+  `landingSlot`, which place the divider above a column's cards without a plan and the gap among
+  them, `undoMove`, which puts a planned card back at its rank, the rollback of a failed move,
+  `heldBoard` with `nextHold`, which keep the layout still while the person uses the board by
+  holding each card's column and rank, and `nextSeen`, which decides what screen readers hear as
+  it lands), and `board-settings.ts` the board settings dialog's (the draft, its
   requests, and the rebase after a 409). The column drag on the board builds its order there
   too, with `dropColumn`, `placeColumnAsIn` for Undo and Retry, and `withColumnOrder`.
   `src/client/plan/plan-view.ts` holds the Plan page's: its lists (`planLists`), a drop's place
@@ -109,7 +113,9 @@ major version.
   the cards' context must wrap every column. Each kind's collisions, keyboard moves,
   announcements, drag-over, drop, and overlay are its entry in a
   `Record<DragKind, DragBehaviour>`. While a card is held the column sortables are not drop
-  targets, so card drags see only lists and cards.
+  targets, so card drags see only lists and cards. Each column's sorting strategy opens the gap
+  at `landingSlot`, not at the pointer, and the dividers are sortable items that collisions and
+  keyboard moves skip.
 - A client write that changes what boards show (a card move, new issue, card edit, comment,
   board settings, board delete, or plan placement) runs under `boardWriteKey(org)`.
   `syncBoardsWithWrites` in `src/client/board/board-sync.ts` then stops the organization's board
@@ -117,7 +123,10 @@ major version.
   meanwhile, a board's first read among them, and reads every board of the organization again.
   The Plan page's query key, `planQueryKey`, sits under `everyBoardQueryKey(org)`, so the plan is
   one of those reads. While `writingBoards` is true a refresh of a loaded board does nothing, and
-  the settings dialog's 409 reload reads past the cache.
+  the settings dialog's 409 reload reads past the cache. A move or new issue that succeeds puts
+  its answer on every cached plan and board of the organization (`storeBoardCard`), and a
+  placement its plan (`storePlacement`), in `onSuccess`, which the shared scope runs before the
+  next write starts, so a queued placement resolves against the order the server stored.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's
   `CardPanel` composes it with the status menu, the pickers, and previous and next; the
