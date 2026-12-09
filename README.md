@@ -11,8 +11,8 @@ repository health of chosen repositories.
 
 Forgejo stays the source of truth. Tabulo signs you in with Forgejo, acts with your own OAuth
 token, and links back to Forgejo for every issue and pull request. It needs no Forgejo plugin,
-no admin rights, and no shared service account. Besides sessions it stores only the order of
-cards within a column and the boards, which are saved views; it never creates labels. The epics
+no admin rights, and no shared service account. Besides sessions it stores only the plan, which
+orders the board's cards, and the boards, which are saved views; it never creates labels. The epics
 view tracks larger pieces of work through their child issues and pull requests.
 [docs/spec.md](docs/spec.md) describes the contract.
 
@@ -169,6 +169,10 @@ npm run deploy
 The build comes first so that a failing build stops you before the migration changes the
 remote database.
 
+The version that orders board cards by the plan starts the card order over once. Its columns
+list every card newest first until members drag them into place, because the order that earlier
+versions stored is not carried over.
+
 After you change `wrangler.deploy.jsonc`, run `npm run deploy` to apply it. Always deploy with
 `npm run deploy`, which builds first. `npx wrangler deploy` on its own deploys the last build.
 
@@ -273,7 +277,10 @@ Tabulo remembers it for each board in your browser. Press `?` on the board for t
 shortcuts, such as `/` to search, `N` for a new issue, and `J` and `K` to browse cards in the
 details panel.
 
-The order of cards within a column is shared by everyone, on every board of the organization.
+The order of cards is the organization's plan, shared by everyone on every board and on the Plan
+page. A column lists the cards that have a place in the plan first, in that order, then the
+others, newest first. Dragging a card gives it a place in the plan; a card dropped among the
+cards without one goes directly after the column's last placed card.
 Only members of the organization can move, reorder, and add cards and change boards; others see
 the boards read-only. Cards of archived repositories cannot be changed. A board shows each person
 only the repositories they can read in Forgejo.
@@ -436,7 +443,7 @@ The token needs read access to issues, repositories, notifications, and the user
   responses are never cached.
 - Signing out, or another user signing in in the same browser, clears what Tabulo kept in the
   browser's storage, except the theme.
-- The shared card order spans repositories with different readers, so a member can tell from
+- The plan's shared order spans repositories with different readers, so a member can tell from
   the ranks that cards they cannot read lie between two of theirs, though not which issues.
 
 ## License

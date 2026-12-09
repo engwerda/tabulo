@@ -40,8 +40,10 @@ major version.
 - `boardLayout(statusScope, orgLabels, plan)` in `src/worker/board.ts` is the one place that
   decides the columns and an issue's column. A board passes its column order and hidden keys as
   the plan; moves, new issues, card edits, and issue options pass `UNORDERED`, and epics pass the
-  default board's order without hiding anything. `CardRanks` in `src/worker/card-ranks.ts` owns
-  the `card_ranks` table.
+  default board's order without hiding anything. A board orders its cards by the plan:
+  `loadBoard` reads one `plansOf` for the cards it answers and writes nothing, and `moveCard` and
+  `createCard` place plans through `PlanStore`. `card_ranks` stays in the schema, unread and
+  unwritten, until #29 drops it, because a migration runs before the Worker deploys.
 - `parseEpicChildren` and `parseEpicParents` in `src/worker/epic-links.ts` own the epic link
   grammar; `referenceOf` is the only parser of a reference.
 - `BoardStore` in `src/worker/board-store.ts` owns the `boards` table. Its writes compare and
@@ -63,18 +65,26 @@ major version.
   and its constant together, and run `docs/planning/sql/run-checks.sh`.
 - Plan reads and writes live in `src/worker/plan.ts`. `planTarget` is the one check every plan
   write makes before it writes: membership, the issue read as the user, and its repository's
-  current name. Every Forgejo read comes before the one D1 write.
+  current name. Every Forgejo read comes before the one D1 write. `placementRank` in
+  `src/worker/plan-store.ts` is the one rule that ranks a drop, for plan placements and board
+  moves alike, and `readShownIssue` in `src/worker/board.ts` is the one read of a drop's
+  neighbour.
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
   `readBoardRepos` in `src/worker/board-read.ts` makes a board's per-repository reads, so every
   reader of a board treats renamed, unreadable, and failed repositories alike.
 - Board writes live in `src/worker/board.ts`. `moveCard` and `createCard` check organization
   membership before any Forgejo write; the card edits (`setAssignee`, `setLabel`,
   `setMilestone`, `addComment`) refuse archived repositories and let Forgejo decide the rest.
-  Ranks are stored only after the writes succeed.
-- `src/shared/card-order.ts` holds the card order rules (sorting and the rank of a drop) that
-  the server and the client's optimistic update share.
+  `moveCard` makes every check, the identity of the issue's repository and the neighbours'
+  plans included, before its first Forgejo write, reuses each neighbour's issue read for its
+  column and repository id, and stores the plan only after the Forgejo writes succeed.
+- `src/shared/card-order.ts` holds the order rules that the server and the client share:
+  `compareCardOrder` sorts a board column and a plan's lists, `rankBetween` and `rankSuffix`
+  build a rank, and `optimisticRank` ranks a drop on the client as `placementRank` does on the
+  server.
 - `src/client/board/board-view.ts` holds the client's pure board logic (column order, filters,
-  drop neighbours, the rollback of a failed move, `heldBoard` with `nextHold`, which keep the
+  drop neighbours and `plannedMove`, which names a drop's planned neighbours, the rollback of a
+  failed move, `heldBoard` with `nextHold`, which keep the
   layout still while the person uses the board, and `nextSeen`, which decides what screen readers
   hear as it lands), and `board-settings.ts` the board settings dialog's (the draft, its
   requests, and the rebase after a 409). The column drag on the board builds its order there
@@ -85,9 +95,9 @@ major version.
   shows them over the stored plans, each as the plan of the board it was made on sends it, and
   `placeRequest`, which names a placement's neighbours when its turn comes), and what `?item=`
   names (`findPlanPreview`). The worker tsconfig includes all three so tests can import them. The
-  Plan page's placements share one mutation scope per organization (`placeScope`, whatever the
-  address's spelling of its name), so they reach the server one at a time in the order the
-  member made them.
+  Plan page's placements, the board's moves, and its new issues share one mutation scope per
+  organization (`placeScope`, whatever the address's spelling of its name), because they write
+  the same ranks, so they reach the server one at a time in the order the member made them.
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
   contents: the notices, the empty and missing states, the options menu, `useNow`, and
   `useOnline`. `BoardSwitcher` takes the view its links open, so switching boards stays on the
