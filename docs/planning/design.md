@@ -1156,6 +1156,9 @@ work adds worker tests for its pure modules and a browser check on the demo Forg
 numbers are given when a migration lands; this document calls the plan migration
 `0005_plans.sql`. Sizes: S is about a day, M two or three, L four or five.
 
+The issues are filed as GitHub issues #19 (issue 1) to #29 (issue 11), in order, under the
+tracking issue #18.
+
 ```
 1 card-rank reads (independent)
 
