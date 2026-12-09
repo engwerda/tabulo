@@ -334,8 +334,9 @@ on their way, the column the server answered for them. `afterKey` and `beforeKey
 the planned cards shown directly above and below the drop, or null; a drop among the cards without a
 plan names the column's last planned card as `afterKey` and null as `beforeKey`. Keys are
 `owner/repo#number`, lowercased, in the request's organization, at most 200 characters. `rank` is
-the rank the card had before a move that Undo takes back: base 62 digits, as many as the plan
-stores, since ranks grow as drops narrow a gap, up to 4,096. Other moves send null or leave it out.
+the rank the card had before a move that Undo takes back: up to 4,096 base 62 digits. The limit
+holds for requests only, not for the ranks the plan stores; ranks grow a digit or two as drops
+narrow a gap, so Tabulo's own stay far below it. Other moves send null or leave it out.
 The server:
 
 1. Answers 400 to an invalid key or rank, a `rank` with `afterKey` or `beforeKey`, and 403

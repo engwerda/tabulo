@@ -95,15 +95,14 @@ export const BoardColumn = Schema.Union([
 export type BoardColumn = typeof BoardColumn.Type
 
 /**
- * The longest rank a request may carry. Every drop into a gap that narrows makes a rank a digit or
- * two longer, so Tabulo's own ranks stay far below it; a longer one is refused rather than stored.
+ * The longest rank a request may carry, as Undo sends back the rank a card had. It limits requests
+ * only: the plan table stores any rank the server makes, and a drop between two neighbours of
+ * nearly this length makes one a few digits longer. Every drop into a gap that narrows makes a rank
+ * a digit or two longer, so Tabulo's own ranks stay far below it.
  */
 export const MAX_RANK = 4096
 
-/**
- * A rank as the plan stores it, by the plan table's CHECK: base 62 digits, as many as the gap it
- * was placed in needs, up to `MAX_RANK`.
- */
+/** A rank in a request: base 62 digits, as the plan table's CHECK requires, up to `MAX_RANK`. */
 const Rank = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z]+$/), Schema.isMaxLength(MAX_RANK))
 
 /** An issue's place in the plan. */
