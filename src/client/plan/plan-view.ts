@@ -12,7 +12,7 @@ import {
   type RankedKey,
   rankOrder,
 } from "../../shared/card-order.ts"
-import { boardWriteKey, everyBoardQueryKey } from "../board/board-view.ts"
+import { boardWriteKey, everyBoardQueryKey, readsRepo } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
 
@@ -272,7 +272,7 @@ export const placedPlan = (plan: Plan, result: PlanResult): Plan =>
  * The plan with a card as a board move or new issue answered it, so a placement queued behind
  * the write takes its neighbours from the order as the server stored it. The plan lists open
  * issues, so a closed card leaves it, and a new open issue joins it when the plan's board shows
- * its repository.
+ * its repository and its read of it did not fail.
  */
 export const withBoardCard = (plan: Plan, card: BoardCard): Plan => {
   const listed = plan.items.some((item) => item.key === card.key)
@@ -282,8 +282,7 @@ export const withBoardCard = (plan: Plan, card: BoardCard): Plan => {
   if (listed) {
     return { ...plan, items: plan.items.map((item) => (item.key === card.key ? card : item)) }
   }
-  const shows = plan.board.repos.some((repo) => repo.toLowerCase() === card.repo.toLowerCase())
-  return shows ? { ...plan, items: [...plan.items, card] } : plan
+  return readsRepo(plan, card.repo) ? { ...plan, items: [...plan.items, card] } : plan
 }
 
 /** The issue a preview shows, and where the page lists it. */

@@ -674,16 +674,29 @@ export const replaceCard = (board: Board, key: string, change: (card: BoardCard)
   cards: board.cards.map((card) => (card.key === key ? change(card) : card)),
 })
 
+/** Whether the board's last read of `repo` answered, which a failed read does not. */
+export const readsRepo = (
+  view: { readonly board: { readonly repos: ReadonlyArray<string> } } & {
+    readonly failedRepos: ReadonlyArray<{ readonly repo: string }>
+  },
+  repo: string,
+) => {
+  const name = repo.toLowerCase()
+  return (
+    view.board.repos.some((each) => each.toLowerCase() === name) &&
+    !view.failedRepos.some((failure) => failure.repo.toLowerCase() === name)
+  )
+}
+
 /**
  * The board with a card where a move or new issue puts it, as the server answered it or, for a
  * move on its way, will answer it: in its column when the board shows that column and the card's
- * repository, whether or not the board showed the card before, and off the board otherwise, as
- * when it moved to a column the board hides.
+ * repository, whose read did not fail, whether or not the board showed the card before, and off
+ * the board otherwise, as when it moved to a column the board hides.
  */
 export const withCard = (board: Board, card: BoardCard): Board => {
   const shown =
-    board.columns.some((column) => column.key === card.column) &&
-    board.board.repos.some((repo) => repo.toLowerCase() === card.repo.toLowerCase())
+    board.columns.some((column) => column.key === card.column) && readsRepo(board, card.repo)
   const listed = board.cards.some((each) => each.key === card.key)
   if (!shown) {
     return listed ? { ...board, cards: board.cards.filter((each) => each.key !== card.key) } : board

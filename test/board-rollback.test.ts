@@ -18,7 +18,8 @@ import {
   withCardPlan,
   withMoves,
 } from "../src/client/board/board-view.ts"
-import type { Board, BoardCard, BoardColumn, MoveCardRequest } from "../src/shared/api.ts"
+import { withBoardCard } from "../src/client/plan/plan-view.ts"
+import type { Board, BoardCard, BoardColumn, MoveCardRequest, Plan } from "../src/shared/api.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const REVIEW: BoardColumn = {
@@ -561,5 +562,31 @@ describe("a move on its way places its card on each board as the server's answer
 
     expect(layout(pending)).toEqual(shows)
     expect(layout(withCard(board, answer))).toEqual(shows)
+  })
+})
+
+describe("a card the server answers, or a move on its way places", () => {
+  const web = { ...card(57, "todo", "a5"), key: "acme/web#57", repo: "web" }
+  const both = { ...loaded, board: { ...loaded.board, repos: ["api", "web"] } }
+
+  it("joins a board that shows its repository and column", () => {
+    expect(withCard(both, web).cards).toContain(web)
+  })
+
+  it("does not join a board whose read of its repository failed", () => {
+    const failed = { ...both, failedRepos: [{ repo: "web", message: "Forgejo answered 500" }] }
+    expect(withCard(failed, web)).toBe(failed)
+    const plan: Plan = {
+      org: "acme",
+      board: both.board,
+      viewerCanArrange: true,
+      columns: both.allColumns,
+      sprints: [],
+      items: [],
+      unlisted: {},
+      failedRepos: failed.failedRepos,
+    }
+    expect(withBoardCard(plan, web)).toBe(plan)
+    expect(withBoardCard({ ...plan, failedRepos: [] }, web).items).toEqual([web])
   })
 })
