@@ -50,7 +50,8 @@ major version.
   read before the one D1 write. An answer never names a repository the user cannot read.
 - `migrations/0005_plans.sql` holds the plan tables: `epics`, `sprints`, and `issue_plans`. A plan
   names an issue by its repository's Forgejo id (`ForgejoRepo.id`, `repository.id` on an issue)
-  and its number, never by a name, so a rename or a transfer keeps it. Each invariant is a
+  and its number, never by a name, so a rename keeps it; plans belong to an organization, so a
+  transfer to another one does not take them along. Each invariant is a
   constraint or one conditional statement; `docs/planning/sql/checks.sql` exercises them, and
   `test/plan-schema.test.ts` proves the constraints on D1. The fake Forgejo keeps a repository's
   id across `renameRepo` and serves `GET /api/v1/repositories/{id}`.

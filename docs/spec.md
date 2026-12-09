@@ -66,7 +66,9 @@ browser; a tab whose session changes to another user reloads.
 - **Plans.** The plan of an issue is its place in the backlog order, its sprint, its estimate,
   and its epic. Plans belong to the organization, so an issue has one plan whichever boards
   show it. Tabulo names an issue in a plan by its repository's Forgejo id and its number, so a
-  rename or a transfer of the repository keeps the plan. Pull requests have no plan.
+  rename of the repository keeps the plan. A transfer to another organization leaves the plan
+  with the old organization, and the receiving organization plans the issue afresh. Pull
+  requests have no plan.
 - **Backlog.** An open issue without a plan is New. An open issue with a plan is in its sprint
   while that sprint is planned or active, whichever board it belongs to, and in the backlog
   otherwise.
