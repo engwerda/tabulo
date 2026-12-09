@@ -403,19 +403,21 @@ is in flight it shows nothing. It writes the reference as `#12` in the card's re
 
 ### Plan
 
-A board's plan is its New issues and its backlog. The Plan page lists the open issues of the
-board's repositories, whatever columns the board hides: the backlog in plan order beside New on a
-wide screen, above it on a narrow one. A member drags an issue from New into the backlog, or
-within the backlog, to place it there, by pointer or by keyboard, or puts it at the top or the
-bottom of the backlog from the issue's menu or its preview; a non-member sees the same lists
-without drag handles. The page shows a placement at once. It sends the organization's placements
-one at a time, in the order the member made them, and names each one's neighbours from the plan
-as the placements before it left it, so a placement can name an issue that an earlier one put in
-the backlog, and an issue's last move lands last. When the server refuses a placement, its issue
-goes back. A later placement at an end of the backlog still goes to that end; a later drop beside
-an issue that went back no longer fits, so the page does not send it and says the issue did not
-move. After a 409 the page reads the plan again and says so, and it never sends a refused
-placement again by itself, because the same placement can answer 409 again.
+A board's plan is its New issues and its backlog. The Plan page lists the open issues of the board's
+repositories, whatever columns the board hides: the backlog in plan order beside New on a wide
+screen, above it on a narrow one. A member drags an issue from New into the backlog, or within the
+backlog, to place it there, by pointer or by keyboard. An issue's menu puts it at the top or the
+bottom of the backlog, and a New issue's row also adds it at the bottom with one press. The preview
+says where the plan has the issue: a backlog issue's place, such as 3 of 12, or New, with Add to
+backlog, which adds it at the bottom. A non-member sees the same lists, without drag handles or any
+way to place an issue. The page shows a placement at once. It sends the organization's placements
+one at a time, in the order the member made them, and names each one's neighbours from the plan as
+the placements before it left it, so a placement can name an issue that an earlier one put in the
+backlog, and an issue's last move lands last. When the server refuses a placement, its issue goes
+back. A later placement at an end of the backlog still goes to that end; a later drop beside an
+issue that went back no longer fits, so the page does not send it and says the issue did not move.
+After a 409 the page reads the plan again and says so, and it never sends a refused placement again
+by itself, because the same placement can answer 409 again.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog gives it a plan. Nothing returns an issue to New.
