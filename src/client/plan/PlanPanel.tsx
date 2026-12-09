@@ -7,6 +7,7 @@ import { absoluteTime, relativeTime } from "../format.ts"
 import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
 import type { PreviewControls } from "../issue/use-issue-preview.tsx"
 import { boardViewHref } from "../scope/views.ts"
+import { sentence } from "../ui/ErrorNotice.tsx"
 import { BacklogAddIcon } from "../ui/icons.tsx"
 import { LabelList } from "../ui/LabelChip.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
@@ -22,6 +23,8 @@ type PlanPanelProps = PreviewControls & {
    * out of the plan, with its place as it was.
    */
   readonly listed: boolean
+  /** Why the last read could not list the issue's repository, when it could not. */
+  readonly failure: { readonly repo: string; readonly message: string } | undefined
   readonly board: SavedBoard
   readonly columns: ReadonlyArray<BoardColumn>
   readonly viewerCanArrange: boolean
@@ -34,9 +37,13 @@ type PlanPanelProps = PreviewControls & {
 const PlanPlace = ({
   preview,
   listed,
+  failure,
   viewerCanArrange,
   onAddToBacklog,
-}: Pick<PlanPanelProps, "preview" | "listed" | "viewerCanArrange" | "onAddToBacklog">) => {
+}: Pick<
+  PlanPanelProps,
+  "preview" | "listed" | "failure" | "viewerCanArrange" | "onAddToBacklog"
+>) => {
   const { item, list, index, count } = preview
   const place = useRef<HTMLSpanElement>(null)
   // The issue added from here, and whether the add button had focus, which goes to the issue's
@@ -49,6 +56,16 @@ const PlanPlace = ({
     if (active === null || active === document.body) place.current?.focus()
   }, [landed, added])
 
+  if (!listed && failure !== undefined) {
+    return (
+      <span className={plain}>
+        Its place could not be refreshed
+        <span className={`block text-xs ${muted}`}>
+          Could not load {failure.repo}. {sentence(failure.message)}
+        </span>
+      </span>
+    )
+  }
   if (!listed) {
     return (
       <span className={plain}>
@@ -108,6 +125,7 @@ const PlanPlace = ({
 export const PlanPanel = ({
   preview,
   listed,
+  failure,
   board,
   columns,
   viewerCanArrange,
@@ -139,6 +157,7 @@ export const PlanPanel = ({
             <PlanPlace
               preview={preview}
               listed={listed}
+              failure={failure}
               viewerCanArrange={viewerCanArrange}
               onAddToBacklog={onAddToBacklog}
             />

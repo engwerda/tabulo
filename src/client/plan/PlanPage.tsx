@@ -477,6 +477,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           listed={
             findPlanPreview(data.org, lists, planItemRef(data.org, previewed.item)) !== undefined
           }
+          failure={data.failedRepos.find(
+            (failed) => failed.repo.toLowerCase() === previewed.item.repo.toLowerCase(),
+          )}
           board={data.board}
           columns={data.columns}
           viewerCanArrange={data.viewerCanArrange}
