@@ -20,9 +20,19 @@ export type RepoIssues =
 
 type RepoRead =
   | RepoIssues
+  /** A repository whose own read answered but whose listings failed. */
+  | {
+      readonly _tag: "ListingFailed"
+      readonly repo: ForgejoRepo
+      readonly message: string
+    }
   | { readonly _tag: "AccessUnknown"; readonly name: string; readonly message: string }
 
 const NO_ISSUES: Listing<ForgejoRepoIssue> = { items: [], complete: true }
+
+const isIssueOf = (repo: ForgejoRepo, issue: ForgejoRepoIssue) =>
+  issue.repository.id === repo.id &&
+  issue.repository.full_name.toLowerCase() === repo.full_name.toLowerCase()
 
 /**
  * Reads each repository of a board as the user, in the order given. `closedSince` null reads
@@ -67,10 +77,16 @@ export const readBoardRepos = (
           const reads = Result.all([repo, open, closed])
           if (Result.isSuccess(reads)) {
             const [forgejoRepo, openIssues, closedIssues] = reads.success
+            const issues = [...openIssues.items, ...closedIssues.items]
+            // A listing read after a rename lists the issues of whichever repository holds the
+            // name by then, which the repository's own read does not describe.
+            if (issues.some((issue) => !isIssueOf(forgejoRepo, issue))) {
+              return Effect.succeed({ _tag: "Unreadable" })
+            }
             return Effect.succeed({
               _tag: "Loaded",
               repo: forgejoRepo,
-              issues: [...openIssues.items, ...closedIssues.items],
+              issues,
               complete: openIssues.complete && closedIssues.complete,
             })
           }
@@ -88,7 +104,7 @@ export const readBoardRepos = (
             console.warn(`Board repository ${org}/${name} failed`, failure)
             const message = describeForgejoError(failure)
             return Result.isSuccess(repo)
-              ? { _tag: "Failed", name: repo.success.name, message }
+              ? { _tag: "ListingFailed", repo: repo.success, message }
               : { _tag: "AccessUnknown", name, message }
           })
         }),
@@ -104,7 +120,19 @@ export const readBoardRepos = (
       (reads.some((read) => read._tag === "AccessUnknown")
         ? yield* forgejo.orgRepos(token, org)
         : [])
+    // A rename between two repositories' reads can give both names the same repository, and
+    // neither name can then be trusted.
+    const readIds = reads.flatMap((read) =>
+      read._tag === "Loaded" || read._tag === "ListingFailed" ? [read.repo.id] : [],
+    )
+    const shared = new Set(readIds.filter((id, index) => readIds.indexOf(id) !== index))
     return reads.map((read): RepoIssues => {
+      if ((read._tag === "Loaded" || read._tag === "ListingFailed") && shared.has(read.repo.id)) {
+        return { _tag: "Unreadable" }
+      }
+      if (read._tag === "ListingFailed") {
+        return { _tag: "Failed", name: read.repo.name, message: read.message }
+      }
       if (read._tag !== "AccessUnknown") return read
       const shown = visible.find((repo) => repo.name.toLowerCase() === read.name)
       return shown === undefined

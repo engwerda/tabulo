@@ -50,11 +50,22 @@ major version.
   read before the one D1 write. An answer never names a repository the user cannot read.
 - `migrations/0005_plans.sql` holds the plan tables: `epics`, `sprints`, and `issue_plans`. A plan
   names an issue by its repository's Forgejo id (`ForgejoRepo.id`, `repository.id` on an issue)
-  and its number, never by a name, so a rename or a transfer keeps it. Each invariant is a
+  and its number, never by a name, so a rename keeps it; plans belong to an organization, so a
+  transfer to another one does not take them along. Each invariant is a
   constraint or one conditional statement; `docs/planning/sql/checks.sql` exercises them, and
   `test/plan-schema.test.ts` proves the constraints on D1. The fake Forgejo keeps a repository's
   id across `renameRepo` and serves `GET /api/v1/repositories/{id}`.
-- `readBoardRepos` in `src/worker/board-read.ts` makes a board's per-repository reads, so every
+- `PlanStore` in `src/worker/plan-store.ts` owns the plan tables; nothing else writes them. Its
+  `PLAN_SQL` is the single copy of their SQL in code, keyed by the statement's file in
+  `docs/planning/sql/statements/`. `test/plan-sql.test.ts` fails when a constant differs from
+  its file outside comments, and `test/plan-queries.test.ts` fails when D1 runs one by reading
+  all of a stored table or index, or every plan of an organization. Change a statement's file
+  and its constant together, and run `docs/planning/sql/run-checks.sh`.
+- Plan reads and writes live in `src/worker/plan.ts`. `planTarget` is the one check every plan
+  write makes before it writes: membership, the issue read as the user, and its repository's
+  current name. Every Forgejo read comes before the one D1 write.
+- `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
+  `readBoardRepos` in `src/worker/board-read.ts` makes a board's per-repository reads, so every
   reader of a board treats renamed, unreadable, and failed repositories alike.
 - Board writes live in `src/worker/board.ts`. `moveCard` and `createCard` check organization
   membership before any Forgejo write; the card edits (`setAssignee`, `setLabel`,

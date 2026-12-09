@@ -26,8 +26,8 @@ Files beside this one:
 - `sql/statements/*.sql` is the SQL of `PlanStore` and the changed `BoardStore.remove`, one
   statement per file. An implementer copies them into the stores.
 - `sql/checks.sql` exercises every invariant through those statements. `sql/run-checks.sh` runs
-  it with `sqlite3` and foreign keys on, then fails if any statement's query plan scans a stored
-  table:
+  it with `sqlite3` and foreign keys on, then fails if any statement reads all of a stored table or
+  index:
 
   ```sh
   docs/planning/sql/run-checks.sh
@@ -495,8 +495,11 @@ table as it was before the statement (checks S9 and P10 in the import).
 
 Ranks are the one place that reads before it writes: the store reads the neighbouring ranks
 (`read-rank-above.sql`, `read-rank-below.sql`, `read-last-rank.sql`) and then writes. That is the
-rule card order has always had: two placements in one gap at once store equal ranks, and the key
-orders them the same way for everyone. Order is not an invariant; nothing else reads first.
+rule card order has always had. A rank ends in a suffix that encodes the issue's repository id
+and number (`rankSuffix`), which no other issue's suffix ends, so two placements at once store
+different ranks. Equal ranks can still exist; the key orders
+them the same way for everyone, and a placement that would need a rank between two equal ranks
+answers 409 `plan_changed`. Order is not an invariant; nothing else reads first.
 
 ### 2.4 Running the checks
 
@@ -532,12 +535,12 @@ statements against the test D1 in workerd, so the constraints are proven on D1 a
 | `src/worker/plan-store.ts` (new) | `PlanStore`: the `epics`, `sprints`, and `issue_plans` tables, and every statement in `statements/` except `board-delete.sql`. Nothing else writes these tables. |
 | `src/worker/board-store.ts` | `BoardStore.remove` gains the `NOT EXISTS` sprint guard (`board-delete.sql`) and a third refusal, `BoardHasSprints`. Guards may read another store's table; only the owner writes it. |
 | `src/worker/board-read.ts` (new, #20) | `readBoardRepos`: the per-repository reads of a board, moved out of `loadBoard` unchanged, so `loadBoard`, `loadPlan`, and `closeSprint` read a board the same way. |
-| `src/worker/board.ts` | `boardLayout` stays the only code that decides columns. `loadBoard` sorts each column by the cards' plans and stops writing ranks (#30), then adds the active sprint and the longer closed listing (#25). `editableIssue` is exported for plan writes. |
+| `src/worker/board.ts` | `boardLayout` stays the only code that decides columns. `loadBoard` sorts each column by the cards' plans and stops writing ranks (#30), then adds the active sprint and the longer closed listing (#25). `refuseArchived` is exported for plan writes. |
 | `src/worker/plan.ts` (new) | `loadPlan`, `placeIssue`, `setPoints`, and (#26) `setEpic`. `planTarget` is the one check every plan write makes before it writes. |
 | `src/worker/sprints.ts` (new) | The sprint endpoints, like `boards.ts` for boards: membership, validation, and the close flow. |
 | `src/worker/epics.ts` | #26 moves today's file to `parsed-epics.ts` and starts this one with epic CRUD; #28 adds the explicit `loadEpics`. |
 | `src/worker/epic-import.ts` (#27) | The one-time importer. #29 deletes it with `parsed-epics.ts` and `epic-links.ts`. |
-| `src/shared/card-order.ts` | Gains `rankBetween(lower, upper)`, the rank the server stores and the client's optimistic placement shows. `compareCardOrder` sorts planned cards by rank and key, then cards without a plan newest first, for the board and the plan alike. |
+| `src/shared/card-order.ts` | Gains `rankBetween(lower, upper, suffix)` and `rankSuffix(issue)`, the rank the server stores and the client's optimistic placement shows; the client, which knows no repository ids, passes any suffix that does not end in 0. `compareCardOrder` sorts planned cards by rank and key, then cards without a plan newest first, for the board and the plan alike. |
 | `src/worker/card-ranks.ts` | #30 deletes it, and #29 drops the `card_ranks` table; `loadBoard`, `moveCard`, and `createCard` read and write the plan through `PlanStore`. |
 
 ### 3.2 Types
@@ -632,11 +635,17 @@ export class PlanStore extends Context.Service<
       org: string,
       sprints: ReadonlyArray<SprintId>,
     ) => Effect.Effect<ReadonlyArray<PlanIssue & { readonly sprint: SprintId }>>
-    /** The next rank above `rank` or below it, skipping `moved`, or the organization's last. */
+    /**
+     * The nearest rank of another plan at or above, or at or below, the seek's issue, skipping
+     * `moved` and the seek's own issue, or the organization's last rank. A rank equal to the
+     * seek's is a tie, which the caller refuses. `RankSeek` is
+     * `{ above: RankedIssue } | { below: RankedIssue } | "last"`, with
+     * `RankedIssue = { issue: PlanIssue; rank: string }`.
+     */
     readonly neighbourRank: (
       org: string,
       moved: PlanIssue,
-      around: { readonly above: string } | { readonly below: string } | "last",
+      seek: RankSeek,
     ) => Effect.Effect<string | null>
 
     // Sprint writes. A statement that returns no row is followed by one read that tells why.
@@ -741,11 +750,13 @@ export const readBoardRepos: (
 // src/worker/plan.ts
 
 /**
- * The issue a plan write names, read as the user: refuses a non-member, a pull request, and an
- * archived repository before anything is written. Forgejo answers 404 for an issue the user
- * cannot read, and a repository Forgejo answers under another full name than `<org>/<repo>`
- * (renamed or transferred) answers 404 too, as `loadBoard` treats it. Reuses `requireMember` and
- * `editableIssue` from board.ts.
+ * The issue a plan write names, read as the user. It checks membership first, then reads the
+ * repository and the issue. It answers 404 when the repository's full name is not
+ * `<org>/<repo>` (renamed or transferred, as `loadBoard` treats it), before it passes on a failed
+ * issue read, and then 404 when the issue's repository id or full name differs from the
+ * repository read. Only then does it refuse a pull request and an archived repository. Forgejo answers 404 for an issue the user cannot
+ * read. Reuses `requireMember` and `refuseArchived` from board.ts; every later plan write calls
+ * it, so the order holds for all of them.
  */
 const planTarget: (
   token: AccessToken,
@@ -782,7 +793,7 @@ export const setPoints: (token: AccessToken, login: string, request: SetPointsRe
   (`BoardStore.find`, or the organization's listing for the unchanged default board, as
   `loadBoard` derives them), and the write answers 400 unless they include the issue's
   repository, compared by name without regard to case. Then `neighbourRank` and
-  `rankBetween(lower, upper)`, then `PlanStore.place`, whose statement is the guard (P6, P7, P8).
+  `rankBetween(lower, upper, suffix)`, then `PlanStore.place`, whose statement is the guard (P6, P7, P8).
   The board check is a rule of the worker, not an invariant of the database: `issue_plans` names
   repositories by id and `boards` by name, and the default board has no row. A member who drops
   the repository from the board after the check leaves the issue in the sprint, where it counts
@@ -1349,7 +1360,7 @@ The payloads are those of section 4.1 with these first shapes, which later issue
   row and paragraph, the `POST /api/plan/place` row and its rules except the sprint parts, and
   the plan and item shapes.
 - **Files:** `src/worker/plan-store.ts`, `src/worker/plan.ts`, `src/worker/board.ts` (export
-  `editableIssue`), `src/worker/errors.ts`, `src/worker/app.ts`, `src/shared/api.ts`,
+  `refuseArchived`), `src/worker/errors.ts`, `src/worker/app.ts`, `src/shared/api.ts`,
   `src/shared/card-order.ts`, `test/env.d.ts` (`declare module "*.sql?raw"`),
   `test/plan.test.ts`, `test/plan-place.test.ts`, `test/plan-queries.test.ts`,
   `test/plan-sql.test.ts`, `docs/spec.md`, `AGENTS.md` (`PlanStore` owns the plan tables, and the

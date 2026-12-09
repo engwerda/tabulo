@@ -1,0 +1,244 @@
+import { Clock, Context, Effect, Schema } from "effect"
+import { PlanChanged } from "./errors.ts"
+
+const RepoIdNumber = Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.brand("RepoId"))
+export type RepoId = typeof RepoIdNumber.Type
+export const toRepoId = Schema.decodeUnknownSync(RepoIdNumber)
+
+export const SprintIdNumber = Schema.Int.check(Schema.isGreaterThan(0)).pipe(
+  Schema.brand("SprintId"),
+)
+export type SprintId = typeof SprintIdNumber.Type
+
+/** An issue as a plan names it: its repository's Forgejo id, which a rename keeps, and its number. */
+export type PlanIssue = { readonly repoId: RepoId; readonly number: number }
+
+/** The map key of a plan in `plansOf`'s answer. */
+export const planKey = (issue: PlanIssue) => `${issue.repoId}#${issue.number}`
+
+export type StoredPlan = {
+  readonly rank: string
+  /** The planned or active sprint the issue is in; null in the backlog, also after its sprint closed. */
+  readonly sprint: SprintId | null
+  readonly points: number | null
+}
+
+/** Where a placement puts the issue. #23 lets `to` name a sprint. */
+export type Placement = {
+  readonly to: null
+  /** Where the client showed it: the compare and swap of P6. */
+  readonly from: SprintId | null
+  readonly rank: string
+}
+
+/** A planned issue and its rank: where a placement starts to look for the next rank. */
+export type RankedIssue = { readonly issue: PlanIssue; readonly rank: string }
+
+/**
+ * Where `neighbourRank` looks: the next rank at or above one issue's rank, the next at or below,
+ * or the organization's last.
+ */
+export type RankSeek = { readonly above: RankedIssue } | { readonly below: RankedIssue } | "last"
+
+// The single copy of the plan SQL, by the name of its file in docs/planning/sql/statements/.
+// test/plan-sql.test.ts holds each one to its file, and test/plan-queries.test.ts to its query plan.
+export const PLAN_SQL = {
+  "read-plans": `SELECT repo_id, number, rank, points, sprint_id, epic_id
+FROM issue_plans
+WHERE org = ?1 AND repo_id = ?2 AND number IN (?3, ?4, ?5);`,
+  "read-sprint-states": `SELECT sprints.id, sprints.board_id, sprints.state
+FROM (SELECT DISTINCT value FROM json_each(?2)) AS named
+CROSS JOIN sprints ON sprints.id = named.value AND sprints.org = ?1;`,
+  "read-last-rank": `SELECT rank FROM issue_plans WHERE org = ?1 ORDER BY rank DESC LIMIT 1;`,
+  "read-rank-above": `SELECT rank FROM issue_plans
+WHERE org = ?1 AND rank >= ?2 AND NOT (repo_id = ?3 AND number = ?4)
+  AND NOT (repo_id = ?5 AND number = ?6)
+ORDER BY rank LIMIT 1;`,
+  "read-rank-below": `SELECT rank FROM issue_plans
+WHERE org = ?1 AND rank <= ?2 AND NOT (repo_id = ?3 AND number = ?4)
+  AND NOT (repo_id = ?5 AND number = ?6)
+ORDER BY rank DESC LIMIT 1;`,
+  "plan-place": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at,
+  updated_by)
+SELECT ?1, ?2, ?3, ?4, NULL, ?5, NULL, ?7, ?8
+WHERE (?6 IS NULL OR EXISTS (SELECT 1 FROM issue_plans
+                             WHERE org = ?1 AND repo_id = ?2 AND number = ?3 AND sprint_id = ?6))
+  AND (?5 IS NULL OR (
+    EXISTS (SELECT 1 FROM sprints WHERE org = ?1 AND id = ?5 AND state <> 'closed')
+    AND (SELECT count(*) FROM issue_plans
+         WHERE org = ?1 AND sprint_id = ?5 AND NOT (repo_id = ?2 AND number = ?3)) < 200))
+ON CONFLICT (org, repo_id, number) DO UPDATE SET rank = excluded.rank,
+  sprint_id = excluded.sprint_id, updated_at = excluded.updated_at,
+  updated_by = excluded.updated_by
+WHERE issue_plans.sprint_id IS ?6
+   OR (?6 IS NULL AND EXISTS (SELECT 1 FROM sprints
+                              WHERE sprints.org = issue_plans.org
+                                AND sprints.id = issue_plans.sprint_id
+                                AND sprints.state = 'closed'))
+RETURNING rank, sprint_id, points, epic_id;`,
+} as const
+
+// D1 binds at most 100 parameters, and read-plans binds the organization and the repository.
+const NUMBERS_PER_READ = 98
+const FILE_NUMBERS = "?3, ?4, ?5"
+
+/** read-plans.sql with one placeholder per number, where the file shows three. */
+const readPlansSql = (count: number) =>
+  PLAN_SQL["read-plans"].replace(
+    FILE_NUMBERS,
+    Array.from({ length: count }, (_, index) => `?${index + 3}`).join(", "),
+  )
+
+/** Plans and sprint ids live in the organization's own tables and only PlanStore writes them. */
+export class PlanStore extends Context.Service<
+  PlanStore,
+  {
+    /**
+     * The plans of the given issues, by `planKey`; issues without a plan are absent. One
+     * read-plans statement per repository and per 98 issues, all in one batch, then one row per
+     * distinct sprint the plans name. A plan whose sprint closed answers `sprint: null`.
+     */
+    readonly plansOf: (
+      org: string,
+      issues: ReadonlyArray<PlanIssue>,
+    ) => Effect.Effect<ReadonlyMap<string, StoredPlan>>
+    /**
+     * The nearest rank of another plan at or above, or at or below, the seek's issue, skipping
+     * `moved`, or the organization's last rank. A rank equal to the seek's is a tie.
+     */
+    readonly neighbourRank: (
+      org: string,
+      moved: PlanIssue,
+      seek: RankSeek,
+    ) => Effect.Effect<string | null>
+    /**
+     * Stores the issue's rank and sprint while it is where `placement.from` says (P6), and
+     * answers its plan; PlanChanged when it is not.
+     */
+    readonly place: (
+      org: string,
+      issue: PlanIssue,
+      placement: Placement,
+      updatedBy: string,
+    ) => Effect.Effect<StoredPlan, PlanChanged>
+  }
+>()("tabulo/PlanStore") {}
+
+const SprintRef = Schema.NullOr(SprintIdNumber)
+const Points = Schema.NullOr(Schema.Int)
+
+const PlanRow = Schema.Struct({
+  repo_id: RepoIdNumber,
+  number: Schema.Int,
+  rank: Schema.String,
+  points: Points,
+  sprint_id: SprintRef,
+})
+
+const SprintStateRow = Schema.Struct({
+  id: SprintIdNumber,
+  state: Schema.Literals(["planned", "active", "closed"]),
+})
+
+const RankRow = Schema.Struct({ rank: Schema.String })
+
+const PlacedRow = Schema.Struct({ rank: Schema.String, sprint_id: SprintRef, points: Points })
+
+// Only this module writes the tables, so a row that does not decode is a defect.
+const decode = <S extends Schema.Decoder<unknown>>(schema: S, rows: ReadonlyArray<unknown>) =>
+  rows.map((row) => Schema.decodeUnknownSync(schema)(row))
+
+// D1 failures are infrastructure faults, not domain outcomes, so they surface as defects.
+const query = <A>(run: () => Promise<A>) => Effect.promise(run)
+
+export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
+  /** The sprints among `ids` that are still planned or active. */
+  const openSprintsAmong = (org: string, ids: ReadonlyArray<SprintId>) =>
+    ids.length === 0
+      ? Effect.succeed(new Set<SprintId>())
+      : query(() =>
+          db.prepare(PLAN_SQL["read-sprint-states"]).bind(org, JSON.stringify(ids)).all(),
+        ).pipe(
+          Effect.map(
+            ({ results }) =>
+              new Set(
+                decode(SprintStateRow, results).flatMap((row) =>
+                  row.state === "closed" ? [] : [row.id],
+                ),
+              ),
+          ),
+        )
+
+  return {
+    plansOf: (org, issues) =>
+      Effect.gen(function* () {
+        const byRepo = new Map<RepoId, Set<number>>()
+        for (const { repoId, number } of issues) {
+          byRepo.set(repoId, (byRepo.get(repoId) ?? new Set()).add(number))
+        }
+        const statements = [...byRepo].flatMap(([repoId, repoNumbers]) => {
+          const numbers = [...repoNumbers]
+          return Array.from(
+            { length: Math.ceil(numbers.length / NUMBERS_PER_READ) },
+            (_, chunk) => {
+              const part = numbers.slice(chunk * NUMBERS_PER_READ, (chunk + 1) * NUMBERS_PER_READ)
+              return db.prepare(readPlansSql(part.length)).bind(org, repoId, ...part)
+            },
+          )
+        })
+        if (statements.length === 0) return new Map<string, StoredPlan>()
+        const rows = (yield* query(() => db.batch(statements))).flatMap((result) =>
+          decode(PlanRow, result.results),
+        )
+        const named = [...new Set(rows.flatMap((row) => row.sprint_id ?? []))]
+        const open = yield* openSprintsAmong(org, named)
+        return new Map(
+          rows.map((row) => [
+            planKey({ repoId: row.repo_id, number: row.number }),
+            {
+              rank: row.rank,
+              sprint: row.sprint_id !== null && open.has(row.sprint_id) ? row.sprint_id : null,
+              points: row.points,
+            },
+          ]),
+        )
+      }),
+
+    neighbourRank: (org, moved, seek) => {
+      const around = (sql: string, { issue, rank }: RankedIssue) =>
+        db.prepare(sql).bind(org, rank, moved.repoId, moved.number, issue.repoId, issue.number)
+      const statement =
+        seek === "last"
+          ? db.prepare(PLAN_SQL["read-last-rank"]).bind(org)
+          : "above" in seek
+            ? around(PLAN_SQL["read-rank-above"], seek.above)
+            : around(PLAN_SQL["read-rank-below"], seek.below)
+      return query(() => statement.first()).pipe(
+        Effect.map((row) => (row === null ? null : Schema.decodeUnknownSync(RankRow)(row).rank)),
+      )
+    },
+
+    place: (org, issue, placement, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const row = yield* query(() =>
+          db
+            .prepare(PLAN_SQL["plan-place"])
+            .bind(
+              org,
+              issue.repoId,
+              issue.number,
+              placement.rank,
+              placement.to,
+              placement.from,
+              now,
+              updatedBy,
+            )
+            .first(),
+        )
+        if (row === null) return yield* new PlanChanged()
+        const placed = Schema.decodeUnknownSync(PlacedRow)(row)
+        return { rank: placed.rank, sprint: placed.sprint_id, points: placed.points }
+      }),
+  }
+}

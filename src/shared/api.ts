@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Schema, Struct } from "effect"
 
 export const Label = Schema.Struct({ id: Schema.Number, name: Schema.String, color: Schema.String })
 
@@ -365,6 +365,76 @@ export const MarkNotificationReadRequest = Schema.Struct({
   id: Schema.Int.check(Schema.isGreaterThan(0)),
 })
 export type MarkNotificationReadRequest = typeof MarkNotificationReadRequest.Type
+
+// Plans.
+
+const PlanId = Schema.Int.check(Schema.isGreaterThan(0))
+
+export const Sprint = Schema.Struct({
+  id: Schema.Number,
+  /** The board's id. */
+  board: Schema.String,
+  name: Schema.String,
+  /** `YYYY-MM-DD`. */
+  startsOn: Schema.String,
+  endsOn: Schema.String,
+  state: Schema.Literals(["planned", "active", "closed"]),
+  version: Schema.Number,
+})
+export type Sprint = typeof Sprint.Type
+
+/** An issue's place in the plan. */
+export const CardPlan = Schema.Struct({
+  /** Position in the organization's one plan order; sort with compareCardOrder. */
+  rank: Schema.String,
+  /** The planned or active sprint the issue is in, on any board; null in the backlog. */
+  sprint: Schema.NullOr(Schema.Number),
+  points: Schema.NullOr(Schema.Number),
+  epic: Schema.NullOr(Schema.Struct({ id: Schema.Number, title: Schema.String })),
+})
+export type CardPlan = typeof CardPlan.Type
+
+/** An issue on the Plan page: a board card without its column rank, and its plan or null. */
+export const PlanItem = Schema.Struct({
+  ...Struct.omit(BoardCard.fields, ["rank"]),
+  /** Null for a New issue, which has no plan. */
+  plan: Schema.NullOr(CardPlan),
+})
+export type PlanItem = typeof PlanItem.Type
+
+export const Plan = Schema.Struct({
+  org: Schema.String,
+  board: SavedBoard,
+  /** Whether the viewer may change plans: only members of the organization do. */
+  viewerCanArrange: Schema.Boolean,
+  /** Every column in the board's order, hidden ones included. */
+  columns: Schema.Array(BoardColumn),
+  /** The board's active sprint first, then its planned sprints by first day. */
+  sprints: Schema.Array(Sprint),
+  /** The open issues of the board's repositories that the user can read. */
+  items: Schema.Array(PlanItem),
+  /** By sprint id: issues of each open sprint that `items` leaves out, never named. */
+  unlisted: Schema.Record(Schema.String, Schema.Number),
+  failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
+})
+export type Plan = typeof Plan.Type
+
+export const PlaceIssueRequest = Schema.Struct({
+  ...IssueRef,
+  /** The open sprint the client showed the issue in, or null for the backlog and New. */
+  fromSprint: Schema.NullOr(PlanId),
+  /** The open sprint to put it in, or null for the backlog. */
+  toSprint: Schema.NullOr(PlanId),
+  /** Card keys of the issues shown directly above and below the drop, or null. */
+  afterKey: Schema.NullOr(Schema.String),
+  beforeKey: Schema.NullOr(Schema.String),
+})
+export type PlaceIssueRequest = typeof PlaceIssueRequest.Type
+
+/** The issue's plan after the write. */
+export const PlanResult = Schema.Struct({ key: Schema.String, plan: CardPlan })
+export type PlanResult = typeof PlanResult.Type
+
 // Insights and activity.
 
 export const INSIGHT_DAYS = [1, 7, 30, 90, 180, 365] as const

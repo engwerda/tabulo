@@ -1160,17 +1160,39 @@ VALUES ('rk', 11, 1, 'a0', 0, 'ada'), ('rk', 11, 2, 'a1', 0, 'ada'), ('rk', 11, 
 .parameter set ?2 "'a0'"
 .parameter set ?3 11
 .parameter set ?4 2
+.parameter set ?5 11
+.parameter set ?6 1
 .output rank-above.tmp
 .read statements/read-rank-above.sql
 .output stdout
-INSERT INTO result SELECT 'R the next rank above a drop skips the moved issue',
+INSERT INTO result SELECT 'R the next rank above a drop skips the moved issue and the issue above the drop',
   trim(readfile('rank-above.tmp'), char(10)) = 'a2' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 "'a2'"
+.parameter set ?6 3
 .output rank-below.tmp
 .read statements/read-rank-below.sql
 .output stdout
-INSERT INTO result SELECT 'R the next rank below a drop skips the moved issue',
+INSERT INTO result SELECT 'R the next rank below a drop skips the moved issue and the issue below the drop',
   trim(readfile('rank-below.tmp'), char(10)) = 'a0' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- 11#4 ties 11#1 at a0 and 11#5 ties 11#3 at a2: each read answers the tied rank, where no rank
+-- fits between.
+INSERT INTO issue_plans (org, repo_id, number, rank, updated_at, updated_by)
+VALUES ('rk', 11, 4, 'a0', 0, 'ada'), ('rk', 11, 5, 'a2', 0, 'ada');
+.parameter set ?2 "'a0'"
+.parameter set ?6 1
+.output rank-above.tmp
+.read statements/read-rank-above.sql
+.output stdout
+INSERT INTO result SELECT 'R the next rank above a drop is its own rank when another plan ties the issue above',
+  trim(readfile('rank-above.tmp'), char(10)) = 'a0' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "'a2'"
+.parameter set ?6 3
+.output rank-below.tmp
+.read statements/read-rank-below.sql
+.output stdout
+INSERT INTO result SELECT 'R the next rank below a drop is its own rank when another plan ties the issue below',
+  trim(readfile('rank-below.tmp'), char(10)) = 'a2' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+DELETE FROM issue_plans WHERE org = 'rk' AND number IN (4, 5);
 .output last-rank.tmp
 .read statements/read-last-rank.sql
 .output stdout

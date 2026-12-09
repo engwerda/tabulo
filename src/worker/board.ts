@@ -24,9 +24,10 @@ import type {
 } from "../shared/api.ts"
 import { MAX_REPOS } from "../shared/api.ts"
 import { rankForDrop } from "../shared/card-order.ts"
-import { readBoardRepos } from "./board-read.ts"
+import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
+  type BoardRecord,
   BoardStore,
   DEFAULT_BOARD,
   parseBoardId,
@@ -209,7 +210,8 @@ const isName = (value: string) => NAME.test(value) && value !== "." && value !==
 const CARD_KEY = /^([^/]+)\/([^#]+)#([1-9][0-9]{0,9})$/
 const MAX_CARD_KEY_LENGTH = 200
 
-const cardIssue = (key: string) => {
+/** The repository and number a card key names, or undefined when it names none. */
+export const cardIssue = (key: string) => {
   const [, owner, name, number] = CARD_KEY.exec(key) ?? []
   return owner !== undefined && name !== undefined && isName(owner) && isName(name)
     ? { repo: { owner, name }, number: Number(number) }
@@ -342,13 +344,13 @@ export const readOrgLabels = (token: AccessToken, org: string, budget?: PageBudg
   })
 
 /**
- * Forgejo must show the organization before an unknown board answers BoardNotFound, so a board id
- * answers alike for every organization the user cannot see. Cards of hidden columns are ranked
- * like the others, then left out.
+ * The reads every view of a board starts with: the board, stored or the unchanged default, its
+ * columns, and whether the viewer may arrange it. Forgejo must show the organization before an
+ * unknown board answers BoardNotFound, so a board id answers alike for every organization the
+ * user cannot see.
  */
-export const loadBoard = (
+export const openBoard = (
   token: AccessToken,
-  login: string,
   query: { readonly org: string; readonly board: BoardId | null },
 ) =>
   Effect.gen(function* () {
@@ -370,7 +372,41 @@ export const loadBoard = (
     const board =
       stored ??
       (unchanged ? unchangedDefault(settings.defaultColumns, orgRepos) : yield* new BoardNotFound())
-    const layout = boardLayout(settings.statusScope, orgLabels, board)
+    return {
+      board,
+      layout: boardLayout(settings.statusScope, orgLabels, board),
+      viewerCanArrange,
+      /** The organization's listing, already read for the unchanged default board. */
+      listed: unchanged ? orgRepos : undefined,
+    }
+  })
+
+/**
+ * What an answer says about the board's repositories: the ones the user can read by name, how
+ * many they cannot, and the ones that failed.
+ */
+export const boardRepos = (board: BoardRecord, results: ReadonlyArray<RepoIssues>) => ({
+  board: toSavedBoard(
+    board,
+    results.flatMap((result) =>
+      result._tag === "Loaded" ? [result.repo.name] : result._tag === "Failed" ? [result.name] : [],
+    ),
+    results.filter((result) => result._tag === "Unreadable").length,
+  ),
+  failedRepos: results.flatMap((result) =>
+    result._tag === "Failed" ? [{ repo: result.name, message: result.message }] : [],
+  ),
+})
+
+/** Cards of hidden columns are ranked like the others, then left out. */
+export const loadBoard = (
+  token: AccessToken,
+  login: string,
+  query: { readonly org: string; readonly board: BoardId | null },
+) =>
+  Effect.gen(function* () {
+    const settings = yield* BoardConfig
+    const { board, layout, viewerCanArrange, listed: orgRepos } = yield* openBoard(token, query)
     const windowStart = (yield* Clock.currentTimeMillis) - settings.doneDays * DAY_MS
     const updatedSince = new Date(windowStart).toISOString()
     // `since` filters by update time; an issue closed long ago may have been updated since.
@@ -378,13 +414,7 @@ export const loadBoard = (
       issue.closed_at !== null && Date.parse(issue.closed_at) >= windowStart
 
     const readStartedAt = yield* Clock.currentTimeMillis
-    const results = yield* readBoardRepos(
-      token,
-      query.org,
-      board.repos,
-      updatedSince,
-      unchanged ? orgRepos : undefined,
-    )
+    const results = yield* readBoardRepos(token, query.org, board.repos, updatedSince, orgRepos)
     const loaded = results.flatMap((result) => (result._tag === "Loaded" ? [result] : []))
     const ranks = yield* CardRanks
     const storedRanks = yield* ranks.forOrg(query.org)
@@ -410,26 +440,15 @@ export const loadBoard = (
       login,
       readStartedAt,
     )
+    const { board: saved, failedRepos } = boardRepos(board, results)
     return {
       org: query.org,
-      board: toSavedBoard(
-        board,
-        results.flatMap((result) =>
-          result._tag === "Loaded"
-            ? [result.repo.name]
-            : result._tag === "Failed"
-              ? [result.name]
-              : [],
-        ),
-        results.filter((result) => result._tag === "Unreadable").length,
-      ),
+      board: saved,
       viewerCanArrange,
       columns: layout.columns.filter((column) => !layout.hidden.has(column.key)),
       allColumns: layout.columns,
       cards: [...kept, ...fresh].filter((card) => !layout.hidden.has(card.column)),
-      failedRepos: results.flatMap((result) =>
-        result._tag === "Failed" ? [{ repo: result.name, message: result.message }] : [],
-      ),
+      failedRepos,
     } satisfies Board
   })
 
@@ -717,7 +736,8 @@ const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
 type IssueRequest = { readonly org: string; readonly repo: string; readonly number: number }
 
-const refuseArchived = (repo: ForgejoRepo) =>
+/** Refuses a write to an archived repository, which Forgejo answers 423 to. */
+export const refuseArchived = (repo: ForgejoRepo) =>
   repo.archived
     ? Effect.fail(
         new BoardWriteForbidden({
