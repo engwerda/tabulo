@@ -186,9 +186,13 @@ the board.
   lands directly after the column's last planned card, because cards without a plan have no place to
   drop between. In a column with both, a line reading "Not in the plan yet, newest first" sits
   above the cards without a plan. During a drag, the gap opens where the card will land, and screen
-  readers hear that place, such as "in Todo, after api#12". A drop that leaves the card where it is
-  sends nothing: dropped in its own place, or for a planned card, between the planned cards it
-  already sits between, as the column's last planned card dropped among the cards without a plan is.
+  readers hear that place, such as "in Todo, after api#12". With the keyboard, Up and Down go to
+  the nearest place in the column where the card lands elsewhere, so the cards without a plan,
+  which all land it after the last planned card, count as one; with no such place left, the card
+  stays and screen readers hear that it cannot go lower or higher. A drop that leaves the card
+  where it is sends nothing: dropped in its own place, or for a planned card, between the planned
+  cards it already sits between, as the column's last planned card dropped among the cards without
+  a plan is.
   A card's menu moves it to the top of another column, before the column's first planned card
   whether or not a filter hides it, as a new issue goes. Undo of a move puts the card back in its
   column at the rank it had, so it also gets back its place among the plans of other columns and

@@ -358,6 +358,17 @@ export const cardLanding = (
   return at(shown(landed, move.toColumn), move)
 }
 
+/**
+ * Whether two drops land the card in the same place: both leave it where it is, or both move it
+ * to the same index of the same column. A keyboard move passes over the places that land the card
+ * where it lands now, such as the cards without a plan below the planned ones, so each key press
+ * changes where it lands.
+ */
+export const sameLanding = (a: Landing, b: Landing) =>
+  (a.move === null) === (b.move === null) &&
+  a.move?.toColumn === b.move?.toColumn &&
+  a.index === b.index
+
 /** The divider a column shows above its first card without a plan, among its sortable items. */
 export const DIVIDER_PREFIX = "divider:"
 

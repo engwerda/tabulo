@@ -9,6 +9,7 @@ import {
   neighboursAfterDrop,
   plannedMove,
   previewKeys,
+  sameLanding,
   undoMove,
 } from "../src/client/board/board-view.ts"
 import type { BoardCard } from "../src/shared/api.ts"
@@ -254,6 +255,24 @@ describe("the divider above a column's cards without a plan", () => {
     expect(show("x", "a", "b")).toEqual(["a", "x", "b", "divider:todo", "y"])
     expect(show("a", "x", "y")).toEqual(["b", "a", "divider:todo", "x", "y"])
     expect(show("b", "x", "y")).toEqual(items)
+  })
+})
+
+describe("the places a keyboard move counts as one", () => {
+  it("counts every place that puts a card directly after the column's last planned card", () => {
+    const overB = land("a", "todo", "b", "x")
+    expect(overB.move).toEqual(between("a", "todo", "b", null))
+    expect(sameLanding(overB, land("a", "todo", "x", "y"))).toBe(true)
+    expect(sameLanding(overB, land("a", "todo", "y", null))).toBe(true)
+    expect(sameLanding(overB, land("a", "todo", null, "b"))).toBe(false)
+  })
+
+  it("tells a card that stays apart from one that joins the plan where it shows", () => {
+    const stays = land("x", "todo", "b", "y")
+    const joins = land("x", "todo", "y", null)
+    expect(stays).toMatchObject({ move: null, index: 2 })
+    expect(joins).toMatchObject({ move: between("x", "todo", "b", null), index: 2 })
+    expect(sameLanding(stays, joins)).toBe(false)
   })
 })
 

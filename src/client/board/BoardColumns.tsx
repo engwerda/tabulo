@@ -7,6 +7,7 @@ import {
   type DragEndEvent,
   type DragOverEvent,
   DragOverlay,
+  type DroppableContainer,
   type KeyboardCoordinateGetter,
   KeyboardSensor,
   MouseSensor,
@@ -49,6 +50,7 @@ import {
 import { buttonClass, Segmented } from "../ui/primitives.tsx"
 import { type CardActions, ColumnDot, OverlayCard, SortableCard } from "./BoardCardView.tsx"
 import {
+  type Announcement,
   type CardMove,
   cardLanding,
   columnCards,
@@ -60,6 +62,7 @@ import {
   landingSlot,
   neighboursAfterDrop,
   previewKeys,
+  sameLanding,
 } from "./board-view.ts"
 
 const COLUMN_LIST_PREFIX = "column:"
@@ -111,36 +114,77 @@ const besideColumn = (
 }
 
 /**
- * The sensor context without the columns' dividers, which are sortable only so the gap moves
- * them along; a card never lands on one.
+ * The sensor context with the droppables that `skip` names disabled, so a keyboard move passes
+ * them by. They stay in it, since the move looks up the dragged card's own droppable.
  */
-const withoutDividers = (context: SensorContext): SensorContext => {
+const skipping = (
+  context: SensorContext,
+  skip: (id: UniqueIdentifier) => boolean,
+): SensorContext => {
   const containers = context.droppableContainers
   const Containers = containers.constructor as new (
-    entries: Iterable<[UniqueIdentifier, unknown]>,
+    entries: Iterable<[UniqueIdentifier, DroppableContainer]>,
   ) => typeof containers
   return {
     ...context,
-    droppableContainers: new Containers([...containers].filter(([id]) => !isDivider(id))),
+    droppableContainers: new Containers(
+      [...containers].map(([id, container]): [UniqueIdentifier, DroppableContainer] => [
+        id,
+        skip(id) ? { ...container, disabled: true } : container,
+      ]),
+    ),
   }
 }
 
+/** Where the dragged card `key` lands over the item `id` of the column it is in, if it is one. */
+type LandingOverItem = (key: string, id: UniqueIdentifier) => Landing | undefined
+
 /**
  * Left and right move a picked-up card one column at a time, collapsed columns included, to the
- * top of that column. Up and down move it from card to card within a column as the sortable list
- * does.
+ * top of that column. Up and down move it within its column to the nearest card over which it
+ * lands elsewhere than it does now, so the cards without a plan, over which it lands alike, count
+ * as one; with none that way it stays, and `stuck` says so. No move goes to a divider, which is
+ * sortable only so the gap moves it along. The sensor keeps the getter of the render its drag
+ * started in, so `landingOver` and `stuck` hold the latest render's.
  */
-const cardKeyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
-  if (event.code !== "ArrowLeft" && event.code !== "ArrowRight") {
-    return sortableKeyboardCoordinates(event, { ...args, context: withoutDividers(args.context) })
+const cardKeyboardCoordinates =
+  (
+    landingOver: RefObject<LandingOverItem>,
+    stuck: RefObject<(key: string, lower: boolean) => void>,
+  ): KeyboardCoordinateGetter =>
+  (event, args) => {
+    if (event.code === "ArrowUp" || event.code === "ArrowDown") {
+      const { active, over } = args.context
+      const key = active === null ? null : String(active.id)
+      const at = (id: UniqueIdentifier) => (key === null ? undefined : landingOver.current(key, id))
+      const now = over === null ? undefined : at(over.id)
+      const next = sortableKeyboardCoordinates(event, {
+        ...args,
+        context: skipping(args.context, (id) => {
+          if (isDivider(id)) return true
+          if (now === undefined) return false
+          const landing = at(id)
+          return landing === undefined || sameLanding(landing, now)
+        }),
+      })
+      if (next === undefined && now !== undefined && key !== null) {
+        stuck.current(key, event.code === "ArrowDown")
+      }
+      return next
+    }
+    if (event.code !== "ArrowLeft" && event.code !== "ArrowRight") {
+      return sortableKeyboardCoordinates(event, {
+        ...args,
+        context: skipping(args.context, isDivider),
+      })
+    }
+    const beside = besideColumn(event, args.context, (id) =>
+      String(id).startsWith(COLUMN_LIST_PREFIX),
+    )
+    if (beside === undefined) return undefined
+    event.preventDefault()
+    return { x: beside.x, y: beside.target.top + 4 }
   }
-  const beside = besideColumn(event, args.context, (id) =>
-    String(id).startsWith(COLUMN_LIST_PREFIX),
-  )
-  if (beside === undefined) return undefined
-  event.preventDefault()
-  return { x: beside.x, y: beside.target.top + 4 }
-}
 
 const columnKeyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
   if (!event.code.startsWith("Arrow")) return undefined
@@ -579,6 +623,23 @@ export const BoardColumns = ({
     return card === undefined ? "another card" : `${card.repo}#${card.number}`
   }
 
+  const overKeyOf = (id: UniqueIdentifier) => {
+    const overId = String(id)
+    return overId.startsWith(COLUMN_LIST_PREFIX) ? null : overId
+  }
+  /** The column the dragged card `card` is in: the one it is dragged over, or its own. */
+  const draggedColumn = (card: BoardCard) => preview?.column ?? card.column
+  /**
+   * Where the dragged card lands over `overKey` in the column it is in, null for the column's
+   * list: in the place of the card it is over, or for the list, the place it shows in.
+   */
+  const landingIn = (key: string, toColumn: string, overKey: string | null) =>
+    cardLanding(board.cards, visible, {
+      key,
+      toColumn,
+      ...neighboursAfterDrop(shownDuringDrag(toColumn), key, overKey),
+    })
+
   /**
    * Where the dragged card lands when dropped over `over`: in the place of the card it is over
    * in a column that shows it, or entering another column, above or below the card it is over by
@@ -592,12 +653,8 @@ export const BoardColumns = ({
     const card = cardsByKey.get(key)
     const toColumn = targetColumn(over?.id)
     if (card === undefined || over === null || toColumn === undefined) return undefined
-    const overId = String(over.id)
-    const overKey = overId.startsWith(COLUMN_LIST_PREFIX) ? null : overId
-    if (toColumn === (preview?.column ?? card.column)) {
-      const neighbours = neighboursAfterDrop(shownDuringDrag(toColumn), key, overKey)
-      return cardLanding(board.cards, visible, { key, toColumn, ...neighbours })
-    }
+    const overKey = overKeyOf(over.id)
+    if (toColumn === draggedColumn(card)) return landingIn(key, toColumn, overKey)
     const others = shownKeys(toColumn).filter((other) => other !== key)
     const overIndex = overKey === null ? -1 : others.indexOf(overKey)
     const dragged = active.rect.current.translated
@@ -671,10 +728,29 @@ export const BoardColumns = ({
     return found.length > 0 ? found : [{ id: columnUnder.id }]
   }
 
+  const keyboardLanding = useRef<LandingOverItem>(() => undefined)
+  keyboardLanding.current = (key, id) => {
+    const card = cardsByKey.get(key)
+    const toColumn = targetColumn(id)
+    return card === undefined || toColumn !== draggedColumn(card)
+      ? undefined
+      : landingIn(key, toColumn, overKeyOf(id))
+  }
+  // What screen readers hear when a keyboard move finds no other place that way.
+  const [atEdge, setAtEdge] = useState<Announcement | null>(null)
+  const cannotGo = useRef<(key: string, lower: boolean) => void>(() => {})
+  cannotGo.current = (key, lower) =>
+    setAtEdge((current) => ({
+      id: (current?.id ?? 0) + 1,
+      text: `${describe(key)} cannot go ${lower ? "lower" : "higher"}.`,
+    }))
+  const cardKeyboard = cardKeyboardCoordinates(keyboardLanding, cannotGo)
+
   const finish = () => {
     setActiveId(null)
     setOverColumn(null)
     setPreview(null)
+    setAtEdge(null)
     onDragChange(false)
   }
 
@@ -766,7 +842,7 @@ export const BoardColumns = ({
   const behaviours: Record<DragKind, DragBehaviour> = {
     card: {
       collision: cardCollision,
-      keyboard: cardKeyboardCoordinates,
+      keyboard: cardKeyboard,
       announcements: cardAnnouncements,
       over: cardDraggedOver,
       drop: cardDropped,
@@ -911,6 +987,9 @@ export const BoardColumns = ({
             {GRIP_INSTRUCTIONS}
           </p>
         )}
+        <p className="sr-only" aria-live="polite">
+          {atEdge !== null && <span key={atEdge.id}>{atEdge.text}</span>}
+        </p>
         <div
           ref={tabs}
           onScroll={measureTabs}
