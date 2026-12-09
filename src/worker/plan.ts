@@ -194,7 +194,7 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
 
     const seekAround = (seek: RankSeek) => store.neighbourRank(org, target.issue, seek)
     const current = plans.get(planKey(target.issue))
-    const suffix = rankSuffix(target.key)
+    const suffix = rankSuffix(target.issue)
     // A neighbour that shares its rank with another plan leaves no rank between them, and the
     // drop cannot be stored where the user made it.
     const rank =

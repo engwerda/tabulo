@@ -495,8 +495,9 @@ table as it was before the statement (checks S9 and P10 in the import).
 
 Ranks are the one place that reads before it writes: the store reads the neighbouring ranks
 (`read-rank-above.sql`, `read-rank-below.sql`, `read-last-rank.sql`) and then writes. That is the
-rule card order has always had. A rank ends in a suffix of the issue's key (`rankSuffix`), so two
-placements in one gap at once store different ranks. Equal ranks can still exist; the key orders
+rule card order has always had. A rank ends in a suffix that encodes the issue's repository id
+and number (`rankSuffix`), which no other issue's suffix ends, so two placements at once store
+different ranks. Equal ranks can still exist; the key orders
 them the same way for everyone, and a placement that would need a rank between two equal ranks
 answers 409 `plan_changed`. Order is not an invariant; nothing else reads first.
 
@@ -539,7 +540,7 @@ statements against the test D1 in workerd, so the constraints are proven on D1 a
 | `src/worker/sprints.ts` (new) | The sprint endpoints, like `boards.ts` for boards: membership, validation, and the close flow. |
 | `src/worker/epics.ts` | #26 moves today's file to `parsed-epics.ts` and starts this one with epic CRUD; #28 adds the explicit `loadEpics`. |
 | `src/worker/epic-import.ts` (#27) | The one-time importer. #29 deletes it with `parsed-epics.ts` and `epic-links.ts`. |
-| `src/shared/card-order.ts` | Gains `rankBetween(lower, upper, suffix)` and `rankSuffix(key)`, the rank the server stores and the client's optimistic placement shows. `compareCardOrder` sorts planned cards by rank and key, then cards without a plan newest first, for the board and the plan alike. |
+| `src/shared/card-order.ts` | Gains `rankBetween(lower, upper, suffix)` and `rankSuffix(issue)`, the rank the server stores and the client's optimistic placement shows; the client, which knows no repository ids, passes any suffix that does not end in 0. `compareCardOrder` sorts planned cards by rank and key, then cards without a plan newest first, for the board and the plan alike. |
 | `src/worker/card-ranks.ts` | #30 deletes it, and #29 drops the `card_ranks` table; `loadBoard`, `moveCard`, and `createCard` read and write the plan through `PlanStore`. |
 
 ### 3.2 Types

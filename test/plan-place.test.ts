@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { PlaceIssueRequest, PlanItem } from "../src/shared/api.ts"
 import { compareCardOrder } from "../src/shared/card-order.ts"
+import type { FakeIssue } from "./fake-forgejo.ts"
 import { boardIssue, boardRepo } from "./fixtures.ts"
 import {
   backlogPlacement,
@@ -18,11 +19,15 @@ beforeEach(clearPlanTables)
 type Placed = { key: string; plan: { rank: string; sprint: number | null; points: number | null } }
 
 /** A session whose `place` puts `repo#number` in the backlog between two card keys. */
-const placing = async () => {
+const placing = async (issues: ReadonlyArray<FakeIssue> = []) => {
   const org = planOrg()
   org.repos.push(
     boardRepo("old", { archived: true, issues: [boardIssue("old", 7, { title: "Frozen" })] }),
+    boardRepo("worker"),
   )
+  for (const issue of issues) {
+    org.repos.find((repo) => repo.name === issue.repository.name)?.issues.push(issue)
+  }
   const context = await session({ orgs: [org] })
   const place = (
     repo: string,
@@ -118,6 +123,25 @@ describe("POST /api/plan/place", () => {
     ])
 
     expect((await placed(web)).plan.rank).not.toBe((await placed(secret)).plan.rank)
+    expect(await backlog()).toHaveLength(4)
+  })
+
+  it("gives any two issues placed into the same gap at once different ranks", async () => {
+    // The card keys acme/worker#918 and acme/web#1120 hash alike.
+    const { place, placed, backlog } = await placing([
+      boardIssue("worker", 918),
+      boardIssue("web", 1120),
+    ])
+    await placed(await place("api", 1))
+    await placed(await place("api", 2))
+    const between = { afterKey: "acme/api#1", beforeKey: "acme/api#2" }
+
+    const [worker, web] = await Promise.all([
+      place("worker", 918, between),
+      place("web", 1120, between),
+    ])
+
+    expect((await placed(worker)).plan.rank).not.toBe((await placed(web)).plan.rank)
     expect(await backlog()).toHaveLength(4)
   })
 
