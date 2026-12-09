@@ -412,10 +412,12 @@ screen, above it on a narrow one. A member drags an issue from New into the back
 backlog, to place it there, by pointer or by keyboard. An issue's menu puts it at the top or the
 bottom of the backlog, and a New issue's row also adds it at the bottom with one press. The preview
 says where the plan has the issue: a backlog issue's place, such as 3 of 12, or New, with Add to
-backlog, which adds it at the bottom; focus on the button moves to the issue's new place. When a
-refresh no longer lists the issue, the preview says it is no longer in this plan and offers no
-Add to backlog. A non-member sees the same lists, without drag handles or any
-way to place an issue. The page shows a placement at once. It sends the organization's placements
+backlog, which adds it at the bottom; focus on the button moves to the issue's new place, and back
+to the button when the server refuses the add. **Open on board** goes to the issue's card on the
+board while the board shows its repository and column. When a refresh no longer lists the issue,
+the preview says it is no longer in this plan, or, when its repository failed to load, that its
+place could not be refreshed and why, and offers neither Add to backlog nor Open on board. A
+non-member sees the same lists, without drag handles or any way to place an issue. The page shows a placement at once. It sends the organization's placements
 one at a time, in the order the member made them, and names each one's neighbours from the plan of
 the board it was made on as the placements before it left it, so a placement can name an issue that
 an earlier one put in the backlog, and an issue's last move lands last. Another board shows a
