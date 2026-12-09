@@ -614,14 +614,18 @@ export const OverlayRow = ({
   item,
   column,
   showRepo,
+  width,
 }: {
   item: PlanItem
   column: BoardColumn | undefined
   showRepo: boolean
+  /** The width of the list it is over, which it takes instead of its own row's. */
+  width: number | undefined
 }) => (
   <div>
     <div
-      className={`${faceGrid} cursor-grabbing rounded-lg border border-zinc-200 bg-white px-4 py-2.5 shadow-lift ring-1 ring-zinc-900/5 dark:border-zinc-700 dark:bg-zinc-800 dark:ring-white/5`}
+      style={{ width }}
+      className={`${faceGrid} cursor-grabbing rounded-lg border border-zinc-200 bg-white px-4 py-2.5 shadow-lift ring-1 ring-zinc-900/5 transition-[width] duration-150 ease-out dark:border-zinc-700 dark:bg-zinc-800 dark:ring-white/5`}
     >
       <RowFace
         item={item}

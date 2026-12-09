@@ -9,6 +9,7 @@ import {
   DragOverlay,
   type KeyboardCoordinateGetter,
   KeyboardSensor,
+  type Modifier,
   MouseSensor,
   type Over,
   TouchSensor,
@@ -226,6 +227,7 @@ export const PlanSections = ({
     fresh: null,
   })
   const byKeyboard = useRef(false)
+  const backlogList = useRef<HTMLUListElement>(null)
   // The keyboard sensor keeps the coordinate getter it started with, so it reads these here.
   const entering = useRef({ backlogKeys: [] as ReadonlyArray<string>, arrived: false })
   entering.current = {
@@ -346,6 +348,17 @@ export const PlanSections = ({
     return found.length > 0 ? found : [{ id: BACKLOG }]
   }
 
+  /**
+   * Over the backlog, the dragged row takes the backlog's column and width, as the row it will
+   * be there; elsewhere it follows the pointer at its own width.
+   */
+  const intoBacklog: Modifier = ({ transform, active }) => {
+    const start = active?.rect.current.initial
+    const list = backlogList.current
+    if (!overBacklog || start == null || list === null) return transform
+    return { ...transform, x: list.getBoundingClientRect().left - start.left }
+  }
+
   const finish = () => {
     setActiveKey(null)
     setOverBacklog(false)
@@ -437,6 +450,7 @@ export const PlanSections = ({
         >
           <SortableContext items={backlogShown} strategy={verticalListSortingStrategy}>
             <ul
+              ref={backlogList}
               data-plan-list="backlog"
               onFocus={focused("backlog")}
               aria-labelledby="plan-backlog-heading"
@@ -484,12 +498,16 @@ export const PlanSections = ({
           </SortableContext>
         </Section>
       </div>
-      <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }}>
+      <DragOverlay
+        modifiers={[intoBacklog]}
+        dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }}
+      >
         {activeItem === undefined ? null : (
           <OverlayRow
             item={activeItem}
             column={columns.get(activeItem.column)}
             showRepo={showRepo}
+            width={overBacklog ? backlogList.current?.offsetWidth : undefined}
           />
         )}
       </DragOverlay>
