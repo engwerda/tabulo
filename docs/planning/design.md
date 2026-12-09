@@ -756,9 +756,13 @@ export const setPoints: (token: AccessToken, login: string, request: SetPointsRe
   and keep every issue in the closed sprint.
 - **The board's order (issue 3).** `loadBoard` reads one `plansOf` for every card it answers,
   after the repository reads, and sorts each column with `compareCardOrder`; it writes nothing.
-  `moveCard` reads the moved card's plan and its neighbours' plans with one `plansOf`, answers
-  409 when a neighbour has none, and places the card with `PlanStore.place`, `from` and `to` both
-  its current sprint, so a move never changes a sprint. `createCard` places the new issue before
+  `moveCard` already reads each neighbour's issue as the user: `canRead` calls `forgejo.issue`
+  and discards the answer with `Effect.as(true)`. It keeps that answer instead, so the
+  neighbour's column (`layout.columnOf`) and `repository.id` (declared in issue 1) cost no
+  Forgejo request. It answers 409 when a neighbour is not in the destination column, then reads
+  the moved card's and its neighbours' plans with one `plansOf`, answers 409 when a neighbour has
+  none, and places the card with `PlanStore.place`, `from` and `to` both its current sprint, so a
+  move never changes a sprint. `createCard` places the new issue before
   `beforeKey` the same way, with `from: null`.
 - **The board's sprint (issue 7).** `loadBoard` adds `activeSprint` to its first parallel reads.
   The closed listing reads back to
@@ -1338,7 +1342,8 @@ pull request and the README say the order starts over once.
   4. Moving a card to another column keeps its sprint, points, and epic.
   5. Each answers 409 and changes nothing in Forgejo or D1: a neighbour without a plan, a
      neighbour in another column, a neighbour the user cannot read, a `beforeKey` that sorts
-     before `afterKey`, and a card no longer in `fromColumn`.
+     before `afterKey`, and a card no longer in `fromColumn`. A move makes no more Forgejo
+     requests than it does today: the fake Forgejo records one issue read per neighbour.
   6. `POST /api/board/issues` with `beforeKey` set to the column's first planned card answers a
      card whose plan ranks directly before it. With `beforeKey` null, the new issue ranks after
      every other plan and shows first in a column without planned cards. A D1 failure answers
