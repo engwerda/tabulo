@@ -842,7 +842,8 @@ describe("POST /api/board/move", () => {
     ["a repository name over 100 characters", { toColumn: "todo", repo: "a".repeat(101) }],
     ["the moved card as its own neighbour", { toColumn: "todo", afterKey: "acme/api#2" }],
     ["a rank beside a neighbour", { toColumn: "todo", afterKey: "acme/api#1", rank: "a0" }],
-    ["a rank over 200 characters", { toColumn: "todo", rank: "a".repeat(201) }],
+    ["an empty rank", { toColumn: "todo", rank: "" }],
+    ["a rank with a digit outside base 62", { toColumn: "todo", rank: "a0-V" }],
   ])("answers 400 to %s and writes nothing", async (_, body) => {
     const { forgejo, move } = await boardSession()
 
@@ -1300,6 +1301,33 @@ describe("card order", () => {
     expect(tied.status).toBe(409)
     expect(writes(forgejo).slice(start)).toEqual([])
     expect(await planRows()).toEqual(before)
+  })
+
+  it("puts a card back at a rank that many drops into one gap made long, as Undo sends it", async () => {
+    const { move, plan, planFor, backlog } = await orderSession()
+    await plan([
+      ["web", 1],
+      ["api", 1],
+    ])
+    // Each drop lands directly after web#1, above the card dropped there before, so the gap
+    // narrows and the rank grows.
+    let card = { repo: "web", number: 2 }
+    let rank = ""
+    for (let drop = 0; rank.length <= 300; drop++) {
+      card = { repo: drop % 2 === 0 ? "web" : "api", number: 2 }
+      const response = await move({ ...card, toColumn: "todo", afterKey: "acme/web#1" })
+      rank = ((await response.json()) as CardResult).card.plan?.rank ?? ""
+    }
+    const key = `acme/${card.repo}#2`
+    expect(await planFor(key)).toMatchObject({ rank })
+    const order = await backlog()
+    expect(order.slice(0, 2)).toEqual(["acme/web#1", key])
+    await move({ ...card, toColumn: "todo", afterKey: "acme/api#1" })
+
+    const undo = await move({ ...card, toColumn: "todo", rank })
+
+    expect(undo.status).toBe(200)
+    expect(await backlog()).toEqual(order)
   })
 })
 

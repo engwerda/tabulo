@@ -306,12 +306,13 @@ every board.
 column the client showed the card in. `afterKey` and `beforeKey` are the keys of the planned
 cards shown directly above and below the drop, or null; a drop among the cards without a plan
 names the column's last planned card as `afterKey` and null as `beforeKey`. Keys are
-`owner/repo#number`, lowercased, in the request's organization, at most 200 characters. `rank`,
-at most 200 characters, is the rank the card had before a move that Undo takes back; other moves
-send null or leave it out. The server:
+`owner/repo#number`, lowercased, in the request's organization, at most 200 characters. `rank`
+is the rank the card had before a move that Undo takes back: base 62 digits, as many as the plan
+stores, since ranks grow as drops narrow a gap. Other moves send null or leave it out. The
+server:
 
-1. Answers 400 to an invalid key, a `rank` with `afterKey` or `beforeKey`, and 403 unless the
-   user is a member of the organization or if the repository is archived.
+1. Answers 400 to an invalid key or rank, a `rank` with `afterKey` or `beforeKey`, and 403
+   unless the user is a member of the organization or if the repository is archived.
 2. Checks that the user's board is current. If Forgejo has the card in another column than
    `fromColumn` or answers its repository under another full name, because it was renamed or
    transferred, if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
