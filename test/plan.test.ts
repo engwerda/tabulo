@@ -97,7 +97,7 @@ describe("GET /api/plan", () => {
     ])
   })
 
-  it("answers 503 rather than a plan from part of a repository's open issues", async () => {
+  it("names a repository with too many open issues as failed and lists none of them", async () => {
     // At two issues a page, 201 open issues need more than the 100 pages one listing may take.
     const org = planOrg()
     org.repos.push(
@@ -105,14 +105,16 @@ describe("GET /api/plan", () => {
         issues: Array.from({ length: 201 }, (_, index) => boardIssue("huge", index + 1)),
       }),
     )
-    const { get } = await session({ orgs: [org], maxPageSize: 2 })
+    const { get, post } = await session({ orgs: [org], maxPageSize: 2 })
+    await saveDefault(post, ["api", "huge"])
 
-    const response = await get("/api/plan?org=acme")
+    const answer = await plan(await get("/api/plan?org=acme"))
 
-    expect(response.status).toBe(503)
-    expect(await response.json()).toEqual({
-      error: "Too many Forgejo pages for one request; choose fewer repositories",
-    })
+    expect(answer.board.repos).toEqual(["api", "huge"])
+    expect(answer.failedRepos).toEqual([
+      { repo: "huge", message: "Too many open issues for Tabulo to read in one request" },
+    ])
+    expect(answer.items.map((item) => item.key)).toEqual(["acme/api#1", "acme/api#2"])
   })
 
   it("answers a plan with the issue's rank, sprint, estimate, and epic", async () => {

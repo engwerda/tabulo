@@ -12,9 +12,9 @@ import {
   requireMember,
   toBoardCard,
 } from "./board.ts"
-import { readBoardRepos } from "./board-read.ts"
+import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import type { BoardId } from "./board-store.ts"
-import { BoardRequestInvalid, ForgejoNotFound, PageBudgetExhausted, PlanChanged } from "./errors.ts"
+import { BoardRequestInvalid, ForgejoNotFound, PlanChanged } from "./errors.ts"
 import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
 import {
   type PlanIssue,
@@ -26,12 +26,14 @@ import {
   toRepoId,
 } from "./plan-store.ts"
 
+const TOO_MANY_ISSUES = "Too many open issues for Tabulo to read in one request"
+
 const toCardPlan = (plan: StoredPlan): CardPlan => ({ ...plan, epic: null })
 
 /**
  * The board's plan: every open issue of its repositories that the user can read, whatever
  * columns the board hides, with its plan or null. Reads the board as `loadBoard` does and writes
- * nothing; a listing that needs more than 100 pages answers PageBudgetExhausted.
+ * nothing.
  */
 export const loadPlan = (
   token: AccessToken,
@@ -39,12 +41,14 @@ export const loadPlan = (
 ) =>
   Effect.gen(function* () {
     const { board, layout, viewerCanArrange, listed } = yield* openBoard(token, query)
-    const results = yield* readBoardRepos(token, query.org, board.repos, null, listed)
-    // A plan from part of a listing would show planned issues as missing, so a listing that needs
-    // more than 100 pages answers 503, as labels do.
-    if (results.some((result) => result._tag === "Loaded" && !result.complete)) {
-      return yield* new PageBudgetExhausted()
-    }
+    // Part of a repository's issues would show its other planned issues as missing, so a
+    // repository whose listing needs more than 100 pages fails on its own.
+    const results = (yield* readBoardRepos(token, query.org, board.repos, null, listed)).map(
+      (result): RepoIssues =>
+        result._tag === "Loaded" && !result.complete
+          ? { _tag: "Failed", name: result.repo.name, message: TOO_MANY_ISSUES }
+          : result,
+    )
     const issues = results.flatMap((result) =>
       result._tag === "Loaded"
         ? result.issues.map((issue) => ({

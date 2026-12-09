@@ -427,10 +427,10 @@ holds every column in the board's order, hidden ones included. No sprint or epic
 
 `GET /api/plan` answers 404 when Forgejo does not show the organization to the user, and 404
 with the code `board_not_found` when the organization has no such board. It reads the board's
-repositories as `GET /api/board` does and answers `board` and `failedRepos` the same way. When a
-repository's open issues need more than 100 pages, it answers HTTP 503 with
-`{ error: "Too many Forgejo pages for one request; choose fewer repositories" }` instead of a
-plan that leaves part of them out. It writes nothing.
+repositories as `GET /api/board` does and answers `board` and `failedRepos` the same way. A
+repository whose open issues need more than 100 pages is in `failedRepos` with the message "Too
+many open issues for Tabulo to read in one request", and none of its issues is an item, because
+part of them would show its other planned issues as missing. It writes nothing.
 
 `POST /api/plan/place` takes `{ org, repo, number, fromSprint, toSprint, afterKey, beforeKey }`.
 `fromSprint` is the planned or active sprint the client showed the issue in, or null for the
