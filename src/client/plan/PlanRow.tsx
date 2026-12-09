@@ -29,6 +29,7 @@ import {
 } from "../ui/icons.tsx"
 import { LabelList } from "../ui/LabelChip.tsx"
 import { Popover, touchTarget } from "../ui/primitives.tsx"
+import type { FocusedItems } from "../ui/use-focus-follows.ts"
 import { type BacklogEnd, type PlanListId, planItemRef } from "./plan-view.ts"
 
 /**
@@ -49,8 +50,22 @@ const ROW_LINK = "a[data-row-link]"
 export const rowOf = (key: string) =>
   document.querySelector<HTMLElement>(`[data-plan-key="${CSS.escape(key)}"]`)
 
-export const focusRow = (key: string) =>
-  rowOf(key)?.querySelector<HTMLElement>(ROW_LINK)?.focus({ preventScroll: true })
+const rowLink = (key: string) => rowOf(key)?.querySelector<HTMLElement>(ROW_LINK) ?? null
+
+export const focusRow = (key: string) => rowLink(key)?.focus({ preventScroll: true })
+
+/**
+ * An issue that a refresh moves to the other list remounts, closing its menu; keyboard focus on
+ * its row or in its menu follows it to its row there.
+ */
+export const PLAN_ROWS: FocusedItems = {
+  keyOf: (focused) =>
+    focused.closest("[data-plan-key]")?.getAttribute("data-plan-key") ??
+    // A row's menu renders outside the row.
+    focused.closest("[data-plan-menu]")?.getAttribute("data-plan-menu") ??
+    null,
+  linkOf: rowLink,
+}
 
 /** The row link at `index` of the list beside `list`, or its last one, when that is shorter. */
 const besideLink = (list: HTMLElement, index: number, step: 1 | -1) => {
@@ -142,7 +157,7 @@ const RowMenu = ({
       }
     >
       {(close) => (
-        <div role="menu" aria-label={`Actions for ${name}`}>
+        <div role="menu" aria-label={`Actions for ${name}`} data-plan-menu={item.key}>
           <button
             type="button"
             role="menuitem"

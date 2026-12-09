@@ -1,12 +1,6 @@
-import {
-  type PointerEvent as ReactPointerEvent,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react"
+import { type PointerEvent as ReactPointerEvent, useCallback, useRef, useState } from "react"
 import type { Board, BoardCard } from "../../shared/api.ts"
+import { type FocusedItems, useFocusFollows } from "../ui/use-focus-follows.ts"
 import {
   type BoardActivity,
   type BoardSeen,
@@ -66,56 +60,14 @@ export const useColumnsInUse = () => {
 
 const CARD_LINK = "a[data-card-link]"
 
-/**
- * When changes land and the redraw removed the focused card's link, as a card that changes
- * column remounts, focus goes to that card's new link if the board still shows it.
- */
-const useCardFocusKept = (shown: Board | undefined) => {
-  const focused = useRef<{ readonly key: string; readonly link: Element } | null>(null)
-  useEffect(() => {
-    // Only keyboard focus follows the card: focusing a mouse user's card again would scroll the
-    // board under the pointer.
-    const focusIn = (event: FocusEvent) => {
-      const link =
-        event.target instanceof Element &&
-        event.target.matches(CARD_LINK) &&
-        event.target.matches(":focus-visible")
-          ? event.target
-          : null
-      const key = link?.closest("[data-card-key]")?.getAttribute("data-card-key")
-      focused.current = link === null || key == null ? null : { key, link }
-    }
-    // Clicking away leaves focus on the page with the link still there; only a removed link is
-    // remembered, whether or not the browser reports its removal as a focus change.
-    const focusOut = (event: FocusEvent) => {
-      if (event.relatedTarget !== null) return
-      const link = event.target
-      queueMicrotask(() => {
-        if (focused.current?.link === link && focused.current.link.isConnected) {
-          focused.current = null
-        }
-      })
-    }
-    document.addEventListener("focusin", focusIn)
-    document.addEventListener("focusout", focusOut)
-    return () => {
-      document.removeEventListener("focusin", focusIn)
-      document.removeEventListener("focusout", focusOut)
-    }
-  }, [])
-  const previous = useRef(shown)
-  useLayoutEffect(() => {
-    const landed = previous.current !== shown
-    previous.current = shown
-    const last = focused.current
-    if (last === null || last.link.isConnected) return
-    focused.current = null
-    const active = document.activeElement
-    if (!landed || (active !== null && active !== document.body)) return
-    document
-      .querySelector<HTMLElement>(`[data-card-key="${CSS.escape(last.key)}"] ${CARD_LINK}`)
-      ?.focus()
-  })
+/** A card that changes column remounts, so keyboard focus follows its link to the new column. */
+const CARDS: FocusedItems = {
+  keyOf: (focused) =>
+    focused.matches(CARD_LINK)
+      ? (focused.closest("[data-card-key]")?.getAttribute("data-card-key") ?? null)
+      : null,
+  linkOf: (key) =>
+    document.querySelector<HTMLElement>(`[data-card-key="${CSS.escape(key)}"] ${CARD_LINK}`),
 }
 
 /**
@@ -139,7 +91,7 @@ export const useHeldBoard = (
   const told = nextSeen(seen, now, live, visible)
   if (told !== seen) setSeen(told)
 
-  useCardFocusKept(shown)
+  useFocusFollows(shown, CARDS)
   const land = useCallback(() => setHold(landHold), [])
   return { shown, waiting: shown !== live, announcement: told.announcement, land }
 }

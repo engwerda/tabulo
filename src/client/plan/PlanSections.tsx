@@ -25,7 +25,8 @@ import { previewSection } from "../issue/use-issue-preview.tsx"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
 import { cardClass } from "../ui/primitives.tsx"
-import { OverlayRow, type RowActions, rowOf, SortableRow } from "./PlanRow.tsx"
+import { useFocusFollows } from "../ui/use-focus-follows.ts"
+import { OverlayRow, PLAN_ROWS, type RowActions, rowOf, SortableRow } from "./PlanRow.tsx"
 import {
   dropIndex,
   dropNeighbours,
@@ -217,6 +218,7 @@ export const PlanSections = ({
       keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] },
     }),
   )
+  useFocusFollows(lists, PLAN_ROWS)
   const [activeKey, setActiveKey] = useState<string | null>(null)
   const [overBacklog, setOverBacklog] = useState(false)
   // A New issue dragged over the backlog shows there, so the backlog opens a gap where it lands.
