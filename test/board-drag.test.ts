@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest"
 import {
   type CardMove,
+  cardLanding,
+  columnItems,
+  landingSlot,
   neighboursAfterDrop,
   plannedMove,
   previewKeys,
@@ -98,6 +101,146 @@ describe("the neighbours a card drop names", () => {
     expect(plannedMove(cards, drop("a", "review", "z", null))).toEqual(
       drop("a", "review", null, null),
     )
+  })
+})
+
+const anyCard = () => true
+const land = (
+  key: string,
+  toColumn: string,
+  afterKey: string | null,
+  beforeKey: string | null,
+  visible: (card: BoardCard) => boolean = anyCard,
+  list: ReadonlyArray<BoardCard> = cards,
+) => cardLanding(list, visible, drop(key, toColumn, afterKey, beforeKey))
+
+describe("where a dropped card lands", () => {
+  it("snaps a drop among the cards without a plan to directly after the column's last planned card", () => {
+    expect(land("z", "todo", "x", "y")).toEqual({
+      move: drop("z", "todo", "b", null),
+      index: 2,
+      above: "b",
+    })
+  })
+
+  it("leaves the column's last planned card where it is when it is dropped among the cards without a plan", () => {
+    expect(land("b", "todo", "x", "y")).toEqual({ move: null, index: 1, above: "a" })
+    expect(land("b", "todo", "y", null)).toEqual({ move: null, index: 1, above: "a" })
+  })
+
+  it("moves an earlier planned card dropped there to directly after the last planned card", () => {
+    expect(land("a", "todo", "x", "y")).toEqual({
+      move: drop("a", "todo", "b", null),
+      index: 1,
+      above: "b",
+    })
+  })
+
+  it("leaves a card dropped in its own place where it is", () => {
+    expect(land("a", "todo", null, "b").move).toBeNull()
+    expect(land("x", "todo", "b", "y").move).toBeNull()
+    expect(land("y", "todo", "x", null).move).toBeNull()
+  })
+
+  it("plans a card without a plan dropped elsewhere among them, directly after the last planned card", () => {
+    expect(land("y", "todo", "b", "x")).toEqual({
+      move: drop("y", "todo", "b", null),
+      index: 2,
+      above: "b",
+    })
+    expect(land("x", "todo", "y", null)).toEqual({
+      move: drop("x", "todo", "b", null),
+      index: 2,
+      above: "b",
+    })
+  })
+
+  it("judges a planned card's place by every planned card, also those the filters hide", () => {
+    const hidingA = (each: BoardCard) => each.key !== "a"
+    // b already follows a, which the filters hide, so nothing moves.
+    expect(land("b", "todo", "y", null, hidingA)).toEqual({ move: null, index: 0, above: null })
+    const hidingB = (each: BoardCard) => each.key !== "b"
+    // a goes after b, which the filters hide, so it shows where it was.
+    expect(land("a", "todo", "y", null, hidingB)).toEqual({
+      move: drop("a", "todo", "b", null),
+      index: 0,
+      above: null,
+    })
+  })
+
+  it("lands a card in an empty column or one without planned cards at its top", () => {
+    expect(land("a", "review", "z", null)).toEqual({
+      move: drop("a", "review", null, null),
+      index: 0,
+      above: null,
+    })
+    expect(land("x", "done", null, null)).toEqual({
+      move: drop("x", "done", null, null),
+      index: 0,
+      above: null,
+    })
+  })
+
+  it("shows the pointer's place for a move the server will refuse, as with tied ranks", () => {
+    const tied = [card("a", "todo", "a0"), card("b", "todo", "a0"), card("z", "review", null)]
+    expect(land("z", "todo", "a", "b", anyCard, tied)).toEqual({
+      move: drop("z", "todo", "a", "b"),
+      index: 1,
+      above: "a",
+    })
+  })
+})
+
+const arrayMove = (items: ReadonlyArray<string>, from: number, to: number) => {
+  const moved = items.filter((_, index) => index !== from)
+  return [...moved.slice(0, to), items[from] ?? "", ...moved.slice(to)]
+}
+const planned = (key: string) => cards.some((each) => each.key === key && each.plan !== null)
+
+describe("the divider above a column's cards without a plan", () => {
+  it("sits above the first card without a plan when a planned card is above it", () => {
+    expect(columnItems("todo", ["a", "b", "x", "y"], planned, null)).toEqual([
+      "a",
+      "b",
+      "divider:todo",
+      "x",
+      "y",
+    ])
+  })
+
+  it("stays out of a column with only one kind of card", () => {
+    expect(columnItems("todo", ["a", "b"], planned, null)).toEqual(["a", "b"])
+    expect(columnItems("review", ["x", "z"], planned, null)).toEqual(["x", "z"])
+  })
+
+  it("counts a card dragged into the column as planned, and one dragged in its own as it is", () => {
+    const fromReview = { key: "z", from: "review" }
+    expect(columnItems("todo", ["a", "z", "x"], planned, fromReview)).toEqual([
+      "a",
+      "z",
+      "divider:todo",
+      "x",
+    ])
+    expect(columnItems("todo", ["a", "x", "y"], planned, { key: "x", from: "todo" })).toEqual([
+      "a",
+      "divider:todo",
+      "x",
+      "y",
+    ])
+  })
+
+  it("moves along with the gap, so the dragged card shows above it where it lands", () => {
+    const items = columnItems("todo", ["a", "b", "x", "y"], planned, null)
+    const show = (key: string, afterKey: string | null, beforeKey: string | null) =>
+      arrayMove(
+        items,
+        items.indexOf(key),
+        landingSlot(items, key, land(key, "todo", afterKey, beforeKey)),
+      )
+    expect(show("y", "b", "x")).toEqual(["a", "b", "y", "divider:todo", "x"])
+    expect(show("x", "a", "b")).toEqual(["a", "x", "b", "divider:todo", "y"])
+    expect(show("a", "x", "y")).toEqual(["b", "a", "divider:todo", "x", "y"])
+    expect(show("b", "x", "y")).toEqual(items)
   })
 })
 

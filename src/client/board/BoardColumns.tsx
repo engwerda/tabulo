@@ -21,6 +21,7 @@ import {
   arrayMove,
   horizontalListSortingStrategy,
   SortableContext,
+  type SortingStrategy,
   sortableKeyboardCoordinates,
   useSortable,
   verticalListSortingStrategy,
@@ -49,10 +50,14 @@ import { buttonClass, Segmented } from "../ui/primitives.tsx"
 import { type CardActions, ColumnDot, OverlayCard, SortableCard } from "./BoardCardView.tsx"
 import {
   type CardMove,
+  cardLanding,
   columnCards,
+  columnItems,
   type DragPreview,
+  isDivider,
+  type Landing,
+  landingSlot,
   neighboursAfterDrop,
-  plannedMove,
   previewKeys,
 } from "./board-view.ts"
 
@@ -105,12 +110,28 @@ const besideColumn = (
 }
 
 /**
+ * The sensor context without the columns' dividers, which are sortable only so the gap moves
+ * them along; a card never lands on one.
+ */
+const withoutDividers = (context: SensorContext): SensorContext => {
+  const containers = context.droppableContainers
+  const Containers = containers.constructor as new (
+    entries: Iterable<[UniqueIdentifier, unknown]>,
+  ) => typeof containers
+  return {
+    ...context,
+    droppableContainers: new Containers([...containers].filter(([id]) => !isDivider(id))),
+  }
+}
+
+/**
  * Left and right move a picked-up card one column at a time, collapsed columns included, to the
- * top of that column. Up and down move it within a column as the sortable list does.
+ * top of that column. Up and down move it from card to card within a column as the sortable list
+ * does.
  */
 const cardKeyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
   if (event.code !== "ArrowLeft" && event.code !== "ArrowRight") {
-    return sortableKeyboardCoordinates(event, args)
+    return sortableKeyboardCoordinates(event, { ...args, context: withoutDividers(args.context) })
   }
   const beside = besideColumn(event, args.context, (id) =>
     String(id).startsWith(COLUMN_LIST_PREFIX),
@@ -235,7 +256,10 @@ type BoardColumnsProps = {
 type ColumnProps = {
   readonly index: number
   readonly column: BoardColumn
-  readonly cards: ReadonlyArray<BoardCard>
+  /** Its cards' keys as shown, with the divider above its cards without a plan. */
+  readonly items: ReadonlyArray<string>
+  /** Shows the dragged card where it lands, as `landingSlot` puts it among `items`. */
+  readonly strategy: SortingStrategy
   /** How many cards pass the filters, not counting a card dragged in from another column. */
   readonly shown: number
   readonly total: number
@@ -275,7 +299,8 @@ const revealOnHover =
 const Column = ({
   index,
   column,
-  cards,
+  items,
+  strategy,
   shown,
   total,
   highlighted,
@@ -390,7 +415,7 @@ const Column = ({
           </button>
         </span>
       </header>
-      <SortableContext items={cards.map((card) => card.key)} strategy={verticalListSortingStrategy}>
+      <SortableContext items={[...items]} strategy={strategy}>
         <ul
           ref={droppable.setNodeRef}
           className="scroll-thin flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1.5 pt-1.5 pb-2"
@@ -450,6 +475,29 @@ const OverlayColumn = ({
 
 const overlayColumnSurface =
   "rotate-1 cursor-grabbing bg-zinc-100 shadow-lift ring-1 ring-zinc-900/5 dark:bg-zinc-900 dark:ring-white/5"
+
+/**
+ * Where a column's cards without a plan start, below its planned cards. It is sortable, never a
+ * drop target, so the gap a drag opens moves it along with the cards.
+ */
+const PlanDivider = ({ id }: { id: string }) => {
+  const sortable = useSortable({ id, disabled: { draggable: true, droppable: false } })
+  return (
+    <li
+      ref={sortable.setNodeRef}
+      title="These cards have no place in the plan yet. Drag one above this line to give it one."
+      style={{
+        transform: DndCSS.Translate.toString(sortable.transform),
+        transition: sortable.transition,
+      }}
+      className="flex select-none items-center gap-2 px-1 py-1 text-2xs font-medium text-zinc-500 dark:text-zinc-400"
+    >
+      <span aria-hidden="true" className="h-px w-3 shrink-0 bg-zinc-300/80 dark:bg-zinc-700/80" />
+      <span className="truncate">Not in the plan yet, newest first</span>
+      <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-zinc-300/80 dark:bg-zinc-700/80" />
+    </li>
+  )
+}
 
 const EmptyColumn = ({ filtered, column }: { filtered: boolean; column: BoardColumn }) => (
   <li className="px-3 py-5 text-center text-xs text-zinc-600 dark:text-zinc-400">
@@ -524,17 +572,67 @@ export const BoardColumns = ({
     const card = cardsByKey.get(String(id))
     return card === undefined ? "the card" : `${card.repo}#${card.number} ${card.title}`
   }
+  const reference = (key: string) => {
+    const card = cardsByKey.get(key)
+    return card === undefined ? "another card" : `${card.repo}#${card.number}`
+  }
+
+  /**
+   * Where the dragged card lands when dropped over `over`: in the place of the card it is over
+   * in a column that shows it, or entering another column, above or below the card it is over by
+   * where the dragged card's middle is.
+   */
+  const landingOver = (
+    active: DragOverEvent["active"],
+    over: DragOverEvent["over"],
+  ): Landing | undefined => {
+    const key = String(active.id)
+    const card = cardsByKey.get(key)
+    const toColumn = targetColumn(over?.id)
+    if (card === undefined || over === null || toColumn === undefined) return undefined
+    const overId = String(over.id)
+    const overKey = overId.startsWith(COLUMN_LIST_PREFIX) ? null : overId
+    if (toColumn === (preview?.column ?? card.column)) {
+      const neighbours = neighboursAfterDrop(shownDuringDrag(toColumn), key, overKey)
+      return cardLanding(board.cards, visible, { key, toColumn, ...neighbours })
+    }
+    const others = shownKeys(toColumn).filter((other) => other !== key)
+    const overIndex = overKey === null ? -1 : others.indexOf(overKey)
+    const dragged = active.rect.current.translated
+    const below = dragged !== null && dragged.top > over.rect.top + over.rect.height / 2
+    const index = overIndex === -1 ? others.length : overIndex + (below ? 1 : 0)
+    return cardLanding(board.cards, visible, {
+      key,
+      toColumn,
+      afterKey: others[index - 1] ?? null,
+      beforeKey: others[index] ?? null,
+    })
+  }
+
+  /** "to the top of Todo", or "in Todo, after api#12". */
+  const landingPlace = ({ move, above }: Landing & { move: CardMove }) =>
+    above === null
+      ? `to the top of ${columnTitle(move.toColumn)}`
+      : `in ${columnTitle(move.toColumn)}, after ${reference(above)}`
 
   const cardAnnouncements: Announcements = {
     onDragStart: ({ active }) => `Picked up ${describe(active.id)}.`,
-    onDragOver: ({ active, over }) =>
-      over === null
-        ? `${describe(active.id)} is not over a column.`
-        : `${describe(active.id)} is over ${columnTitle(targetColumn(over.id))}.`,
-    onDragEnd: ({ active, over }) =>
-      over === null
-        ? `${describe(active.id)} was dropped outside the board and did not move.`
-        : `${describe(active.id)} was dropped in ${columnTitle(targetColumn(over.id))}.`,
+    onDragOver: ({ active, over }) => {
+      const landing = landingOver(active, over)
+      if (landing === undefined) return `${describe(active.id)} is not over a column.`
+      return landing.move === null
+        ? `${describe(active.id)} stays where it is.`
+        : `${describe(active.id)} will go ${landingPlace({ ...landing, move: landing.move })}.`
+    },
+    onDragEnd: ({ active, over }) => {
+      const landing = landingOver(active, over)
+      if (landing === undefined) {
+        return `${describe(active.id)} was dropped outside the board and did not move.`
+      }
+      return landing.move === null
+        ? `${describe(active.id)} was dropped where it was and did not move.`
+        : `${describe(active.id)} was dropped ${landingPlace({ ...landing, move: landing.move })}.`
+    },
     onDragCancel: ({ active }) => `Moving ${describe(active.id)} was cancelled.`,
   }
 
@@ -556,7 +654,12 @@ export const BoardColumns = ({
       // A list is inset from its column by the column's padding and the gap between columns.
       return rect !== undefined && point.x >= rect.left - 14 && point.x <= rect.right + 14
     })
-    if (columnUnder === undefined) return closestCorners(args)
+    if (columnUnder === undefined) {
+      return closestCorners({
+        ...args,
+        droppableContainers: args.droppableContainers.filter(({ id }) => !isDivider(id)),
+      })
+    }
     const column = String(columnUnder.id).slice(COLUMN_LIST_PREFIX.length)
     if (collapsed.has(column)) return [{ id: columnUnder.id }]
     const inColumn = args.droppableContainers.filter(
@@ -578,46 +681,23 @@ export const BoardColumns = ({
     const card = cardsByKey.get(key)
     const toColumn = targetColumn(over?.id)
     setOverColumn(toColumn ?? null)
-    if (card === undefined || over === null || toColumn === undefined) return
+    if (card === undefined || toColumn === undefined) return
     if (toColumn === (preview?.column ?? card.column)) return
     if (toColumn === card.column) {
       setPreview(null)
       return
     }
-    const others = shownKeys(toColumn).filter((other) => other !== key)
-    const overIndex = others.indexOf(String(over.id))
-    const dragged = active.rect.current.translated
-    const below = dragged !== null && dragged.top > over.rect.top + over.rect.height / 2
-    setPreview({
-      key,
-      column: toColumn,
-      index: overIndex === -1 ? others.length : overIndex + (below ? 1 : 0),
-    })
+    const landing = landingOver(active, over)
+    if (landing !== undefined) setPreview({ key, column: toColumn, index: landing.index })
   }
 
   const cardDropped = ({ active, over }: DragEndEvent) => {
     const key = String(active.id)
-    const card = cardsByKey.get(key)
-    const toColumn = targetColumn(over?.id)
-    const keys = toColumn === undefined ? [] : shownDuringDrag(toColumn)
+    const landing = landingOver(active, over)
     finish()
-    if (card === undefined || over === null || toColumn === undefined) return
-    const overId = String(over.id)
-    const neighbours = neighboursAfterDrop(
-      keys,
-      key,
-      overId.startsWith(COLUMN_LIST_PREFIX) ? null : overId,
-    )
-    if (toColumn === card.column) {
-      const unchanged = neighboursAfterDrop(shownKeys(card.column), key, null)
-      if (
-        unchanged.afterKey === neighbours.afterKey &&
-        unchanged.beforeKey === neighbours.beforeKey
-      ) {
-        return
-      }
-    }
-    onMove(plannedMove(board.cards, { key, toColumn, ...neighbours }))
+    if (landing?.move == null) return
+    const toColumn = landing.move.toColumn
+    onMove(landing.move)
     requestAnimationFrame(() => {
       if (collapsed.has(toColumn)) {
         // The card is hidden in the collapsed column, so the keyboard lands on its rail.
@@ -632,6 +712,36 @@ export const BoardColumns = ({
           ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" })
       }
     })
+  }
+
+  const isPlanned = (key: string) => cardsByKey.get(key)?.plan != null
+  const draggedCard = activeId === null ? undefined : cardsByKey.get(activeId)
+  const dragged =
+    draggedCard === undefined ? null : { key: draggedCard.key, from: draggedCard.column }
+  /**
+   * The column's sorting, which opens the gap where the dragged card lands rather than where the
+   * pointer is, so what the drag shows is what the drop does.
+   */
+  const landingStrategy = (column: string, items: ReadonlyArray<string>): SortingStrategy => {
+    let last: { readonly over: number; readonly slot: number } | null = null
+    const slot = (activeIndex: number, overIndex: number) => {
+      const key = items[activeIndex]
+      if (key === undefined || draggedCard === undefined) return overIndex
+      const overKey = items[overIndex] ?? null
+      const neighbours = neighboursAfterDrop(
+        items.filter((item) => !isDivider(item)),
+        key,
+        overKey,
+      )
+      const landing = cardLanding(board.cards, visible, { key, toColumn: column, ...neighbours })
+      return landingSlot(items, key, landing)
+    }
+    return (args) => {
+      if (last?.over !== args.overIndex) {
+        last = { over: args.overIndex, slot: slot(args.activeIndex, args.overIndex) }
+      }
+      return verticalListSortingStrategy({ ...args, overIndex: last.slot })
+    }
   }
 
   const isCollapsed = (key: string) => collapsed.has(key) && composing !== key
@@ -856,16 +966,17 @@ export const BoardColumns = ({
             <SortableContext items={columnIds} strategy={horizontalListSortingStrategy}>
               {board.columns.map((column, index) => {
                 const all = columnCards(board.cards, column.key)
-                const cards = shownDuringDrag(column.key).flatMap(
-                  (key) => cardsByKey.get(key) ?? [],
-                )
+                const keys = shownDuringDrag(column.key)
+                const cards = keys.flatMap((key) => cardsByKey.get(key) ?? [])
+                const items = columnItems(column.key, keys, isPlanned, dragged)
                 const isComposing = composing === column.key
                 return (
                   <Column
                     key={column.key}
                     index={index}
                     column={column}
-                    cards={cards}
+                    items={items}
+                    strategy={landingStrategy(column.key, items)}
                     shown={cards.length}
                     total={all.length + (cards.length - all.filter(visible).length)}
                     highlighted={activeId !== null && overColumn === column.key}
@@ -897,21 +1008,26 @@ export const BoardColumns = ({
                     {cards.length === 0 && !isComposing && (
                       <EmptyColumn filtered={filtered && all.length > 0} column={column} />
                     )}
-                    {cards.map((card, position) => (
-                      <SortableCard
-                        key={card.key}
-                        tabbable={position === 0}
-                        card={card}
-                        columns={board.columns}
-                        viewerCanArrange={board.viewerCanArrange}
-                        viewer={viewer}
-                        showRepo={showRepo}
-                        selected={selectedKey === card.key}
-                        actions={actions}
-                        hrefBase={hrefBase}
-                        saving={saving.has(card.key)}
-                      />
-                    ))}
+                    {items.map((item) => {
+                      const card = cardsByKey.get(item)
+                      return card === undefined ? (
+                        <PlanDivider key={item} id={item} />
+                      ) : (
+                        <SortableCard
+                          key={card.key}
+                          tabbable={card.key === cards[0]?.key}
+                          card={card}
+                          columns={board.columns}
+                          viewerCanArrange={board.viewerCanArrange}
+                          viewer={viewer}
+                          showRepo={showRepo}
+                          selected={selectedKey === card.key}
+                          actions={actions}
+                          hrefBase={hrefBase}
+                          saving={saving.has(card.key)}
+                        />
+                      )
+                    })}
                   </Column>
                 )
               })}

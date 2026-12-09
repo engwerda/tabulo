@@ -199,19 +199,19 @@ const NEW_PLAN = { sprint: null, points: null, epic: null } as const
 
 /**
  * The card's plan once the server has applied `move`, ranked by `optimisticRank` among the
- * board's planned cards. Undefined when the move does not fit the board, as the server then
+ * planned cards of `cards`. Undefined when the move does not fit them, as the server then
  * answers 409: a neighbour without a plan or in another column, or no rank that fits.
  */
-const movedPlan = (board: Board, move: CardMove): CardPlan | undefined => {
-  const moved = board.cards.find((card) => card.key === move.key)
+const movedPlan = (cards: ReadonlyArray<BoardCard>, move: CardMove): CardPlan | undefined => {
+  const moved = cards.find((card) => card.key === move.key)
   if (moved === undefined) return undefined
-  const others = board.cards.flatMap(
+  const others = cards.flatMap(
     (card): Array<RankedKey> =>
       card.plan === null || card.key === move.key ? [] : [{ key: card.key, rank: card.plan.rank }],
   )
   const neighbour = (key: string | null) => {
     if (key === null) return null
-    const card = board.cards.find((each) => each.key === key && each.column === move.toColumn)
+    const card = cards.find((each) => each.key === key && each.column === move.toColumn)
     return card?.plan == null ? undefined : { key, rank: card.plan.rank }
   }
   const after = neighbour(move.afterKey)
@@ -220,6 +220,116 @@ const movedPlan = (board: Board, move: CardMove): CardPlan | undefined => {
   const current = move.rank ?? moved.plan?.rank ?? null
   const rank = optimisticRank(others, { after, before, current })
   return rank === undefined ? undefined : { ...(moved.plan ?? NEW_PLAN), rank }
+}
+
+/**
+ * The planned cards directly above and below a planned card in its column, of every card
+ * whatever the filters show.
+ */
+const plannedAround = (cards: ReadonlyArray<BoardCard>, card: BoardCard) => {
+  const planned = columnCards(cards, card.column).filter((each) => each.plan !== null)
+  const at = planned.findIndex((each) => each.key === card.key)
+  return { above: planned[at - 1]?.key ?? null, below: planned[at + 1]?.key ?? null }
+}
+
+/**
+ * Where a dropped card lands, and what screen readers hear about it: the move it makes, or null
+ * when it stays where it is, its index among the cards its column then shows, and the shown card
+ * directly above it there.
+ */
+export type Landing = {
+  readonly move: CardMove | null
+  readonly index: number
+  readonly above: string | null
+}
+
+/**
+ * Where a card lands when dropped with `drop`'s neighbours, the cards shown directly above and
+ * below the drop, as `plannedMove` turns them into planned ones. It stays where it is when it is
+ * dropped in its own place, or when a planned card lands between the planned cards it already
+ * sits between, as a drop among its column's cards without a plan does for the column's last
+ * planned card: a request would only move it past issues that other columns and the backlog
+ * hold. `visible` is the board's filters.
+ */
+export const cardLanding = (
+  cards: ReadonlyArray<BoardCard>,
+  visible: (card: BoardCard) => boolean,
+  drop: CardMove,
+): Landing => {
+  const shown = (list: ReadonlyArray<BoardCard>, column: string) =>
+    columnCards(list, column)
+      .filter(visible)
+      .map((card) => card.key)
+  const at = (keys: ReadonlyArray<string>, move: CardMove | null): Landing => {
+    const index = keys.indexOf(drop.key)
+    return { move, index, above: keys[index - 1] ?? null }
+  }
+  const card = cards.find((each) => each.key === drop.key)
+  if (card === undefined) return at([], null)
+  const stay = at(shown(cards, card.column), null)
+  if (drop.toColumn === card.column) {
+    const own = neighboursAfterDrop(shown(cards, card.column), card.key, null)
+    if (own.afterKey === drop.afterKey && own.beforeKey === drop.beforeKey) return stay
+  }
+  const move = plannedMove(cards, drop)
+  if (drop.toColumn === card.column && card.plan !== null) {
+    const { above, below } = plannedAround(cards, card)
+    if (
+      move.afterKey !== null
+        ? move.afterKey === above
+        : move.beforeKey === null || move.beforeKey === below
+    ) {
+      return stay
+    }
+  }
+  const plan = movedPlan(cards, move)
+  if (plan === undefined) {
+    // The server refuses the move, so the card shows where the pointer put it until it does.
+    const others = shown(cards, move.toColumn).filter((key) => key !== drop.key)
+    const index = drop.afterKey === null ? 0 : others.indexOf(drop.afterKey) + 1
+    return at([...others.slice(0, index), drop.key, ...others.slice(index)], move)
+  }
+  const landed = cards.map((each) =>
+    each.key === drop.key ? { ...each, column: move.toColumn, plan } : each,
+  )
+  return at(shown(landed, move.toColumn), move)
+}
+
+/** The divider a column shows above its first card without a plan, among its sortable items. */
+export const DIVIDER_PREFIX = "divider:"
+
+export const isDivider = (id: string | number) => String(id).startsWith(DIVIDER_PREFIX)
+
+/**
+ * A column's sortable items: `keys`, its cards as shown, with the divider before the first card
+ * without a plan when a planned card is above it. The dragged card counts as planned in a column
+ * it is dragged into, since every move gives it a plan.
+ */
+export const columnItems = (
+  column: string,
+  keys: ReadonlyArray<string>,
+  planned: (key: string) => boolean,
+  dragged: { readonly key: string; readonly from: string } | null,
+): ReadonlyArray<string> => {
+  const first = keys.findIndex(
+    (key) => !planned(key) && !(key === dragged?.key && dragged.from !== column),
+  )
+  return first > 0 ? [...keys.slice(0, first), DIVIDER_PREFIX + column, ...keys.slice(first)] : keys
+}
+
+/**
+ * The index in `items`, a column's sortable items, that moves the dragged card `key` to where
+ * `landing` puts it: as an array move from where it is shown, above the divider for a move, since
+ * every move gives it a plan.
+ */
+export const landingSlot = (
+  items: ReadonlyArray<string>,
+  key: string,
+  landing: Landing,
+): number => {
+  if (landing.move === null) return items.indexOf(key)
+  const others = items.filter((item) => item !== key)
+  return landing.above === null ? 0 : others.indexOf(landing.above) + 1
 }
 
 /**
@@ -244,7 +354,7 @@ export const undoMove = (cards: ReadonlyArray<BoardCard>, card: BoardCard): Card
  * Unchanged when the move does not fit the board.
  */
 export const applyMove = (board: Board, move: CardMove, now: string): Board => {
-  const plan = movedPlan(board, move)
+  const plan = movedPlan(board.cards, move)
   if (plan === undefined) return board
   const closed = move.toColumn === "done"
   return replaceCard(board, move.key, (card) => ({
