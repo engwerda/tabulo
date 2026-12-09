@@ -182,6 +182,21 @@ describe("a renamed repository's plans", () => {
     expect(await storedRows()).toEqual(before)
   })
 
+  it("answer 404 to a write that names the old name when the issue read fails", async () => {
+    const org = planOrg()
+    const repos = org.repos.map((repo) =>
+      repo.name === "web" ? { ...repo, failIssueReads: true } : repo,
+    )
+    const { forgejo, post } = await session({ orgs: [{ ...org, repos }] })
+    forgejo.renameRepo("acme", "web", "site")
+    const before = await storedRows()
+
+    const response = await post("/api/plan/place", backlogPlacement("web", 9))
+
+    expect(response.status).toBe(404)
+    expect(await storedRows()).toEqual(before)
+  })
+
   it("answer 404, not the archived refusal, to a write that names an archived repository's old name", async () => {
     const org = planOrg()
     const repos = org.repos.map((repo) =>

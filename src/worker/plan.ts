@@ -93,13 +93,15 @@ const planTarget = (
     const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
     yield* requireMember(token, org, `Only members of ${org} can change its plans`)
     const forgejo = yield* ForgejoClient
-    const [repo, issue] = yield* Effect.all(
-      [forgejo.repo(token, repoRef), forgejo.issue(token, repoRef, request.number)],
+    const [repo, issueRead] = yield* Effect.all(
+      [forgejo.repo(token, repoRef), Effect.result(forgejo.issue(token, repoRef, request.number))],
       { concurrency: "unbounded" },
     )
+    // A renamed repository answers 404 whatever its issue read answered.
     if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
       return yield* new ForgejoNotFound()
     }
+    const issue = yield* Effect.fromResult(issueRead)
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests have no plan" })
     }
