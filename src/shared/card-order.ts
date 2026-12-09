@@ -52,3 +52,10 @@ export const rankForDrop = (
   }
   return generateKeyBetween(lower, upper)
 }
+
+/**
+ * The rank directly after `lower` and before `upper`, either of which may be null for an open
+ * end. `lower` must sort before `upper`.
+ */
+export const rankBetween = (lower: string | null, upper: string | null) =>
+  generateKeyBetween(lower, upper)

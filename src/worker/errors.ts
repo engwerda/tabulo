@@ -64,6 +64,12 @@ export class BoardWriteForbidden extends Schema.TaggedError<BoardWriteForbidden>
  */
 export class BoardChanged extends Schema.TaggedError<BoardChanged>()("BoardChanged", {}) {}
 
+/**
+ * The plan changed since the user loaded it: the issue left the list the client showed it in, or
+ * a neighbour of the drop is no longer beside it in that list.
+ */
+export class PlanChanged extends Schema.TaggedError<PlanChanged>()("PlanChanged", {}) {}
+
 export class BoardNotFound extends Schema.TaggedError<BoardNotFound>()("BoardNotFound", {}) {}
 
 export class BoardLimitReached extends Schema.TaggedError<BoardLimitReached>()(
