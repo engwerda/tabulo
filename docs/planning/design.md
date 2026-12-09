@@ -535,7 +535,7 @@ statements against the test D1 in workerd, so the constraints are proven on D1 a
 | `src/worker/plan-store.ts` (new) | `PlanStore`: the `epics`, `sprints`, and `issue_plans` tables, and every statement in `statements/` except `board-delete.sql`. Nothing else writes these tables. |
 | `src/worker/board-store.ts` | `BoardStore.remove` gains the `NOT EXISTS` sprint guard (`board-delete.sql`) and a third refusal, `BoardHasSprints`. Guards may read another store's table; only the owner writes it. |
 | `src/worker/board-read.ts` (new, #20) | `readBoardRepos`: the per-repository reads of a board, moved out of `loadBoard` unchanged, so `loadBoard`, `loadPlan`, and `closeSprint` read a board the same way. |
-| `src/worker/board.ts` | `boardLayout` stays the only code that decides columns. `loadBoard` sorts each column by the cards' plans and stops writing ranks (#30), then adds the active sprint and the longer closed listing (#25). `editableIssue` is exported for plan writes. |
+| `src/worker/board.ts` | `boardLayout` stays the only code that decides columns. `loadBoard` sorts each column by the cards' plans and stops writing ranks (#30), then adds the active sprint and the longer closed listing (#25). `refuseArchived` is exported for plan writes. |
 | `src/worker/plan.ts` (new) | `loadPlan`, `placeIssue`, `setPoints`, and (#26) `setEpic`. `planTarget` is the one check every plan write makes before it writes. |
 | `src/worker/sprints.ts` (new) | The sprint endpoints, like `boards.ts` for boards: membership, validation, and the close flow. |
 | `src/worker/epics.ts` | #26 moves today's file to `parsed-epics.ts` and starts this one with epic CRUD; #28 adds the explicit `loadEpics`. |
@@ -744,11 +744,13 @@ export const readBoardRepos: (
 // src/worker/plan.ts
 
 /**
- * The issue a plan write names, read as the user: refuses a non-member, a pull request, and an
- * archived repository before anything is written. Forgejo answers 404 for an issue the user
- * cannot read, and a repository Forgejo answers under another full name than `<org>/<repo>`
- * (renamed or transferred) answers 404 too, as `loadBoard` treats it. Reuses `requireMember` and
- * `editableIssue` from board.ts.
+ * The issue a plan write names, read as the user. It checks membership first, then reads the
+ * repository and the issue, and answers 404 when the repository's full name is not
+ * `<org>/<repo>` (renamed or transferred, as `loadBoard` treats it) or the issue's repository id
+ * or full name differs from it, before it passes on a failed issue read. Only then does it refuse
+ * a pull request and an archived repository. Forgejo answers 404 for an issue the user cannot
+ * read. Reuses `requireMember` and `refuseArchived` from board.ts; every later plan write calls
+ * it, so the order holds for all of them.
  */
 const planTarget: (
   token: AccessToken,
@@ -1352,7 +1354,7 @@ The payloads are those of section 4.1 with these first shapes, which later issue
   row and paragraph, the `POST /api/plan/place` row and its rules except the sprint parts, and
   the plan and item shapes.
 - **Files:** `src/worker/plan-store.ts`, `src/worker/plan.ts`, `src/worker/board.ts` (export
-  `editableIssue`), `src/worker/errors.ts`, `src/worker/app.ts`, `src/shared/api.ts`,
+  `refuseArchived`), `src/worker/errors.ts`, `src/worker/app.ts`, `src/shared/api.ts`,
   `src/shared/card-order.ts`, `test/env.d.ts` (`declare module "*.sql?raw"`),
   `test/plan.test.ts`, `test/plan-place.test.ts`, `test/plan-queries.test.ts`,
   `test/plan-sql.test.ts`, `docs/spec.md`, `AGENTS.md` (`PlanStore` owns the plan tables, and the
