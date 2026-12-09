@@ -96,7 +96,7 @@ export const PlanPanel = ({
       name={`${item.repo}#${item.number}`}
       reference={<RepoIssueRef repo={item.repo} number={item.number} />}
       placement="over"
-      canComment
+      canComment={item.readOnlyReason === null}
       properties={
         <>
           <Property name="Plan">
