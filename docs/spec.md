@@ -248,9 +248,13 @@ the board.
     server cannot tell where the end is: it changes nothing, and a notice says so. A move's or
     placement's notice offers Retry; a new issue's offers Edit, which takes the member back to its
     composer, as **Failures** says.
-  - **Failures.** When the server does not save a move or placement of an issue, or saves a move
-    without its place in the order, a drop the member made beside that issue is not sent, since the
-    issue is not where the board showed it. The dropped card shows where it stays once the earlier
+  - **Failures.** When the server does not save a move or placement of an issue, or an estimate
+    that put it in the backlog, or saves a move without its place in the order, a drop the member
+    made beside that issue is not sent, since the issue may not be where the board showed it. It
+    goes only when a later move of the issue between two cards, made before the drop, was saved,
+    which put the issue in the column and at the place the board showed. A later placement does
+    not, since it leaves the column, and neither does a move to an end or an estimate, since where
+    it lands rests on the writes before it. The dropped card shows where it stays once the earlier
     write ends, and a notice says it did not move, naming the issue it was placed next to and
     whether that issue's write failed or was saved without its place. A drop to an end of a column
     still goes. A move saved without its place keeps its new column, and a notice says that others
@@ -592,10 +596,11 @@ the page listed it changes nothing, Retry's included, and the page says the issu
 later placement at an end of the backlog still goes to that end; a later drop beside an issue whose
 own placement, board move, or creation failed, whose estimate that put it in the backlog failed, or
 whose move was saved without its place, is not sent, and the page says the issue did not move,
-naming the issue it was placed next to. The last of the issue's writes made before the drop that
-placed it decides: once a later placement, move, or estimate of the issue was saved where the page
-showed it, the drop goes. A failed estimate says so and that the issue keeps the
-estimate it had, or stays New; it offers Retry, which sends the same estimate again, unless the
+naming the issue it was placed next to. It goes only when a later placement or move of the issue
+between two issues, made before the drop, was saved, which put the issue where the page showed it.
+A later placement or move to an end, or an estimate, does not, since where it lands rests on the
+writes before it. A failed estimate says so and that the issue keeps the estimate it had, or stays
+New; it offers Retry, which sends the same estimate again, unless the
 server refused it, and says nothing while a later estimate of the same issue is on its way. Retry
 puts the issue in the backlog, and says so, only when the pages show it New as Retry is pressed. A
 stored estimate takes back an earlier notice that one failed. After a 409 the page reads the plan

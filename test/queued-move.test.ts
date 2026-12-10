@@ -597,6 +597,70 @@ describe("a write dropped beside an issue whose own write failed", () => {
     expect(await client.step()).toMatchObject({ reason: { neighbour: moved } })
     expect(client.sent).toEqual([])
   })
+
+  it("is not sent beside a card whose move failed, though a later placement of it was saved", async () => {
+    const { client } = await setUp()
+    // Offline, api#1 goes to Review; then, on the Plan page, it goes below api#3; then, on the
+    // board, api#3 goes directly below it in Review.
+    const moved = client.move("default", toTop("acme/api#1", REVIEW))
+    client.place("default", {
+      key: "acme/api#1",
+      target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#4" },
+    })
+    client.drop("default", {
+      key: "acme/api#3",
+      toColumn: REVIEW,
+      afterKey: "acme/api#1",
+      beforeKey: null,
+    })
+    expect(layout(client.views().boards.get("default"))).toEqual({
+      todo: ["api#2", "api#4"],
+      [REVIEW]: ["api#1", "api#3"],
+    })
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    // The placement set the card's rank, not its column, which the drop rests on too.
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({ status: "rejected", reason: { neighbour: moved } })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#1, which could not be saved.",
+    )
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/place"])
+    expect(layout(await client.fetchBoard("default"))).toEqual({
+      todo: ["api#2", "api#3", "api#1", "api#4"],
+      [REVIEW]: [],
+    })
+  })
+
+  it("goes beside a card whose placement failed once a later move of it between two cards was saved", async () => {
+    const { client } = await setUp()
+    // Offline, on the Plan page, api#4 goes to the top; then, on the board, between api#1 and
+    // api#2; then api#3 directly below it.
+    client.place("default", { key: "acme/api#4", target: { _tag: "End", end: "top" } })
+    client.drop("default", {
+      key: "acme/api#4",
+      toColumn: "todo",
+      afterKey: "acme/api#1",
+      beforeKey: "acme/api#2",
+    })
+    client.drop("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      afterKey: "acme/api#4",
+      beforeKey: "acme/api#2",
+    })
+    const seen = layout(client.views().boards.get("default"))
+    expect(seen).toEqual({ todo: ["api#1", "api#4", "api#3", "api#2"], [REVIEW]: [] })
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    // The move put the card directly after api#1 in Todo, where the board showed it.
+    expect(await client.step()).toMatchObject(fulfilled)
+
+    expect(sentNumbers(client)).toEqual([4, 3])
+    expect(layout(await client.fetchBoard("default"))).toEqual(seen)
+  })
 })
 
 describe("Undo of a move", () => {

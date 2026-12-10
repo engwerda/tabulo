@@ -138,10 +138,14 @@ major version.
   nothing while a new issue from its column of its board is on its way (`sendingFrom`), and a
   created issue clears the title only while the composer still holds it (`draftAfterCreate`).
   `refusal` is the one rule for a write that is not sent: a move made on the board after a failed
-  move of its card (`MoveSkipped`), and a write dropped beside an issue whose last earlier write
-  that placed it failed or was saved without its place (`NeighbourNotSaved`, `lostPlace`), an
-  estimate counting when it put a New issue in the backlog. A write to an end, a new issue, and an estimate still go. Every other
-  refusal is the server's, which is never sent again. A write dropped beside a new issue on its way
+  move of its card (`MoveSkipped`), and a write dropped beside an issue whose earlier write that
+  placed it failed or was saved without its place (`NeighbourNotSaved`, `lostPlace`), an estimate
+  counting when it put a New issue in the backlog. Only a later write of the issue, made before the
+  drop and saved, that set exactly what the drop rests on lets it go (`restores`): a move between
+  two cards for a board drop, and also a placement between two issues for a plan drop. A write to
+  an end and an estimate land where the writes before them leave the end, so they restore nothing.
+  A write to an end, a new issue, and an estimate still go. Every other refusal is the server's,
+  which is never sent again. A write dropped beside a new issue on its way
   sends the number the server gave it, and so does its Retry after a failure (`retryMove`,
   `retryPlacement`), which the page makes as the write fails, since the queue lets go of that number
   once no write is pending.

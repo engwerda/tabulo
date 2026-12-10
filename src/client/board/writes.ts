@@ -506,27 +506,40 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
 }
 
 /**
- * The write among `ahead`, the writes on their way when a drop was made, that left the issue `key`
- * where the page did not show it: the last of them that gave the issue the place the page showed,
- * when `unsaved` holds for it. A move, placement, or new issue gives its issue a place, and so does
- * an estimate of an issue the member saw New, at the bottom of the backlog. An estimate of an issue
- * the member saw planned leaves it where it is, but once such an estimate before it failed, the
- * server gives the issue its plan at the bottom of the backlog, where the page showed it, when this
- * one is saved. Clearing an estimate places nothing.
+ * Whether `earlier`, a write of an issue made before a drop beside it, gave the issue the place the
+ * page showed: a move, placement, or new issue, or an estimate that put an issue the member saw New
+ * in the backlog. Clearing an estimate, or setting one of an issue the member saw planned, leaves
+ * the issue where it is.
+ */
+const places = (earlier: OrgWrite) =>
+  earlier._tag !== "Points" || (earlier.fromNew && earlier.points !== null)
+
+/**
+ * Whether `later`, a saved write of an issue, set exactly what `drop`, dropped beside the issue,
+ * rests on, whatever the writes before it did. A board drop rests on the issue's column and rank,
+ * which a move between named neighbours sets; a plan drop rests on its rank, which a move or
+ * placement between named neighbours sets. A write to an end or an estimate lands where the writes
+ * ahead of it leave the end of its list, so it sets nothing a drop can rest on.
+ */
+const restores = (later: OrgWrite, drop: MoveWrite | PlaceWrite) =>
+  (later._tag === "Move" && later.cardMove.target._tag === "Between") ||
+  (drop._tag === "Place" && later._tag === "Place" && later.placement.target._tag === "Between")
+
+/**
+ * The write among `drop.ahead`, the writes on their way when the drop was made, that left the issue
+ * `key` where the page may not have shown it: the last of them that placed the issue and was not
+ * saved (`unsaved`), unless a later one, saved, set exactly what the drop rests on (`restores`).
  */
 const lostPlace = (
-  ahead: ReadonlyArray<OrgWrite>,
+  drop: MoveWrite | PlaceWrite,
   key: string,
   unsaved: (earlier: OrgWrite) => boolean,
 ): OrgWrite | undefined => {
   let lost: OrgWrite | undefined
-  for (const earlier of ahead) {
-    if (writtenKey(earlier) !== key) continue
-    if (earlier._tag !== "Points" || (earlier.fromNew && earlier.points !== null)) {
-      lost = unsaved(earlier) ? earlier : undefined
-    } else if (earlier.points !== null && lost?._tag === "Points" && !unsaved(earlier)) {
-      lost = undefined
-    }
+  for (const earlier of drop.ahead) {
+    if (writtenKey(earlier) !== key || !places(earlier)) continue
+    if (unsaved(earlier)) lost = earlier
+    else if (restores(earlier, drop)) lost = undefined
   }
   return lost
 }
@@ -545,7 +558,7 @@ const unsavedNeighbour = (
   const target = write._tag === "Move" ? write.cardMove.target : write.placement.target
   if (target._tag !== "Between") return undefined
   const lost = [target.afterKey, target.beforeKey].map((key) =>
-    key === null ? undefined : lostPlace(write.ahead, key, unsaved),
+    key === null ? undefined : lostPlace(write, key, unsaved),
   )
   return write.ahead.findLast((earlier) => lost.includes(earlier))
 }
@@ -554,13 +567,14 @@ const unsavedNeighbour = (
  * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
  * made before it ended. A move made on the board is not sent after an earlier move of its card
  * failed, since the board showed the card where that move put it (`MoveSkipped`); Undo and Retry
- * rest on no earlier move. A move or placement is not sent
- * when it was dropped beside an issue whose own write, made before it, failed or was saved without
- * its place, since the page showed that issue where it is not (`NeighbourNotSaved`), unless a later
- * write of the issue made before it was saved and placed it where the page showed it (`lostPlace`).
- * A failed estimate counts when it put a New issue in the backlog. A new issue and an estimate name no
- * neighbour, so they always go. The projection leaves out what this refuses, so a refused write
- * shows where it stays as soon as the write it rests on ends.
+ * rest on no earlier move. A move or placement is not sent when it was dropped beside an issue
+ * whose own write, made before it, failed or was saved without its place, since the page may have
+ * shown that issue where it is not (`NeighbourNotSaved`). Only a later write of the issue, made
+ * before it and saved, that set exactly what the drop rests on lets it go (`lostPlace`): for a
+ * board drop a move between named neighbours, for a plan drop also a placement between named
+ * neighbours. A failed estimate counts when it put a New issue in the backlog. A new issue and an
+ * estimate name no neighbour, so they always go. The projection leaves out what this refuses, so a
+ * refused write shows where it stays as soon as the write it rests on ends.
  */
 export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
   if (write._tag === "Create" || write._tag === "Points") return undefined
