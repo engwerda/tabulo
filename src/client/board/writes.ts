@@ -586,9 +586,9 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
  * failed, since the board showed the card where that move put it (`MoveSkipped`); Undo and Retry
  * rest on no earlier move. A move or placement dropped beside an issue is not sent when a write
  * that put the issue where the page showed it as the member made the drop (`rests`) failed or was
- * saved without its place, since the issue may not be there (`NeighbourNotSaved`): on a board the
- * last move or new issue that put it in its column, and the last write that ranked it there, on a
- * plan the last that ranked it. When an earlier write of the issue failed before the drop, the page
+ * saved without its place, since the issue may not be there (`NeighbourNotSaved`): the last move
+ * or new issue that put it in its column, and the last write that ranked it there, on a board and a
+ * plan alike. When an earlier write of the issue failed before the drop, the page
  * showed the issue where the writes after it put it, so the drop rests on those. A write to an end,
  * a new issue, and an estimate name no neighbour, so they always go. The projection leaves out what
  * this refuses, so a refused write shows where it stays as soon as the write it rests on ends.

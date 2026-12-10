@@ -309,6 +309,25 @@ export const estimateSaid = (news: EstimateNews | undefined, shown: number | nul
           : `${pointsLabel(news.points)} saved`
 
 /**
+ * `news` without each saved estimate that `plan` shows its issue without: someone else changed the
+ * estimate since, so the member's save is not said again if the estimate comes back to its points.
+ * The same map when nothing goes, so a page that keeps it sees no change.
+ */
+export const uncontradicted = (
+  news: ReadonlyMap<string, EstimateNews>,
+  plan: Plan,
+): ReadonlyMap<string, EstimateNews> => {
+  const shown = new Map(plan.items.map((item) => [item.key, item.plan?.points ?? null]))
+  const gone = [...news].filter(
+    ([key, each]) => each.outcome === "saved" && shown.has(key) && shown.get(key) !== each.points,
+  )
+  if (gone.length === 0) return news
+  const kept = new Map(news)
+  for (const [key] of gone) kept.delete(key)
+  return kept
+}
+
+/**
  * The estimate a member typed, as typed: a whole number from 0 to `MAX_POINTS`, null for nothing,
  * which clears it, or undefined for anything else, such as 2.5, 101, -1, or letters. Spaces around
  * it do not count.

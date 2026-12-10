@@ -1,7 +1,7 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
-import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type PlanItem } from "../../shared/api.ts"
+import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type Plan, type PlanItem } from "../../shared/api.ts"
 import { fetchOrgs, fetchPlan, placeIssue, RequestFailed, setPoints } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
@@ -78,6 +78,7 @@ import {
   planPreviewMiss,
   planQueryKey,
   pointsLabel,
+  uncontradicted,
 } from "./plan-view.ts"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
 
@@ -120,6 +121,14 @@ const estimateListeners = new Set<() => void>()
 
 const tellEstimate = (write: Pick<PointsWrite, "key" | "points">, outcome: EstimateOutcome) => {
   estimateNews = new Map(estimateNews).set(write.key, { points: write.points, outcome })
+  for (const listener of estimateListeners) listener()
+}
+
+/** Forgets each saved estimate that `plan` contradicts (`uncontradicted`). */
+const forgetContradicted = (plan: Plan) => {
+  const kept = uncontradicted(estimateNews, plan)
+  if (kept === estimateNews) return
+  estimateNews = kept
   for (const listener of estimateListeners) listener()
 }
 
@@ -233,6 +242,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const { views, writes: queued } = useOrgViews(org)
   const data = views.plans.get(boardId)
   const lists = useMemo(() => (data === undefined ? undefined : planLists(data)), [data])
+  // A saved estimate someone else changed since is not said again if it comes back.
+  useEffect(() => {
+    if (data !== undefined) forgetContradicted(data)
+  }, [data])
   const boardMissing = plan.error instanceof RequestFailed && plan.error.code === "board_not_found"
   const orgMissing =
     plan.error instanceof RequestFailed &&

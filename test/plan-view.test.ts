@@ -14,6 +14,7 @@ import {
   dropIndex,
   dropNeighbours,
   dropPlace,
+  type EstimateNews,
   enteringIndex,
   enteringRow,
   estimateSaid,
@@ -30,6 +31,7 @@ import {
   pointsStep,
   resolvePlace,
   tabStop,
+  uncontradicted,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
 import type { CardPlan, Plan, PlanItem } from "../src/shared/api.ts"
@@ -693,6 +695,21 @@ describe("the estimate a member types", () => {
     expect(estimateSaid({ points: 20, outcome: "saved" }, 5)).toBe("")
     expect(estimateSaid({ points: null, outcome: "saved" }, 5)).toBe("")
     expect(estimateSaid({ points: 20, outcome: "saved" }, null)).toBe("")
+  })
+
+  it("forgets a saved estimate once the plan shows its issue with other points", () => {
+    const item = (key: string, points: number | null) => ({ key, plan: { points } })
+    const plan = (...items: ReturnType<typeof item>[]) => ({ items }) as unknown as Plan
+    const news = new Map<string, EstimateNews>([
+      ["a", { points: 20, outcome: "saved" }],
+      ["b", { points: 8, outcome: "saved" }],
+      ["c", { points: 3, outcome: "failed" }],
+      ["d", { points: 5, outcome: "saved" }],
+    ])
+    const kept = uncontradicted(news, plan(item("a", 5), item("b", 8), item("c", 1)))
+    expect([...kept.keys()]).toEqual(["b", "c", "d"])
+    expect(estimateSaid(kept.get("a"), 20)).toBe("")
+    expect(uncontradicted(kept, plan(item("b", 8)))).toBe(kept)
   })
 
   it("offers a planning-poker deck that ends at the most an estimate takes", () => {
