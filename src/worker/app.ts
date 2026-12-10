@@ -16,6 +16,7 @@ import {
   SetAssigneeRequest,
   SetLabelRequest,
   SetMilestoneRequest,
+  SetPointsRequest,
   UpdateBoardRequest,
 } from "../shared/api.ts"
 import { beginLogin, completeLogin } from "./auth/oauth.ts"
@@ -75,7 +76,7 @@ import {
 } from "./forgejo/client.ts"
 import { loadActivity, loadInsights, parseInsightsQuery, parseTimeZone } from "./load-insights.ts"
 import { markNotificationRead } from "./notifications.ts"
-import { loadPlan, placeIssue } from "./plan.ts"
+import { loadPlan, placeIssue, setPoints } from "./plan.ts"
 import { makePlanStore, PlanStore } from "./plan-store.ts"
 import { parseSearchQuery, searchItems } from "./search.ts"
 import {
@@ -536,6 +537,7 @@ export const createApp = (dependencies: Dependencies) => {
   app.post("/api/board/milestone", jsonWrite(SetMilestoneRequest, setMilestone))
   app.post("/api/board/comment", jsonWrite(AddCommentRequest, addComment))
   app.post("/api/plan/place", jsonWrite(PlaceIssueRequest, placeIssue))
+  app.post("/api/plan/points", jsonWrite(SetPointsRequest, setPoints))
   app.post("/api/notifications/read", jsonWrite(MarkNotificationReadRequest, markNotificationRead))
 
   return app

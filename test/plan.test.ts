@@ -7,6 +7,7 @@ import {
   clearPlanTables,
   plan,
   planOrg,
+  renamedBetweenReads,
   saveDefault,
   session,
   storedRows,
@@ -155,49 +156,6 @@ describe("GET /api/plan", () => {
     expect(await storedRows()).toEqual(before)
   })
 })
-
-/** acme/web becomes legacy, and acme/next, which also has an issue 9, takes the name web. */
-const REPLACED: ReadonlyArray<readonly [string, string]> = [
-  ["web", "legacy"],
-  ["next", "web"],
-]
-
-/**
- * A session in which acme/next also has an issue 9, as has the archived acme/attic. Once `rename`
- * is called, Forgejo makes `renames` after Tabulo's next read of acme/web and before it reads
- * `issuesPath`.
- */
-const renamedBetweenReads = async (
-  issuesPath: string,
-  renames: ReadonlyArray<readonly [string, string]> = REPLACED,
-) => {
-  const org = planOrg()
-  org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }), {
-    ...boardRepo("attic", { issues: [boardIssue("attic", 9, { title: "Archived" })] }),
-    archived: true,
-  })
-  let armed: { readonly read: Promise<void>; readonly resolve: () => void } | undefined
-  const intercept: FakeForgejoFixtures["intercept"] = (method, path) => {
-    const repoRead = armed
-    if (method !== "GET" || repoRead === undefined) return undefined
-    if (path === "/api/v1/repos/acme/web") repoRead.resolve()
-    if (path !== issuesPath) return undefined
-    armed = undefined
-    return repoRead.read.then(() => {
-      for (const [from, to] of renames) context.forgejo.renameRepo("acme", from, to)
-      return undefined
-    })
-  }
-  const context = await session({ orgs: [org], intercept })
-  const rename = () => {
-    let resolve = () => {}
-    const read = new Promise<void>((settle) => {
-      resolve = settle
-    })
-    armed = { read, resolve }
-  }
-  return { ...context, rename }
-}
 
 describe("a renamed repository's plans", () => {
   it("keep their rank once the board names the new name", async () => {

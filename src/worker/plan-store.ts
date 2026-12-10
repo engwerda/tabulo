@@ -78,6 +78,14 @@ WHERE issue_plans.sprint_id IS ?6
                                 AND sprints.id = issue_plans.sprint_id
                                 AND sprints.state = 'closed'))
 RETURNING rank, sprint_id, points, epic_id;`,
+  "plan-points": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at,
+  updated_by)
+SELECT ?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6, ?7
+WHERE ?5 IS NOT NULL
+   OR EXISTS (SELECT 1 FROM issue_plans WHERE org = ?1 AND repo_id = ?2 AND number = ?3)
+ON CONFLICT (org, repo_id, number) DO UPDATE SET points = excluded.points,
+  updated_at = excluded.updated_at, updated_by = excluded.updated_by
+RETURNING rank, sprint_id, points, epic_id;`,
 } as const
 
 // D1 binds at most 100 parameters, and read-plans binds the organization and the repository.
@@ -123,6 +131,18 @@ export class PlanStore extends Context.Service<
       placement: Placement,
       updatedBy: string,
     ) => Effect.Effect<StoredPlan, PlanChanged>
+    /**
+     * Stores the issue's estimate, or clears it with null, and answers its plan. An estimate gives
+     * an issue without a plan one, in the backlog at `newRank`; clearing changes only a plan the
+     * issue has, and answers null for an issue without one, which stays New.
+     */
+    readonly setPoints: (
+      org: string,
+      issue: PlanIssue,
+      points: number | null,
+      newRank: string,
+      updatedBy: string,
+    ) => Effect.Effect<StoredPlan | null>
   }
 >()("tabulo/PlanStore") {}
 
@@ -145,6 +165,12 @@ const SprintStateRow = Schema.Struct({
 const RankRow = Schema.Struct({ rank: Schema.String })
 
 const PlacedRow = Schema.Struct({ rank: Schema.String, sprint_id: SprintRef, points: Points })
+
+/** The plan a write's RETURNING row names. */
+const toStoredPlan = (row: unknown): StoredPlan => {
+  const placed = Schema.decodeUnknownSync(PlacedRow)(row)
+  return { rank: placed.rank, sprint: placed.sprint_id, points: placed.points }
+}
 
 // Only this module writes the tables, so a row that does not decode is a defect.
 const decode = <S extends Schema.Decoder<unknown>>(schema: S, rows: ReadonlyArray<unknown>) =>
@@ -239,8 +265,19 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
             .first(),
         )
         if (row === null) return yield* new PlanChanged()
-        const placed = Schema.decodeUnknownSync(PlacedRow)(row)
-        return { rank: placed.rank, sprint: placed.sprint_id, points: placed.points }
+        return toStoredPlan(row)
+      }),
+
+    setPoints: (org, issue, points, newRank, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const row = yield* query(() =>
+          db
+            .prepare(PLAN_SQL["plan-points"])
+            .bind(org, issue.repoId, issue.number, newRank, points, now, updatedBy)
+            .first(),
+        )
+        return row === null ? null : toStoredPlan(row)
       }),
   }
 }

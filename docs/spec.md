@@ -587,8 +587,8 @@ placement takes back an earlier notice that its issue did not move, on whichever
 was made.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
-  backlog or on a board, or creating it on a board, gives it a plan. Nothing returns an issue to
-  New.
+  backlog or on a board, estimating it, or creating it on a board, gives it a plan. Nothing
+  returns an issue to New.
 - **Order.** Every plan has a rank. Ranks are compared by code unit, then by card key. One
   order spans the organization's backlog and board columns, and each list and column shows its
   issues in that order. Placing
@@ -596,7 +596,9 @@ was made.
   larger rank in the organization, so issues the user cannot see keep their places. With no
   issue above, it ranks directly before the issue below and after the next smaller rank. A rank
   ends in a suffix that encodes the issue's repository id and number, and no other issue's
-  suffix ends it, so two issues placed into one gap at once get different ranks.
+  suffix ends it, so two issues placed into one gap at once get different ranks. An estimate
+  gives an issue without a plan a rank after every other.
+- **Estimates.** An estimate is a whole number of points from 0 to 100, or none.
 - **Who plans.** Anyone who can see the organization in Forgejo can read its plans. Only its
   members, as `/user/orgs` lists them for the user's token, can change them. A plan write reads
   the issue as the user first, so a user plans only issues they can read.
@@ -608,6 +610,7 @@ was made.
 |---|---|
 | `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `unlisted`, and `failedRepos`. |
 | `POST /api/plan/place` | Puts an issue in the backlog, at a place in the order, and answers with `{ key, plan }`. |
+| `POST /api/plan/points` | Sets or clears an issue's estimate and answers with `{ key, plan }`. |
 
 A plan is `{ rank, sprint, points, epic }`, where `sprint` is the id of the planned or active
 sprint the issue is in, or null in the backlog, also after its sprint closed, and `epic` is
@@ -657,6 +660,16 @@ into an empty list sends the bottom. The server makes every check before it writ
    `board_read_failed` when a repository's listing fails or needs more than 100 pages.
 6. Stores the plan with the rank the **Order** rule gives. An end of an empty backlog keeps a
    planned issue's rank, or ranks one without a plan after every other.
+
+`POST /api/plan/points` takes `{ org, repo, number, points }`, where `points` is a whole number
+from 0 to 100, or null to clear the estimate. It names no board. The server answers 400 to other
+points, such as 101, -1, 2.5, or `"5"`, and otherwise answers as `POST /api/plan/place` does to an
+invalid key, a non-member, an issue the user cannot read, a repository answered under another full
+name (409 `off_board`), an archived repository, and a pull request, with membership checked before
+any other read. It takes a closed issue too. It then stores the estimate. An issue without a plan
+gets one in the backlog, ranked after every other plan of the organization. A planned issue keeps
+its rank and sprint, and a board move or placement keeps its estimate. Clearing the estimate of an
+issue without a plan changes nothing and answers `plan: null`, so the issue stays New.
 
 ### Insights
 
