@@ -85,6 +85,7 @@ import {
   sprintLists,
   uncontradicted,
 } from "./plan-view.ts"
+import { BoardSprints, NewSprintButton } from "./SprintSection.tsx"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
 import { useSprintWrites } from "./use-sprint-writes.tsx"
 
@@ -506,6 +507,15 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     offlineNotice,
   })
 
+  /** New sprint where the page has no backlog to show it in, below an empty state's words. */
+  const newSprint = (look: string) => (
+    <NewSprintButton
+      openSprints={data?.sprints.length ?? 0}
+      onAdd={sprintPage.actions.add}
+      className={`${look} mt-6`}
+    />
+  )
+
   /**
    * Queues an estimate behind the organization's other writes; every board and plan shows it at
    * once, and a New issue moves to the bottom of the backlog. Retry names its issue, so it goes
@@ -835,35 +845,51 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
               <FailedRepos failures={failures} named={failures.length === 1} />
             </ErrorNotice>
           ) : data.board.repos.length === 0 ? (
-            data.board.unreadableRepos > 0 ? (
-              <EmptyBoard title="You cannot read this board's repositories">
-                {data.board.name} shows{" "}
-                {data.board.unreadableRepos === 1
-                  ? "1 repository"
-                  : `${data.board.unreadableRepos} repositories`}{" "}
-                that your Forgejo account cannot read.
-              </EmptyBoard>
-            ) : (
-              <EmptyBoard
-                title="This board has no repositories yet"
-                action={
-                  data.viewerCanArrange && (
-                    <Link
-                      href={boardViewHref("board", org, boardId)}
-                      className={`${buttonClass.primary} mt-6`}
-                    >
-                      Open the board
-                    </Link>
-                  )
-                }
-              >
-                {data.viewerCanArrange
-                  ? `Choose the repositories of ${data.board.name} on the board. Its plan shows their open issues.`
-                  : `A member of ${orgTitle} can choose its repositories.`}
-              </EmptyBoard>
-            )
+            <>
+              {data.board.unreadableRepos > 0 ? (
+                <EmptyBoard
+                  title="You cannot read this board's repositories"
+                  action={data.viewerCanArrange && newSprint(buttonClass.secondary)}
+                >
+                  {data.board.name} shows{" "}
+                  {data.board.unreadableRepos === 1
+                    ? "1 repository"
+                    : `${data.board.unreadableRepos} repositories`}{" "}
+                  that your Forgejo account cannot read.
+                </EmptyBoard>
+              ) : (
+                <EmptyBoard
+                  title="This board has no repositories yet"
+                  action={
+                    data.viewerCanArrange && (
+                      <Link
+                        href={boardViewHref("board", org, boardId)}
+                        className={`${buttonClass.primary} mt-6`}
+                      >
+                        Open the board
+                      </Link>
+                    )
+                  }
+                >
+                  {data.viewerCanArrange
+                    ? `Choose the repositories of ${data.board.name} on the board. Its plan shows their open issues.`
+                    : `A member of ${orgTitle} can choose its repositories.`}
+                </EmptyBoard>
+              )}
+              <BoardSprints
+                sprints={sprintLists(lists)}
+                activeSprint={lists.active?.sprint ?? null}
+                today={today}
+                arrangeable={data.viewerCanArrange}
+                saving={sprintPage.saving}
+                actions={sprintPage.actions}
+              />
+            </>
           ) : data.items.length === 0 && data.sprints.length === 0 ? (
-            <EmptyBoard title="No open issues to plan">
+            <EmptyBoard
+              title="No open issues to plan"
+              action={data.viewerCanArrange && newSprint(buttonClass.secondary)}
+            >
               When someone opens an issue in one of the board's repositories, it shows up here as
               New.
             </EmptyBoard>

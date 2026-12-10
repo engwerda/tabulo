@@ -288,11 +288,12 @@ major version.
   news by issue beside `failedEstimates`, since a notice's Retry outlives the page that showed it.
   `PlanProperties` in `src/client/plan/PlanProperties.tsx` is the plan's own properties in an
   issue's preview: its sprint and its estimate. `PlanSection.tsx` is a list's frame and drop target,
-  `SprintSection.tsx` a sprint's header, menu, progress, and empty state, and the New sprint
-  button, and `SprintDialog.tsx` the add, edit, start, and delete dialogs. `useSprintWrites` in
+  `SprintSection.tsx` a sprint's header, menu, progress, and empty state, the New sprint button,
+  and the sprints a plan with no issues to list still shows (`BoardSprints`), and
+  `SprintDialog.tsx` the add, edit, start, and delete dialogs. `useSprintWrites` in
   `src/client/plan/use-sprint-writes.tsx` holds the rest for `PlanPage`: the sprint mutation, its
-  notices, the dialogs' state, and where focus goes once a sprint write shows. The worker tsconfig includes the client's pure modules so
-  tests can import them.
+  notices, the dialogs' state, and where focus goes once a sprint write shows. The worker tsconfig
+  includes the client's pure modules so tests can import them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
   composes it with the status menu, the pickers, and previous and next; the dashboard's

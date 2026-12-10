@@ -3,7 +3,7 @@ import { MAX_OPEN_SPRINTS, type Sprint } from "../../shared/api.ts"
 import { ClockIcon, PlusIcon, RefreshIcon } from "../ui/icons.tsx"
 import { Popover, touchTarget } from "../ui/primitives.tsx"
 import { menuItemClass } from "./PlanRow.tsx"
-import { Section, SectionNote } from "./PlanSection.tsx"
+import { Section, SectionNote, sectionHeadingId } from "./PlanSection.tsx"
 import {
   dayRange,
   daysLeftLabel,
@@ -216,13 +216,17 @@ const SprintMenu = ({
   )
 }
 
-/** A sprint without issues, which is also where its first issue drops. */
+/** A sprint without listed issues, which is also where its first issue drops. */
 export const EmptySprint = ({
   sprint,
+  unlisted,
   arrangeable,
   over,
 }: {
   sprint: Sprint
+  /** How many issues the sprint holds that the page does not list. */
+  unlisted: number
+  /** Whether issues drop into it here. */
   arrangeable: boolean
   over: boolean
 }) => (
@@ -236,7 +240,9 @@ export const EmptySprint = ({
     {isNewSprint(sprint.id)
       ? "Issues go in once the sprint is saved."
       : !arrangeable
-        ? "No issues in this sprint yet."
+        ? unlisted > 0
+          ? "The plan lists none of its issues."
+          : "No issues in this sprint yet."
         : over
           ? `Drop to add it to ${sprint.name}`
           : "Drag issues here from the backlog or New."}
@@ -329,3 +335,47 @@ export const SprintSection = ({
     </Section>
   )
 }
+
+/**
+ * The board's sprints where the page lists no issues to plan into them, as when the member can read
+ * none of the board's repositories: each with its menu and how many issues it holds unlisted.
+ */
+export const BoardSprints = ({
+  sprints,
+  activeSprint,
+  today,
+  arrangeable,
+  saving,
+  actions,
+}: {
+  sprints: ReadonlyArray<SprintList>
+  activeSprint: Sprint | null
+  today: string
+  arrangeable: boolean
+  /** The sprints with a write on its way. */
+  saving: ReadonlySet<number>
+  actions: SprintActions
+}) =>
+  sprints.length > 0 && (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+      {sprints.map((sprintList) => {
+        const { sprint, unlisted } = sprintList
+        return (
+          <SprintSection
+            key={sprint.id}
+            sprintList={sprintList}
+            activeSprint={activeSprint}
+            today={today}
+            arrangeable={arrangeable}
+            saving={isNewSprint(sprint.id) || saving.has(sprint.id)}
+            over={false}
+            actions={actions}
+          >
+            <ul aria-labelledby={sectionHeadingId(sprintListId(sprint.id))}>
+              <EmptySprint sprint={sprint} unlisted={unlisted} arrangeable={false} over={false} />
+            </ul>
+          </SprintSection>
+        )
+      })}
+    </div>
+  )

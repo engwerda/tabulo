@@ -649,7 +649,10 @@ planned sprint's header adds its points, and an active sprint with issues shows 
 the header: its listed issues done and in all, and their points. A closed issue in a sprint shows as
 done and keeps its place: it neither drags nor moves from its menu, and a drop beside it counts it as
 a neighbour. A member adds a sprint with New sprint in the backlog's header, which a board with 20
-planned or active sprints no longer offers, saying why. The dialog proposes the next number after
+planned or active sprints no longer offers, saying why. A plan with no issues to list, as when the
+member can read none of the board's repositories or the board has no open issues, says so and
+offers New sprint below, and shows the board's sprints with their menus beneath, each saying how
+many issues it holds that the plan does not list. The dialog proposes the next number after
 the board's sprints, such as Sprint 3, from the day after the last of them ends for as many days, or
 from today for 14 days when the board has none. It says what is wrong with the name or a day once
 the member tries to save, and focuses that field; an edit that changes nothing sends nothing. A
