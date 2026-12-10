@@ -36,7 +36,12 @@ export const movedNotice = (
   if (!orderSaved) {
     return {
       tone: "warning",
-      title: "Moved, but its place in the column was not saved",
+      title: (
+        <>
+          Moved <IssueRef repo={card.repo} number={card.number} />, but its place in the column was
+          not saved
+        </>
+      ),
       detail: "Others may see the card elsewhere in the column.",
       key: aboutCard(card),
     }
