@@ -2030,7 +2030,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       // A write on its way beside an issue someone else changed shows where the server will put
       // it once a read brings the change. So does a write to an end of a list, and every write
       // after it, once a read lists there issues of the repository the member gained access to,
-      // one of which may be that end now.
+      // one of which may be that end now, or brings settings of its board that someone else
+      // saved, since the server finds the end among the issues the board shows by those.
       const shownNow = client.views()
       const listedBefore = sequences(shownBefore)
       const joined = [...sequences(shownNow)].some(([name, keys]) =>
@@ -2041,7 +2042,18 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         except = new Set(queued.map(writtenKey))
         return
       }
-      const firstEnd = joined ? queued.findIndex((write) => endOf(write) !== undefined) : -1
+      const settingsOf = (views: OrgViews, write: BoardWrite) => {
+        const shown =
+          write._tag === "Place" ? views.plans.get(write.board) : views.boards.get(write.board)
+        return JSON.stringify([shown?.board.repos, shown?.board.hidden])
+      }
+      const firstEnd = queued.findIndex(
+        (write) =>
+          endOf(write) !== undefined &&
+          (joined ||
+            (write._tag !== "Points" &&
+              settingsOf(shownBefore, write) !== settingsOf(shownNow, write))),
+      )
       // One whose board the read brought settings of that take it no longer, or take it again,
       // shows nowhere, or shows again.
       except = new Set(
