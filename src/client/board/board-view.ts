@@ -592,6 +592,21 @@ export const unloadedColumns = (
 }
 
 /**
+ * The repository a new issue goes to, among `creatable`: the one the member chose on the page,
+ * with the composer's select or by sending a new issue there, while the board takes it; with no
+ * choice made, the one remembered from before, or else the first. Undefined once the chosen one
+ * left the board, so the composer asks for one rather than pick another.
+ */
+export const composerRepo = (
+  creatable: ReadonlyArray<string>,
+  chosen: string | null,
+  remembered: string | null,
+): string | undefined => {
+  if (chosen !== null) return creatable.includes(chosen) ? chosen : undefined
+  return remembered !== null && creatable.includes(remembered) ? remembered : creatable[0]
+}
+
+/**
  * Whether the board shows `card` where a move or new issue puts it: in its column when the board
  * shows that column and the card's repository, whose read did not fail.
  */

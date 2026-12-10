@@ -5,6 +5,7 @@ import {
   cardLanding,
   columnCards,
   columnItems,
+  composerRepo,
   dragLandings,
   landingSlot,
   moveNeighbours,
@@ -345,5 +346,16 @@ describe("the move Undo makes from where the server says the card was", () => {
     const undo = undoMove("y", { column: "todo", rank: null })
     expect(undo).toEqual({ key: "y", toColumn: "todo", target: { _tag: "End", end: "bottom" } })
     expect(moveNeighbours(cards, undo)?.after?.key).toBe("b")
+  })
+})
+
+describe("the repository a new issue goes to", () => {
+  it("is the member's choice on the page while the board takes it, and asks once it leaves", () => {
+    expect(composerRepo(["api", "web"], null, null)).toBe("api")
+    expect(composerRepo(["api", "web"], null, "web")).toBe("web")
+    expect(composerRepo(["api", "web"], null, "mobile")).toBe("api")
+    expect(composerRepo(["api", "web"], "web", "api")).toBe("web")
+    // Round 15: a settings save took mobile off the board, and the next Add went to api.
+    expect(composerRepo(["api", "web"], "mobile", "mobile")).toBeUndefined()
   })
 })

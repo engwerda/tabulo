@@ -6,7 +6,11 @@ type CardComposerProps = {
   readonly columnTitle: string
   /** Repositories a new issue can go to: the board's, without archived ones. */
   readonly repos: ReadonlyArray<string>
-  readonly repo: string
+  /**
+   * The repository the new issue goes to, or undefined until the member chooses one, as after the
+   * one they chose left the board.
+   */
+  readonly repo: string | undefined
   readonly onRepoChange: (repo: string) => void
   /** The title typed, which the board keeps while the tab is open. */
   readonly title: string
@@ -33,7 +37,9 @@ export const CardComposer = ({
   onClose,
 }: CardComposerProps) => {
   const input = useRef<HTMLTextAreaElement>(null)
+  const repoSelect = useRef<HTMLSelectElement>(null)
   const repoId = useId()
+  const choosing = repo === undefined || !repos.includes(repo)
 
   useEffect(() => {
     const element = input.current
@@ -45,6 +51,11 @@ export const CardComposer = ({
   const submit = () => {
     const trimmed = title.trim()
     if (trimmed === "" || sending) return
+    // Its repository left the board: the member chooses where the issue goes.
+    if (repo === undefined || choosing) {
+      repoSelect.current?.focus()
+      return
+    }
     onCreate(repo, trimmed)
   }
 
@@ -85,17 +96,30 @@ export const CardComposer = ({
       />
       {/* The buttons move below the chip when both do not fit, so the chip shows its name. */}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {repos.length > 1 ? (
+        {repos.length > 1 || choosing ? (
           // The select fills the chip, so a tap anywhere on it opens the list.
-          <label className="relative flex max-w-full items-center rounded-md bg-zinc-100 text-xs text-zinc-600 has-[select:focus-visible]:outline-2 has-[select:focus-visible]:outline-offset-2 has-[select:focus-visible]:outline-indigo-500 dark:bg-zinc-800 dark:text-zinc-300">
+          <label
+            className={`relative flex max-w-full items-center rounded-md text-xs has-[select:focus-visible]:outline-2 has-[select:focus-visible]:outline-offset-2 has-[select:focus-visible]:outline-indigo-500 ${
+              choosing
+                ? "bg-amber-50 text-amber-900 ring-1 ring-amber-300 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/40"
+                : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+            }`}
+          >
             <RepoIcon className="pointer-events-none absolute left-1.5 size-3.5 text-zinc-500 pointer-coarse:left-2.5 dark:text-zinc-400" />
             <span className="sr-only">Repository</span>
             <select
-              value={repo}
+              ref={repoSelect}
+              value={choosing ? "" : repo}
               onChange={(event) => onRepoChange(event.target.value)}
               disabled={sending}
+              aria-invalid={choosing}
               className="h-6 max-w-40 min-w-0 cursor-pointer appearance-none truncate rounded-md bg-transparent pr-5 pl-6 font-medium [field-sizing:content] focus:outline-none pointer-coarse:h-11 pointer-coarse:pr-7 pointer-coarse:pl-8"
             >
+              {choosing && (
+                <option value="" disabled>
+                  Choose a repository
+                </option>
+              )}
               {repos.map((name) => (
                 <option key={name} value={name}>
                   {name}
@@ -124,7 +148,7 @@ export const CardComposer = ({
           </button>
           <button
             type="submit"
-            disabled={sending || title.trim() === ""}
+            disabled={sending || choosing || title.trim() === ""}
             className={`${buttonClass.primary} h-7 px-2.5 text-xs pointer-coarse:h-11 pointer-coarse:px-4 pointer-coarse:text-sm`}
           >
             {sending ? "Adding…" : "Add"}

@@ -66,6 +66,7 @@ import {
   boardQueryKey,
   boardWriteKey,
   type CardMove,
+  composerRepo,
   FILTER_PARAMS,
   isFiltered,
   isNewIssue,
@@ -253,7 +254,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const [settings, setSettings] = useState<SettingsMode | null>(null)
   const [collapsed, setCollapsed] = useState(() => readCollapsed(collapsedKey(org, boardId)))
   const [composing, setComposing] = useState<string | null>(null)
-  const [composerRepo, setComposerRepo] = useState(() => storage.read(composerRepoKey(org)))
+  const [rememberedRepo, setRememberedRepo] = useState(() => storage.read(composerRepoKey(org)))
+  // The repository the member chose for new issues on this page, with the select or by sending
+  // one there. Once it leaves the board, the composer asks for one rather than pick another.
+  const [chosenRepo, setChosenRepo] = useState<string | null>(null)
   // The title typed in each column's composer, kept while the tab is open (`drafts`).
   const [titles, setTitles] = useState<ReadonlyMap<string, string>>(new Map())
   const titleIn = (column: string) => titles.get(column) ?? drafts.read(titleDraftKey(org, column))
@@ -936,10 +940,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const filtered = isFiltered(boardFilters)
   const shownCount = data === undefined ? 0 : data.cards.filter(visible).length
   const onlyDefaultColumns = data?.allColumns.every((column) => column._tag !== "Status")
-  const composerTarget =
-    composerRepo !== null && creatableRepos.includes(composerRepo)
-      ? composerRepo
-      : creatableRepos[0]
+  const composerTarget = composerRepo(creatableRepos, chosenRepo, rememberedRepo)
   const noMatches = filtered && shownCount === 0 && data !== undefined && data.cards.length > 0
   // The composer closes once the board stops showing it, as when its column goes or no card
   // matches the filters, rather than open again by itself later.
@@ -1306,8 +1307,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                 onCompose={openComposer}
                 canCreate={canCreate}
                 composer={
-                  composing !== null &&
-                  composerTarget !== undefined && (
+                  composing !== null && (
                     <CardComposer
                       key={composing}
                       columnTitle={columnTitle(composing)}
@@ -1317,7 +1317,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                       repos={creatableRepos}
                       repo={composerTarget}
                       onRepoChange={(repo) => {
-                        setComposerRepo(repo)
+                        setChosenRepo(repo)
+                        setRememberedRepo(repo)
                         storage.write(composerRepoKey(org), repo)
                       }}
                       onClose={() => {
@@ -1334,6 +1335,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                         )
                       }}
                       onCreate={(repo, title) => {
+                        setChosenRepo(repo)
                         dismissCreateFailure(titleDraftKey(org, composing))
                         if (!navigator.onLine) {
                           offlineNotice(
