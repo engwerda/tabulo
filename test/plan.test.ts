@@ -281,7 +281,8 @@ describe("a renamed repository's plans", () => {
     expect(await storedRows()).toEqual(before)
   })
 
-  it("answer 404 to a write whose repository was renamed between its reads", async () => {
+  it("answer 409 off_board to a write whose repository was renamed between its reads, as a move", async () => {
+    // Round 18: a move stored a rank when only its issue read named the new name; both refuse.
     const { post, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues/9", [
       ["web", "site"],
     ])
@@ -290,7 +291,11 @@ describe("a renamed repository's plans", () => {
 
     const response = await post("/api/plan/place", backlogPlacement("web", 9))
 
-    expect(response.status).toBe(404)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({
+      code: "off_board",
+      error: "The board no longer shows web",
+    })
     expect(await storedRows()).toEqual(before)
   })
 

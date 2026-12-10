@@ -9,6 +9,7 @@ import type {
 } from "../shared/api.ts"
 import { compareRanks } from "../shared/card-order.ts"
 import {
+  answersAs,
   type BoardLayout,
   cardKey,
   DONE,
@@ -297,8 +298,9 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       { concurrency: "unbounded" },
     )
     // A repository renamed or transferred since is no longer on the board under its name, whether
-    // or not it is archived, as a placement answers.
-    if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
+    // or not it is archived, as a placement answers: by the repository read, or by the issue read
+    // when the rename came between the two.
+    if (!answersAs(repo.full_name, repoRef) || !answersAs(issue.repository.full_name, repoRef)) {
       return yield* new OffBoard({ repo: request.repo })
     }
     if (issue.pull_request != null) {
@@ -316,7 +318,7 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     yield* boardTakes(opened, repoRef.name, target)
     // A card that left the column the client saw was moved by someone else; acting on the
     // stale view would undo their status change in Forgejo. An issue of another repository than
-    // the one read means a rename moved the name between the two reads.
+    // the one read means another repository was renamed into the name between the two reads.
     if (issue.repository.id !== repo.id || layout.columnOf(issue) !== request.fromColumn) {
       return yield* new BoardChanged()
     }
@@ -447,7 +449,7 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     const repo = yield* forgejo.repo(token, repoRef)
     // A repository renamed or transferred since is no longer on the board under its name, whether
     // or not it is archived, as a move and a placement answer.
-    if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
+    if (!answersAs(repo.full_name, repoRef)) {
       return yield* new OffBoard({ repo: request.repo })
     }
     if (repo.archived) {
@@ -477,6 +479,16 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
       title: request.title,
       labelIds: column._tag === "Status" ? [column.label.id] : [],
     })
+    // Forgejo follows a rename or transfer since the checks and creates the issue under the
+    // repository's new name, which the board does not read: the answer names the issue there and
+    // stores no plan for it, as for any write the board does not take.
+    if (!answersAs(created.repository.full_name, repoRef)) {
+      const [owner = org, name = repo.name] = created.repository.full_name.split("/")
+      return {
+        card: { ...toBoardCard(opened.layout, owner, { ...repo, name }, created), plan: null },
+        orderSaved: false,
+      } satisfies CreateCardResult
+    }
     const card = toBoardCard(opened.layout, org, repo, created)
     const named = planIssueOf(created)
     const saved = yield* Effect.exit(

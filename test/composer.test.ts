@@ -6,6 +6,7 @@ import {
   afterCreateFailure,
   askComposer,
   composerTitles,
+  createdDetail,
   createFailedNotice,
   discardTitle,
   dismissCreateFailure,
@@ -227,5 +228,40 @@ describe("a failed new issue's notice", () => {
         if (after._tag !== "Edit") expect(action).toBeUndefined()
       }
     }
+  })
+})
+
+describe("a created issue's notice", () => {
+  const created = (key: string, orderSaved: boolean) => ({
+    card: {
+      key,
+      repo: key.slice(key.indexOf("/") + 1, key.indexOf("#")),
+      number: 12,
+      title: "Fix the login",
+      url: `https://forgejo.example/${key.replace("#", "/issues/")}`,
+      state: "open" as const,
+      labels: [],
+      assignees: [],
+      milestone: null,
+      author: { login: "ada", avatarUrl: "" },
+      comments: 0,
+      createdAt: "2026-11-09T12:00:00Z",
+      updatedAt: "2026-11-09T12:00:00Z",
+      closedAt: null,
+      column: "Status/Blocked",
+      plan: null,
+      readOnlyReason: null,
+    },
+    orderSaved,
+  })
+
+  it("says where the issue is when Forgejo created it under its repository's new name", () => {
+    expect(createdDetail(created("acme/web#12", true), failedCreate)).toBe("Fix the login")
+    expect(createdDetail(created("acme/web#12", false), failedCreate)).toBe(
+      "Its place at the top of the column was not saved, so it may show lower down.",
+    )
+    expect(createdDetail(created("acme/site#12", false), failedCreate)).toBe(
+      "It is in acme/site, the repository's new name, which this board does not show.",
+    )
   })
 })

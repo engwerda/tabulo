@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect"
 import type { PlaceIssueRequest, Plan, PlanResult } from "../shared/api.ts"
 import {
+  answersAs,
   boardRepos,
   cardKey,
   openBoard,
@@ -70,9 +71,10 @@ export const loadPlan = (
  * in this order, an unknown board and a non-member (`openBoardToWrite`) before any other read, then
  * a repository Forgejo answers under another full name than `<org>/<repo>` (renamed or
  * transferred, which the board no longer shows under its name, as `loadBoard` treats it), an issue
- * the user cannot read (Forgejo's 404), an issue of another repository than the one read (one
- * renamed into the name between the two reads, 404 alike), a pull request, an archived repository,
- * and a repository the board does not read.
+ * the user cannot read (Forgejo's 404), an issue read that names the repository by another full
+ * name (renamed between the two reads, refused as the first), an issue of another repository than
+ * the one read (another renamed into the name between the two reads, 404 alike), a pull request,
+ * an archived repository, and a repository the board does not read.
  */
 const planTarget = (
   token: AccessToken,
@@ -99,16 +101,14 @@ const planTarget = (
     )
     // A repository renamed or transferred since is no longer on the board under its name, whatever
     // its issue read answered.
-    if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
+    if (!answersAs(repo.full_name, repoRef)) return yield* new OffBoard({ repo: request.repo })
+    const issue = yield* Effect.fromResult(issueRead)
+    // Nor is one renamed between the two reads, which the issue read names by its new name. An
+    // issue of another repository means another one was renamed into the name meanwhile.
+    if (!answersAs(issue.repository.full_name, repoRef)) {
       return yield* new OffBoard({ repo: request.repo })
     }
-    const issue = yield* Effect.fromResult(issueRead)
-    if (
-      issue.repository.id !== repo.id ||
-      issue.repository.full_name.toLowerCase() !== `${org}/${repoRef.name}`
-    ) {
-      return yield* new ForgejoNotFound()
-    }
+    if (issue.repository.id !== repo.id) return yield* new ForgejoNotFound()
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests have no plan" })
     }

@@ -414,11 +414,14 @@ The server makes every check before it writes anything:
 2. Answers 409 with the code `off_board` when the board does not read the card's repository, as
    after a settings save since the move was made, or when Forgejo answers the repository under
    another full name, because it was renamed or transferred, so the board no longer shows it under
-   that name, and 409 with the code `column_hidden` when the board hides `toColumn`. The message
-   names the repository or the column. The server checks the repository's name before whether the
-   issue is a pull request or the repository is archived, as a placement does.
-3. Checks that the user's board is current. If Forgejo has the card in another column than
-   `fromColumn`, if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
+   that name, and 409 with the code `column_hidden` when the board hides `toColumn`. The name
+   counts in the read of the repository and in the read of the issue, which a rename between the
+   two gives the new name. The message names the repository or the column. The server checks the
+   repository's name before whether the issue is a pull request or the repository is archived, as
+   a placement does.
+3. Checks that the user's board is current. If the issue read names another repository id than
+   the repository read, because another repository was renamed into the name between the two
+   reads, if Forgejo has the card in another column than `fromColumn`, if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
    names an issue the user cannot read, or if `beforeKey` sorts before `afterKey`, it answers
    409 with the code `board_changed` and changes nothing in Forgejo or in the plan. It answers
    the same when another plan has the rank of the neighbour the drop starts from, or `rank`
@@ -465,13 +468,17 @@ server makes every check, and reads the column's top, before Forgejo creates the
    column, such as a status label removed since the user's board was loaded.
 3. Answers 409 with the code `off_board` when the board does not read the repository, or when
    Forgejo answers the repository under another full name, and `column_hidden` when the board
-   hides `column`, as a move does, before whether the repository is archived.
+   hides `column`, as a move does. Only the repository's name is checked before whether the
+   repository is archived; the rest comes after step 2.
 4. Reads the board's repositories and takes the first planned card it shows in `column`, as a move
    to the top does, and answers 503 with the code `board_read_failed` when a repository's listing
    fails or needs more than 100 pages.
 5. Creates the issue in Forgejo as the user, with the column's status label for a status
    column. Forgejo drops the label without an error when the user cannot write the
    repository's issues; the card then lands in Todo. A Forgejo refusal answers with its status.
+   Forgejo follows a rename or transfer of the repository since the checks to its new name and
+   creates the issue there. The answer's card then names the issue there, which the board does not
+   show, and the issue gets no plan, with `orderSaved: false`.
 6. Gives the new issue a plan ranked directly before that card, so it shows first in its column.
    When the column has no planned card, or the issue landed in another column, it ranks after
    every other plan, which shows it first in a column without planned cards. If D1 fails or
@@ -623,13 +630,14 @@ into an empty list sends the bottom. The server makes every check before it writ
    issue itself, or a pull request, 404 with the code `board_not_found` when the organization has
    no such board, and 403 unless the user is a member of the organization or when the repository
    is archived. Forgejo answers 404 for an issue the user cannot read. So does an issue read that
-   names another repository id or full name than the repository read, because a rename between
-   the two reads moved the name. The server checks the board and membership before any other
+   names another repository id than the repository read, because another repository was renamed
+   into the name between the two reads. The server checks the board and membership before any other
    read, and the repository's name before the issue read's failure or whether the repository is
    archived.
 2. Answers 409 with the code `off_board` when the board does not read the issue's repository, or
    when Forgejo answers the repository under another full name, because it was renamed or
-   transferred, as the board leaves it out until a member saves the new name.
+   transferred, as the board leaves it out until a member saves the new name. The name counts in
+   the read of the repository and in the read of the issue, as for a move.
 3. Answers 409 with the code `issue_closed` and changes nothing when the issue is closed, as after
    someone closed it since the page listed it: a plan places only open issues. The rule is the
    placed issue's; a neighbour answers as step 4 says.

@@ -1,6 +1,12 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { Board, MoveCardResult, Plan, SavedBoardResult } from "../src/shared/api.ts"
+import type {
+  Board,
+  CreateCardResult,
+  MoveCardResult,
+  Plan,
+  SavedBoardResult,
+} from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeForgejoFixtures } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, grace, outsider, review } from "./fixtures.ts"
@@ -56,14 +62,22 @@ type Place =
     }
   | { readonly _tag: "Rank"; readonly rank: string }
 
-const session = async (fixtures: Partial<FakeForgejoFixtures> = {}) => {
+type FakeForgejo = ReturnType<typeof createFakeForgejo>
+
+/** Forgejo as Tabulo reaches it: the fake itself, or the fake as `outbound` makes it answer. */
+type Outbound = (forgejo: FakeForgejo) => (request: Request) => Promise<Response>
+
+const session = async (
+  fixtures: Partial<FakeForgejoFixtures> = {},
+  outbound: Outbound = (forgejo) => forgejo.fetch,
+) => {
   const forgejo = createFakeForgejo({
     orgs: [endsOrg()],
     otherUsers: [grace, outsider],
     ...fixtures,
   })
   const clock = createFakeClock()
-  const call = tabulo(forgejo.fetch, { clock: clock.clock })
+  const call = tabulo(outbound(forgejo), { clock: clock.clock })
   const cookies = {
     ada: await signIn(call, forgejo),
     grace: await signIn(call, forgejo, "grace"),
@@ -507,6 +521,89 @@ describe("a write the board it names no longer takes", () => {
       expect(await planRows()).toEqual(rows)
     },
   )
+})
+
+/**
+ * Renames acme/web to acme/site once Tabulo has had Forgejo's answer to its read of the repository,
+ * as Tabulo sends `method` to `path`, after `arm`.
+ */
+const renameAfterRepoRead = (method: string, path: string) => {
+  let armed = false
+  let renamed = false
+  let read = () => {}
+  const repoRead = new Promise<void>((settle) => {
+    read = settle
+  })
+  const outbound: Outbound = (forgejo) => async (request) => {
+    const { pathname } = new URL(request.url)
+    if (armed && request.method === method && pathname === path) {
+      await repoRead
+      forgejo.renameRepo("acme", "web", "site")
+      armed = false
+      renamed = true
+    }
+    const response = await forgejo.fetch(request)
+    if (armed && request.method === "GET" && pathname === "/api/v1/repos/acme/web") {
+      read()
+    }
+    return response
+  }
+  return {
+    outbound,
+    arm: () => {
+      armed = true
+    },
+    renamed: () => renamed,
+  }
+}
+
+describe("a write whose repository is renamed between Tabulo's reads", () => {
+  it("refuses a move when the issue read names the repository's new name, and writes nothing", async () => {
+    // Round 18: the repository read answered acme/web and the issue read acme/site, with the same
+    // id; the move stored a rank and answered the old key with the new URL. A placement answers
+    // the same (plan.test.ts).
+    const rename = renameAfterRepoRead("GET", "/api/v1/repos/acme/web/issues/2")
+    const { newBoard, move, planRows, forgejoWrites } = await session({}, rename.outbound)
+    const board = await newBoard("Web", ["web"])
+    const writes = forgejoWrites().length
+    rename.arm()
+
+    const answer = await move({ board, repo: "web", number: 2, toColumn: "todo", place: TOP })
+
+    expect(rename.renamed()).toBe(true)
+    expect(answer.status).toBe(409)
+    expect(await answer.json()).toEqual({
+      error: "The board no longer shows web",
+      code: "off_board",
+    })
+    expect(forgejoWrites()).toHaveLength(writes)
+    expect(await planRows()).toEqual([])
+  })
+
+  it("answers a new issue Forgejo created under the new name with that name, and gives it no plan", async () => {
+    // Forgejo redirects a renamed repository's old path with 307, which keeps a POST and its body,
+    // so the issue is created in the repository the board no longer reads under its name.
+    const rename = renameAfterRepoRead("POST", "/api/v1/repos/acme/web/issues")
+    const { newBoard, create, ok, planRows, forgejo } = await session({}, rename.outbound)
+    const board = await newBoard("Web", ["web"])
+    rename.arm()
+
+    const answer = await ok<CreateCardResult>(create({ board, repo: "web", column: "todo" }))
+
+    expect(rename.renamed()).toBe(true)
+    expect(forgejo.issue("acme", "site", 3)?.title).toBe("New issue")
+    expect(answer).toMatchObject({
+      card: {
+        key: "acme/site#3",
+        repo: "site",
+        number: 3,
+        url: "https://forgejo.example/acme/site/issues/3",
+        plan: null,
+      },
+      orderSaved: false,
+    })
+    expect(await planRows()).toEqual([])
+  })
 })
 
 describe("an end the server cannot find", () => {

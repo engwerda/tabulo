@@ -17,6 +17,7 @@ import {
   columnTitle,
   composerRequests,
   composerTitles,
+  createdDetail,
   createFailedNotice,
   discardTitle,
   dismissCreateFailure,
@@ -83,7 +84,8 @@ export const useComposer = (org: string, board: string) => {
 
   const create = useMutation({
     ...createWrites(queryClient, org, createCard),
-    onSuccess: ({ card, orderSaved }, write) => {
+    onSuccess: (answer, write) => {
+      const { card, orderSaved } = answer
       storeBoardCard(queryClient, org, card)
       composerTitles.edit({ org, board: write.board, column: write.column }, (title) =>
         draftAfterCreate(title, write.title),
@@ -96,9 +98,7 @@ export const useComposer = (org: string, board: string) => {
           </>
         ),
         key: aboutCard(card),
-        detail: orderSaved
-          ? card.title
-          : "Its place at the top of the column was not saved, so it may show lower down.",
+        detail: createdDetail(answer, write),
         action: { label: "Open", run: () => page.current?.openCard(card) },
       })
     },

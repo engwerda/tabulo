@@ -1024,16 +1024,22 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     return api(request.method, url.pathname, url.searchParams, login, parsed)
   }
 
-  // The Workers runtime's fetch follows redirects, and Tabulo's requests do not opt out.
+  // The Workers runtime's fetch follows redirects, and Tabulo's requests do not opt out. Forgejo
+  // redirects with 307, which keeps the method and the body.
   const fetch = async (request: Request): Promise<Response> => {
+    const again = request.clone()
     const response = await answer(request)
     const location = response.headers.get("location")
-    return request.redirect === "follow" &&
-      location !== null &&
-      response.status >= 300 &&
-      response.status < 400
-      ? fetch(new Request(location, { headers: request.headers }))
-      : response
+    if (
+      request.redirect !== "follow" ||
+      location === null ||
+      response.status < 300 ||
+      response.status >= 400
+    ) {
+      return response
+    }
+    const body = again.method === "GET" || again.method === "HEAD" ? null : await again.text()
+    return fetch(new Request(location, { method: again.method, headers: again.headers, body }))
   }
 
   return {

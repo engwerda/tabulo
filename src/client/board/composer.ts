@@ -1,4 +1,4 @@
-import type { Board } from "../../shared/api.ts"
+import type { Board, CreateCardResult } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
@@ -205,6 +205,21 @@ export const afterCreateFailure = (
   if (board === undefined) return { _tag: "BoardGone" }
   if (board.columns.some((each) => each.key === column)) return { _tag: "Edit", run: edit }
   return { _tag: "ColumnGone", column: columnTitle(board, column) }
+}
+
+/**
+ * What the notice of a created issue says below its title: the title itself, or why the board does
+ * not show the issue first in its column, which the member made it to do. Forgejo creates an issue
+ * whose repository was renamed or transferred since in the repository under its new name, which
+ * the board no longer shows; any other new issue without a plan may show lower down.
+ */
+export const createdDetail = ({ card, orderSaved }: CreateCardResult, write: CreateWrite) => {
+  if (orderSaved) return card.title
+  const repo = card.key.slice(0, card.key.lastIndexOf("#"))
+  if (repo !== `${write.org}/${write.repo}`.toLowerCase()) {
+    return `It is in ${repo}, the repository's new name, which this board does not show.`
+  }
+  return "Its place at the top of the column was not saved, so it may show lower down."
 }
 
 /** A notice about a new issue that was not created, as the toast shows it. */

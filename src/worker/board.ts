@@ -298,6 +298,14 @@ export type ShownIssue = {
 }
 
 /**
+ * Whether Forgejo's `fullName` of a repository is the name `ref` reads it by, in any case. A
+ * repository renamed or transferred answers its new name at its old path, which Forgejo
+ * redirects, so a board that reads it by its old name no longer shows it.
+ */
+export const answersAs = (fullName: string, ref: RepoRef) =>
+  fullName.toLowerCase() === `${ref.owner}/${ref.name}`.toLowerCase()
+
+/**
  * The issue a card key names, as the user reads it now, or undefined when the user cannot read
  * it, it is a pull request, or its repository answers under another name: none of those is a
  * card or plan item the user was shown.
@@ -314,7 +322,7 @@ export const readShownIssue = (token: AccessToken, key: string) =>
     if (
       issue === undefined ||
       issue.pull_request != null ||
-      issue.repository.full_name.toLowerCase() !== `${named.repo.owner}/${named.repo.name}`
+      !answersAs(issue.repository.full_name, named.repo)
     ) {
       return undefined
     }
