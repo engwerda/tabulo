@@ -136,27 +136,33 @@ three bullets, and replace "Cards in hidden columns are ranked like the others, 
 the answer, so hiding a column never deletes a rank." with "A board read writes nothing, and
 hiding a column changes no plan."
 
-In `POST /api/board/move`, `afterKey` and `beforeKey` become "the planned cards shown directly
-above and below the drop, or null; a drop among the cards without a plan names the column's last
-planned card as `afterKey` and null as `beforeKey`." Step 2 answers 409 "if `afterKey` or
-`beforeKey` has no plan, is not in the destination column, or names an issue the user cannot
-read". Step 4 becomes: "Stores the moved card's rank by the **Order** rule of the plan, directly
-after `afterKey` and before the next larger rank in the organization, or directly before
-`beforeKey` without `afterKey`, and keeps its sprint, points, and epic. With neither, a planned
-card keeps its rank and a card without a plan ranks after every other plan. Cards the user cannot
-see keep their places. If D1 fails or refuses the placement here, after the Forgejo write, it
-answers 200 with `orderSaved: false`." A refusal found before any write answers 409 with the code
-`board_changed`, as today.
+`POST /api/board/move` takes `{ org, board, repo, number, fromColumn, toColumn, place }`:
+`board` names the board the move was made on, and `place` is `Between` (the planned cards shown
+directly above and below the drop, either null but not both), `End` (`top` or `bottom` of the
+column's planned cards, which the server finds; a drop among the cards without a plan sends the
+bottom), or `Rank` (Undo). The server opens the board first: 404 `board_not_found` for an unknown
+board, 403 for a non-member. It answers 409 `off_board`, naming what the board no longer shows,
+when the board does not read the card's repository or hides `toColumn`. Step 2 answers 409
+`board_changed` "if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
+names an issue the user cannot read". For an end, the server reads the board's repositories as
+`GET /api/board` does and takes the first or last planned card it shows in the column, leaving out
+the moved card; a repository whose listing fails or is cut short answers 503
+`board_read_failed`. Step 4 becomes: "Stores the moved card's rank by the **Order** rule of the
+plan, directly after `afterKey` or the bottom card and before the next larger rank in the
+organization, or directly before `beforeKey` or the top card, and keeps its sprint, points, and
+epic. A rank puts the card where it sorts among the other plans. Cards the user cannot see keep
+their places. If D1 fails or refuses the placement here, after the Forgejo write, it answers 200
+with `orderSaved: false`." Every check comes before the first write. The answer gains `was`, the
+column and rank the card had, which Undo sends back.
 
-`POST /api/board/issues` takes `{ org, repo, title, column, beforeKey }`, where `beforeKey` is the
-column's first planned card, whether or not a filter hides it, or null. Before it creates anything,
-it checks that the user's board is current, as a move does: when `beforeKey` has no plan, is not
-in `column`, or names an issue the user cannot read, it answers 409 with the code `board_changed`
-and creates nothing. Step 4 becomes: "Gives the new issue a plan ranked directly before
-`beforeKey`, so it shows first in its column. With `beforeKey` null, or when Forgejo placed the
-created issue in another column than `column`, as when it drops the status label, it ranks after
-every other plan. If D1 fails here, it answers 200 with `orderSaved: false`." In the card edits,
-"with its stored rank or the rank a board read would give it" becomes "with its plan". `BoardCard`
+`POST /api/board/issues` takes `{ org, board, repo, title, column }`. Before it creates anything,
+it opens the board as a move does (404, 403, 409 `off_board`) and reads the column's top on that
+board, answering 503 `board_read_failed` when a repository's listing fails. Step 4 becomes:
+"Gives the new issue a plan ranked directly before the column's first planned card on the board,
+so it shows first in its column. When the column has none, or when Forgejo placed the created
+issue in another column than `column`, as when it drops the status label, it ranks after every
+other plan. If D1 fails here, it answers 200 with `orderSaved: false`." In the card edits, "with
+its stored rank or the rank a board read would give it" becomes "with its plan". `BoardCard`
 loses `rank` and gains `plan`.
 
 Add a bullet after **Card order**:
@@ -278,15 +284,18 @@ does not list `repo`."
 > `POST /api/boards/delete` answers 409 with the code `board_has_sprints` and changes nothing when
 > the board has a planned or active sprint.
 >
-> `POST /api/plan/place` takes `{ org, repo, number, fromSprint, toSprint, afterKey, beforeKey }`.
-> `fromSprint` is the planned or active sprint the client showed the issue in, or null for the
-> backlog and New. `toSprint` is a planned or active sprint of the organization, or null for the
-> backlog. `afterKey` and `beforeKey` are the card keys of the issues shown directly above and
-> below the drop in the target list, or null. The server:
+> `POST /api/plan/place` takes `{ org, board, repo, number, fromSprint, toSprint, place }`.
+> `board` is the board whose plan the placement was made on. `fromSprint` is the planned or active
+> sprint the client showed the issue in, or null for the backlog and New. `toSprint` is a planned
+> or active sprint of the organization, or null for the backlog. `place` is `Between`, the card
+> keys of the issues shown directly above and below the drop in the target list, either null but
+> not both, or `End`, the `top` or `bottom` of the target list on the board's plan, which the
+> server finds. The server:
 >
-> 1. Answers 400 to an invalid key or a pull request, and 403 unless the user is a member of the
->    organization or when the repository is archived. Forgejo answers 404 for an issue the user
->    cannot read.
+> 1. Answers 400 to an invalid key or place or a pull request, 404 `board_not_found` for an
+>    unknown board, and 403 unless the user is a member of the organization or when the
+>    repository is archived. Forgejo answers 404 for an issue the user cannot read. It answers
+>    409 `off_board` when the board does not read the issue's repository.
 > 2. Answers 409 with the code `plan_changed` and changes nothing when the issue is no longer
 >    where `fromSprint` says, when `afterKey` or `beforeKey` names an issue that is not in the
 >    target list or that the user cannot read, when `beforeKey` sorts before `afterKey`, or when
@@ -294,8 +303,11 @@ does not list `repo`."
 >    the list, so the answer does not tell which issues the user cannot read exist.
 > 3. Answers 400 when `toSprint` belongs to a board that does not list the issue's repository,
 >    and when `toSprint` holds 200 other issues.
-> 4. Stores the plan with the rank the **Order** rule gives. With neither neighbour, the issue
->    keeps its rank, or ranks after every other when it had no plan.
+> 4. For an end, reads the board's repositories as `GET /api/plan` does and takes the first or
+>    last issue of the target list, leaving out the placed issue; a repository whose listing
+>    fails or is cut short answers 503 `board_read_failed`. Then stores the plan with the rank
+>    the **Order** rule gives. An end of an empty list keeps the issue's rank, or ranks it after
+>    every other when it had no plan.
 >
 > `POST /api/plan/points` takes `{ org, repo, number, points }`, a whole number from 0 to 100, or
 > null to clear the estimate. Clearing the estimate of an issue without a plan changes nothing
@@ -787,12 +799,15 @@ export const setPoints: (token: AccessToken, login: string, request: SetPointsRe
   Done window and the active sprint's first day. Then one `plansOf` for every listed issue and
   one `sprintIssues` for the open sprints. Items are the open issues and the closed issues of
   open sprints; `unlisted` is each open sprint's issues minus its listed ones.
-- **`placeIssue`.** `planTarget` for the moved issue, and the neighbours read as the user, as
-  `moveCard` reads them (a neighbour that answers 403 or 404 counts as not in the list). Their
-  `repository.id` gives their `PlanIssue`. One `plansOf` for the three; 409 unless each
-  neighbour has a plan whose `sprint` is `to` (null for the backlog, which `plansOf` also answers
-  for a closed sprint) and `beforeKey` sorts after `afterKey`. When `to` is a sprint,
-  `sprintBoardRepos` reads it (`PlanStore.sprint`) and its board's repositories
+- **`placeIssue`.** `planTarget` opens the board the request names (`openBoardToWrite`: 404,
+  403), reads the moved issue, and answers 409 `off_board` when the board does not read its
+  repository. The neighbours of a `Between` are read as the user, as `moveCard` reads them (a
+  neighbour that answers 403 or 404 counts as not in the list). Their `repository.id` gives their
+  `PlanIssue`. One `plansOf` for the three; 409 unless each neighbour has a plan whose `sprint` is
+  `to` (null for the backlog, which `plansOf` also answers for a closed sprint) and `beforeKey`
+  sorts after `afterKey`. An `End` takes its neighbour from `plannedEnd` in `board.ts`, which
+  lists the board's repositories with `readBoardRepos` and answers 503 when one fails. When `to`
+  is a sprint, `sprintBoardRepos` reads it (`PlanStore.sprint`) and its board's repositories
   (`BoardStore.find`, or the organization's listing for the unchanged default board, as
   `loadBoard` derives them), and the write answers 400 unless they include the issue's
   repository, compared by name without regard to case. Then `neighbourRank` and
@@ -815,14 +830,18 @@ export const setPoints: (token: AccessToken, login: string, request: SetPointsRe
   and keep every issue in the closed sprint.
 - **The board's order (#30).** `loadBoard` reads one `plansOf` for every card it answers,
   after the repository reads, and sorts each column with `compareCardOrder`; it writes nothing.
-  `moveCard` already reads each neighbour's issue as the user: `canRead` calls `forgejo.issue`
-  and discards the answer with `Effect.as(true)`. It keeps that answer instead, so the
-  neighbour's column (`layout.columnOf`) and `repository.id` (declared in #20) cost no
-  Forgejo request. It answers 409 when a neighbour is not in the destination column, then reads
-  the moved card's and its neighbours' plans with one `plansOf`, answers 409 when a neighbour has
-  none, and places the card with `PlanStore.place`, `from` and `to` both its current sprint, so a
-  move never changes a sprint. `createCard` places the new issue before
-  `beforeKey` the same way, with `from: null`.
+  `moveCard` and `createCard` open the board the request names with `openBoardToWrite`, which
+  reads it as `openBoard` does and refuses a non-member, and `boardTakes` refuses a repository
+  the board does not read or a column it hides (409 `off_board`). `moveCard` keeps each
+  neighbour's issue read, so the neighbour's column (`layout.columnOf`) and `repository.id`
+  (declared in #20) cost no Forgejo request. It answers 409 when a neighbour is not in the
+  destination column, then reads the moved card's and its neighbours' plans with one `plansOf`,
+  answers 409 when a neighbour has none, and places the card with `PlanStore.place`, `from` and
+  `to` both its current sprint, so a move never changes a sprint. An end, and a new issue's top,
+  come from `plannedEnd`: `readBoardRepos` for the board's repositories, the planned issues it
+  shows in the column (in Done, those closed within the window), the first or last of them; a
+  failed or cut-short listing answers 503 `board_read_failed`. A `Between` move reads no listing.
+  `createCard` places the new issue before the column's top the same way, with `from: null`.
 - **The board's sprint (#25).** `loadBoard` adds `activeSprint` to its first parallel reads.
   The closed listing reads back to
   the earlier of the Done window and the active sprint's first day; the closed-in-window filter
@@ -848,7 +867,7 @@ numbers are inferred, not measured):
 | `GET /api/plan` | `openSprints`, `plansOf(items)`, `sprintIssues(open sprints)` | At most 20 + 1 per item + 1 per planned item + distinct sprints and epics + the open sprints' issues (at most 20 × 200; typically 2 sprints of 30). |
 | `GET /api/sprints` | `openSprints`, `closedSprints(12)` | At most 33, read when the history opens, not on a timer. |
 | `GET /api/epics`, every minute while open | `shownEpics`, `epicIssues` | The shown epics plus their issues: at most 100 × 200, typically 10 epics of 15 issues. |
-| `POST /api/plan/place` | `plansOf(3)`, one rank seek, the upsert | About 5, plus the target sprint's index entries counted by the 200 guard. |
+| `POST /api/plan/place` | `plansOf(3)`, one rank seek, the upsert; for an end, also `plansOf` of the board's open issues | About 5 between issues, plus the target sprint's index entries counted by the 200 guard; an end adds one row per listed issue of the board. |
 | `POST /api/sprints/close` | `sprint`, `sprintIssues`, two batch statements | About 3 × the sprint's issues. |
 
 No read happens per issue the board does not show, and no read touches closed sprints' history:
@@ -979,7 +998,9 @@ export const CardPlan = Schema.Struct({
 export type CardPlan = typeof CardPlan.Type
 
 // BoardCard (#30) loses `rank` and gains: plan: Schema.NullOr(CardPlan)
-// CreateCardRequest (#30) gains: beforeKey: Schema.NullOr(Schema.String)
+// MoveCardRequest (#30) gains board: Schema.String and replaces afterKey, beforeKey, and rank
+//   with place: MovePlace (Between | End | Rank); MoveCardResult gains was: { column, rank }
+// CreateCardRequest (#30) gains: board: Schema.String
 // Board (#25) gains: sprint: Schema.NullOr(Sprint)
 
 /** A card on the Plan page is a board card: its plan, or null for a New issue. */
@@ -1002,15 +1023,19 @@ export const Plan = Schema.Struct({
 })
 export type Plan = typeof Plan.Type
 
+/** #30: between the issues shown around a drop, or an end of the target list. */
+export const BacklogPlace = Schema.Union([Between, End])
+
 export const PlaceIssueRequest = Schema.Struct({
   ...IssueRef,
   /** The open sprint the client showed the issue in, or null for the backlog and New. */
   fromSprint: Schema.NullOr(PlanId),
   /** The open sprint to put it in, or null for the backlog. */
   toSprint: Schema.NullOr(PlanId),
-  /** Card keys of the issues shown directly above and below the drop, or null. */
-  afterKey: Schema.NullOr(Schema.String),
-  beforeKey: Schema.NullOr(Schema.String),
+  /** The board whose plan the placement was made on (#30). */
+  board: Schema.String,
+  /** Between the issues shown around the drop, or an end of the target list (#30). */
+  place: BacklogPlace,
 })
 export const SetPointsRequest = Schema.Struct({ ...IssueRef, points: Schema.NullOr(Points) })
 export const SetEpicRequest = Schema.Struct({ ...IssueRef, epic: Schema.NullOr(PlanId) })
@@ -1142,7 +1167,9 @@ the schema above (400 on failure). "Member" means `requireMember`; "visible" mea
 | `POST /api/sprints/start` | member | 403; 404 `sprint_not_found`; 409 `plan_changed` (stale, not planned, another active) |
 | `POST /api/sprints/close` | member | 400 rollover full; 403; 404; 409 `plan_changed`; 502 repository failed; 503 listing too long |
 | `POST /api/sprints/delete` | member | 403; 404; 409 `plan_changed` |
-| `POST /api/plan/place` | member, issue readable | 400 key, pull request, sprint full, repository not on the sprint's board; 403 non-member, archived; 404 issue; 409 `plan_changed` |
+| `POST /api/board/move` (#30) | member | 400 key, place, column; 403 non-member, archived; 404 `board_not_found`; 409 `off_board`, `board_changed`; 502 partly applied; 503 `board_read_failed` for an end |
+| `POST /api/board/issues` (#30) | member | 400 title, Done; 403; 404 `board_not_found`; 409 `off_board`, `board_changed`; 503 `board_read_failed` |
+| `POST /api/plan/place` | member, issue readable | 400 key, place, pull request, sprint full, repository not on the sprint's board; 403 non-member, archived; 404 `board_not_found`, issue; 409 `off_board`, `plan_changed`; 503 `board_read_failed` for an end |
 | `POST /api/plan/points` | member, issue readable | 400; 403; 404 |
 | `POST /api/boards/delete` | member | adds 409 `board_has_sprints` |
 | `GET /api/epics?org=` | visible | 404, 503 |
@@ -1239,10 +1266,13 @@ export const dropNeighbours: (list: ReadonlyArray<PlanItem>, dragged: string, in
 ```
 
 In #30, `board-view.ts` builds a drop's neighbours from planned cards only: a drop among the
-cards without a plan names the column's last planned card as `afterKey`, and the optimistic
-update places the card there with `rankBetween`, as the server will. #30 also replaces the Plan
-page's own projection of its placements (#23's `applyPlace` and `queuedPlans`) with one projection
-of the organization's moves and placements on their way, which every board and plan shows:
+cards without a plan sends the bottom of the column, and the optimistic update places the card
+after the column's last planned card with `rankBetween`, as the server will. A write sends the
+member's intent and the board it was made on, never a place read from a cache: `sentMove`,
+`sentCreate`, and `sentPlacement` take the write and the keys new issues got, and no board or
+plan. #30 also replaces the Plan page's own projection of its placements (#23's `applyPlace` and
+`queuedPlans`) with one projection of the organization's moves and placements on their way, which
+every board and plan shows:
 
 ```ts
 // src/client/board/projection.ts
@@ -1251,7 +1281,7 @@ of the organization's moves and placements on their way, which every board and p
  * names its neighbours on the board or plan it was made on and is ranked once among every plan
  * the client knows, as placementRank ranks it among every plan of the organization.
  */
-export const project: (reads: OrgReads, writes: ReadonlyArray<OrgWrite>) => OrgViews
+export const project: (reads: OrgReads, queue: OrgQueue) => OrgViews
 ``` In #25,
 `board-view.ts` gains `sprint` in `BoardFilters` (`"active" | "all"`, from `sprint=all`), and
 `matchesFilters` takes the board's active sprint, so `heldBoard` and `nextHold` treat a plan
@@ -1463,23 +1493,29 @@ Worker deploys, so dropping it here would break boards between the two steps.
 - **Acceptance:**
   1. `GET /api/board` answers each card with `plan` and without `rank`. A column lists its planned
      cards in plan order, then its cards without a plan, newest first. The read writes no D1 row.
-  2. Dragging a card between planned cards A and B of a column (`afterKey` A, `beforeKey` B)
-     gives it a rank between theirs, and `GET /api/plan` shows A, the card, and B in the same
-     order in their list.
-  3. A drop among the cards without a plan names the column's last planned card as `afterKey`,
-     and the card then shows directly after it. A card without a plan that is dragged gets a plan
-     and leaves New.
+  2. Dragging a card between planned cards A and B of a column (`Between` A, B) gives it a rank
+     between theirs, and `GET /api/plan` shows A, the card, and B in the same order in their
+     list.
+  3. A drop among the cards without a plan sends the bottom of the column, and the card then
+     shows directly after its last planned card. A card without a plan that is dragged gets a
+     plan and leaves New.
   4. Each answers 409 with the code `board_changed` and changes nothing in Forgejo or D1: a
      neighbour without a plan, a neighbour in another column, a neighbour the user cannot read, a
-     `beforeKey` that sorts before `afterKey`, and a card no longer in `fromColumn`. A move makes
-     no more Forgejo requests than it does today: the fake Forgejo records one issue read per
+     `beforeKey` that sorts before `afterKey`, and a card no longer in `fromColumn`. A move
+     between cards reads no listing of the board: the fake Forgejo records one issue read per
      neighbour.
   5. A placement that D1 refuses after the Forgejo write, for example because the plan changed
      meanwhile, answers 200 with `orderSaved: false`, and the issue is in its new column.
-  6. `POST /api/board/issues` with `beforeKey` set to the column's first planned card answers a
-     card whose plan ranks directly before it. With `beforeKey` null, the new issue ranks after
-     every other plan and shows first in a column without planned cards. A D1 failure answers
-     `orderSaved: false` and the issue exists.
+  6. A move to the top or bottom of a column, a new issue, and a placement at an end of the
+     backlog land first or last on the board they name as the server reads it then, across
+     repositories, leaving out repositories the board does not read or the user cannot read. A
+     repository whose listing fails or is cut short answers 503 `board_read_failed` and changes
+     nothing. A deleted or unknown board answers 404 `board_not_found`, and a repository the board
+     no longer reads or a column it hides 409 `off_board`, each before any write. The move's
+     answer says where the card was (`was`), and Undo from it puts the card back.
+  6a. The client sends what the member made, never read from a cache: no send function takes a
+     board or plan, and the property test, run again with caches evicted or corrupted while each
+     write builds its request, sends the same requests and ends with the same server order.
   7. `POST /api/board/move` and the card edits answer `card.plan` as stored.
   8. Reordering a column on one board shows on a second board over the same repositories.
   9. No code reads or writes `card_ranks`: `CardRanks`, `forOrg`, and `card-ranks.ts` are gone

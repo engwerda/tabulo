@@ -195,10 +195,11 @@ the board.
     without a plan count as one place; with no place left, the card stays and screen readers hear
     that it cannot go lower or higher. A card's menu moves it to the top of another column, before
     the column's first planned card whether or not a filter hides it, as a new issue goes.
-  - **Undo.** Undo of a move puts the card back in its column at the rank it had when the move was
-    sent, so it also gets back its place among the plans of other columns and the backlog. Nothing
-    takes an issue out of the plan, so Undo of a move that gave a card its plan puts it directly
-    after its column's last planned card, and the notice says it stays in the plan. Undo, and Retry
+  - **Undo.** The server's answer to a move says where the card was. Undo puts it back in that
+    column at that rank, so it also gets back its place among the plans of other columns and the
+    backlog. Nothing takes an issue out of the plan, so Undo of a move that gave a card its plan
+    puts it at the bottom of its column's planned cards, and the notice says it stays in the plan.
+    Undo, and Retry
     of an Undo, start only once none of the member's writes of the organization is on its way.
     Until then a notice offers Undo again: it says the board is still being saved, or, offline,
     that Undo works once the member is back online and the board is saved.
@@ -220,18 +221,26 @@ the board.
     has read, on the board or on the Plan page: its repositories, its columns, and those it hides.
     Of two reads of the same settings, the later one says which repositories the member can read.
     While the member's save of the settings is on its way, the board and its plan show by the
-    settings it sends. The new-issue composer offers those repositories. A move or new issue goes by
-    the board's settings when its turn comes: one made after a settings save goes once the save is
-    answered, by the saved settings, or by the settings before it when the save fails. One in a
-    repository the board no longer reads or to a column it no longer shows then is not sent, and a
-    notice says what the board no longer shows.
-  - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan, and
-    Undo of a card without a plan go to the end of the column as the server has it when they are
-    sent, however long they wait and wherever in Tabulo the member goes meanwhile. So the member's
-    writes made before them count, and those made after them do not. The end is that of the column
-    on the board the write was made on, by the board's newest settings, also before the board shows
-    the issues of a repository or column that a settings save added, or of a repository the member
-    could not read when the board was read: the board is read first.
+    settings it sends. The new-issue composer offers those repositories. A column whose cards the
+    board's own read did not list, as while a save that adds a repository waits, says that its
+    cards have not loaded yet rather than that it has none. A move, new issue, or placement names
+    the board it was made on, and the server checks it against the board's settings when it comes:
+    one made after a settings save comes once the save is answered. One in a repository the board
+    no longer reads, or to a column it no longer shows, changes nothing, and a notice says what the
+    board no longer shows. A move or new issue to such a column shows nowhere while it waits. One
+    on a board that someone deleted changes nothing; a notice says so, the page shows the board
+    missing, and the deleted board's other pages let go of what they had read.
+  - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan or
+    with no planned card around it, Move to top or bottom on the Plan page, and Undo of a card
+    without a plan name an end of a list, not a card. The server finds that end when the write
+    comes, however long it waited and wherever in Tabulo the member went meanwhile: on the board
+    the write was made on, as the board is then, among the issues the user can read of every
+    repository it reads, in Done among those closed in its window, and in the backlog among the
+    open issues in no sprint. So the member's writes made before it count, those made after it do
+    not, and so do issues of a repository that a settings save added or that the user could read
+    only since. When a repository of the board fails to list, or needs more than 100 pages, the
+    server cannot tell where the end is: it changes nothing, and a notice says so and offers
+    Retry.
   - **Failures.** When the server does not save a move or placement of an issue, or saves a move
     without its place in the order, a drop the member made beside that issue is not sent, since the
     issue is not where the board showed it. The dropped card shows where it stays once the earlier
@@ -242,10 +251,11 @@ the board.
     same card is on its way starts where the earlier move puts the card; when the earlier move is
     not saved, the later one is not sent, and one notice says why and offers Retry of the later
     move. When Forgejo applied a move only in part, the board reads again every board and plan that
-    a page shows or that a write on its way was made on, before it sends the next write. A move or
-    new issue placed beside a card that moved since the board read it, by someone else or after the
-    member's own earlier write failed, changes nothing: a notice says the board changed before it
-    was saved, and the board reads itself again.
+    a page shows or that a write on its way was made on, before it sends the next write. A move
+    placed beside a card that moved since the board read it, by someone else or after the member's
+    own earlier write failed, changes nothing: a notice says the board changed before it was saved,
+    and the board reads itself again. A write the server refuses is not sent again, and the writes
+    made after it still go.
   - **Privacy.** Ranks span repositories that different users can read, so the ranks a user sees
     can show that cards they cannot read lie between two of theirs, though never which issues
     those are.
@@ -297,7 +307,7 @@ the board.
 | `POST /api/boards/update` | Changes a board and answers with `{ board }`. |
 | `POST /api/boards/delete` | Deletes a board and answers with `{}`. |
 | `GET /api/board?org=&board=` | The board, `columns` (the shown columns), `allColumns` (every column in the board's order), cards, `viewerCanArrange`, and `failedRepos`. `board` is a board id and defaults to `default`. |
-| `POST /api/board/move` | Moves one card and answers with `{ card, orderSaved }`. |
+| `POST /api/board/move` | Moves one card and answers with `{ card, orderSaved, was }`. |
 | `POST /api/board/issues` | Creates an issue in a column and answers with `{ card, orderSaved }`. |
 | `POST /api/board/assignees` | Adds or removes one assignee and answers with `{ card }`. |
 | `POST /api/board/labels` | Adds or removes one label and answers with `{ card }`. |
@@ -355,24 +365,33 @@ need more than 100 pages, the board and `POST /api/board/move` answer HTTP 503 w
 using part of them. It then reads the plans of the cards it answers. Each card carries its
 `plan`, as the Plan section describes it, or null for a New issue, and the cards come in the
 order **Card order** gives. A board read writes nothing, and hiding a column changes no plan.
-Moves, new issues, and card edits do not name a board. A move changes the issue's column on
-every board.
+Moves and new issues name the board they were made on; card edits do not. A move changes the
+issue's column on every board.
 
-`POST /api/board/move` takes
-`{ org, repo, number, fromColumn, toColumn, afterKey, beforeKey, rank }`. `fromColumn` is the column
-the client showed the card in, or, for a move made while the member's earlier moves of the card were
-on their way, the column the server answered for them. `afterKey` and `beforeKey` are the keys of
-the planned cards shown directly above and below the drop, or null; a drop among the cards without a
-plan names the column's last planned card as `afterKey` and null as `beforeKey`. Keys are
-`owner/repo#number`, lowercased, in the request's organization, at most 200 characters. `rank` is
-the rank the card had before a move that Undo takes back: up to 4,096 base 62 digits. The limit
-holds for requests only, not for the ranks the plan stores; ranks grow a digit or two as drops
-narrow a gap, so Tabulo's own stay far below it. Other moves send null or leave it out.
-The server:
+`POST /api/board/move` takes `{ org, board, repo, number, fromColumn, toColumn, place }`.
+`board` is the board the move was made on. `fromColumn` is the column the client showed the card
+in, or, for a move made while the member's earlier moves of the card were on their way, the column
+the last of them moves it to. `place` is one of:
 
-1. Answers 400 to an invalid key or rank, a `rank` with `afterKey` or `beforeKey`, and 403
-   unless the user is a member of the organization or if the repository is archived.
-2. Checks that the user's board is current. If Forgejo has the card in another column than
+- `{ _tag: "Between", afterKey, beforeKey }`: the planned cards shown directly above and below the
+  drop. Either may be null, not both. Keys are `owner/repo#number`, lowercased, in the request's
+  organization, at most 200 characters.
+- `{ _tag: "End", end }`: the `top` or `bottom` of the column's planned cards, which the server
+  finds. A drop among the cards without a plan, or with no planned card around it, sends the
+  bottom.
+- `{ _tag: "Rank", rank }`: the rank the card had before a move that Undo takes back, up to 4,096
+  base 62 digits. The limit holds for requests only, not for the ranks the plan stores; ranks grow
+  a digit or two as drops narrow a gap, so Tabulo's own stay far below it.
+
+The server makes every check before it writes anything:
+
+1. Answers 400 to an invalid name, key, rank, or place, 404 with the code `board_not_found` when
+   the organization has no such board, and 403 unless the user is a member of the organization or
+   if the repository is archived.
+2. Answers 409 with the code `off_board` when the board does not read the card's repository or
+   hides `toColumn`, as after a settings save since the move was made. The message names the
+   repository or the column.
+3. Checks that the user's board is current. If Forgejo has the card in another column than
    `fromColumn` or answers its repository under another full name, because it was renamed or
    transferred, if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
    names an issue the user cannot read, or if `beforeKey` sorts before `afterKey`, it answers
@@ -382,7 +401,12 @@ The server:
    else's change. A neighbour the user cannot read answers as one that is not in the column, so
    the answer does not tell which issues of a repository they cannot read exist. It reads each
    neighbour's issue once, and that read gives its column and its repository's id.
-3. If the column changes, writes to Forgejo as the user. To a status column it adds that label,
+4. For an end, reads the board's repositories as `GET /api/board` does and takes the first or last
+   planned card it shows in `toColumn`, leaving out the moved card. When a repository's listing
+   fails or needs more than 100 pages, it answers 503 with the code `board_read_failed` and
+   changes nothing, since the end may be among that repository's issues. A repository the user
+   cannot read does not count.
+5. If the column changes, writes to Forgejo as the user. To a status column it adds that label,
    and Forgejo removes the issue's other labels in the same exclusive scope; Tabulo then
    removes any other label named like a column that is left, such as a repository's
    non-exclusive one. To Todo it removes each status column label. To Done it closes the
@@ -394,33 +418,36 @@ The server:
    after each removal and treats a label still there as a refusal. A Forgejo refusal of the first write answers with
    its status and changes nothing; a failure after an earlier write answers 502 saying Forgejo
    applied part of the move. A move that leaves the issue in another column stores no plan.
-4. Stores the moved card's rank by the plan's **Order** rule, directly after `afterKey` and
-   before the next larger rank in the organization, or directly before `beforeKey` without
-   `afterKey`, and keeps its sprint and estimate. With neither, `rank` puts the card where that
-   rank sorts among the other plans; without it, a planned card keeps its rank and a card
-   without a plan ranks after every other plan. Cards the user cannot see keep their places. If
-   D1 fails or refuses the placement here, after the Forgejo write, it answers 200 with
-   `orderSaved: false`. The answer's card has its plan as stored; after a refusal the server
-   reads it again, since someone else changed it.
+6. Stores the moved card's rank by the plan's **Order** rule, directly after `afterKey` or the
+   bottom card and before the next larger rank in the organization, or directly before
+   `beforeKey` or the top card, and keeps its sprint and estimate. A rank puts the card where
+   that rank sorts among the other plans. An end of a column without planned cards keeps a
+   planned card's rank and ranks a card without a plan after every other plan. Cards the user
+   cannot see keep their places. If D1 fails or refuses the placement here, after the Forgejo
+   write, it answers 200 with `orderSaved: false`. The answer's card has its plan as stored;
+   after a refusal the server reads it again, since someone else changed it. The answer's `was`
+   holds the column and the rank, or null, the card had before the move, which Undo sends back.
 
-`POST /api/board/issues` takes `{ org, repo, title, column, beforeKey }`. The title is trimmed
-text of 1 to 255 characters. `beforeKey` is the column's first planned card, whether or not a
-filter hides it, or null; a request without it counts as null. A new issue shows first in its
-column in every view, so it ranks before a card the filters hide too, which keeps it first once
-the filters change. The server:
+`POST /api/board/issues` takes `{ org, board, repo, title, column }`. The title is trimmed text of
+1 to 255 characters. A new issue shows first in its column on the board it was made on, so it
+ranks before a card the filters hide too, which keeps it first once the filters change. The
+server makes every check, and reads the column's top, before Forgejo creates the issue:
 
-1. Answers 400 to an invalid name, title, or key, and 403 unless the user is a member of the
-   organization or if the repository is archived.
-2. Answers 400 if `column` is Done, and 409 if it is no current column, such as a status label
-   removed since the user's board was loaded.
-3. Checks that the user's board is current, as a move does: if `beforeKey` has no plan, is not in
-   `column`, or names an issue the user cannot read, it answers 409 with the code
-   `board_changed` and creates nothing.
-4. Creates the issue in Forgejo as the user, with the column's status label for a status
+1. Answers 400 to an invalid name or title, 404 with the code `board_not_found` when the
+   organization has no such board, and 403 unless the user is a member of the organization or if
+   the repository is archived.
+2. Answers 400 if `column` is Done, and 409 with the code `board_changed` if it is no current
+   column, such as a status label removed since the user's board was loaded.
+3. Answers 409 with the code `off_board` when the board does not read the repository, or hides
+   `column`.
+4. Reads the board's repositories and takes the first planned card it shows in `column`, as a move
+   to the top does, and answers 503 with the code `board_read_failed` when a repository's listing
+   fails or needs more than 100 pages.
+5. Creates the issue in Forgejo as the user, with the column's status label for a status
    column. Forgejo drops the label without an error when the user cannot write the
    repository's issues; the card then lands in Todo. A Forgejo refusal answers with its status.
-5. Gives the new issue a plan ranked directly before `beforeKey`, so it shows first in its
-   column. With `beforeKey` null, or when the issue landed in another column, it ranks after
+6. Gives the new issue a plan ranked directly before that card, so it shows first in its column.
+   When the column has no planned card, or the issue landed in another column, it ranks after
    every other plan, which shows it first in a column without planned cards. If D1 fails or
    refuses the placement here, it answers 200 with `orderSaved: false` and a card without a plan.
 
@@ -556,22 +583,25 @@ open issues as `GET /api/board` does and answers `board` and `failedRepos` the s
 repository whose open issues need more than 100 pages is in `failedRepos` and none of its
 issues is an item. It writes nothing.
 
-`POST /api/plan/place` takes `{ org, repo, number, fromSprint, toSprint, afterKey, beforeKey }`.
-`fromSprint` is the planned or active sprint the client showed the issue in, or null for the
-backlog and New. `toSprint` is null for the backlog. `afterKey` and `beforeKey` are the card
-keys of the issues shown directly above and below the drop in the target list, or null. The
-server:
+`POST /api/plan/place` takes `{ org, board, repo, number, fromSprint, toSprint, place }`.
+`board` is the board whose plan the placement was made on. `fromSprint` is the planned or active
+sprint the client showed the issue in, or null for the backlog and New. `toSprint` is null for the
+backlog. `place` is `{ _tag: "Between", afterKey, beforeKey }`, the card keys of the issues shown
+directly above and below the drop in the target list, either of which may be null but not both, or
+`{ _tag: "End", end }`, the `top` or `bottom` of the target list, which the server finds. A drop
+into an empty list sends the bottom. The server makes every check before it writes:
 
-1. Answers 400 to an invalid key, a key of another organization, a neighbour that is the issue
-   itself, or a pull request, and 403 unless the user is a member of the organization or when
-   the repository is archived. Forgejo answers 404 for an issue the user cannot read. A
-   repository that Forgejo answers under another full name, because it was renamed or
-   transferred, answers 404 as well, as the board leaves it out until a member saves the new
-   name. So does an issue read that names another repository id or full name than the
-   repository read, because a rename between the two reads moved the name. The server checks
-   membership before any other read, and the repository's name before
-   the issue read's failure or whether the repository is archived.
-2. Answers 409 with the code `plan_changed` and changes nothing when the issue is no longer
+1. Answers 400 to an invalid key or place, a key of another organization, a neighbour that is the
+   issue itself, or a pull request, 404 with the code `board_not_found` when the organization has
+   no such board, and 403 unless the user is a member of the organization or when the repository
+   is archived. Forgejo answers 404 for an issue the user cannot read. A repository that Forgejo
+   answers under another full name, because it was renamed or transferred, answers 404 as well,
+   as the board leaves it out until a member saves the new name. So does an issue read that names
+   another repository id or full name than the repository read, because a rename between the two
+   reads moved the name. The server checks the board and membership before any other read, and
+   the repository's name before the issue read's failure or whether the repository is archived.
+2. Answers 409 with the code `off_board` when the board does not read the issue's repository.
+3. Answers 409 with the code `plan_changed` and changes nothing when the issue is no longer
    where `fromSprint` says, when `afterKey` or `beforeKey` names an issue that is not in the
    target list or that the user cannot read, when `beforeKey` sorts before `afterKey`, or when
    `toSprint` is not null, because no sprint exists yet. It answers the same when another plan
@@ -579,8 +609,11 @@ server:
    placing either tied issue elsewhere ends the tie. A neighbour the user cannot read answers as
    one that is not in the list, so the answer does not tell which issues the user cannot read
    exist.
-3. Stores the plan with the rank the **Order** rule gives. With neither neighbour, the issue
-   keeps its rank, or ranks after every other when it had no plan.
+4. For an end, reads the board's repositories as `GET /api/plan` does and takes the first or last
+   issue of its backlog, leaving out the placed issue, and answers 503 with the code
+   `board_read_failed` when a repository's listing fails or needs more than 100 pages.
+5. Stores the plan with the rank the **Order** rule gives. An end of an empty backlog keeps a
+   planned issue's rank, or ranks one without a plan after every other.
 
 ### Insights
 
