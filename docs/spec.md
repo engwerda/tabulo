@@ -35,7 +35,7 @@ that Forgejo has no place for.
 |---|---|---|
 | My dashboard | 1 | My contribution calendar, review requests, open issues and pull requests assigned to me, mentions, items I created, and unread notifications. |
 | Board | 2, 4 | Shared boards per organization, each with its own repositories, column order, and hidden columns. Columns come from exclusive scoped labels. A card drag changes the issue's status label or closes or reopens it. |
-| Plan | 5 | A board's new issues and its ranked backlog. |
+| Plan | 5 | A board's new issues, its ranked backlog, and its sprints. |
 | Insights | 2 | Throughput, backlog, merge time, CI health, needs attention, and repository health for chosen repositories. |
 | Epics | 3 | Each epic with its child issues and progress. |
 
@@ -60,9 +60,9 @@ browser; a tab whose session changes to another user reloads.
   parent (`Part of #12`, `Parent: #12`, or a `Parent` heading followed by `#12`). Forgejo
   dependencies are not epic links, because teams already use them for ordering.
 - **Order.** Forgejo has no rank field, so Tabulo keeps one order of the organization's planned
-  issues. The board's columns and the backlog show their issues in that order: planned issues by
-  rank, then issues without a plan, most recently created first. The order belongs to the
-  organization, so everyone sees the same order on every board and page.
+  issues. The board's columns, the backlog, and each sprint show their issues in that order:
+  planned issues by rank, then issues without a plan, most recently created first. The order
+  belongs to the organization, so everyone sees the same order on every board and page.
 - **Boards.** A board is a saved view of one organization: a name, at most 20 of its
   repositories, a column order, and the columns it hides. Every organization has a default
   board. Boards are shared, and any member of the organization may change them. Their cards
@@ -76,6 +76,8 @@ browser; a tab whose session changes to another user reloads.
 - **Backlog.** An open issue without a plan is New. An open issue with a plan is in its sprint
   while that sprint is planned or active, whichever board it belongs to, and in the backlog
   otherwise.
+- **Sprints.** A sprint belongs to one board. A board has at most one active sprint. An issue
+  is done when Forgejo has it closed.
 
 ## Architecture
 
@@ -162,8 +164,9 @@ the board.
   repositories asks a member to choose them. A member may add up to 49 more boards. A new
   board's id is 8 random lowercase letters and digits, and it starts with the default board's
   column order and hidden columns. A name is trimmed text of 1 to 60 characters. The default
-  board can be renamed but not deleted. Deleting a board deletes only the board; the plan
-  stays.
+  board can be renamed but not deleted. A board with a planned or active sprint cannot be
+  deleted: the settings dialog says to delete its sprints on its Plan page first, which puts their
+  issues back in the backlog. Deleting a board deletes only the board; the plan stays.
 - **Columns.** The status labels are the organization's exclusive, non-archived labels whose
   name starts with `BOARD_STATUS_SCOPE`. The columns are Todo, the status labels, and Done, in
   the board's order. Status labels the order does not list come before Done in name order, so
@@ -207,8 +210,8 @@ the board.
     someone moved or closed the card since, the server refuses it and a notice says the card was
     moved or closed since.
   - **Writes on their way.** The board sends a member's moves and new issues one at a time with
-    their Plan page placements, saves of board settings, and deletions of boards, in the order the
-    member made them. Until the server answers, every board and plan of the organization that the
+    their Plan page placements, estimates, and sprint changes, saves of board settings, and
+    deletions of boards, in the order the member made them. Until the server answers, every board and plan of the organization that the
     page holds shows them as it will show the answers, in the same order on every board and plan: a
     moved card in its column on a board that shows that column and its repository, also one that did
     not show the card before, and off a board that hides the column. A new issue on its way shows
@@ -237,12 +240,14 @@ the board.
     will land. One on a board that someone deleted changes nothing; a notice says so, the page shows
     the board missing, and the deleted board's other pages let go of what they had read.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan or
-    at the top with no planned card below it, Move to top or bottom on the Plan page and a drag to
-    the top or bottom of its backlog, and Undo of a card without a plan name an end of a list, not
-    a card. The server finds that end when the write comes, however long it waited and wherever in
-    Tabulo the member went meanwhile: on the board the write was made on, as the board is then,
-    among the issues the user can read of every repository it reads, in Done among those closed in
-    its window, and in the backlog among the open issues in no sprint. So the member's writes made
+    at the top with no planned card below it, Move to top or bottom on the Plan page, a move to
+    another list from an issue's menu or its preview, a drag to the top or bottom of the backlog or
+    a sprint, and Undo of a card without a plan name an end of a list, not a card. The server finds
+    that end when the write comes, however long it waited and wherever in Tabulo the member went
+    meanwhile: on the board the write was made on, as the board is then, among the issues the user
+    can read of every repository it reads, in Done among those closed in its window, in the backlog
+    among the open issues in no sprint, and in a sprint among its issues, open or closed in the Done
+    window. So the member's writes made
     before it count, those made after it do not, and so do issues of a repository that a settings
     save added or that the user could read only since. When a repository of the board fails to list,
     or needs more than 100 pages, the server cannot tell where the end is: it changes nothing, and a
@@ -563,14 +568,24 @@ is in flight it shows nothing. It writes the reference as `#12` in the card's re
 
 ### Plan
 
-A board's plan is its New issues and its backlog. The Plan page lists the open issues of the
-board's repositories, whatever columns the board hides: the backlog in plan order beside New on a
-wide screen, above it on a narrow one. A member drags an issue from New into the backlog, or within
-the backlog, to place it there, by pointer or by keyboard. An issue's menu puts it at the top or
-the bottom of the backlog, and a New issue's row also adds it at the bottom with one press. The
-preview says where the plan has the issue: a backlog issue's place, such as 3 of 12, or New, with
-Add to backlog, which adds it at the bottom; focus on the button moves to the issue's new place,
-and back to the button when the server refuses the add. Beneath it, **Points** shows the issue's
+A board's plan is its New issues, its backlog, and its sprints. The Plan page lists the open issues
+of the board's repositories, whatever columns the board hides, and the issues of its planned and
+active sprints that closed within the Done window, as its Done column shows them. The board's
+sprints, the active one first and then the planned ones by first day, sit above the backlog in plan
+order, beside New on a wide screen and above it on a narrow one. An issue in another board's sprint
+is in none of the lists, and a line below the backlog says how many there are. A member drags an
+issue from New into the backlog or a sprint, or within or between them, to place it there, by
+pointer or by keyboard; the arrow keys move it through the rows of every list in turn, and the
+announcements name the list and the place, such as 2 of 3 in Sprint 1. An issue's menu puts it at
+the top or the bottom of its list, moves it to the top of the backlog or the bottom of another
+sprint, or, for a New issue, adds it at either end of the backlog or the bottom of a sprint, and a
+New issue's row also adds it at the bottom of the backlog with one press. The preview says where the
+plan has the issue: its list and place, such as In Sprint 1, 3 of 12, or New, with Add to backlog,
+which adds it at the bottom; focus on the button moves to the issue's new place, and back to the
+button when the server refuses the add. Beneath it, **Sprint** shows the issue's sprint while it has
+one or the board has sprints, and a member picks another sprint or the backlog there, which puts
+the issue at the bottom of a sprint, and at the top of the backlog, or its bottom for a New issue.
+Beneath that, **Points** shows the issue's
 estimate, and a member sets it there: a picker takes a typed whole number from 0 to 100 with Enter
 or its return button, or one of the common estimates 0, 1, 2, 3, 5, 8, 13, 20, 40, and 100 with one
 press, and Clear estimate removes it. Enter on an empty field clears it too. Anything else typed,
@@ -605,10 +620,11 @@ someone closed after the page listed it changes nothing, Retry's included, and t
 issue is closed. A drag to the top or bottom of the backlog, beside an issue on one side only, goes
 to that end, as Move to top or bottom does, since the page hides no issue beyond it, and a later
 placement at an end still goes to that end. A drop beside an issue rests on the member's writes on
-their way that put the issue at its place in the backlog when the member made the drop, as on the
-board: the last board move or new issue that put it in its column, and the last placement, board
-move, new issue, or estimate of it while New that gave it a rank, since one to an end where no other
-issue is planned keeps the rank it had. When the server does not save one of those
+their way that put the issue at its place in its list when the member made the drop, as on the
+board: the last board move or new issue that put it in its column, the last placement that took it
+from another list into this one, and the last placement, board move, new issue, or estimate of it
+while New that gave it a rank, since one to an end where no other issue is planned keeps the rank it
+had. When the server does not save one of those
 writes, or saves such a move without its place, the drop is not sent, and the page says the issue
 did not move, naming the issue it was placed next to. A failed estimate says so and that the issue
 keeps the estimate it had, or stays New; it offers Retry, which sends the same estimate again,
@@ -624,52 +640,121 @@ placement can answer 409 again. A refused placement says nothing while a later p
 issue is on its way, which decides where the issue ends, and a stored placement takes back an
 earlier notice that its issue did not move, on whichever board's plan either was made.
 
+A sprint's header names it, says whether it is active or planned, and gives its days, such as
+Dec 11 – 24, with the years only when they are not all this year's, and its days left, such as 13
+days left, Starts in 14 days, Last day, or Ended 2 days ago, counted from the browser's date. A
+planned sprint's header adds its points, and an active sprint with issues shows its progress below
+the header: its listed issues done and in all, and their points. A closed issue in a sprint shows as
+done and keeps its place: it neither drags nor moves from its menu, and a drop beside it counts it as
+a neighbour. A member adds a sprint with New sprint in the backlog's header, which a board with 20
+planned or active sprints no longer offers, saying why. The dialog proposes the next number after
+the board's sprints, such as Sprint 3, from the day after the last of them ends for as many days, or
+from today for 14 days when the board has none. It says what is wrong with the name or a day once
+the member tries to save, and focuses that field; an edit that changes nothing sends nothing. A
+sprint's menu starts it while the board has no active sprint, and otherwise says which sprint is
+active, so no other starts; it edits the sprint's name and days; and it deletes the sprint after a
+confirmation, focused on Keep it, that says how many issues go back to the backlog in their order and
+that this cannot be undone. A new sprint shows at once, marked Saving, and takes no issues until the
+server answers; a change, start, or deletion of a sprint shows at once too, and the sprint offers no
+other change while it is on its way. A sprint whose issues the plan leaves out, as when they closed
+before the Done window or their repository is not on the board, says how many. A sprint write goes
+in turn with the organization's other writes. When the server refuses one, as after someone deleted
+or changed the sprint, or started another sprint of the board, a notice says what happened and the
+plan shows the sprint as it is now; the page never sends the write again by itself. A placement
+made after the member's earlier placement of the same issue into another list is not sent when the
+server did not save the earlier one, since the issue is not in the list the page showed it in; one
+notice names both lists and offers Retry from where the issue is.
+
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
-  backlog or on a board, estimating it, or creating it on a board, gives it a plan. Nothing
-  returns an issue to New.
+  backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.
+  Nothing returns an issue to New.
 - **Order.** Every plan has a rank. Ranks are compared by code unit, then by card key. One
-  order spans the organization's backlog and board columns, and each list and column shows its
-  issues in that order. Placing
+  order spans the organization's backlog, sprints, and board columns, and each list and column
+  shows its issues in that order. Placing
   an issue gives it a rank directly after the issue shown above the drop and before the next
   larger rank in the organization, so issues the user cannot see keep their places. With no
   issue above, it ranks directly before the issue below and after the next smaller rank. A rank
   ends in a suffix that encodes the issue's repository id and number, and no other issue's
   suffix ends it, so two issues placed into one gap at once get different ranks. An estimate
   gives an issue without a plan a rank after every other.
-- **Estimates.** An estimate is a whole number of points from 0 to 100, or none.
+- **Sprints.** A sprint has a name of 1 to 60 characters, a first and a last day as
+  `YYYY-MM-DD` with the last not before the first, and a state: planned, active, or closed. A
+  board has at most 20 planned or active sprints and at most one active sprint. A sprint holds
+  at most 200 issues, and takes only issues of its board's repositories. An issue whose
+  repository later leaves the board stays in the sprint, counts in `unlisted`, and shows again
+  when the repository is back on the board. On an unchanged default board of an organization
+  with more than 20 repositories, which lists none, a sprint can be added but takes no issues.
+  Starting a sprint changes no dates. Days left count from the browser's date. Deleting a
+  planned or active sprint returns its issues to the backlog with their ranks. A closed issue
+  stays in its sprint: it counts toward the 200 and keeps its place, and the plan lists it in the
+  sprint while it closed within the Done window, as the board's Done column shows it.
+- **Estimates.** An estimate is a whole number of points from 0 to 100, or none. A sprint's
+  progress counts its listed issues and their points, done and in all.
 - **Who plans.** Anyone who can see the organization in Forgejo can read its plans. Only its
   members, as `/user/orgs` lists them for the user's token, can change them. A plan write reads
   the issue as the user first, so a user plans only issues they can read.
 - **Address.** `/plan/<org>` opens the default board's plan and `/plan/<org>/<id>` another
   board's. `item=<owner>/<repo>#<number>` opens the issue's preview, as on the dashboard, with
-  where the plan has the issue, its place in the backlog or New, and its estimate, beside its
-  description.
+  where the plan has the issue, its list and place or New, its sprint, and its estimate, beside
+  its description.
 
 | Endpoint | Result |
 |---|---|
 | `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `unlisted`, and `failedRepos`. |
-| `POST /api/plan/place` | Puts an issue in the backlog, at a place in the order, and answers with `{ key, plan }`. |
+| `POST /api/sprints` | Adds a planned sprint and answers with `{ sprint }`. |
+| `POST /api/sprints/update` | Renames or redates a sprint and answers with `{ sprint }`. |
+| `POST /api/sprints/start` | Starts a planned sprint and answers with `{ sprint }`. |
+| `POST /api/sprints/delete` | Deletes a sprint and answers with `{}`. |
+| `POST /api/plan/place` | Puts an issue in the backlog or a sprint, at a place in the order, and answers with `{ key, plan }`. |
 | `POST /api/plan/points` | Sets or clears an issue's estimate and answers with `{ key, plan }`. |
 
-A plan is `{ rank, sprint, points, epic }`, where `sprint` is the id of the planned or active
-sprint the issue is in, or null in the backlog, also after its sprint closed, and `epic` is
-`{ id, title }` or null. An item is a board card: its `plan`, or null for a New issue. `columns`
-holds every column in the board's order, hidden ones included. No sprint or epic exists yet, so
-`sprints` is empty, `unlisted` is `{}`, and every `sprint` and `epic` is null.
+A sprint in an answer is `{ id, board, name, startsOn, endsOn, state, version }`. A plan is
+`{ rank, sprint, points, epic }`, where `sprint` is the id of the planned or active sprint the
+issue is in, or null in the backlog, and `epic` is `{ id, title }` or null. No epic exists yet, so
+every `epic` is null. An item is a board card: its `plan`, or null for a New issue. `columns`
+holds every column in the board's order, hidden ones included. `sprints` holds the board's active
+sprint first, then its planned sprints by first day. `items` holds the open issues of the board's
+repositories that the user can read, and those of the board's planned and active sprints that
+closed within the Done window. An item in another board's sprint names that sprint, which
+`sprints` does not hold. `unlisted` counts, by sprint id, the issues of each of the board's planned
+or active sprints that `items` leaves out: closed before the Done window, in a repository the board
+does not list or that failed to load, or in one the user cannot read. It names none of them.
 
 `GET /api/plan` answers 404 when Forgejo does not show the organization to the user, and 404
 with the code `board_not_found` when the organization has no such board. It reads the board's
-open issues as `GET /api/board` does and answers `board` and `failedRepos` the same way, so a
-repository whose open issues need more than 100 pages is in `failedRepos` and none of its
-issues is an item. It writes nothing.
+open issues as `GET /api/board` does, and the issues closed within the Done window while the board
+has a planned or active sprint, and answers `board` and `failedRepos` the same way, so a
+repository whose issues need more than 100 pages is in `failedRepos` and none of its issues is an
+item. It writes nothing.
+
+`POST /api/sprints` takes `{ org, board, name, startsOn, endsOn }`.
+`POST /api/sprints/update` takes `{ org, sprint, version, name, startsOn, endsOn }`.
+`POST /api/sprints/start` and `POST /api/sprints/delete` take `{ org, sprint, version }`. The
+server reads no issue and:
+
+1. Answers 400 to an invalid name or day, such as `2026-02-30`, and to a last day before the
+   first.
+2. Answers 404 when Forgejo does not show the organization to the user, 403 unless the user is a
+   member of it, and 404 with the code `board_not_found` or `sprint_not_found` when the
+   organization has no such board or sprint. A sprint of another organization is not found.
+3. Answers 409 with the code `plan_changed` and changes nothing when `version` is not the
+   sprint's version, when it starts a sprint while the board has an active one, or when the
+   sprint is not in the state the request needs: planned to start, and not closed to update or
+   delete. A new sprint starts at version 1, and every change adds 1.
+4. Answers 400 to a 21st planned or active sprint of a board.
+
+`POST /api/boards/delete` answers 409 with the code `board_has_sprints` and changes nothing when
+the board has a planned or active sprint.
 
 `POST /api/plan/place` takes `{ org, board, repo, number, fromSprint, toSprint, place }`.
 `board` is the board whose plan the placement was made on. `fromSprint` is the planned or active
-sprint the client showed the issue in, or null for the backlog and New. `toSprint` is null for the
-backlog. `place` is `{ _tag: "Between", afterKey, beforeKey }`, the card keys of the issues shown
-directly above and below the drop in the target list, either of which may be null but not both, or
-`{ _tag: "End", end }`, the `top` or `bottom` of the target list, which the server finds. A drop
-into an empty list sends the bottom. The server makes every check before it writes:
+sprint the client showed the issue in, or null for the backlog and New. `toSprint` is a planned or
+active sprint of the organization, or null for the backlog. `place` is
+`{ _tag: "Between", afterKey, beforeKey }`, the card keys of the issues shown directly above and
+below the drop in the target list, either of which may be null but not both, or
+`{ _tag: "End", end }`, the `top` or `bottom` of the target list on the board's plan, which the
+server finds. A drop into an empty list sends the bottom. The server makes every check before it
+writes:
 
 1. Answers 400 to an invalid key or place, a key of another organization, a neighbour that is the
    issue itself, or a pull request, 404 with the code `board_not_found` when the organization has
@@ -687,18 +772,25 @@ into an empty list sends the bottom. The server makes every check before it writ
    someone closed it since the page listed it: a plan places only open issues. The rule is the
    placed issue's; a neighbour answers as step 4 says.
 4. Answers 409 with the code `plan_changed` and changes nothing when the issue is no longer
-   where `fromSprint` says, when `afterKey` or `beforeKey` names an issue that is not in the
-   target list or that the user cannot read, when `beforeKey` sorts before `afterKey`, or when
-   `toSprint` is not null, because no sprint exists yet. It answers the same when another plan
-   has the rank of the neighbour the drop starts from, because no rank fits between equal ranks;
-   placing either tied issue elsewhere ends the tie. A neighbour the user cannot read answers as
-   one that is not in the list, so the answer does not tell which issues the user cannot read
-   exist.
-5. For an end, reads the board's repositories as `GET /api/plan` does and takes the first or last
-   issue of its backlog, leaving out the placed issue, and answers 503 with the code
+   where `fromSprint` says, when `toSprint` is closed or gone, when `afterKey` or `beforeKey`
+   names an issue that is not in the target list or that the user cannot read, or when
+   `beforeKey` sorts before `afterKey`. A neighbour in the backlog is open; one in a sprint is
+   open or closed within the Done window, as the plan lists the sprint, so a drop beside a
+   finished issue of a sprint places the issue there, and one beside an issue that closed
+   earlier answers 409. It answers the same when another plan has the rank of the neighbour the
+   drop starts from, because no rank fits between equal ranks; placing either tied issue
+   elsewhere ends the tie. A neighbour the user cannot read answers as one that is not in the
+   list, so the answer does not tell which issues the user cannot read exist.
+5. Answers 400 and changes nothing when `toSprint` belongs to a board that does not list the
+   issue's repository, which may be another board than `board`, and when `toSprint` holds 200
+   other issues, closed ones included. A full sprint still reorders its own issues.
+6. For an end, reads the board's repositories as `GET /api/plan` does and takes the first or last
+   issue of the target list, leaving out the placed issue, and answers 503 with the code
    `board_read_failed` when a repository's listing fails or needs more than 100 pages.
-6. Stores the plan with the rank the **Order** rule gives. An end of an empty backlog keeps a
-   planned issue's rank, or ranks one without a plan after every other.
+7. Stores the plan with the rank the **Order** rule gives and `toSprint` as its sprint, keeping
+   its estimate. An end of an empty list keeps a planned issue's rank, or ranks one without a
+   plan after every other. Setting an issue's points or moving its card on a board keeps its
+   sprint.
 
 `POST /api/plan/points` takes `{ org, repo, number, points }`, where `points` is a whole number from
 0 to 100, or null to clear the estimate. It names no board. The server answers 400 to other points,
