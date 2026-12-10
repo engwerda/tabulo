@@ -149,9 +149,12 @@ answers 200 with `orderSaved: false`." A refusal found before any write answers 
 `board_changed`, as today.
 
 `POST /api/board/issues` takes `{ org, repo, title, column, beforeKey }`, where `beforeKey` is the
-column's first planned card, whether or not a filter hides it, or null. Step 4 becomes: "Gives the
-new issue a plan ranked directly before `beforeKey`, so it shows first in its column. With
-`beforeKey` null, without a plan, or in another column than the issue landed in, it ranks after
+column's first planned card, whether or not a filter hides it, or null. Before it creates anything,
+it checks that the user's board is current, as a move does: when `beforeKey` has no plan, is not
+in `column`, or names an issue the user cannot read, it answers 409 with the code `board_changed`
+and creates nothing. Step 4 becomes: "Gives the new issue a plan ranked directly before
+`beforeKey`, so it shows first in its column. With `beforeKey` null, or when Forgejo placed the
+created issue in another column than `column`, as when it drops the status label, it ranks after
 every other plan. If D1 fails here, it answers 200 with `orderSaved: false`." In the card edits,
 "with its stored rank or the rank a board read would give it" becomes "with its plan". `BoardCard`
 loses `rank` and gains `plan`.

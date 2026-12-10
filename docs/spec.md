@@ -341,8 +341,9 @@ repository that fails to load is listed in `failedRepos` with a message, and the
 repositories still show. So is a repository whose open issues, or issues closed since the start
 of the Done window, need more than 100 pages, with the message "Too many open issues for Tabulo
 to read in one request" or "Too many recently closed issues for Tabulo to read in one request",
-and none of its issues is a card, because part of them would show the others as moved or closed. When the repository's own read fails, the user can read it only if the
-organization's repository listing shows it. If that listing fails too, the board answers with
+and none of its issues is a card, because part of them would show the others as moved or
+closed. When the repository's own read fails, the user can read it only if the organization's
+repository listing shows it. If that listing fails too, the board answers with
 the listing's error instead of guessing. The columns depend on every label, so when the labels
 need more than 100 pages, the board and `POST /api/board/move` answer HTTP 503 with
 `{ error: "Too many Forgejo pages for one request; choose fewer repositories" }` instead of
@@ -498,18 +499,19 @@ place could not be refreshed and why, and offers neither Add to backlog nor Open
 non-member sees the same lists, without drag handles or any way to place an issue. The page shows a
 placement at once, and the member's board moves and new issues on their way too, as every board
 shows them, so the plan and the boards show the issues they share in one order. A new issue on its
-way shows in the backlog marked Saving, and nothing opens or moves it until the server answers. It sends the
-organization's placements one at a time with the board's moves and new issues, in the order the
-member made them, and names each one's neighbours from the plan of the board it was made on as the
-writes before it left it, so a placement can name an issue that an earlier one put in the backlog,
-and an issue's last move lands last. When the server refuses a placement, its issue goes back. A
-later placement at an end of the backlog still goes to that end; a later drop beside an issue
-whose own placement, board move, or creation failed, or whose move was saved without its place, is
-not sent, and the page says the issue did not move, naming the issue it was placed next to. After a 409 the page reads the
-plan again and says so, and it never sends a refused placement again by itself, because the same
-placement can answer 409 again. A refused placement says nothing while a later placement of the same
-issue is on its way, which decides where the issue ends, and a stored placement takes back an
-earlier notice that its issue did not move, on whichever board's plan either was made.
+way shows in the backlog marked Saving, and nothing opens or moves it until the server answers. It
+sends the organization's placements one at a time with the board's moves and new issues, in the
+order the member made them, and names each one's neighbours from the plan of the board it was made
+on as the writes before it left it, so a placement can name an issue that an earlier one put in
+the backlog, and an issue's last move lands last. When the server refuses a placement, its issue
+goes back. A later placement at an end of the backlog still goes to that end; a later drop beside
+an issue whose own placement, board move, or creation failed, or whose move was saved without its
+place, is not sent, and the page says the issue did not move, naming the issue it was placed next
+to. After a 409 the page reads the plan again and says so, and it never sends a refused placement
+again by itself, because the same placement can answer 409 again. A refused placement says nothing
+while a later placement of the same issue is on its way, which decides where the issue ends, and a
+stored placement takes back an earlier notice that its issue did not move, on whichever board's
+plan either was made.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog or on a board, or creating it on a board, gives it a plan. Nothing returns an issue to
