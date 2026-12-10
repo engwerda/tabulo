@@ -417,14 +417,18 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         `The estimate of ${made.repo}#${made.number} is saved once you are back online.`,
       )
     }
-    estimate.mutate(madeEstimate(made))
+    // Its notices tell how it went; the preview says only whether it was saved.
+    return estimate.mutateAsync(madeEstimate(made)).then(
+      () => true,
+      () => false,
+    )
   }
 
-  /** Sets the estimate of an issue the plan shows, from its preview. */
+  /** Sets the estimate of an issue the plan shows, from its preview, and answers whether it was saved. */
   const estimateItem = (item: PlanItem, points: number | null) => {
-    sendEstimate(itemEstimate(data?.org ?? org, item, points))
     // A New issue it plans shows where it went in the backlog.
     if (item.plan === null && points !== null) setLanded(item.key)
+    return sendEstimate(itemEstimate(data?.org ?? org, item, points))
   }
 
   /** The plan as the page shows it now, with every write of the organization on its way. */

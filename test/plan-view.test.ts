@@ -22,6 +22,7 @@ import {
   placeScope,
   planLists,
   planPreviewMiss,
+  pointsChoice,
   pointsLabel,
   pointsStep,
   resolvePlace,
@@ -612,14 +613,38 @@ describe("findPlanPreview and planPreviewMiss", () => {
 describe("the estimate a member types", () => {
   it.each([
     ["", null],
+    [" ", null],
     ["0", 0],
     ["5", 5],
+    [" 5 ", 5],
     ["05", 5],
     ["100", 100],
     ["101", undefined],
-    ["999", undefined],
+    ["1000", undefined],
+    ["2.5", undefined],
+    ["2,5", undefined],
+    ["-1", undefined],
+    ["1e2", undefined],
+    ["abc", undefined],
   ])("reads %j as %j", (typed, points) => {
     expect(parsePoints(typed)).toBe(points)
+  })
+
+  it.each(["2.5", "101", "-1", "abc"])(
+    "sends nothing for %j and stays open, whatever the estimate",
+    (typed) => {
+      for (const points of [null, 2, 5, 25]) {
+        expect(pointsChoice(parsePoints(typed), points)).toEqual({ _tag: "Invalid" })
+      }
+    },
+  )
+
+  it("sets a new estimate, clears with nothing typed, and closes on the estimate it has", () => {
+    expect(pointsChoice(parsePoints("8"), 5)).toEqual({ _tag: "Set", points: 8 })
+    expect(pointsChoice(parsePoints("0"), null)).toEqual({ _tag: "Set", points: 0 })
+    expect(pointsChoice(parsePoints(""), 5)).toEqual({ _tag: "Set", points: null })
+    expect(pointsChoice(parsePoints("5"), 5)).toEqual({ _tag: "Unchanged" })
+    expect(pointsChoice(parsePoints(""), null)).toEqual({ _tag: "Unchanged" })
   })
 
   it("says one point and any other number of points", () => {
@@ -641,13 +666,19 @@ describe("arrow keys among the common estimates", () => {
     [0, "ArrowLeft", undefined],
     [5, "ArrowLeft", { to: "pick", index: 4 }],
     [2, "ArrowDown", { to: "pick", index: 7 }],
-    [7, "ArrowDown", { to: "after" }],
+    [7, "ArrowDown", { to: "clear" }],
     [7, "ArrowUp", { to: "pick", index: 2 }],
     [2, "ArrowUp", { to: "field" }],
     [6, "Home", { to: "pick", index: 0 }],
     [3, "End", { to: "pick", index: 9 }],
     [3, "Enter", undefined],
   ] as const)("move from %i on %s to %j", (index, key, step) => {
-    expect(pointsStep(index, key)).toEqual(step)
+    expect(pointsStep(index, key, true)).toEqual(step)
+  })
+
+  it("stays on the last row going down when there is no estimate to clear", () => {
+    expect(pointsStep(7, "ArrowDown", false)).toEqual({ to: "pick", index: 7 })
+    expect(pointsStep(2, "ArrowDown", false)).toEqual({ to: "pick", index: 7 })
+    expect(pointsStep(2, "ArrowUp", false)).toEqual({ to: "field" })
   })
 })

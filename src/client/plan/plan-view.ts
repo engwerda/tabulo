@@ -281,29 +281,60 @@ export const POINTS_COLUMNS = 5
 export const pointsLabel = (points: number) => (points === 1 ? "1 point" : `${points} points`)
 
 /**
- * The estimate a member typed: its digits as a whole number from 0 to `MAX_POINTS`, null for none,
- * which clears it, or undefined for a number out of range. The field takes digits only.
+ * The estimate a member typed, as typed: a whole number from 0 to `MAX_POINTS`, null for nothing,
+ * which clears it, or undefined for anything else, such as 2.5, 101, -1, or letters. Spaces around
+ * it do not count.
  */
 export const parsePoints = (typed: string): number | null | undefined => {
-  if (typed === "") return null
-  const points = Number(typed)
-  return /^[0-9]+$/.test(typed) && points <= MAX_POINTS ? points : undefined
+  const text = typed.trim()
+  if (text === "") return null
+  if (!/^[0-9]+$/.test(text)) return undefined
+  const points = Number(text)
+  return points <= MAX_POINTS ? points : undefined
 }
+
+/**
+ * What the picker does with an estimate the member chose, typed or picked, for an issue whose
+ * estimate is `points`: for what is not an estimate, it stays open and sends nothing; for the
+ * estimate the issue has, it closes and sends nothing; otherwise it sets the estimate, or clears it
+ * for null.
+ */
+export type PointsChoice =
+  | { readonly _tag: "Invalid" }
+  | { readonly _tag: "Unchanged" }
+  | { readonly _tag: "Set"; readonly points: number | null }
+
+/** The choice of `chosen`, as `parsePoints` reads it, for an issue whose estimate is `points`. */
+export const pointsChoice = (
+  chosen: number | null | undefined,
+  points: number | null,
+): PointsChoice =>
+  chosen === undefined
+    ? { _tag: "Invalid" }
+    : chosen === points
+      ? { _tag: "Unchanged" }
+      : { _tag: "Set", points: chosen }
 
 /** Where an arrow key moves focus in the picker from a common estimate. */
 export type PointsStep =
   | { readonly to: "pick"; readonly index: number }
   /** The typed field above the estimates. */
   | { readonly to: "field" }
-  /** What follows the estimates, such as Clear estimate. */
-  | { readonly to: "after" }
+  /** Clear estimate, below the estimates. */
+  | { readonly to: "clear" }
 
 /**
  * Where `key` moves focus from the common estimate at `index`, in rows of `POINTS_COLUMNS`: left
  * and right along the estimates, up and down between rows, up from the first row to the typed
- * field, and down from the last row to what follows. Undefined for another key, or at an end.
+ * field, and down from the last row to Clear estimate when the issue has an estimate to clear.
+ * Down from the last row stays there without one, as down from Clear does. Undefined for another
+ * key, or at either end of the estimates.
  */
-export const pointsStep = (index: number, key: string): PointsStep | undefined => {
+export const pointsStep = (
+  index: number,
+  key: string,
+  clearable: boolean,
+): PointsStep | undefined => {
   const count = COMMON_POINTS.length
   const pick = (next: number) =>
     next >= 0 && next < count ? ({ to: "pick", index: next } as const) : undefined
@@ -314,7 +345,8 @@ export const pointsStep = (index: number, key: string): PointsStep | undefined =
   if (key === "ArrowUp")
     return index < POINTS_COLUMNS ? { to: "field" } : pick(index - POINTS_COLUMNS)
   if (key === "ArrowDown") {
-    return index + POINTS_COLUMNS < count ? pick(index + POINTS_COLUMNS) : { to: "after" }
+    if (index + POINTS_COLUMNS < count) return pick(index + POINTS_COLUMNS)
+    return clearable ? { to: "clear" } : pick(index)
   }
   return undefined
 }

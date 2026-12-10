@@ -30,8 +30,11 @@ type PlanPanelProps = PreviewControls & {
   readonly viewerCanArrange: boolean
   /** Puts a New issue at the bottom of the backlog. */
   readonly onAddToBacklog: (item: PlanItem) => void
-  /** Sets or clears the issue's estimate; one of a New issue puts it in the backlog. */
-  readonly onEstimate: (item: PlanItem, points: number | null) => void
+  /**
+   * Sets or clears the issue's estimate, and answers whether the server saved it; one of a New
+   * issue puts it in the backlog.
+   */
+  readonly onEstimate: (item: PlanItem, points: number | null) => Promise<boolean>
   /** Whether an estimate of the issue is on its way. */
   readonly estimating: boolean
   readonly onCommented: (key: string) => void

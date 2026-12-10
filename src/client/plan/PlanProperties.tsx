@@ -1,9 +1,16 @@
 import { type KeyboardEvent, useId, useRef, useState } from "react"
 import { MAX_POINTS } from "../../shared/api.ts"
 import { Property } from "../issue/IssuePanel.tsx"
-import { BacklogAddIcon, ChevronDownIcon, RefreshIcon, XIcon } from "../ui/icons.tsx"
-import { inputClass, Kbd, Popover, propertyTrigger } from "../ui/primitives.tsx"
-import { COMMON_POINTS, parsePoints, pointsLabel, pointsStep } from "./plan-view.ts"
+import { BacklogAddIcon, ChevronDownIcon, EnterIcon, RefreshIcon, XIcon } from "../ui/icons.tsx"
+import { inputClass, Popover, propertyTrigger } from "../ui/primitives.tsx"
+import {
+  COMMON_POINTS,
+  type PointsChoice,
+  parsePoints,
+  pointsChoice,
+  pointsLabel,
+  pointsStep,
+} from "./plan-view.ts"
 
 const muted = "text-zinc-500 dark:text-zinc-400"
 
@@ -33,42 +40,70 @@ type PointsPickerProps = {
   /** The issue is New, so an estimate puts it in the backlog. */
   readonly fresh: boolean
   readonly estimating: boolean
-  readonly onEstimate: (points: number | null) => void
+  /** Sends the estimate, and answers whether the server saved it. */
+  readonly onEstimate: (points: number | null) => Promise<boolean>
 }
 
+/** Whether the screen's main pointer is a finger, whose taps a soft keyboard would cover. */
+const coarsePointer = () => window.matchMedia("(pointer: coarse)").matches
+
 /**
- * The estimate as a picker that reads as its value. Its panel takes a typed number, Enter to set
- * it, or nothing to clear it, and offers the common estimates one press each, in rows that the
- * arrow keys walk. A digit pressed on the closed picker opens it with the digit typed.
+ * The estimate as a picker that reads as its value. Its panel takes a typed number, Enter or the
+ * return button to set it, or nothing to clear it, and offers the common estimates one press each,
+ * in rows that the arrow keys walk. A digit pressed on the closed picker opens it with the digit
+ * typed. On a touch screen the panel opens on the estimates, so no keyboard covers them.
  */
 const PointsPicker = ({ points, fresh, estimating, onEstimate }: PointsPickerProps) => {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState("")
-  // Whether the panel opened on a digit, whose caret then follows it rather than selecting it.
-  const [typed, setTyped] = useState(false)
+  // Whether the member typed the draft, whose caret then follows it, rather than the panel filling
+  // it with the estimate, which focus selects so that typing replaces it.
+  const typed = useRef(false)
   const [said, setSaid] = useState("")
+  // The last estimate sent from here, whose outcome alone is said.
+  const sent = useRef(0)
   const field = useRef<HTMLInputElement>(null)
   const picks = useRef<Array<HTMLButtonElement | null>>([])
   const clear = useRef<HTMLButtonElement>(null)
   const fieldId = useId()
   const hintId = useId()
   const parsed = parsePoints(draft)
+  const entered = pointsChoice(parsed, points)
+  // The estimate shown chosen, or the first.
+  const chosenPick = () => {
+    const chosen = COMMON_POINTS.findIndex((value) => value === points)
+    return picks.current[Math.max(chosen, 0)]
+  }
 
   const openOn = (text: string, onDigit: boolean) => {
     setDraft(text)
-    setTyped(onDigit)
+    typed.current = onDigit
     setOpen(true)
   }
-  const choose = (next: number | null, close: () => void) => {
-    if (next !== points) {
-      onEstimate(next)
-      setSaid(next === null ? "Estimate cleared" : `Estimate set to ${pointsLabel(next)}`)
+  const choose = (choice: PointsChoice, close: () => void) => {
+    if (choice._tag === "Invalid") {
+      field.current?.focus()
+      return
     }
     close()
+    if (choice._tag === "Unchanged") return
+    const asked = choice.points
+    const which = ++sent.current
+    setSaid("Saving the estimate")
+    void onEstimate(asked).then((saved) => {
+      if (which !== sent.current) return
+      setSaid(
+        !saved
+          ? "Estimate not saved"
+          : asked === null
+            ? "Estimate cleared"
+            : `${pointsLabel(asked)} saved`,
+      )
+    })
   }
   const hint =
     parsed === undefined
-      ? `An estimate is at most ${MAX_POINTS} points.`
+      ? `An estimate is a whole number from 0 to ${MAX_POINTS}.`
       : parsed === null
         ? points === null
           ? "Type a number, or pick one."
@@ -91,6 +126,7 @@ const PointsPicker = ({ points, fresh, estimating, onEstimate }: PointsPickerPro
           event.preventDefault()
           openOn(event.key, true)
         }}
+        initialFocus={() => (typed.current || !coarsePointer() ? field.current : chosenPick())}
         chevron={false}
         accessibleLabel={`Points: ${points === null ? "none" : pointsLabel(points)}. Change`}
         triggerClass={propertyTrigger}
@@ -110,14 +146,15 @@ const PointsPicker = ({ points, fresh, estimating, onEstimate }: PointsPickerPro
               const index = picks.current.indexOf(event.target as HTMLButtonElement)
               if (index === -1) return
               if (/^[0-9]$/.test(event.key)) {
-                // Typing a number starts it over in the field.
+                // A digit goes on in the field: after what the member typed, or in place of the
+                // estimate the panel opened with.
                 event.preventDefault()
-                setDraft(event.key)
-                setTyped(true)
+                setDraft(typed.current ? draft + event.key : event.key)
+                typed.current = true
                 field.current?.focus()
                 return
               }
-              const step = pointsStep(index, event.key)
+              const step = pointsStep(index, event.key, clear.current !== null)
               if (step === undefined) return
               event.preventDefault()
               event.stopPropagation()
@@ -129,7 +166,7 @@ const PointsPicker = ({ points, fresh, estimating, onEstimate }: PointsPickerPro
             <form
               onSubmit={(event) => {
                 event.preventDefault()
-                if (parsed !== undefined) choose(parsed, close)
+                choose(entered, close)
               }}
             >
               <label htmlFor={fieldId} className="sr-only">
@@ -143,37 +180,47 @@ const PointsPicker = ({ points, fresh, estimating, onEstimate }: PointsPickerPro
                   inputMode="numeric"
                   autoComplete="off"
                   enterKeyHint="done"
-                  maxLength={3}
                   value={draft}
                   placeholder={`0 to ${MAX_POINTS}`}
                   aria-invalid={parsed === undefined}
                   aria-describedby={hintId}
                   onChange={(event) => {
-                    setDraft(event.currentTarget.value.replace(/\D/g, ""))
-                    setTyped(true)
+                    setDraft(event.currentTarget.value)
+                    typed.current = true
                   }}
                   onFocus={(event) => {
                     const input = event.currentTarget
-                    if (!typed) input.select()
+                    if (!typed.current) input.select()
                     else input.setSelectionRange(input.value.length, input.value.length)
                   }}
                   onKeyDown={(event) => {
                     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
-                    // Down goes to the estimate shown chosen, or the first.
                     event.preventDefault()
                     event.stopPropagation()
-                    if (event.key === "ArrowUp") return
-                    const chosen = COMMON_POINTS.findIndex((value) => value === points)
-                    picks.current[Math.max(chosen, 0)]?.focus()
+                    if (event.key === "ArrowDown") chosenPick()?.focus()
                   }}
-                  className={`${inputClass} pr-10 tabular-nums aria-invalid:border-rose-400 aria-invalid:focus:ring-rose-500/15 dark:aria-invalid:border-rose-500/70`}
+                  className={`${inputClass} pr-10 tabular-nums pointer-coarse:pr-12 aria-invalid:border-rose-400 aria-invalid:focus:ring-rose-500/15 dark:aria-invalid:border-rose-500/70`}
                 />
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 right-2 flex items-center"
+                {/* Enter does the same; this is the press a touch screen has for it. */}
+                <button
+                  type="submit"
+                  tabIndex={-1}
+                  aria-label={
+                    entered._tag === "Set" && entered.points === null
+                      ? "Clear the estimate"
+                      : "Save the estimate"
+                  }
+                  title="Save (Enter)"
+                  className={`absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-lg transition pointer-coarse:w-11 ${
+                    entered._tag === "Set"
+                      ? "text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300"
+                      : "text-zinc-400 hover:text-zinc-600 dark:text-zinc-500 dark:hover:text-zinc-300"
+                  }`}
                 >
-                  <Kbd>↵</Kbd>
-                </span>
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded border border-current/30 border-b-2 px-1 pointer-coarse:h-7 pointer-coarse:min-w-7">
+                    <EnterIcon className="size-3 pointer-coarse:size-4" />
+                  </span>
+                </button>
               </span>
               <p
                 id={hintId}
@@ -197,7 +244,7 @@ const PointsPicker = ({ points, fresh, estimating, onEstimate }: PointsPickerPro
                   aria-checked={value === points}
                   aria-label={pointsLabel(value)}
                   tabIndex={-1}
-                  onClick={() => choose(value, close)}
+                  onClick={() => choose(pointsChoice(value, points), close)}
                   className={pickClass(value === points)}
                 >
                   {value}
@@ -215,12 +262,13 @@ const PointsPicker = ({ points, fresh, estimating, onEstimate }: PointsPickerPro
                   type="button"
                   role="menuitem"
                   tabIndex={-1}
-                  onClick={() => choose(null, close)}
+                  onClick={() => choose(pointsChoice(null, points), close)}
                   onKeyDown={(event) => {
-                    if (event.key !== "ArrowUp") return
+                    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+                    // Down stays: Clear is the panel's last control.
                     event.preventDefault()
                     event.stopPropagation()
-                    picks.current.at(-1)?.focus()
+                    if (event.key === "ArrowUp") picks.current.at(-1)?.focus()
                   }}
                   className={clearClass}
                 >
@@ -239,7 +287,7 @@ const PointsPicker = ({ points, fresh, estimating, onEstimate }: PointsPickerPro
         )}
       </Popover>
       {estimating && (
-        <span className={`flex items-center gap-1 text-2xs ${muted}`}>
+        <span aria-hidden="true" className={`flex items-center gap-1 text-2xs ${muted}`}>
           <RefreshIcon className="size-3 animate-spin" />
           Saving
         </span>
@@ -260,7 +308,8 @@ type PlanPropertiesProps = {
   readonly editable: boolean
   /** Whether an estimate of the issue is on its way. */
   readonly estimating: boolean
-  readonly onEstimate: (points: number | null) => void
+  /** Sends the estimate, and answers whether the server saved it. */
+  readonly onEstimate: (points: number | null) => Promise<boolean>
 }
 
 /**

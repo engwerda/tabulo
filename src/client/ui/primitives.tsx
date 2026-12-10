@@ -117,6 +117,11 @@ type PopoverProps = {
   readonly disabled?: boolean
   /** A key on the trigger before the Popover's own: one it prevents does nothing else. */
   readonly onTriggerKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void
+  /**
+   * What takes focus once the panel opens, in place of its search box or first menu item; those
+   * take it when this answers null.
+   */
+  readonly initialFocus?: () => HTMLElement | null | undefined
 }
 
 const MENU_ITEMS = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]'
@@ -212,6 +217,7 @@ export const Popover = ({
   returnFocus,
   disabled = false,
   onTriggerKeyDown,
+  initialFocus,
 }: PopoverProps) => {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const open = controlledOpen ?? uncontrolledOpen
@@ -227,6 +233,8 @@ export const Popover = ({
   const close = () => setOpen(false)
   const closeRef = useRef(close)
   closeRef.current = close
+  const initialFocusRef = useRef(initialFocus)
+  initialFocusRef.current = initialFocus
   useDismiss(open, close, [container, panel], returnFocus ?? trigger)
 
   useLayoutEffect(() => {
@@ -266,6 +274,7 @@ export const Popover = ({
     if (!placed) return
     const within = (selector: string) => panel.current?.querySelector<HTMLElement>(selector)
     const target =
+      initialFocusRef.current?.() ??
       (focusFirstItem ? null : within("input")) ??
       within(MENU_ITEMS) ??
       within("a[href], button, input")
