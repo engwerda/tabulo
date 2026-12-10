@@ -507,7 +507,18 @@ const ENDS_SEEDS = [
  * issues into and out of sprints, adds, renames, redates, starts, and deletes sprints on the Plan
  * page, with rolls of their own above the lone ends'.
  */
-const SPRINT_SEEDS = Array.from({ length: 8 }, (_, index) => index * 104729 + 31)
+const SPRINT_SEEDS = [
+  ...Array.from({ length: 8 }, (_, index) => index * 104729 + 31),
+  // A Retry into a sprint that the member's deletion on its way since removed, which the server
+  // refuses.
+  2538426,
+  // An estimate of an issue the page showed New while the member's deletion of a sprint, on its
+  // way, hid their Retry into it; the deletion failed, so the Retry put the issue in that sprint.
+  3259333,
+  // A placement from the backlog of an issue that the member's deletion of its sprint returned
+  // there, after their placement into that sprint failed.
+  3324870,
+]
 
 /**
  * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
@@ -1189,6 +1200,18 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /**
+   * Whether `write` is a Retry of a placement into a sprint that a deletion of the member's, on its
+   * way when the member clicked Retry, removed: Retry goes to the list the failed write named, so
+   * the server refuses it once that sprint is gone.
+   */
+  const sprintGoneSinceDrop = (write: OrgWrite) =>
+    retryOf.has(write) &&
+    write._tag === "Place" &&
+    (sprintDeletesAhead.get(write) ?? []).some(
+      (each) => !sprintDeletesRejected.has(each) && each.sprint === write.placement.toSprint,
+    )
+
+  /**
    * Whether `write` is an Undo and its card moved after the move it takes back was saved, by a
    * write of the member's or of someone else's: Undo goes from the column the server put the card
    * in, so the server refuses it.
@@ -1373,6 +1396,21 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * names is, or the page showed a Retry nowhere, only `expectBesideNamed` judges it. A write to an
    * end, or an estimate, is checked against the issues directly around it.
    */
+  /**
+   * Whether the server has `key` in a sprint whose deletion by the member was on its way when they
+   * made `write` and was not saved: the page showed that sprint gone, with its issues, and a Retry
+   * into it, as the deletion would leave them.
+   */
+  const inSprintKept = async (write: OrgWrite, key: string) => {
+    for (const each of sprintDeletesAhead.get(write) ?? []) {
+      if (!sprintDeletesRejected.has(each)) continue
+      const plan = await client.fetchPlan(each.board).catch(() => undefined)
+      const kept = plan?.items.some((item) => item.key === key && item.plan?.sprint === each.sprint)
+      if (kept === true) return true
+    }
+    return false
+  }
+
   const expectWhereSeen = async (write: OrgWrite, key: string) => {
     const where = seenAt.get(write)
     // Someone else may have closed the issue, or moved it to a column the board hides.
@@ -1391,6 +1429,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       // server took it once someone closed that issue again.
       if (forgejo.issue("acme", write.repo, write.number)?.state === "closed") return
     }
+    if (at === -1 && (await inSprintKept(write, key))) return
     const label = `event ${event}: ${key} on ${where.view.kind} ${where.view.board}`
     expect(at, label).not.toBe(-1)
     const named = besideOf(write).flatMap((each) =>
@@ -1758,9 +1797,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         // end of a list where the server found another issue than the page showed, or one whose
         // own write the page showed by settings that changed after it was made. A Retry names the
         // neighbours of the drop it sends again, which may have moved since, and an Undo the
-        // column the move it takes back left the card in. A placement made while the member's
-        // deletion of a sprint was on its way showed the sprint's issues in the backlog, where
-        // they stay when the server refuses the deletion.
+        // column the move it takes back left the card in, and a Retry into a sprint the list its
+        // drop named, which the member's deletion on its way since removed. A placement made while
+        // the member's deletion of a sprint was on its way showed the sprint's issues in the
+        // backlog, where they stay when the server refuses the deletion.
         count("conflict")
         expect(failure.status, refused).toBe(409)
         const named = namedIssues(request)
@@ -1768,6 +1808,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
           named.some((key) => placeUnknown(write, key)) ||
             movedSinceDrop(write, named) ||
             movedSinceUndone(write) ||
+            sprintGoneSinceDrop(write) ||
             (sprintDeletesAhead.get(write) ?? []).some((each) => sprintDeletesRejected.has(each)) ||
             (aheadOf.get(write) ?? []).some(
               (earlier) =>
