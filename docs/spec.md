@@ -181,66 +181,54 @@ the board.
   `src/worker/board.ts` is the only code that applies this rule.
 - **Card order.** A column shows its cards in the organization's one order (**Order** in the data
   rules): planned cards by rank, compared as the plan's **Order** compares them, then cards without
-  a plan, most recently created first. Dragging a card places it in that order, as the Plan page
-  does, so a card without a plan gets one and leaves New. A drop among the cards without a plan
-  lands directly after the column's last planned card, because cards without a plan have no place to
-  drop between. In a column with both, a line reading "Not in the plan yet, newest first" sits
-  above the cards without a plan. During a drag, the gap opens where the card will land, and screen
-  readers hear that place, such as "in Todo, after api#12". With the keyboard, Up and Down go to
-  the nearest place in the column where the card lands elsewhere, so the cards without a plan,
-  which all land it after the last planned card, count as one; with no such place left, the card
-  stays and screen readers hear that it cannot go lower or higher. A drop that leaves the card
-  where it is sends nothing: dropped in its own place, or for a planned card, between the planned
-  cards it already sits between, as the column's last planned card dropped among the cards without
-  a plan is. A drop directly above the column's first planned card, with no card that the filters
-  hide above it, goes to the top of the column, so it also goes above a new issue that the member
-  made in the column before it and that the server has not answered yet.
-  A card's menu moves it to the top of another column, before the column's first planned card
-  whether or not a filter hides it, as a new issue goes. Undo of a move puts the card back in its
-  column at the rank it had, so it also gets back its place among the plans of other columns and
-  the backlog. Nothing takes an issue back out of the plan, so Undo of a move that gave a card its
-  plan puts the card directly after its column's last planned card, and the notice says it stays in
-  the plan. The board sends a member's moves and new issues one at a time with their Plan page
-  placements, in the order the member made them, so a move can name a card that an earlier move
-  gave a plan. Each answer updates the boards and plans the page holds before the next write is
-  sent. The card shows in its column on every board that shows that column and its repository,
-  and leaves a board that hides the column, so a write queued behind a move names its neighbours
-  in the order and the columns the server stored. A board whose read of a repository failed shows
-  no card of it until a read succeeds. Until the server answers, every board and plan of the
-  organization that the page holds shows the member's moves and Plan page placements as it will
-  show the answers: a moved card in its column on a board that shows that column and its
-  repository, also one that did not show the card before, and off a board that hides the column.
-  One projection serves every board and plan, so they show the cards they share in the same order.
-  It takes each card's plan from the newest read of it, then names each write's neighbours on the
-  board or plan it was made on, as the writes before it leave it, and ranks the card once among
-  every plan the page holds, as the server ranks it among every plan of the organization. Directly
-  after or before a neighbour there is directly after or before it among any cards that hold the
-  neighbour, so what a board or plan shows is where the server puts the card, and a drop on it
-  names the neighbours that save what the member saw. A new issue shows once the server answers.
-  A move to the top of a column, a new issue, a drop among the cards without a plan, and Undo of a
-  card without a plan name the column's first or last planned card when they are sent, not when
-  they are made, however long they wait and wherever in Tabulo the member goes meanwhile. So moves
-  made after them do not count and writes made before them do. The end is the end of the column on
-  the board the move was made on, as the server has that board when the move is sent: after a
-  settings save that changed the board's repositories, the top is the first planned card among
-  the repositories the board shows then. A drop between planned cards keeps the neighbours it was
-  dropped between.
-  When the member's earlier move or placement of one of those neighbours fails, the drop is not
-  sent, since the neighbour is not where the board showed it, and a notice says the card did not
-  move, naming the neighbour; a drop to an end of a column still goes. Undo puts a card back at
-  the column and rank the server had for it when the move was sent, so a placement or move made
-  before the move counts. The server places it where that rank sorts among every plan, which the
-  board can show exactly only among plans the server has stored, so Undo, and Retry of an Undo,
-  start only once none of the member's writes of the organization is on its way; until then a
-  notice says the board is still being saved and offers Undo again.
-  A move of a card made while an earlier move of the same card is on its way starts where the
-  earlier move puts the card. When the server does not save the earlier move, the later one is not
-  sent, and one notice says that the earlier move failed and why, and offers Retry of the later
-  move. When Forgejo applied a move only in part, the board reads every board and plan it holds
-  again before it sends the next write, so the writes queued behind the move name their
-  neighbours as the issues are now. Ranks span repositories that different users can read, so the
-  ranks a user sees can show that cards they cannot read lie between two of theirs, though never
-  which issues those are.
+  a plan, most recently created first. In a column with both, a line reading "Not in the plan yet,
+  newest first" sits above the cards without a plan.
+  - **Drops.** Dragging a card places it in that order, as the Plan page does, so a card without a
+    plan gets one and leaves New. A drop among the cards without a plan lands directly after the
+    column's last planned card. A drop directly above the column's first planned card, with no card
+    that the filters hide above it, goes to the top of the column. A drop between planned cards
+    lands between them. A drop that leaves the card where it is sends nothing: dropped in its own
+    place, or between the planned cards it already sits between. During a drag, the gap opens where
+    the card will land, and screen readers hear that place, such as "in Todo, after api#12". With
+    the keyboard, Up and Down go to the nearest place where the card lands elsewhere, so the cards
+    without a plan count as one place; with no place left, the card stays and screen readers hear
+    that it cannot go lower or higher. A card's menu moves it to the top of another column, before
+    the column's first planned card whether or not a filter hides it, as a new issue goes.
+  - **Undo.** Undo of a move puts the card back in its column at the rank it had when the move was
+    sent, so it also gets back its place among the plans of other columns and the backlog. Nothing
+    takes an issue out of the plan, so Undo of a move that gave a card its plan puts it directly
+    after its column's last planned card, and the notice says it stays in the plan. Undo, and Retry
+    of an Undo, start only once none of the member's writes of the organization is on its way.
+    Until then a notice offers Undo again: it says the board is still being saved, or, offline,
+    that Undo works once the member is back online and the board is saved.
+  - **Writes on their way.** The board sends a member's moves and new issues one at a time with
+    their Plan page placements, in the order the member made them. Until the server answers, every
+    board and plan of the organization that the page holds shows them as it will show the answers,
+    in the same order on every board and plan: a moved card in its column on a board that shows
+    that column and its repository, also one that did not show the card before, and off a board
+    that hides the column. A new issue on its way shows first in its column, marked Saving, and
+    nothing opens, moves, or changes it until the server answers with its number; a card dropped
+    beside it lands beside the issue it becomes. A board whose read of a repository failed shows
+    no card of it until a read succeeds. A drop on any board or plan saves what the member saw.
+  - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan,
+    and Undo of a card without a plan go to the end of the column as the server has it when they
+    are sent, however long they wait and wherever in Tabulo the member goes meanwhile. So the
+    member's writes made before them count, and those made after them do not. The end is the end
+    of the column on the board the write was made on: after a settings save that changed the
+    board's repositories, the top is the first planned card among the repositories it shows then.
+  - **Failures.** When the server does not save a move or placement of an issue, or saves a move
+    without its place in the order, a drop the member made beside that issue is not sent, since the
+    issue is not where the board showed it. The dropped card shows where it stays once the earlier
+    write ends, and a notice says it did not move, naming the issue it was placed next to. A drop to
+    an end of a column still goes. A move saved without its place keeps its new column, and a
+    notice says that others may see the card elsewhere in the column. A move of a card made while
+    an earlier move of the same card is on its way starts where the earlier move puts the card;
+    when the earlier move is not saved, the later one is not sent, and one notice says why and
+    offers Retry of the later move. When Forgejo applied a move only in part, the board reads every
+    board and plan again before it sends the next write.
+  - **Privacy.** Ranks span repositories that different users can read, so the ranks a user sees
+    can show that cards they cannot read lie between two of theirs, though never which issues
+    those are.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
   a card's title, labels, assignees, milestone, comments, or plan other than its rank shows at once,
   unless it takes the card into or out of the active filters. That, and a change to the layout, a
@@ -252,7 +240,8 @@ the board.
   that follows them, the user's filter changes, Refresh (`R`), and the button show at once.
   Once the user's last pending write of the organization ends, every board and plan of it is
   read again, also one first opened while the write was saving, so none keeps an answer read
-  before the write.
+  before the write. A read in flight when one of the user's writes is saved starts again, so it
+  never shows the write's issue where it was.
   A dropped card that is no longer on the board does not move, and a notice says so. A column
   dropped while the column order waits does not move, and a notice says to try again. Either
   way, what waits lands. When a layout change lands that the user did not make, Refresh's
@@ -487,15 +476,16 @@ board while the board shows its repository and column. When a refresh no longer 
 the preview says it is no longer in this plan, or, when its repository failed to load, that its
 place could not be refreshed and why, and offers neither Add to backlog nor Open on board. A
 non-member sees the same lists, without drag handles or any way to place an issue. The page shows a
-placement at once, and the member's board moves on their way too, from the projection every board
-shows, so the plan and the boards show the issues they share in one order. It sends the
+placement at once, and the member's board moves and new issues on their way too, as every board
+shows them, so the plan and the boards show the issues they share in one order. A new issue on its
+way shows in the backlog marked Saving, and nothing opens or moves it until the server answers. It sends the
 organization's placements one at a time with the board's moves and new issues, in the order the
 member made them, and names each one's neighbours from the plan of the board it was made on as the
 writes before it left it, so a placement can name an issue that an earlier one put in the backlog,
 and an issue's last move lands last. When the server refuses a placement, its issue goes back. A
 later placement at an end of the backlog still goes to that end; a later drop beside an issue
-whose own placement or board move failed is not sent, and the page says the issue did not move,
-naming the issue that went back. After a 409 the page reads the
+whose own placement, board move, or creation failed, or whose move was saved without its place, is
+not sent, and the page says the issue did not move, naming the issue it was placed next to. After a 409 the page reads the
 plan again and says so, and it never sends a refused placement again by itself, because the same
 placement can answer 409 again. A refused placement says nothing while a later placement of the same
 issue is on its way, which decides where the issue ends, and a stored placement takes back an
