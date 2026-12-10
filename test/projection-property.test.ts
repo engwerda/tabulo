@@ -355,7 +355,34 @@ const ESTIMATE_SEEDS = [
   61581819,
   // An estimate of an issue that the member's move to Done, which the page showed nowhere, closed.
   80664818,
+  // A drop beside an issue whose placement failed and whose later estimate, which leaves a planned
+  // issue where it is, was saved.
+  59054638, 5785711,
 ]
+
+/**
+ * Seeds whose member also writes the issue they wrote last again, on the board or the Plan page,
+ * and then drops another beside it, with rolls of their own above the estimates', so a drop often
+ * rests on the later of two writes of its neighbour.
+ */
+const AGAIN_SEEDS = [
+  // A drop beside a card whose first move was saved and whose second, which put it where the page
+  // showed it, failed.
+  27812031,
+  // A drop beside an issue whose later placement failed after an earlier write of it was saved.
+  11333430,
+  // A move dropped beside an issue whose last change by someone else the pages let go of while it
+  // waited, which then showed nowhere until the server took it.
+  18872185,
+]
+
+/**
+ * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
+ * estimates, then writing an issue again. Each adds rolls of its own at the top, so the seeds of a
+ * narrower range keep their events.
+ */
+const ROLLS = { moves: 112, estimates: 128, again: 144 } as const
+type Rolls = keyof typeof ROLLS
 
 /** The rolls that make an event of a kind happen, for the events that follow another. */
 const ROLL = {
@@ -369,6 +396,7 @@ const ROLL = {
   close: 78,
   land: 85,
   gap: 90,
+  again: 136,
 } as const
 const EVENTS = 56
 /** Longer than TanStack Query keeps a write that ended, or a read, once no page observes it. */
@@ -380,6 +408,7 @@ type EventKind =
   | "top"
   | "place"
   | "estimate"
+  | "again"
   | "create"
   | "undo"
   | "undo waited"
@@ -582,7 +611,7 @@ type Transcript = {
   readonly server: ReadonlyArray<string>
 }
 
-const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<Transcript> => {
+const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transcript> => {
   const random = randomFrom(seed)
   const shapes = boardShapes(random)
   /** A repository the member cannot read until an "access" event lets them. */
@@ -1509,11 +1538,14 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     return last !== -1 && random(3) !== 0 ? last + random(2) : random(others.length + 1)
   }
 
-  const dropOn = (board: string, filtered: boolean) => {
+  /** A drop on `board` of `again`, the issue written last, or of any card. */
+  const dropOn = (board: string, filtered: boolean, again?: string) => {
     const shown = client.views().boards.get(board)
     const hiddenRepo = pick(random, REPOS)
     const visible = (card: BoardCard) => !filtered || card.repo !== hiddenRepo
-    const card = pick(random, movable(shown?.cards).filter(visible))
+    const cards = movable(shown?.cards).filter(visible)
+    const card =
+      again === undefined ? pick(random, cards) : cards.find((each) => each.key === again)
     const besideLast = shown?.cards.find((each) => each.key === lastWritten)?.column
     const column =
       besideLast !== undefined && random(3) !== 0
@@ -1559,11 +1591,14 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     return card.key
   }
 
-  const placeOn = (board: string) => {
+  /** A placement on the plan of `board` of `again`, the issue written last, or of any issue. */
+  const placeOn = (board: string, again?: string) => {
     const plan = client.views().plans.get(board)
     if (plan === undefined) return undefined
     const lists = planLists(plan)
-    const item = pick(random, movable([...lists.backlog, ...lists.fresh]))
+    const items = movable([...lists.backlog, ...lists.fresh])
+    const item =
+      again === undefined ? pick(random, items) : items.find((each) => each.key === again)
     if (item === undefined) return undefined
     const choice = random(4)
     const others = lists.backlog.filter((each) => each.key !== item.key)
@@ -1834,14 +1869,19 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     const forced = followUps.shift()
     const board = (forced === undefined ? null : followBoard) ?? pick(random, boards) ?? "default"
     if (forced !== undefined) followBoard = null
-    // A seed that estimates draws from a wider range, whose top is the estimates.
-    const roll = forced ?? random(estimates ? 128 : 112)
+    const roll = forced ?? random(ROLLS[rolls])
     let except: ReadonlySet<string> | null = new Set()
     const moved = (key: string | undefined, kind: EventKind) => {
       if (key === undefined) return
       count(kind)
       lastWritten = key
       except = new Set([key])
+      // A member who writes issues again often does so at once, while the first write waits.
+      const placing = kind === "drop" || kind === "top" || kind === "place"
+      if (rolls === "again" && placing && random(2) === 0) {
+        followUps.push(ROLL.again)
+        followBoard = board
+      }
     }
     /** A read landed or a page opened, which may bring what someone else changed. */
     const brought = () => {
@@ -2025,7 +2065,27 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
       }
     } else if (roll < 109) {
       if (await deleteOne(board)) except = null
-    } else if (roll >= 112) {
+    } else if (roll >= ROLLS.estimates) {
+      // The member writes the issue they wrote last again, on the board or the Plan page, and then
+      // drops another beside it, on the board or the Plan page, which rests on the later write.
+      const again = lastWritten === null || isNewIssue(lastWritten) ? undefined : lastWritten
+      // On the Plan page of the board, or of another the pages hold when they do not hold it.
+      const plans = client.views().plans
+      const onPlan =
+        random(2) === 0 ? null : plans.has(board) ? board : pick(random, [...plans.keys()])
+      const on = onPlan ?? board
+      const key =
+        again === undefined
+          ? undefined
+          : onPlan === null
+            ? dropOn(on, false, again)
+            : placeOn(on, again)
+      moved(key, "again")
+      if (key !== undefined) {
+        followUps.push(random(2) === 0 ? ROLL.drop : ROLL.place)
+        followBoard = board
+      }
+    } else if (roll >= ROLLS.moves) {
       const estimated = estimateOn(board)
       moved(estimated?.key, "estimate")
       // Often an issue is then placed beside it, as after an estimate put a New issue last.
@@ -2187,17 +2247,17 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
 /** How each seed's run ended, by `runName`: undefined when every check held. */
 const outcomes = new Map<string, unknown>()
 
-const runName = (seed: number, estimates: boolean) => `${seed}${estimates ? " with estimates" : ""}`
+const runName = (seed: number, rolls: Rolls) => `${seed} ${rolls}`
 
 describe("the projection of an organization's writes on their way", () => {
   // The seeds run once, before the tests that report them, so the coverage test needs no other.
   beforeAll(async () => {
     /** One run of `seed`, with its caches corrupted as each write builds its request or not. */
-    const once = async (seed: number, corrupt: boolean, estimates: boolean) => {
+    const once = async (seed: number, corrupt: boolean, rolls: Rolls) => {
       trace.length = 0
       await startRun()
       try {
-        return await run(seed, corrupt, estimates)
+        return await run(seed, corrupt, rolls)
       } catch (error) {
         if (error instanceof Error) {
           error.message += `\n${corrupt ? "Corrupted run" : "Run"}, events: ${trace.join(", ")}`
@@ -2208,37 +2268,48 @@ describe("the projection of an organization's writes on their way", () => {
       }
     }
     const runs = [
-      ...SEEDS.map((seed) => ({ seed, estimates: false })),
-      ...ESTIMATE_SEEDS.map((seed) => ({ seed, estimates: true })),
+      ...SEEDS.map((seed) => ({ seed, rolls: "moves" as const })),
+      ...ESTIMATE_SEEDS.map((seed) => ({ seed, rolls: "estimates" as const })),
+      ...AGAIN_SEEDS.map((seed) => ({ seed, rolls: "again" as const })),
     ]
-    for (const { seed, estimates } of runs) {
+    for (const { seed, rolls } of runs) {
       try {
-        const clean = await once(seed, false, estimates)
-        const corrupted = await once(seed, true, estimates)
+        const clean = await once(seed, false, rolls)
+        const corrupted = await once(seed, true, rolls)
         // What a write sends comes from the write and the writes before it, never from a cache.
         expect(corrupted, "the run with corrupted caches").toEqual(clean)
-        outcomes.set(runName(seed, estimates), undefined)
+        outcomes.set(runName(seed, rolls), undefined)
       } catch (error) {
-        outcomes.set(runName(seed, estimates), error)
+        outcomes.set(runName(seed, rolls), error)
       }
     }
   }, 320_000)
 
   it.each(SEEDS)("matches the server at every step, whatever the caches hold (seed %i)", (seed) => {
-    const outcome = outcomes.get(runName(seed, false))
+    const outcome = outcomes.get(runName(seed, "moves"))
     if (outcome !== undefined) throw outcome
   })
 
   it.each(ESTIMATE_SEEDS)(
     "matches the server at every step with estimates, whatever the caches hold (seed %i)",
     (seed) => {
-      const outcome = outcomes.get(runName(seed, true))
+      const outcome = outcomes.get(runName(seed, "estimates"))
+      if (outcome !== undefined) throw outcome
+    },
+  )
+
+  it.each(AGAIN_SEEDS)(
+    "matches the server at every step when issues are written again, whatever the caches hold (seed %i)",
+    (seed) => {
+      const outcome = outcomes.get(runName(seed, "again"))
       if (outcome !== undefined) throw outcome
     },
   )
 
   it("covers different boards and every kind of event across its seeds", () => {
-    const shapes = [...SEEDS, ...ESTIMATE_SEEDS].flatMap((seed) => boardShapes(randomFrom(seed)))
+    const shapes = [...SEEDS, ...ESTIMATE_SEEDS, ...AGAIN_SEEDS].flatMap((seed) =>
+      boardShapes(randomFrom(seed)),
+    )
     expect(new Set(shapes.map((shape) => shape.repos.join())).size).toBeGreaterThanOrEqual(8)
     expect(new Set(shapes.map((shape) => shape.hidden.join())).size).toBeGreaterThanOrEqual(6)
     const kinds: ReadonlyArray<EventKind> = [
@@ -2247,6 +2318,7 @@ describe("the projection of an organization's writes on their way", () => {
       "top",
       "place",
       "estimate",
+      "again",
       "create",
       "undo",
       "undo waited",
