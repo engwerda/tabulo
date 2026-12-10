@@ -168,7 +168,7 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "BoardReadFailed":
       return c.json(
         {
-          error: `Tabulo could not read ${error.repo} to find the end of the list (${error.message}). Nothing changed; try again in a moment`,
+          error: `Tabulo could not read ${error.repo} to find the end of the list, so nothing changed. ${error.message}`,
           code: "board_read_failed",
         },
         503,
