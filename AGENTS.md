@@ -205,14 +205,15 @@ major version.
   them.
 - `src/client/board/card-notices.tsx` owns what the board says about a move that is saved or not.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
-  the titles typed, by board and column (`composerTitles`), the notices of new issues that failed
-  (`createFailedNotice`, `keepCreateFailure`), and Edit, which takes the member back to the board a
-  failed new issue was made on and opens that column's composer with its title and the repository
-  it went to (`ComposerRequest`, `askComposer`, `takeComposerRequest`, `editOnBoard`), or says why
-  it cannot (`afterCreateFailure`). The composer then asks for a repository when the board no
-  longer takes that one, whatever another composer remembers. `useComposer` in
-  `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open column, the chosen
-  and remembered repository, and the create mutation.
+  the titles typed, by board and column (`composerTitles`), which also take once a title a tab kept
+  by organization and column before drafts named their board (`columnDraftKey`), the notices of new
+  issues that failed (`createFailedNotice`, `keepCreateFailure`), and Edit, which takes the member
+  back to the board a failed new issue was made on and opens that column's composer with its title
+  and the repository it went to (`ComposerRequest`, `askComposer`, `takeComposerRequest`,
+  `editOnBoard`), or says why it cannot (`afterCreateFailure`). The composer then asks for a
+  repository when the board no longer takes that one, whatever another composer remembers.
+  `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
+  column, the chosen and remembered repository, and the create mutation.
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
   contents: the notices, the empty and missing states, the options menu, `useNow`, and
   `useOnline`. `BoardSwitcher` takes the view its links open, so switching boards stays on the

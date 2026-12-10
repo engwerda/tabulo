@@ -82,6 +82,42 @@ describe("the titles typed in composers", () => {
   })
 })
 
+describe("a title typed before drafts named their board", () => {
+  it("goes once to the first composer of its organization and column that opens", () => {
+    // Round 18: a tab open across the deploy kept the title under the organization and column, and
+    // the composer showed none.
+    const items = new Map([["tabulo.board.draft.acme.Status/Blocked", "Fix the login"]])
+    const storage = {
+      get length() {
+        return items.size
+      },
+      key: (index: number) => [...items.keys()][index] ?? null,
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        items.set(key, value)
+      },
+      removeItem: (key: string) => {
+        items.delete(key)
+      },
+    }
+    const global = globalThis as { sessionStorage?: typeof storage }
+    global.sessionStorage = storage
+    try {
+      const at = { org: "Acme", board: "q8w2e4r6", column: "Status/Blocked" }
+
+      expect(composerTitles.read({ ...at, column: "todo" })).toBe("")
+      expect(composerTitles.read(at)).toBe("Fix the login")
+      expect(composerTitles.read({ ...at, board: "z1x3c5v7" })).toBe("")
+      expect(composerTitles.read(at)).toBe("Fix the login")
+      expect(Object.fromEntries(items)).toEqual({
+        "tabulo.board.draft.acme/q8w2e4r6.Status/Blocked": "Fix the login",
+      })
+    } finally {
+      delete global.sessionStorage
+    }
+  })
+})
+
 describe("Discard of a title", () => {
   it("takes back the notice that its new issue was not created, whose Edit has nothing to open", () => {
     // Round 17: the notice stayed, and its Edit opened an empty composer.

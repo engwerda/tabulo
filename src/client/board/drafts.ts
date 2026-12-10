@@ -15,4 +15,11 @@ export const drafts = {
 export const titleDraftKey = (org: string, board: string, column: string) =>
   `tabulo.board.draft.${org.toLowerCase()}/${board}.${column}`
 
+/**
+ * Where a tab kept a new issue's title before drafts named their board: by organization and column
+ * only. A tab open across that change takes it once (`composerTitles`).
+ */
+export const columnDraftKey = (org: string, column: string) =>
+  `tabulo.board.draft.${org.toLowerCase()}.${column}`
+
 export const commentDraftKey = (cardKey: string) => `tabulo.board.comment.${cardKey.toLowerCase()}`

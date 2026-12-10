@@ -2,7 +2,7 @@ import type { Board, CreateCardResult } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
-import { drafts, titleDraftKey } from "./drafts.ts"
+import { columnDraftKey, drafts, titleDraftKey } from "./drafts.ts"
 import type { CreateWrite } from "./writes.ts"
 
 // The new-issue composer's state that outlives the board page: the titles typed in each column of
@@ -47,11 +47,28 @@ const typed = new Map<string, string>()
 let titlesVersion = 0
 
 /**
+ * The title kept for the organization and column of `at` before drafts named their board, which
+ * the first composer there without a title of its own takes: it becomes that composer's draft.
+ */
+const takeColumnDraft = (at: ComposerAt) => {
+  const kept = columnDraftKey(at.org, at.column)
+  const title = drafts.read(kept)
+  if (title === "") return ""
+  drafts.write(kept, "")
+  drafts.write(keyOf(at), title)
+  typed.set(keyOf(at), title)
+  return title
+}
+
+/**
  * The titles typed in the composers, by board and column, kept while the tab is open (`drafts`).
  * A title typed on one board never shows in another board's composer.
  */
 export const composerTitles = {
-  read: (at: ComposerAt) => typed.get(keyOf(at)) ?? drafts.read(keyOf(at)),
+  read: (at: ComposerAt) => {
+    const title = typed.get(keyOf(at)) ?? drafts.read(keyOf(at))
+    return title === "" && !typed.has(keyOf(at)) ? takeColumnDraft(at) : title
+  },
   /** Changes the title at `at` to what `edit` makes of it. */
   edit: (at: ComposerAt, edit: (title: string) => string) => {
     const next = edit(composerTitles.read(at))
