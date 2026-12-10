@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 import { project } from "../src/client/board/projection.ts"
 import {
   type NeighbourNotSaved,
-  NO_WRITES,
   type OrgWrite,
   type PlaceWrite,
   placedAgain,
@@ -26,6 +25,7 @@ import {
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
 import type { CardPlan, Plan, PlanItem } from "../src/shared/api.ts"
+import { NO_WRITES } from "./org-queue.ts"
 
 const planned = (rank: string, rest: Partial<CardPlan> = {}): CardPlan => ({
   rank,

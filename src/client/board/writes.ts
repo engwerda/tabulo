@@ -41,14 +41,6 @@ export type OrgQueue = {
   readonly created: ReadonlyMap<string, string>
 }
 
-export const NO_WRITES: OrgQueue = {
-  pending: [],
-  saving: [],
-  failed: new Map(),
-  unplaced: [],
-  created: new Map(),
-}
-
 /** `key`, or the key the new issue it names got once the server answered. */
 const savedKey = (key: string | null, created: ReadonlyMap<string, string>) =>
   key === null ? key : (created.get(key) ?? key)

@@ -29,7 +29,6 @@ import {
   type MoveWrite,
   madeCreate,
   madeMove,
-  NO_WRITES,
   type OrgWrite,
   type PlaceWrite,
   sentCreate,
@@ -51,6 +50,7 @@ import type {
   Plan,
   PlanItem,
 } from "../src/shared/api.ts"
+import { NO_WRITES } from "./org-queue.ts"
 
 const deferred = <A>() => {
   let resolve: (value: A) => void = () => {}

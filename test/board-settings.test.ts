@@ -18,8 +18,8 @@ import {
   withColumnOrder,
 } from "../src/client/board/board-settings.ts"
 import { project } from "../src/client/board/projection.ts"
-import { NO_WRITES } from "../src/client/board/writes.ts"
 import type { Board, BoardCard, BoardColumn, SavedBoard } from "../src/shared/api.ts"
+import { NO_WRITES } from "./org-queue.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const DONE: BoardColumn = { _tag: "Done", key: "done", title: "Done" }

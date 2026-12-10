@@ -15,7 +15,6 @@ import {
   madeCreate,
   madeMove,
   movedAgain,
-  NO_WRITES,
   type OrgWrite,
   refusal,
   sentCreate,
@@ -24,6 +23,7 @@ import {
 } from "../src/client/board/writes.ts"
 import { withBoardCard } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, BoardColumn, Plan } from "../src/shared/api.ts"
+import { NO_WRITES } from "./org-queue.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const REVIEW: BoardColumn = {
