@@ -402,7 +402,9 @@ The server makes every check before it writes anything:
 2. Answers 409 with the code `off_board` when the board does not read the card's repository or
    hides `toColumn`, as after a settings save since the move was made, or when Forgejo answers the
    repository under another full name, because it was renamed or transferred, so the board no
-   longer shows it under that name. The message names the repository or the column.
+   longer shows it under that name. The message names the repository or the column. The server
+   checks the repository's name before whether the issue is a pull request or the repository is
+   archived, as a placement does.
 3. Checks that the user's board is current. If Forgejo has the card in another column than
    `fromColumn`, if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
    names an issue the user cannot read, or if `beforeKey` sorts before `afterKey`, it answers
@@ -450,7 +452,8 @@ server makes every check, and reads the column's top, before Forgejo creates the
 2. Answers 400 if `column` is Done, and 409 with the code `board_changed` if it is no current
    column, such as a status label removed since the user's board was loaded.
 3. Answers 409 with the code `off_board` when the board does not read the repository, or hides
-   `column`, or when Forgejo answers the repository under another full name, as a move does.
+   `column`, or when Forgejo answers the repository under another full name, as a move does,
+   before whether the repository is archived.
 4. Reads the board's repositories and takes the first planned card it shows in `column`, as a move
    to the top does, and answers 503 with the code `board_read_failed` when a repository's listing
    fails or needs more than 100 pages.

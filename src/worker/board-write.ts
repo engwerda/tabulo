@@ -296,6 +296,11 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       ],
       { concurrency: "unbounded" },
     )
+    // A repository renamed or transferred since is no longer on the board under its name, whether
+    // or not it is archived, as a placement answers.
+    if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
+      return yield* new OffBoard({ what: request.repo })
+    }
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests are not on the board" })
     }
@@ -309,10 +314,6 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       return yield* new BoardRequestInvalid({ message: `There is no column ${request.toColumn}` })
     }
     yield* boardTakes(opened, repoRef.name, target)
-    // A repository renamed or transferred since is no longer on the board under its name.
-    if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
-      return yield* new OffBoard({ what: request.repo })
-    }
     // A card that left the column the client saw was moved by someone else; acting on the
     // stale view would undo their status change in Forgejo. An issue of another repository than
     // the one read means a rename moved the name between the two reads.
@@ -444,6 +445,11 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
       `Only members of ${org} can add cards to its board`,
     )
     const repo = yield* forgejo.repo(token, repoRef)
+    // A repository renamed or transferred since is no longer on the board under its name, whether
+    // or not it is archived, as a move and a placement answer.
+    if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
+      return yield* new OffBoard({ what: request.repo })
+    }
     if (repo.archived) {
       return yield* new BoardWriteForbidden({
         message: `${repo.full_name} is archived, so it takes no new issues`,
@@ -456,10 +462,6 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     // user's board was loaded.
     const column = opened.layout.column(request.column)
     if (column === undefined) return yield* new BoardChanged()
-    // A repository renamed or transferred since is no longer on the board under its name.
-    if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
-      return yield* new OffBoard({ what: request.repo })
-    }
     yield* boardTakes(opened, repoRef.name, column)
     const top = yield* plannedEnd(
       token,

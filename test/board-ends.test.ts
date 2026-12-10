@@ -473,29 +473,37 @@ describe("a write the board it names no longer takes", () => {
     expect(await planRows()).toEqual(rows)
   })
 
-  it("is refused alike as a move, new issue, or placement when its repository was renamed", async () => {
-    const { forgejo, move, create, place, plant, planRows, forgejoWrites } = await session()
-    await plant(["acme/web#1"])
-    forgejo.renameRepo("acme", "web", "site")
-    const rows = await planRows()
-    const writes = forgejoWrites().length
+  it.each([
+    ["", false],
+    [", and archived since", true],
+  ])(
+    "is refused alike as a move, new issue, or placement when its repository was renamed%s",
+    async (_, archived) => {
+      // Round 16: a renamed and archived repository answered 403 to a move and 409 to a placement.
+      const { forgejo, move, create, place, plant, planRows, forgejoWrites } = await session()
+      await plant(["acme/web#1"])
+      forgejo.renameRepo("acme", "web", "site")
+      forgejo.repo("acme", "site").archived = archived
+      const rows = await planRows()
+      const writes = forgejoWrites().length
 
-    const answers = await Promise.all([
-      move({ repo: "web", number: 2, toColumn: "Status/Review", place: TOP }),
-      create({ repo: "web", column: "todo" }),
-      place({ repo: "web", number: 2 }, TOP),
-    ])
+      const answers = await Promise.all([
+        move({ repo: "web", number: 2, toColumn: "Status/Review", place: TOP }),
+        create({ repo: "web", column: "todo" }),
+        place({ repo: "web", number: 2 }, TOP),
+      ])
 
-    for (const answer of answers) {
-      expect(answer.status).toBe(409)
-      expect(await answer.json()).toEqual({
-        error: "The board no longer shows web",
-        code: "off_board",
-      })
-    }
-    expect(forgejoWrites()).toHaveLength(writes)
-    expect(await planRows()).toEqual(rows)
-  })
+      for (const answer of answers) {
+        expect(answer.status).toBe(409)
+        expect(await answer.json()).toEqual({
+          error: "The board no longer shows web",
+          code: "off_board",
+        })
+      }
+      expect(forgejoWrites()).toHaveLength(writes)
+      expect(await planRows()).toEqual(rows)
+    },
+  )
 })
 
 describe("an end the server cannot find", () => {
