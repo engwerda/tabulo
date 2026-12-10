@@ -187,14 +187,15 @@ the board.
   - **Drops.** Dragging a card places it in that order, as the Plan page does, so a card without a
     plan gets one and leaves New. A drop among the cards without a plan lands directly after the
     column's last planned card. A drop directly above the column's first planned card, with no card
-    that the filters hide above it, goes to the top of the column. A drop between planned cards
-    lands between them. A drop that leaves the card where it is sends nothing: dropped in its own
-    place, or between the planned cards it already sits between. During a drag, the gap opens where
-    the card will land, and screen readers hear that place, such as "in Todo, after api#12". With
-    the keyboard, Up and Down go to the nearest place where the card lands elsewhere, so the cards
-    without a plan count as one place; with no place left, the card stays and screen readers hear
-    that it cannot go lower or higher. A card's menu moves it to the top of another column, before
-    the column's first planned card whether or not a filter hides it, as a new issue goes.
+    that the filters hide above it, or at the top of a column with no planned card below it, goes
+    to the top of the column. A drop between planned cards lands between them. A drop that leaves
+    the card where it is sends nothing: dropped in its own place, or between the planned cards it
+    already sits between. During a drag, the gap opens where the card will land, and screen readers
+    hear that place, such as "in Todo, after api#12". With the keyboard, Up and Down go to the
+    nearest place where the card lands elsewhere, so the cards without a plan count as one place;
+    with no place left, the card stays and screen readers hear that it cannot go lower or higher.
+    A card's menu moves it to the top of another column, before the column's first planned card
+    whether or not a filter hides it, as a new issue goes.
   - **Undo.** The server's answer to a move says where the card was. Undo puts it back in that
     column at that rank, so it also gets back its place among the plans of other columns and the
     backlog. Nothing takes an issue out of the plan, so Undo of a move that gave a card its plan
@@ -231,8 +232,8 @@ the board.
     on a board that someone deleted changes nothing; a notice says so, the page shows the board
     missing, and the deleted board's other pages let go of what they had read.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan or
-    with no planned card around it, Move to top or bottom on the Plan page, and Undo of a card
-    without a plan name an end of a list, not a card. The server finds that end when the write
+    at the top with no planned card below it, Move to top or bottom on the Plan page, and Undo of a
+    card without a plan name an end of a list, not a card. The server finds that end when the write
     comes, however long it waited and wherever in Tabulo the member went meanwhile: on the board
     the write was made on, as the board is then, among the issues the user can read of every
     repository it reads, in Done among those closed in its window, and in the backlog among the
@@ -377,8 +378,8 @@ the last of them moves it to. `place` is one of:
   drop. Either may be null, not both. Keys are `owner/repo#number`, lowercased, in the request's
   organization, at most 200 characters.
 - `{ _tag: "End", end }`: the `top` or `bottom` of the column's planned cards, which the server
-  finds. A drop among the cards without a plan, or with no planned card around it, sends the
-  bottom.
+  finds. A drop among the cards without a plan sends the bottom, and a drop at the top of the
+  column with no planned card below it sends the top.
 - `{ _tag: "Rank", rank }`: the rank the card had before a move that Undo takes back, up to 4,096
   base 62 digits. The limit holds for requests only, not for the ranks the plan stores; ranks grow
   a digit or two as drops narrow a gap, so Tabulo's own stay far below it.

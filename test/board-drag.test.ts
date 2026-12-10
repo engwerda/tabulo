@@ -129,11 +129,18 @@ describe("the neighbours a card drop names", () => {
     expect(moveNeighbours(cards, move)?.after?.key).toBe("a")
   })
 
-  it("sends a drop with no planned card around it to the bottom of the column", () => {
-    expect(plannedMove(planned, drop("a", "review", null, "z"))).toEqual(
-      afterPlanned("a", "review"),
-    )
+  it("sends a drop at the top of a column with no planned card to the top, as the member saw it", () => {
+    // Round 15: the member saw and heard the top, and the move named the bottom.
+    expect(plannedMove(planned, drop("a", "review", null, "z"))).toEqual({
+      key: "a",
+      toColumn: "review",
+      target: { _tag: "End", end: "top" },
+    })
+    expect(plannedMove(planned, drop("a", "review", null, null))).toMatchObject({
+      target: { _tag: "End", end: "top" },
+    })
     const below = plannedMove(planned, drop("a", "review", "z", null))
+    expect(below).toEqual(afterPlanned("a", "review"))
     expect(moveNeighbours(cards, below)).toEqual({ after: null, before: null, at: null })
   })
 })
@@ -209,7 +216,7 @@ describe("where a dropped card lands", () => {
       above: null,
     })
     expect(land("x", "done", null, null)).toEqual({
-      move: afterPlanned("x", "done"),
+      move: { key: "x", toColumn: "done", target: { _tag: "End", end: "top" } },
       index: 0,
       above: null,
     })

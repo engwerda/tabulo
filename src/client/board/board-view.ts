@@ -277,17 +277,20 @@ export const neighboursAfterDrop = (keys: ReadonlyArray<string>, key: string) =>
 /**
  * The move with the planned cards around the drop as its neighbours, given the cards shown
  * directly above and below it, and which cards have a plan. Cards without a plan have no place to
- * drop between, so a drop below one, or one with no planned card around it, goes to the bottom of
- * the column's planned cards, which the server finds when the move comes, and a card without a
- * plan below the drop is no neighbour.
+ * drop between, so a drop below one goes to the bottom of the column's planned cards, and a drop
+ * at the top with no planned card below it to their top, as the member sees it; the server finds
+ * that end when the move comes. A card without a plan below the drop is no neighbour.
  */
 export const plannedMove = (
   planned: (key: string) => boolean,
   { key, toColumn, afterKey, beforeKey }: CardDrop,
 ): DropMove => {
   const below = beforeKey !== null && planned(beforeKey) ? beforeKey : null
-  if ((afterKey !== null && !planned(afterKey)) || (afterKey === null && below === null)) {
+  if (afterKey !== null && !planned(afterKey)) {
     return { key, toColumn, target: { _tag: "End", end: "bottom" } }
+  }
+  if (afterKey === null && below === null) {
+    return { key, toColumn, target: { _tag: "End", end: "top" } }
   }
   return { key, toColumn, target: { _tag: "Between", afterKey, beforeKey: below } }
 }
