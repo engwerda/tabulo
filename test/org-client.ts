@@ -8,12 +8,14 @@ import {
   QueryClient,
   type QueryKey,
   QueryObserver,
+  timeoutManager,
 } from "@tanstack/react-query"
 import { Schema } from "effect"
 import { RequestFailed } from "../src/client/api.ts"
 import {
   createWrites,
   moveWrites,
+  orgReads,
   orgViews,
   pendingWrites,
   placeWrites,
@@ -28,12 +30,14 @@ import {
   type CardMove,
   cardLanding,
 } from "../src/client/board/board-view.ts"
+import { project } from "../src/client/board/projection.ts"
 import {
   type CreateWrite,
   type MoveWrite,
   madeCreate,
   madeMove,
   madePlacement,
+  NO_WRITES,
   type OrgWrite,
   type PlaceWrite,
 } from "../src/client/board/writes.ts"
@@ -50,18 +54,52 @@ import { type Call, postJson } from "./harness.ts"
 
 const MADE_AT = "2026-11-09T12:00:00Z"
 
+/** How long TanStack Query keeps a mutation that nothing observes in a browser. */
+const BROWSER_GC_TIME = 5 * 60 * 1000
+
+// TanStack Query's timers, which collect a mutation that nothing observes once its gcTime has
+// passed, run only when a test lets the time pass (`passTime`), never in real time.
+let tanstackNow = 0
+let nextTimer = 1
+const tanstackTimers = new Map<number, { readonly due: number; readonly run: () => void }>()
+timeoutManager.setTimeoutProvider({
+  setTimeout: (callback, delay) => {
+    const id = nextTimer++
+    tanstackTimers.set(id, { due: tanstackNow + delay, run: () => callback() })
+    return id
+  },
+  clearTimeout: (id) => {
+    tanstackTimers.delete(Number(id))
+  },
+  setInterval: () => {
+    throw new Error("The org client starts no interval")
+  },
+  clearInterval: () => {},
+})
+
+/** Lets `ms` pass for TanStack Query's timers, which run those due by then, in order. */
+const passTime = (ms: number) => {
+  tanstackNow += ms
+  for (;;) {
+    const due = [...tanstackTimers]
+      .filter(([, timer]) => timer.due <= tanstackNow)
+      .sort(([a, x], [b, y]) => x.due - y.due || a - b)[0]
+    if (due === undefined) return
+    tanstackTimers.delete(due[0])
+    due[1].run()
+  }
+}
+
 export type Settled =
   | { readonly status: "fulfilled"; readonly value: unknown }
   | { readonly status: "rejected"; readonly reason: unknown }
 
-const deferred = <A = void>() => {
-  let resolve: (value: A) => void = () => {}
-  let reject: (error: Error) => void = () => {}
-  const promise = new Promise<A>((ok, fail) => {
+const deferred = () => {
+  let resolve: () => void = () => {}
+  const promise = new Promise<void>((ok) => {
     resolve = ok
-    reject = fail
   })
-  return { promise, resolve, reject }
+  return { promise, resolve }
 }
 
 /** A board or the plan of a board, as a page reads it. */
@@ -73,13 +111,16 @@ export type ViewId = { readonly kind: "board" | "plan"; readonly board: string }
  * as its page does, through the query cache, and so does every read that the board writes' sync
  * starts: each takes the worker's answer when it starts and holds it until `land` lets it land.
  * Writes wait, as they do offline, until `step` lets the next one go, which then resolves what it
- * sends from the caches and sends it, or until `fail` makes it fail as a refused request would.
+ * sends from the caches and sends it, or until `fail` lets it go to a request that answers 502. No
+ * page observes a write once it is made, as when the member made another or left the page, so
+ * TanStack Query collects a write that ended once `passTime` passes its gcTime.
  */
 export const orgClient = (call: Call, cookie: string, org = "acme") => {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
-      mutations: { gcTime: Number.POSITIVE_INFINITY },
+      // TanStack Query takes the worker for a server, which keeps every mutation.
+      mutations: { gcTime: BROWSER_GC_TIME },
     },
   })
   syncBoardsWithWrites(queryClient)
@@ -167,48 +208,48 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     await answered()
   }
 
-  const post =
+  const gates = new Map<object, ReturnType<typeof deferred>>()
+  const queue: Array<{ readonly write: object; readonly result: Promise<Settled> }> = []
+  /** Every request each write sent that reached the worker, in order. */
+  const sent: Array<{ readonly path: string; readonly body: unknown }> = []
+  /** Every request each write sent that answered 502 before it reached the worker, in order. */
+  const failedRequests: Array<{ readonly path: string; readonly body: unknown }> = []
+  /** Whether the next request a write sends answers 502 without reaching the worker. */
+  let failing = false
+  let next = 0
+  const sending =
     <A>(path: string, schema: Schema.Decoder<A>) =>
     async (body: unknown): Promise<A> => {
-      const response = await postJson(call, cookie, path, body)
+      const fails = failing
+      failing = false
+      ;(fails ? failedRequests : sent).push({ path, body })
+      const response = fails
+        ? new Response(JSON.stringify({ error: "Forgejo did not answer" }), { status: 502 })
+        : await postJson(call, cookie, path, body)
       const json = (await response.json()) as { error?: string; code?: string }
       if (response.status !== 200) {
         throw new RequestFailed(json.error ?? path, response.status, json.code)
       }
       return Schema.decodeUnknownSync(schema)(json)
     }
-
-  const gates = new Map<object, ReturnType<typeof deferred<void>>>()
-  const queue: Array<{ readonly write: object; readonly result: Promise<Settled> }> = []
-  /** Every request each write sent, in order. */
-  const sent: Array<{ readonly path: string; readonly body: unknown }> = []
-  let next = 0
-  const sending =
-    <A>(path: string, schema: Schema.Decoder<A>) =>
-    (body: unknown) => {
-      sent.push({ path, body })
-      return post(path, schema)(body)
-    }
   const enqueue = <W extends object, R>(
     options: { readonly mutationFn: (write: W) => Promise<R> } & object,
     write: W,
   ) => {
     const held = deferred()
-    // A write refused before its turn throws when its turn comes, not as soon as it is refused.
-    held.promise.catch(() => {})
     gates.set(write, held)
-    const result = new MutationObserver(queryClient, {
+    const observer = new MutationObserver(queryClient, {
       ...options,
       mutationFn: async (variables: W) => {
         await held.promise
         return options.mutationFn(variables)
       },
     })
-      .mutate(write)
-      .then(
-        (value): Settled => ({ status: "fulfilled", value }),
-        (reason): Settled => ({ status: "rejected", reason }),
-      )
+    const result = observer.mutate(write).then(
+      (value): Settled => ({ status: "fulfilled", value }),
+      (reason): Settled => ({ status: "rejected", reason }),
+    )
+    observer.reset()
     queue.push({ write, result })
     return write
   }
@@ -230,6 +271,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
   }
 
   const views = () => orgViews(queryClient, org)
+  /** The boards and plans as the server answered them, which a write resolves its place from. */
+  const base = () => project(orgReads(queryClient, org), NO_WRITES)
   const shownBoard = (board: string) => {
     const shown = views().boards.get(board)
     if (shown === undefined) throw new Error(`board ${board} is not cached`)
@@ -314,11 +357,16 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     await answered()
     return settled
   }
-  /** Makes the next write fail without reaching the server, as a refused request does. */
-  const fail = async (error = new RequestFailed("Forgejo answered 500", 502, undefined)) => {
+  /**
+   * Lets the next write go, and makes the request it sends, if it sends one, answer 502 without
+   * reaching the worker, as when Forgejo does not answer.
+   */
+  const fail = async () => {
     const { write, held } = turn()
-    held.reject(error)
+    failing = true
+    held.resolve()
     const settled = await write.result
+    failing = false
     await answered()
     return settled
   }
@@ -344,6 +392,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     reading,
     land,
     views,
+    base,
     move,
     drop,
     undo,
@@ -355,6 +404,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     waiting,
     queued,
     sent,
+    failedRequests,
+    passTime,
   }
 }
 
