@@ -261,17 +261,22 @@ const MetaPart = ({
 )
 
 /**
- * An issue's estimate, at the row's end: its points, and nothing without an estimate. The row's
- * link names the estimate.
+ * An issue's estimate, at the row's end: its points, in a slot as wide as the widest estimate, so
+ * the assignees before it line up from row to row. A planned issue without an estimate keeps the
+ * slot empty; a New issue has no plan, so no estimate, and no slot. The row's link names the
+ * estimate.
  */
 const PointsChip = ({ plan }: { plan: PlanItem["plan"] }) =>
-  plan?.points == null ? null : (
-    <span
-      aria-hidden="true"
-      title={pointsLabel(plan.points)}
-      className="inline-flex h-5 min-w-6 shrink-0 items-center justify-center rounded-md bg-zinc-100 px-1.5 text-2xs font-semibold text-zinc-700 tabular-nums ring-1 ring-zinc-200/80 ring-inset dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700/70"
-    >
-      {plan.points}
+  plan === null ? null : (
+    <span aria-hidden="true" className="flex min-w-8 shrink-0 justify-center">
+      {plan.points !== null && (
+        <span
+          title={pointsLabel(plan.points)}
+          className="inline-flex h-5 min-w-6 items-center justify-center rounded-md bg-zinc-100 px-1.5 text-2xs font-semibold text-zinc-700 tabular-nums ring-1 ring-zinc-200/80 ring-inset dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700/70"
+        >
+          {plan.points}
+        </span>
+      )}
     </span>
   )
 
