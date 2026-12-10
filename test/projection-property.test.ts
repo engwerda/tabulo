@@ -30,6 +30,7 @@ import type {
   MoveCardResult,
   MovePlace,
   Plan,
+  PlanResult,
   SavedBoard,
   UpdateBoardRequest,
 } from "../src/shared/api.ts"
@@ -301,6 +302,9 @@ const SEEDS = [
   // hide it, so no page takes it for one someone moved since.
   6355028,
   6637539,
+  // Round 18: the pages let go of the only read that held someone else's move of an issue, and the
+  // server refused the member's move from where an older read had it.
+  12502363,
 ]
 /** The rolls that make an event of a kind happen, for the events that follow another. */
 const ROLL = {
@@ -664,12 +668,23 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   /** The event each write was made at, and the last event someone else changed each issue at. */
   const madeAt = new Map<OrgWrite, number>()
   const changedAt = new Map<string, number>()
+  /** The column and rank each issue had once someone else last changed it (`factsOf`). */
+  const changedFacts = new Map<string, string>()
   /**
-   * Whether someone else changed `key` without a read of the member's bringing it, or after the
-   * member made `write`, which then rests on where the member saw the issue.
+   * The issues whose last change by someone else no read the pages held had when each write was
+   * made: a read brought the change, and the pages let go of it since, as with a deleted board, so
+   * the member saw the issue as an older read has it.
+   */
+  const forgottenWhenMade = new Map<OrgWrite, ReadonlySet<string>>()
+  /**
+   * Whether someone else changed `key` without a read of the member's bringing it, or with one the
+   * pages no longer held when the member made `write`, or after the member made `write`, which then
+   * rests on where the member saw the issue.
    */
   const changedFor = (write: OrgWrite, key: string) =>
-    foreign.has(key) || (changedAt.get(key) ?? -1) >= (madeAt.get(write) ?? event)
+    foreign.has(key) ||
+    forgottenWhenMade.get(write)?.has(key) === true ||
+    (changedAt.get(key) ?? -1) >= (madeAt.get(write) ?? event)
   /**
    * The writes to an end that the server put beside another issue than the page showed there, so
    * a write dropped beside their issue while they waited rests on a place the server did not give.
@@ -774,14 +789,33 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   /** The writes that wait for their turn, without the settings saves and board deletions. */
   const queuedWrites = () => client.queued().filter((each): each is OrgWrite => "_tag" in each)
 
+  /**
+   * Records that the member made `write` now, while `ahead` were on their way, and the changes of
+   * someone else's that the pages no longer held then. A write of the member's saved since a change
+   * holds the issue as the server has it.
+   */
+  const noteMade = (write: OrgWrite, ahead: ReadonlyArray<OrgWrite>) => {
+    aheadOf.set(write, ahead)
+    madeAt.set(write, event)
+    const held = heldFacts()
+    forgottenWhenMade.set(
+      write,
+      new Set(
+        [...changedFacts]
+          .filter(
+            ([key, facts]) =>
+              (changedAt.get(key) ?? -1) > (savedAt.get(key) ?? -1) && !held.get(key)?.has(facts),
+          )
+          .map(([key]) => key),
+      ),
+    )
+  }
+
   /** Records the writes on their way as `make` makes a write. */
   const made = <W extends OrgWrite | undefined>(make: () => W): W => {
     const ahead = queuedWrites()
     const write = make()
-    if (write !== undefined) {
-      aheadOf.set(write, ahead)
-      madeAt.set(write, event)
-    }
+    if (write !== undefined) noteMade(write, ahead)
     return write
   }
 
@@ -1381,6 +1415,8 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         key = item.key
         repoName = item.repo
         from = item.column
+        const { plan } = (await response.json()) as PlanResult
+        changedFacts.set(item.key, factsOf({ ...item, plan }))
       }
     } else {
       const board = await client.fetchBoard("default")
@@ -1415,6 +1451,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         key = card.key
         repoName = card.repo
         from = card.column
+        changedFacts.set(card.key, factsOf(((await response.json()) as MoveCardResult).card))
       }
     }
     if (key === undefined) return undefined
@@ -1579,8 +1616,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         offered.push(offer)
       } else {
         count("undo")
-        aheadOf.set(write, [])
-        madeAt.set(write, event)
+        noteMade(write, [])
         undoOf.set(write, offer)
         madeOn(write, { kind: "board", board: offer.board }, offer.undo.cardMove.key)
         except = new Set([offer.undo.cardMove.key])
