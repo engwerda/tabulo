@@ -2006,6 +2006,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const happen = async () => {
     event += 1
     const shownBefore = client.views()
+    const readsBefore = orgReads(client.queryClient, "acme")
     const before = sequences(shownBefore)
     const factsBefore = heldFacts()
     const writing = client.waiting().length > 0
@@ -2059,13 +2060,27 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
               settingsOf(shownBefore, write) !== settingsOf(shownNow, write))),
       )
       // One whose board the read brought settings of that take it no longer, or take it again,
-      // shows nowhere, or shows again.
+      // shows nowhere, or shows again, by the settings its board has at its turn, which a save on
+      // its way after it does not change, or by those it has after every save.
+      const readsNow = orgReads(client.queryClient, "acme")
+      const queue = orgQueue(client.queryClient, "acme")
+      const takenAtTurn = (reads: typeof readsNow, write: BoardWrite) => {
+        const index = queue.pending.indexOf(write)
+        const upTo = {
+          ...queue,
+          pending: queue.pending.slice(0, index),
+          saving: queue.saving.filter((save) => save.after <= index),
+        }
+        return takes(project(reads, upTo), write)
+      }
       except = new Set(
         queued
           .filter(
             (write, index) =>
               (firstEnd !== -1 && index >= firstEnd) ||
-              (write._tag !== "Points" && takes(shownBefore, write) !== takes(shownNow, write)),
+              (write._tag !== "Points" &&
+                (takes(shownBefore, write) !== takes(shownNow, write) ||
+                  takenAtTurn(readsBefore, write) !== takenAtTurn(readsNow, write))),
           )
           .map(writtenKey),
       )
