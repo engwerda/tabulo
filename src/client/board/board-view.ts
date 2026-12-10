@@ -149,7 +149,7 @@ export type CardDrop = {
 }
 
 /** An end of a column's planned cards. */
-export type ColumnEnd = "top" | "bottom"
+type ColumnEnd = "top" | "bottom"
 
 /**
  * Where a card goes in its column: between the planned cards around a drop, as `plannedMove`
@@ -157,7 +157,7 @@ export type ColumnEnd = "top" | "bottom"
  * when it is sent, so the writes made before it count; or where a rank it had sorts, as Undo
  * puts a planned card back.
  */
-export type MoveTarget =
+type MoveTarget =
   | {
       readonly _tag: "Between"
       readonly afterKey: string | null
@@ -176,7 +176,7 @@ export type CardMove = {
 export type DropMove = CardMove & { readonly target: Exclude<MoveTarget, { _tag: "Rank" }> }
 
 /** The neighbours or the rank a move sends. */
-export type MovePlace = {
+type MovePlace = {
   readonly afterKey: string | null
   readonly beforeKey: string | null
   readonly rank: string | null
@@ -228,7 +228,7 @@ export const previewKeys = (
 }
 
 /** The cards shown directly above and below a drop. */
-export type DropNeighbours = Pick<CardDrop, "afterKey" | "beforeKey">
+type DropNeighbours = Pick<CardDrop, "afterKey" | "beforeKey">
 
 /**
  * The cards above and below `key` once it is dropped on `overKey`, as a sortable list shows it:
@@ -378,7 +378,7 @@ const orderIndex = (cards: ReadonlyArray<BoardCard>, card: BoardCard) => {
  * `visible` is the board's filters. The board's order is read once for every drop, since a
  * keyboard move asks where the card lands over each place of its column.
  */
-export const columnLandings = (
+const columnLandings = (
   cards: ReadonlyArray<BoardCard>,
   visible: (card: BoardCard) => boolean,
   key: string,
@@ -488,7 +488,7 @@ export const sameLanding = (a: Landing, b: Landing) =>
   a.index === b.index
 
 /** The divider a column shows above its first card without a plan, among its sortable items. */
-export const DIVIDER_PREFIX = "divider:"
+const DIVIDER_PREFIX = "divider:"
 
 export const isDivider = (id: string | number) => String(id).startsWith(DIVIDER_PREFIX)
 
@@ -630,7 +630,7 @@ export const heldBoard = (
     : { ...board, cards }
 }
 
-export type LayoutChanges = {
+type LayoutChanges = {
   readonly added: number
   readonly removed: number
   /** Cards shown in both boards whose column changed. */

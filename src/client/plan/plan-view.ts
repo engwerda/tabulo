@@ -35,7 +35,7 @@ export const placeMutationKey = (org: string) => [...boardWriteKey(org), "place"
 export const placeScope = (org: string) => ({ id: placeMutationKey(org).join(":") })
 
 /** An issue with a plan, which has a place in the organization's one order. */
-export type PlannedItem = PlanItem & { readonly plan: CardPlan }
+type PlannedItem = PlanItem & { readonly plan: CardPlan }
 
 /** The Plan page's lists. */
 export type PlanLists = {
@@ -125,7 +125,7 @@ export type BacklogEnd = "top" | "bottom"
  * Where a member put an issue: at an end of the backlog, or between the issues shown directly
  * around a drop.
  */
-export type PlaceTarget =
+type PlaceTarget =
   | { readonly _tag: "End"; readonly end: BacklogEnd }
   | {
       readonly _tag: "Between"
