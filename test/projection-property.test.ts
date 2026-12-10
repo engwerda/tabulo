@@ -475,6 +475,24 @@ const crossesChanged = (
 /** A write that names the board or plan it was made on: every one but an estimate. */
 type BoardWrite = Exclude<OrgWrite, PointsWrite>
 
+/**
+ * Whether the board or plan `write` was made on, as `views` show it by its newest settings, takes
+ * the write: it reads the issue's repository, and a board shows the column a move or new issue
+ * goes to. The projection shows a write it no longer takes nowhere, as the server refuses it.
+ * Undefined when no page holds that board or plan.
+ */
+const takes = (views: OrgViews, write: BoardWrite) => {
+  const repo = (write._tag === "Place" ? write.shown.repo : write.repo).toLowerCase()
+  const shown =
+    write._tag === "Place" ? views.plans.get(write.board) : views.boards.get(write.board)
+  if (shown === undefined) return undefined
+  const reads = shown.board.repos.some((each) => each.toLowerCase() === repo)
+  if (write._tag === "Place") return reads
+  const column = write._tag === "Move" ? write.cardMove.toColumn : write.column
+  const board = views.boards.get(write.board)
+  return reads && (board?.columns.some((each) => each.key === column) ?? false)
+}
+
 /** Where a card was on the server before a move: Undo takes it back there. */
 type Was = { readonly column: string; readonly rank: string | null }
 
@@ -1701,7 +1719,8 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
   /** Makes one random event happen, and checks what every board and plan shows after it. */
   const happen = async () => {
     event += 1
-    const before = sequences(client.views())
+    const shownBefore = client.views()
+    const before = sequences(shownBefore)
     const factsBefore = heldFacts()
     const writing = client.waiting().length > 0
     const forced = followUps.shift()
@@ -1724,11 +1743,15 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
         except = new Set(queuedWrites().map(writtenKey))
         return
       }
-      // One made on a board whose settings changed shows nowhere once a read brings settings that
-      // no longer take it, as the server refuses it.
+      // One whose board the read brought settings of that take it no longer, or take it again,
+      // shows nowhere, or shows again.
+      const shownNow = client.views()
       except = new Set(
         queuedWrites()
-          .filter((write) => write._tag !== "Points" && settingsChanged.has(write.board))
+          .filter(
+            (write) =>
+              write._tag !== "Points" && takes(shownBefore, write) !== takes(shownNow, write),
+          )
           .map(writtenKey),
       )
     }
