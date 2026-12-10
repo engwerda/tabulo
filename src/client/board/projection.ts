@@ -56,6 +56,19 @@ export type OrgViews = {
   readonly plans: ReadonlyMap<string, Plan>
 }
 
+/** The issue `key` as the boards and plans show it, which agree on it; undefined when none does. */
+export const shownIssue = (views: OrgViews, key: string): BoardCard | undefined => {
+  for (const plan of views.plans.values()) {
+    const item = plan.items.find((each) => each.key === key)
+    if (item !== undefined) return item
+  }
+  for (const board of views.boards.values()) {
+    const card = board.cards.find((each) => each.key === key)
+    if (card !== undefined) return card
+  }
+  return undefined
+}
+
 /** Each issue as the newest read that lists it has it, and when; a tie keeps the read met first. */
 const newestCards = (reads: OrgReads) => {
   const newest = new Map<string, Read<BoardCard>>()

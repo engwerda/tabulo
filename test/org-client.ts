@@ -42,10 +42,10 @@ import {
   type CardMove,
   cardLanding,
 } from "../src/client/board/board-view.ts"
+import { shownIssue } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type CreateWrite,
-  type IssueEstimate,
   type IssueMove,
   type IssuePlacement,
   itemEstimate,
@@ -324,7 +324,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   // What each failed move's or placement's Retry makes again, as its page's notice offers it.
   const moveRetries = new Map<MoveWrite, IssueMove>()
   const placeRetries = new Map<PlaceWrite, IssuePlacement>()
-  const estimateRetries = new Map<PointsWrite, IssueEstimate>()
+  const estimateRetries = new Set<PointsWrite>()
   const reads = { board: fetchBoard, plan: fetchPlan }
   const moves = {
     ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), reads),
@@ -341,7 +341,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const estimates = {
     ...pointsWrites(org, sending("/api/plan/points", PlanResult)),
     onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
-    onError: (_: Error, write: PointsWrite) => estimateRetries.set(write, retryEstimate(write)),
+    onError: (_: Error, write: PointsWrite) => estimateRetries.add(write),
   }
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
@@ -453,9 +453,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       if (again !== undefined) {
         return enqueue(placements, madePlacement(again, pendingWrites(queryClient, org)))
       }
-    } else {
-      const again = estimateRetries.get(write)
-      if (again !== undefined) return enqueue(estimates, madeEstimate(again))
+    } else if (estimateRetries.has(write)) {
+      // Made as the notice makes it when pressed: by how the pages show the issue then.
+      const again = retryEstimate(write, shownIssue(views(), write.key))
+      return enqueue(estimates, madeEstimate(again))
     }
     throw new Error(`no Retry of ${writtenKey(write)} was offered`)
   }

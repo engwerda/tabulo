@@ -25,6 +25,7 @@ import {
   useNow,
   useOnline,
 } from "../board/page-parts.tsx"
+import { shownIssue } from "../board/projection.ts"
 import { useOrgViews } from "../board/use-org-views.ts"
 import {
   estimatedAgain,
@@ -400,7 +401,15 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           key: `${aboutIssue(write)}:points`,
           ...(refused
             ? {}
-            : { action: { label: "Retry", run: () => sendEstimate(retryEstimate(write)) } }),
+            : {
+                action: {
+                  label: "Retry",
+                  run: () => {
+                    const shown = shownIssue(orgViews(queryClient, org), write.key)
+                    void sendEstimate(retryEstimate(write, shown))
+                  },
+                },
+              }),
         }),
       )
     },

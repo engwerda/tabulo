@@ -896,8 +896,8 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
   /**
    * Why the spec says `write` is not sent: a move made on the board after an earlier move of its
    * card, made before it, was not saved, since Undo and Retry go from the column their notice
-   * names; a write dropped beside an issue whose own write, made before it, was not saved or was
-   * saved without its place. Undefined when it is sent.
+   * names; a write dropped beside an issue whose last write that placed it, made before it, was not
+   * saved or was saved without its place. Undefined when it is sent.
    */
   const notSent = (write: OrgWrite) => {
     const ahead = aheadOf.get(write) ?? []
@@ -914,17 +914,23 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     ) {
       return MoveSkipped
     }
-    const beside = besideOf(write)
-    // An estimate gives an issue a place only when the member saw it New.
-    const placed = (earlier: OrgWrite) =>
-      earlier._tag !== "Points" || (earlier.fromNew && earlier.points !== null)
-    const unsaved = ahead.some(
-      (earlier) =>
-        placed(earlier) &&
-        (rejected.has(earlier) || unplaced.has(earlier)) &&
-        beside.includes(writtenKey(earlier)),
-    )
-    return unsaved ? NeighbourNotSaved : undefined
+    // The last write made before it that gave the neighbour the place the member saw decides. An
+    // estimate gives an issue a place only when the member saw it New; one of an issue they saw
+    // planned, saved after such an estimate failed, plans it where they saw it, last in the backlog.
+    const notWhereSeen = (key: string | null) => {
+      let lost: OrgWrite | undefined
+      for (const earlier of ahead) {
+        if (key === null || writtenKey(earlier) !== key) continue
+        const notSaved = rejected.has(earlier) || unplaced.has(earlier)
+        if (earlier._tag !== "Points" || (earlier.fromNew && earlier.points !== null)) {
+          lost = notSaved ? earlier : undefined
+        } else if (earlier.points !== null && lost?._tag === "Points" && !notSaved) {
+          lost = undefined
+        }
+      }
+      return lost !== undefined
+    }
+    return besideOf(write).some(notWhereSeen) ? NeighbourNotSaved : undefined
   }
 
   /**
