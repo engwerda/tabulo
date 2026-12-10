@@ -271,7 +271,7 @@ export const planPreviewMiss = (plan: Plan, ref: string): MissNotice | null =>
         detail: "It may be closed, a pull request, or in a repository the board does not show.",
       }
 
-/** The estimates a member picks with one press: a planning-poker deck, which ends at `MAX_POINTS`. */
+/** The estimates a member picks with one press: a planning-poker deck, ending at `MAX_POINTS`. */
 export const COMMON_POINTS = [0, 1, 2, 3, 5, 8, 13, 20, 40, MAX_POINTS] as const
 
 /** How many common estimates a row of the picker holds. */
@@ -279,6 +279,23 @@ export const POINTS_COLUMNS = 5
 
 /** An estimate in words. */
 export const pointsLabel = (points: number) => (points === 1 ? "1 point" : `${points} points`)
+
+/** How far an estimate got: on its way, saved by the server, or not saved. */
+export type EstimateOutcome = "saving" | "saved" | "failed"
+
+/**
+ * What an issue's preview says to a screen reader about the latest estimate of the issue, whether
+ * the picker or a notice's Retry sent it: that it is saving, the points once saved, or that it was
+ * not saved.
+ */
+export const estimateSaid = (points: number | null, outcome: EstimateOutcome) =>
+  outcome === "saving"
+    ? "Saving the estimate"
+    : outcome === "failed"
+      ? "Estimate not saved"
+      : points === null
+        ? "Estimate cleared"
+        : `${pointsLabel(points)} saved`
 
 /**
  * The estimate a member typed, as typed: a whole number from 0 to `MAX_POINTS`, null for nothing,

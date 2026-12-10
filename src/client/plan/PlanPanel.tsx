@@ -30,13 +30,12 @@ type PlanPanelProps = PreviewControls & {
   readonly viewerCanArrange: boolean
   /** Puts a New issue at the bottom of the backlog. */
   readonly onAddToBacklog: (item: PlanItem) => void
-  /**
-   * Sets or clears the issue's estimate, and answers whether the server saved it; one of a New
-   * issue puts it in the backlog.
-   */
-  readonly onEstimate: (item: PlanItem, points: number | null) => Promise<boolean>
+  /** Sets or clears the issue's estimate; one of a New issue puts it in the backlog. */
+  readonly onEstimate: (item: PlanItem, points: number | null) => void
   /** Whether an estimate of the issue is on its way. */
   readonly estimating: boolean
+  /** What a screen reader hears of the issue's latest estimate, from the picker or a Retry. */
+  readonly estimateSaid: string
   readonly onCommented: (key: string) => void
 }
 
@@ -145,6 +144,7 @@ export const PlanPanel = ({
   onAddToBacklog,
   onEstimate,
   estimating,
+  estimateSaid,
   onCommented,
   close,
   restoreFocus,
@@ -183,11 +183,14 @@ export const PlanPanel = ({
             />
           </Property>
           <PlanProperties
+            // A picker belongs to one issue, so nothing it holds or says reaches another's preview.
+            key={item.key}
             points={item.plan?.points ?? null}
             fresh={item.plan === null}
             // A preview held on an issue the plan no longer lists shows its estimate as it was.
             editable={viewerCanArrange && item.readOnlyReason === null && listed}
             estimating={estimating}
+            said={estimateSaid}
             onEstimate={(points) => onEstimate(item, points)}
           />
           <Property name="Status">

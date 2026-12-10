@@ -40,8 +40,10 @@ type PointsPickerProps = {
   /** The issue is New, so an estimate puts it in the backlog. */
   readonly fresh: boolean
   readonly estimating: boolean
-  /** Sends the estimate, and answers whether the server saved it. */
-  readonly onEstimate: (points: number | null) => Promise<boolean>
+  /** What a screen reader hears of the issue's latest estimate, from the picker or a Retry. */
+  readonly said: string
+  /** Sends the estimate. */
+  readonly onEstimate: (points: number | null) => void
 }
 
 /** Whether the screen's main pointer is a finger, whose taps a soft keyboard would cover. */
@@ -53,15 +55,12 @@ const coarsePointer = () => window.matchMedia("(pointer: coarse)").matches
  * in rows that the arrow keys walk. A digit pressed on the closed picker opens it with the digit
  * typed. On a touch screen the panel opens on the estimates, so no keyboard covers them.
  */
-const PointsPicker = ({ points, fresh, estimating, onEstimate }: PointsPickerProps) => {
+const PointsPicker = ({ points, fresh, estimating, said, onEstimate }: PointsPickerProps) => {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState("")
   // Whether the member typed the draft, whose caret then follows it, rather than the panel filling
   // it with the estimate, which focus selects so that typing replaces it.
   const typed = useRef(false)
-  const [said, setSaid] = useState("")
-  // The last estimate sent from here, whose outcome alone is said.
-  const sent = useRef(0)
   const field = useRef<HTMLInputElement>(null)
   const picks = useRef<Array<HTMLButtonElement | null>>([])
   const clear = useRef<HTMLButtonElement>(null)
@@ -86,20 +85,7 @@ const PointsPicker = ({ points, fresh, estimating, onEstimate }: PointsPickerPro
       return
     }
     close()
-    if (choice._tag === "Unchanged") return
-    const asked = choice.points
-    const which = ++sent.current
-    setSaid("Saving the estimate")
-    void onEstimate(asked).then((saved) => {
-      if (which !== sent.current) return
-      setSaid(
-        !saved
-          ? "Estimate not saved"
-          : asked === null
-            ? "Estimate cleared"
-            : `${pointsLabel(asked)} saved`,
-      )
-    })
+    if (choice._tag !== "Unchanged") onEstimate(choice.points)
   }
   const hint =
     parsed === undefined
@@ -308,8 +294,10 @@ type PlanPropertiesProps = {
   readonly editable: boolean
   /** Whether an estimate of the issue is on its way. */
   readonly estimating: boolean
-  /** Sends the estimate, and answers whether the server saved it. */
-  readonly onEstimate: (points: number | null) => Promise<boolean>
+  /** What a screen reader hears of the issue's latest estimate. */
+  readonly said: string
+  /** Sends the estimate. */
+  readonly onEstimate: (points: number | null) => void
 }
 
 /**
@@ -321,11 +309,18 @@ export const PlanProperties = ({
   fresh,
   editable,
   estimating,
+  said,
   onEstimate,
 }: PlanPropertiesProps) => (
   <Property name="Points">
     {editable ? (
-      <PointsPicker points={points} fresh={fresh} estimating={estimating} onEstimate={onEstimate} />
+      <PointsPicker
+        points={points}
+        fresh={fresh}
+        estimating={estimating}
+        said={said}
+        onEstimate={onEstimate}
+      />
     ) : (
       <span className="block px-1.5 py-1">
         <PointsValue points={points} />

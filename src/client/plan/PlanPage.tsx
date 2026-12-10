@@ -36,6 +36,7 @@ import {
   madePlacement,
   NeighbourNotSaved,
   notSavedBeside,
+  type PointsWrite,
   placedAgain,
   planPlacement,
   retryEstimate,
@@ -64,6 +65,8 @@ import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections, SECTION_IDS } from "./PlanSections.tsx"
 import {
   type BacklogEnd,
+  type EstimateOutcome,
+  estimateSaid,
   findPlanPreview,
   type Placement,
   planItemRef,
@@ -163,6 +166,13 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [dismissedFailures, setDismissedFailures] = useState<string | null>(null)
   const [landed, setLanded] = useState<string | null>(null)
+  // How the latest estimate went, by card key, which only that issue's preview says.
+  const [estimateNews, setEstimateNews] = useState<{
+    readonly key: string
+    readonly said: string
+  } | null>(null)
+  const tellEstimate = (write: Pick<PointsWrite, "key" | "points">, outcome: EstimateOutcome) =>
+    setEstimateNews({ key: write.key, said: estimateSaid(write.points, outcome) })
   // Where focus goes when the shortcuts dialog closes and what had it before is gone.
   const shortcutsOpener = useRef<HTMLElement | null>(null)
   const openShortcuts = () => {
@@ -371,6 +381,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       failedEstimates.get(write.key)?.()
       failedEstimates.delete(write.key)
       storePlan(queryClient, org, result)
+      // A later estimate of the same issue on its way decides its points, and says how it went.
+      if (!estimatedAgain(write, pendingWrites(queryClient, org))) tellEstimate(write, "saved")
       if (!write.fromNew || result.plan?.points == null) return
       toast({
         tone: "success",
@@ -387,6 +399,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     onError: (error, write) => {
       // A later estimate of the same issue decides its points, and tells how that went.
       if (estimatedAgain(write, pendingWrites(queryClient, org))) return
+      tellEstimate(write, "failed")
       const name = <IssueRef repo={write.repo} number={write.number} />
       // The server refused it, as for an archived or renamed repository, and would again.
       const refused = error instanceof RequestFailed && error.status < 500
@@ -406,7 +419,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
                   label: "Retry",
                   run: () => {
                     const shown = shownIssue(orgViews(queryClient, org), write.key)
-                    void sendEstimate(retryEstimate(write, shown))
+                    sendEstimate(retryEstimate(write, shown))
                   },
                 },
               }),
@@ -418,7 +431,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   /**
    * Queues an estimate behind the organization's other writes; every board and plan shows it at
    * once, and a New issue moves to the bottom of the backlog. Retry names its issue, so it goes
-   * whether or not the plan lists it, and the server decides.
+   * whether or not the plan lists it, and the server decides. Its notices tell how it went, and
+   * the issue's preview says so to a screen reader.
    */
   const sendEstimate = (made: IssueEstimate) => {
     if (!navigator.onLine) {
@@ -426,18 +440,15 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         `The estimate of ${made.repo}#${made.number} is saved once you are back online.`,
       )
     }
-    // Its notices tell how it went; the preview says only whether it was saved.
-    return estimate.mutateAsync(madeEstimate(made)).then(
-      () => true,
-      () => false,
-    )
+    tellEstimate(made, "saving")
+    estimate.mutate(madeEstimate(made))
   }
 
-  /** Sets the estimate of an issue the plan shows, from its preview, and answers whether it was saved. */
+  /** Sets the estimate of an issue the plan shows, from its preview. */
   const estimateItem = (item: PlanItem, points: number | null) => {
     // A New issue it plans shows where it went in the backlog.
     if (item.plan === null && points !== null) setLanded(item.key)
-    return sendEstimate(itemEstimate(data?.org ?? org, item, points))
+    sendEstimate(itemEstimate(data?.org ?? org, item, points))
   }
 
   /** The plan as the page shows it now, with every write of the organization on its way. */
@@ -525,6 +536,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           estimating={queued.some(
             (write) => write._tag === "Points" && write.key === previewed.item.key,
           )}
+          estimateSaid={estimateNews?.key === previewed.item.key ? estimateNews.said : ""}
           onCommented={(key) => storeComment(queryClient, org, key)}
           {...controls}
         />

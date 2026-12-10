@@ -14,6 +14,7 @@ import {
   dropNeighbours,
   enteringIndex,
   enteringRow,
+  estimateSaid,
   findPlanPreview,
   type Placement,
   type PlannedPlace,
@@ -649,6 +650,14 @@ describe("the estimate a member types", () => {
 
   it("says one point and any other number of points", () => {
     expect([0, 1, 2].map(pointsLabel)).toEqual(["0 points", "1 point", "2 points"])
+  })
+
+  it("tells a screen reader how an estimate went, naming the points only once they are saved", () => {
+    expect(estimateSaid(8, "saving")).toBe("Saving the estimate")
+    expect(estimateSaid(8, "saved")).toBe("8 points saved")
+    expect(estimateSaid(1, "saved")).toBe("1 point saved")
+    expect(estimateSaid(null, "saved")).toBe("Estimate cleared")
+    expect(estimateSaid(8, "failed")).toBe("Estimate not saved")
   })
 
   it("offers a planning-poker deck that ends at the most an estimate takes", () => {
