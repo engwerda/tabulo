@@ -4,7 +4,6 @@ import {
   type CreateBoardRequest,
   MAX_BOARD_NAME,
   MAX_REPOS,
-  type SavedBoard,
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
 
@@ -220,31 +219,38 @@ export const describeFields = (fields: ReadonlyArray<DraftField>) => {
     : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`
 }
 
+/**
+ * `columns` in `order`, which may name keys without a column. A column that `order` leaves out,
+ * as one that appeared since, keeps its place after the column it follows in `columns`.
+ */
+export const columnsInOrder = (
+  columns: ReadonlyArray<BoardColumn>,
+  order: ReadonlyArray<string>,
+): ReadonlyArray<BoardColumn> => {
+  const byKey = new Map(columns.map((column) => [column.key, column]))
+  return withCurrentColumns(order, [...byKey.keys()]).flatMap((key) => byKey.get(key) ?? [])
+}
+
 export const withColumnOrder = (board: Board, order: ReadonlyArray<string>): Board => {
-  const byKey = new Map(board.allColumns.map((column) => [column.key, column]))
   const shown = new Set(board.columns.map((column) => column.key))
-  const allColumns = withCurrentColumns(order, [...byKey.keys()]).flatMap(
-    (key) => byKey.get(key) ?? [],
-  )
+  const allColumns = columnsInOrder(board.allColumns, order)
   return { ...board, allColumns, columns: allColumns.filter((column) => shown.has(column.key)) }
 }
 
-export const applySavedBoard = (
+/**
+ * The settings save of a column drag that `arrange` makes on `board`, the board as the member sees
+ * it by its newest settings: it names their version, so the server answers 409 only when someone
+ * changed them since, and moves only the dragged column within their order. `before` is the order
+ * that Undo puts back and `after` the order that Retry makes again. Undefined when nothing moves.
+ */
+export const columnSave = (
+  org: string,
   board: Board,
-  saved: SavedBoard,
-  order: ReadonlyArray<string> = board.allColumns.map((column) => column.key),
-): Board => {
-  const { allColumns } = withColumnOrder(board, order)
-  const hidden = new Set(saved.hidden)
-  const repos = new Set(saved.repos.map((name) => name.toLowerCase()))
-  return {
-    ...board,
-    board: saved,
-    allColumns,
-    columns: allColumns.filter((column) => !hidden.has(column.key)),
-    cards: board.cards.filter(
-      (card) => !hidden.has(card.column) && repos.has(card.repo.toLowerCase()),
-    ),
-    failedRepos: board.failedRepos.filter((failure) => repos.has(failure.repo.toLowerCase())),
-  }
+  arrange: (draft: BoardDraft) => BoardDraft,
+) => {
+  const base = draftOf(board)
+  const after = withColumnOrder(board, arrange(base).order).allColumns.map((column) => column.key)
+  const draft = { ...base, order: after }
+  if (!isDirty(board, draft)) return undefined
+  return { before: base.order, after, request: toUpdateRequest(org, board, draft) }
 }

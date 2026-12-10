@@ -1,32 +1,23 @@
-import {
-  useIsMutating,
-  useMutation,
-  useMutationState,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query"
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useSearchParams } from "wouter"
 import {
-  type Board,
   type BoardCard,
   type CardUpdateResult,
   DEFAULT_BOARD_ID,
   DEFAULT_BOARD_NAME,
   MAX_BOARDS,
-  type MoveCardRequest,
 } from "../../shared/api.ts"
 import {
-  createCard,
   fetchBoard,
   fetchOrgRepos,
   fetchOrgs,
-  isNotFound,
+  fetchPlan,
   moveCard,
   RequestFailed,
   setAssignee,
 } from "../api.ts"
-import { absoluteTime, relativeTime } from "../format.ts"
+import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
@@ -39,7 +30,8 @@ import {
   type OrgViewParams,
 } from "../scope/views.ts"
 import { useViewer } from "../session.ts"
-import { ErrorNotice, sentence } from "../ui/ErrorNotice.tsx"
+import { browserStorage } from "../stored-data.ts"
+import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { ColumnsIcon, PlusIcon, SearchIcon } from "../ui/icons.tsx"
 import { buttonClass, isTypingTarget, touchTarget } from "../ui/primitives.tsx"
@@ -53,33 +45,41 @@ import { BoardSwitcher, useBoardList } from "./BoardSwitcher.tsx"
 import { boardCommands } from "./board-commands.ts"
 import {
   type BoardDraft,
+  columnSave,
   draftOf,
   dropColumn,
-  isDirty,
   placeColumnAsIn,
   toUpdateRequest,
-  withColumnOrder,
 } from "./board-settings.ts"
-import { writingBoards } from "./board-sync.ts"
 import {
-  applyMove,
+  moveWrites,
+  orgQueue,
+  orgViews,
+  pendingWrites,
+  storeBoardCard,
+  storeComment,
+  undoWhenSaved,
+  writingBoards,
+} from "./board-sync.ts"
+import {
   boardQueryKey,
   boardWriteKey,
   type CardMove,
-  columnCards,
   FILTER_PARAMS,
   isFiltered,
+  isNewIssue,
   ME,
   matchesFilters,
+  panelCards,
   readFilters,
-  replaceCard,
-  revertMove,
   sameKeys,
+  settingsMutationKey,
+  unloadedColumns,
   withFilter,
 } from "./board-view.ts"
-import { CardComposer } from "./CardComposer.tsx"
 import { CardPanel } from "./CardPanel.tsx"
-import { drafts, titleDraftKey } from "./drafts.ts"
+import { moveToast } from "./card-notices.tsx"
+import { aboutCard, movedNotice, moveFailedNotice } from "./move-notices.ts"
 import {
   BoardNotFound,
   EmptyBoard,
@@ -92,7 +92,21 @@ import {
 } from "./page-parts.tsx"
 import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
+import { useComposer } from "./use-composer.tsx"
 import { useColumnsInUse, useHeldBoard } from "./use-held-board.ts"
+import { useOrgViews } from "./use-org-views.ts"
+import {
+  boardMove,
+  type IssueMove,
+  issueMove,
+  type MoveOrigin,
+  madeMove,
+  movedAgain,
+  retryMove,
+  seenFrom,
+  undoMove,
+  writtenKey,
+} from "./writes.ts"
 
 const REFRESH_MS = 60_000
 const WAITING = "Changes waiting"
@@ -118,36 +132,15 @@ export type CardUpdate = {
 }
 const CARD_PARAM = "card"
 
-/** The toast key of a card: a newer toast about the card replaces an older one and its Undo. */
-const aboutCard = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
-  `card:${repo}#${number}`
-
 const COLUMN_ORDER_TOAST = "columns"
 
-// Remembering choices is a convenience: storage can be missing or refuse writes.
-const storage = {
-  read: (key: string) => {
-    try {
-      return window.localStorage.getItem(key)
-    } catch {
-      return null
-    }
-  },
-  write: (key: string, value: string | null) => {
-    try {
-      if (value === null) window.localStorage.removeItem(key)
-      else window.localStorage.setItem(key, value)
-    } catch {}
-  },
-}
+const storage = browserStorage("localStorage")
 
 const collapsedKeyBeforeBoards = (org: string) => `tabulo.board.collapsed.${org.toLowerCase()}`
 const collapsedKey = (org: string, board: string) =>
   board === DEFAULT_BOARD_ID
     ? collapsedKeyBeforeBoards(org)
     : `${collapsedKeyBeforeBoards(org)}/${board}`
-const composerRepoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase()}`
-
 const readCollapsed = (key: string): ReadonlySet<string> => {
   try {
     const parsed: unknown = JSON.parse(storage.read(key) ?? "[]")
@@ -229,8 +222,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settings, setSettings] = useState<SettingsMode | null>(null)
   const [collapsed, setCollapsed] = useState(() => readCollapsed(collapsedKey(org, boardId)))
-  const [composing, setComposing] = useState<string | null>(null)
-  const [composerRepo, setComposerRepo] = useState(() => storage.read(composerRepoKey(org)))
+  const composer = useComposer(org, boardId)
+  const { composing } = composer
   const searchInput = useRef<HTMLInputElement>(null)
   // Where focus goes when the shortcuts dialog closes and what had it before is gone: the control
   // it was opened from, or the board's options after a key press from the page.
@@ -256,9 +249,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const writeKey = boardWriteKey(org)
   // A refetch that lands during a drag or before a write is stored would undo it on screen.
   const moving = useIsMutating({ mutationKey: writeKey }) > 0
-  // Any settings save of the organization, also one from a dialog that already closed. Only one
-  // runs at a time: a second would carry the version the first replaced and answer 409.
-  const settingsKey = [...writeKey, "settings"]
+  // Any settings save of the organization, also one from a dialog that already closed. Saves go one
+  // at a time in the organization's queue; a second made while the first waits names the version
+  // the first makes, so it answers 409 if the first failed.
+  const settingsKey = settingsMutationKey(org)
   const savingSettings = useIsMutating({ mutationKey: settingsKey }) > 0
   const settingsSavePending = () => queryClient.isMutating({ mutationKey: settingsKey }) > 0
   const settled = !dragging && !moving
@@ -271,8 +265,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     refetchOnMount: settled,
   })
   const columnsArea = useColumnsInUse()
-  // A board that answered 404 keeps its last answer in the cache, which nothing may act on.
-  const live = isNotFound(board.error) ? undefined : board.data
+  // Every cached board and plan of the organization shows the organization's moves and placements
+  // the server has not confirmed yet, for example while offline, from one projection, so they
+  // agree on the order of the cards they share. The cache holds the boards as the server has them.
+  // A board that answered 404 is left out, since nothing may act on its last answer. A settings
+  // save on its way, a column drag's among them, shows by the settings it sends. The cache takes
+  // the server's answer, so a save that fails leaves nothing to put back.
+  const { views, writes: queued } = useOrgViews(org)
+  const live = views.boards.get(boardId)
   const visible = (card: BoardCard) => matchesFilters(card, boardFilters, viewer.login)
   // Judged on the live board: a held board keeps showing a column that a settings save hid, and
   // with it the composer, which would hold the board for good.
@@ -357,94 +357,42 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     }
   }, [online])
 
-  // Cards whose move Forgejo has not confirmed yet, for example while offline.
-  const saving = new Set(
-    useMutationState({
-      filters: { mutationKey: [...writeKey, "move"], status: "pending" },
-      select: (mutation) => (mutation.state.variables as { cardMove: CardMove }).cardMove.key,
-    }),
-  )
+  // Cards whose move or placement the server has not confirmed yet.
+  const saving = new Set(queued.map(writtenKey))
+
+  /** This board as it shows before any hold: as the server has it, with the writes on their way. */
+  const boardNow = () => orgViews(queryClient, org).boards.get(boardId)
 
   const move = useMutation({
-    mutationKey: [...writeKey, "move"],
-    mutationFn: ({
-      request,
-    }: {
-      request: MoveCardRequest
-      cardMove: CardMove
-      before: BoardCard
-      undo: CardMove | null
-    }) => moveCard(request),
-    onSuccess: ({ card, orderSaved }, { request, undo }) => {
-      queryClient.setQueryData<Board>(boardKey, (current) =>
-        current === undefined ? current : replaceCard(current, card.key, () => card),
-      )
-      if (!orderSaved) {
-        toast({
-          tone: "warning",
-          title: "Moved, but its place in the column was not saved",
-          detail: "Others may see the card elsewhere in the column.",
-          key: aboutCard(card),
-        })
-        return
-      }
-      if (request.fromColumn === request.toColumn) return
-      toast({
-        tone: "success",
-        title: (
-          <>
-            Moved <IssueRef repo={card.repo} number={card.number} />{" "}
-            {undo === null ? "back to" : "to"} {columnTitle(request.toColumn)}
-          </>
-        ),
-        detail: card.title,
-        key: aboutCard(card),
-        ...(undo === null ? {} : { action: { label: "Undo", run: () => startMove(undo, null) } }),
-      })
+    ...moveWrites(queryClient, org, moveCard, { board: fetchBoard, plan: fetchPlan }),
+    onSuccess: (answer, write) => {
+      const { card, was } = answer
+      storeBoardCard(queryClient, org, card)
+      // Undo puts the card back where the server says it was.
+      const offered =
+        write.origin === "undo"
+          ? null
+          : { label: "Undo", run: () => startUndo(issueMove(write, card, undoMove(card.key, was))) }
+      const notice = movedNotice(answer, write, columnTitle, offered)
+      if (notice !== null) toast(moveToast(notice))
     },
-    onError: (error, { before, request, cardMove, undo }) => {
-      // A partly applied move changed Forgejo, so the read after the organization's writes end
-      // shows the truth; putting the card back would show a state that no longer exists.
-      if (error instanceof RequestFailed && error.code === "move_partly_applied") {
-        toast({
-          tone: "error",
-          title: "The move was only partly applied",
-          detail: `${sentence(error.message)} The board shows the issue as it is now.`,
-          key: aboutCard(request),
-        })
-        return
+    onError: (error, write) => {
+      // A later move of the card, made on top of this one, is not sent now; its notice tells.
+      if (movedAgain(write, pendingWrites(queryClient, org))) return
+      const again = retryMove(write, error, orgQueue(queryClient, org).created)
+      const retry = {
+        label: "Retry",
+        run: () => (write.origin === "undo" ? startUndo(again) : sendMove(again, "retry")),
       }
-      queryClient.setQueryData<Board>(boardKey, (current) =>
-        current === undefined ? current : revertMove(current, before),
-      )
-      if (error instanceof RequestFailed && error.code === "board_changed") {
-        toast({
-          tone: "warning",
-          title: "Someone changed the board meanwhile",
-          detail: "The card did not move. The board has been reloaded; try again.",
-          key: aboutCard(request),
-        })
-        return
-      }
-      toast({
-        tone: "error",
-        title: (
-          <>
-            Could not move <IssueRef repo={request.repo} number={request.number} />
-          </>
-        ),
-        detail: error.message,
-        key: aboutCard(request),
-        action: { label: "Retry", run: () => startMove(cardMove, undo) },
-      })
+      toast(moveToast(moveFailedNotice(error, write, columnTitle, retry)))
     },
   })
 
-  /** Moves a card and offers to put it back where it was, unless `undo` is null. */
-  const startMove = (cardMove: CardMove, undo?: CardMove | null) => {
-    const current = queryClient.getQueryData<Board>(boardKey)
-    const card = current?.cards.find((candidate) => candidate.key === cardMove.key)
-    if (current === undefined || card === undefined) {
+  /** Moves a card the board shows, from a drag, its menu, or its panel. */
+  const startMove = (cardMove: CardMove) => {
+    const current = boardNow()
+    const made = current === undefined ? undefined : boardMove(current, cardMove)
+    if (made === undefined) {
       const gone = shownBoard.current?.cards.find((candidate) => candidate.key === cardMove.key)
       if (gone !== undefined) {
         land()
@@ -461,66 +409,80 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       }
       return
     }
-    // The column as the person sees it, so the server refuses a move made on a held layout that
-    // is out of date.
-    const fromColumn =
-      shownBoard.current?.cards.find((candidate) => candidate.key === card.key)?.column ??
-      card.column
+    // From the column the member sees the card in, so the server refuses a move made on a held
+    // layout that is out of date.
+    sendMove(seenFrom(made, shownBoard.current), "board")
+  }
+
+  /**
+   * Sends a move, and offers to put the card back where it was unless the move is an Undo. Undo
+   * and Retry go from the column their notice names, never the one the board shows now or one an
+   * earlier move of the card on its way puts it in, so the server refuses them when the card moved
+   * or closed since; they go whether or not the board shows the card, and the answer lands as any
+   * answer does.
+   */
+  const sendMove = (made: IssueMove, origin: MoveOrigin) => {
     if (!navigator.onLine) {
-      offlineNotice(`${card.repo}#${card.number} moves in Forgejo once you are back online.`)
+      offlineNotice(`${made.repo}#${made.number} moves in Forgejo once you are back online.`)
     }
-    const column = columnCards(current.cards, card.column)
-    const index = column.findIndex((candidate) => candidate.key === card.key)
-    const back: CardMove = {
-      key: card.key,
-      toColumn: card.column,
-      afterKey: column[index - 1]?.key ?? null,
-      beforeKey: column[index + 1]?.key ?? null,
-    }
-    // The board shows the move in the same render that ends the drag, so the dropped card's
-    // overlay settles into its new place rather than flying back to the old one.
-    queryClient.setQueryData<Board>(
-      boardKey,
-      applyMove(current, cardMove, new Date().toISOString()),
+    // The queued move shows in the same render that ends the drag, so the dropped card's overlay
+    // settles into its new place rather than flying back to the old one.
+    move.mutate(
+      madeMove(made, {
+        ahead: pendingWrites(queryClient, org),
+        origin,
+        madeAt: new Date().toISOString(),
+      }),
     )
-    move.mutate({
-      cardMove,
-      before: card,
-      undo: undo === undefined ? back : undo,
-      request: {
-        org: current.org,
-        repo: card.repo,
-        number: card.number,
-        fromColumn,
-        toColumn: cardMove.toColumn,
-        afterKey: cardMove.afterKey,
-        beforeKey: cardMove.beforeKey,
-      },
-    })
   }
 
+  /**
+   * Undo, or its Retry, of a move. It goes only once no write of the organization is pending,
+   * since the board can show where the rank it names lands only among ranks the server has
+   * stored; until then the notice says so and offers it again.
+   */
+  const startUndo = (undo: IssueMove) =>
+    undoWhenSaved(
+      queryClient,
+      org,
+      () => sendMove(undo, "undo"),
+      (again) => stillSaving({ label: "Undo", run: again }, aboutCard(undo), navigator.onLine),
+    )
+
+  /**
+   * Puts a card first in another column, before its first planned card whether or not a filter
+   * hides it, as a new issue goes, so it shows first in every view.
+   */
   const moveToTop = (card: BoardCard, toColumn: string) => {
-    const current = queryClient.getQueryData<Board>(boardKey)
-    if (current === undefined || toColumn === card.column) return
-    const first = columnCards(current.cards, toColumn).find(
-      (candidate) => candidate.key !== card.key && visible(candidate),
-    )
-    startMove({ key: card.key, toColumn, afterKey: null, beforeKey: first?.key ?? null })
+    if (toColumn === card.column) return
+    startMove({ key: card.key, toColumn, target: { _tag: "End", end: "top" } })
   }
 
-  /** `action` comes back on the notice, since the toast that offered it closes when clicked. */
-  const stillSaving = (action?: { readonly label: string; readonly run: () => void }) =>
+  /**
+   * `action` comes back on the notice, since the toast that offered it closes when clicked, and
+   * the notice takes the place of the toasts keyed `key`. Offline, the writes wait until the
+   * member is back online, and so does the action.
+   */
+  const stillSaving = (
+    action?: { readonly label: string; readonly run: () => void },
+    key = COLUMN_ORDER_TOAST,
+    online = true,
+  ) =>
     toast({
       tone: "info",
-      title: "The board is still being saved",
-      detail: "Try again once it is saved.",
-      ...(action === undefined ? {} : { key: COLUMN_ORDER_TOAST, action }),
+      title: online ? "The board is still being saved" : "You are offline",
+      detail: online
+        ? "Try again once it is saved."
+        : `${action?.label ?? "It"} works once you are back online and the board is saved.`,
+      ...(action === undefined ? {} : { key, action }),
     })
 
   /**
-   * `arrange` runs against the board as it is when the save starts, also for Undo and Retry, so
-   * they move only this column and never send back an order someone has changed since. `again`
-   * is the button that offers it once more when a pending save turns it away.
+   * `arrange` runs against the board's newest settings as the member sees them when the save
+   * starts, also for Undo and Retry, so they move only this column and never send back an order
+   * someone has changed since (`columnSave`). The board shows the order while the save is on its
+   * way, and the cache takes the server's answer. `again` is the button that offers it once more
+   * when a pending save turns it away.
    */
   const arrangeColumns = (
     key: string,
@@ -528,7 +490,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     kind: "move" | "undo",
     again: "Undo" | "Retry",
   ) => {
-    const current = queryClient.getQueryData<Board>(boardKey)
+    const current = boardNow()
     if (current === undefined) return
     if (settingsSavePending()) {
       stillSaving({ label: again, run: () => arrangeColumns(key, arrange, kind, again) })
@@ -547,109 +509,70 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       })
       return
     }
-    const base = draftOf(current)
-    const arranged = withColumnOrder(current, arrange(base).order)
-    const draft = { ...base, order: arranged.allColumns.map((column) => column.key) }
-    if (!isDirty(current, draft)) return
-    const title = arranged.allColumns.find((column) => column.key === key)?.title ?? key
+    const save = columnSave(org, current, arrange)
+    if (save === undefined) return
+    const title = current.allColumns.find((column) => column.key === key)?.title ?? key
     if (!navigator.onLine) {
       offlineNotice(`The ${title} column moves for everyone once you are back online.`)
     }
-    queryClient.setQueryData<Board>(boardKey, arranged)
     // The promise settles even once the page is gone, where mutate's callbacks would not run.
-    columnOrderSave
-      .mutateAsync({ request: toUpdateRequest(org, current, draft), order: draft.order })
-      .then(
-        () =>
+    columnOrderSave.mutateAsync(save.request).then(
+      () =>
+        toast({
+          tone: "success",
+          title: kind === "undo" ? `Moved the ${title} column back` : `Moved the ${title} column`,
+          key: COLUMN_ORDER_TOAST,
+          ...(kind === "undo"
+            ? {}
+            : {
+                action: {
+                  label: "Undo",
+                  run: () =>
+                    arrangeColumns(
+                      key,
+                      (latest) => placeColumnAsIn(latest, key, save.before),
+                      "undo",
+                      "Undo",
+                    ),
+                },
+              }),
+        }),
+      (error: Error) => {
+        if (error instanceof RequestFailed && error.code === "board_changed") {
           toast({
-            tone: "success",
-            title: kind === "undo" ? `Moved the ${title} column back` : `Moved the ${title} column`,
+            tone: "warning",
+            title: "Someone changed the board meanwhile",
+            detail: "The columns did not move. The board has been reloaded; try again.",
             key: COLUMN_ORDER_TOAST,
-            ...(kind === "undo"
-              ? {}
-              : {
-                  action: {
-                    label: "Undo",
-                    run: () =>
-                      arrangeColumns(
-                        key,
-                        (latest) => placeColumnAsIn(latest, key, base.order),
-                        "undo",
-                        "Undo",
-                      ),
-                  },
-                }),
-          }),
-        (error: Error) => {
-          queryClient.setQueryData<Board>(boardKey, (latest) =>
-            latest === undefined ? latest : withColumnOrder(latest, base.order),
-          )
-          if (error instanceof RequestFailed && error.code === "board_changed") {
-            toast({
-              tone: "warning",
-              title: "Someone changed the board meanwhile",
-              detail: "The columns did not move. The board has been reloaded; try again.",
-              key: COLUMN_ORDER_TOAST,
-            })
-            return
-          }
-          toast({
-            tone: "error",
-            title: `Could not move the ${title} column`,
-            detail: error.message,
-            key: COLUMN_ORDER_TOAST,
-            action: {
-              label: "Retry",
-              run: () =>
-                arrangeColumns(
-                  key,
-                  (latest) => placeColumnAsIn(latest, key, draft.order),
-                  kind,
-                  "Retry",
-                ),
-            },
           })
-        },
-      )
-  }
-
-  const putCard = (card: BoardCard) =>
-    queryClient.setQueryData<Board>(boardKey, (current) =>
-      current === undefined
-        ? current
-        : current.cards.some((candidate) => candidate.key === card.key)
-          ? replaceCard(current, card.key, () => card)
-          : { ...current, cards: [...current.cards, card] },
+          return
+        }
+        toast({
+          tone: "error",
+          title: `Could not move the ${title} column`,
+          detail: error.message,
+          key: COLUMN_ORDER_TOAST,
+          action: {
+            label: "Retry",
+            run: () =>
+              arrangeColumns(
+                key,
+                (latest) => placeColumnAsIn(latest, key, save.after),
+                kind,
+                "Retry",
+              ),
+          },
+        })
+      },
     )
-
-  const create = useMutation({
-    mutationKey: [...writeKey, "create"],
-    mutationFn: createCard,
-    onSuccess: ({ card, orderSaved }) => {
-      putCard(card)
-      toast({
-        tone: orderSaved ? "success" : "warning",
-        title: (
-          <>
-            Created <IssueRef repo={card.repo} number={card.number} />
-          </>
-        ),
-        key: aboutCard(card),
-        detail: orderSaved
-          ? card.title
-          : "Its place at the top of the column was not saved, so it may show lower down.",
-        action: { label: "Open", run: () => latestActions.current?.open(card) },
-      })
-    },
-    onError: (error) =>
-      toast({ tone: "error", title: "Could not create the issue", detail: error.message }),
-  })
+  }
 
   const update = useMutation({
     mutationKey: [...writeKey, "update"],
     mutationFn: ({ run }: CardUpdate) => run(),
     onSuccess: ({ card }, { done, issue, undo }) => {
-      putCard(card)
+      // Every board and plan shows an issue as its newest read has it, so the answer goes on all.
+      storeBoardCard(queryClient, org, card)
       toast({
         tone: "success",
         title: done,
@@ -708,18 +631,22 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   )
   const canCreate = data?.viewerCanArrange === true && creatableRepos.length > 0
   const firstCreatable = data?.columns.find((column) => column._tag !== "Done")
+  // The columns whose cards the board's own read did not list: every column while the board shows
+  // a repository that read did not list, as one that failed or while a save that adds one waits,
+  // and a column that read hid. Empty, they have not loaded yet rather than hold no cards.
+  const unloaded = unloadedColumns(data, board.data)
 
   const selectedCard =
     selectedRef === null || data === undefined
       ? undefined
-      : data.cards.find((card) => cardRef(card).toLowerCase() === selectedRef.toLowerCase())
-  // The open card stays in the list even when a filter hides it, so stepping starts from it.
+      : data.cards.find(
+          (card) =>
+            !isNewIssue(card.key) && cardRef(card).toLowerCase() === selectedRef.toLowerCase(),
+        )
   const selectedColumn =
     selectedCard === undefined || data === undefined
       ? []
-      : columnCards(data.cards, selectedCard.column).filter(
-          (card) => visible(card) || card.key === selectedCard.key,
-        )
+      : panelCards(data.cards, selectedCard.key, visible)
   const selectedIndex =
     selectedCard === undefined
       ? -1
@@ -789,14 +716,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     setCardParam(null, true)
   })
 
-  // Escape or Cancel returns focus to the control that opened the composer; without one, such as
-  // after the N key, to the column's + button.
-  const composerOpener = useRef<HTMLElement | null>(null)
-  const openComposer = (column: string, opener: HTMLElement | null = null) => {
-    composerOpener.current = opener
-    setComposing(column)
-    if (collapsed.has(column)) toggleCollapsed(column)
-  }
+  const openComposer = composer.open
 
   const toggleMine = () =>
     setParams(
@@ -889,37 +809,35 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (data === undefined) return
     // The dialog would start from the version that the pending save replaces.
     if (settingsSavePending()) {
-      stillSaving()
+      stillSaving({ label: "Edit board", run: () => editBoard(focus) }, undefined, navigator.onLine)
       return
     }
-    const latest = queryClient.getQueryData<Board>(boardKey) ?? data
+    // The board's newest settings, which a read of its plan may have brought.
+    const latest = boardNow() ?? data
     setSettings({ _tag: "Edit", board: latest, ...(focus ? { focus } : {}) })
   }
   const removeFailed = () => {
     if (data === undefined || settingsSavePending()) return
     const failed = new Set(failures.map((failure) => failure.repo.toLowerCase()))
     const loading = data.board.repos.filter((repo) => !failed.has(repo.toLowerCase()))
-    repoRemoval.mutate(
-      { request: toUpdateRequest(org, data, { ...draftOf(data), repos: loading }) },
-      {
-        onSuccess: (saved) =>
+    repoRemoval.mutate(toUpdateRequest(org, data, { ...draftOf(data), repos: loading }), {
+      onSuccess: (saved) =>
+        toast({
+          tone: "success",
+          title: `Removed ${failures.length === 1 ? failures[0]?.repo : `${failures.length} repositories`} from ${saved.name}`,
+        }),
+      onError: (error) => {
+        if (error instanceof RequestFailed && error.code === "board_changed") {
           toast({
-            tone: "success",
-            title: `Removed ${failures.length === 1 ? failures[0]?.repo : `${failures.length} repositories`} from ${saved.name}`,
-          }),
-        onError: (error) => {
-          if (error instanceof RequestFailed && error.code === "board_changed") {
-            toast({
-              tone: "warning",
-              title: "Someone changed the board meanwhile",
-              detail: "Nothing was removed. The board has been reloaded; try again.",
-            })
-          } else {
-            toast({ tone: "error", title: "Could not change the board", detail: error.message })
-          }
-        },
+            tone: "warning",
+            title: "Someone changed the board meanwhile",
+            detail: "Nothing was removed. The board has been reloaded; try again.",
+          })
+        } else {
+          toast({ tone: "error", title: "Could not change the board", detail: error.message })
+        }
       },
-    )
+    })
   }
   const clearFilters = () =>
     setParams(
@@ -936,19 +854,23 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const filtered = isFiltered(boardFilters)
   const shownCount = data === undefined ? 0 : data.cards.filter(visible).length
   const onlyDefaultColumns = data?.allColumns.every((column) => column._tag !== "Status")
-  const composerTarget =
-    composerRepo !== null && creatableRepos.includes(composerRepo)
-      ? composerRepo
-      : creatableRepos[0]
   const noMatches = filtered && shownCount === 0 && data !== undefined && data.cards.length > 0
-  // The composer closes once the board stops showing it, as when its column goes or no card
-  // matches the filters, rather than open again by itself later.
-  if (
-    composing !== null &&
-    !(canCreate && !noMatches && data?.columns.some((column) => column.key === composing))
-  ) {
-    setComposing(null)
-  }
+  const composerView = composer.view(
+    data === undefined
+      ? undefined
+      : {
+          board: data,
+          canCreate,
+          filteredOut: noMatches,
+          repos: creatableRepos,
+          pending: queued,
+          offlineNotice,
+          openCard: openPanel,
+          expand: (column) => {
+            if (collapsed.has(column)) toggleCollapsed(column)
+          },
+        },
+  )
   const loadedAt = new Date(board.dataUpdatedAt).toISOString()
   // After a failed refresh the cards are older than the last attempt, so say when they were read.
   const refreshFailed = data !== undefined && board.isError && !allFailed
@@ -1293,6 +1215,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
             <div ref={columnsArea.ref} {...columnsArea.handlers} className="min-h-0 flex-1">
               <BoardColumns
                 board={data}
+                unloaded={unloaded}
                 saving={saving}
                 panelOpen={selectedCard !== undefined}
                 visible={visible}
@@ -1304,44 +1227,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                 composing={canCreate ? composing : null}
                 onCompose={openComposer}
                 canCreate={canCreate}
-                composer={
-                  composing !== null &&
-                  composerTarget !== undefined && (
-                    <CardComposer
-                      key={composing}
-                      columnTitle={columnTitle(composing)}
-                      draft={drafts.read(titleDraftKey(org, composing))}
-                      onDraftChange={(title) => drafts.write(titleDraftKey(org, composing), title)}
-                      repos={creatableRepos}
-                      repo={composerTarget}
-                      onRepoChange={(repo) => {
-                        setComposerRepo(repo)
-                        storage.write(composerRepoKey(org), repo)
-                      }}
-                      onClose={() => {
-                        const column = composing
-                        const opener = composerOpener.current
-                        setComposing(null)
-                        requestAnimationFrame(() =>
-                          (opener?.isConnected
-                            ? opener
-                            : document.querySelector<HTMLElement>(
-                                `button[aria-label="New issue in ${CSS.escape(columnTitle(column))}"]`,
-                              )
-                          )?.focus(),
-                        )
-                      }}
-                      onCreate={async (repo, title) => {
-                        if (!navigator.onLine) {
-                          offlineNotice(
-                            "The new issue is created in Forgejo once you are back online.",
-                          )
-                        }
-                        await create.mutateAsync({ org: data.org, repo, title, column: composing })
-                      }}
-                    />
-                  )
-                }
+                composer={composerView}
                 actions={actions}
                 hrefBase={hrefBase}
                 onMove={(cardMove) => startMove(cardMove)}
@@ -1373,16 +1259,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
               onMoveTo={(column) => moveToTop(selectedCard, column)}
               onToggleAssigned={() => toggleAssigned(selectedCard)}
               onUpdate={(change) => update.mutate(change)}
-              onCommented={(key) =>
-                queryClient.setQueryData<Board>(boardKey, (current) =>
-                  current === undefined
-                    ? current
-                    : replaceCard(current, key, (card) => ({
-                        ...card,
-                        comments: card.comments + 1,
-                      })),
-                )
-              }
+              onCommented={(key) => storeComment(queryClient, org, key)}
               updating={update.isPending}
               onClose={closePanel}
             />

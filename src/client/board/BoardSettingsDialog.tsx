@@ -3,10 +3,11 @@ import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } f
 import { useLocation } from "wouter"
 import { type Board, DEFAULT_BOARD_ID, MAX_BOARD_NAME, MAX_REPOS } from "../../shared/api.ts"
 import { fetchBoard, fetchOrgRepos, RequestFailed } from "../api.ts"
+import { sentence } from "../format.ts"
 import { RepoChecklist } from "../scope/RepoPicker.tsx"
 import { forgetBoard } from "../scope/remembered.ts"
 import { boardViewHref } from "../scope/views.ts"
-import { ErrorNotice, sentence } from "../ui/ErrorNotice.tsx"
+import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { LockIcon, XIcon } from "../ui/icons.tsx"
 import { buttonClass, inputClass } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
@@ -235,19 +236,25 @@ export const BoardSettingsDialog = ({
       close()
       return
     }
-    writes.update
-      .mutateAsync({ request: toUpdateRequest(org, base, draft), order: draft.order })
-      .then(
-        (saved) => {
-          toast({ tone: "success", title: `Saved ${saved.name}` })
-          close()
-        },
-        (error: Error) => {
-          if (isCode(error, "board_changed")) void rebase(base, "save")
-          else if (isCode(error, "board_not_found")) boardGone(base)
-          else fail(`Could not save ${base.board.name}`, error.message)
-        },
-      )
+    // Offline, the save waits, as a column drag's does, and the notice says so.
+    if (!navigator.onLine) {
+      toast({
+        tone: "info",
+        title: "You are offline",
+        detail: `${base.board.name} is saved for everyone once you are back online.`,
+      })
+    }
+    writes.update.mutateAsync(toUpdateRequest(org, base, draft)).then(
+      (saved) => {
+        toast({ tone: "success", title: `Saved ${saved.name}` })
+        close()
+      },
+      (error: Error) => {
+        if (isCode(error, "board_changed")) void rebase(base, "save")
+        else if (isCode(error, "board_not_found")) boardGone(base)
+        else fail(`Could not save ${base.board.name}`, error.message)
+      },
+    )
   }
 
   const reposProblem = problemShown && problem?.field === "repos" ? `${id}-problem` : undefined

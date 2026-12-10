@@ -1,6 +1,18 @@
-import type { CardPlan, PlaceIssueRequest, Plan, PlanItem, PlanResult } from "../../shared/api.ts"
-import { compareCardOrder, rankBetween } from "../../shared/card-order.ts"
-import { boardWriteKey, everyBoardQueryKey } from "../board/board-view.ts"
+import type {
+  BacklogPlace,
+  BoardCard,
+  CardPlan,
+  Plan,
+  PlanItem,
+  PlanResult,
+} from "../../shared/api.ts"
+import {
+  compareCardOrder,
+  optimisticRank,
+  type RankedKey,
+  rankOrder,
+} from "../../shared/card-order.ts"
+import { boardWriteKey, everyBoardQueryKey, readsRepo, withAnswers } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
 
@@ -23,7 +35,7 @@ export const placeMutationKey = (org: string) => [...boardWriteKey(org), "place"
 export const placeScope = (org: string) => ({ id: placeMutationKey(org).join(":") })
 
 /** An issue with a plan, which has a place in the organization's one order. */
-export type PlannedItem = PlanItem & { readonly plan: CardPlan }
+type PlannedItem = PlanItem & { readonly plan: CardPlan }
 
 /** The Plan page's lists. */
 export type PlanLists = {
@@ -40,16 +52,12 @@ const isPlanned = (item: PlanItem): item is PlannedItem => item.plan !== null
 
 const inBacklog = (item: PlanItem): item is PlannedItem => item.plan?.sprint === null
 
-const planOrder = (a: PlannedItem, b: PlannedItem) =>
-  compareCardOrder({ rank: a.plan.rank, key: a.key }, { rank: b.plan.rank, key: b.key })
-
-const newestFirst = (a: PlanItem, b: PlanItem) =>
-  Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+const ranked = (item: PlannedItem): RankedKey => ({ key: item.key, rank: item.plan.rank })
 
 /** Splits the items into lists; a plan without a sprint is in the backlog. */
 export const planLists = (plan: Pick<Plan, "items">): PlanLists => ({
-  backlog: plan.items.filter(inBacklog).sort(planOrder),
-  fresh: plan.items.filter((item) => item.plan === null).sort(newestFirst),
+  backlog: plan.items.filter(inBacklog).sort(compareCardOrder),
+  fresh: plan.items.filter((item) => item.plan === null).sort(compareCardOrder),
 })
 
 /**
@@ -114,45 +122,37 @@ export type PlannedPlace = {
 export type BacklogEnd = "top" | "bottom"
 
 /**
- * Where a member put an issue: at an end of the backlog, or between the issues shown directly
- * around a drop.
+ * A member's placement of the issue `key`, with its place as the request carries it: between the
+ * issues shown directly around a drop, or at an end of the backlog, which the server finds on the
+ * board's plan when the placement comes.
  */
-export type PlaceTarget =
-  | { readonly _tag: "End"; readonly end: BacklogEnd }
-  | {
-      readonly _tag: "Between"
-      readonly afterKey: string | null
-      readonly beforeKey: string | null
-    }
-
-/** A member's placement of the issue `key`. */
-export type Placement = { readonly key: string; readonly target: PlaceTarget }
+export type Placement = { readonly key: string; readonly target: BacklogPlace }
 
 /**
- * The end of an optimistic rank. The server ends a rank in the issue's own suffix, which needs
- * its repository's id; any base 62 digits that do not end in 0 serve until its answer comes.
+ * Where a drop with `neighbours` puts an issue: between them, or at the bottom of the backlog
+ * when it has none, as in an empty backlog.
  */
-const OPTIMISTIC_SUFFIX = "V"
+export const dropPlace = (neighbours: {
+  readonly afterKey: string | null
+  readonly beforeKey: string | null
+}): BacklogPlace =>
+  neighbours.afterKey === null && neighbours.beforeKey === null
+    ? { _tag: "End", end: "bottom" }
+    : { _tag: "Between", ...neighbours }
 
-const lowest = (ranks: ReadonlyArray<string>) =>
-  ranks.reduce<string | null>((low, rank) => (low === null || rank < low ? rank : low), null)
+/** The plan with `change` made to the item `key`; the plan itself when it does not list it. */
+export const replaceItem = (plan: Plan, key: string, change: (item: PlanItem) => PlanItem): Plan =>
+  plan.items.some((item) => item.key === key)
+    ? { ...plan, items: plan.items.map((item) => (item.key === key ? change(item) : item)) }
+    : plan
 
-const highest = (ranks: ReadonlyArray<string>) =>
-  ranks.reduce<string | null>((high, rank) => (high === null || rank > high ? rank : high), null)
-
-const withItemPlan = (plan: Plan, key: string, itemPlan: CardPlan | null): Plan => ({
-  ...plan,
-  items: plan.items.map((item) => (item.key === key ? { ...item, plan: itemPlan } : item)),
-})
+const withItemPlan = (plan: Plan, key: string, itemPlan: CardPlan | null): Plan =>
+  replaceItem(plan, key, (item) => ({ ...item, plan: itemPlan }))
 
 /**
- * The issue's plan after a placement, ranked as the server ranks it among the plans the page has:
- * directly after `afterKey` and before the next rank at or above it, or with no issue above,
- * directly before `beforeKey` and after the next rank at or below it. With neither, the issue
- * keeps its rank, or ranks after every other when it had none. Undefined when the placement does
- * not fit `plan`, as the server then answers 409: an issue the plan does not list, a neighbour
- * outside the backlog, `beforeKey` sorting before `afterKey`, or a neighbour that shares its
- * rank, with no rank between them.
+ * The issue's plan after a placement, ranked by `optimisticRank` among the plans the page has.
+ * Undefined when the placement does not fit `plan`, as the server then answers 409: an issue the
+ * plan does not list, a neighbour outside the backlog, or no rank that fits.
  */
 const placedItemPlan = (plan: Plan, place: PlannedPlace): CardPlan | undefined => {
   const moved = plan.items.find((item) => item.key === place.key)
@@ -163,32 +163,13 @@ const placedItemPlan = (plan: Plan, place: PlannedPlace): CardPlan | undefined =
   const after = neighbour(place.afterKey)
   const before = neighbour(place.beforeKey)
   if (after === undefined || before === undefined) return undefined
-  if (after !== null && before !== null && planOrder(after, before) >= 0) return undefined
-  const ranksBeside = (shown: PlannedItem) =>
-    others.filter((item) => item.key !== shown.key).map((item) => item.plan.rank)
-  const rank =
-    after !== null
-      ? rankBetween(
-          after.plan.rank,
-          lowest(ranksBeside(after).filter((rank) => rank >= after.plan.rank)),
-          OPTIMISTIC_SUFFIX,
-        )
-      : before !== null
-        ? rankBetween(
-            highest(ranksBeside(before).filter((rank) => rank <= before.plan.rank)),
-            before.plan.rank,
-            OPTIMISTIC_SUFFIX,
-          )
-        : (moved.plan?.rank ??
-          rankBetween(highest(others.map((item) => item.plan.rank)), null, OPTIMISTIC_SUFFIX))
+  const rank = optimisticRank(rankOrder(others.map(ranked)), {
+    after: after === null ? null : ranked(after),
+    before: before === null ? null : ranked(before),
+    current: moved.plan?.rank ?? null,
+  })
   if (rank === undefined) return undefined
   return { rank, sprint: null, points: moved.plan?.points ?? null, epic: moved.plan?.epic ?? null }
-}
-
-/** The plan after an optimistic placement; unchanged when the placement does not fit it. */
-export const applyPlace = (plan: Plan, place: PlannedPlace): Plan => {
-  const placed = placedItemPlan(plan, place)
-  return placed === undefined ? plan : withItemPlan(plan, place.key, placed)
 }
 
 /**
@@ -207,76 +188,31 @@ export const resolvePlace = (plan: Plan, { key, target }: Placement): PlannedPla
   return placedItemPlan(plan, place) === undefined ? undefined : place
 }
 
-/** A placement on its way to the server, made on the plan of `board`. */
-export type QueuedPlacement = { readonly board: string; readonly placement: Placement }
-
-/**
- * The plans the page shows: `plans`, keyed by board, as the server last answered, with the
- * placements still on their way applied in the order the member made them. The server stores
- * them one at a time in that order, so each one takes the neighbours it resolves to on the plan
- * of the board it was made on, as the placements before it leave that plan. A plan that lists
- * those neighbours shows the issue between them. A plan that does not, a placement whose board's
- * plan is not at hand, and a placement that no longer fits leave the issue where it was until
- * the server answers.
- */
-export const queuedPlans = (
-  plans: ReadonlyMap<string, Plan>,
-  queue: ReadonlyArray<QueuedPlacement>,
-): ReadonlyMap<string, Plan> => {
-  const shown = new Map(plans)
-  for (const { board, placement } of queue) {
-    const madeOn = shown.get(board)
-    const place = madeOn === undefined ? undefined : resolvePlace(madeOn, placement)
-    if (place === undefined) continue
-    for (const [id, plan] of shown) shown.set(id, applyPlace(plan, place))
-  }
-  return shown
-}
-
-/**
- * The issue that a placement no longer fits beside: the last of its neighbours whose own
- * placement, among `unsaved`, was made before it and not saved. Undefined for a placement at an
- * end, which takes its neighbours when it is sent, or when no neighbour's placement failed.
- */
-export const unsavedNeighbour = (
-  { target }: Placement,
-  unsaved: ReadonlyArray<Placement>,
-): string | undefined =>
-  target._tag === "End"
-    ? undefined
-    : unsaved.findLast(({ key }) => key === target.afterKey || key === target.beforeKey)?.key
-
-/**
- * Whether a later placement of the same issue is on its way, so that one decides where the issue
- * ends and a failure of `write` needs no notice. An organization's placements go one at a time,
- * so every other placement of the issue in `pending` was made after `write`.
- */
-export const placedAgain = (write: QueuedPlacement, pending: ReadonlyArray<QueuedPlacement>) =>
-  pending.some((other) => other !== write && other.placement.key === write.placement.key)
-
-/**
- * The request for a placement, resolved against `plan` once the placements before it are stored:
- * an end of the backlog names the issues there now. Undefined when the placement no longer fits,
- * so it is not sent.
- */
-export const placeRequest = (plan: Plan, placement: Placement): PlaceIssueRequest | undefined => {
-  const item = plan.items.find((each) => each.key === placement.key)
-  const place = resolvePlace(plan, placement)
-  if (item === undefined || place === undefined) return undefined
-  return {
-    org: plan.org,
-    repo: item.repo,
-    number: item.number,
-    fromSprint: item.plan?.sprint ?? null,
-    toSprint: null,
-    afterKey: place.afterKey,
-    beforeKey: place.beforeKey,
-  }
-}
-
 /** The plan with the server's answer to a placement. */
 export const placedPlan = (plan: Plan, result: PlanResult): Plan =>
   withItemPlan(plan, result.key, result.plan)
+
+/**
+ * Whether the plan lists `card` as a board move or new issue answers it: the plan lists the open
+ * issues of its board's repositories whose read did not fail.
+ */
+export const listsCard = (plan: Plan, card: BoardCard) =>
+  card.state !== "closed" && readsRepo(plan, card.repo)
+
+/**
+ * The plan with each of `cards`, by key, as a board move or new issue answered it, or for a move
+ * on its way will answer it, so a placement queued behind the write takes its neighbours from the
+ * order as the server stored it: listed where the plan lists it (`listsCard`), whether or not it
+ * did before, and left out otherwise, as when it was closed. The plan itself when nothing changes.
+ */
+export const withBoardCards = (plan: Plan, cards: ReadonlyMap<string, BoardCard>): Plan => {
+  const items = withAnswers(plan.items, cards, (card) => listsCard(plan, card))
+  return items === plan.items ? plan : { ...plan, items }
+}
+
+/** The plan with a card as a board move or new issue answered it (`withBoardCards`). */
+export const withBoardCard = (plan: Plan, card: BoardCard): Plan =>
+  withBoardCards(plan, new Map([[card.key, card]]))
 
 /** The issue a preview shows, and where the page lists it. */
 export type PlanPreview = {

@@ -1,22 +1,18 @@
-import {
-  useIsMutating,
-  useMutation,
-  useMutationState,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query"
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { lazy, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
-import {
-  DEFAULT_BOARD_ID,
-  DEFAULT_BOARD_NAME,
-  type PlaceIssueRequest,
-  type Plan,
-  type PlanItem,
-} from "../../shared/api.ts"
-import { fetchOrgs, fetchPlan, isNotFound, placeIssue, RequestFailed } from "../api.ts"
+import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type PlanItem } from "../../shared/api.ts"
+import { fetchOrgs, fetchPlan, placeIssue, RequestFailed } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
-import { writingBoards } from "../board/board-sync.ts"
+import {
+  orgQueue,
+  orgViews,
+  pendingWrites,
+  placeWrites,
+  storeComment,
+  storePlacement,
+  writingBoards,
+} from "../board/board-sync.ts"
 import { boardWriteKey } from "../board/board-view.ts"
 import {
   BoardNotFound,
@@ -28,7 +24,18 @@ import {
   useNow,
   useOnline,
 } from "../board/page-parts.tsx"
-import { absoluteTime, relativeTime } from "../format.ts"
+import { useOrgViews } from "../board/use-org-views.ts"
+import {
+  type IssuePlacement,
+  madePlacement,
+  NeighbourNotSaved,
+  notSavedBeside,
+  placedAgain,
+  planPlacement,
+  retryPlacement,
+  writtenKey,
+} from "../board/writes.ts"
+import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { PREVIEW_PARAM } from "../issue/preview.ts"
 import { useIssuePreview } from "../issue/use-issue-preview.tsx"
@@ -41,7 +48,7 @@ import {
   canonicalBoardHref,
   type OrgViewParams,
 } from "../scope/views.ts"
-import { ErrorNotice, sentence } from "../ui/ErrorNotice.tsx"
+import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { buttonClass, cardClass, isTypingTarget, pageContainer } from "../ui/primitives.tsx"
 import { RepoPaletteProvider } from "../ui/repo-palette.tsx"
@@ -50,21 +57,12 @@ import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections, SECTION_IDS } from "./PlanSections.tsx"
 import {
   type BacklogEnd,
-  everyPlanQueryKey,
   findPlanPreview,
   type Placement,
-  placedAgain,
-  placedPlan,
-  placeMutationKey,
-  placeRequest,
-  placeScope,
   planItemRef,
   planLists,
   planPreviewMiss,
   planQueryKey,
-  type QueuedPlacement,
-  queuedPlans,
-  unsavedNeighbour,
 } from "./plan-view.ts"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
 
@@ -74,31 +72,6 @@ const PlanPanel = lazy(() => import("./PlanPanel.tsx").then((m) => ({ default: m
 const REFRESH_MS = 60_000
 /** How long a row that a menu moved shows where it went. */
 const LANDED_MS = 1600
-
-/**
- * A placement on its way to the server. The organization's placements go one at a time in the
- * order the member made them, and each one's request is resolved when its turn comes, on the
- * plan of the board it was made on.
- */
-type PlaceWrite = QueuedPlacement & {
-  /** The issue as the member saw it. */
-  readonly shown: PlanItem
-  /** The request as the page showed the plan, for when that plan has left the cache. */
-  readonly request: PlaceIssueRequest
-  /** The writes on their way when the member made this one, whose placements it was made among. */
-  readonly ahead: ReadonlyArray<PlaceWrite>
-}
-
-/** A placement that no longer fit the plan when its turn came, so it was not sent. */
-class PlaceSkipped extends Error {
-  /** The neighbour it was placed beside whose own placement was not saved, when one was. */
-  readonly beside: PlanItem | undefined
-
-  constructor(beside: PlanItem | undefined) {
-    super("The placement no longer fits the plan")
-    this.beside = beside
-  }
-}
 
 /**
  * Notices that a placement failed, by card key, which names the organization and the issue. A
@@ -202,32 +175,11 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     refetchOnReconnect: settled,
     refetchOnMount: settled,
   })
-  // Placements the server has not stored yet, in the order the member made them.
-  const placeKey = placeMutationKey(org)
-  const queued = useMutationState({
-    filters: { mutationKey: placeKey, status: "pending" },
-    select: (mutation) => mutation.state.variables as PlaceWrite,
-  })
-  /**
-   * This board's plan as the page shows it: `answered` with the placements in `writes` on their
-   * way, each placed as the plan of the board it was made on will send it.
-   */
-  const withWrites = useCallback(
-    (answered: Plan | undefined, writes: ReadonlyArray<PlaceWrite>) => {
-      if (answered === undefined) return undefined
-      const plans = new Map<string, Plan>()
-      for (const { board } of writes) {
-        const cached = queryClient.getQueryData<Plan>(planQueryKey(org, board))
-        if (cached !== undefined) plans.set(board, cached)
-      }
-      plans.set(boardId, answered)
-      return queuedPlans(plans, writes).get(boardId)
-    },
-    [queryClient, org, boardId],
-  )
-  // A plan that answered 404 keeps its last answer in the cache, which nothing may act on.
-  const answered = isNotFound(plan.error) ? undefined : plan.data
-  const data = useMemo(() => withWrites(answered, queued), [withWrites, answered, queued])
+  // The plan shows the organization's placements and board moves the server has not stored yet,
+  // from the projection every board and plan of the organization shows, so they agree on the
+  // order. A plan that answered 404 is left out, since nothing may act on its last answer.
+  const { views, writes: queued } = useOrgViews(org)
+  const data = views.plans.get(boardId)
   const lists = useMemo(() => (data === undefined ? undefined : planLists(data)), [data])
   const boardMissing = plan.error instanceof RequestFailed && plan.error.code === "board_not_found"
   const orgMissing =
@@ -279,15 +231,15 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     }
   }, [online])
 
-  // Issues whose placement the server has not confirmed yet, for example while offline.
-  const saving = new Set(queued.map((write) => write.placement.key))
+  // Issues whose placement or move the server has not confirmed yet, for example while offline.
+  const saving = new Set(queued.map(writtenKey))
 
   const placeFailed = (item: Pick<PlanItem, "key">, notice: ToastInput) =>
     failedNotices.set(item.key, toast(notice))
 
   const didNotMove = (
     item: Pick<PlanItem, "key" | "repo" | "number">,
-    beside?: Pick<PlanItem, "repo" | "number">,
+    beside?: NeighbourNotSaved,
   ) =>
     placeFailed(item, {
       tone: "warning",
@@ -299,42 +251,20 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       detail:
         beside === undefined
           ? "The issues around the place you chose changed before it was saved."
-          : `It was placed next to ${beside.repo}#${beside.number}, which could not be saved.`,
+          : notSavedBeside(beside),
       key: aboutIssue(item),
     })
 
   const place = useMutation({
-    mutationKey: placeKey,
-    // One at a time in the order the member made them: a placement can name an issue that the
-    // one before it put in the backlog, and a later move of the same issue must land last.
-    scope: placeScope(org),
-    mutationFn: async ({ board, placement, request: shownRequest, ahead }: PlaceWrite) => {
-      const stored = queryClient.getQueryData<Plan>(planQueryKey(org, board))
-      const request = stored === undefined ? shownRequest : placeRequest(stored, placement)
-      if (request === undefined) {
-        // The writes before it that failed, or were skipped in turn, are why it no longer fits.
-        // A retry is a new write of the same placement, so a write names one attempt.
-        const notSaved = new Set(
-          queryClient
-            .getMutationCache()
-            .findAll({ mutationKey: placeKey, status: "error" })
-            .map((mutation) => mutation.state.variables as PlaceWrite),
-        )
-        const beside = unsavedNeighbour(
-          placement,
-          ahead.filter((earlier) => notSaved.has(earlier)).map((earlier) => earlier.placement),
-        )
-        throw new PlaceSkipped(stored?.items.find((item) => item.key === beside))
-      }
-      return placeIssue(request)
-    },
+    // One at a time with the board's writes, in the order the member made them: a placement can
+    // name an issue that the one before it put in the backlog, and a later move of the same issue
+    // must land last.
+    ...placeWrites(queryClient, org, placeIssue),
     onSuccess: (result, { shown, placement }) => {
       failedNotices.get(placement.key)?.()
       failedNotices.delete(placement.key)
-      // Every plan of the organization shares the one order.
-      queryClient.setQueriesData<Plan>({ queryKey: everyPlanQueryKey(org) }, (current) =>
-        current === undefined ? current : placedPlan(current, result),
-      )
+      // Every plan and board of the organization shares the one order.
+      storePlacement(queryClient, org, result)
       if (shown.plan !== null) return
       toast({
         tone: "success",
@@ -350,19 +280,55 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // The issue goes back to where the plan has it, as it leaves the queue the page shows.
     onError: (error, write) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
-      if (placedAgain(write, pendingWrites())) return
-      const { shown, placement } = write
-      if (error instanceof PlaceSkipped) {
-        didNotMove(shown, error.beside)
+      if (placedAgain(write, pendingWrites(queryClient, org))) return
+      const { shown } = write
+      const again = retryPlacement(write, orgQueue(queryClient, org).created)
+      if (error instanceof NeighbourNotSaved) {
+        didNotMove(shown, error)
+        return
+      }
+      // A settings save took the issue's repository off the board, or someone deleted the board,
+      // after the member placed it.
+      if (
+        error instanceof RequestFailed &&
+        (error.code === "off_board" || error.code === "board_not_found")
+      ) {
+        const adding = shown.plan === null
+        placeFailed(shown, {
+          tone: "warning",
+          title: adding
+            ? "The board changed before the issue could be added"
+            : "The board changed before the move could be saved",
+          detail: `${error.code === "off_board" ? sentence(error.message) : "Someone deleted this board meanwhile."} ${shown.repo}#${shown.number} ${adding ? "was not added to the backlog" : "did not move"}.`,
+          key: aboutIssue(shown),
+        })
+        return
+      }
+      // Someone closed the issue after the plan listed it, and a plan places only open issues.
+      if (error instanceof RequestFailed && error.code === "issue_closed") {
+        placeFailed(shown, {
+          tone: "warning",
+          title: (
+            <>
+              <IssueRef repo={shown.repo} number={shown.number} /> is closed
+            </>
+          ),
+          detail: `It was closed after the plan listed it, so it ${shown.plan === null ? "was not added to the backlog" : "did not move"}.`,
+          key: aboutIssue(shown),
+        })
         return
       }
       // The same placement would answer 409 again, as with two neighbours that share a rank, so
-      // the plan reloads and the member places the issue anew.
+      // the plan reads itself again, once no write is on its way, and the member places the issue
+      // anew.
       if (error instanceof RequestFailed && error.code === "plan_changed") {
+        const adding = shown.plan === null
         placeFailed(shown, {
           tone: "warning",
-          title: "Someone changed the plan meanwhile",
-          detail: `${shown.repo}#${shown.number} did not move. The plan has been reloaded; try again.`,
+          title: adding
+            ? "The plan changed before the issue could be added"
+            : "The plan changed before the move could be saved",
+          detail: `${shown.repo}#${shown.number} ${adding ? "was not added to the backlog" : "did not move"}. The plan reads itself again to show it as it is now.`,
           key: aboutIssue(shown),
         })
         return
@@ -378,49 +344,41 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           ),
         detail: error.message,
         key: aboutIssue(shown),
-        action: { label: "Retry", run: () => startPlace(placement) },
+        action: { label: "Retry", run: () => sendPlacement(again) },
       })
     },
   })
 
-  /** The placements on their way now, in the order the member made them. */
-  const pendingWrites = () =>
-    queryClient
-      .getMutationCache()
-      .findAll({ mutationKey: placeKey, status: "pending" })
-      .map((mutation) => mutation.state.variables as PlaceWrite)
-
-  /** The plan as the page shows it now, with every placement on its way. */
-  const shownPlan = (writes = pendingWrites()) =>
-    withWrites(queryClient.getQueryData<Plan>(planKey), writes)
+  /** The plan as the page shows it now, with every write of the organization on its way. */
+  const shownPlan = () => orgViews(queryClient, org).plans.get(boardId)
 
   /**
-   * Shows the placement at once and queues it behind the organization's other placements; a
-   * refusal puts the issue back. False when it did not start.
+   * A placement of an issue the plan shows, from a drop, its row's menu, or its preview. False when
+   * it did not start, as when the issues around the place changed, which a notice says.
    */
   const startPlace = (placement: Placement) => {
-    const writes = pendingWrites()
-    const shown = shownPlan(writes)
-    const item = shown?.items.find((each) => each.key === placement.key)
-    if (shown === undefined || item === undefined) return false
-    const request = placeRequest(shown, placement)
-    if (request === undefined) {
-      didNotMove(item)
+    const shown = shownPlan()
+    const made = shown === undefined ? undefined : planPlacement(shown, placement)
+    if (made === undefined) {
+      const item = shown?.items.find((each) => each.key === placement.key)
+      if (item !== undefined) didNotMove(item)
       return false
     }
-    if (!navigator.onLine) {
-      offlineNotice(
-        `${item.repo}#${item.number} takes its place in the plan once you are back online.`,
-      )
-    }
-    place.mutate({
-      board: boardId,
-      placement,
-      shown: item,
-      request,
-      ahead: writes,
-    })
+    sendPlacement(made)
     return true
+  }
+
+  /**
+   * Queues a placement behind the organization's other writes; the plan shows it at once where it
+   * can, and a refusal puts the issue back. Retry names its issue, so it goes whether or not the
+   * plan lists it, and the server decides.
+   */
+  const sendPlacement = (made: IssuePlacement) => {
+    const { repo, number } = made.shown
+    if (!navigator.onLine) {
+      offlineNotice(`${repo}#${number} takes its place in the plan once you are back online.`)
+    }
+    place.mutate(madePlacement(made, pendingWrites(queryClient, org)))
   }
 
   /**
@@ -451,18 +409,6 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     })
   }
 
-  const bumpComments = (key: string) =>
-    queryClient.setQueryData<Plan>(planKey, (current) =>
-      current === undefined
-        ? current
-        : {
-            ...current,
-            items: current.items.map((item) =>
-              item.key === key ? { ...item, comments: item.comments + 1 } : item,
-            ),
-          },
-    )
-
   const preview = useIssuePreview({
     find: (ref) =>
       data === undefined || lists === undefined ? undefined : findPlanPreview(data.org, lists, ref),
@@ -484,7 +430,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           columns={data.columns}
           viewerCanArrange={data.viewerCanArrange}
           onAddToBacklog={(item) => placeAt(item, "bottom")}
-          onCommented={bumpComments}
+          onCommented={(key) => storeComment(queryClient, org, key)}
           {...controls}
         />
       ),

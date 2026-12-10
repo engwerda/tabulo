@@ -25,12 +25,10 @@ import {
   BoardConfig,
   cardDetail,
   cardPullRequests,
-  createCard,
   issueOptions,
   listOrgRepos,
   listOrgs,
   loadBoard,
-  moveCard,
   parseBoardQuery,
   parseCardQuery,
   parseName,
@@ -41,8 +39,8 @@ import {
   setMilestone,
 } from "./board.ts"
 import { BoardStore, makeBoardStore } from "./board-store.ts"
+import { createCard, moveCard } from "./board-write.ts"
 import { createBoard, deleteBoard, listBoards, updateBoard } from "./boards.ts"
-import { CardRanks, makeCardRanks } from "./card-ranks.ts"
 import { loadConfig } from "./config.ts"
 import { loadDashboardSections } from "./dashboard.ts"
 import { EpicsConfig, loadEpics } from "./epics.ts"
@@ -50,15 +48,19 @@ import {
   type BoardChanged,
   type BoardLimitReached,
   type BoardNotFound,
+  type BoardReadFailed,
   BoardRequestInvalid,
   type BoardWriteForbidden,
+  type ColumnHidden,
   type ConfigInvalid,
   describeForgejoError,
   type ForgejoError,
   type ForgejoMovePartlyApplied,
+  type IssueClosed,
   type OAuthCallbackInvalid,
   type OAuthGrantRejected,
   type OAuthStateInvalid,
+  type OffBoard,
   type PageBudgetExhausted,
   type PlanChanged,
   type SessionNotFound,
@@ -95,13 +97,17 @@ type AppError =
   | BoardChanged
   | BoardLimitReached
   | BoardNotFound
+  | BoardReadFailed
   | BoardRequestInvalid
+  | ColumnHidden
   | ConfigInvalid
   | ForgejoError
   | ForgejoMovePartlyApplied
+  | IssueClosed
   | OAuthCallbackInvalid
   | OAuthGrantRejected
   | OAuthStateInvalid
+  | OffBoard
   | BoardWriteForbidden
   | PageBudgetExhausted
   | PlanChanged
@@ -160,6 +166,23 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
       return c.json({ error: "The plan changed since it was loaded", code: "plan_changed" }, 409)
     case "BoardNotFound":
       return c.json({ error: "There is no such board", code: "board_not_found" }, 404)
+    case "OffBoard":
+      return c.json({ error: `The board no longer shows ${error.repo}`, code: "off_board" }, 409)
+    case "ColumnHidden":
+      return c.json(
+        { error: `The board no longer shows the ${error.column} column`, code: "column_hidden" },
+        409,
+      )
+    case "IssueClosed":
+      return c.json({ error: `${error.issue} is closed`, code: "issue_closed" }, 409)
+    case "BoardReadFailed":
+      return c.json(
+        {
+          error: `Tabulo could not read ${error.repo} to find the end of the list, so nothing changed. ${error.message}`,
+          code: "board_read_failed",
+        },
+        503,
+      )
     case "BoardLimitReached":
       return c.json({ error: `An organization can have at most ${MAX_BOARDS} boards` }, 400)
     case "ForgejoRequestFailed":
@@ -204,7 +227,7 @@ export const createApp = (dependencies: Dependencies) => {
     program: Effect.Effect<
       Response,
       AppError,
-      BoardConfig | BoardStore | CardRanks | EpicsConfig | ForgejoClient | PlanStore | SessionStore
+      BoardConfig | BoardStore | EpicsConfig | ForgejoClient | PlanStore | SessionStore
     >,
   ): Promise<Response> => {
     const exit = await Effect.runPromiseExit(
@@ -218,7 +241,6 @@ export const createApp = (dependencies: Dependencies) => {
           Effect.provideService(SessionStore, makeSessionStore(c.env.DB, config.tokenKey)),
           Effect.provideService(BoardConfig, config.board),
           Effect.provideService(EpicsConfig, { label: config.epicLabel }),
-          Effect.provideService(CardRanks, makeCardRanks(c.env.DB)),
           Effect.provideService(BoardStore, makeBoardStore(c.env.DB)),
           Effect.provideService(PlanStore, makePlanStore(c.env.DB)),
         )
@@ -382,8 +404,8 @@ export const createApp = (dependencies: Dependencies) => {
     run(
       c,
       Effect.flatMap(parseBoardQuery(c.req.query("org"), c.req.query("board")), (query) =>
-        withAccessToken(getCookie(c, SESSION_COOKIE), (token, session) =>
-          loadBoard(token, session.user.login, query).pipe(Effect.map((board) => c.json(board))),
+        withAccessToken(getCookie(c, SESSION_COOKIE), (token) =>
+          loadBoard(token, query).pipe(Effect.map((board) => c.json(board))),
         ),
       ),
     ),
@@ -492,11 +514,7 @@ export const createApp = (dependencies: Dependencies) => {
         token: AccessToken,
         login: string,
         request: A,
-      ) => Effect.Effect<
-        R,
-        AppError,
-        BoardConfig | BoardStore | CardRanks | ForgejoClient | PlanStore
-      >,
+      ) => Effect.Effect<R, AppError, BoardConfig | BoardStore | ForgejoClient | PlanStore>,
     ) =>
     (c: AppContext) =>
       run(

@@ -19,7 +19,7 @@ beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM oauth_states"),
-    env.DB.prepare("DELETE FROM card_ranks"),
+    env.DB.prepare("DELETE FROM issue_plans"),
     env.DB.prepare("DELETE FROM boards"),
   ])
 })
@@ -508,13 +508,11 @@ describe("POST /api/boards/update", () => {
 })
 
 describe("POST /api/boards/delete", () => {
-  it("deletes a board and keeps the card order", async () => {
+  it("deletes a board and keeps the plans", async () => {
     const { get, post, create } = await session()
     const board = await create("Design")
-    await get(`/api/board?org=acme`)
-    const ranks = async () =>
-      (await env.DB.prepare("SELECT * FROM card_ranks ORDER BY issue_key").all()).results
-    const before = await ranks()
+    expect((await post("/api/board/move", moveBody("api", 1, "todo", "todo"))).status).toBe(200)
+    const before = await planRows()
 
     const response = await post("/api/boards/delete", { org: "acme", board: board.id, version: 1 })
 
@@ -524,7 +522,7 @@ describe("POST /api/boards/delete", () => {
       { id: "default", name: "Board" },
     ])
     expect(before).not.toEqual([])
-    expect(await ranks()).toEqual(before)
+    expect(await planRows()).toEqual(before)
   })
 
   it.each(["default", "DEFAULT"])(
@@ -576,7 +574,7 @@ type BoardAnswer = {
   viewerCanArrange: boolean
   columns: Array<{ key: string }>
   allColumns: Array<{ key: string }>
-  cards: Array<{ key: string; column: string; rank: string }>
+  cards: Array<{ key: string; column: string; plan: { rank: string } | null }>
   failedRepos: Array<{ repo: string; message: string }>
 }
 
@@ -587,16 +585,14 @@ const answer = async (response: Response) => {
 
 const keys = (columns: ReadonlyArray<{ key: string }>) => columns.map((column) => column.key)
 
+/** The keys of a column's cards in the order the board answers them. */
 const order = (board: BoardAnswer, column: string) =>
-  board.cards
-    .filter((card) => card.column === column)
-    .sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.key < b.key ? -1 : 1))
-    .map((card) => card.key)
+  board.cards.filter((card) => card.column === column).map((card) => card.key)
 
-const rankRows = async () =>
+const planRows = async () =>
   (
     await env.DB.prepare(
-      "SELECT issue_key, column_key, rank FROM card_ranks ORDER BY issue_key",
+      "SELECT repo_id, number, rank, sprint_id, updated_at FROM issue_plans ORDER BY repo_id, number",
     ).all()
   ).results
 
@@ -606,7 +602,19 @@ const moveBody = (
   fromColumn: string,
   toColumn: string,
   afterKey: string | null = null,
-) => ({ org: "acme", repo, number, fromColumn, toColumn, afterKey, beforeKey: null })
+  board = "default",
+) => ({
+  org: "acme",
+  board,
+  repo,
+  number,
+  fromColumn,
+  toColumn,
+  place:
+    afterKey === null
+      ? { _tag: "End", end: "bottom" }
+      : { _tag: "Between", afterKey, beforeKey: null },
+})
 
 describe("GET /api/board", () => {
   it("opens the default board with the organization's repositories that are not archived", async () => {
@@ -760,26 +768,14 @@ describe("GET /api/board", () => {
     },
   )
 
-  it("deletes the rank row of an issue gone from a repository whose name Forgejo capitalizes", async () => {
-    const { forgejo, clock, get } = await session()
-    await get("/api/board?org=acme")
-    const before = await rankRows()
-    const closedLongAgo = forgejo.issue("acme", "Web", 3)
-    if (closedLongAgo === undefined) throw new Error("fixture has no acme/Web#3")
-    closedLongAgo.state = "closed"
-    closedLongAgo.closed_at = "2026-09-01T00:00:00Z"
-    clock.advance(60_000)
-
-    await answer(await get("/api/board?org=acme"))
-
-    expect(before).toContainEqual(expect.objectContaining({ issue_key: "acme/web#3" }))
-    expect(await rankRows()).toEqual(before.filter((row) => row.issue_key !== "acme/web#3"))
-  })
-
-  it("leaves the cards of hidden columns off the board and keeps their ranks", async () => {
+  it("leaves the cards of hidden columns off the board and changes no plan", async () => {
     const { clock, get, post } = await session()
-    await get("/api/board?org=acme")
-    const before = await rankRows()
+    const placed = await post(
+      "/api/board/move",
+      moveBody("api", 2, "Status/In Progress", "Status/In Progress"),
+    )
+    expect(placed.status).toBe(200)
+    const before = await planRows()
     clock.advance(60_000)
     await post(
       "/api/boards/update",
@@ -801,49 +797,48 @@ describe("GET /api/board", () => {
     ])
     expect(keys(board.columns)).toEqual(["todo", "Status/Backlog", "Status/Review", "done"])
     expect(board.cards.map((card) => card.key).sort()).toEqual(["acme/api#1", "acme/web#3"])
-    expect(before).toContainEqual(expect.objectContaining({ issue_key: "acme/api#2" }))
-    expect(await rankRows()).toEqual(before)
+    expect(before).toContainEqual(expect.objectContaining({ number: 2 }))
+    expect(await planRows()).toEqual(before)
   })
 
-  it("ranks a card that reaches a hidden column, so it keeps its place once shown", async () => {
-    const { forgejo, clock, get, post } = await session()
+  it("keeps the plan of a card that reaches a hidden column, so it shows in its place again", async () => {
+    const { forgejo, get, post } = await session()
     await post(
       "/api/boards/update",
       update("default", 0, { repos: ["api", "web"], hidden: ["Status/In Progress"] }),
     )
-    await get("/api/board?org=acme")
-    clock.advance(60_000)
+    const placed = await post("/api/board/move", moveBody("api", 1, "todo", "todo"))
+    const { card } = (await placed.json()) as { card: BoardAnswer["cards"][number] }
     const issue = forgejo.issue("acme", "api", 1)
     if (issue === undefined) throw new Error("fixture has no acme/api#1")
     issue.labels = [inProgress]
 
     const hidden = await answer(await get("/api/board?org=acme"))
-    const ranked = (await rankRows()).find((row) => row.issue_key === "acme/api#1")
     await post("/api/boards/update", update("default", 1, { repos: ["api", "web"] }))
     const shown = await answer(await get("/api/board?org=acme"))
 
-    expect(hidden.cards.map((card) => card.key)).toEqual(["acme/web#3"])
-    expect(ranked).toMatchObject({ column_key: "Status/In Progress" })
-    expect(shown.cards.find((card) => card.key === "acme/api#1")).toMatchObject({
-      column: "Status/In Progress",
-      rank: ranked?.rank,
-    })
+    expect(card.plan).not.toBeNull()
+    expect(hidden.cards.map((each) => each.key)).toEqual(["acme/web#3"])
+    expect(order(shown, "Status/In Progress")).toEqual(["acme/api#1", "acme/api#2"])
+    expect(shown.cards.find((each) => each.key === "acme/api#1")?.plan).toEqual(card.plan)
   })
 
-  it("moves a card into a hidden column, which leaves it off the board", async () => {
+  it("refuses a move to a column the board hides, and writes nothing", async () => {
     const { forgejo, get, post } = await session()
     await post("/api/boards/update", update("default", 0, { repos: ["api"], hidden: ["done"] }))
     await get("/api/board?org=acme")
+    const before = forgejo.requests.filter((request) => request.method !== "GET").length
 
     const moved = await post("/api/board/move", moveBody("api", 1, "todo", "done"))
 
-    expect(moved.status).toBe(200)
-    expect(forgejo.issue("acme", "api", 1)?.state).toBe("closed")
-    const board = await answer(await get("/api/board?org=acme"))
-    expect(board.cards.map((card) => card.key)).toEqual(["acme/api#2"])
-    expect((await rankRows()).find((row) => row.issue_key === "acme/api#1")).toMatchObject({
-      column_key: "done",
+    expect(moved.status).toBe(409)
+    expect(await moved.json()).toEqual({
+      error: "The board no longer shows the Done column",
+      code: "column_hidden",
     })
+    expect(forgejo.issue("acme", "api", 1)?.state).toBe("open")
+    expect(forgejo.requests.filter((request) => request.method !== "GET")).toHaveLength(before)
+    expect(await planRows()).toEqual([])
   })
 
   it("skips a stored key without a column and places it once the organization has the label", async () => {
@@ -994,23 +989,6 @@ describe("repositories a member cannot read", () => {
     ])
   })
 
-  it("keep their rank rows when a member who cannot read them loads the board", async () => {
-    const { forgejo, clock, get, post, grace } = await session()
-    await storeAllThree(post)
-    await get("/api/board?org=acme")
-    const before = await rankRows()
-    const closedLongAgo = forgejo.issue("acme", "api", 2)
-    if (closedLongAgo === undefined) throw new Error("fixture has no acme/api#2")
-    closedLongAgo.state = "closed"
-    closedLongAgo.closed_at = "2026-09-01T00:00:00Z"
-    clock.advance(60_000)
-
-    await answer(await get("/api/board?org=acme", grace))
-
-    expect(before).toContainEqual(expect.objectContaining({ issue_key: "acme/secret#4" }))
-    expect(await rankRows()).toEqual(before.filter((row) => row.issue_key !== "acme/api#2"))
-  })
-
   it("count toward the 20 repositories until a member drops them", async () => {
     const names = Array.from({ length: 20 }, (_, i) => `r${i}`)
     const repos = [
@@ -1066,20 +1044,27 @@ describe("repositories a member cannot read", () => {
 })
 
 describe("across boards", () => {
-  it("shows a move made from one board on every board, in one order", async () => {
+  it("shows a column reordered on one board on every board over its repositories, in one order", async () => {
     const { get, post, create } = await session()
     const apiOnly = await create("API", ["api"])
-    await get(`/api/board?org=acme&board=${apiOnly.id}`)
+    const alsoApi = await create("Also API", ["api"])
+    const inProgress = "Status/In Progress"
+    await post("/api/board/move", moveBody("api", 2, inProgress, inProgress))
+    await post("/api/board/move", moveBody("api", 1, "todo", inProgress, "acme/api#2"))
+    const before = await answer(await get(`/api/board?org=acme&board=${alsoApi.id}`))
 
-    const moved = await post(
-      "/api/board/move",
-      moveBody("api", 1, "todo", "Status/In Progress", "acme/api#2"),
-    )
+    const reordered = await post("/api/board/move", {
+      ...moveBody("api", 1, inProgress, inProgress, null, apiOnly.id),
+      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#2" },
+    })
 
-    expect(moved.status).toBe(200)
+    expect(reordered.status).toBe(200)
     const onApiBoard = await answer(await get(`/api/board?org=acme&board=${apiOnly.id}`))
+    const onAlsoApi = await answer(await get(`/api/board?org=acme&board=${alsoApi.id}`))
     const onDefault = await answer(await get("/api/board?org=acme"))
-    expect(order(onApiBoard, "Status/In Progress")).toEqual(["acme/api#2", "acme/api#1"])
-    expect(order(onDefault, "Status/In Progress")).toEqual(["acme/api#2", "acme/api#1"])
+    expect(order(before, inProgress)).toEqual(["acme/api#2", "acme/api#1"])
+    expect(order(onApiBoard, inProgress)).toEqual(["acme/api#1", "acme/api#2"])
+    expect(order(onAlsoApi, inProgress)).toEqual(["acme/api#1", "acme/api#2"])
+    expect(order(onDefault, inProgress)).toEqual(["acme/api#1", "acme/api#2"])
   })
 })

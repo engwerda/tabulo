@@ -1,4 +1,4 @@
-import { Schema, Struct } from "effect"
+import { Schema } from "effect"
 
 export const Label = Schema.Struct({ id: Schema.Number, name: Schema.String, color: Schema.String })
 
@@ -94,6 +94,28 @@ export const BoardColumn = Schema.Union([
 ])
 export type BoardColumn = typeof BoardColumn.Type
 
+/**
+ * The longest rank a request may carry, as Undo sends back the rank a card had. It limits requests
+ * only: the plan table stores any rank the server makes, and a drop between two neighbours of
+ * nearly this length makes one a few digits longer. Every drop into a gap that narrows makes a rank
+ * a digit or two longer, so Tabulo's own ranks stay far below it.
+ */
+export const MAX_RANK = 4096
+
+/** A rank in a request: base 62 digits, as the plan table's CHECK requires, up to `MAX_RANK`. */
+const Rank = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z]+$/), Schema.isMaxLength(MAX_RANK))
+
+/** An issue's place in the plan. */
+export const CardPlan = Schema.Struct({
+  /** Position in the organization's one plan order; sort with compareCardOrder. */
+  rank: Schema.String,
+  /** The planned or active sprint the issue is in, on any board; null in the backlog. */
+  sprint: Schema.NullOr(Schema.Number),
+  points: Schema.NullOr(Schema.Number),
+  epic: Schema.NullOr(Schema.Struct({ id: Schema.Number, title: Schema.String })),
+})
+export type CardPlan = typeof CardPlan.Type
+
 export const BoardCard = Schema.Struct({
   /** `owner/repo#number`. */
   key: Schema.String,
@@ -115,8 +137,11 @@ export const BoardCard = Schema.Struct({
   closedAt: Schema.NullOr(Schema.String),
   /** The key of the column the card is in. */
   column: Schema.String,
-  /** Position within the column; sort with compareCardOrder in card-order.ts. */
-  rank: Schema.String,
+  /**
+   * The issue's place in the organization's one order, or null for a New issue; a column sorts
+   * its cards with compareCardOrder in card-order.ts.
+   */
+  plan: Schema.NullOr(CardPlan),
   /** Why nobody can move the card, whoever is viewing; null when it can be moved. */
   readOnlyReason: Schema.NullOr(Schema.Literal("archived")),
 })
@@ -220,30 +245,50 @@ export const Board = Schema.Struct({
 })
 export type Board = typeof Board.Type
 
+/** Between the planned cards shown directly above and below a drop: card keys, at least one. */
+const Between = Schema.TaggedStruct("Between", {
+  afterKey: Schema.NullOr(Schema.String),
+  beforeKey: Schema.NullOr(Schema.String),
+})
+
+/** The top or the bottom of a list of planned cards, which the server finds when the write comes. */
+const End = Schema.TaggedStruct("End", { end: Schema.Literals(["top", "bottom"]) })
+
+/**
+ * Where a move puts a card in its column on the board it names: between two planned cards, at an
+ * end of the column's planned cards as the server reads the board, or, for Undo, where a rank the
+ * card had sorts among the other plans.
+ */
+export const MovePlace = Schema.Union([Between, End, Schema.TaggedStruct("Rank", { rank: Rank })])
+export type MovePlace = typeof MovePlace.Type
+
 export const MoveCardRequest = Schema.Struct({
   org: Schema.String,
+  /** The board the move was made on, which must read the card's repository and show the column. */
+  board: Schema.String,
   repo: Schema.String,
   number: Schema.Int.check(Schema.isGreaterThan(0)),
   /** The column the client showed the card in; a mismatch with Forgejo answers 409. */
   fromColumn: Schema.String,
   toColumn: Schema.String,
-  /** The key of the card shown directly above the drop, or null at the top of the column. */
-  afterKey: Schema.NullOr(Schema.String),
-  /** The key of the card shown directly below the drop, or null at the bottom. */
-  beforeKey: Schema.NullOr(Schema.String),
+  place: MovePlace,
 })
 export type MoveCardRequest = typeof MoveCardRequest.Type
 
 export const MoveCardResult = Schema.Struct({
   card: BoardCard,
-  /** False when Forgejo applied the move but Tabulo could not store the card's rank. */
+  /** False when Forgejo applied the move but Tabulo could not store the card's plan. */
   orderSaved: Schema.Boolean,
+  /** Where the card was before the move, which Undo puts it back to. */
+  was: Schema.Struct({ column: Schema.String, rank: Schema.NullOr(Schema.String) }),
 })
 export type MoveCardResult = typeof MoveCardResult.Type
 
-/** A new issue created from a board column, in that column. */
+/** A new issue created at the top of a column of the board it names. */
 export const CreateCardRequest = Schema.Struct({
   org: Schema.String,
+  /** The board, which must read the repository and show the column. */
+  board: Schema.String,
   repo: Schema.String,
   title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(255)),
   /** A Todo or Status column key; Done is refused. */
@@ -252,9 +297,9 @@ export const CreateCardRequest = Schema.Struct({
 export type CreateCardRequest = typeof CreateCardRequest.Type
 
 export const CreateCardResult = Schema.Struct({
-  /** The new card, ranked at the top of its column. */
+  /** The new card, whose plan ranks it first in its column on the board. */
   card: BoardCard,
-  /** False when Forgejo created the issue but Tabulo could not store the card's rank. */
+  /** False when Forgejo created the issue but Tabulo could not store the card's plan. */
   orderSaved: Schema.Boolean,
 })
 export type CreateCardResult = typeof CreateCardResult.Type
@@ -383,24 +428,9 @@ export const Sprint = Schema.Struct({
 })
 export type Sprint = typeof Sprint.Type
 
-/** An issue's place in the plan. */
-export const CardPlan = Schema.Struct({
-  /** Position in the organization's one plan order; sort with compareCardOrder. */
-  rank: Schema.String,
-  /** The planned or active sprint the issue is in, on any board; null in the backlog. */
-  sprint: Schema.NullOr(Schema.Number),
-  points: Schema.NullOr(Schema.Number),
-  epic: Schema.NullOr(Schema.Struct({ id: Schema.Number, title: Schema.String })),
-})
-export type CardPlan = typeof CardPlan.Type
-
-/** An issue on the Plan page: a board card without its column rank, and its plan or null. */
-export const PlanItem = Schema.Struct({
-  ...Struct.omit(BoardCard.fields, ["rank"]),
-  /** Null for a New issue, which has no plan. */
-  plan: Schema.NullOr(CardPlan),
-})
-export type PlanItem = typeof PlanItem.Type
+/** An issue on the Plan page is a board card: its plan, or null for a New issue. */
+export const PlanItem = BoardCard
+export type PlanItem = BoardCard
 
 export const Plan = Schema.Struct({
   org: Schema.String,
@@ -419,15 +449,19 @@ export const Plan = Schema.Struct({
 })
 export type Plan = typeof Plan.Type
 
+/** Where a placement puts an issue in the backlog of the board it names. */
+export const BacklogPlace = Schema.Union([Between, End])
+export type BacklogPlace = typeof BacklogPlace.Type
+
 export const PlaceIssueRequest = Schema.Struct({
   ...IssueRef,
+  /** The board whose plan the placement was made on, which must read the issue's repository. */
+  board: Schema.String,
   /** The open sprint the client showed the issue in, or null for the backlog and New. */
   fromSprint: Schema.NullOr(PlanId),
   /** The open sprint to put it in, or null for the backlog. */
   toSprint: Schema.NullOr(PlanId),
-  /** Card keys of the issues shown directly above and below the drop, or null. */
-  afterKey: Schema.NullOr(Schema.String),
-  beforeKey: Schema.NullOr(Schema.String),
+  place: BacklogPlace,
 })
 export type PlaceIssueRequest = typeof PlaceIssueRequest.Type
 

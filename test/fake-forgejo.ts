@@ -1024,16 +1024,22 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     return api(request.method, url.pathname, url.searchParams, login, parsed)
   }
 
-  // The Workers runtime's fetch follows redirects, and Tabulo's requests do not opt out.
+  // The Workers runtime's fetch follows redirects, and Tabulo's requests do not opt out. Forgejo
+  // redirects with 307, which keeps the method and the body.
   const fetch = async (request: Request): Promise<Response> => {
+    const again = request.clone()
     const response = await answer(request)
     const location = response.headers.get("location")
-    return request.redirect === "follow" &&
-      location !== null &&
-      response.status >= 300 &&
-      response.status < 400
-      ? fetch(new Request(location, { headers: request.headers }))
-      : response
+    if (
+      request.redirect !== "follow" ||
+      location === null ||
+      response.status < 300 ||
+      response.status >= 400
+    ) {
+      return response
+    }
+    const body = again.method === "GET" || again.method === "HEAD" ? null : await again.text()
+    return fetch(new Request(location, { method: again.method, headers: again.headers, body }))
   }
 
   return {
@@ -1048,6 +1054,12 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     /** The current state of an issue, after any writes. */
     issue: (owner: string, repo: string, number: number) =>
       findRepo(owner, repo)?.issues.find((issue) => issue.number === number),
+    /** The repository as the fake holds it now, which a test changes as an admin would. */
+    repo: (owner: string, name: string) => {
+      const repo = findRepo(owner, name)
+      if (repo === undefined) throw new Error(`no repository ${owner}/${name}`)
+      return repo
+    },
     revokeAccessTokens: () => validAccessTokens.clear(),
     renameRepo: (owner: string, from: string, to: string) => {
       const repo = findRepo(owner, from)

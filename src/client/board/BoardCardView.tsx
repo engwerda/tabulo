@@ -573,6 +573,52 @@ export const SortableCard = memo(function SortableCard({
   )
 })
 
+/**
+ * A new issue on its way to Forgejo, where it will land. It has no number until the server
+ * answers, so nothing opens, moves, or changes it before; like a card that cannot move, it keeps
+ * its place among the column's sortable items while another card is dragged past it.
+ */
+export const NewIssueCard = memo(function NewIssueCard({
+  card,
+  showRepo,
+}: {
+  readonly card: BoardCard
+  readonly showRepo: boolean
+}) {
+  const sortable = useSortable({ id: card.key, disabled: true })
+  return (
+    <li
+      ref={sortable.setNodeRef}
+      data-card-key={card.key}
+      aria-busy="true"
+      style={{
+        transform: CSS.Translate.toString(sortable.transform),
+        transition: sortable.transition,
+      }}
+      className={`${cardBase} border-dashed border-zinc-300 dark:border-zinc-700`}
+    >
+      <CardFace
+        card={card}
+        reference={
+          <>
+            <span className="flex min-w-0 items-center gap-1.5 font-medium">
+              <span className={showRepo ? "truncate" : "sr-only"}>{card.repo}</span>
+              <span className="shrink-0">New issue</span>
+            </span>
+            <span
+              title="Creating it in Forgejo"
+              className="flex shrink-0 items-center gap-1 text-2xs"
+            >
+              <RefreshIcon className="size-3 animate-spin" />
+              Saving
+            </span>
+          </>
+        }
+      />
+    </li>
+  )
+})
+
 // dnd-kit measures the overlay's only child for collisions and keyboard moves, so the tilt sits
 // one level down: a rotated box is wider than the card and would shift every comparison.
 export const OverlayCard = ({ card, showRepo }: { card: BoardCard; showRepo: boolean }) => (

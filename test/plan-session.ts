@@ -23,7 +23,6 @@ export const clearPlanTables = () =>
     [
       "DELETE FROM sessions",
       "DELETE FROM oauth_states",
-      "DELETE FROM card_ranks",
       "DELETE FROM boards",
       "DELETE FROM issue_plans",
     ].map((sql) => env.DB.prepare(sql)),
@@ -80,12 +79,11 @@ export const plan = async (response: Response) => {
   return (await response.json()) as Plan
 }
 
-/** Every row of the plan tables and of the tables a board read used to write. */
+/** Every row of the plan table and of the boards. */
 export const storedRows = async () =>
   Promise.all(
     [
       "SELECT * FROM issue_plans ORDER BY org, repo_id, number",
-      "SELECT * FROM card_ranks ORDER BY org, issue_key",
       "SELECT * FROM boards ORDER BY org, id",
     ].map(async (sql) => (await env.DB.prepare(sql).all()).results),
   )
@@ -109,10 +107,10 @@ export const saveDefault = (
 
 export const backlogPlacement = (repo: string, number: number) => ({
   org: "acme",
+  board: "default",
   repo,
   number,
   fromSprint: null,
   toSprint: null,
-  afterKey: null,
-  beforeKey: null,
+  place: { _tag: "End", end: "bottom" },
 })

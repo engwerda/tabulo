@@ -27,7 +27,7 @@ beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM oauth_states"),
-    env.DB.prepare("DELETE FROM card_ranks"),
+    env.DB.prepare("DELETE FROM issue_plans"),
     env.DB.prepare("DELETE FROM boards"),
   ])
 })
@@ -208,7 +208,7 @@ describe("GET /api/epics", () => {
     expect(
       forgejo.requests.filter(({ method, path }) => path.startsWith("/api/") && method !== "GET"),
     ).toHaveLength(0)
-    const rows = await env.DB.prepare("SELECT * FROM card_ranks").all()
+    const rows = await env.DB.prepare("SELECT * FROM issue_plans").all()
     expect(rows.results).toHaveLength(0)
   })
 

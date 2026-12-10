@@ -18,6 +18,24 @@ beforeEach(clearPlanTables)
 
 type Placed = { key: string; plan: { rank: string; sprint: number | null; points: number | null } }
 
+/**
+ * A placement's fields: between `afterKey` and `beforeKey` when it names either, otherwise at
+ * `end` of the backlog, its bottom unless it says otherwise.
+ */
+type PlaceFields = Partial<Omit<PlaceIssueRequest, "place">> & {
+  readonly afterKey?: string
+  readonly beforeKey?: string
+  readonly end?: "top" | "bottom"
+}
+
+const placeOf = ({ afterKey, beforeKey, end, ...fields }: PlaceFields) => ({
+  ...fields,
+  place:
+    afterKey !== undefined || beforeKey !== undefined
+      ? { _tag: "Between", afterKey: afterKey ?? null, beforeKey: beforeKey ?? null }
+      : { _tag: "End", end: end ?? "bottom" },
+})
+
 /** A session whose `place` puts `repo#number` in the backlog between two card keys. */
 const placing = async (issues: ReadonlyArray<FakeIssue> = []) => {
   const org = planOrg()
@@ -32,9 +50,14 @@ const placing = async (issues: ReadonlyArray<FakeIssue> = []) => {
   const place = (
     repo: string,
     number: number,
-    fields: Partial<PlaceIssueRequest> = {},
+    fields: PlaceFields = {},
     cookie = context.cookies.ada,
-  ) => context.post("/api/plan/place", { ...backlogPlacement(repo, number), ...fields }, cookie)
+  ) =>
+    context.post(
+      "/api/plan/place",
+      { ...backlogPlacement(repo, number), ...placeOf(fields) },
+      cookie,
+    )
   const placed = async (response: Response) => {
     expect(response.status).toBe(200)
     return (await response.json()) as Placed
@@ -43,7 +66,7 @@ const placing = async (issues: ReadonlyArray<FakeIssue> = []) => {
   const backlog = async () => {
     const answer = await plan(await context.get("/api/plan?org=acme"))
     return answer.items
-      .flatMap((item: PlanItem) => (item.plan === null ? [] : [{ ...item, rank: item.plan.rank }]))
+      .filter((item: PlanItem) => item.plan !== null)
       .sort(compareCardOrder)
       .map((item) => item.key)
   }
@@ -51,7 +74,7 @@ const placing = async (issues: ReadonlyArray<FakeIssue> = []) => {
 }
 
 describe("POST /api/plan/place", () => {
-  it("gives a New issue placed without neighbours a plan in the backlog", async () => {
+  it("gives a New issue placed at the bottom of an empty backlog a plan in the backlog", async () => {
     const { place, placed } = await placing()
 
     const answer = await placed(await place("api", 1))
@@ -85,15 +108,14 @@ describe("POST /api/plan/place", () => {
     expect(await backlog()).toEqual(["acme/api#1", "acme/web#9", "acme/api#2"])
   })
 
-  it("keeps the rank of a planned issue placed without neighbours", async () => {
-    const { place, placed, backlog } = await placing()
+  it("keeps the rank of the backlog's only issue placed at either end", async () => {
+    const { place, placed } = await placing()
     const first = await placed(await place("api", 1))
-    await placed(await place("api", 2))
 
-    const again = await placed(await place("api", 1))
+    const top = await placed(await place("api", 1, { end: "top" }))
+    const bottom = await placed(await place("api", 1, { end: "bottom" }))
 
-    expect(again.plan.rank).toBe(first.plan.rank)
-    expect(await backlog()).toEqual(["acme/api#1", "acme/api#2"])
+    expect([top.plan.rank, bottom.plan.rank]).toEqual([first.plan.rank, first.plan.rank])
   })
 
   it("keeps the places of issues the user cannot see", async () => {
@@ -211,6 +233,54 @@ describe("POST /api/plan/place", () => {
     expect(await storedRows()).toEqual(before)
   })
 
+  it.each([
+    ["a New issue", "web", 9, { afterKey: "acme/api#1", beforeKey: "acme/api#2" }],
+    ["a backlog issue moved within the backlog", "api", 1, { afterKey: "acme/api#2" }],
+    ["an issue placed at an end", "web", 9, { end: "top" as const }],
+  ])(
+    "answers issue_closed and changes nothing for %s someone closed since",
+    async (_, repo, number, fields) => {
+      // Round 16: Retry of a failed placement put an issue someone had closed meanwhile in the plan.
+      const { place, placed, forgejo } = await placing()
+      await placed(await place("api", 1))
+      await placed(await place("api", 2))
+      Object.assign(
+        forgejo.repo("acme", repo).issues.find((each) => each.number === number) ?? {},
+        {
+          state: "closed",
+          closed_at: "2026-11-08T00:00:00Z",
+        },
+      )
+      const before = await storedRows()
+
+      const response = await place(repo, number, fields)
+
+      expect(response.status).toBe(409)
+      expect(await response.json()).toEqual({
+        error: `${repo}#${number} is closed`,
+        code: "issue_closed",
+      })
+      expect(await storedRows()).toEqual(before)
+    },
+  )
+
+  it("answers a closed neighbour as one not in the backlog, as before", async () => {
+    const { place, placed, forgejo } = await placing()
+    await placed(await place("api", 1))
+    await placed(await place("api", 2))
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, {
+      state: "closed",
+      closed_at: "2026-11-08T00:00:00Z",
+    })
+    const before = await storedRows()
+
+    const response = await place("web", 9, { afterKey: "acme/api#1", beforeKey: "acme/api#2" })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "plan_changed" })
+    expect(await storedRows()).toEqual(before)
+  })
+
   it("answers an afterKey the user cannot read as one not in the backlog", async () => {
     const { place, placed, cookies } = await placing()
     await placed(await place("secret", 4))
@@ -239,7 +309,7 @@ describe("POST /api/plan/place", () => {
     const response = await post("/api/plan/place", {
       ...backlogPlacement("web", 9),
       toSprint: 1,
-      afterKey: "acme/flaky#1",
+      place: { _tag: "Between", afterKey: "acme/flaky#1", beforeKey: null },
     })
 
     expect(response.status).toBe(409)
@@ -261,7 +331,10 @@ describe("POST /api/plan/place", () => {
 
     const response = await post(
       "/api/plan/place",
-      { ...backlogPlacement("api", 1), afterKey: "acme/flaky#1" },
+      {
+        ...backlogPlacement("api", 1),
+        place: { _tag: "Between", afterKey: "acme/flaky#1", beforeKey: null },
+      },
       cookies.linus,
     )
 

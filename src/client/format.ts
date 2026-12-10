@@ -96,3 +96,6 @@ const AVATAR_FILLS = [
 ]
 
 export const avatarFill = (name: string) => AVATAR_FILLS[hueIndex(name)] ?? "#0369a1"
+
+/** Server messages often end without a full stop; every notice reads as sentences. */
+export const sentence = (text: string) => (/[.!?…)]$/.test(text.trim()) ? text : `${text.trim()}.`)

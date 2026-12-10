@@ -1,6 +1,68 @@
-import type { QueryClient } from "@tanstack/react-query"
-import { boardWriteKey, everyBoardQueryKey } from "./board-view.ts"
+import {
+  hashKey,
+  type Query,
+  type QueryClient,
+  type QueryFilters,
+  type QueryKey,
+} from "@tanstack/react-query"
+import type {
+  Board,
+  BoardCard,
+  CreateCardRequest,
+  CreateCardResult,
+  DeleteBoardRequest,
+  MoveCardRequest,
+  MoveCardResult,
+  PlaceIssueRequest,
+  Plan,
+  PlanResult,
+  SavedBoard,
+  UpdateBoardRequest,
+} from "../../shared/api.ts"
+import { isNotFound, RequestFailed } from "../api.ts"
+import {
+  everyPlanQueryKey,
+  placedPlan,
+  placeMutationKey,
+  placeScope,
+  planQueryKey,
+  replaceItem,
+  withBoardCard,
+} from "../plan/plan-view.ts"
+import {
+  boardQueryKey,
+  boardWriteKey,
+  everyBoardOnly,
+  everyBoardQueryKey,
+  moveMutationKey,
+  replaceCard,
+  savedBoardQueryKey,
+  settingsMutationKey,
+  showsCard,
+  withAnswers,
+  withCardPlan,
+} from "./board-view.ts"
+import {
+  newestBoardSettings,
+  type OrgReads,
+  type OrgViews,
+  project,
+  type Read,
+} from "./projection.ts"
+import {
+  type CreateWrite,
+  type MoveWrite,
+  type OrgQueue,
+  type OrgWrite,
+  type PlaceWrite,
+  refusal,
+  type SettingsSave,
+  sentCreate,
+  sentMove,
+  sentPlacement,
+} from "./writes.ts"
 
+const [BOARD_READ] = everyBoardQueryKey("")
 const [BOARD_WRITE] = boardWriteKey("")
 
 /** Whether a board write of the organization is pending, so a read now could undo it on screen. */
@@ -8,14 +70,25 @@ export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
 
 /**
- * Makes every mutation keyed under `boardWriteKey(org)` a board write. When one starts, it stops
- * the organization's board reads in flight, whose answers predate it. When the organization's
- * last pending write ends, it stops the reads that started meanwhile and reads the boards again,
- * once, however many writes ended with it. A board's first read would otherwise not restart: the
- * read again joins a read in flight while the board has no answer yet.
+ * Keeps every board and plan read in the cache for the session, also once no page shows it: each
+ * may hold the newest facts of an issue, or the newest settings of a board, which every board and
+ * plan shows (`project`). An organization has at most `MAX_BOARDS` boards, each with a board and a
+ * plan.
  */
-export const syncBoardsWithWrites = (queryClient: QueryClient) =>
-  queryClient.getMutationCache().subscribe((event) => {
+export const keepBoardReads = (queryClient: QueryClient) =>
+  queryClient.setQueryDefaults([BOARD_READ], { gcTime: Number.POSITIVE_INFINITY })
+
+/**
+ * Makes every mutation keyed under `boardWriteKey(org)` a board write. When one starts, it stops
+ * the organization's board reads in flight, whose answers predate it. When the organization's last
+ * pending write ends, it stops the reads that started meanwhile and reads the boards again, once,
+ * however many writes ended with it, and lets go of the writes that ended, which the writes that
+ * the board's moves, new issues, and placements keep (`KEPT_WRITES`). A board's first read would
+ * otherwise not restart: the read again joins a read in flight while the board has no answer yet.
+ */
+export const syncBoardsWithWrites = (queryClient: QueryClient) => {
+  const writes = queryClient.getMutationCache()
+  return writes.subscribe((event) => {
     if (event.type !== "updated") return
     const [scope, org] = event.mutation.options.mutationKey ?? []
     if (scope !== BOARD_WRITE || typeof org !== "string") return
@@ -26,5 +99,383 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) =>
     if (!started && !ended) return
     const boards = { queryKey: everyBoardQueryKey(org) }
     void queryClient.cancelQueries(boards)
-    if (ended) void queryClient.invalidateQueries(boards)
+    if (!ended) return
+    void queryClient.invalidateQueries(boards)
+    for (const write of writes.findAll({ mutationKey: boardWriteKey(org) })) {
+      if (write.state.status !== "pending") writes.remove(write)
+    }
   })
+}
+
+/**
+ * Changes a cached board or plan without changing when the server answered it, which says whose
+ * plans are newest when two caches disagree (`project`). Nothing when it is not cached.
+ */
+export const editCached = <A>(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  edit: (data: A) => A,
+) => {
+  const readAt = queryClient.getQueryState(queryKey)?.dataUpdatedAt
+  queryClient.setQueryData<A>(
+    queryKey,
+    (data) => (data === undefined ? data : edit(data)),
+    readAt === undefined ? {} : { updatedAt: readAt },
+  )
+}
+
+/**
+ * `editCached` for every cached query that `filters` finds, but a board or plan that answered 404,
+ * which every view leaves out (`orgReads`): an edit would store its last answer as current again.
+ */
+const editEveryCached = <A>(
+  queryClient: QueryClient,
+  filters: QueryFilters,
+  edit: (data: A) => A,
+) => {
+  for (const { queryKey, state } of queryClient.getQueryCache().findAll(filters)) {
+    if (!isNotFound(state.error)) editCached(queryClient, queryKey, edit)
+  }
+}
+
+/**
+ * Shows a board move or new issue as the server answered it on every cached plan and board of the
+ * organization: in its column and at its rank on every board read that shows that column and its
+ * repository, by the settings it was listed under or by the board's newest settings, and off every
+ * other. A read so keeps every card its own settings show, or the views would take the card for
+ * one someone moved since (`project`), and a board whose newest settings read a repository that
+ * its read did not still holds the card, as a closed one that no plan lists. A move on its way
+ * shows on them by the same rules (`project`).
+ */
+export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
+  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
+    withBoardCard(plan, card),
+  )
+  const newest = newestBoardSettings(orgReads(queryClient, org))
+  const answer = new Map([[card.key, card]])
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
+    const shown = showsCard(read, card) || showsCard(newest(read), card)
+    const cards = withAnswers(read.cards, answer, () => shown)
+    return cards === read.cards ? read : { ...read, cards }
+  })
+  readAgainInFlight(queryClient, org)
+}
+
+/**
+ * Counts a comment the member added to the issue `key` on every cached plan and board of the
+ * organization, which all show the issue as its newest read has it.
+ */
+export const storeComment = (queryClient: QueryClient, org: string, key: string) => {
+  const counted = (card: BoardCard) => ({ ...card, comments: card.comments + 1 })
+  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
+    replaceItem(plan, key, counted),
+  )
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
+    replaceCard(board, key, counted),
+  )
+}
+
+/**
+ * Stores the settings the server answered a save of a board's settings with, which every view of
+ * the board shows from then on (`project`). The board's read keeps the settings it was listed
+ * under until the board is read again.
+ */
+export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: SavedBoard) =>
+  queryClient.setQueryData(savedBoardQueryKey(org, saved.id), saved)
+
+/** Shows a placement's stored plan on every cached plan and board of the organization. */
+export const storePlacement = (queryClient: QueryClient, org: string, result: PlanResult) => {
+  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
+    placedPlan(plan, result),
+  )
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
+    withCardPlan(board, result.key, result.plan),
+  )
+  readAgainInFlight(queryClient, org)
+}
+
+/**
+ * Starts again every read of the organization's boards and plans in flight. Its answer may predate
+ * a write the server has just stored, and it would land as the newest read and show the write's
+ * issue where it was before. A read that no page shows is let go, and the last write's end reads
+ * its board or plan again.
+ */
+const readAgainInFlight = (queryClient: QueryClient, org: string) => {
+  const reading = queryClient
+    .getQueryCache()
+    .findAll({ queryKey: everyBoardQueryKey(org), fetchStatus: "fetching" })
+  for (const { queryKey } of reading) {
+    void queryClient.cancelQueries({ queryKey, exact: true })
+    void queryClient.refetchQueries({ queryKey, exact: true })
+  }
+}
+
+/**
+ * The organization's cached boards, plans, and saved settings as the server answered them, and
+ * when. A board that answered 404 keeps its last answer in the cache, which nothing may act on.
+ */
+export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
+  const boards = new Map<string, Read<Board>>()
+  const plans = new Map<string, Read<Plan>>()
+  const saved = new Map<string, Read<SavedBoard>>()
+  for (const { queryKey, queryHash, state } of queryClient
+    .getQueryCache()
+    .findAll({ queryKey: everyBoardQueryKey(org) })) {
+    if (state.data === undefined || isNotFound(state.error)) continue
+    const id = String(queryKey.at(-1))
+    const readAt = state.dataUpdatedAt
+    if (queryHash === hashKey(boardQueryKey(org, id))) {
+      boards.set(id, { data: state.data as Board, readAt })
+    } else if (queryHash === hashKey(planQueryKey(org, id))) {
+      plans.set(id, { data: state.data as Plan, readAt })
+    } else if (queryHash === hashKey(savedBoardQueryKey(org, id))) {
+      saved.set(id, { data: state.data as SavedBoard, readAt })
+    }
+  }
+  return { boards, plans, saved }
+}
+
+/**
+ * How long a card move, new issue, or placement stays in the mutation cache once it ends: until
+ * the organization's last pending write ends (`syncBoardsWithWrites`). A write on its way rests
+ * on how each write made before it ended (`orgQueue`), however long it waits, as offline.
+ */
+const KEPT_WRITES = { gcTime: Number.POSITIVE_INFINITY } as const
+
+const isOrgWrite = (variables: unknown): variables is OrgWrite => {
+  const tag = (variables as { readonly _tag?: unknown } | undefined)?._tag
+  return tag === "Move" || tag === "Place" || tag === "Create"
+}
+
+/** The organization's writes as the mutation cache holds them, in the order the member made them. */
+export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
+  const pending: Array<OrgWrite> = []
+  const saving: Array<SettingsSave> = []
+  const failed = new Map<OrgWrite, Error>()
+  const unplaced: Array<OrgWrite> = []
+  const created = new Map<string, string>()
+  const settings = hashKey(settingsMutationKey(org))
+  for (const { options, state } of queryClient
+    .getMutationCache()
+    .findAll({ mutationKey: boardWriteKey(org) })) {
+    const { variables: write, status, error } = state
+    const key = options.mutationKey
+    if (status === "pending" && key !== undefined && hashKey(key) === settings) {
+      saving.push({ request: write as UpdateBoardRequest, after: pending.length })
+    }
+    if (!isOrgWrite(write)) continue
+    if (status === "pending") pending.push(write)
+    if (status === "error" && error !== null) failed.set(write, error)
+    if (status !== "success") continue
+    const answer = state.data as { readonly orderSaved?: boolean; readonly card?: BoardCard }
+    if (answer.orderSaved === false) unplaced.push(write)
+    if (write._tag === "Create" && answer.card !== undefined)
+      created.set(write.key, answer.card.key)
+  }
+  return { pending, saving, failed, unplaced, created }
+}
+
+/** The organization's writes on their way, in the order the member made them. */
+export const pendingWrites = (queryClient: QueryClient, org: string): ReadonlyArray<OrgWrite> =>
+  orgQueue(queryClient, org).pending
+
+/**
+ * Lets go of the cached reads of a board that is gone, deleted or answered 404 to a write, so no
+ * page offers a write on it from a read that predates the deletion. A read that a page shows is
+ * read again, and its 404 shows the missing board there and leaves it out of every view
+ * (`orgReads`).
+ */
+export const dropBoardReads = (queryClient: QueryClient, org: string, board: string) => {
+  for (const queryKey of [
+    boardQueryKey(org, board),
+    planQueryKey(org, board),
+    savedBoardQueryKey(org, board),
+  ]) {
+    queryClient.removeQueries({ queryKey, exact: true, type: "inactive" })
+    void queryClient.invalidateQueries({ queryKey, exact: true })
+  }
+}
+
+/**
+ * Sends a write, and lets go of the cached reads of the board it names when the server answers
+ * that the board is gone.
+ */
+const sendTo = async <A>(
+  queryClient: QueryClient,
+  write: { readonly org: string; readonly board: string },
+  send: () => Promise<A>,
+) => {
+  try {
+    return await send()
+  } catch (error) {
+    if (error instanceof RequestFailed && error.code === "board_not_found") {
+      dropBoardReads(queryClient, write.org, write.board)
+    }
+    throw error
+  }
+}
+
+/** The organization's cached boards and plans as they show now, with every write on its way. */
+export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
+  project(orgReads(queryClient, org), orgQueue(queryClient, org))
+
+/**
+ * Runs `undo` once no write of the organization is pending; otherwise `wait` says so and offers it
+ * again. Undo names the rank a card had, which the board can show where the server will put it
+ * only among ranks the server has stored, never among the ranks the writes on their way show.
+ */
+export const undoWhenSaved = (
+  queryClient: QueryClient,
+  org: string,
+  undo: () => void,
+  wait: (again: () => void) => void,
+) => {
+  const attempt = () => (writingBoards(queryClient, org) ? wait(attempt) : undo())
+  attempt()
+}
+
+/** How a board write reads a board or plan of the organization. */
+export type BoardReads = {
+  readonly board: (org: string, board: string) => Promise<Board>
+  readonly plan: (org: string, board: string) => Promise<Plan>
+}
+
+/**
+ * Reads again the organization's cached boards and plans that a page shows or that a write on its
+ * way was made on, and stores the answers: what the member sees, and what the writes on their way
+ * show over. Every other board and plan reads itself again when a page shows it, once no write is
+ * pending. The reads go past the query cache, so a write that starts meanwhile, which stops the
+ * organization's reads, does not stop these. A read that fails leaves its board or plan as it was.
+ */
+const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardReads) => {
+  readAgainInFlight(queryClient, org)
+  const madeOn = new Set(
+    pendingWrites(queryClient, org).map((write) =>
+      hashKey(
+        write._tag === "Place" ? planQueryKey(org, write.board) : boardQueryKey(org, write.board),
+      ),
+    ),
+  )
+  const cache = queryClient.getQueryCache()
+  const needed = (query: Query) => query.getObserversCount() > 0 || madeOn.has(query.queryHash)
+  const reading = [
+    ...cache.findAll(everyBoardOnly(org)).map((query) => ({
+      query,
+      read: () => reads.board(org, String(query.queryKey.at(-1))),
+    })),
+    ...cache.findAll({ queryKey: everyPlanQueryKey(org) }).map((query) => ({
+      query,
+      read: () => reads.plan(org, String(query.queryKey.at(-1))),
+    })),
+  ].filter(({ query }) => needed(query))
+  return Promise.allSettled(
+    reading.map(async ({ query, read }) => queryClient.setQueryData(query.queryKey, await read())),
+  )
+}
+
+/**
+ * What every card move of the organization shares, wherever it is made: it waits for the writes
+ * made before it, the Plan page's placements among them, then sends what the member made, never
+ * read from a cache (`sentMove`). It is not sent when an earlier move of the same card was not
+ * saved (`MoveSkipped`), or when it was dropped beside an issue whose move or placement made
+ * before it was not saved (`NeighbourNotSaved`). `send` makes the request; its answer comes back
+ * with the request, and says where the card was, which the move's Undo puts it back to. A move
+ * that Forgejo applied only in part changed the issue in ways the client cannot tell, so every
+ * cached board and plan of the organization that a page shows or a write on its way was made on is
+ * read again with `reads` before the write queued behind it starts.
+ */
+export const moveWrites = (
+  queryClient: QueryClient,
+  org: string,
+  send: (request: MoveCardRequest) => Promise<MoveCardResult>,
+  reads: BoardReads,
+) => ({
+  mutationKey: moveMutationKey(org),
+  scope: placeScope(org),
+  ...KEPT_WRITES,
+  mutationFn: async (write: MoveWrite) => {
+    const queue = orgQueue(queryClient, org)
+    const refused = refusal(write, queue)
+    if (refused !== undefined) throw refused
+    const request = sentMove(write, queue.created)
+    try {
+      return { ...(await sendTo(queryClient, write, () => send(request))), request }
+    } catch (error) {
+      if (error instanceof RequestFailed && error.code === "move_partly_applied") {
+        await readBoardsAgain(queryClient, org, reads)
+      }
+      throw error
+    }
+  },
+})
+
+/**
+ * What every placement of the organization shares: it waits for the writes made before it, the
+ * board's moves among them, then sends what the member made, never read from a cache
+ * (`sentPlacement`). It is not sent when it was dropped beside an issue whose move or placement
+ * made before it was not saved (`NeighbourNotSaved`).
+ */
+export const placeWrites = (
+  queryClient: QueryClient,
+  org: string,
+  send: (request: PlaceIssueRequest) => Promise<PlanResult>,
+) => ({
+  mutationKey: placeMutationKey(org),
+  scope: placeScope(org),
+  ...KEPT_WRITES,
+  mutationFn: async (write: PlaceWrite) => {
+    const queue = orgQueue(queryClient, org)
+    const refused = refusal(write, queue)
+    if (refused !== undefined) throw refused
+    return sendTo(queryClient, write, () => send(sentPlacement(write, queue.created)))
+  },
+})
+
+/**
+ * What every save of a board's settings shares, a column drag's among them: it goes in the
+ * organization's one queue with its moves, new issues, and placements, so the server has the saved
+ * settings, or the stored ones when the save fails, when a write the member made after it comes.
+ * Its answer is stored (`storeSavedBoard`, in the page's `onSuccess`) before that write starts.
+ * While it waits, every view of the board shows by the settings it sends (`project`). A board that
+ * is gone has its cached reads dropped (`dropBoardReads`).
+ */
+export const settingsWrites = (
+  queryClient: QueryClient,
+  org: string,
+  send: (request: UpdateBoardRequest) => Promise<SavedBoard>,
+) => ({
+  mutationKey: settingsMutationKey(org),
+  scope: placeScope(org),
+  mutationFn: (request: UpdateBoardRequest) => sendTo(queryClient, request, () => send(request)),
+})
+
+/**
+ * What every deletion of a board shares: it goes in the organization's one queue, after the writes
+ * the member made on the board before it. A board someone else deleted first has its cached reads
+ * dropped as well (`dropBoardReads`).
+ */
+export const boardDeletes = (
+  queryClient: QueryClient,
+  org: string,
+  send: (request: DeleteBoardRequest) => Promise<void>,
+) => ({
+  mutationKey: [...boardWriteKey(org), "delete"],
+  scope: placeScope(org),
+  mutationFn: (request: DeleteBoardRequest) => sendTo(queryClient, request, () => send(request)),
+})
+
+/**
+ * What every new issue of the organization shares: it waits for the writes made before it, then
+ * sends what the member made (`sentCreate`), which the server puts at the top of its column on the
+ * board as it is then.
+ */
+export const createWrites = (
+  queryClient: QueryClient,
+  org: string,
+  send: (request: CreateCardRequest) => Promise<CreateCardResult>,
+) => ({
+  mutationKey: [...boardWriteKey(org), "create"],
+  scope: placeScope(org),
+  ...KEPT_WRITES,
+  mutationFn: (write: CreateWrite) => sendTo(queryClient, write, () => send(sentCreate(write))),
+})

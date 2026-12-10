@@ -1,0 +1,315 @@
+import { describe, expect, it } from "vitest"
+import { RequestFailed } from "../src/client/api.ts"
+import { composerRepo } from "../src/client/board/board-view.ts"
+import {
+  type AfterCreateFailure,
+  afterCreateFailure,
+  askComposer,
+  composerTitles,
+  createdDetail,
+  createFailedNotice,
+  discardTitle,
+  dismissCreateFailure,
+  editOnBoard,
+  keepCreateFailure,
+  showingBoard,
+  takeComposerRequest,
+} from "../src/client/board/composer.ts"
+import { madeCreate } from "../src/client/board/writes.ts"
+import type { Board, BoardColumn } from "../src/shared/api.ts"
+
+const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
+const BLOCKED: BoardColumn = {
+  _tag: "Status",
+  key: "Status/Blocked",
+  title: "Blocked",
+  label: { id: 7, name: "Status/Blocked", color: "dc2626" },
+}
+const DONE: BoardColumn = { _tag: "Done", key: "done", title: "Done" }
+
+/** A board of acme over `repos` that shows `columns` of Todo, Blocked, and Done. */
+const boardShowing = (
+  columns: ReadonlyArray<BoardColumn>,
+  repos: ReadonlyArray<string> = ["web"],
+): Board => ({
+  org: "acme",
+  board: {
+    id: "k3x9q2m7",
+    name: "Design",
+    repos: [...repos],
+    unreadableRepos: 0,
+    columns: ["todo", "Status/Blocked", "done"],
+    hidden: [TODO, BLOCKED, DONE].filter((each) => !columns.includes(each)).map((each) => each.key),
+    version: 4,
+  },
+  viewerCanArrange: true,
+  columns: [...columns],
+  allColumns: [TODO, BLOCKED, DONE],
+  cards: [],
+  failedRepos: [],
+})
+
+const failedCreate = madeCreate(
+  { org: "acme", board: "k3x9q2m7" },
+  { repo: "web", title: "Fix the login", column: "Status/Blocked" },
+  "2026-11-09T12:00:00Z",
+)
+
+describe("the titles typed in composers", () => {
+  it("belong to the board and column they were typed in", () => {
+    // Round 16: drafts were kept by column only, so another board's composer showed the title.
+    const design = { org: "acme", board: "k3x9q2m7", column: "todo" }
+    composerTitles.edit(design, () => "Fix the login")
+
+    expect(composerTitles.read(design)).toBe("Fix the login")
+    expect(composerTitles.read({ ...design, board: "default" })).toBe("")
+    expect(composerTitles.read({ ...design, column: "Status/Blocked" })).toBe("")
+    expect(composerTitles.read({ ...design, org: "ACME" })).toBe("Fix the login")
+  })
+
+  it("make an edit once from the title as it is", () => {
+    const at = { org: "acme", board: "default", column: "Status/Blocked" }
+    composerTitles.edit(at, () => "Fix the login")
+    const seen: Array<string> = []
+
+    composerTitles.edit(at, (title) => {
+      seen.push(title)
+      return `${title} page`
+    })
+
+    expect(seen).toEqual(["Fix the login"])
+    expect(composerTitles.read(at)).toBe("Fix the login page")
+  })
+})
+
+describe("a title typed before drafts named their board", () => {
+  it("goes once to the first composer of its organization and column that opens", () => {
+    // Round 18: a tab open across the deploy kept the title under the organization and column, and
+    // the composer showed none.
+    const items = new Map([["tabulo.board.draft.acme.Status/Blocked", "Fix the login"]])
+    const storage = {
+      get length() {
+        return items.size
+      },
+      key: (index: number) => [...items.keys()][index] ?? null,
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        items.set(key, value)
+      },
+      removeItem: (key: string) => {
+        items.delete(key)
+      },
+    }
+    const global = globalThis as { sessionStorage?: typeof storage }
+    global.sessionStorage = storage
+    try {
+      const at = { org: "Acme", board: "q8w2e4r6", column: "Status/Blocked" }
+
+      expect(composerTitles.read({ ...at, column: "todo" })).toBe("")
+      expect(composerTitles.read(at)).toBe("Fix the login")
+      expect(composerTitles.read({ ...at, board: "z1x3c5v7" })).toBe("")
+      expect(composerTitles.read(at)).toBe("Fix the login")
+      expect(Object.fromEntries(items)).toEqual({
+        "tabulo.board.draft.acme/q8w2e4r6.Status/Blocked": "Fix the login",
+      })
+    } finally {
+      delete global.sessionStorage
+    }
+  })
+})
+
+describe("Discard of a title", () => {
+  it("takes back the notice that its new issue was not created, whose Edit has nothing to open", () => {
+    // Round 17: the notice stayed, and its Edit opened an empty composer.
+    const at = { org: "acme", board: "default", column: "todo" }
+    composerTitles.edit(at, () => "Fix the login")
+    const shown = new Set(["todo", "Status/Blocked"])
+    for (const column of shown) keepCreateFailure({ ...at, column }, () => shown.delete(column))
+
+    discardTitle(at)
+
+    expect(composerTitles.read(at)).toBe("")
+    expect([...shown]).toEqual(["Status/Blocked"])
+    dismissCreateFailure({ ...at, column: "Status/Blocked" })
+  })
+})
+
+describe("an Edit that asks for a composer", () => {
+  it("opens it where a page shows the board, and otherwise waits for the board to show", () => {
+    const at = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: "web" }
+
+    // On the Plan page or another board: the member goes to the board, which takes the request.
+    expect(askComposer(at)).toBe(false)
+    expect(takeComposerRequest({ org: "acme", board: "default" })).toBeNull()
+    expect(takeComposerRequest({ org: "Acme", board: "k3x9q2m7" })).toEqual(at)
+    expect(takeComposerRequest({ org: "acme", board: "k3x9q2m7" })).toBeNull()
+
+    // On the board itself: the page opens it in place.
+    const leave = showingBoard({ org: "acme", board: "k3x9q2m7" })
+    expect(askComposer(at)).toBe(true)
+    expect(takeComposerRequest({ org: "acme", board: "k3x9q2m7" })).toEqual(at)
+    leave()
+    expect(askComposer(at)).toBe(false)
+    takeComposerRequest(at)
+  })
+
+  it("restores the draft with the repository its new issue went to, or asks for one once it left", () => {
+    // Round 17: the draft took the repository remembered from another board's composer, or the
+    // only one left on the board, and Add created the issue where the member never sent it.
+    const asked = { org: "acme", board: "k3x9q2m7", column: "todo", repo: "web" }
+    const page = (repos: ReadonlyArray<string>) => ({
+      board: boardShowing([TODO, BLOCKED, DONE], repos),
+      canCreate: true,
+      filteredOut: false,
+    })
+
+    const opened = editOnBoard(asked, page(["api", "web"]))
+    expect(opened).toEqual({ _tag: "Open", column: "todo", repo: "web" })
+    // The member chose api in another board's composer since, which the composers remember.
+    expect(composerRepo(["api", "web"], asked.repo, "api")).toBe("web")
+
+    // A settings save took web off the board: the composer asks, and Add waits for a choice.
+    expect(editOnBoard(asked, page(["api"]))).toEqual(opened)
+    expect(composerRepo(["api"], asked.repo, "web")).toBeUndefined()
+  })
+
+  it("says why it cannot open the composer on the board as the page shows it", () => {
+    const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: "web" }
+    const page = { board: boardShowing([TODO, BLOCKED, DONE]), canCreate: true, filteredOut: false }
+
+    expect(editOnBoard(asked, { ...page, board: boardShowing([TODO, DONE]) })).toEqual({
+      _tag: "ColumnHidden",
+      title: "Blocked",
+    })
+    expect(editOnBoard(asked, { ...page, canCreate: false })).toEqual({ _tag: "TakesNoIssues" })
+    expect(editOnBoard(asked, { ...page, filteredOut: true })).toEqual({
+      _tag: "FilteredOut",
+      title: "Blocked",
+    })
+  })
+})
+
+describe("a failed new issue's notice", () => {
+  const edit = () => {}
+
+  it("offers Edit only where the board it was made on still shows its column, and says why not", () => {
+    expect(afterCreateFailure(boardShowing([TODO, BLOCKED, DONE]), "Status/Blocked", edit)).toEqual(
+      { _tag: "Edit", run: edit },
+    )
+    expect(afterCreateFailure(boardShowing([TODO, DONE]), "Status/Blocked", edit)).toEqual({
+      _tag: "ColumnGone",
+      column: "Blocked",
+    })
+    expect(afterCreateFailure(undefined, "Status/Blocked", edit)).toEqual({ _tag: "BoardGone" })
+
+    const failed = new RequestFailed(
+      "Forgejo did not respond; try again in a moment",
+      502,
+      undefined,
+    )
+    expect(
+      createFailedNotice(failed, failedCreate, { _tag: "ColumnGone", column: "Blocked" }),
+    ).toEqual({
+      tone: "error",
+      title: "Could not create the issue",
+      detail:
+        "Forgejo did not respond; try again in a moment. “Fix the login” was not created. The board no longer shows the Blocked column.",
+    })
+    expect(createFailedNotice(failed, failedCreate, { _tag: "BoardGone" })).toMatchObject({
+      detail: expect.stringContaining("The board it was made on is gone."),
+    })
+  })
+
+  it("offers no Edit when the server says the board hides the column, as for a deleted board", () => {
+    // Round 17: Edit only repeated that the board no longer shows the column.
+    const edit = { _tag: "Edit", run: () => {} } as const
+    const hidden = new RequestFailed(
+      "The board no longer shows the Blocked column",
+      409,
+      "column_hidden",
+    )
+    const repoOff = new RequestFailed("The board no longer shows web", 409, "off_board")
+
+    expect(createFailedNotice(hidden, failedCreate, edit)).toEqual({
+      tone: "warning",
+      title: "The board changed before the issue could be created",
+      detail: "The board no longer shows the Blocked column, so “Fix the login” was not created.",
+    })
+    expect(createFailedNotice(repoOff, failedCreate, edit).action).toEqual({
+      label: "Edit",
+      run: edit.run,
+    })
+  })
+
+  it("does not promise a board already read again when the column's label is gone", () => {
+    // Round 18: it said the board had been reloaded, which it is only once no write is on its way.
+    const changed = new RequestFailed("The board changed since it was loaded", 409, "board_changed")
+
+    expect(createFailedNotice(changed, failedCreate, { _tag: "Edit", run: edit })).toEqual({
+      tone: "warning",
+      title: "The board changed before the issue could be created",
+      detail:
+        "“Fix the login” was not created. The board reads itself again to show its columns as they are now.",
+    })
+  })
+
+  it("never carries an action that creates, whatever failed", () => {
+    // Round 15: the notice offered Retry beside the composer, and both created the issue.
+    const errors = [
+      new RequestFailed("Forgejo did not respond", 502, undefined),
+      new RequestFailed("Tabulo could not read web to find the end", 503, "board_read_failed"),
+      new RequestFailed("The board no longer shows web", 409, "off_board"),
+      new RequestFailed("The board no longer shows the Blocked column", 409, "column_hidden"),
+      new RequestFailed("There is no such board", 404, "board_not_found"),
+      new RequestFailed("The board changed since it was loaded", 409, "board_changed"),
+      new Error("Failed to fetch"),
+    ]
+    const afters: ReadonlyArray<AfterCreateFailure> = [
+      { _tag: "Edit", run: edit },
+      { _tag: "ColumnGone", column: "Blocked" },
+      { _tag: "BoardGone" },
+    ]
+    for (const error of errors) {
+      for (const after of afters) {
+        const { action } = createFailedNotice(error, failedCreate, after)
+        if (action !== undefined) expect(action).toEqual({ label: "Edit", run: edit })
+        if (after._tag !== "Edit") expect(action).toBeUndefined()
+      }
+    }
+  })
+})
+
+describe("a created issue's notice", () => {
+  const created = (key: string, orderSaved: boolean) => ({
+    card: {
+      key,
+      repo: key.slice(key.indexOf("/") + 1, key.indexOf("#")),
+      number: 12,
+      title: "Fix the login",
+      url: `https://forgejo.example/${key.replace("#", "/issues/")}`,
+      state: "open" as const,
+      labels: [],
+      assignees: [],
+      milestone: null,
+      author: { login: "ada", avatarUrl: "" },
+      comments: 0,
+      createdAt: "2026-11-09T12:00:00Z",
+      updatedAt: "2026-11-09T12:00:00Z",
+      closedAt: null,
+      column: "Status/Blocked",
+      plan: null,
+      readOnlyReason: null,
+    },
+    orderSaved,
+  })
+
+  it("says where the issue is when Forgejo created it under its repository's new name", () => {
+    expect(createdDetail(created("acme/web#12", true), failedCreate)).toBe("Fix the login")
+    expect(createdDetail(created("acme/web#12", false), failedCreate)).toBe(
+      "Its place at the top of the column was not saved, so it may show lower down.",
+    )
+    expect(createdDetail(created("acme/site#12", false), failedCreate)).toBe(
+      "It is in acme/site, the repository's new name, which this board does not show.",
+    )
+  })
+})

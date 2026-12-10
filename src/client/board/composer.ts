@@ -1,0 +1,302 @@
+import type { Board, CreateCardResult } from "../../shared/api.ts"
+import { RequestFailed } from "../api.ts"
+import { sentence } from "../format.ts"
+import { browserStorage } from "../stored-data.ts"
+import { columnDraftKey, drafts, titleDraftKey } from "./drafts.ts"
+import type { CreateWrite } from "./writes.ts"
+
+// The new-issue composer's state that outlives the board page: the titles typed in each column of
+// each board, the notices of new issues that were not created, and the Edit that takes the member
+// back to a composer.
+
+/** A composer: a column of a board, where the member types the titles of new issues. */
+export type ComposerAt = {
+  readonly org: string
+  readonly board: string
+  readonly column: string
+}
+
+const boardKey = ({ org, board }: Pick<ComposerAt, "org" | "board">) =>
+  `${org.toLowerCase()}/${board}`
+
+const keyOf = (at: ComposerAt) => titleDraftKey(at.org, at.board, at.column)
+
+/** The title of the column `key` of `board`, hidden or not. */
+export const columnTitle = (board: Board, key: string) =>
+  board.allColumns.find((column) => column.key === key)?.title ?? key
+
+/** Notifies a page that shows what changed. */
+const signal = () => {
+  const listeners = new Set<() => void>()
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    notify: () => {
+      for (const listener of listeners) listener()
+    },
+  }
+}
+
+const titlesChanged = signal()
+/** The titles typed, also where storage keeps no draft. */
+const typed = new Map<string, string>()
+let titlesVersion = 0
+
+/**
+ * The title kept for the organization and column of `at` before drafts named their board, which
+ * the first composer there without a title of its own takes: it becomes that composer's draft.
+ */
+const takeColumnDraft = (at: ComposerAt) => {
+  const kept = columnDraftKey(at.org, at.column)
+  const title = drafts.read(kept)
+  if (title === "") return ""
+  drafts.write(kept, "")
+  drafts.write(keyOf(at), title)
+  typed.set(keyOf(at), title)
+  return title
+}
+
+/**
+ * The titles typed in the composers, by board and column, kept while the tab is open (`drafts`).
+ * A title typed on one board never shows in another board's composer.
+ */
+export const composerTitles = {
+  read: (at: ComposerAt) => {
+    const title = typed.get(keyOf(at)) ?? drafts.read(keyOf(at))
+    return title === "" && !typed.has(keyOf(at)) ? takeColumnDraft(at) : title
+  },
+  /** Changes the title at `at` to what `edit` makes of it. */
+  edit: (at: ComposerAt, edit: (title: string) => string) => {
+    const next = edit(composerTitles.read(at))
+    drafts.write(keyOf(at), next)
+    typed.set(keyOf(at), next)
+    titlesVersion += 1
+    titlesChanged.notify()
+  },
+  subscribe: titlesChanged.subscribe,
+  /** Changes whenever a title does, for `useSyncExternalStore`. */
+  version: () => titlesVersion,
+}
+
+/**
+ * The notices that a new issue failed, by its composer. Sending from that composer again takes
+ * its notice back, also once the board that showed it is gone.
+ */
+const failures = new Map<string, () => void>()
+
+/** Takes back the notice that a new issue from the composer at `at` was not created. */
+export const dismissCreateFailure = (at: ComposerAt) => {
+  failures.get(keyOf(at))?.()
+  failures.delete(keyOf(at))
+}
+
+/** Keeps `dismiss`, which takes back the notice that a new issue from `at` was not created. */
+export const keepCreateFailure = (at: ComposerAt, dismiss: () => void) => {
+  dismissCreateFailure(at)
+  failures.set(keyOf(at), dismiss)
+}
+
+/**
+ * Throws away the title typed at `at`, as Discard does, and with it the notice that its new issue
+ * was not created, whose Edit would open an empty composer.
+ */
+export const discardTitle = (at: ComposerAt) => {
+  composerTitles.edit(at, () => "")
+  dismissCreateFailure(at)
+}
+
+/**
+ * What a failed new issue's Edit asks its board for: the composer it was made in, with the
+ * repository it went to, which the draft keeps whatever the member chose in another composer.
+ */
+export type ComposerRequest = ComposerAt & { readonly repo: string }
+
+const requestsChanged = signal()
+let request: ComposerRequest | null = null
+/** How many pages show each board now. */
+const shown = new Map<string, number>()
+
+/**
+ * Says that a page shows the board `on` until the function it answers runs, so an Edit opens the
+ * composer there without taking the member anywhere.
+ */
+export const showingBoard = (on: Pick<ComposerAt, "org" | "board">) => {
+  const key = boardKey(on)
+  shown.set(key, (shown.get(key) ?? 0) + 1)
+  return () => {
+    const left = (shown.get(key) ?? 1) - 1
+    if (left === 0) shown.delete(key)
+    else shown.set(key, left)
+  }
+}
+
+/**
+ * Asks the board of `asked` to open its composer, as a failed new issue's Edit does. Answers
+ * whether a page shows that board now; otherwise the member goes there, and the board opens the
+ * composer once it shows.
+ */
+export const askComposer = (asked: ComposerRequest) => {
+  request = asked
+  requestsChanged.notify()
+  return shown.has(boardKey(asked))
+}
+
+/** The composer an Edit asked for, for `useSyncExternalStore`. */
+export const composerRequests = {
+  subscribe: requestsChanged.subscribe,
+  current: () => request,
+}
+
+/**
+ * Takes the composer an Edit asked for on the board `on`, so it opens once: null when none was
+ * asked for there.
+ */
+export const takeComposerRequest = (
+  on: Pick<ComposerAt, "org" | "board">,
+): ComposerRequest | null => {
+  if (request === null || boardKey(request) !== boardKey(on)) return null
+  const taken = request
+  request = null
+  return taken
+}
+
+/**
+ * What an Edit does on the page that shows the board it asked for, as the page shows `board`: it
+ * opens the composer of the new issue's column with the repository the new issue went to, which
+ * the composer asks the member to replace once the board no longer takes it (`composerRepo`); or
+ * it says why it cannot open there.
+ */
+export type EditOnBoard =
+  | { readonly _tag: "Open"; readonly column: string; readonly repo: string }
+  | { readonly _tag: "ColumnHidden"; readonly title: string }
+  | { readonly _tag: "TakesNoIssues" }
+  | { readonly _tag: "FilteredOut"; readonly title: string }
+
+export const editOnBoard = (
+  asked: ComposerRequest,
+  page: { readonly board: Board; readonly canCreate: boolean; readonly filteredOut: boolean },
+): EditOnBoard => {
+  const title = columnTitle(page.board, asked.column)
+  if (!page.board.columns.some((column) => column.key === asked.column)) {
+    return { _tag: "ColumnHidden", title }
+  }
+  if (!page.canCreate) return { _tag: "TakesNoIssues" }
+  if (page.filteredOut) return { _tag: "FilteredOut", title }
+  return { _tag: "Open", column: asked.column, repo: asked.repo }
+}
+
+const local = browserStorage("localStorage")
+const repoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase()}`
+
+/**
+ * The repository the member last sent a new issue to or chose in a composer of `org`, which the
+ * composers offer first. Remembering it is a convenience: storage can be missing or refuse writes.
+ */
+export const rememberedComposerRepo = {
+  read: (org: string) => local.read(repoKey(org)),
+  write: (org: string, repo: string) => local.write(repoKey(org), repo),
+}
+
+/**
+ * What a failed new issue's notice offers: Edit, which takes the member to its composer with its
+ * title where the board it was made on still shows its column, or why it cannot.
+ */
+export type AfterCreateFailure =
+  | { readonly _tag: "Edit"; readonly run: () => void }
+  | { readonly _tag: "ColumnGone"; readonly column: string }
+  | { readonly _tag: "BoardGone" }
+
+/**
+ * What a new issue's notice offers once it failed, given `board`, the board it was made on as the
+ * page shows it now, or undefined once it is gone. `edit` opens the composer of `column` there.
+ */
+export const afterCreateFailure = (
+  board: Board | undefined,
+  column: string,
+  edit: () => void,
+): AfterCreateFailure => {
+  if (board === undefined) return { _tag: "BoardGone" }
+  if (board.columns.some((each) => each.key === column)) return { _tag: "Edit", run: edit }
+  return { _tag: "ColumnGone", column: columnTitle(board, column) }
+}
+
+/**
+ * What the notice of a created issue says below its title: the title itself, or why the board does
+ * not show the issue first in its column, which the member made it to do. Forgejo creates an issue
+ * whose repository was renamed or transferred since in the repository under its new name, which
+ * the board no longer shows; any other new issue without a plan may show lower down.
+ */
+export const createdDetail = ({ card, orderSaved }: CreateCardResult, write: CreateWrite) => {
+  if (orderSaved) return card.title
+  const repo = card.key.slice(0, card.key.lastIndexOf("#"))
+  if (repo !== `${write.org}/${write.repo}`.toLowerCase()) {
+    return `It is in ${repo}, the repository's new name, which this board does not show.`
+  }
+  return "Its place at the top of the column was not saved, so it may show lower down."
+}
+
+/** A notice about a new issue that was not created, as the toast shows it. */
+export type CreateFailedNotice = {
+  readonly tone: "warning" | "error"
+  readonly title: string
+  readonly detail: string
+  readonly action?: { readonly label: string; readonly run: () => void }
+}
+
+const refusedWith = (error: Error, code: string) =>
+  error instanceof RequestFailed && error.code === code
+
+/**
+ * What the board says when a new issue was not created. Its title stays in its composer, the one
+ * place the member makes it again from, which Edit opens (`after`); the notice itself never
+ * creates.
+ */
+export const createFailedNotice = (
+  error: Error,
+  { title }: CreateWrite,
+  after: AfterCreateFailure,
+): CreateFailedNotice => {
+  const edit = after._tag === "Edit" ? { action: { label: "Edit", run: after.run } } : {}
+  // A settings save took the issue's repository or column off the board after the member made it,
+  // which the message names. Edit then asks for another repository.
+  const offBoard = {
+    tone: "warning",
+    title: "The board changed before the issue could be created",
+    detail: `${error.message}, so “${title}” was not created.`,
+  } as const
+  if (refusedWith(error, "off_board")) return { ...offBoard, ...edit }
+  // A hidden column shows no composer, so there is nothing to edit.
+  if (refusedWith(error, "column_hidden")) return offBoard
+  if (refusedWith(error, "board_not_found")) {
+    return {
+      tone: "warning",
+      title: "The board is gone",
+      detail: `Someone deleted it meanwhile, so “${title}” was not created.`,
+    }
+  }
+  // The column's status label is gone. The board reads itself again once no write is on its way,
+  // which may be after this notice.
+  if (refusedWith(error, "board_changed")) {
+    return {
+      tone: "warning",
+      title: "The board changed before the issue could be created",
+      detail: `“${title}” was not created. The board reads itself again to show its columns as they are now.`,
+    }
+  }
+  const gone =
+    after._tag === "ColumnGone"
+      ? ` The board no longer shows the ${after.column} column.`
+      : after._tag === "BoardGone"
+        ? " The board it was made on is gone."
+        : ""
+  return {
+    tone: "error",
+    title: "Could not create the issue",
+    detail: `${sentence(error.message)} “${title}” was not created.${gone}`,
+    ...edit,
+  }
+}

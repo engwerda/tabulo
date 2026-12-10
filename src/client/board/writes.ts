@@ -1,0 +1,496 @@
+import type {
+  Board,
+  BoardCard,
+  CreateCardRequest,
+  MoveCardRequest,
+  MoveCardResult,
+  PlaceIssueRequest,
+  Plan,
+  PlanItem,
+  UpdateBoardRequest,
+} from "../../shared/api.ts"
+import { type Placement, resolvePlace } from "../plan/plan-view.ts"
+import { type CardMove, isNewIssue, NEW_ISSUE_PREFIX } from "./board-view.ts"
+
+// A write on its way, from when the member makes it to what it sends when its turn comes: card
+// moves, new issues, and Plan page placements, which share one queue per organization.
+
+/**
+ * A write on its way that changes the organization's one order: a card move, a new issue, or a
+ * Plan page placement. They go in one queue per organization, in the order the member made them.
+ */
+export type OrgWrite = MoveWrite | CreateWrite | PlaceWrite
+
+/** A save of a board's settings on its way, which the member made after the first `after` writes. */
+export type SettingsSave = { readonly request: UpdateBoardRequest; readonly after: number }
+
+/** The organization's writes as the client holds them. */
+export type OrgQueue = {
+  /** The writes on their way, in the order the member made them. */
+  readonly pending: ReadonlyArray<OrgWrite>
+  /**
+   * The saves of board settings on their way, in the order the member made them, each after the
+   * writes of `pending` that the member made before it.
+   */
+  readonly saving: ReadonlyArray<SettingsSave>
+  /** The writes that ended without being saved, with why. */
+  readonly failed: ReadonlyMap<OrgWrite, Error>
+  /** The moves and new issues that were saved without their place in the order. */
+  readonly unplaced: ReadonlyArray<OrgWrite>
+  /** The key each saved new issue got, by the key it showed under before. */
+  readonly created: ReadonlyMap<string, string>
+}
+
+/** `key`, or the key the new issue it names got once the server answered. */
+const savedKey = (key: string | null, created: ReadonlyMap<string, string>) =>
+  key === null ? key : (created.get(key) ?? key)
+
+/** A drop's neighbours with the keys new issues got in place of the keys they showed under. */
+const savedNeighbours = <
+  T extends { readonly afterKey: string | null; readonly beforeKey: string | null },
+>(
+  drop: T,
+  created: ReadonlyMap<string, string>,
+): T => ({
+  ...drop,
+  afterKey: savedKey(drop.afterKey, created),
+  beforeKey: savedKey(drop.beforeKey, created),
+})
+
+/**
+ * The move that puts a card back where a move's answer says it was (`was`): a planned card at its
+ * rank, which takes it back among the plans of other columns and the backlog too. Nothing takes an
+ * issue back out of the plan, so one that had no plan lands at the bottom of its column, as a drop
+ * among the column's cards without a plan does.
+ */
+export const undoMove = (key: string, was: MoveCardResult["was"]): CardMove => ({
+  key,
+  toColumn: was.column,
+  target: was.rank === null ? { _tag: "End", end: "bottom" } : { _tag: "Rank", rank: was.rank },
+})
+
+/**
+ * How a move was made: by the member on the board, or by Undo or Retry on a notice, which go from
+ * the column their notice names. Retry of an Undo is an Undo.
+ */
+export type MoveOrigin = "board" | "undo" | "retry"
+
+/**
+ * A card move on its way to the server, as the member made it on `board`: the card, the column the
+ * member saw it in, and where they put it. What it sends comes from it and the writes made before
+ * it, never from a cache (`sentMove`), so the server finds an end of a column on the board as it
+ * is when the move comes, and refuses a move the board no longer takes.
+ */
+export type MoveWrite = {
+  readonly _tag: "Move"
+  readonly org: string
+  /** The board it was made on. */
+  readonly board: string
+  readonly repo: string
+  readonly number: number
+  /** The column the member saw the card in, which the server checks Forgejo still has. */
+  readonly fromColumn: string
+  readonly cardMove: CardMove
+  /** When it was made, which a move to Done shows as the card's close until the server answers. */
+  readonly madeAt: string
+  /** How it was made. An Undo offers no Undo of its own. */
+  readonly origin: MoveOrigin
+  /**
+   * The organization's writes that were on their way when it was made, in the order they were
+   * made. Where the board showed the card and its neighbours rests on them.
+   */
+  readonly ahead: ReadonlyArray<OrgWrite>
+}
+
+/**
+ * What a move names: the board it is made on, the issue, the column the member saw the card in,
+ * and where it goes. Undo and Retry make theirs from what their notice names, never from what the
+ * board shows: Undo from the column the server put the card in, Retry from the column the failed
+ * move went from. So they go whether or not the board shows the card, and the server refuses them
+ * when someone moved or closed the card since.
+ */
+export type IssueMove = Pick<
+  MoveWrite,
+  "org" | "board" | "repo" | "number" | "fromColumn" | "cardMove"
+>
+
+/** The move `cardMove` of `card` on the board `on`, from the column `card` is in. */
+export const issueMove = (
+  on: { readonly org: string; readonly board: string },
+  card: Pick<BoardCard, "repo" | "number" | "column">,
+  cardMove: CardMove,
+): IssueMove => ({
+  org: on.org,
+  board: on.board,
+  repo: card.repo,
+  number: card.number,
+  fromColumn: card.column,
+  cardMove,
+})
+
+/**
+ * The move a member makes of a card `board` shows, which shows the writes on their way. Undefined
+ * when the board does not show the card, or shows a new issue that has no number yet.
+ */
+export const boardMove = (board: Board, cardMove: CardMove): IssueMove | undefined => {
+  const card = board.cards.find((each) => each.key === cardMove.key)
+  if (card === undefined || isNewIssue(card.key)) return undefined
+  return issueMove({ org: board.org, board: board.board.id }, card, cardMove)
+}
+
+/**
+ * A move the member makes on the board, from the column `shown`, the board as the member sees it,
+ * has the card in. A hold may keep that board from before someone else moved the card, so the
+ * server refuses a move made on a layout that is out of date. Undo and Retry never go through it:
+ * they go from the column their notice names (`undoMove`, `retryMove`), so the server refuses them
+ * when someone moved or closed the card since.
+ */
+export const seenFrom = (move: IssueMove, shown: Board | undefined): IssueMove => {
+  const card = shown?.cards.find((each) => each.key === move.cardMove.key)
+  return card === undefined ? move : { ...move, fromColumn: card.column }
+}
+
+/** The move a member makes while the organization's writes `ahead` are on their way. */
+export const madeMove = (
+  move: IssueMove,
+  made: {
+    readonly ahead: ReadonlyArray<OrgWrite>
+    readonly origin: MoveOrigin
+    readonly madeAt: string
+  },
+): MoveWrite => ({
+  _tag: "Move",
+  ...move,
+  madeAt: made.madeAt,
+  origin: made.origin,
+  ahead: made.ahead,
+})
+
+/**
+ * The member's moves of the same card that were on their way when `write` was made on the board,
+ * which showed the card where they put it. Undo and Retry rest on none: they go from the column
+ * their notice names, whatever moves of the card wait before them.
+ */
+const earlierMoves = (write: MoveWrite) =>
+  write.origin !== "board"
+    ? []
+    : write.ahead.filter(
+        (earlier): earlier is MoveWrite =>
+          earlier._tag === "Move" && earlier.cardMove.key === write.cardMove.key,
+      )
+
+/**
+ * Whether a later move of the same card, made on top of `write`, is among `pending`. It is not
+ * sent when `write` fails, and its notice tells how both went.
+ */
+export const movedAgain = (write: MoveWrite, pending: ReadonlyArray<OrgWrite>) =>
+  pending.some((later) => later._tag === "Move" && earlierMoves(later).includes(write))
+
+/** `write` naming the keys new issues got, where it was dropped beside one before it had one. */
+const savedMove = (write: MoveWrite, created: ReadonlyMap<string, string>): MoveWrite => {
+  const { target } = write.cardMove
+  if (target._tag !== "Between") return write
+  return { ...write, cardMove: { ...write.cardMove, target: savedNeighbours(target, created) } }
+}
+
+/**
+ * What a move sends when its turn comes: the member's move, naming the keys new issues got
+ * (`created`), from the column the member's last earlier move of the card put it in, or else the
+ * column it names: the one the member saw the card in, or for Undo and Retry the one their notice
+ * names. An end of a column goes as an end, which the server finds on the board as it is then.
+ */
+export const sentMove = (
+  write: MoveWrite,
+  created: ReadonlyMap<string, string>,
+): MoveCardRequest => {
+  const { cardMove } = savedMove(write, created)
+  return {
+    org: write.org,
+    board: write.board,
+    repo: write.repo,
+    number: write.number,
+    fromColumn: earlierMoves(write).at(-1)?.cardMove.toColumn ?? write.fromColumn,
+    toColumn: cardMove.toColumn,
+    place: cardMove.target,
+  }
+}
+
+/**
+ * A new issue on its way to the server, made on `board` to go first in its column. It shows under
+ * `key` until the server answers with its number.
+ */
+export type CreateWrite = {
+  readonly _tag: "Create"
+  readonly key: string
+  readonly org: string
+  readonly board: string
+  readonly repo: string
+  readonly title: string
+  readonly column: string
+  /** When it was made, which shows as the issue's creation until the server answers. */
+  readonly madeAt: string
+}
+
+/** The new issue a member makes in a column of `on`, a board, which goes first in the column. */
+export const madeCreate = (
+  on: { readonly org: string; readonly board: string },
+  issue: { readonly repo: string; readonly title: string; readonly column: string },
+  madeAt: string,
+): CreateWrite => ({
+  _tag: "Create",
+  key: `${NEW_ISSUE_PREFIX}${crypto.randomUUID()}`,
+  org: on.org,
+  board: on.board,
+  repo: issue.repo,
+  title: issue.title,
+  column: issue.column,
+  madeAt,
+})
+
+/**
+ * What a new issue sends when its turn comes: its board, repository, title, and column. The server
+ * puts it at the top of the column on the board as it is then.
+ */
+export const sentCreate = ({
+  org,
+  board,
+  repo,
+  title,
+  column,
+}: CreateWrite): CreateCardRequest => ({
+  org,
+  board,
+  repo,
+  title,
+  column,
+})
+
+/**
+ * Whether a new issue made with the composer of `column` on `board` is on its way among `pending`.
+ * The composer then waits for the server's answer and sends nothing more, so its title goes once.
+ */
+export const sendingFrom = (pending: ReadonlyArray<OrgWrite>, board: string, column: string) =>
+  pending.some(
+    (write) => write._tag === "Create" && write.board === board && write.column === column,
+  )
+
+/**
+ * What a composer holds once the server created the new issue `title` it sent: nothing while it
+ * still holds that title, and the member's newer text otherwise. A new issue that failed leaves
+ * its title in the composer, the one place the member makes it again from.
+ */
+export const draftAfterCreate = (draft: string, title: string) =>
+  draft.trim() === title ? "" : draft
+
+/** A Plan page placement on its way to the server, as the member made it on the plan of `board`. */
+export type PlaceWrite = {
+  readonly _tag: "Place"
+  readonly org: string
+  readonly board: string
+  readonly placement: Placement
+  /** The issue as the member saw it. */
+  readonly shown: PlanItem
+  /**
+   * The organization's writes that were on their way when the member made this one, among which
+   * the page showed the issues it was placed beside.
+   */
+  readonly ahead: ReadonlyArray<OrgWrite>
+}
+
+/**
+ * Whether a later placement of the same issue is on its way, so that one decides where the issue
+ * ends and a failure of `write` needs no notice. An organization's writes go one at a time, so
+ * every other placement of the issue in `pending` was made after `write`.
+ */
+export const placedAgain = (write: PlaceWrite, pending: ReadonlyArray<OrgWrite>) =>
+  pending.some(
+    (other) =>
+      other !== write && other._tag === "Place" && other.placement.key === write.placement.key,
+  )
+
+/**
+ * What a placement names: the board whose plan it is made on, the issue as the member saw it, and
+ * where it goes. Retry makes its own from the failed placement, never from what the plan shows,
+ * so it goes whether or not the plan lists the issue, and the server decides.
+ */
+export type IssuePlacement = Pick<PlaceWrite, "org" | "board" | "shown" | "placement">
+
+/**
+ * The placement a member makes on `plan`, which shows the writes on their way. Undefined when the
+ * plan does not list the issue, the issue is new and has no number yet, or the placement does not
+ * fit the plan as the member sees it.
+ */
+export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement | undefined => {
+  const shown = plan.items.find((item) => item.key === placement.key)
+  if (shown === undefined || isNewIssue(shown.key) || resolvePlace(plan, placement) === undefined) {
+    return undefined
+  }
+  return { org: plan.org, board: plan.board.id, shown, placement }
+}
+
+/** The placement a member makes while the organization's writes `ahead` are on their way. */
+export const madePlacement = (
+  placement: IssuePlacement,
+  ahead: ReadonlyArray<OrgWrite>,
+): PlaceWrite => ({ _tag: "Place", ...placement, ahead })
+
+/** `write` naming the keys new issues got, where it was dropped beside one before it had one. */
+const savedPlacement = (write: PlaceWrite, created: ReadonlyMap<string, string>): PlaceWrite => {
+  const { target } = write.placement
+  if (target._tag !== "Between") return write
+  return { ...write, placement: { ...write.placement, target: savedNeighbours(target, created) } }
+}
+
+/**
+ * What a placement sends when its turn comes: the member's placement, naming the keys new issues
+ * got (`created`). An end of the backlog goes as an end, which the server finds on the board's plan
+ * as it is then.
+ */
+export const sentPlacement = (
+  write: PlaceWrite,
+  created: ReadonlyMap<string, string>,
+): PlaceIssueRequest => {
+  const { placement, shown } = savedPlacement(write, created)
+  return {
+    org: write.org,
+    board: write.board,
+    repo: shown.repo,
+    number: shown.number,
+    fromSprint: shown.plan?.sprint ?? null,
+    toSprint: null,
+    place: placement.target,
+  }
+}
+
+/**
+ * What Retry of a failed move makes again: the member's move, beside the issues it was sent beside,
+ * a new issue under the key the server gave it (`created`), from the column it went from. A move
+ * that was not sent after an earlier move of its card failed goes from where that move found the
+ * card. Made as the move fails, since the queue lets go of those keys once no write is pending.
+ */
+export const retryMove = (
+  write: MoveWrite,
+  error: Error,
+  created: ReadonlyMap<string, string>,
+): IssueMove => {
+  const { org, board, repo, number, cardMove } = savedMove(write, created)
+  const from = sentMove(error instanceof MoveSkipped ? error.after : write, created).fromColumn
+  return { org, board, repo, number, fromColumn: from, cardMove }
+}
+
+/** What Retry of a failed placement makes again, as `retryMove` does for a move. */
+export const retryPlacement = (
+  write: PlaceWrite,
+  created: ReadonlyMap<string, string>,
+): IssuePlacement => {
+  const { org, board, shown, placement } = savedPlacement(write, created)
+  return { org, board, shown, placement }
+}
+
+/**
+ * `write` as it shows once the new issues it was dropped beside have their keys: the projection
+ * places it among the cards the server answered with those keys.
+ */
+export const withSavedKeys = (write: OrgWrite, created: ReadonlyMap<string, string>): OrgWrite =>
+  write._tag === "Move"
+    ? savedMove(write, created)
+    : write._tag === "Place"
+      ? savedPlacement(write, created)
+      : write
+
+/** The issue a write moves, places, or creates, under the key it shows with until it is saved. */
+export const writtenKey = (write: OrgWrite) =>
+  write._tag === "Move"
+    ? write.cardMove.key
+    : write._tag === "Place"
+      ? write.placement.key
+      : write.key
+
+/** What a notice says about a write that was not sent because its neighbour's was not saved. */
+export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
+  const issue =
+    neighbour._tag === "Move"
+      ? `${neighbour.repo}#${neighbour.number}`
+      : neighbour._tag === "Place"
+        ? `${neighbour.shown.repo}#${neighbour.shown.number}`
+        : `the new issue “${neighbour.title}”`
+  return outcome === "failed"
+    ? `It was placed next to ${issue}, which could not be saved.`
+    : `It was placed next to ${issue}, whose place in the column was not saved.`
+}
+
+/**
+ * The write that a drop no longer fits beside: the last of the organization's writes that were on
+ * their way when `write` was made, among those `unsaved` holds for, that moved, placed, or created
+ * an issue `write` was dropped beside. The page showed that issue where its write would have put
+ * it, so `write` is not sent. Undefined for a write to an end, which takes its neighbours when it
+ * is sent, or when no neighbour's write went unsaved.
+ */
+const unsavedNeighbour = (
+  write: MoveWrite | PlaceWrite,
+  unsaved: (earlier: OrgWrite) => boolean,
+): OrgWrite | undefined => {
+  const target = write._tag === "Move" ? write.cardMove.target : write.placement.target
+  if (target._tag !== "Between") return undefined
+  const beside = [target.afterKey, target.beforeKey]
+  return write.ahead.findLast((earlier) => unsaved(earlier) && beside.includes(writtenKey(earlier)))
+}
+
+/**
+ * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
+ * made before it ended. A move made on the board is not sent after an earlier move of its card
+ * failed, since the board showed the card where that move put it (`MoveSkipped`); Undo and Retry
+ * rest on no earlier move. A move or placement is not sent
+ * when it was dropped beside an issue whose own write, made before it, failed or was saved without
+ * its place, since the page showed that issue where it is not (`NeighbourNotSaved`). The
+ * projection leaves out what this refuses, so a refused write shows where it stays as soon as the
+ * write it rests on ends.
+ */
+export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
+  if (write._tag === "Create") return undefined
+  if (write._tag === "Move") {
+    const after = earlierMoves(write).find((earlier) => failed.has(earlier))
+    const reason = after === undefined ? undefined : failed.get(after)
+    if (after !== undefined && reason !== undefined) return new MoveSkipped(after, reason)
+  }
+  const neighbour = unsavedNeighbour(
+    write,
+    (earlier) => failed.has(earlier) || unplaced.includes(earlier),
+  )
+  if (neighbour === undefined) return undefined
+  return new NeighbourNotSaved(neighbour, failed.has(neighbour) ? "failed" : "unplaced")
+}
+
+/**
+ * A move or placement that was not sent because it was dropped beside an issue whose own write,
+ * made before it, was not saved, so the page showed that issue where it is not.
+ */
+export class NeighbourNotSaved extends Error {
+  /** The neighbour's write that was not saved. */
+  readonly neighbour: OrgWrite
+  /** Whether the neighbour's write failed, or was saved without its place in the order. */
+  readonly outcome: "failed" | "unplaced"
+
+  constructor(neighbour: OrgWrite, outcome: "failed" | "unplaced") {
+    super("A neighbour's move was not saved")
+    this.neighbour = neighbour
+    this.outcome = outcome
+  }
+}
+
+/**
+ * A move that was not sent because an earlier move of the same card, which the board showed it
+ * after, was not saved. A move skipped in turn names the move that failed first.
+ */
+export class MoveSkipped extends Error {
+  /** The earlier move that failed. */
+  readonly after: MoveWrite
+  /** Why the server did not save it. */
+  readonly reason: Error
+
+  constructor(after: MoveWrite, reason: Error) {
+    super("An earlier move of the card was not saved")
+    this.after = reason instanceof MoveSkipped ? reason.after : after
+    this.reason = reason instanceof MoveSkipped ? reason.reason : reason
+  }
+}

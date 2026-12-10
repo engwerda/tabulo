@@ -35,13 +35,17 @@ major version.
 - Outbound HTTP goes through the `fetch` passed to `createApp`. Tests pass the fake Forgejo
   from `test/fake-forgejo.ts`. Never mock Tabulo's own modules.
 - Time comes from Effect's `Clock`. Tests that depend on time or waiting pass the fake clock
-  from `test/fake-clock.ts` to `tabulo()`, never real sleeps or timeouts.
+  from `test/fake-clock.ts` to `tabulo()`, never real sleeps or timeouts. The client's writes in
+  `test/org-client.ts` run TanStack Query's timers only when a test calls `passTime`.
 - `SessionStore` owns token encryption. Nothing else reads or writes token columns.
 - `boardLayout(statusScope, orgLabels, plan)` in `src/worker/board.ts` is the one place that
   decides the columns and an issue's column. A board passes its column order and hidden keys as
-  the plan; moves, new issues, card edits, and issue options pass `UNORDERED`, and epics pass the
-  default board's order without hiding anything. `CardRanks` in `src/worker/card-ranks.ts` owns
-  the `card_ranks` table.
+  the plan, and so do moves, new issues, and placements, which name their board; card edits and
+  issue options pass `UNORDERED`, and epics pass the default board's order without hiding
+  anything. A board orders its cards by the plan:
+  `loadBoard` reads one `plansOf` for the cards it answers and writes nothing, and `moveCard` and
+  `createCard` place plans through `PlanStore`. `card_ranks` stays in the schema, unread and
+  unwritten, until #29 drops it, because a migration runs before the Worker deploys.
 - `parseEpicChildren` and `parseEpicParents` in `src/worker/epic-links.ts` own the epic link
   grammar; `referenceOf` is the only parser of a reference.
 - `BoardStore` in `src/worker/board-store.ts` owns the `boards` table. Its writes compare and
@@ -62,52 +66,172 @@ major version.
   all of a stored table or index, or every plan of an organization. Change a statement's file
   and its constant together, and run `docs/planning/sql/run-checks.sh`.
 - Plan reads and writes live in `src/worker/plan.ts`. `planTarget` is the one check every plan
-  write makes before it writes: membership, the issue read as the user, and its repository's
-  current name. Every Forgejo read comes before the one D1 write.
+  write makes before it writes: the board it names and membership, the issue read as the user,
+  its repository's current name, and that the board reads that repository. A placement also
+  refuses a closed issue (`issue_closed`); a neighbour counts by whether its list holds it. Every
+  Forgejo read comes before the one D1 write. `placementRank` in `src/worker/plan-store.ts` is the
+  one rule that ranks a drop, for plan placements and board moves alike, and `readShownIssue` in
+  `src/worker/board.ts` is the one read of a drop's neighbour.
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
   `readBoardRepos` in `src/worker/board-read.ts` makes a board's per-repository reads, so every
-  reader of a board treats renamed, unreadable, and failed repositories alike.
-- Board writes live in `src/worker/board.ts`. `moveCard` and `createCard` check organization
-  membership before any Forgejo write; the card edits (`setAssignee`, `setLabel`,
-  `setMilestone`, `addComment`) refuse archived repositories and let Forgejo decide the rest.
-  Ranks are stored only after the writes succeed.
-- `src/shared/card-order.ts` holds the card order rules (sorting and the rank of a drop) that
-  the server and the client's optimistic update share.
-- `src/client/board/board-view.ts` holds the client's pure board logic (column order, filters,
-  drop neighbours, the rollback of a failed move, `heldBoard` with `nextHold`, which keep the
-  layout still while the person uses the board, and `nextSeen`, which decides what screen readers
-  hear as it lands), and `board-settings.ts` the board settings dialog's (the draft, its
-  requests, and the rebase after a 409). The column drag on the board builds its order there
-  too, with `dropColumn`, `placeColumnAsIn` for Undo and Retry, and `withColumnOrder`.
-  `src/client/plan/plan-view.ts` holds the Plan page's: its lists (`planLists`), a drop's place
-  and neighbours (`dropIndex`, `dropNeighbours`), the optimistic placement (`applyPlace`, ranked
-  with `rankBetween` as the server ranks it), the placements on their way (`queuedPlans`, which
-  shows them over the stored plans, each as the plan of the board it was made on sends it, and
-  `placeRequest`, which names a placement's neighbours when its turn comes), and what `?item=`
-  names (`findPlanPreview`). The worker tsconfig includes all three so tests can import them. The
-  Plan page's placements share one mutation scope per organization (`placeScope`, whatever the
-  address's spelling of its name), so they reach the server one at a time in the order the
-  member made them.
+  reader of a board treats renamed, unreadable, and failed repositories alike. A listing cut
+  short by the page budget fails its repository, since the client takes a read to list every
+  issue it would show (`goneIssues`).
+- The writes that change the one order live in `src/worker/board-write.ts`. A move, new issue, or
+  placement names the board it was made on, and sends an end of a list as an end. `openBoardToWrite`
+  opens that board (404 `board_not_found`, 403 for a non-member) and `boardTakes` refuses a
+  repository it does not read (409 `off_board`), which each write also answers for a repository
+  renamed since, by its own read or the issue's (`answersAs`), or a column it hides (409
+  `column_hidden`). A new issue Forgejo creates under the new name gets no plan. `plannedEnd` is the
+  one rule that finds an end: the first or last planned issue of a column, or of the backlog, that
+  the board shows as the user reads it now, in Done within its window; a failed or cut-short listing
+  answers 503 `board_read_failed`. `moveCard` makes every check, the identity of the issue's
+  repository and the neighbours' plans included, before its first Forgejo write, reuses each
+  neighbour's issue read for its column and repository id, stores the plan only after the Forgejo
+  writes succeed, and answers where the card was (`was`), which Undo sends back. `createCard` finds
+  its column's top before Forgejo creates the issue. The card edits (`setAssignee`, `setLabel`,
+  `setMilestone`, `addComment`) in `src/worker/board.ts` refuse archived repositories and let
+  Forgejo decide the rest.
+- `src/shared/card-order.ts` owns the order rules that the server and the client share.
+  `compareCardOrder` sorts a board column and a plan's lists. `rankBetween` and `rankSuffix` build
+  a rank. `optimisticRank` ranks a drop on the client as `placementRank` ranks it on the server.
+- `src/client/board/board-view.ts` owns the board's pure view logic: column order, filters, and
+  where a dropped card lands. `columnLandings` is the one rule for a drop. The drag's gap, its
+  announcements, its keyboard moves, and the drop all follow it, and a drop that leaves the card
+  in place sends nothing. It reads the board once for every drop of a card in a column, and a
+  drag keeps one (`dragLandings`). A drop names an end of a column, which the server finds, when
+  it has no planned neighbour to name (`plannedMove`): the bottom among the cards without a plan,
+  and the top at the top of a column with no planned card below the drop or directly above its
+  first planned card with nothing filtered above it. The card menu and new issues go to the top,
+  and Undo of a card without a plan to the bottom. `composerRepo` decides where a new issue goes:
+  the repository the member chose on the page while the board takes it, and none once it leaves,
+  so the composer asks. `withCards` is the one rule that places cards on a board, for an
+  answer, a projected write, and the newest read of an issue alike: in its column on a board that
+  shows the column and reads its repository (`showsCard`), and off any other. `heldBoard` and
+  `nextHold` keep the layout still while the member uses the board, and hold nothing while a
+  write is pending. `nextSeen` decides what screen readers hear. A new issue on its way has a key
+  of its own (`isNewIssue`): `cardName` names it by its title, and the issue panel's previous and
+  next skip it (`panelCards`).
+- `src/client/board/board-settings.ts` owns the settings dialog's draft, its requests, and the
+  rebase after a 409, and the column drag's order (`dropColumn`, `placeColumnAsIn`,
+  `withColumnOrder`) and save (`columnSave`), which starts from the board's newest settings as the
+  member sees them.
+- `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
+  moves, new issues, and Plan page placements (`OrgWrite`). A write keeps only the member's intent,
+  such as a drop's neighbours or the top of a column, the board it was made on, and the writes on
+  their way when it was made (`ahead`). `sentMove`, `sentCreate`, and `sentPlacement` build the
+  request from the write and the keys new issues got, never from a cache: none takes a board or
+  plan, and an end goes as an end, which the server finds. A move the member makes on the board
+  after their own earlier move of the card names that move's column (`MoveOrigin`). Undo and Retry
+  make their write from what their notice names (`IssueMove`, `IssuePlacement`), never from what the
+  page shows or from a move of the card on its way, so they go whether or not the page shows the
+  issue: Undo from the server's answer (`undoMove` of `was`), from the column the server put the
+  card in, Retry from the failed write, from the column it went from. So the server refuses either
+  once someone moved or closed the card since. Only a move the member makes on the board goes from
+  the column the board shows the card in (`seenFrom`). A failed new issue goes again only from its
+  composer, which keeps its title: its notice offers no Retry, the composer sends nothing while a
+  new issue from its column of its board is on its way (`sendingFrom`), and a created issue clears
+  the title only while the composer still holds it (`draftAfterCreate`). `refusal` is the one rule
+  for a write that is not sent: a move made on the board after a failed move of its card
+  (`MoveSkipped`), and a write dropped beside an issue whose own earlier write failed or was saved
+  without its place (`NeighbourNotSaved`). A write to an end still goes. Every other refusal is the
+  server's, which is never sent again. A write dropped beside a new issue on its way sends the
+  number the server gave it, and so does its Retry after a failure (`retryMove`, `retryPlacement`),
+  which the page makes as the write fails, since the queue lets go of that number once no write is
+  pending.
+- `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
+  way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
+  the board's newest settings, those of the highest version that a read of the board or its plan, or
+  the server's answer to a save of them, has, and of those the latest answer, since the repositories
+  an answer names are those the member could read then (`newestSettings`): repositories, columns,
+  hidden columns, and failed repositories. A settings save on its way, a column drag's among them,
+  shows from where the member made it among the writes, by the settings it sends, when it names the
+  version the board has so far (`projectSave`). So the composer offers those repositories, and the
+  settings dialog starts from them. Each read keeps the settings it was listed under, which say what
+  it lists: a board read the open and recently closed issues of the repositories it reads in the
+  columns it shows, a plan read the open issues of the repositories it reads. A board read also
+  holds a saved card that only the board's newest settings show (`storeBoardCard`). A column whose
+  cards the board's own read did not list, as one whose repository failed to list, says they have
+  not loaded yet (`unloadedColumns`). Nothing a write sends comes from the projection: a display
+  rule that is wrong shows a wrong picture until the next read, or the write earns a refusal. Each
+  issue shows on every board and plan as the newest read that lists it has it, placed by the rules
+  that place an answer (`withCards`, `withBoardCards`): fields, plan, column, and whether it shows
+  at all. An issue that a newer read would show there but leaves out shows nowhere until a read
+  lists it (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made,
+  names its neighbours on the board or plan it was made on, is ranked once among every plan the
+  client knows, and goes on every board and plan by the functions that place an answer (`withCard`,
+  `withBoardCard`, `placedPlan`, `withCardPlan`). A write that `refusal` refuses does not show, and
+  neither does a move or new issue to a column or repository its board no longer takes, which the
+  server refuses, nor an Undo or Retry from another column than the one the card is in so far. A
+  move from a column its board hides since still shows, found among every issue that shows, since
+  the server takes it. A projected rank is compared only with ranks of the same run. No request,
+  Undo, cache, or held board carries one.
+- `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
+  writes. Every board and plan read stays in the cache for the session, also once no page shows it
+  (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the
+  newest facts of an issue or the newest settings of a board, which every board and plan shows. A
+  board that is gone, deleted or answered 404 to a write, settings save, or delete, has its cached
+  reads dropped (`dropBoardReads`). An organization has at most `MAX_BOARDS` boards. A write that
+  changes what boards show (a card move, new issue, card edit, comment, board settings, board
+  delete, or placement) runs under `boardWriteKey(org)`. When one starts, `syncBoardsWithWrites`
+  stops the organization's reads in flight. When the last one ends, it stops the reads that started
+  meanwhile and reads every board and plan again. `planQueryKey` sits under
+  `everyBoardQueryKey(org)`, so the plans are among those reads. While `writingBoards` is true, a
+  refresh of a loaded board or plan does nothing, and the settings dialog's 409 reload reads past
+  the cache.
+- The caches hold only what the server answered. A confirmed move, new issue, or card edit goes on
+  every cached board and plan (`storeBoardCard`): on a board's read where the read's own settings or
+  the board's newest settings show it, so a read keeps every card its own settings show, which
+  `goneIssues` counts on, and a board holds a card of a repository that only its newest settings
+  read. A placement (`storePlacement`) and a comment's count (`storeComment`) go on them too. Each
+  store runs in `onSuccess`, before the next write starts, since every board and plan shows an issue
+  as its newest read has it. Moves, new issues, and placements start again the reads in flight,
+  whose answers predate the write. `editCached` keeps a cache's `dataUpdatedAt`, so the newest read
+  stays known, and the stores leave a board or plan that answered 404 alone, which would otherwise
+  count as current again. A settings save, a column drag's among them, stores the server's answer
+  apart from the board's read (`storeSavedBoard`, `savedBoardQueryKey`) in `onSuccess`, before the
+  next write starts, so the read keeps the settings it was listed under, and a write made after the
+  save reaches the server once the save is stored, or failed. No settings save edits a cache while
+  it is on its way; `project` shows it.
+- `moveWrites`, `createWrites`, `placeWrites`, `settingsWrites`, and `boardDeletes` in
+  `board-sync.ts` share one mutation scope per organization (`placeScope`, whatever the spelling of
+  its name), so the writes reach the server one at a time in the order made. `orgQueue` reads from
+  the mutation cache the settings saves on their way, and the moves, new issues, and placements, of
+  which the cache keeps each one that ended, and how, until no write of the organization is pending
+  (`KEPT_WRITES`), however long a write waits; `syncBoardsWithWrites` then lets them go. Undo and
+  its Retry start only once no write is pending (`undoWhenSaved`). After a move that Forgejo
+  applied in part, `moveWrites` reads again, before the next write, each cached board and plan that
+  a page shows or that a write on its way was made on. The others read themselves when a page shows
+  them.
+- `src/client/board/move-notices.ts` owns what the board says about a move that is saved or not, and
+  `card-notices.tsx` shows it as a toast.
+- `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
+  the titles typed, by board and column (`composerTitles`), which also take once a title a tab kept
+  by organization and column before drafts named their board (`columnDraftKey`), the notices of new
+  issues that failed (`createFailedNotice`, `keepCreateFailure`), and Edit, which takes the member
+  back to the board a failed new issue was made on and opens that column's composer with its title
+  and the repository it went to (`ComposerRequest`, `askComposer`, `takeComposerRequest`,
+  `editOnBoard`), or says why it cannot (`afterCreateFailure`). The composer then asks for a
+  repository when the board no longer takes that one, whatever another composer remembers.
+  `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
+  column, the chosen and remembered repository, and the create mutation.
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
   contents: the notices, the empty and missing states, the options menu, `useNow`, and
   `useOnline`. `BoardSwitcher` takes the view its links open, so switching boards stays on the
   page.
-- `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. What the board shows
-  can be a held board, so writes build from the query cache (`getQueryData`), and only a move's
-  `fromColumn` comes from the shown board, so the server refuses a move made on a held layout.
-- `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, because
-  the cards' context must wrap every column. Each kind's collisions, keyboard moves,
-  announcements, drag-over, drop, and overlay are its entry in a
-  `Record<DragKind, DragBehaviour>`. While a card is held the column sortables are not drop
-  targets, so card drags see only lists and cards.
-- A client write that changes what boards show (a card move, new issue, card edit, comment,
-  board settings, board delete, or plan placement) runs under `boardWriteKey(org)`.
-  `syncBoardsWithWrites` in `src/client/board/board-sync.ts` then stops the organization's board
-  reads when it starts. Once its last pending write ends, it stops the reads that started
-  meanwhile, a board's first read among them, and reads every board of the organization again.
-  The Plan page's query key, `planQueryKey`, sits under `everyBoardQueryKey(org)`, so the plan is
-  one of those reads. While `writingBoards` is true a refresh of a loaded board does nothing, and
-  the settings dialog's 409 reload reads past the cache.
+- `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. The board may show a held
+  board, so writes build from the projection (`orgViews`). Only a move's `fromColumn` comes from
+  the shown board, so the server refuses a move made on a stale layout.
+- `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, because the
+  cards' context must wrap every column. Each kind's collisions, keyboard moves, announcements,
+  drag-over, drop, and overlay are its entry in a `Record<DragKind, DragBehaviour>`. While a card
+  is held, the columns are not drop targets. Each column's sorting strategy opens the gap at
+  `landingSlot`, not at the pointer. The dividers are sortable items that collisions and keyboard
+  moves skip. A new issue on its way is a card that nothing opens or drags.
+- `src/client/plan/plan-view.ts` owns the Plan page's pure logic: its lists (`planLists`), a
+  drop's place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`), and
+  what `?item=` names (`findPlanPreview`). The worker tsconfig includes the client's pure modules
+  so tests can import them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's
   `CardPanel` composes it with the status menu, the pickers, and previous and next; the
@@ -137,6 +261,9 @@ major version.
   epics. The board's header composes the same `OrgSwitcher` with `BoardSwitcher`. A view added to
   `ORG_VIEWS` appears in the header, and `ORG_VIEW_PAGES` in `src/client/App.tsx` then requires
   its page.
+- `browserStorage` in `src/client/stored-data.ts` reads and writes what the board and the scope keep
+  in the page's storage: drafts, remembered repositories and boards, and collapsed columns. A storage
+  that is missing or refuses answers null and keeps nothing.
 - `src/client/theme.ts` owns the light, dark, and system theme. `public/theme-init.js` applies
   it before first paint with the same storage key. Chart colors are the `--chart-*` properties
   in `src/client/styles.css`.

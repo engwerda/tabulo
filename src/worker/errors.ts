@@ -70,6 +70,33 @@ export class BoardChanged extends Schema.TaggedError<BoardChanged>()("BoardChang
  */
 export class PlanChanged extends Schema.TaggedError<PlanChanged>()("PlanChanged", {}) {}
 
+/**
+ * A placement names an issue that is closed, as after someone closed it since the page listed it:
+ * a plan places only open issues. `issue` names it as `repo#number`.
+ */
+export class IssueClosed extends Schema.TaggedError<IssueClosed>()("IssueClosed", {
+  issue: Schema.String,
+}) {}
+
+/** The board a write names no longer takes it: it does not read the issue's repository, `repo`. */
+export class OffBoard extends Schema.TaggedError<OffBoard>()("OffBoard", {
+  repo: Schema.String,
+}) {}
+
+/** The board a move or new issue names hides the column it goes to, whose title is `column`. */
+export class ColumnHidden extends Schema.TaggedError<ColumnHidden>()("ColumnHidden", {
+  column: Schema.String,
+}) {}
+
+/**
+ * A repository of the board failed to list while the server looked for an end of a column or of
+ * the backlog, so it cannot tell where that end is.
+ */
+export class BoardReadFailed extends Schema.TaggedError<BoardReadFailed>()("BoardReadFailed", {
+  repo: Schema.String,
+  message: Schema.String,
+}) {}
+
 export class BoardNotFound extends Schema.TaggedError<BoardNotFound>()("BoardNotFound", {}) {}
 
 export class BoardLimitReached extends Schema.TaggedError<BoardLimitReached>()(

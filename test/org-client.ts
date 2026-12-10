@@ -1,0 +1,552 @@
+// The client's write path against the worker: the board's and Plan page's caches in a QueryClient,
+// writes queued in their shared scope with the mutation options the pages use, the projection the
+// pages show, and requests that reach the worker over HTTP, where placementRank ranks on D1.
+
+import {
+  hashKey,
+  MutationObserver,
+  QueryClient,
+  type QueryKey,
+  QueryObserver,
+  timeoutManager,
+} from "@tanstack/react-query"
+import { Schema } from "effect"
+import { RequestFailed } from "../src/client/api.ts"
+import {
+  type BoardDraft,
+  columnSave,
+  draftOf,
+  toUpdateRequest,
+} from "../src/client/board/board-settings.ts"
+import {
+  boardDeletes,
+  createWrites,
+  dropBoardReads,
+  keepBoardReads,
+  moveWrites,
+  orgQueue,
+  orgViews,
+  pendingWrites,
+  placeWrites,
+  settingsWrites,
+  storeBoardCard,
+  storePlacement,
+  storeSavedBoard,
+  syncBoardsWithWrites,
+  undoWhenSaved,
+} from "../src/client/board/board-sync.ts"
+import {
+  boardQueryKey,
+  type CardDrop,
+  type CardMove,
+  cardLanding,
+} from "../src/client/board/board-view.ts"
+import {
+  boardMove,
+  type CreateWrite,
+  type IssueMove,
+  type IssuePlacement,
+  type MoveOrigin,
+  type MoveWrite,
+  madeCreate,
+  madeMove,
+  madePlacement,
+  type OrgWrite,
+  type PlaceWrite,
+  planPlacement,
+  retryMove,
+  retryPlacement,
+  writtenKey,
+} from "../src/client/board/writes.ts"
+import { type Placement, planQueryKey } from "../src/client/plan/plan-view.ts"
+import {
+  Board,
+  type BoardCard,
+  CreateCardResult,
+  type DeleteBoardRequest,
+  MoveCardResult,
+  Plan,
+  PlanResult,
+  type SavedBoard,
+  SavedBoardResult,
+  type UpdateBoardRequest,
+} from "../src/shared/api.ts"
+import { type Call, postJson } from "./harness.ts"
+
+const MADE_AT = "2026-11-09T12:00:00Z"
+
+/** How long TanStack Query keeps a query or mutation that nothing observes in a browser. */
+const BROWSER_GC_TIME = 5 * 60 * 1000
+
+// TanStack Query's timers, which collect a query or mutation that nothing observes once its gcTime
+// has passed, run only when a test lets the time pass (`passTime`), never in real time.
+let tanstackNow = 0
+let nextTimer = 1
+const tanstackTimers = new Map<number, { readonly due: number; readonly run: () => void }>()
+timeoutManager.setTimeoutProvider({
+  setTimeout: (callback, delay) => {
+    const id = nextTimer++
+    tanstackTimers.set(id, { due: tanstackNow + delay, run: () => callback() })
+    return id
+  },
+  clearTimeout: (id) => {
+    tanstackTimers.delete(Number(id))
+  },
+  setInterval: () => {
+    throw new Error("The org client starts no interval")
+  },
+  clearInterval: () => {},
+})
+
+/** Lets `ms` pass for TanStack Query's timers, which run those due by then, in order. */
+const passTime = (ms: number) => {
+  tanstackNow += ms
+  for (;;) {
+    const due = [...tanstackTimers]
+      .filter(([, timer]) => timer.due <= tanstackNow)
+      .sort(([a, x], [b, y]) => x.due - y.due || a - b)[0]
+    if (due === undefined) return
+    tanstackTimers.delete(due[0])
+    due[1].run()
+  }
+}
+
+export type Settled =
+  | { readonly status: "fulfilled"; readonly value: unknown }
+  | { readonly status: "rejected"; readonly reason: unknown }
+
+const deferred = () => {
+  let resolve: () => void = () => {}
+  const promise = new Promise<void>((ok) => {
+    resolve = ok
+  })
+  return { promise, resolve }
+}
+
+/** A board or the plan of a board, as a page reads it. */
+export type ViewId = { readonly kind: "board" | "plan"; readonly board: string }
+
+/** A write that waits for its turn in the organization's queue. */
+export type QueuedWrite = OrgWrite | UpdateBoardRequest | DeleteBoardRequest
+
+/** What a test does around a write's turn. */
+export type TurnHooks = {
+  /**
+   * Runs as a write's turn comes, before it builds its request. What it returns runs as the
+   * request goes, or as the write ends without one.
+   */
+  readonly turn?: () => () => void
+  /** Runs as a write's request goes, after what `turn` returned. */
+  readonly sending?: () => void
+  /** Runs once the server answered a request a write sent. */
+  readonly answered?: () => void
+}
+
+/**
+ * A member of `org` signed in with `cookie`. `readBoard` and `readPlan` store what the worker
+ * answers in the caches at once, each read later than the one before. `open` reads a board or plan
+ * as its page does, through the query cache, and so does every read that the board writes' sync
+ * starts: each takes the worker's answer when it starts and holds it until `land` lets it land.
+ * Writes wait, as they do offline, until `step` lets the next one go, which then sends what the
+ * member made, until `fail` lets it go to a request that answers 502, or
+ * until `online` lets every one go at once, as TanStack Query does when the browser is back. No
+ * page observes a write once it is made, as when the member made another or left the page, so
+ * TanStack Query collects a write that ended once `passTime` passes its gcTime, and so a board or
+ * plan that no page shows, as it does in a browser, unless Tabulo keeps it.
+ */
+export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnHooks = {}) => {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      // TanStack Query takes the worker for a server, which keeps every query and mutation.
+      queries: { retry: false, gcTime: BROWSER_GC_TIME },
+      mutations: { gcTime: BROWSER_GC_TIME },
+    },
+  })
+  keepBoardReads(queryClient)
+  syncBoardsWithWrites(queryClient)
+  let clock = 1
+  const get = async <A>(path: string, schema: Schema.Decoder<A>) => {
+    const response = await call(path, { headers: { cookie } })
+    const json = (await response.json()) as { error?: string; code?: string }
+    if (response.status !== 200) {
+      throw new RequestFailed(
+        json.error ?? `${path} answered ${response.status}`,
+        response.status,
+        json.code,
+      )
+    }
+    return Schema.decodeUnknownSync(schema)(json)
+  }
+  const query = (board: string) => new URLSearchParams({ org, board })
+  const fetchBoard = (_: string, board: string) => get(`/api/board?${query(board)}`, Board)
+  const fetchPlan = (_: string, board: string) => get(`/api/plan?${query(board)}`, Plan)
+  const readBoard = async (board: string) => {
+    const read = await fetchBoard(org, board)
+    queryClient.setQueryData(boardQueryKey(org, board), read, { updatedAt: clock++ })
+    return read
+  }
+  const readPlan = async (board: string) => {
+    const read = await fetchPlan(org, board)
+    queryClient.setQueryData(planQueryKey(org, board), read, { updatedAt: clock++ })
+    return read
+  }
+
+  // Reads as the pages make them. Each read takes the worker's answer when it starts, then waits
+  // for `land`; a read started again replaces the one it stopped.
+  const viewKey = ({ kind, board }: ViewId): QueryKey =>
+    kind === "board" ? boardQueryKey(org, board) : planQueryKey(org, board)
+  const holding = new Map<string, { readonly view: ViewId; readonly land: () => void }>()
+  const answering = new Set<Promise<unknown>>()
+  const readFn = (view: ViewId) => async () => {
+    const held = deferred()
+    holding.set(hashKey(viewKey(view)), { view, land: () => held.resolve() })
+    const answer = (view.kind === "board" ? fetchBoard : fetchPlan)(org, view.board)
+    answering.add(answer)
+    const data = await answer.finally(() => answering.delete(answer))
+    await held.promise
+    return data
+  }
+  /** Waits until every read started so far has the worker's answer in hand. */
+  const answered = async () => {
+    while (answering.size > 0) await Promise.allSettled([...answering])
+  }
+  const opened = new Map<string, () => void>()
+  /** Opens a board or plan as its page does, which reads it. */
+  const open = async (view: ViewId) => {
+    const key = viewKey(view)
+    if (opened.has(hashKey(key))) throw new Error(`${view.kind} ${view.board} is open`)
+    const observer = new QueryObserver(queryClient, { queryKey: key, queryFn: readFn(view) })
+    opened.set(
+      hashKey(key),
+      observer.subscribe(() => {}),
+    )
+    await answered()
+  }
+  /** Closes a board or plan, which stays in the cache as long as one that no page shows does. */
+  const close = (view: ViewId) => {
+    const key = viewKey(view)
+    opened.get(hashKey(key))?.()
+    opened.delete(hashKey(key))
+  }
+  /** Reads an open board or plan again, as its page's refresh does. */
+  const refresh = async (view: ViewId) => {
+    void queryClient.refetchQueries({ queryKey: viewKey(view), exact: true })
+    await answered()
+  }
+  /** The reads in flight, each holding the answer it took. */
+  const reading = (): ReadonlyArray<ViewId> =>
+    [...holding].flatMap(([hash, { view }]) =>
+      queryClient.getQueryCache().get(hash)?.state.fetchStatus === "fetching" ? [view] : [],
+    )
+  /** Lets the read in flight of `view` land, and waits until the cache has its answer. */
+  const land = async (view: ViewId) => {
+    const hash = hashKey(viewKey(view))
+    const held = holding.get(hash)
+    const cached = queryClient.getQueryCache().get(hash)
+    if (held === undefined || cached?.state.fetchStatus !== "fetching") {
+      throw new Error(`no read of ${view.kind} ${view.board} is in flight`)
+    }
+    holding.delete(hash)
+    held.land()
+    for (let tick = 0; tick < 100 && cached?.state.fetchStatus === "fetching"; tick += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    await answered()
+  }
+
+  const gates = new Map<object, ReturnType<typeof deferred>>()
+  const queue: Array<{ readonly write: QueuedWrite; readonly result: Promise<Settled> }> = []
+  /** Every request each write sent that reached the worker, in order. */
+  const sent: Array<{ readonly path: string; readonly body: unknown }> = []
+  /** Every request each write sent that answered 502 before it reached the worker, in order. */
+  const failedRequests: Array<{ readonly path: string; readonly body: unknown }> = []
+  /** Whether the next request a write sends answers 502 without reaching the worker. */
+  let failing = false
+  let next = 0
+  /** What undoes the turn hook of the write whose turn it is, until its request goes. */
+  let endTurnHook: (() => void) | null = null
+  const runEndTurnHook = () => {
+    const end = endTurnHook
+    endTurnHook = null
+    end?.()
+  }
+  const sending =
+    <A>(path: string, schema: Schema.Decoder<A>) =>
+    async (body: unknown): Promise<A> => {
+      runEndTurnHook()
+      hooks.sending?.()
+      const fails = failing
+      failing = false
+      ;(fails ? failedRequests : sent).push({ path, body })
+      const response = fails
+        ? new Response(JSON.stringify({ error: "Forgejo did not answer" }), { status: 502 })
+        : await postJson(call, cookie, path, body)
+      hooks.answered?.()
+      const json = (await response.json()) as { error?: string; code?: string }
+      if (response.status !== 200) {
+        throw new RequestFailed(json.error ?? path, response.status, json.code)
+      }
+      return Schema.decodeUnknownSync(schema)(json)
+    }
+  const enqueue = <W extends QueuedWrite, R>(
+    options: { readonly mutationFn: (write: W) => Promise<R> } & object,
+    write: W,
+  ) => {
+    const held = deferred()
+    gates.set(write, held)
+    const observer = new MutationObserver(queryClient, {
+      ...options,
+      mutationFn: async (variables: W) => {
+        await held.promise
+        endTurnHook = hooks.turn?.() ?? null
+        try {
+          return await options.mutationFn(variables)
+        } finally {
+          runEndTurnHook()
+        }
+      },
+    })
+    const result = observer.mutate(write).then(
+      (value): Settled => ({ status: "fulfilled", value }),
+      (reason): Settled => ({ status: "rejected", reason }),
+    )
+    observer.reset()
+    queue.push({ write, result })
+    return write
+  }
+
+  // What each failed move's or placement's Retry makes again, as its page's notice offers it.
+  const moveRetries = new Map<MoveWrite, IssueMove>()
+  const placeRetries = new Map<PlaceWrite, IssuePlacement>()
+  const reads = { board: fetchBoard, plan: fetchPlan }
+  const moves = {
+    ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), reads),
+    onSuccess: ({ card }: MoveCardResult) => storeBoardCard(queryClient, org, card),
+    onError: (error: Error, write: MoveWrite) =>
+      moveRetries.set(write, retryMove(write, error, orgQueue(queryClient, org).created)),
+  }
+  const placements = {
+    ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult)),
+    onSuccess: (result: PlanResult) => storePlacement(queryClient, org, result),
+    onError: (_: Error, write: PlaceWrite) =>
+      placeRetries.set(write, retryPlacement(write, orgQueue(queryClient, org).created)),
+  }
+  const creates = {
+    ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
+    onSuccess: ({ card }: CreateCardResult) => storeBoardCard(queryClient, org, card),
+  }
+  const saveRequest = sending("/api/boards/update", SavedBoardResult)
+  const settings = {
+    ...settingsWrites(queryClient, org, async (request) => (await saveRequest(request)).board),
+    onSuccess: (saved: SavedBoard) => storeSavedBoard(queryClient, org, saved),
+  }
+  const deleteRequest = sending("/api/boards/delete", Schema.Unknown)
+  const deletes = {
+    ...boardDeletes(queryClient, org, async (request: DeleteBoardRequest) => {
+      await deleteRequest(request)
+    }),
+    onSuccess: (_: unknown, { board }: DeleteBoardRequest) =>
+      dropBoardReads(queryClient, org, board),
+  }
+
+  const views = () => orgViews(queryClient, org)
+  const shownBoard = (board: string) => {
+    const shown = views().boards.get(board)
+    if (shown === undefined) throw new Error(`board ${board} is not cached`)
+    return shown
+  }
+
+  /**
+   * `issueMove` queued behind the writes on their way, from the column it names, as the board
+   * sends it: Undo and Retry name their own.
+   */
+  const send = (issueMove: IssueMove, origin: MoveOrigin): MoveWrite =>
+    enqueue(
+      moves,
+      madeMove(issueMove, { ahead: pendingWrites(queryClient, org), origin, madeAt: MADE_AT }),
+    )
+
+  /**
+   * A move made on `board` as it shows now, queued behind the writes on their way, from the column
+   * the board shows the card in. No hold keeps an older layout here.
+   */
+  const move = (board: string, cardMove: CardMove): MoveWrite => {
+    const issueMove = boardMove(shownBoard(board), cardMove)
+    if (issueMove === undefined) throw new Error(`board ${board} does not show ${cardMove.key}`)
+    return send(issueMove, "board")
+  }
+
+  /**
+   * A drop on `board` as it shows now to a member whose filters show the cards `visible` passes,
+   * as the board turns it into a move; none when it stays.
+   */
+  const drop = (
+    board: string,
+    at: CardDrop,
+    visible: (card: BoardCard) => boolean = () => true,
+  ): MoveWrite | undefined => {
+    const landing = cardLanding(shownBoard(board).cards, visible, at)
+    return landing.move === null ? undefined : move(board, landing.move)
+  }
+
+  /**
+   * Undo of a move, or its Retry, as the board starts it: once no write of the organization is
+   * pending, whether or not its board shows the card. Answers the Undo, or undefined when it waits.
+   */
+  const undo = (issueMove: IssueMove): MoveWrite | undefined => {
+    let made: MoveWrite | undefined
+    undoWhenSaved(
+      queryClient,
+      org,
+      () => {
+        made = send(issueMove, "undo")
+      },
+      () => {},
+    )
+    return made
+  }
+
+  /** A placement made on the plan of `board` as it shows now. */
+  const place = (board: string, placement: Placement): PlaceWrite => {
+    const shown = views().plans.get(board)
+    if (shown === undefined) throw new Error(`the plan of ${board} is not cached`)
+    const made = planPlacement(shown, placement)
+    if (made === undefined) throw new Error(`the placement of ${placement.key} does not fit`)
+    return enqueue(placements, madePlacement(made, pendingWrites(queryClient, org)))
+  }
+
+  /**
+   * Retry of a move or placement that failed, made as its notice makes it, whether or not its
+   * board or plan shows the issue. Retry of an Undo waits as Undo does, and answers undefined.
+   */
+  const retry = (write: MoveWrite | PlaceWrite): OrgWrite | undefined => {
+    if (write._tag === "Move") {
+      const again = moveRetries.get(write)
+      if (again !== undefined) return write.origin === "undo" ? undo(again) : send(again, "retry")
+    } else {
+      const again = placeRetries.get(write)
+      if (again !== undefined) {
+        return enqueue(placements, madePlacement(again, pendingWrites(queryClient, org)))
+      }
+    }
+    throw new Error(`no Retry of ${writtenKey(write)} was offered`)
+  }
+
+  /**
+   * A save of `change` to the settings of `board`, made as its settings dialog makes it from the
+   * board as it shows now, and queued behind the writes on their way. The dialog stores the
+   * server's answer.
+   */
+  const saveSettings = (
+    board: string,
+    change: Partial<Pick<UpdateBoardRequest, "repos" | "columns" | "hidden">>,
+  ): UpdateBoardRequest => {
+    const shown = shownBoard(board)
+    return enqueue(settings, { ...toUpdateRequest(org, shown, draftOf(shown)), ...change })
+  }
+
+  /** A column drag on `board` as it shows now, whose save the board makes as a settings save. */
+  const arrangeColumns = (board: string, arrange: (draft: BoardDraft) => BoardDraft) => {
+    const save = columnSave(org, shownBoard(board), arrange)
+    if (save === undefined) throw new Error(`the drag on ${board} moves no column`)
+    return enqueue(settings, save.request)
+  }
+
+  /** A deletion of `board`, made from its settings dialog as the board shows now. */
+  const deleteBoard = (board: string): DeleteBoardRequest =>
+    enqueue(deletes, { org, board, version: shownBoard(board).board.version })
+
+  /** A new issue made with the composer of a column on `board` as it shows now. */
+  const create = (
+    board: string,
+    issue: { readonly repo: string; readonly title: string; readonly column: string },
+  ): CreateWrite => {
+    shownBoard(board)
+    return enqueue(creates, madeCreate({ org, board }, issue, MADE_AT))
+  }
+
+  const turn = () => {
+    const write = queue[next]
+    next += 1
+    const held = write === undefined ? undefined : gates.get(write.write)
+    if (write === undefined || held === undefined) throw new Error("no write waits")
+    return { write, held }
+  }
+  /** Lets the next write go, and answers how it ended once the reads it started have answers. */
+  const step = async () => {
+    const { write, held } = turn()
+    held.resolve()
+    const settled = await write.result
+    await answered()
+    return settled
+  }
+  /**
+   * Lets the next write go, and makes the request it sends, if it sends one, answer 502 without
+   * reaching the worker, as when Forgejo does not answer.
+   */
+  const fail = async () => {
+    const { write, held } = turn()
+    failing = true
+    held.resolve()
+    const settled = await write.result
+    failing = false
+    await answered()
+    return settled
+  }
+  /**
+   * Lets every write that waits go at once, as TanStack Query resumes every paused write when the
+   * browser is back online, and answers how each ended, in the order made, once the reads they
+   * started have answers.
+   */
+  const online = async () => {
+    const waiting = queue.slice(next)
+    next = queue.length
+    for (const { write } of waiting) gates.get(write)?.resolve()
+    const ended = await Promise.all(waiting.map(({ result }) => result))
+    await answered()
+    return ended
+  }
+  /** Lets every write go, in turn. */
+  const settle = async () => {
+    const ended: Array<Settled> = []
+    while (next < queue.length) ended.push(await step())
+    return ended
+  }
+  const waiting = (): ReadonlyArray<OrgWrite> => pendingWrites(queryClient, org)
+  /** The writes made so far that have not had their turn, in order. */
+  const queued = () => queue.slice(next).map(({ write }) => write)
+
+  return {
+    queryClient,
+    readBoard,
+    readPlan,
+    fetchBoard: (board: string) => fetchBoard(org, board),
+    fetchPlan: (board: string) => fetchPlan(org, board),
+    open,
+    close,
+    refresh,
+    reading,
+    land,
+    views,
+    move,
+    drop,
+    undo,
+    retry,
+    place,
+    create,
+    saveSettings,
+    arrangeColumns,
+    deleteBoard,
+    step,
+    fail,
+    online,
+    settle,
+    waiting,
+    queued,
+    sent,
+    failedRequests,
+    passTime,
+  }
+}
+
+export type OrgClient = ReturnType<typeof orgClient>

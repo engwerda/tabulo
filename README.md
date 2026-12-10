@@ -11,8 +11,8 @@ repository health of chosen repositories.
 
 Forgejo stays the source of truth. Tabulo signs you in with Forgejo, acts with your own OAuth
 token, and links back to Forgejo for every issue and pull request. It needs no Forgejo plugin,
-no admin rights, and no shared service account. Besides sessions it stores only the order of
-cards within a column and the boards, which are saved views; it never creates labels. The epics
+no admin rights, and no shared service account. Besides sessions it stores only the plan, which
+orders the board's cards, and the boards, which are saved views; it never creates labels. The epics
 view tracks larger pieces of work through their child issues and pull requests.
 [docs/spec.md](docs/spec.md) describes the contract.
 
@@ -169,6 +169,12 @@ npm run deploy
 The build comes first so that a failing build stops you before the migration changes the
 remote database.
 
+The version that orders board cards by the plan starts the board's card order over once: the
+order that earlier versions stored is not carried over. Issues already placed on the Plan page
+keep their order and show first in their columns; every other card follows, newest first, until
+members drag it into place. Board tabs left open across the deploy cannot read the board until
+they are reloaded.
+
 After you change `wrangler.deploy.jsonc`, run `npm run deploy` to apply it. Always deploy with
 `npm run deploy`, which builds first. `npx wrangler deploy` on its own deploys the last build.
 
@@ -249,12 +255,14 @@ A member can also drag a column on the board itself, by the grip that shows in i
 Drag a card with the mouse, or press and hold it on a touch screen. The column under it opens a
 gap where the card will land. With the keyboard, Tab moves from column to column and the arrow
 keys from card to card. Space picks a card up, the arrow keys move it, and Space drops it; Enter
-opens the card, and the period key opens its menu, which can also move it. Tabulo then changes
-the issue in Forgejo as
-you: it adds the column's status label, removes it when the card goes to Todo, or closes or
-reopens the issue. Other labels stay as they are. Forgejo decides whether you may change the
-issue, so a triage member who can write issues but not code can move cards too. After a move,
-**Undo** in the notification puts the card back.
+opens the card, and the period key opens its menu, which can also move it to the top of another
+column. Tabulo then changes the issue in Forgejo as you: it adds the column's status label,
+removes it when the card goes to Todo, or closes or reopens the issue. Other labels stay as they
+are. Forgejo decides whether you may change the issue, so a triage member who can write issues
+but not code can move cards too. After a move to another column, **Undo** in the notification
+puts the card back where it was, in its column and in the plan. A card that was not in the plan
+yet stays in it, after the column's planned cards, since a move gave it its place. A move within
+a column offers no Undo.
 
 When you add a card with the **+** in a column header or **New issue**, Tabulo creates the
 issue in Forgejo as you, with the column's status label, and puts the card first in the column.
@@ -273,7 +281,11 @@ Tabulo remembers it for each board in your browser. Press `?` on the board for t
 shortcuts, such as `/` to search, `N` for a new issue, and `J` and `K` to browse cards in the
 details panel.
 
-The order of cards within a column is shared by everyone, on every board of the organization.
+The order of cards is the organization's plan, shared by everyone on every board and on the Plan
+page. A column lists the cards that have a place in the plan first, in that order, then the
+others, newest first, below a line that reads "Not in the plan yet". Dragging a card gives it a
+place in the plan; a card dropped among the cards without one goes directly after the column's
+last placed card, and the gap shows where it will land while you drag.
 Only members of the organization can move, reorder, and add cards and change boards; others see
 the boards read-only. Cards of archived repositories cannot be changed. A board shows each person
 only the repositories they can read in Forgejo.
@@ -436,7 +448,7 @@ The token needs read access to issues, repositories, notifications, and the user
   responses are never cached.
 - Signing out, or another user signing in in the same browser, clears what Tabulo kept in the
   browser's storage, except the theme.
-- The shared card order spans repositories with different readers, so a member can tell from
+- The plan's shared order spans repositories with different readers, so a member can tell from
   the ranks that cards they cannot read lie between two of theirs, though not which issues.
 
 ## License
