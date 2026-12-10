@@ -184,8 +184,6 @@ type Seen = {
   readonly key: string
   readonly above: string | null
   readonly below: string | null
-  /** The event it was made at. */
-  readonly at: number
 }
 
 /** The planned issues `visible` shows directly around `key` on the board or plan `view`. */
@@ -194,7 +192,6 @@ const seenAround = (
   view: ViewId,
   key: string,
   visible: (card: BoardCard) => boolean,
-  at: number,
 ): Seen | undefined => {
   let shown: ReadonlyArray<BoardCard>
   if (view.kind === "board") {
@@ -216,7 +213,6 @@ const seenAround = (
     key,
     above: shown[index - 1]?.key ?? null,
     below: shown[index + 1]?.key ?? null,
-    at,
   }
 }
 
@@ -234,8 +230,8 @@ const savedOrder = async (client: OrgClient, view: ViewId, key: string) => {
         .map((card) => card.key)
 }
 
-const SEEDS = Array.from({ length: 12 }, (_, index) => index * 7919 + 17)
-const EVENTS = 40
+const SEEDS = Array.from({ length: 16 }, (_, index) => index * 7919 + 17)
+const EVENTS = 56
 
 type EventKind =
   | "drop"
@@ -256,6 +252,7 @@ type EventKind =
   | "land"
   | "land while writing"
   | "foreign"
+  | "close"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -358,9 +355,9 @@ const run = async (seed: number) => {
 
   /** Issues someone else re-ranked that no read of the member's has brought. */
   const foreign = new Set<string>()
-  /** The event of the last failure, refusal, or skip. */
-  let disturbed = -1
   let event = 0
+  /** The issue of the member's last write, which the next drop is often made beside. */
+  let lastWritten: string | null = null
   const seenAt = new Map<object, Seen>()
   const offered: Array<{ readonly board: string; readonly undo: CardMove }> = []
   /** The key each saved new issue got, by the key it showed under before. */
@@ -374,14 +371,18 @@ const run = async (seed: number) => {
     show: (card: BoardCard) => boolean = () => true,
   ) => {
     if (write === undefined) return
-    const where = seenAround(client.views(), view, key, show, event)
+    const where = seenAround(client.views(), view, key, show)
     if (where !== undefined) seenAt.set(write, where)
   }
 
-  /** Checks a saved write against where the member saw it, unless something changed since. */
+  /**
+   * Checks a saved write against where the member saw it: after the issue they saw above it and
+   * before the one they saw below it. A write dropped beside an issue whose own write was not
+   * saved is not sent, so this holds after a failure too.
+   */
   const expectWhereSeen = async (write: object, key: string) => {
     const where = seenAt.get(write)
-    if (where === undefined || where.at <= disturbed) return
+    if (where === undefined) return
     const order = await savedOrder(client, where.view, key)
     const at = order.indexOf(key)
     const label = `event ${event}: ${key} on ${where.view.kind} ${where.view.board}`
@@ -403,7 +404,6 @@ const run = async (seed: number) => {
     d1.disarm()
     const created = createdKey(settled)
     if (settled.status === "rejected") {
-      disturbed = event
       if (skipped(settled.reason)) count("skipped")
       else count("failed")
       if (how === "fail" && write !== undefined && write._tag !== "Create") {
@@ -412,7 +412,6 @@ const run = async (seed: number) => {
       return { settled, except: null }
     }
     if (!fullySaved(settled)) {
-      disturbed = event
       count("place refused")
       return { settled, except: null }
     }
@@ -438,17 +437,30 @@ const run = async (seed: number) => {
   const movable = (cards: ReadonlyArray<BoardCard> = []) =>
     cards.filter((card) => !isNewIssue(card.key))
 
+  /**
+   * Where a drop goes among `others`: often directly beside the issue the member wrote last, as a
+   * member drags one card below another they just placed, and anywhere otherwise.
+   */
+  const dropAt = (others: ReadonlyArray<BoardCard>) => {
+    const last = others.findIndex((each) => each.key === lastWritten)
+    return last !== -1 && random(2) === 0 ? last + random(2) : random(others.length + 1)
+  }
+
   const dropOn = (board: string, filtered: boolean) => {
     const shown = client.views().boards.get(board)
     const hiddenRepo = pick(random, REPOS)
     const visible = (card: BoardCard) => !filtered || card.repo !== hiddenRepo
     const card = pick(random, movable(shown?.cards).filter(visible))
-    const column = pick(random, shown?.columns ?? [])?.key
+    const besideLast = shown?.cards.find((each) => each.key === lastWritten)?.column
+    const column =
+      besideLast !== undefined && random(2) === 0
+        ? besideLast
+        : pick(random, shown?.columns ?? [])?.key
     if (shown === undefined || card === undefined || column === undefined) return undefined
     const others = columnCards(shown.cards, column)
       .filter(visible)
       .filter((each) => each.key !== card.key)
-    const at = random(others.length + 1)
+    const at = dropAt(others)
     const write = client.drop(
       board,
       {
@@ -485,7 +497,7 @@ const run = async (seed: number) => {
     if (item === undefined) return undefined
     const choice = random(3)
     const others = lists.backlog.filter((each) => each.key !== item.key)
-    const at = random(others.length + 1)
+    const at = dropAt(others)
     try {
       const write = client.place(board, {
         key: item.key,
@@ -515,6 +527,7 @@ const run = async (seed: number) => {
     const repo = pick(random, shown?.board.repos ?? [])
     if (column === undefined || repo === undefined) return false
     const write = client.create(board, { repo, title: `New ${event}`, column })
+    lastWritten = write.key
     madeOn(write, { kind: "board", board }, write.key)
     return true
   }
@@ -530,6 +543,7 @@ const run = async (seed: number) => {
     const moved = (key: string | undefined, kind: EventKind) => {
       if (key === undefined) return
       count(kind)
+      lastWritten = key
       except = new Set([key])
     }
     if (roll < 16) moved(dropOn(board, false), "drop")
@@ -576,7 +590,27 @@ const run = async (seed: number) => {
         count(writing ? "open while writing" : "open")
         await openView(view)
       }
-    } else if (roll < 88) {
+    } else if (roll < 87) {
+      // A page that is closed long enough leaves the cache, which keeps an organization's boards
+      // and plans while its writes are pending; opened again, it is read for the first time.
+      const view = pick(
+        random,
+        views.filter((each) => each.board !== "default" && !unopened.some(sameView(each))),
+      )
+      if (view !== undefined && !writing) {
+        count("close")
+        // The reads in flight land, and the other pages read again meanwhile, as they do every
+        // few seconds.
+        while (client.reading().length > 0) await client.land(client.reading()[0] as ViewId)
+        for (const other of views.filter((each) => !unopened.some(sameView(each)))) {
+          if (sameView(view)(other)) continue
+          await client.refresh(other)
+          await client.land(other)
+        }
+        client.close(view)
+        unopened.push(view)
+      }
+    } else if (roll < 89) {
       // A page reads again only while none of the organization's writes is pending.
       const view = pick(
         random,
@@ -586,7 +620,7 @@ const run = async (seed: number) => {
         count("refresh")
         await client.refresh(view)
       }
-    } else if (roll < 96) {
+    } else if (roll < 94) {
       const view = pick(random, client.reading())
       if (view !== undefined) {
         count(writing ? "land while writing" : "land")
@@ -598,7 +632,8 @@ const run = async (seed: number) => {
       const backlogNow = planLists(await client.fetchPlan("default")).backlog
       const item = pick(random, backlogNow)
       const others = backlogNow.filter((each) => each.key !== item?.key)
-      const at = random(others.length + 1)
+      // Often to an end, where the member's moves to the top and new issues go.
+      const at = [0, others.length, random(others.length + 1)][random(3)] ?? 0
       if (item !== undefined) {
         const response = await postJson(call, cookie, "/api/plan/place", {
           org: "acme",
@@ -632,13 +667,8 @@ const run = async (seed: number) => {
     const after = client.views()
     expectAgreement(after, `event ${event}`)
     if (except !== null) {
-      expectUnchanged(
-        before,
-        sequences(after),
-        new Set([...except, ...foreign]),
-        saved,
-        `event ${event}`,
-      )
+      const exempt = new Set([...except, ...foreign])
+      expectUnchanged(before, sequences(after), exempt, saved, `event ${event}`)
     }
   }
 
@@ -710,6 +740,7 @@ describe("the projection of an organization's writes on their way", () => {
       "land",
       "land while writing",
       "foreign",
+      "close",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   })

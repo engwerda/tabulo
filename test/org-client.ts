@@ -134,6 +134,13 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     )
     await answered()
   }
+  /** Closes a board or plan, which then leaves the cache as it does once no page shows it. */
+  const close = (view: ViewId) => {
+    const key = viewKey(view)
+    opened.get(hashKey(key))?.()
+    opened.delete(hashKey(key))
+    queryClient.removeQueries({ queryKey: key, exact: true })
+  }
   /** Reads an open board or plan again, as its page's refresh does. */
   const refresh = async (view: ViewId) => {
     void queryClient.refetchQueries({ queryKey: viewKey(view), exact: true })
@@ -255,7 +262,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
 
   /**
    * Undo of a move, as the board starts it: once no write of the organization is pending, on
-   * `board` if it shows the card. Says whether it was made, waited, or found the card gone.
+   * `board` if it is cached and shows the card. Says whether it was made, waited, or found the card gone.
    */
   const undo = (board: string, cardMove: CardMove): "made" | "waited" | "gone" => {
     let outcome: "made" | "waited" | "gone" = "waited"
@@ -263,7 +270,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
       queryClient,
       org,
       () => {
-        const shown = shownBoard(board).cards.some((card) => card.key === cardMove.key)
+        const shown =
+          views()
+            .boards.get(board)
+            ?.cards.some((card) => card.key === cardMove.key) === true
         if (shown) move(board, cardMove, true)
         outcome = shown ? "made" : "gone"
       },
@@ -329,6 +339,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     fetchBoard: (board: string) => fetchBoard(org, board),
     fetchPlan: (board: string) => fetchPlan(org, board),
     open,
+    close,
     refresh,
     reading,
     land,
