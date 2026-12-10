@@ -168,7 +168,8 @@ major version.
   only once no write is pending (`undoWhenSaved`). After a move that Forgejo applied in part,
   `moveWrites` reads again, before the next write, each cached board and plan that a page shows or
   that a write on its way was made on. The others read themselves when a page shows them.
-- `src/client/board/card-notices.tsx` owns what the board says about a move that is saved or not.
+- `src/client/board/card-notices.tsx` owns what the board says about a move or new issue that is
+  saved or not.
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
   contents: the notices, the empty and missing states, the options menu, `useNow`, and
   `useOnline`. `BoardSwitcher` takes the view its links open, so switching boards stays on the

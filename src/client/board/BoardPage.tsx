@@ -86,7 +86,7 @@ import {
 } from "./board-view.ts"
 import { CardComposer } from "./CardComposer.tsx"
 import { CardPanel } from "./CardPanel.tsx"
-import { aboutCard, movedNotice, moveFailedNotice } from "./card-notices.tsx"
+import { aboutCard, createFailedNotice, movedNotice, moveFailedNotice } from "./card-notices.tsx"
 import { drafts, titleDraftKey } from "./drafts.ts"
 import {
   BoardNotFound,
@@ -102,7 +102,7 @@ import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
 import { useColumnsInUse, useHeldBoard } from "./use-held-board.ts"
 import { useOrgViews } from "./use-org-views.ts"
-import { madeCreate, madeMove, movedAgain, OffBoard, retryMove, writtenKey } from "./writes.ts"
+import { madeCreate, madeMove, movedAgain, retryMove, writtenKey } from "./writes.ts"
 
 const REFRESH_MS = 60_000
 const WAITING = "Changes waiting"
@@ -597,22 +597,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         action: { label: "Open", run: () => latestActions.current?.open(card) },
       })
     },
-    onError: (error, { request }) =>
-      toast(
-        error instanceof OffBoard
-          ? {
-              tone: "warning",
-              title: "The board changed before the issue could be created",
-              detail: `It no longer shows ${error.what}, so “${request.title}” was not created.`,
-            }
-          : error instanceof RequestFailed && error.code === "board_changed"
-            ? {
-                tone: "warning",
-                title: "The board changed before the issue could be created",
-                detail: "Nothing was created. The board has been reloaded; try again.",
-              }
-            : { tone: "error", title: "Could not create the issue", detail: error.message },
-      ),
+    onError: (error, write) => toast(createFailedNotice(error, write)),
   })
 
   const update = useMutation({

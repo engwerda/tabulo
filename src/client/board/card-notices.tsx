@@ -4,6 +4,7 @@ import { sentence } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import type { ToastInput } from "../ui/toast.tsx"
 import {
+  type CreateWrite,
   MoveSkipped,
   type MoveWrite,
   NeighbourNotSaved,
@@ -153,4 +154,25 @@ export const moveFailedNotice = (
     key: aboutCard(request),
     action: retry,
   }
+}
+
+/** What the board says when a new issue was not created. */
+export const createFailedNotice = (error: Error, { request }: CreateWrite): ToastInput => {
+  // A settings save took the issue's repository or column off the board after the member made it.
+  if (error instanceof OffBoard) {
+    return {
+      tone: "warning",
+      title: "The board changed before the issue could be created",
+      detail: `It no longer shows ${error.what}, so “${request.title}” was not created.`,
+    }
+  }
+  // The card it was to go before left its column, or lost its plan, before it was created.
+  if (error instanceof RequestFailed && error.code === "board_changed") {
+    return {
+      tone: "warning",
+      title: "The board changed before the issue could be created",
+      detail: "Nothing was created. The board has been reloaded; try again.",
+    }
+  }
+  return { tone: "error", title: "Could not create the issue", detail: error.message }
 }
