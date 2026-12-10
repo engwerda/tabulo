@@ -254,12 +254,12 @@ the board.
     its place in the order. When the server does not save one of those, or saves such a move without
     its place in the order, the drop is not sent, since the issue may not be where the board showed
     it. A placement or an estimate rests a drop on the issue's place only, since it does not set the
-    column, and an estimate of a planned issue leaves its place to the writes before it. A write to
-    an end counts as its issue's place only when the page showed another planned issue at that end,
-    since the server otherwise keeps the issue's rank; where it puts the issue depends on the writes
-    ahead of it, which a drop beside it does not follow, so the drop lands directly beside the issue
-    wherever the server has it. A write of
-    the issue that failed before the member made the drop counts for nothing, since the board then
+    column, and an estimate of a planned issue leaves its place to the writes before it. If the
+    issue already had a plan, a write to an end counts as its place only when the page showed
+    another planned issue at that end, since the server otherwise keeps the issue's rank; where it
+    puts the issue depends on the writes ahead of it, which a drop beside it does not follow, so the
+    drop lands directly beside the issue wherever the server has it. A write of the issue that
+    failed before the member made the drop counts for nothing, since the board then
     showed the issue where the writes after it put it. The dropped card shows where it stays once
     the write it rests on ends, and a notice says it did not move, naming the issue it was placed
     next to and whether that issue's write failed or was saved without its place. A drop to an end
