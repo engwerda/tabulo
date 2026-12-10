@@ -171,6 +171,33 @@ describe("a placement made after the member's placement of its issue into anothe
   })
 })
 
+describe("a Retry of a placement of an issue closed since", () => {
+  it("leaves the issue in its sprint while it waits, and the server refuses it", async () => {
+    const { client, sprint } = await setUp()
+    const key = "acme/api#2"
+    const moveTo = (toSprint: number | null) =>
+      client.place("default", { key, toSprint, target: { _tag: "End", end: "top" } })
+    moveTo(sprint.id)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    const failed = moveTo(null)
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    client.move("default", { key, toColumn: "done", target: { _tag: "End", end: "top" } })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+    client.retry(failed)
+
+    const shown = client
+      .views()
+      .plans.get("default")
+      ?.items.find((each) => each.key === key)
+    expect(shown).toMatchObject({ state: "closed", plan: { sprint: sprint.id } })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "issue_closed" },
+    })
+  })
+})
+
 describe("a drop beside an issue that a placement took into an empty sprint", () => {
   it("is not sent once that placement fails, though it gave no rank", async () => {
     const { client, sprint } = await setUp()

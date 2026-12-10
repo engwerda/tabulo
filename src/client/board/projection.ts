@@ -389,14 +389,15 @@ const placePlan = (
  * every plan, and its plan placed on every plan and board as the server's answer will be
  * (`placePlan`). `made` is the placement as the member made it, which ranked the issue there and
  * took it to its list. It names the list the member saw the issue in, so one from another list
- * than the issue is in so far shows nowhere: the server refuses it.
+ * than the issue is in so far shows nowhere: the server refuses it, as it refuses one of an issue
+ * that is closed so far, which a Retry may still name.
  */
 const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWrite) => {
   const { plans, cards, lists } = projecting
   const madeOn = lists.get(write.board)
   const place = madeOn === undefined ? undefined : resolvePlace(madeOn, write.placement)
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
-  if (place === undefined || item === undefined) return
+  if (place === undefined || item === undefined || item.state === "closed") return
   const from = item.plan?.sprint ?? null
   if (from !== (write.shown.plan?.sprint ?? null)) return
   const after = rankedIn(plans, place.afterKey)
