@@ -305,6 +305,9 @@ const SEEDS = [
   // Round 18: the pages let go of the only read that held someone else's move of an issue, and the
   // server refused the member's move from where an older read had it.
   12502363,
+  // A page that opened while writes waited showed the read the cache kept, which predates someone
+  // else's close, and a later read took the closed issue off every page.
+  15055454,
 ]
 /** The rolls that make an event of a kind happen, for the events that follow another. */
 const ROLL = {
@@ -1475,6 +1478,9 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       }
       return key
     }
+    const queryKey =
+      view.kind === "board" ? boardQueryKey("acme", view.board) : planQueryKey("acme", view.board)
+    const readBefore = client.queryClient.getQueryState(queryKey)?.dataUpdatedAt
     if (writing) {
       count("open while writing")
       await openView(view)
@@ -1485,17 +1491,18 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     // A read that lists the issue shows it as it is on every page. One that leaves it out, though
     // it would show it in the column it was in, takes it off every page until a read lists it; one
     // that would not show it there brings nothing, though a write on its way may show it there.
+    // A page that opens while writes wait, with a read the cache kept, shows that read and reads
+    // nothing, so it brings nothing either.
     const shown = client.views()
     const read = view.kind === "board" ? shown.boards.get(view.board) : shown.plans.get(view.board)
-    const answer = client.queryClient.getQueryData<Board | Plan>(
-      view.kind === "board" ? boardQueryKey("acme", view.board) : planQueryKey("acme", view.board),
-    )
+    const answer = client.queryClient.getQueryData<Board | Plan>(queryKey)
     const listed = answer === undefined ? [] : "cards" in answer ? answer.cards : answer.items
     const wouldShow =
       read !== undefined &&
       readsRepo(read, repoName) &&
       ("cards" in read ? read.columns.some((column) => column.key === from) : from !== "done")
-    if (!listed.some((card) => card.key === key)) (wouldShow ? missing : foreign).add(key)
+    if (client.queryClient.getQueryState(queryKey)?.dataUpdatedAt === readBefore) foreign.add(key)
+    else if (!listed.some((card) => card.key === key)) (wouldShow ? missing : foreign).add(key)
     // Often the member then leaves that page for longer than TanStack Query keeps a read that no
     // page shows, while the other pages show what they read before it.
     if (view.board !== "default" && random(2) === 0) {
