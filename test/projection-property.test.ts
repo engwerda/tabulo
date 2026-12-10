@@ -346,6 +346,10 @@ const ESTIMATE_SEEDS = [
   // A drop beside an issue moved to a column's top beside one whose own move there landed
   // elsewhere.
   48040275,
+  // A drop beside an issue that a move on its way put after one someone else moved unread.
+  61581819,
+  // An estimate of an issue that the member's move to Done, which the page showed nowhere, closed.
+  80664818,
 ]
 
 /** The rolls that make an event of a kind happen, for the events that follow another. */
@@ -1050,6 +1054,11 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     if (write._tag === "Points" && at === -1) {
       const { board } = await client.fetchPlan(where.view.board)
       if (!board.repos.includes(write.repo.toLowerCase())) return
+      // A plan lists open issues, and the server stores an estimate of a closed one all the same,
+      // as of one that a move of the member's to Done, on its way, closed: the page showed that
+      // move nowhere, since a read had moved the issue it was dropped beside out of Done, and the
+      // server took it once someone closed that issue again.
+      if (forgejo.issue("acme", write.repo, write.number)?.state === "closed") return
     }
     const label = `event ${event}: ${key} on ${where.view.kind} ${where.view.board}`
     expect(at, label).not.toBe(-1)
@@ -1351,19 +1360,19 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
         expect(listing, refused).not.toBeNull()
       } else {
         // A request names what the member saw, so the server refuses one only when it names an
-        // issue that someone else changed and no read of the member's brought, or one whose own
-        // write the page showed by settings that changed after it was made, or at an end of a
-        // list where the server found another issue than the page showed. A Retry names the
+        // issue whose place the page could not know (`placeUnknown`), as one that someone else
+        // changed and no read of the member's brought, or one placed beside such an issue or at an
+        // end of a list where the server found another issue than the page showed, or one whose
+        // own write the page showed by settings that changed after it was made. A Retry names the
         // neighbours of the drop it sends again, which may have moved since, and an Undo the
         // column the move it takes back left the card in.
         count("conflict")
         expect(failure.status, refused).toBe(409)
         const named = namedIssues(request)
         expect(
-          named.some((key) => changedFor(write, key)) ||
+          named.some((key) => placeUnknown(write, key)) ||
             movedSinceDrop(write, named) ||
             movedSinceUndone(write) ||
-            named.some((key) => landedElsewhere(write, key) || endUnknown(write, key)) ||
             (aheadOf.get(write) ?? []).some(
               (earlier) =>
                 named.includes(saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) &&
