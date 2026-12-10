@@ -210,12 +210,16 @@ the board.
     nothing opens, moves, or changes it until the server answers with its number; a card dropped
     beside it lands beside the issue it becomes. A board whose read of a repository failed shows
     no card of it until a read succeeds. A drop on any board or plan saves what the member saw.
+  - **Newest reads.** Every board and plan shows an issue as the newest read of it has it, also
+    one that another page made: its column, its labels, whether it is open, and its place in the
+    order. When a newer read leaves out an issue that it would show where the other pages have it,
+    someone moved or closed it, and it shows on no board or plan until a read shows where it went.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan,
     and Undo of a card without a plan go to the end of the column as the server has it when they
     are sent, however long they wait and wherever in Tabulo the member goes meanwhile. So the
-    member's writes made before them count, and those made after them do not. The end is the end
-    of the column on the board the write was made on: after a settings save that changed the
-    board's repositories, the top is the first planned card among the repositories it shows then.
+    member's writes made before them count, and those made after them do not. The end is that of
+    the column on the board the write was made on, as the board shows it then, also after a
+    settings save changed its repositories.
   - **Failures.** When the server does not save a move or placement of an issue, or saves a move
     without its place in the order, a drop the member made beside that issue is not sent, since the
     issue is not where the board showed it. The dropped card shows where it stays once the earlier
@@ -225,7 +229,9 @@ the board.
     an earlier move of the same card is on its way starts where the earlier move puts the card;
     when the earlier move is not saved, the later one is not sent, and one notice says why and
     offers Retry of the later move. When Forgejo applied a move only in part, the board reads every
-    board and plan again before it sends the next write.
+    board and plan again before it sends the next write. A move or new issue placed beside a card
+    that someone else moved since the board read it changes nothing: a notice says someone changed
+    the board, and the board reads itself again.
   - **Privacy.** Ranks span repositories that different users can read, so the ranks a user sees
     can show that cards they cannot read lie between two of theirs, though never which issues
     those are.
@@ -389,14 +395,16 @@ the filters change. The server:
    organization or if the repository is archived.
 2. Answers 400 if `column` is Done, and 409 if it is no current column, such as a status label
    removed since the user's board was loaded.
-3. Creates the issue in Forgejo as the user, with the column's status label for a status
+3. Checks that the user's board is current, as a move does: if `beforeKey` has no plan, is not in
+   `column`, or names an issue the user cannot read, it answers 409 with the code
+   `board_changed` and creates nothing.
+4. Creates the issue in Forgejo as the user, with the column's status label for a status
    column. Forgejo drops the label without an error when the user cannot write the
    repository's issues; the card then lands in Todo. A Forgejo refusal answers with its status.
-4. Gives the new issue a plan ranked directly before `beforeKey`, so it shows first in its
-   column. With `beforeKey` null, without a plan, unreadable to the user, or in another column
-   than the issue landed in, it ranks after every other plan, which shows it first in a column
-   without planned cards. If D1 fails or refuses the placement here, it answers 200 with
-   `orderSaved: false` and a card without a plan.
+5. Gives the new issue a plan ranked directly before `beforeKey`, so it shows first in its
+   column. With `beforeKey` null, or when the issue landed in another column, it ranks after
+   every other plan, which shows it first in a column without planned cards. If D1 fails or
+   refuses the placement here, it answers 200 with `orderSaved: false` and a card without a plan.
 
 The card edits `POST /api/board/assignees`, `labels`, `milestone`, and `comment` take
 `{ org, repo, number }` and their own fields. Each answers 400 to an invalid name, number, or
