@@ -1443,16 +1443,16 @@ describe("a board whose settings a newer read has", () => {
 
 describe("a write made on a board whose listing leaves out what its newest settings show", () => {
   it("goes first on a board that a settings save widened, as the server lists the board", async () => {
-    // Round 12: web#59 was first in Todo on the default board. A settings save added web to a
-    // board over mobile, and while the board's read after the save was loading, the member created
-    // an issue there. It went before mobile#60, behind web#59.
+    // Round 12: web#59 was first in Todo. A settings save added web to a board over mobile, and
+    // while the board's read after the save was loading, the member created an issue there. It
+    // went before mobile#60, behind web#59. No other read lists web#59 here, so only the board's
+    // read after the save can.
     const { client, boardOver, order } = await session([
       repo("mobile", MOBILE, [issue("mobile", 60)]),
       repo("web", WEB, [issue("web", 59)]),
     ])
     await order(["acme/web#59", "acme/mobile#60"])
     const narrow = await boardOver("Mobile", ["mobile"])
-    await client.readBoard("default")
     await client.readBoard(narrow)
     client.saveSettings(narrow, { repos: ["mobile", "web"] })
     expect(await client.step()).toMatchObject(fulfilled)
