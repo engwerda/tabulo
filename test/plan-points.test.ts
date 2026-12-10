@@ -227,9 +227,10 @@ describe("an estimate of a renamed repository's issue", () => {
     const response = await estimate("web", 9, 3)
 
     expect(response.status).toBe(409)
+    // An estimate names no board, so the answer says what happened to the repository.
     expect(await response.json()).toEqual({
       code: "off_board",
-      error: "The board no longer shows web",
+      error: "web was renamed or transferred",
     })
     expect(await storedRows()).toEqual(before)
   })
@@ -249,7 +250,10 @@ describe("an estimate of a renamed repository's issue", () => {
     })
 
     expect(response.status).toBe(409)
-    expect(await response.json()).toMatchObject({ code: "off_board" })
+    expect(await response.json()).toEqual({
+      code: "off_board",
+      error: "web was renamed or transferred",
+    })
     expect(await storedRows()).toEqual(before)
   })
 

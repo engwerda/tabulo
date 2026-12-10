@@ -83,6 +83,15 @@ export class OffBoard extends Schema.TaggedError<OffBoard>()("OffBoard", {
   repo: Schema.String,
 }) {}
 
+/**
+ * Forgejo answers the repository a write names by `repo` under another full name: renamed or
+ * transferred since the page read it. A write that names a board answers OffBoard instead, since
+ * the board no longer shows it under that name.
+ */
+export class RepoRenamed extends Schema.TaggedError<RepoRenamed>()("RepoRenamed", {
+  repo: Schema.String,
+}) {}
+
 /** The board a move or new issue names hides the column it goes to, whose title is `column`. */
 export class ColumnHidden extends Schema.TaggedError<ColumnHidden>()("ColumnHidden", {
   column: Schema.String,

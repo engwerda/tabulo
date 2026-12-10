@@ -22,6 +22,7 @@ import {
   IssueClosed,
   OffBoard,
   PlanChanged,
+  RepoRenamed,
 } from "./errors.ts"
 import { type AccessToken, ForgejoClient, type RepoRef } from "./forgejo/client.ts"
 import {
@@ -76,11 +77,12 @@ const parseRepoRef = (request: { readonly org: string; readonly repo: string }) 
 
 /**
  * The issue a plan write names, read as the user. Refuses, in this order, a repository Forgejo
- * answers under another full name than `<org>/<repo>` (renamed or transferred, which no board shows
- * under its name any more, as `loadBoard` treats it), an issue the user cannot read (Forgejo's
- * 404), an issue read that names the repository by another full name (renamed between the two
- * reads, refused as the first), an issue of another repository than the one read (another renamed
- * into the name between the two reads, 404 alike), a pull request, and an archived repository.
+ * answers under another full name than `<org>/<repo>` (`RepoRenamed`: renamed or transferred, which
+ * no board shows under its name any more, as `loadBoard` treats it), an issue the user cannot read
+ * (Forgejo's 404), an issue read that names the repository by another full name (renamed between
+ * the two reads, refused as the first), an issue of another repository than the one read (another
+ * renamed into the name between the two reads, 404 alike), a pull request, and an archived
+ * repository.
  */
 const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
   Effect.gen(function* () {
@@ -91,12 +93,12 @@ const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
     )
     // A repository renamed or transferred since is no longer on the board under its name, whatever
     // its issue read answered.
-    if (!answersAs(repo.full_name, repoRef)) return yield* new OffBoard({ repo: repoRef.name })
+    if (!answersAs(repo.full_name, repoRef)) return yield* new RepoRenamed({ repo: repoRef.name })
     const issue = yield* Effect.fromResult(issueRead)
     // Nor is one renamed between the two reads, which the issue read names by its new name. An
     // issue of another repository means another one was renamed into the name meanwhile.
     if (!answersAs(issue.repository.full_name, repoRef)) {
-      return yield* new OffBoard({ repo: repoRef.name })
+      return yield* new RepoRenamed({ repo: repoRef.name })
     }
     if (issue.repository.id !== repo.id) return yield* new ForgejoNotFound()
     if (issue.pull_request != null) {
@@ -113,7 +115,8 @@ const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
 /**
  * The issue a placement names, read as the user, and the board whose plan it was made on. Refuses
  * an unknown board and a non-member (`openBoardToWrite`) before any other read, then what
- * `readPlanIssue` refuses, then a repository the board does not read.
+ * `readPlanIssue` refuses, a renamed repository as one the board no longer shows (`OffBoard`),
+ * then a repository the board does not read.
  */
 const planTarget = (
   token: AccessToken,
@@ -132,7 +135,9 @@ const planTarget = (
       request.board,
       `Only members of ${repoRef.owner} can change its plans`,
     )
-    const target = yield* readPlanIssue(token, repoRef, request.number)
+    const target = yield* readPlanIssue(token, repoRef, request.number).pipe(
+      Effect.catchTag("RepoRenamed", ({ repo }) => Effect.fail(new OffBoard({ repo }))),
+    )
     yield* boardTakes(opened, repoRef.name)
     return { ...target, opened }
   })

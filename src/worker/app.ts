@@ -64,6 +64,7 @@ import {
   type OffBoard,
   type PageBudgetExhausted,
   type PlanChanged,
+  type RepoRenamed,
   type SessionNotFound,
 } from "./errors.ts"
 import {
@@ -112,6 +113,7 @@ type AppError =
   | BoardWriteForbidden
   | PageBudgetExhausted
   | PlanChanged
+  | RepoRenamed
   | SessionNotFound
 
 type AppContext = Context<{ Bindings: Env }>
@@ -169,6 +171,8 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
       return c.json({ error: "There is no such board", code: "board_not_found" }, 404)
     case "OffBoard":
       return c.json({ error: `The board no longer shows ${error.repo}`, code: "off_board" }, 409)
+    case "RepoRenamed":
+      return c.json({ error: `${error.repo} was renamed or transferred`, code: "off_board" }, 409)
     case "ColumnHidden":
       return c.json(
         { error: `The board no longer shows the ${error.column} column`, code: "column_hidden" },
