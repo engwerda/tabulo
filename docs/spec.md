@@ -221,20 +221,21 @@ the board.
     order. When a newer read leaves out an issue that it would show where the other pages have it,
     someone moved or closed it, and it shows on no board or plan until a read shows where it went.
   - **Newest settings.** A board and its plan show by the newest settings of the board that the page
-    has read, on the board or on the Plan page: its repositories, its columns, and those it hides.
-    Of two reads of the same settings, the later one says which repositories the member can read.
-    While the member's save of the settings is on its way, the board and its plan show by the
-    settings it sends. The new-issue composer offers those repositories; when the one the member
-    chose leaves the board, it asks for another rather than pick one. A column whose cards the
-    board's own read did not list, as while a save that adds a repository waits or after a
-    repository failed to list, says that its cards have not loaded yet rather than that it has
-    none. A move, new issue, or placement names
-    the board it was made on, and the server checks it against the board's settings when it comes:
-    one made after a settings save comes once the save is answered. One in a repository the board
-    no longer reads, or to a column it no longer shows, changes nothing, and a notice says what the
-    board no longer shows. A move or new issue to such a column shows nowhere while it waits. One
-    on a board that someone deleted changes nothing; a notice says so, the page shows the board
-    missing, and the deleted board's other pages let go of what they had read.
+    has read, on the board or on the Plan page: its repositories, its columns, and those it hides,
+    also for a card of a repository that only a newer read could read, once its move is saved. Of
+    two reads of the same settings, the later one says which repositories the member can read. While
+    the member's save of the settings is on its way, the board and its plan show by the settings it
+    sends. The new-issue composer offers those repositories; when the one the member chose leaves
+    the board, it asks for another rather than pick one. A column whose cards the board's own read
+    did not list, as while a save that adds a repository waits or after a repository failed to list,
+    says that its cards have not loaded yet rather than that it has none. A move, new issue, or
+    placement names the board it was made on, and the server checks it against the board's settings
+    when it comes: one made after a settings save comes once the save is answered. One in a
+    repository the board no longer reads, or to a column it no longer shows, changes nothing, and a
+    notice says what the board no longer shows. A move or new issue to such a column shows nowhere
+    while it waits. A move from a column the board hides since it was made goes, and shows where it
+    will land. One on a board that someone deleted changes nothing; a notice says so, the page shows
+    the board missing, and the deleted board's other pages let go of what they had read.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan or
     at the top with no planned card below it, Move to top or bottom on the Plan page, and Undo of a
     card without a plan name an end of a list, not a card. The server finds that end when the write

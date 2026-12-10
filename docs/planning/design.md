@@ -136,25 +136,24 @@ three bullets, and replace "Cards in hidden columns are ranked like the others, 
 the answer, so hiding a column never deletes a rank." with "A board read writes nothing, and
 hiding a column changes no plan."
 
-`POST /api/board/move` takes `{ org, board, repo, number, fromColumn, toColumn, place }`:
-`board` names the board the move was made on, and `place` is `Between` (the planned cards shown
-directly above and below the drop, either null but not both), `End` (`top` or `bottom` of the
-column's planned cards, which the server finds; a drop among the cards without a plan sends the
-bottom), or `Rank` (Undo). The server opens the board first: 404 `board_not_found` for an unknown
-board, 403 for a non-member. It answers 409 `off_board` when the board does not read the card's
-repository and 409 `column_hidden` when it hides `toColumn`, naming what the board no longer
-shows. Step 2 answers 409
+`POST /api/board/move` takes `{ org, board, repo, number, fromColumn, toColumn, place }`: `board`
+names the board the move was made on, and `place` is `Between` (the planned cards shown directly
+above and below the drop, either null but not both), `End` (`top` or `bottom` of the column's
+planned cards, which the server finds; a drop among the cards without a plan sends the bottom), or
+`Rank` (Undo). The server opens the board first: 404 `board_not_found` for an unknown board, 403 for
+a non-member. It answers 409 `off_board` when the board does not read the card's repository and 409
+`column_hidden` when it hides `toColumn`, naming what the board no longer shows. Step 2 answers 409
 `board_changed` "if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
 names an issue the user cannot read". For an end, the server reads the board's repositories as
 `GET /api/board` does and takes the first or last planned card it shows in the column, leaving out
-the moved card; a repository whose listing fails or is cut short answers 503
-`board_read_failed`. Step 4 becomes: "Stores the moved card's rank by the **Order** rule of the
-plan, directly after `afterKey` or the bottom card and before the next larger rank in the
-organization, or directly before `beforeKey` or the top card, and keeps its sprint, points, and
-epic. A rank puts the card where it sorts among the other plans. Cards the user cannot see keep
-their places. If D1 fails or refuses the placement here, after the Forgejo write, it answers 200
-with `orderSaved: false`." Every check comes before the first write. The answer gains `was`, the
-column and rank the card had, which Undo sends back.
+the moved card; a repository whose listing fails or is cut short answers 503 `board_read_failed`.
+Step 4 becomes: "Stores the moved card's rank by the **Order** rule of the plan, directly after
+`afterKey` or the bottom card and before the next larger rank in the organization, or directly
+before `beforeKey` or the top card, and keeps its sprint, points, and epic. A rank puts the card
+where it sorts among the other plans. Cards the user cannot see keep their places. If D1 fails or
+refuses the placement here, after the Forgejo write, it answers 200 with `orderSaved: false`." Every
+check comes before the first write. The answer gains `was`, the column and rank the card had, which
+Undo sends back.
 
 `POST /api/board/issues` takes `{ org, board, repo, title, column }`. Before it creates anything, it
 opens the board as a move does (404, 403, 409 `off_board` or `column_hidden`) and reads the column's
@@ -1530,8 +1529,7 @@ Worker deploys, so dropping it here would break boards between the two steps.
      repository whose listing fails or is cut short answers 503 `board_read_failed` and changes
      nothing. A deleted or unknown board answers 404 `board_not_found`, a repository the board
      no longer reads 409 `off_board`, and a column it hides 409 `column_hidden`, each before any
-     write. The move's
-     answer says where the card was (`was`), and Undo from it puts the card back.
+     write. The move's answer says where the card was (`was`), and Undo from it puts the card back.
   6a. The client sends what the member made, never read from a cache: no send function takes a
      board or plan, and the property test, run again with caches evicted or corrupted while each
      write builds its request, sends the same requests and ends with the same server order.

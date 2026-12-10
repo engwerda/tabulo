@@ -148,20 +148,22 @@ major version.
   version the board has so far (`projectSave`). So the composer offers those repositories, and the
   settings dialog starts from them. Each read keeps the settings it was listed under, which say what
   it lists: a board read the open and recently closed issues of the repositories it reads in the
-  columns it shows, a plan read the open issues of the repositories it reads. A column whose cards
-  the board's own read did not list, as one whose repository failed to list, says they have not
-  loaded yet (`unloadedColumns`). Nothing a write sends comes from the projection: a display rule
-  that is wrong shows a wrong picture until the next read, or the write earns a refusal. Each issue
-  shows on every board and plan as the newest read that lists it has it, placed by the rules that
-  place an answer (`withCards`, `withBoardCards`): fields, plan, column, and whether it shows at
-  all. An issue that a newer read would show there but leaves out shows nowhere until a read lists
-  it (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made, names
-  its neighbours on the board or plan it was made on, is ranked once among every plan the client
-  knows, and goes on every board and plan by the functions that place an answer (`withCard`,
+  columns it shows, a plan read the open issues of the repositories it reads. A board read also
+  holds a saved card that only the board's newest settings show (`storeBoardCard`). A column whose
+  cards the board's own read did not list, as one whose repository failed to list, says they have
+  not loaded yet (`unloadedColumns`). Nothing a write sends comes from the projection: a display
+  rule that is wrong shows a wrong picture until the next read, or the write earns a refusal. Each
+  issue shows on every board and plan as the newest read that lists it has it, placed by the rules
+  that place an answer (`withCards`, `withBoardCards`): fields, plan, column, and whether it shows
+  at all. An issue that a newer read would show there but leaves out shows nowhere until a read
+  lists it (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made,
+  names its neighbours on the board or plan it was made on, is ranked once among every plan the
+  client knows, and goes on every board and plan by the functions that place an answer (`withCard`,
   `withBoardCard`, `placedPlan`, `withCardPlan`). A write that `refusal` refuses does not show, and
   neither does a move or new issue to a column or repository its board no longer takes, which the
-  server refuses. A projected rank is compared only with ranks of the same run. No request, Undo,
-  cache, or held board carries one.
+  server refuses. A move from a column its board hides since still shows, found among every issue
+  that shows, since the server takes it. A projected rank is compared only with ranks of the same
+  run. No request, Undo, cache, or held board carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the
@@ -176,16 +178,19 @@ major version.
   refresh of a loaded board or plan does nothing, and the settings dialog's 409 reload reads past
   the cache.
 - The caches hold only what the server answered. A confirmed move, new issue, or card edit goes on
-  every cached board and plan (`storeBoardCard`), and a placement (`storePlacement`) and a comment's
-  count (`storeComment`) too, in `onSuccess`, before the next write starts, since every board and
-  plan shows an issue as its newest read has it. Moves, new issues, and placements start again the
-  reads in flight, whose answers predate the write. `editCached` keeps a cache's `dataUpdatedAt`, so
-  the newest read stays known, and the stores leave a board or plan that answered 404 alone, which
-  would otherwise count as current again. A settings save, a column drag's among them, stores the
-  server's answer apart from the board's read (`storeSavedBoard`, `savedBoardQueryKey`) in
-  `onSuccess`, before the next write starts, so the read keeps the settings it was listed under, and
-  a write made after the save reaches the server once the save is stored, or failed. No settings
-  save edits a cache while it is on its way; `project` shows it.
+  every cached board and plan (`storeBoardCard`): on a board's read where the read's own settings or
+  the board's newest settings show it, so a read keeps every card its own settings show, which
+  `goneIssues` counts on, and a board holds a card of a repository that only its newest settings
+  read. A placement (`storePlacement`) and a comment's count (`storeComment`) go on them too. Each
+  store runs in `onSuccess`, before the next write starts, since every board and plan shows an issue
+  as its newest read has it. Moves, new issues, and placements start again the reads in flight,
+  whose answers predate the write. `editCached` keeps a cache's `dataUpdatedAt`, so the newest read
+  stays known, and the stores leave a board or plan that answered 404 alone, which would otherwise
+  count as current again. A settings save, a column drag's among them, stores the server's answer
+  apart from the board's read (`storeSavedBoard`, `savedBoardQueryKey`) in `onSuccess`, before the
+  next write starts, so the read keeps the settings it was listed under, and a write made after the
+  save reaches the server once the save is stored, or failed. No settings save edits a cache while
+  it is on its way; `project` shows it.
 - `moveWrites`, `createWrites`, `placeWrites`, `settingsWrites`, and `boardDeletes` in
   `board-sync.ts` share one mutation scope per organization (`placeScope`, whatever the spelling of
   its name), so the writes reach the server one at a time in the order made. `orgQueue` reads from
@@ -252,6 +257,9 @@ major version.
   epics. The board's header composes the same `OrgSwitcher` with `BoardSwitcher`. A view added to
   `ORG_VIEWS` appears in the header, and `ORG_VIEW_PAGES` in `src/client/App.tsx` then requires
   its page.
+- `browserStorage` in `src/client/stored-data.ts` reads and writes what the board and the scope keep
+  in the page's storage: drafts, remembered repositories and boards, and collapsed columns. A storage
+  that is missing or refuses answers null and keeps nothing.
 - `src/client/theme.ts` owns the light, dark, and system theme. `public/theme-init.js` applies
   it before first paint with the same storage key. Chart colors are the `--chart-*` properties
   in `src/client/styles.css`.
