@@ -90,10 +90,11 @@ export const CardComposer = ({
         }}
         className="block w-full resize-none bg-transparent text-base sm:text-sm leading-5 font-medium text-zinc-900 placeholder:font-normal placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none read-only:opacity-60 dark:text-zinc-100"
       />
-      <div className="mt-2 flex items-center gap-2">
+      {/* The buttons move below the chip when both do not fit, so the chip shows its name. */}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         {repos.length > 1 ? (
           // The select fills the chip, so a tap anywhere on it opens the list.
-          <label className="relative flex min-w-0 items-center rounded-md bg-zinc-100 text-xs text-zinc-600 has-[select:focus-visible]:outline-2 has-[select:focus-visible]:outline-offset-2 has-[select:focus-visible]:outline-indigo-500 dark:bg-zinc-800 dark:text-zinc-300">
+          <label className="relative flex max-w-full items-center rounded-md bg-zinc-100 text-xs text-zinc-600 has-[select:focus-visible]:outline-2 has-[select:focus-visible]:outline-offset-2 has-[select:focus-visible]:outline-indigo-500 dark:bg-zinc-800 dark:text-zinc-300">
             <RepoIcon className="pointer-events-none absolute left-1.5 size-3.5 text-zinc-500 pointer-coarse:left-2.5 dark:text-zinc-400" />
             <span className="sr-only">Repository</span>
             <select
@@ -116,24 +117,26 @@ export const CardComposer = ({
             <span className="truncate">{repo}</span>
           </span>
         )}
-        {/* Escape closes and keeps the title for next time; this button throws it away. */}
-        <button
-          type="button"
-          onClick={() => {
-            setTitle("")
-            onClose()
-          }}
-          className={`${buttonClass.ghost} ml-auto h-7 px-2 text-xs pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-sm`}
-        >
-          {title.trim() === "" ? "Cancel" : "Discard"}
-        </button>
-        <button
-          type="submit"
-          disabled={pending || title.trim() === ""}
-          className={`${buttonClass.primary} h-7 px-2.5 text-xs pointer-coarse:h-11 pointer-coarse:px-4 pointer-coarse:text-sm`}
-        >
-          {pending ? "Adding…" : "Add"}
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          {/* Escape closes and keeps the title for next time; this button throws it away. */}
+          <button
+            type="button"
+            onClick={() => {
+              setTitle("")
+              onClose()
+            }}
+            className={`${buttonClass.ghost} h-7 px-2 text-xs pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-sm`}
+          >
+            {title.trim() === "" ? "Cancel" : "Discard"}
+          </button>
+          <button
+            type="submit"
+            disabled={pending || title.trim() === ""}
+            className={`${buttonClass.primary} h-7 px-2.5 text-xs pointer-coarse:h-11 pointer-coarse:px-4 pointer-coarse:text-sm`}
+          >
+            {pending ? "Adding…" : "Add"}
+          </button>
+        </div>
       </div>
     </form>
   )
