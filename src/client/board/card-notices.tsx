@@ -1,6 +1,6 @@
 import type { BoardCard, MoveCardRequest } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
-import { sentence } from "../ui/ErrorNotice.tsx"
+import { sentence } from "../format.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import type { ToastInput } from "../ui/toast.tsx"
 import {

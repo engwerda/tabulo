@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react"
-import { sentence } from "./ErrorNotice.tsx"
+import { sentence } from "../format.ts"
 import { AlertIcon, CheckIcon, InfoIcon, XIcon } from "./icons.tsx"
 import { buttonClass, panelClass } from "./primitives.tsx"
 

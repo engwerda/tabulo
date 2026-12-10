@@ -35,7 +35,7 @@ import {
   retryPlacement,
   writtenKey,
 } from "../board/writes.ts"
-import { absoluteTime, relativeTime } from "../format.ts"
+import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { PREVIEW_PARAM } from "../issue/preview.ts"
 import { useIssuePreview } from "../issue/use-issue-preview.tsx"
@@ -48,7 +48,7 @@ import {
   canonicalBoardHref,
   type OrgViewParams,
 } from "../scope/views.ts"
-import { ErrorNotice, sentence } from "../ui/ErrorNotice.tsx"
+import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { buttonClass, cardClass, isTypingTarget, pageContainer } from "../ui/primitives.tsx"
 import { RepoPaletteProvider } from "../ui/repo-palette.tsx"

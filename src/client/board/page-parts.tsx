@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react"
 import { Link } from "wouter"
 import { DEFAULT_BOARD_ID } from "../../shared/api.ts"
+import { sentence } from "../format.ts"
 import { type BoardView, boardViewHref, orgViewHref } from "../scope/views.ts"
-import { sentence } from "../ui/ErrorNotice.tsx"
 import { InfoIcon, KeyboardIcon, RefreshIcon } from "../ui/icons.tsx"
 import { buttonClass, Kbd, Popover } from "../ui/primitives.tsx"
 

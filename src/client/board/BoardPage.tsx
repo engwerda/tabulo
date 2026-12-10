@@ -18,7 +18,7 @@ import {
   RequestFailed,
   setAssignee,
 } from "../api.ts"
-import { absoluteTime, relativeTime } from "../format.ts"
+import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
@@ -31,7 +31,7 @@ import {
   type OrgViewParams,
 } from "../scope/views.ts"
 import { useViewer } from "../session.ts"
-import { ErrorNotice, sentence } from "../ui/ErrorNotice.tsx"
+import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { ColumnsIcon, PlusIcon, SearchIcon } from "../ui/icons.tsx"
 import { buttonClass, isTypingTarget, touchTarget } from "../ui/primitives.tsx"
