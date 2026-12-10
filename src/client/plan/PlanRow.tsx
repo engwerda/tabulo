@@ -261,19 +261,11 @@ const MetaPart = ({
 )
 
 /**
- * A planned issue's estimate, in a column of its own at the row's end: its points, or a quiet
- * dash without one. A New issue has no plan, so it shows none. The row's link names the estimate.
+ * An issue's estimate, at the row's end: its points, and nothing without an estimate. The row's
+ * link names the estimate.
  */
 const PointsChip = ({ plan }: { plan: PlanItem["plan"] }) =>
-  plan === null ? null : plan.points === null ? (
-    <span
-      aria-hidden="true"
-      title="No estimate"
-      className="inline-flex h-5 min-w-6 shrink-0 items-center justify-center rounded-md border border-zinc-200 border-dashed px-1 text-2xs text-zinc-400 dark:border-zinc-700/80 dark:text-zinc-500"
-    >
-      –
-    </span>
-  ) : (
+  plan?.points == null ? null : (
     <span
       aria-hidden="true"
       title={pointsLabel(plan.points)}
