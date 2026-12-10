@@ -1,9 +1,11 @@
 import { env } from "cloudflare:workers"
+import type { QueryClient } from "@tanstack/react-query"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import {
   type CardMove,
   columnCards,
+  everyBoardQueryKey,
   isNewIssue,
   readsRepo,
 } from "../src/client/board/board-view.ts"
@@ -18,23 +20,46 @@ import {
   writtenKey,
 } from "../src/client/board/writes.ts"
 import { planLists } from "../src/client/plan/plan-view.ts"
-import type { Board, BoardCard, MoveCardResult, MovePlace, Plan } from "../src/shared/api.ts"
+import type {
+  Board,
+  BoardCard,
+  DeleteBoardRequest,
+  MoveCardResult,
+  MovePlace,
+  Plan,
+  SavedBoard,
+  UpdateBoardRequest,
+} from "../src/shared/api.ts"
 import { compareCardOrder, compareRanks } from "../src/shared/card-order.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeIssue } from "./fake-forgejo.ts"
 import { acme, backlog, boardIssue, boardRepo, inProgress, review } from "./fixtures.ts"
 import { defaultBoardRepos, postJson, refusingD1, signIn, tabulo } from "./harness.ts"
-import { type OrgClient, orgClient, type Settled, type ViewId } from "./org-client.ts"
+import {
+  type OrgClient,
+  orgClient,
+  type Settled,
+  type TurnHooks,
+  type ViewId,
+} from "./org-client.ts"
 
 // Random boards over random repositories and hidden columns, and a member who makes every kind of
 // write the pages make on them (drops, filtered drops, moves to a column's top, Plan placements,
-// new issues, Undo, Retry) while the writes wait, reads land, pages close, time passes, and
-// someone else re-ranks, moves, and closes issues. The writes go one at a time, saved, failed at
-// the request, or with their place refused. Every step is checked against the server: what every
-// board and plan shows, which writes are sent, what the server answers them, where each saved
-// write and Undo lands, and what each board and plan holds once the writes are done.
+// new issues, Undo, Retry, settings saves, board deletes) while the writes wait, reads land, pages
+// close, time passes, and someone else re-ranks, moves, and closes issues, changes and deletes
+// boards, a repository's listing fails, and the member gains access to a repository. The writes go
+// one at a time, saved, failed at the request, refused by the server, or with their place refused.
+// Every step is checked against the server: what every board and plan shows, which writes are
+// sent, what the server answers them, where each saved write and Undo lands, that a write to an
+// end lands at that end of a fresh read, that a refused write changed nothing, and what each board
+// and plan holds once the writes are done. Each seed runs twice, the second time with the caches
+// evicted or corrupted at random while each write builds its request: the requests sent, how each
+// write ended, and the server's boards and plans must not change.
 
-/** Starts a run on an empty database, with each read answered at a time of its own. */
+/**
+ * Starts a run on an empty database, with each read answered at a time of its own, and the keys of
+ * new issues on their way the same in every run.
+ */
 const startRun = async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions"),
@@ -47,6 +72,11 @@ const startRun = async () => {
   vi.spyOn(Date, "now").mockImplementation(() => {
     now += 1
     return now
+  })
+  let made = 0
+  vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
+    made += 1
+    return `00000000-0000-4000-8000-${String(made).padStart(12, "0")}`
   })
 }
 
@@ -128,13 +158,24 @@ const expectUnchanged = (
   except: ReadonlySet<string>,
   saved: ReadonlyMap<string, string>,
   step: string,
+  settingsChanged: ReadonlySet<string>,
 ) => {
   const known = new Set([...before.values()].flat().map((key) => saved.get(key) ?? key))
   const kept = (keys: ReadonlyArray<string>) =>
     keys.map((key) => saved.get(key) ?? key).filter((key) => !except.has(key) && known.has(key))
+  // A board whose settings changed lists by other settings once a read or save brings them.
+  const changed = (name: string) =>
+    [...settingsChanged].some(
+      (id) =>
+        name.startsWith(`board ${id} `) ||
+        name === `plan ${id} backlog` ||
+        name === `plan ${id} new`,
+    )
   for (const [name, keys] of before) {
     const now = after.get(name)
-    if (now !== undefined) expect(kept(now), `${step}: ${name}`).toEqual(kept(keys))
+    if (now !== undefined && !changed(name)) {
+      expect(kept(now), `${step}: ${name}`).toEqual(kept(keys))
+    }
   }
 }
 
@@ -276,6 +317,18 @@ type EventKind =
   | "foreign move"
   | "foreign close"
   | "close"
+  | "settings"
+  | "settings saved"
+  | "settings refused"
+  | "foreign settings"
+  | "member delete"
+  | "delete"
+  | "access"
+  | "off board"
+  | "board gone"
+  | "read failed"
+  | "end checked"
+  | "corrupted"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -358,9 +411,82 @@ const crossesChanged = (
 /** Where a card was on the server before a move: Undo takes it back there. */
 type Was = { readonly column: string; readonly rank: string | null }
 
-const run = async (seed: number) => {
+/** A cached board, plan, or saved settings, corrupted as `kind` says: 0 evicts it. */
+const corrupted = (data: unknown, kind: number): unknown => {
+  if (kind === 0 || data === undefined) return undefined
+  const reversed = (cards: ReadonlyArray<BoardCard>) => {
+    const ranks = cards.flatMap((card) => (card.plan === null ? [] : [card.plan.rank])).reverse()
+    let next = 0
+    return cards.map((card) => {
+      if (card.plan === null) return card
+      const rank = ranks[next] ?? card.plan.rank
+      next += 1
+      return { ...card, plan: { ...card.plan, rank } }
+    })
+  }
+  const halved = <A>(items: ReadonlyArray<A>) => items.filter((_, index) => index % 2 === 0)
+  if (typeof data === "object" && data !== null && "cards" in data) {
+    const board = data as Board
+    if (kind === 1) return { ...board, cards: reversed(board.cards) }
+    if (kind === 2) return { ...board, cards: halved(board.cards) }
+    if (kind === 3) return { ...board, board: { ...board.board, repos: [] }, columns: [] }
+    return board
+  }
+  if (typeof data === "object" && data !== null && "items" in data) {
+    const plan = data as Plan
+    if (kind === 1) return { ...plan, items: reversed(plan.items) }
+    if (kind === 2) return { ...plan, items: halved(plan.items) }
+    if (kind === 3) return { ...plan, board: { ...plan.board, repos: ["docs"] } }
+    return plan
+  }
+  const saved = data as SavedBoard
+  return kind === 3 ? { ...saved, repos: [], hidden: COLUMNS, version: saved.version + 9 } : saved
+}
+
+/**
+ * Evicts or corrupts the organization's cached boards, plans, and saved settings in place, at
+ * random, and answers what puts every one back as it was.
+ */
+const corruptCaches = (queryClient: QueryClient, random: Random) => {
+  count("corrupted")
+  const states = queryClient
+    .getQueryCache()
+    .findAll({ queryKey: everyBoardQueryKey("acme") })
+    .map((query) => [query, query.state] as const)
+  for (const [query, state] of states) {
+    query.setState({
+      ...state,
+      data: corrupted(state.data, random(5)),
+      dataUpdatedAt: random(2) === 0 ? 0 : state.dataUpdatedAt + 1_000_000_000,
+    })
+  }
+  return () => {
+    for (const [query, state] of states) query.setState(state)
+  }
+}
+
+/** What a run did that a run with corrupted caches must do alike. */
+type Transcript = {
+  /** Every request a write sent, in order. */
+  readonly sent: ReadonlyArray<string>
+  /** How each write ended, in order. */
+  readonly ended: ReadonlyArray<string>
+  /** Every board and plan the server has at the end. */
+  readonly server: ReadonlyArray<string>
+}
+
+const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   const random = randomFrom(seed)
   const shapes = boardShapes(random)
+  /** A repository the member cannot read until an "access" event lets them. */
+  let blocked: string | null = null
+  /** A repository whose listing fails while the server answers the write whose turn it is. */
+  let failingListing: string | null = null
+  /** The repository the member gained access to, whose issues show once a page reads them. */
+  let gained: string | null = null
+  const under = (path: string, repo: string | null) =>
+    repo !== null &&
+    (path === `/api/v1/repos/acme/${repo}` || path.startsWith(`/api/v1/repos/acme/${repo}/`))
   const forgejo = createFakeForgejo({
     orgs: [
       acme(
@@ -373,6 +499,13 @@ const run = async (seed: number) => {
         ),
       ),
     ],
+    intercept: (method, path) => {
+      if (under(path, blocked)) return Response.json({ message: "Not Found" }, { status: 404 })
+      if (method === "GET" && path === `/api/v1/repos/acme/${failingListing}/issues`) {
+        return Response.json({ message: "Temporarily unavailable" }, { status: 503 })
+      }
+      return undefined
+    },
   })
   const d1 = refusingD1(env.DB)
   const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock, vars: { DB: d1.db } })
@@ -401,7 +534,15 @@ const run = async (seed: number) => {
     }
     boards.push(created.board.id)
   }
-  const client = orgClient(call, cookie)
+  // The corruptions draw from a stream of their own, so both runs make the same events.
+  const corruptRandom = randomFrom(seed ^ 0x2545f491)
+  const hooks: TurnHooks = {
+    answered: () => {
+      failingListing = null
+    },
+    ...(corrupt ? { turn: () => corruptCaches(client.queryClient, corruptRandom) } : {}),
+  }
+  const client = orgClient(call, cookie, "acme", hooks)
   // Some issues start with a plan, in a random order; the rest are New.
   for (const card of (await client.fetchBoard("default")).cards) {
     if (random(3) === 0) continue
@@ -415,6 +556,8 @@ const run = async (seed: number) => {
       place: { _tag: "End", end: "bottom" },
     })
   }
+  // Often the member cannot read one repository yet.
+  if (random(2) === 0) blocked = pick(random, REPOS.slice(1)) ?? null
   const views: ReadonlyArray<ViewId> = boards.flatMap((board) => [
     { kind: "board" as const, board },
     { kind: "plan" as const, board },
@@ -487,10 +630,27 @@ const run = async (seed: number) => {
   /** The key each saved new issue got, by the key it showed under before. */
   const saved = new Map<string, string>()
   const failedWrites: Array<MoveWrite | PlaceWrite> = []
+  /** The last event at which each board's stored settings changed, or a save of them ended. */
+  const settingsAt = new Map<string, number>()
+  /** The boards whose settings changed, which list by other settings from then on. */
+  const settingsChanged = new Set<string>()
+  const deleted = new Set<string>()
+  /** How each write ended, which a run with corrupted caches must match. */
+  const ended: Array<string> = []
+  const planRows = async () =>
+    (await env.DB.prepare("SELECT * FROM issue_plans ORDER BY repo_id, number").all()).results
+  /** The writes Tabulo made to Forgejo's API. */
+  const forgejoWrites = () =>
+    forgejo.requests.filter(
+      (request) => request.method !== "GET" && request.path.startsWith("/api/v1/"),
+    ).length
+
+  /** The writes that wait for their turn, without the settings saves and board deletions. */
+  const queuedWrites = () => client.queued().filter((each): each is OrgWrite => "_tag" in each)
 
   /** Records the writes on their way as `make` makes a write. */
   const made = <W extends OrgWrite | undefined>(make: () => W): W => {
-    const ahead = client.queued() as ReadonlyArray<OrgWrite>
+    const ahead = queuedWrites()
     const write = make()
     if (write !== undefined) {
       aheadOf.set(write, ahead)
@@ -619,14 +779,115 @@ const run = async (seed: number) => {
 
   /** Where the server has `key` on `board`, unless someone else changed it unread. */
   const serverPlace = async (board: string, key: string): Promise<Was | undefined> => {
-    if (foreign.has(key)) return undefined
+    if (foreign.has(key) || deleted.has(board)) return undefined
     const card = (await client.fetchBoard(board)).cards.find((each) => each.key === key)
     return card === undefined ? undefined : { column: card.column, rank: card.plan?.rank ?? null }
   }
 
+  /**
+   * Checks that a fresh read of the board or plan a saved write to an end was made on has its
+   * issue at that end: first or last among the planned cards of its column, or of the backlog.
+   */
+  const expectAtEnd = async (write: OrgWrite, key: string, end: "top" | "bottom") => {
+    // Someone else may have closed the issue, which a plan then leaves out.
+    if (foreign.has(key) || missing.has(key) || changedFor(write, key)) return
+    count("end checked")
+    const label = `event ${event}: ${key} at the ${end} on ${write.board}`
+    let keys: ReadonlyArray<string>
+    if (write._tag === "Place") {
+      keys = planLists(await client.fetchPlan(write.board)).backlog.map((item) => item.key)
+    } else {
+      const board = await client.fetchBoard(write.board)
+      const column = board.cards.find((card) => card.key === key)?.column ?? ""
+      keys = columnCards(board.cards, column)
+        .filter((card) => card.plan !== null)
+        .map((card) => card.key)
+    }
+    expect(end === "top" ? keys[0] : keys.at(-1), label).toBe(key)
+  }
+
+  /**
+   * The planned issue next to `key` at a write's end of its list, on the board or plan it was made
+   * on as `views` show it: below it at the top, above it at the bottom. Null when there is none,
+   * and undefined when the list does not show `key`.
+   */
+  const endNeighbour = (
+    views: OrgViews,
+    write: OrgWrite,
+    key: string,
+    end: "top" | "bottom",
+  ): string | null | undefined => {
+    let keys: ReadonlyArray<string>
+    if (write._tag === "Place") {
+      const plan = views.plans.get(write.board)
+      if (plan === undefined) return undefined
+      keys = planLists(plan).backlog.map((item) => item.key)
+    } else {
+      const board = views.boards.get(write.board)
+      const column = board?.cards.find((card) => card.key === key)?.column
+      if (board === undefined || column === undefined) return undefined
+      keys = columnCards(board.cards, column)
+        .filter((card) => card.plan !== null)
+        .map((card) => card.key)
+    }
+    const at = keys.indexOf(key)
+    if (at === -1) return undefined
+    const next = end === "top" ? keys[at + 1] : keys[at - 1]
+    return next === undefined ? null : (saved.get(next) ?? next)
+  }
+
+  /**
+   * Whether the server put a write to an end beside another issue than the page showed there: the
+   * board holds issues the page has not read, as after someone else changed it or the member
+   * gained access to a repository. The server finds the end on the board as it is.
+   */
+  const endMoved = async (write: OrgWrite, shown: OrgViews, key: string, end: "top" | "bottom") => {
+    const fresh =
+      write._tag === "Place"
+        ? {
+            boards: new Map<string, Board>(),
+            plans: new Map([[write.board, await client.fetchPlan(write.board)]]),
+          }
+        : {
+            boards: new Map([[write.board, await client.fetchBoard(write.board)]]),
+            plans: new Map<string, Plan>(),
+          }
+    return (
+      endNeighbour(shown, write, writtenKey(write), end) !== endNeighbour(fresh, write, key, end)
+    )
+  }
+
+  /** The turn of a settings save or a board deletion, which changes what the board shows. */
+  const settingsTurn = async (
+    request: UpdateBoardRequest | DeleteBoardRequest,
+    how: "step" | "fail" | "refuse",
+  ) => {
+    const settled = how === "fail" ? await client.fail() : await client.step()
+    settingsAt.set(request.board, event)
+    settingsChanged.add(request.board)
+    const outcome =
+      settled.status === "fulfilled"
+        ? "saved"
+        : ((settled.reason as RequestFailed).code ?? "failed")
+    ended.push(`${"repos" in request ? "settings" : "delete"} ${outcome}`)
+    if (!("repos" in request) && settled.status === "fulfilled") {
+      deleted.add(request.board)
+      count("delete")
+    } else if ("repos" in request) {
+      count(settled.status === "fulfilled" ? "settings saved" : "settings refused")
+    }
+    return { settled, except: null }
+  }
+
   const endTurn = async (how: "step" | "fail" | "refuse") => {
-    const write = client.queued()[0] as OrgWrite | undefined
-    if (write === undefined) return { settled: undefined, except: null }
+    const next = client.queued()[0] as
+      | OrgWrite
+      | UpdateBoardRequest
+      | DeleteBoardRequest
+      | undefined
+    if (next === undefined) return { settled: undefined, except: null }
+    if (!("_tag" in next)) return settingsTurn(next, how)
+    const write = next
     const label = `event ${event}: ${write._tag} of ${writtenKey(write)}`
     const refusal = notSent(write)
     const was =
@@ -636,9 +897,20 @@ const run = async (seed: number) => {
     const sentBefore = client.sent.length
     const failedBefore = client.failedRequests.length
     const shown = client.views()
+    const rowsBefore = await planRows()
+    const writesBefore = forgejoWrites()
+    // Sometimes a repository's listing fails while the server answers this write.
+    const listing = how === "step" && random(6) === 0 ? (pick(random, REPOS) ?? null) : null
+    failingListing = listing
     if (how === "refuse") d1.arm()
     const settled = how === "fail" ? await client.fail() : await client.step()
     d1.disarm()
+    failingListing = null
+    ended.push(
+      settled.status === "fulfilled"
+        ? `${write._tag} ${fullySaved(settled) ? "saved" : "unplaced"}`
+        : `${write._tag} ${(settled.reason as Partial<RequestFailed>).code ?? (settled.reason as Error).name}`,
+    )
     if (refusal === undefined) {
       const reason = settled.status === "rejected" ? settled.reason : undefined
       expect(reason instanceof NeighbourNotSaved || reason instanceof MoveSkipped, label).toBe(
@@ -654,27 +926,53 @@ const run = async (seed: number) => {
         count("skipped")
         return { settled, except: null }
       }
-      // A request goes as the client resolved it from its reads, so the server refuses one only
-      // when it names an issue that someone else changed and no read of the member's brought.
       const { reason } = settled
       expect(reason, label).toBeInstanceOf(RequestFailed)
+      const failure = reason as RequestFailed
       if (client.failedRequests.length > failedBefore) {
         count("failed")
-        expect((reason as RequestFailed).status, label).toBe(502)
+        expect(failure.status, label).toBe(502)
         if (write._tag !== "Create") failedWrites.push(write)
         // Often the member clicks Retry on its notice.
         if (random(2) === 0) followUps.push(ROLL.retry)
-      } else if (how === "refuse" && write._tag === "Place") {
+        return { settled, except: null }
+      }
+      // The server refused it before writing anything, in Forgejo or in D1.
+      const request = client.sent.slice(sentBefore).at(-1)?.body
+      const refused = `${label}: ${failure.code} for ${JSON.stringify(request)}`
+      expect(await planRows(), refused).toEqual(rowsBefore)
+      expect(forgejoWrites(), refused).toBe(writesBefore)
+      if (how === "refuse" && write._tag === "Place" && failure.code === "plan_changed") {
         // The server answers a placement whose plan it did not store 409, and a move 200.
         count("place refused")
-        expect(reason, label).toMatchObject({ status: 409, code: "plan_changed" })
+      } else if (failure.code === "off_board") {
+        // A settings save changed the board after the member made the write.
+        count("off board")
+        expect(settingsAt.get(write.board) ?? -1, refused).toBeGreaterThanOrEqual(
+          madeAt.get(write) ?? event,
+        )
+      } else if (failure.code === "board_not_found") {
+        count("board gone")
+        expect(deleted.has(write.board), refused).toBe(true)
+      } else if (failure.code === "board_read_failed") {
+        // The server finds an end only from a listing of every repository of the board.
+        count("read failed")
+        expect(listing, refused).not.toBeNull()
       } else {
+        // A request names what the member saw, so the server refuses one only when it names an
+        // issue that someone else changed and no read of the member's brought, or one whose own
+        // write the page showed by settings that changed after it was made.
         count("conflict")
-        const request = client.sent.slice(sentBefore).at(-1)?.body
-        expect((reason as RequestFailed).status, `${label}: ${JSON.stringify(request)}`).toBe(409)
+        expect(failure.status, refused).toBe(409)
+        const named = namedIssues(request)
         expect(
-          namedIssues(request).some((key) => changedFor(write, key)),
-          `${label}: ${JSON.stringify(request)}`,
+          named.some((key) => changedFor(write, key)) ||
+            (aheadOf.get(write) ?? []).some(
+              (earlier) =>
+                named.includes(saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) &&
+                (settingsAt.get(earlier.board) ?? -1) >= (madeAt.get(earlier) ?? event),
+            ),
+          refused,
         ).toBe(true)
       }
       return { settled, except: null }
@@ -687,8 +985,11 @@ const run = async (seed: number) => {
     count("saved")
     if (write._tag === "Create" && created !== undefined) saved.set(write.key, created)
     const request = client.sent.slice(sentBefore).at(-1)?.body
+    const place = (request as { readonly place?: MovePlace } | undefined)?.place
+    const end = write._tag === "Create" ? "top" : place?._tag === "End" ? place.end : null
     const besideChanged =
       namedIssues(request).some((key) => changedFor(write, key)) ||
+      (end !== null && (await endMoved(write, shown, created ?? writtenKey(write), end))) ||
       crossesChanged(
         shown,
         client.views(),
@@ -699,6 +1000,8 @@ const run = async (seed: number) => {
       )
     if (!besideChanged) await expectWhereSeen(write, created ?? writtenKey(write))
     await expectBesideInColumn(write, request)
+    // A write to an end lands there on the board as the server has it.
+    if (end !== null) await expectAtEnd(write, created ?? writtenKey(write), end)
     const undone = undoOf.get(write)
     if (undone !== undefined && !besideChanged) await expectUndone(undone, writtenKey(write))
     const value = settled.value as Partial<MoveCardResult> & {
@@ -724,11 +1027,7 @@ const run = async (seed: number) => {
       settled,
       except: new Set(
         besideChanged
-          ? [
-              writtenKey(write),
-              created ?? writtenKey(write),
-              ...(client.queued() as ReadonlyArray<OrgWrite>).map(writtenKey),
-            ]
+          ? [writtenKey(write), created ?? writtenKey(write), ...queuedWrites().map(writtenKey)]
           : [],
       ),
     }
@@ -841,9 +1140,7 @@ const run = async (seed: number) => {
 
   /** Whether a later write on its way was dropped beside the issue `write` writes. */
   const restsOn = (write: OrgWrite) =>
-    (client.queued() as ReadonlyArray<OrgWrite>).some(
-      (later) => later !== write && besideOf(later).includes(writtenKey(write)),
-    )
+    queuedWrites().some((later) => later !== write && besideOf(later).includes(writtenKey(write)))
 
   /**
    * Someone else re-ranks an issue, moves it to another column, or closes it. Then one page of the
@@ -964,6 +1261,70 @@ const run = async (seed: number) => {
     return key
   }
 
+  /** New repositories or hidden columns for a board, at random. */
+  const newSettings = (): { readonly repos?: Array<string>; readonly hidden?: Array<string> } => {
+    if (random(2) === 0) {
+      const repos = REPOS.filter(() => random(2) === 0)
+      return { repos: repos.length === 0 ? [pick(random, REPOS) ?? "web"] : repos }
+    }
+    return { hidden: COLUMNS.filter(() => random(4) === 0).slice(0, 2) }
+  }
+
+  /** Whether a board other than the default one is there to change, as far as anyone knows. */
+  const changeable = (board: string) => board !== "default" && !deleted.has(board)
+
+  const settingsOn = (board: string) => {
+    if (!changeable(board) || client.views().boards.get(board) === undefined) return false
+    client.saveSettings(board, newSettings())
+    settingsChanged.add(board)
+    return true
+  }
+
+  /** Someone else saves new settings of a board. */
+  const settingsElsewhere = async (board: string) => {
+    if (!changeable(board)) return false
+    const current = (await client.fetchBoard(board)).board
+    const change = newSettings()
+    const response = await postJson(call, cookie, "/api/boards/update", {
+      org: "acme",
+      board,
+      version: current.version,
+      name: current.name,
+      repos: change.repos ?? current.repos,
+      columns: current.columns,
+      hidden: change.hidden ?? current.hidden,
+      dropUnreadable: false,
+    })
+    if (response.status !== 200) return false
+    settingsAt.set(board, event)
+    settingsChanged.add(board)
+    return true
+  }
+
+  /** The member deletes a board from its settings dialog, or someone else deletes it. */
+  const deleteOne = async (board: string) => {
+    if (!changeable(board)) return false
+    if (random(2) === 0) {
+      if (client.views().boards.get(board) === undefined) return false
+      client.deleteBoard(board)
+      settingsChanged.add(board)
+      count("member delete")
+      return true
+    }
+    const current = (await client.fetchBoard(board)).board
+    const response = await postJson(call, cookie, "/api/boards/delete", {
+      org: "acme",
+      board,
+      version: current.version,
+    })
+    if (response.status !== 200) return false
+    deleted.add(board)
+    settingsAt.set(board, event)
+    settingsChanged.add(board)
+    count("delete")
+    return true
+  }
+
   /** Makes one random event happen, and checks what every board and plan shows after it. */
   const happen = async () => {
     event += 1
@@ -972,7 +1333,7 @@ const run = async (seed: number) => {
     const forced = followUps.shift()
     const board = (forced === undefined ? null : followBoard) ?? pick(random, boards) ?? "default"
     if (forced !== undefined) followBoard = null
-    const roll = forced ?? random(100)
+    const roll = forced ?? random(112)
     let except: ReadonlySet<string> | null = new Set()
     const moved = (key: string | undefined, kind: EventKind) => {
       if (key === undefined) return
@@ -985,7 +1346,7 @@ const run = async (seed: number) => {
       // A write on its way beside an issue someone else changed shows where the server will put
       // it once a read brings the change.
       if (foreign.size === 0) return
-      except = new Set((client.queued() as ReadonlyArray<OrgWrite>).map(writtenKey))
+      except = new Set(queuedWrites().map(writtenKey))
     }
     /** The member clicks Undo on a move's notice, often as soon as the move is saved. */
     const undoOne = () => {
@@ -1051,11 +1412,13 @@ const run = async (seed: number) => {
     } else if (roll < 74) {
       // The next write goes. One that a later write was dropped beside often fails or has its
       // place refused, since what the later write does then rests on it.
-      const next = client.queued()[0] as OrgWrite | undefined
+      const next = client.queued()[0]
       if (next !== undefined) {
-        const rested = restsOn(next)
+        const write = "_tag" in next ? next : undefined
+        const rested = write !== undefined && restsOn(write)
         // One dropped beside a new issue often fails too: its Retry names the number it got.
-        const besideNew = besideOf(next).some((key) => key !== null && isNewIssue(key))
+        const besideNew =
+          write !== undefined && besideOf(write).some((key) => key !== null && isNewIssue(key))
         const how = rested
           ? (["step", "fail", "refuse"] as const)[random(3)]
           : besideNew && random(2) === 0
@@ -1113,20 +1476,38 @@ const run = async (seed: number) => {
       // ended and that no page observes.
       count("gap")
       client.passTime(LONG_GAP)
-    } else {
+    } else if (roll < 100) {
       const kind = roll < 95 ? "foreign" : roll < 98 ? "foreign move" : "foreign close"
       const key = await changeElsewhere(kind)
       // A write on its way beside the issue shows where the server will put it once a read
       // brings the change.
       if (key !== undefined) {
-        except = new Set([key, ...(client.queued() as ReadonlyArray<OrgWrite>).map(writtenKey)])
+        except = new Set([key, ...queuedWrites().map(writtenKey)])
       }
+    } else if (roll < 104) {
+      // The member saves new settings of a board from its dialog, as the board shows now.
+      if (settingsOn(board)) {
+        count("settings")
+        except = null
+      }
+    } else if (roll < 107) {
+      if (await settingsElsewhere(board)) {
+        count("foreign settings")
+        except = null
+      }
+    } else if (roll < 109) {
+      if (await deleteOne(board)) except = null
+    } else if (blocked !== null) {
+      // The member can read the repository from now on, at the same board versions.
+      gained = blocked
+      blocked = null
+      count("access")
     }
     const after = client.views()
     expectAgreement(after, `event ${event}`)
     if (except !== null) {
       const exempt = new Set([...except, ...foreign])
-      expectUnchanged(before, sequences(after), exempt, saved, `event ${event}`)
+      expectUnchanged(before, sequences(after), exempt, saved, `event ${event}`, settingsChanged)
     }
   }
 
@@ -1140,26 +1521,50 @@ const run = async (seed: number) => {
     expectAgreement(client.views(), `event ${event}`)
     if (except !== null) {
       const exempt = new Set([...except, ...foreign])
-      expectUnchanged(before, sequences(client.views()), exempt, saved, `event ${event}`)
+      expectUnchanged(
+        before,
+        sequences(client.views()),
+        exempt,
+        saved,
+        `event ${event}`,
+        settingsChanged,
+      )
     }
   }
 
   // Once the last write ends, every board and plan holds what the server has, but for issues
   // someone else changed that no read has shown yet; and once the reads land, those too.
-  const expectSaved = async (except: ReadonlySet<string>, step: string) => {
+  const expectSaved = async (
+    except: ReadonlySet<string>,
+    step: string,
+    unread: (view: ViewId) => boolean,
+  ) => {
     const shown = client.views()
     for (const [id, board] of shown.boards) {
+      if (deleted.has(id) || unread({ kind: "board", board: id })) continue
       expect(boardLayout(board, except), `${step}: board ${id}`).toEqual(
         boardLayout(await client.fetchBoard(id), except),
       )
     }
     for (const [id, plan] of shown.plans) {
+      if (deleted.has(id) || unread({ kind: "plan", board: id })) continue
       expect(planLayout(plan, except), `${step}: plan ${id}`).toEqual(
         planLayout(await client.fetchPlan(id), except),
       )
     }
   }
-  await expectSaved(new Set([...foreign, ...missing]), "after the last write")
+  // The issues of a repository the member gained access to show once the pages read again.
+  const unread =
+    gained === null
+      ? []
+      : [
+          ...(await client.fetchBoard("default")).cards,
+          ...(await client.fetchPlan("default")).items,
+        ].flatMap((card) => (card.repo === gained ? [card.key] : []))
+  // A board whose settings someone else changed shows them once a page reads it.
+  await expectSaved(new Set([...foreign, ...missing, ...unread]), "after the last write", (view) =>
+    settingsChanged.has(view.board),
+  )
   // The reads in flight land, and every page reads again within seconds. A page's first read is
   // not started again, so it may have answered before someone else's change.
   const landAll = async () => {
@@ -1170,7 +1575,37 @@ const run = async (seed: number) => {
     await client.refresh(view)
   }
   await landAll()
-  await expectSaved(new Set(), "after the reads")
+  // A page the member closed reads again when it opens, so it may still miss a repository the
+  // member gained access to, or settings someone else saved.
+  await expectSaved(
+    new Set(),
+    "after the reads",
+    (view) => unopened.some(sameView(view)) && (gained !== null || settingsChanged.has(view.board)),
+  )
+  // A deleted board that a page shows reads 404, so the page shows it gone.
+  const open = views.filter((each) => !unopened.some(sameView(each)))
+  for (const view of open.filter((each) => deleted.has(each.board))) {
+    const shown = client.views()
+    const held = view.kind === "board" ? shown.boards : shown.plans
+    expect(held.has(view.board), `${view.kind} ${view.board} after its deletion`).toBe(false)
+  }
+
+  /** `text` with the ids of the boards a run made named alike in every run. */
+  const named = (text: string) =>
+    boards.reduce(
+      (out, id, index) => (index === 0 ? out : out.replaceAll(id, `board-${index}`)),
+      text,
+    )
+  const server: Array<string> = []
+  for (const id of boards.filter((each) => !deleted.has(each))) {
+    server.push(named(JSON.stringify(boardLayout(await client.fetchBoard(id), new Set()))))
+    server.push(named(JSON.stringify(planLayout(await client.fetchPlan(id), new Set()))))
+  }
+  return {
+    sent: client.sent.map(({ path, body }) => named(`${path} ${JSON.stringify(body)}`)),
+    ended,
+    server,
+  }
 }
 
 /** How each seed's run ended: undefined when every check held. */
@@ -1179,22 +1614,35 @@ const outcomes = new Map<number, unknown>()
 describe("the projection of an organization's writes on their way", () => {
   // The seeds run once, before the tests that report them, so the coverage test needs no other.
   beforeAll(async () => {
-    for (const seed of SEEDS) {
+    /** One run of `seed`, with its caches corrupted as each write builds its request or not. */
+    const once = async (seed: number, corrupt: boolean) => {
       trace.length = 0
       await startRun()
       try {
-        await run(seed)
-        outcomes.set(seed, undefined)
+        return await run(seed, corrupt)
       } catch (error) {
-        if (error instanceof Error) error.message += `\nEvents: ${trace.join(", ")}`
-        outcomes.set(seed, error)
+        if (error instanceof Error) {
+          error.message += `\n${corrupt ? "Corrupted run" : "Run"}, events: ${trace.join(", ")}`
+        }
+        throw error
       } finally {
         vi.restoreAllMocks()
       }
     }
-  }, 120_000)
+    for (const seed of SEEDS) {
+      try {
+        const clean = await once(seed, false)
+        const corrupted = await once(seed, true)
+        // What a write sends comes from the write and the writes before it, never from a cache.
+        expect(corrupted, "the run with corrupted caches").toEqual(clean)
+        outcomes.set(seed, undefined)
+      } catch (error) {
+        outcomes.set(seed, error)
+      }
+    }
+  }, 240_000)
 
-  it.each(SEEDS)("matches the server at every step (seed %i)", (seed) => {
+  it.each(SEEDS)("matches the server at every step, whatever the caches hold (seed %i)", (seed) => {
     const outcome = outcomes.get(seed)
     if (outcome !== undefined) throw outcome
   })
@@ -1226,6 +1674,17 @@ describe("the projection of an organization's writes on their way", () => {
       "foreign move",
       "foreign close",
       "close",
+      "settings",
+      "settings saved",
+      "foreign settings",
+      "member delete",
+      "delete",
+      "access",
+      "off board",
+      "board gone",
+      "read failed",
+      "end checked",
+      "corrupted",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   })

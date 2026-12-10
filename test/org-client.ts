@@ -21,6 +21,7 @@ import {
 import {
   boardDeletes,
   createWrites,
+  dropBoardReads,
   keepBoardReads,
   moveWrites,
   orgQueue,
@@ -120,6 +121,20 @@ const deferred = () => {
 /** A board or the plan of a board, as a page reads it. */
 export type ViewId = { readonly kind: "board" | "plan"; readonly board: string }
 
+/** A write that waits for its turn in the organization's queue. */
+export type QueuedWrite = OrgWrite | UpdateBoardRequest | DeleteBoardRequest
+
+/** What a test does around a write's turn. */
+export type TurnHooks = {
+  /**
+   * Runs as a write's turn comes, before it builds its request. What it returns runs as the
+   * request goes, or as the write ends without one.
+   */
+  readonly turn?: () => () => void
+  /** Runs once the server answered a request a write sent. */
+  readonly answered?: () => void
+}
+
 /**
  * A member of `org` signed in with `cookie`. `readBoard` and `readPlan` store what the worker
  * answers in the caches at once, each read later than the one before. `open` reads a board or plan
@@ -132,7 +147,7 @@ export type ViewId = { readonly kind: "board" | "plan"; readonly board: string }
  * TanStack Query collects a write that ended once `passTime` passes its gcTime, and so a board or
  * plan that no page shows, as it does in a browser, unless Tabulo keeps it.
  */
-export const orgClient = (call: Call, cookie: string, org = "acme") => {
+export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnHooks = {}) => {
   const queryClient = new QueryClient({
     defaultOptions: {
       // TanStack Query takes the worker for a server, which keeps every query and mutation.
@@ -145,8 +160,15 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
   let clock = 1
   const get = async <A>(path: string, schema: Schema.Decoder<A>) => {
     const response = await call(path, { headers: { cookie } })
-    if (response.status !== 200) throw new Error(`${path} answered ${response.status}`)
-    return Schema.decodeUnknownSync(schema)(await response.json())
+    const json = (await response.json()) as { error?: string; code?: string }
+    if (response.status !== 200) {
+      throw new RequestFailed(
+        json.error ?? `${path} answered ${response.status}`,
+        response.status,
+        json.code,
+      )
+    }
+    return Schema.decodeUnknownSync(schema)(json)
   }
   const query = (board: string) => new URLSearchParams({ org, board })
   const fetchBoard = (_: string, board: string) => get(`/api/board?${query(board)}`, Board)
@@ -226,7 +248,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
   }
 
   const gates = new Map<object, ReturnType<typeof deferred>>()
-  const queue: Array<{ readonly write: object; readonly result: Promise<Settled> }> = []
+  const queue: Array<{ readonly write: QueuedWrite; readonly result: Promise<Settled> }> = []
   /** Every request each write sent that reached the worker, in order. */
   const sent: Array<{ readonly path: string; readonly body: unknown }> = []
   /** Every request each write sent that answered 502 before it reached the worker, in order. */
@@ -234,22 +256,31 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
   /** Whether the next request a write sends answers 502 without reaching the worker. */
   let failing = false
   let next = 0
+  /** What undoes the turn hook of the write whose turn it is, until its request goes. */
+  let endTurnHook: (() => void) | null = null
+  const runEndTurnHook = () => {
+    const end = endTurnHook
+    endTurnHook = null
+    end?.()
+  }
   const sending =
     <A>(path: string, schema: Schema.Decoder<A>) =>
     async (body: unknown): Promise<A> => {
+      runEndTurnHook()
       const fails = failing
       failing = false
       ;(fails ? failedRequests : sent).push({ path, body })
       const response = fails
         ? new Response(JSON.stringify({ error: "Forgejo did not answer" }), { status: 502 })
         : await postJson(call, cookie, path, body)
+      hooks.answered?.()
       const json = (await response.json()) as { error?: string; code?: string }
       if (response.status !== 200) {
         throw new RequestFailed(json.error ?? path, response.status, json.code)
       }
       return Schema.decodeUnknownSync(schema)(json)
     }
-  const enqueue = <W extends object, R>(
+  const enqueue = <W extends QueuedWrite, R>(
     options: { readonly mutationFn: (write: W) => Promise<R> } & object,
     write: W,
   ) => {
@@ -259,7 +290,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
       ...options,
       mutationFn: async (variables: W) => {
         await held.promise
-        return options.mutationFn(variables)
+        endTurnHook = hooks.turn?.() ?? null
+        try {
+          return await options.mutationFn(variables)
+        } finally {
+          runEndTurnHook()
+        }
       },
     })
     const result = observer.mutate(write).then(
@@ -297,9 +333,13 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     onSuccess: (saved: SavedBoard) => storeSavedBoard(queryClient, org, saved),
   }
   const deleteRequest = sending("/api/boards/delete", Schema.Unknown)
-  const deletes = boardDeletes(org, async (request: DeleteBoardRequest) => {
-    await deleteRequest(request)
-  })
+  const deletes = {
+    ...boardDeletes(org, async (request: DeleteBoardRequest) => {
+      await deleteRequest(request)
+    }),
+    onSuccess: (_: unknown, { board }: DeleteBoardRequest) =>
+      dropBoardReads(queryClient, org, board),
+  }
 
   const views = () => orgViews(queryClient, org)
   const shownBoard = (board: string) => {
