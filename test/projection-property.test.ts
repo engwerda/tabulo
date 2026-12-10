@@ -292,8 +292,9 @@ const SEEDS = [
   // someone closed while a later write on its way moved it.
   2608541,
   2738809,
-  // Round 17: a move from a column its board hid since; a card from a repository the member gained
-  // access to, moved to Done.
+  // Round 17: a newer rank only a read since replaced held; a move from a column its board hid
+  // since; a card from a repository the member gained access to, moved to Done.
+  4406554,
   4454068,
   4558797,
 ]
@@ -395,6 +396,9 @@ const placeBetween = (afterKey: string | null, beforeKey: string | null): MovePl
   afterKey === null && beforeKey === null
     ? { _tag: "End", end: "bottom" }
     : { _tag: "Between", afterKey, beforeKey }
+
+/** What a read says of where an issue is: its column and rank. */
+const factsOf = (card: BoardCard) => `${card.column} ${card.plan?.rank ?? "-"}`
 
 /** The rank a board or plan of `views` shows `key` at, if one shows it with a plan. */
 const rankIn = (views: OrgViews, key: string) =>
@@ -563,8 +567,6 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   }
   // The corruptions draw from a stream of their own, so both runs make the same events.
   const corruptRandom = randomFrom(seed ^ 0x2545f491)
-  /** Whether the caches hold what the pages read, rather than what a corruption put there. */
-  let recording = true
   const hooks: TurnHooks = {
     sending: () => {
       failingListing = listingFor
@@ -574,28 +576,23 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     },
     ...(corrupt
       ? {
-          turn: () => {
-            recording = false
-            const restore = corruptCaches(client.queryClient, corruptRandom)
-            return () => {
-              restore()
-              recording = true
-            }
-          },
+          turn: () => corruptCaches(client.queryClient, corruptRandom),
         }
       : {}),
   }
   const client = orgClient(call, cookie, "acme", hooks)
-  /**
-   * The last answer each board and plan read, or stored write, left in the cache, also once the
-   * pages let go of a deleted board's reads.
-   */
-  const lastReads = new Map<string, { readonly queryKey: ReadonlyArray<unknown>; data: unknown }>()
-  client.queryClient.getQueryCache().subscribe(({ query }) => {
-    if (recording && query.state.data !== undefined) {
-      lastReads.set(query.queryHash, { queryKey: query.queryKey, data: query.state.data })
+  /** The column and rank of each issue as each board and plan read the pages hold has it. */
+  const heldFacts = () => {
+    const reads = orgReads(client.queryClient, "acme")
+    const held = new Map<string, Set<string>>()
+    for (const card of [
+      ...[...reads.boards.values()].flatMap(({ data }) => data.cards),
+      ...[...reads.plans.values()].flatMap(({ data }) => data.items),
+    ]) {
+      held.set(card.key, (held.get(card.key) ?? new Set()).add(factsOf(card)))
     }
-  })
+    return held
+  }
   // Some issues start with a plan, in a random order; the rest are New.
   for (const card of (await client.fetchBoard("default")).cards) {
     if (random(3) === 0) continue
@@ -708,6 +705,19 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     forgejo.requests.filter(
       (request) => request.method !== "GET" && request.path.startsWith("/api/v1/"),
     ).length
+
+  /**
+   * The issues someone else changed whose column and rank, as a read the pages held them `before`
+   * an event, no read the pages hold has since: the read that had them was replaced by one that no
+   * longer lists the issue, as after its repository left that board, or let go of with a deleted
+   * board. The pages then show the issue as an older read has it, until a read brings it again.
+   */
+  const forgottenSince = (before: ReadonlyMap<string, ReadonlySet<string>>) => {
+    const after = heldFacts()
+    return [...changedAt.keys()].filter((key) =>
+      [...(before.get(key) ?? [])].some((facts) => !after.get(key)?.has(facts)),
+    )
+  }
 
   /**
    * Whether `key` is the issue of a write, on its way when `write` was made, that ended without
@@ -1533,6 +1543,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   const happen = async () => {
     event += 1
     const before = sequences(client.views())
+    const factsBefore = heldFacts()
     const writing = client.waiting().length > 0
     const forced = followUps.shift()
     const board = (forced === undefined ? null : followBoard) ?? pick(random, boards) ?? "default"
@@ -1705,7 +1716,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     const after = client.views()
     expectAgreement(after, `event ${event}`)
     if (except !== null) {
-      const exempt = new Set([...except, ...foreign])
+      const exempt = new Set([...except, ...foreign, ...forgottenSince(factsBefore)])
       expectUnchanged(
         before,
         sequences(after),
@@ -1724,10 +1735,11 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   while (client.queued().length > 0) {
     event += 1
     const before = sequences(client.views())
+    const factsBefore = heldFacts()
     const { except } = await endTurn("step")
     expectAgreement(client.views(), `event ${event}`)
     if (except !== null) {
-      const exempt = new Set([...except, ...foreign])
+      const exempt = new Set([...except, ...foreign, ...forgottenSince(factsBefore)])
       expectUnchanged(
         before,
         sequences(client.views()),
@@ -1741,30 +1753,23 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   }
 
   /**
-   * The issues someone else changed whose column and rank as the server has them now only reads of
-   * deleted boards held, cached or since let go of.
+   * The issues someone else changed last whose column and rank as the server has them now no read
+   * the pages hold has: the reads that brought them were let go of with a deleted board, or
+   * replaced by reads that no longer list the issue (`forgottenSince`).
    */
   const forgottenChanges = async () => {
     const now = new Map<string, string>()
     for (const id of boards.filter((each) => !deleted.has(each))) {
       const read = [...(await client.fetchBoard(id)).cards, ...(await client.fetchPlan(id)).items]
-      for (const card of read) now.set(card.key, `${card.column} ${card.plan?.rank ?? "-"}`)
+      for (const card of read) now.set(card.key, factsOf(card))
     }
-    const holding = (key: string) =>
-      [...lastReads.values()]
-        .filter(({ queryKey }) =>
-          everyBoardQueryKey("acme").every((part, at) => queryKey[at] === part),
-        )
-        .flatMap(({ queryKey, data: read }) => {
-          const data = read as { cards?: Array<BoardCard>; items?: Array<BoardCard> }
-          const card = (data?.cards ?? data?.items)?.find((each) => each.key === key)
-          const facts = card === undefined ? null : `${card.column} ${card.plan?.rank ?? "-"}`
-          return facts !== null && facts === now.get(key) ? [String(queryKey.at(-1))] : []
-        })
-    return [...changedAt.keys()].filter((key) => {
-      const boardsHolding = holding(key)
-      return boardsHolding.length > 0 && boardsHolding.every((board) => deleted.has(board))
-    })
+    const held = heldFacts()
+    return [...changedAt]
+      .filter(([key, at]) => {
+        const facts = now.get(key)
+        return facts !== undefined && !held.get(key)?.has(facts) && at > (savedAt.get(key) ?? -1)
+      })
+      .map(([key]) => key)
   }
 
   // Once the last write ends, every board and plan holds what the server has, but for issues
@@ -1796,9 +1801,9 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
           ...(await client.fetchBoard("default")).cards,
           ...(await client.fetchPlan("default")).items,
         ].flatMap((card) => (card.repo === gained ? [card.key] : []))
-  // A change of someone else's that only reads of a board deleted since had brought shows nowhere
-  // until a page reads again: the pages drop a gone board's reads, and the others show the issue
-  // as their older reads have it.
+  // A change of someone else's that only reads the pages no longer hold had brought shows nowhere
+  // until a page reads again: the pages drop a gone board's reads, a newer read may no longer list
+  // the issue, and the others show the issue as their older reads have it.
   const forgotten = await forgottenChanges()
   // A board whose settings someone else changed shows them once a page reads it.
   await expectSaved(
