@@ -135,6 +135,8 @@ export type TurnHooks = {
    * request goes, or as the write ends without one.
    */
   readonly turn?: () => () => void
+  /** Runs as a write's request goes, after what `turn` returned. */
+  readonly sending?: () => void
   /** Runs once the server answered a request a write sent. */
   readonly answered?: () => void
 }
@@ -271,6 +273,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     <A>(path: string, schema: Schema.Decoder<A>) =>
     async (body: unknown): Promise<A> => {
       runEndTurnHook()
+      hooks.sending?.()
       const fails = failing
       failing = false
       ;(fails ? failedRequests : sent).push({ path, body })

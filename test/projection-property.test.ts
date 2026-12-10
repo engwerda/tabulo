@@ -2,13 +2,15 @@ import { env } from "cloudflare:workers"
 import type { QueryClient } from "@tanstack/react-query"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
+import { orgQueue, orgReads } from "../src/client/board/board-sync.ts"
 import {
+  boardQueryKey,
   columnCards,
   everyBoardQueryKey,
   isNewIssue,
   readsRepo,
 } from "../src/client/board/board-view.ts"
-import type { OrgViews } from "../src/client/board/projection.ts"
+import { type OrgViews, project } from "../src/client/board/projection.ts"
 import {
   type IssueMove,
   issueMove,
@@ -20,7 +22,7 @@ import {
   undoMove,
   writtenKey,
 } from "../src/client/board/writes.ts"
-import { dropPlace, planLists } from "../src/client/plan/plan-view.ts"
+import { dropPlace, planLists, planQueryKey } from "../src/client/plan/plan-view.ts"
 import type {
   Board,
   BoardCard,
@@ -284,7 +286,13 @@ const savedOrder = async (client: OrgClient, view: ViewId, key: string) => {
         .map((card) => card.key)
 }
 
-const SEEDS = Array.from({ length: 16 }, (_, index) => index * 7919 + 17)
+const SEEDS = [
+  ...Array.from({ length: 16 }, (_, index) => index * 7919 + 17),
+  // Round 16: a newer rank only a deleted board's read held; a new issue ranked above an issue that
+  // someone closed while a later write on its way moved it.
+  2608541,
+  2738809,
+]
 /** The rolls that make an event of a kind happen, for the events that follow another. */
 const ROLL = {
   drop: 5,
@@ -334,6 +342,7 @@ type EventKind =
   | "access"
   | "off board"
   | "board gone"
+  | "closed"
   | "read failed"
   | "end checked"
   | "corrupted"
@@ -488,8 +497,12 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   const shapes = boardShapes(random)
   /** A repository the member cannot read until an "access" event lets them. */
   let blocked: string | null = null
-  /** A repository whose listing fails while the server answers the write whose turn it is. */
+  /**
+   * A repository whose listing fails while the server answers the write whose turn it is, once its
+   * request goes (`listingFor`); a write that sends none leaves the reads after it alone.
+   */
   let failingListing: string | null = null
+  let listingFor: string | null = null
   /** The repository the member gained access to, whose issues show once a page reads them. */
   let gained: string | null = null
   /** Whether `key` is an issue of the repository the member gained access to. */
@@ -546,13 +559,39 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   }
   // The corruptions draw from a stream of their own, so both runs make the same events.
   const corruptRandom = randomFrom(seed ^ 0x2545f491)
+  /** Whether the caches hold what the pages read, rather than what a corruption put there. */
+  let recording = true
   const hooks: TurnHooks = {
+    sending: () => {
+      failingListing = listingFor
+    },
     answered: () => {
       failingListing = null
     },
-    ...(corrupt ? { turn: () => corruptCaches(client.queryClient, corruptRandom) } : {}),
+    ...(corrupt
+      ? {
+          turn: () => {
+            recording = false
+            const restore = corruptCaches(client.queryClient, corruptRandom)
+            return () => {
+              restore()
+              recording = true
+            }
+          },
+        }
+      : {}),
   }
   const client = orgClient(call, cookie, "acme", hooks)
+  /**
+   * The last answer each board and plan read, or stored write, left in the cache, also once the
+   * pages let go of a deleted board's reads.
+   */
+  const lastReads = new Map<string, { readonly queryKey: ReadonlyArray<unknown>; data: unknown }>()
+  client.queryClient.getQueryCache().subscribe(({ query }) => {
+    if (recording && query.state.data !== undefined) {
+      lastReads.set(query.queryHash, { queryKey: query.queryKey, data: query.state.data })
+    }
+  })
   // Some issues start with a plan, in a random order; the rest are New.
   for (const card of (await client.fetchBoard("default")).cards) {
     if (random(3) === 0) continue
@@ -633,7 +672,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   const endedElsewhere = new Set<OrgWrite>()
   /** The failed write each Retry sends again, with the neighbours the member saw then. */
   const retryOf = new Map<OrgWrite, OrgWrite>()
-  /** The last event at which a write of the member's saved each issue. */
+  /** The last event at which a write of the member's saved each issue, with its place or not. */
   const savedAt = new Map<string, number>()
   /** The writes that ended without being saved, and those saved without their place. */
   const rejected = new Set<OrgWrite>()
@@ -966,14 +1005,31 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     const sentBefore = client.sent.length
     const failedBefore = client.failedRequests.length
     const shown = client.views()
+    // What the write was ranked among as its turn comes, the reads, since every write made before
+    // it has ended, and where it ranked its issue among them. A later write on its way may show
+    // either elsewhere.
+    const reads = orgReads(client.queryClient, "acme")
+    const queue = { ...orgQueue(client.queryClient, "acme"), saving: [] }
+    const known = project(reads, { ...queue, pending: [] })
+    const ranked = project(reads, { ...queue, pending: [write] })
+    // Whether the pages know the settings of the write's board as the server has them. Otherwise
+    // the pages may have shown the write nowhere, by settings that do not take it, or where the
+    // server's do not put it, as after someone else saved them unread or the member's save failed.
+    const settingsOf = (board: Board | undefined) =>
+      board === undefined ? null : JSON.stringify([board.board.repos, board.board.hidden])
+    const settingsKnown =
+      !deleted.has(write.board) &&
+      settingsOf(known.boards.get(write.board)) ===
+        settingsOf(await client.fetchBoard(write.board).catch(() => undefined))
     const rowsBefore = await planRows()
     const writesBefore = forgejoWrites()
     // Sometimes a repository's listing fails while the server answers this write.
     const listing = how === "step" && random(6) === 0 ? (pick(random, REPOS) ?? null) : null
-    failingListing = listing
+    listingFor = listing
     if (how === "refuse") d1.arm()
     const settled = how === "fail" ? await client.fail() : await client.step()
     d1.disarm()
+    listingFor = null
     failingListing = null
     ended.push(
       settled.status === "fulfilled"
@@ -1031,6 +1087,14 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         expect(failure.message, refused).toBe(
           `The board no longer shows ${reads ? `the ${hidden?.title} column` : named.repo}`,
         )
+      } else if (failure.code === "issue_closed") {
+        // The issue was closed when the placement came, by someone else or because the member's
+        // own write that would have opened it failed. The refusal changed nothing.
+        count("closed")
+        const named = request as { readonly repo: string; readonly number: number }
+        expect(write._tag, refused).toBe("Place")
+        expect(forgejo.issue("acme", named.repo, named.number)?.state, refused).toBe("closed")
+        expect(failure.message, refused).toBe(`${named.repo}#${named.number} is closed`)
       } else if (failure.code === "board_not_found") {
         count("board gone")
         expect(deleted.has(write.board), refused).toBe(true)
@@ -1066,6 +1130,8 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     if (!fullySaved(settled)) {
       unplaced.add(write)
       count("place refused")
+      // It moved its issue all the same, in Forgejo.
+      savedAt.set(created ?? writtenKey(write), event)
       return { settled, except: null }
     }
     count("saved")
@@ -1074,22 +1140,31 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     const request = client.sent.slice(sentBefore).at(-1)?.body
     const place = (request as { readonly place?: MovePlace } | undefined)?.place
     const end = write._tag === "Create" ? "top" : place?._tag === "End" ? place.end : null
+    // Where the page showed it, as the write ranked it and as the page shows it with the writes
+    // made after it, which the member saw when they made those.
     const neighbours =
-      end === null ? null : await endNeighbours(write, shown, created ?? writtenKey(write), end)
+      end === null
+        ? []
+        : await Promise.all(
+            [ranked, shown].map((view) =>
+              endNeighbours(write, view, created ?? writtenKey(write), end),
+            ),
+          )
     // The server put it beside another issue than the page showed, or beside one that someone
     // else changed, whose rank the page did not know.
-    const elsewhere =
-      neighbours !== null &&
-      (neighbours.shown !== neighbours.fresh ||
-        [neighbours.shown, neighbours.fresh].some((key) => key != null && changedFor(write, key)))
+    const elsewhere = neighbours.some(
+      (each) =>
+        each.shown !== each.fresh ||
+        [each.shown, each.fresh].some((key) => key != null && changedFor(write, key)),
+    )
     if (elsewhere) endedElsewhere.add(write)
     const besideChanged =
       namedIssues(request).some((key) => changedFor(write, key)) ||
       elsewhere ||
       crossesChanged(
-        shown,
+        ranked,
         client.views(),
-        shown,
+        known,
         writtenKey(write),
         created ?? writtenKey(write),
         new Set([...foreign, ...[...changedAt.keys()].filter((key) => changedFor(write, key))]),
@@ -1125,7 +1200,9 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       except: new Set(
         besideChanged
           ? [writtenKey(write), created ?? writtenKey(write), ...queuedWrites().map(writtenKey)]
-          : [],
+          : settingsKnown
+            ? []
+            : [writtenKey(write), created ?? writtenKey(write)],
       ),
     }
   }
@@ -1334,15 +1411,18 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     await client.land(view)
     // A read that lists the issue shows it as it is on every page. One that leaves it out, though
     // it would show it in the column it was in, takes it off every page until a read lists it; one
-    // that would not show it there brings nothing.
+    // that would not show it there brings nothing, though a write on its way may show it there.
     const shown = client.views()
     const read = view.kind === "board" ? shown.boards.get(view.board) : shown.plans.get(view.board)
-    const cards = read === undefined ? [] : "cards" in read ? read.cards : read.items
+    const answer = client.queryClient.getQueryData<Board | Plan>(
+      view.kind === "board" ? boardQueryKey("acme", view.board) : planQueryKey("acme", view.board),
+    )
+    const listed = answer === undefined ? [] : "cards" in answer ? answer.cards : answer.items
     const wouldShow =
       read !== undefined &&
       readsRepo(read, repoName) &&
       ("cards" in read ? read.columns.some((column) => column.key === from) : from !== "done")
-    if (!cards.some((card) => card.key === key)) (wouldShow ? missing : foreign).add(key)
+    if (!listed.some((card) => card.key === key)) (wouldShow ? missing : foreign).add(key)
     // Often the member then leaves that page for longer than TanStack Query keeps a read that no
     // page shows, while the other pages show what they read before it.
     if (view.board !== "default" && random(2) === 0) {
@@ -1639,8 +1719,8 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   }
 
   /**
-   * The issues someone else changed whose column and rank as the server has them now only cached
-   * reads of deleted boards hold.
+   * The issues someone else changed whose column and rank as the server has them now only reads of
+   * deleted boards held, cached or since let go of.
    */
   const forgottenChanges = async () => {
     const now = new Map<string, string>()
@@ -1649,11 +1729,12 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       for (const card of read) now.set(card.key, `${card.column} ${card.plan?.rank ?? "-"}`)
     }
     const holding = (key: string) =>
-      client.queryClient
-        .getQueryCache()
-        .findAll({ queryKey: everyBoardQueryKey("acme") })
-        .flatMap(({ queryKey, state }) => {
-          const data = state.data as { cards?: Array<BoardCard>; items?: Array<BoardCard> }
+      [...lastReads.values()]
+        .filter(({ queryKey }) =>
+          everyBoardQueryKey("acme").every((part, at) => queryKey[at] === part),
+        )
+        .flatMap(({ queryKey, data: read }) => {
+          const data = read as { cards?: Array<BoardCard>; items?: Array<BoardCard> }
           const card = (data?.cards ?? data?.items)?.find((each) => each.key === key)
           const facts = card === undefined ? null : `${card.column} ${card.plan?.rank ?? "-"}`
           return facts !== null && facts === now.get(key) ? [String(queryKey.at(-1))] : []
