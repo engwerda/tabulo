@@ -26,8 +26,8 @@ import { type OrgClient, orgClient, type Settled, type ViewId } from "./org-clie
 
 // Random boards over random repositories and hidden columns, and a member who makes every kind of
 // write the pages make on them (drops, filtered drops, moves to a column's top, Plan placements,
-// new issues, Undo, Retry) while the writes wait, reads land, time passes, and someone else
-// re-ranks, moves, and closes issues. The writes go one at a time, saved, failed at the request,
+// new issues, Undo, Retry) while the writes wait, reads land, pages close, time passes, and
+// someone else re-ranks, moves, and closes issues. The writes go one at a time, saved, failed at the request,
 // or with their place refused. Every step is checked against the server: what every board and
 // plan shows, which writes are sent, what the server answers them, where each saved write and
 // Undo lands, and what each board and plan holds once the writes are done.
@@ -235,9 +235,18 @@ const savedOrder = async (client: OrgClient, view: ViewId, key: string) => {
 
 const SEEDS = Array.from({ length: 16 }, (_, index) => index * 7919 + 17)
 /** The rolls that make an event of a kind happen, for the events that follow another. */
-const ROLL = { drop: 5, top: 20, create: 33, undo: 38, step: 55, land: 85, gap: 90 } as const
+const ROLL = {
+  drop: 5,
+  top: 20,
+  create: 33,
+  undo: 38,
+  step: 55,
+  close: 78,
+  land: 85,
+  gap: 90,
+} as const
 const EVENTS = 56
-/** Longer than TanStack Query keeps a write that ended once no page observes it. */
+/** Longer than TanStack Query keeps a write that ended, or a read, once no page observes it. */
 const LONG_GAP = 10 * 60 * 1000
 
 type EventKind =
@@ -472,6 +481,8 @@ const run = async (seed: number) => {
   let followColumn: string | null = null
   /** The board a follow-up writes on, when it matters which. */
   let followBoard: string | null = null
+  /** The page a follow-up closes: one whose read brought what someone else changed. */
+  let followView: ViewId | null = null
   /** `followColumn` when `columns` has it, once; otherwise a random one of `columns`. */
   const columnFor = (columns: ReadonlyArray<{ readonly key: string }>) => {
     const wanted = followColumn
@@ -968,6 +979,12 @@ const run = async (seed: number) => {
       readsRepo(read, repoName) &&
       ("cards" in read ? read.columns.some((column) => column.key === from) : from !== "done")
     if (!cards.some((card) => card.key === key)) (wouldShow ? missing : foreign).add(key)
+    // Often the member then leaves that page for longer than TanStack Query keeps a read that no
+    // page shows, while the other pages show what they read before it.
+    if (view.board !== "default" && random(2) === 0) {
+      followUps.push(ROLL.close, ROLL.gap)
+      followView = view
+    }
     if (random(4) !== 0) {
       followUps.push(random(2) === 0 ? ROLL.top : ROLL.create)
       followColumn = from
@@ -1076,25 +1093,18 @@ const run = async (seed: number) => {
         if (writing && random(2) === 0) followUps.push(ROLL.step, ROLL.land)
       }
     } else if (roll < 80) {
-      // A page that is closed long enough leaves the cache, which keeps an organization's boards
-      // and plans while its writes are pending; opened again, it is read for the first time.
-      const view = pick(
-        random,
-        views.filter((each) => each.board !== "default" && !unopened.some(sameView(each))),
+      // The member leaves a page, whose read the others may not have caught up with; opened again,
+      // it reads again.
+      const wanted = followView
+      followView = null
+      const open = views.filter(
+        (each) => each.board !== "default" && !unopened.some(sameView(each)),
       )
-      if (view !== undefined && !writing) {
+      const view = wanted !== null && open.some(sameView(wanted)) ? wanted : pick(random, open)
+      if (view !== undefined) {
         count("close")
-        // The reads in flight land, and the other pages read again meanwhile, as they do every
-        // few seconds.
-        while (client.reading().length > 0) await client.land(client.reading()[0] as ViewId)
-        for (const other of views.filter((each) => !unopened.some(sameView(each)))) {
-          if (sameView(view)(other)) continue
-          await client.refresh(other)
-          await client.land(other)
-        }
         client.close(view)
         unopened.push(view)
-        brought()
       }
     } else if (roll < 84) {
       // A page reads again only while none of the organization's writes is pending.

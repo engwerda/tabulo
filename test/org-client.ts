@@ -54,11 +54,11 @@ import { type Call, postJson } from "./harness.ts"
 
 const MADE_AT = "2026-11-09T12:00:00Z"
 
-/** How long TanStack Query keeps a mutation that nothing observes in a browser. */
+/** How long TanStack Query keeps a query or mutation that nothing observes in a browser. */
 const BROWSER_GC_TIME = 5 * 60 * 1000
 
-// TanStack Query's timers, which collect a mutation that nothing observes once its gcTime has
-// passed, run only when a test lets the time pass (`passTime`), never in real time.
+// TanStack Query's timers, which collect a query or mutation that nothing observes once its gcTime
+// has passed, run only when a test lets the time pass (`passTime`), never in real time.
 let tanstackNow = 0
 let nextTimer = 1
 const tanstackTimers = new Map<number, { readonly due: number; readonly run: () => void }>()
@@ -113,13 +113,14 @@ export type ViewId = { readonly kind: "board" | "plan"; readonly board: string }
  * Writes wait, as they do offline, until `step` lets the next one go, which then resolves what it
  * sends from the caches and sends it, or until `fail` lets it go to a request that answers 502. No
  * page observes a write once it is made, as when the member made another or left the page, so
- * TanStack Query collects a write that ended once `passTime` passes its gcTime.
+ * TanStack Query collects a write that ended once `passTime` passes its gcTime, and so a board or
+ * plan that no page shows, as it does in a browser, unless Tabulo keeps it.
  */
 export const orgClient = (call: Call, cookie: string, org = "acme") => {
   const queryClient = new QueryClient({
     defaultOptions: {
-      queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
-      // TanStack Query takes the worker for a server, which keeps every mutation.
+      // TanStack Query takes the worker for a server, which keeps every query and mutation.
+      queries: { retry: false, gcTime: BROWSER_GC_TIME },
       mutations: { gcTime: BROWSER_GC_TIME },
     },
   })
@@ -175,12 +176,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     )
     await answered()
   }
-  /** Closes a board or plan, which then leaves the cache as it does once no page shows it. */
+  /** Closes a board or plan, which stays in the cache as long as one that no page shows does. */
   const close = (view: ViewId) => {
     const key = viewKey(view)
     opened.get(hashKey(key))?.()
     opened.delete(hashKey(key))
-    queryClient.removeQueries({ queryKey: key, exact: true })
   }
   /** Reads an open board or plan again, as its page's refresh does. */
   const refresh = async (view: ViewId) => {

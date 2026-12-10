@@ -1132,6 +1132,56 @@ describe("an issue that a newer read shows elsewhere", () => {
   })
 })
 
+describe("a newer read on a page the member left", () => {
+  const LONG = 10 * 60 * 1000
+  const board = { kind: "board", board: "default" } as const
+  const plan = { kind: "plan", board: "default" } as const
+
+  it("still orders the board after TanStack Query would let go of it, so a new issue goes first", async () => {
+    // Round 10: the Plan page read that someone put api#2 first, then closed. Five minutes later
+    // the board showed api#1 first again, and a new issue sent beforeKey api#1 and landed second.
+    const { client, order } = await session([repo("api", API, [issue("api", 1), issue("api", 2)])])
+    await order(["acme/api#1", "acme/api#2"])
+    await client.open(board)
+    await client.land(board)
+    await order(["acme/api#2", "acme/api#1"])
+    await client.open(plan)
+    await client.land(plan)
+    client.close(plan)
+    client.passTime(LONG)
+    expect(column(client.views().boards.get("default"))).toEqual(["api#2", "api#1"])
+
+    client.create("default", { repo: "api", title: "Expected first", column: "todo" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled", value: { orderSaved: true } })
+    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/api#2" })
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#3", "api#2", "api#1"])
+  })
+
+  it("still shows a closed issue nowhere after TanStack Query would let go of it", async () => {
+    const { client, order, ok } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2)]),
+    ])
+    await order(["acme/api#1", "acme/api#2"])
+    await client.open(board)
+    await client.land(board)
+    await ok("/api/board/move", {
+      org: "acme",
+      repo: "api",
+      number: 1,
+      fromColumn: "todo",
+      toColumn: "done",
+      afterKey: null,
+      beforeKey: null,
+    })
+    await client.open(plan)
+    await client.land(plan)
+    client.close(plan)
+    client.passTime(LONG)
+
+    expect(column(client.views().boards.get("default"))).toEqual(["api#2"])
+  })
+})
+
 describe("a write that waits longer than TanStack Query keeps one that ended", () => {
   const LONG = 10 * 60 * 1000
 

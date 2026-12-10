@@ -1,9 +1,4 @@
-import {
-  type QueryClient,
-  type QueryFilters,
-  type QueryKey,
-  QueryObserver,
-} from "@tanstack/react-query"
+import type { QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query"
 import type {
   Board,
   BoardCard,
@@ -48,6 +43,7 @@ import {
   sentPlacement,
 } from "./writes.ts"
 
+const [BOARD_READ] = everyBoardQueryKey("")
 const [BOARD_WRITE] = boardWriteKey("")
 
 /** Whether a board write of the organization is pending, so a read now could undo it on screen. */
@@ -55,43 +51,21 @@ export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
 
 /**
- * Makes every mutation keyed under `boardWriteKey(org)` a board write. When one starts, it stops
- * the organization's board reads in flight, whose answers predate it, and keeps every board and
- * plan of the organization in the cache, also once no page shows it, since a write queued behind
- * it resolves its place from them when its turn comes. When the organization's last pending write
- * ends, it stops the reads that started meanwhile and reads the boards again, once, however many
- * writes ended with it, and lets go of the boards and plans it kept and of the writes that ended,
+ * Keeps every board and plan read in the cache for the session, also once no page shows it: each
+ * may hold the newest facts of an issue, which every board and plan shows and every write resolves
+ * its place from (`project`). An organization has at most `MAX_BOARDS` boards, each with a board
+ * and a plan. Makes every mutation keyed under `boardWriteKey(org)` a board write. When one
+ * starts, it stops the organization's board reads in flight, whose answers predate it. When the
+ * organization's last pending write ends, it stops the reads that started meanwhile and reads the
+ * boards again, once, however many writes ended with it, and lets go of the writes that ended,
  * which the writes that the board's moves, new issues, and placements keep (`KEPT_WRITES`). A
  * board's first read would otherwise not restart: the read again joins a read in flight while the
  * board has no answer yet.
  */
 export const syncBoardsWithWrites = (queryClient: QueryClient) => {
-  // By organization, a way to let go of each board or plan kept, by its query's hash.
-  const kept = new Map<string, Map<string, () => void>>()
-  const keep = (org: string) => {
-    const held = kept.get(org) ?? new Map<string, () => void>()
-    kept.set(org, held)
-    const queries = queryClient.getQueryCache().findAll({ queryKey: everyBoardQueryKey(org) })
-    for (const query of queries.filter((each) => !held.has(each.queryHash))) {
-      // An observer that never reads keeps the query, and leaves the query's options as they are.
-      const observer = new QueryObserver(queryClient, {
-        ...query.options,
-        queryKey: query.queryKey,
-        enabled: false,
-      })
-      const release = observer.subscribe(() => {})
-      held.set(query.queryHash, release)
-    }
-  }
-  const letGo = (org: string) => {
-    for (const release of kept.get(org)?.values() ?? []) release()
-    kept.delete(org)
-    const writes = queryClient.getMutationCache()
-    for (const write of writes.findAll({ mutationKey: boardWriteKey(org) })) {
-      if (write.state.status !== "pending") writes.remove(write)
-    }
-  }
-  return queryClient.getMutationCache().subscribe((event) => {
+  queryClient.setQueryDefaults([BOARD_READ], { gcTime: Number.POSITIVE_INFINITY })
+  const writes = queryClient.getMutationCache()
+  return writes.subscribe((event) => {
     if (event.type !== "updated") return
     const [scope, org] = event.mutation.options.mutationKey ?? []
     if (scope !== BOARD_WRITE || typeof org !== "string") return
@@ -102,10 +76,10 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
     if (!started && !ended) return
     const boards = { queryKey: everyBoardQueryKey(org) }
     void queryClient.cancelQueries(boards)
-    if (started) keep(org)
-    if (ended) {
-      void queryClient.invalidateQueries(boards)
-      letGo(org)
+    if (!ended) return
+    void queryClient.invalidateQueries(boards)
+    for (const write of writes.findAll({ mutationKey: boardWriteKey(org) })) {
+      if (write.state.status !== "pending") writes.remove(write)
     }
   })
 }

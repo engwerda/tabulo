@@ -13,6 +13,7 @@ import {
   undoWhenSaved,
 } from "../src/client/board/board-sync.ts"
 import {
+  boardListQueryKey,
   boardQueryKey,
   boardWriteKey,
   type CardMove,
@@ -144,14 +145,15 @@ describe("board writes", () => {
     expect(opened.getCurrentResult()).toMatchObject({ fetchStatus: "idle", data: { read: 2 } })
   })
 
-  it("keep the organization's boards and plans held while they wait, and let them go after", async () => {
-    // Without the writes, a board or plan that no page shows leaves the cache at once.
+  it("leave every board and plan in the cache once no page shows it, before and after them", async () => {
+    // A query that no page shows leaves the cache at once, as the board list does.
     const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } })
     syncBoardsWithWrites(queryClient)
     const keys = [
       boardQueryKey("acme", "default"),
       planQueryKey("acme", "k3x9q2m7"),
       boardQueryKey("globex", "default"),
+      boardListQueryKey("acme"),
     ]
     const shown = keys.map((queryKey) => {
       const observer = new QueryObserver(queryClient, {
@@ -166,18 +168,18 @@ describe("board writes", () => {
     const cached = () => keys.map((key) => queryClient.getQueryData(key) !== undefined)
     const save = deferred<void>()
 
+    for (const { stop } of shown) stop()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(cached()).toEqual([true, true, true, false])
+
     const saved = new MutationObserver(queryClient, {
       mutationKey: [...boardWriteKey("Acme"), "create"],
       mutationFn: () => save.promise,
     }).mutate()
-    for (const { stop } of shown) stop()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(cached()).toEqual([true, true, false])
-
     save.resolve()
     await saved
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(cached()).toEqual([false, false, false])
+    expect(cached()).toEqual([true, true, true, false])
   })
 
   it("stop a board read in flight without an error and keep data written meanwhile", async () => {

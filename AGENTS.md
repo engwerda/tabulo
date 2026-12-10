@@ -124,14 +124,16 @@ major version.
   so they use the reads the boards show. A projected rank is compared only with ranks of the same
   run. No request, Undo, cache, or held board carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
-  writes. A write that changes what boards show (a card move, new issue, card edit, comment, board
-  settings, board delete, or placement) runs under `boardWriteKey(org)`. When one starts,
-  `syncBoardsWithWrites` stops the organization's reads in flight and keeps every cached board
-  and plan until no write is pending. When the last one ends, it stops the reads that started
-  meanwhile and reads every board and plan again. `planQueryKey` sits under
-  `everyBoardQueryKey(org)`, so the plans are among those reads. While `writingBoards` is true, a
-  refresh of a loaded board or plan does nothing, and the settings dialog's 409 reload reads past
-  the cache.
+  writes. Every board and plan read stays in the cache for the session, also once no page shows
+  it (`syncBoardsWithWrites`), since it may hold the newest facts of an issue, which every board
+  and plan shows and every write resolves its place from. An organization has at most
+  `MAX_BOARDS` boards. A write that changes what boards show (a card move, new issue, card edit,
+  comment, board settings, board delete, or placement) runs under `boardWriteKey(org)`. When one
+  starts, `syncBoardsWithWrites` stops the organization's reads in flight. When the last one
+  ends, it stops the reads that started meanwhile and reads every board and plan again.
+  `planQueryKey` sits under `everyBoardQueryKey(org)`, so the plans are among those reads. While
+  `writingBoards` is true, a refresh of a loaded board or plan does nothing, and the settings
+  dialog's 409 reload reads past the cache.
 - The caches hold only what the server answered. A confirmed move, new issue, or card edit goes
   on every cached board and plan (`storeBoardCard`), and a placement (`storePlacement`) and a
   comment's count (`storeComment`) too, in `onSuccess`, before the next write starts, since every
