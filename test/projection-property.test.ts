@@ -1459,6 +1459,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       (!deleted.has(write.board) &&
         settingsOf(known.boards.get(write.board)) ===
           settingsOf(await client.fetchBoard(write.board).catch(() => undefined)))
+    const endsWas = endsRanked(queuedWrites())
     const rowsBefore = await planRows()
     const writesBefore = forgejoWrites()
     // Sometimes a repository's listing fails while the server answers this write.
@@ -1659,10 +1660,32 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       settled,
       except: new Set(
         besideChanged || !settingsKnown
-          ? [writtenKey(write), created ?? writtenKey(write), ...queuedWrites().map(writtenKey)]
+          ? [
+              writtenKey(write),
+              ...rankedBeside(created ?? writtenKey(write), [endsWas, endsRanked(queuedWrites())]),
+            ]
           : [],
       ),
     }
+  }
+
+  /**
+   * `key` and the issues of the writes on their way that the pages rank beside it wherever it goes:
+   * dropped beside it, or at an end of a list where it is the next planned issue by one of `ends`
+   * (`endsRanked`), and in turn beside one of those.
+   */
+  const rankedBeside = (
+    key: string,
+    ends: ReadonlyArray<ReadonlyMap<OrgWrite, string | null | undefined>>,
+  ) => {
+    const keys = new Set([key])
+    for (const queued of queuedWrites()) {
+      const beside = [...besideOf(queued), ...ends.map((each) => each.get(queued))]
+      if (beside.some((each) => each != null && keys.has(saved.get(each) ?? each))) {
+        keys.add(saved.get(writtenKey(queued)) ?? writtenKey(queued))
+      }
+    }
+    return keys
   }
 
   /** The cards of a board that a member can pick up: not new issues, which have no number yet. */
