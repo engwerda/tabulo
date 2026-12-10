@@ -1784,7 +1784,10 @@ describe("a board that shows what its own read did not list", () => {
     expect(unloaded()).toEqual([REVIEW])
     // One that also adds web: every column's are.
     client.saveSettings(narrow, { repos: ["mobile", "web"], hidden: [] })
-    const columns = client.views().boards.get(narrow)?.columns.map((each) => each.key)
+    const columns = client
+      .views()
+      .boards.get(narrow)
+      ?.columns.map((each) => each.key)
     expect(columns).toContain(REVIEW)
     expect(unloaded()).toEqual(columns)
 
