@@ -936,7 +936,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * The issues an event may move besides `except`: those someone else changed that no read has
    * brought; those a read showed gone, which show again as an older read has them once the pages
    * let go of that read, as with a deleted board, until a read shows where they went; those whose
-   * facts the pages let go of (`forgottenSince`); and those of writes on a deleted board.
+   * facts the pages let go of (`forgottenSince`), and those whose last change by someone else no
+   * read held as the event began, which the pages show as an older read has them until a read
+   * brings that change again (`forgottenIn`); and those of writes on a deleted board.
    */
   const mayMove = (
     except: ReadonlySet<string>,
@@ -947,6 +949,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       ...foreign,
       ...missing,
       ...forgottenSince(factsBefore),
+      ...forgottenIn(factsBefore),
       ...onDeletedBoards(),
     ])
 
@@ -1093,16 +1096,17 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return ends
   }
 
-  /** The issues whose last change by someone else no read the pages hold has now. */
-  const forgottenNow = () => {
-    const held = heldFacts()
-    return [...changedFacts]
+  /** The issues whose last change by someone else no read among `held` has. */
+  const forgottenIn = (held: ReadonlyMap<string, ReadonlySet<string>>) =>
+    [...changedFacts]
       .filter(
         ([key, facts]) =>
           (changedAt.get(key) ?? -1) > (cardSavedAt.get(key) ?? -1) && !held.get(key)?.has(facts),
       )
       .map(([key]) => key)
-  }
+
+  /** The issues whose last change by someone else no read the pages hold has now. */
+  const forgottenNow = () => forgottenIn(heldFacts())
 
   /** Notes the issues the pages hold no read of the last change of after an event. */
   const noteForgotten = () => {
@@ -1633,14 +1637,14 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       if (random(2) === 0) followUps.push(ROLL.undo, ROLL.step)
     }
     // It lands beside that issue as the server has it, and so do the writes on their way beside it.
+    // So does a write whose board's settings the pages did not know: they may have shown it
+    // nowhere, as by settings that do not take it, and so every write on its way beside it.
     return {
       settled,
       except: new Set(
-        besideChanged
+        besideChanged || !settingsKnown
           ? [writtenKey(write), created ?? writtenKey(write), ...queuedWrites().map(writtenKey)]
-          : settingsKnown
-            ? []
-            : [writtenKey(write), created ?? writtenKey(write)],
+          : [],
       ),
     }
   }
