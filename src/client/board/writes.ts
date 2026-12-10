@@ -254,11 +254,13 @@ export const sentCreate = ({
 })
 
 /**
- * Whether a new issue made with the composer of `column` is on its way among `pending`. The
- * composer then waits for the server's answer and sends nothing more, so its title goes once.
+ * Whether a new issue made with the composer of `column` on `board` is on its way among `pending`.
+ * The composer then waits for the server's answer and sends nothing more, so its title goes once.
  */
-export const sendingFrom = (pending: ReadonlyArray<OrgWrite>, column: string) =>
-  pending.some((write) => write._tag === "Create" && write.column === column)
+export const sendingFrom = (pending: ReadonlyArray<OrgWrite>, board: string, column: string) =>
+  pending.some(
+    (write) => write._tag === "Create" && write.board === board && write.column === column,
+  )
 
 /**
  * What a composer holds once the server created the new issue `title` it sent: nothing while it

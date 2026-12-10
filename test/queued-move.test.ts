@@ -666,7 +666,7 @@ describe("a new issue that failed", () => {
     await client.readBoard("default")
     let draft = "Fix the login"
     const send = () => {
-      if (sendingFrom(client.waiting(), "todo")) return undefined
+      if (sendingFrom(client.waiting(), "default", "todo")) return undefined
       return client.create("default", { repo: "api", title: draft.trim(), column: "todo" })
     }
 

@@ -3,13 +3,7 @@ import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import type { ToastInput } from "../ui/toast.tsx"
-import {
-  type CreateWrite,
-  MoveSkipped,
-  type MoveWrite,
-  NeighbourNotSaved,
-  notSavedBeside,
-} from "./writes.ts"
+import { MoveSkipped, type MoveWrite, NeighbourNotSaved, notSavedBeside } from "./writes.ts"
 
 /** The toast key of a card: a newer toast about the card replaces an older one and its Undo. */
 export const aboutCard = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
@@ -163,48 +157,5 @@ export const moveFailedNotice = (
     detail: error.message,
     key: aboutCard(request),
     action: retry,
-  }
-}
-
-/**
- * What the board says when a new issue was not created. Its title stays in the composer of its
- * column, the one place the member makes it again from, which `compose` opens where the board
- * still shows that column; the notice itself never creates.
- */
-export const createFailedNotice = (
-  error: Error,
-  { title }: CreateWrite,
-  compose: Action | null,
-): ToastInput => {
-  const edit = compose === null ? {} : { action: compose }
-  // A settings save took the issue's repository or column off the board after the member made it.
-  if (refusedWith(error, "off_board")) {
-    return {
-      tone: "warning",
-      title: "The board changed before the issue could be created",
-      detail: `${error.message}, so “${title}” was not created.`,
-      ...edit,
-    }
-  }
-  if (refusedWith(error, "board_not_found")) {
-    return {
-      tone: "warning",
-      title: "The board is gone",
-      detail: `Someone deleted it meanwhile, so “${title}” was not created.`,
-    }
-  }
-  // The column's status label is gone.
-  if (refusedWith(error, "board_changed")) {
-    return {
-      tone: "warning",
-      title: "The board changed before the issue could be created",
-      detail: "Nothing was created. The board has been reloaded; try again.",
-    }
-  }
-  return {
-    tone: "error",
-    title: "Could not create the issue",
-    detail: `${sentence(error.message)} “${title}” was not created.`,
-    ...edit,
   }
 }

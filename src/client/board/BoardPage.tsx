@@ -9,7 +9,6 @@ import {
   MAX_BOARDS,
 } from "../../shared/api.ts"
 import {
-  createCard,
   fetchBoard,
   fetchOrgRepos,
   fetchOrgs,
@@ -52,7 +51,6 @@ import {
   toUpdateRequest,
 } from "./board-settings.ts"
 import {
-  createWrites,
   moveWrites,
   orgQueue,
   orgViews,
@@ -66,7 +64,6 @@ import {
   boardQueryKey,
   boardWriteKey,
   type CardMove,
-  composerRepo,
   FILTER_PARAMS,
   isFiltered,
   isNewIssue,
@@ -79,10 +76,8 @@ import {
   unloadedColumns,
   withFilter,
 } from "./board-view.ts"
-import { CardComposer } from "./CardComposer.tsx"
 import { CardPanel } from "./CardPanel.tsx"
-import { aboutCard, createFailedNotice, movedNotice, moveFailedNotice } from "./card-notices.tsx"
-import { drafts, titleDraftKey } from "./drafts.ts"
+import { aboutCard, movedNotice, moveFailedNotice } from "./card-notices.tsx"
 import {
   BoardNotFound,
   EmptyBoard,
@@ -95,19 +90,17 @@ import {
 } from "./page-parts.tsx"
 import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
+import { useComposer } from "./use-composer.tsx"
 import { useColumnsInUse, useHeldBoard } from "./use-held-board.ts"
 import { useOrgViews } from "./use-org-views.ts"
 import {
   boardMove,
-  draftAfterCreate,
   type IssueMove,
   issueMove,
-  madeCreate,
   madeMove,
   movedAgain,
   retryMove,
   seenFrom,
-  sendingFrom,
   undoMove,
   writtenKey,
 } from "./writes.ts"
@@ -160,18 +153,6 @@ const collapsedKey = (org: string, board: string) =>
   board === DEFAULT_BOARD_ID
     ? collapsedKeyBeforeBoards(org)
     : `${collapsedKeyBeforeBoards(org)}/${board}`
-const composerRepoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase()}`
-
-/**
- * The notices that a new issue failed, by its composer's draft key. Sending from that composer
- * again takes its notice back, also once the board that showed it is gone.
- */
-const createFailures = new Map<string, () => void>()
-const dismissCreateFailure = (key: string) => {
-  createFailures.get(key)?.()
-  createFailures.delete(key)
-}
-
 const readCollapsed = (key: string): ReadonlySet<string> => {
   try {
     const parsed: unknown = JSON.parse(storage.read(key) ?? "[]")
@@ -253,21 +234,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settings, setSettings] = useState<SettingsMode | null>(null)
   const [collapsed, setCollapsed] = useState(() => readCollapsed(collapsedKey(org, boardId)))
-  const [composing, setComposing] = useState<string | null>(null)
-  const [rememberedRepo, setRememberedRepo] = useState(() => storage.read(composerRepoKey(org)))
-  // The repository the member chose for new issues on this page, with the select or by sending
-  // one there. Once it leaves the board, the composer asks for one rather than pick another.
-  const [chosenRepo, setChosenRepo] = useState<string | null>(null)
-  // The title typed in each column's composer, kept while the tab is open (`drafts`).
-  const [titles, setTitles] = useState<ReadonlyMap<string, string>>(new Map())
-  const titleIn = (column: string) => titles.get(column) ?? drafts.read(titleDraftKey(org, column))
-  const editTitle = (column: string, edit: (title: string) => string) => {
-    const key = titleDraftKey(org, column)
-    drafts.write(key, edit(drafts.read(key)))
-    setTitles((current) =>
-      new Map(current).set(column, edit(current.get(column) ?? drafts.read(key))),
-    )
-  }
+  const composer = useComposer(org, boardId)
+  const { composing } = composer
   const searchInput = useRef<HTMLInputElement>(null)
   // Where focus goes when the shortcuts dialog closes and what had it before is gone: the control
   // it was opened from, or the board's options after a key press from the page.
@@ -609,36 +577,6 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     )
   }
 
-  const create = useMutation({
-    ...createWrites(queryClient, org, createCard),
-    onSuccess: ({ card, orderSaved }, write) => {
-      storeBoardCard(queryClient, org, card)
-      editTitle(write.column, (title) => draftAfterCreate(title, write.title))
-      toast({
-        tone: orderSaved ? "success" : "warning",
-        title: (
-          <>
-            Created <IssueRef repo={card.repo} number={card.number} />
-          </>
-        ),
-        key: aboutCard(card),
-        detail: orderSaved
-          ? card.title
-          : "Its place at the top of the column was not saved, so it may show lower down.",
-        action: { label: "Open", run: () => latestActions.current?.open(card) },
-      })
-    },
-    // The composer keeps the title of an issue that was not created, and the member sends it
-    // again from there, the one place that makes it, where the board still shows its column.
-    onError: (error, write) => {
-      const key = titleDraftKey(org, write.column)
-      dismissCreateFailure(key)
-      const shown = boardNow()?.columns.some((column) => column.key === write.column) === true
-      const edit = { label: "Edit", run: () => latestCompose.current(write.column) }
-      createFailures.set(key, toast(createFailedNotice(error, write, shown ? edit : null)))
-    },
-  })
-
   const update = useMutation({
     mutationKey: [...writeKey, "update"],
     mutationFn: ({ run }: CardUpdate) => run(),
@@ -788,23 +726,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     setCardParam(null, true)
   })
 
-  // Escape or Cancel returns focus to the control that opened the composer; without one, such as
-  // after the N key, to the column's + button.
-  const composerOpener = useRef<HTMLElement | null>(null)
-  const openComposer = (column: string, opener: HTMLElement | null = null) => {
-    composerOpener.current = opener
-    setComposing(column)
-    if (collapsed.has(column)) toggleCollapsed(column)
-  }
-  // A notice opens a column's composer, or puts focus back in it when it is open, through the
-  // latest page, since the notice outlives the render that showed it.
-  const latestCompose = useRef((_column: string) => {})
-  latestCompose.current = (column) => {
-    openComposer(column)
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLTextAreaElement>("textarea[data-composer-title]")?.focus(),
-    )
-  }
+  const openComposer = composer.open
 
   const toggleMine = () =>
     setParams(
@@ -942,16 +864,23 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const filtered = isFiltered(boardFilters)
   const shownCount = data === undefined ? 0 : data.cards.filter(visible).length
   const onlyDefaultColumns = data?.allColumns.every((column) => column._tag !== "Status")
-  const composerTarget = composerRepo(creatableRepos, chosenRepo, rememberedRepo)
   const noMatches = filtered && shownCount === 0 && data !== undefined && data.cards.length > 0
-  // The composer closes once the board stops showing it, as when its column goes or no card
-  // matches the filters, rather than open again by itself later.
-  if (
-    composing !== null &&
-    !(canCreate && !noMatches && data?.columns.some((column) => column.key === composing))
-  ) {
-    setComposing(null)
-  }
+  const composerView = composer.view(
+    data === undefined
+      ? undefined
+      : {
+          board: data,
+          canCreate,
+          filteredOut: noMatches,
+          repos: creatableRepos,
+          pending: queued,
+          offlineNotice,
+          openCard: openPanel,
+          expand: (column) => {
+            if (collapsed.has(column)) toggleCollapsed(column)
+          },
+        },
+  )
   const loadedAt = new Date(board.dataUpdatedAt).toISOString()
   // After a failed refresh the cards are older than the last attempt, so say when they were read.
   const refreshFailed = data !== undefined && board.isError && !allFailed
@@ -1308,53 +1237,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                 composing={canCreate ? composing : null}
                 onCompose={openComposer}
                 canCreate={canCreate}
-                composer={
-                  composing !== null && (
-                    <CardComposer
-                      key={composing}
-                      columnTitle={columnTitle(composing)}
-                      title={titleIn(composing)}
-                      onTitleChange={(title) => editTitle(composing, () => title)}
-                      sending={sendingFrom(queued, composing)}
-                      repos={creatableRepos}
-                      repo={composerTarget}
-                      onRepoChange={(repo) => {
-                        setChosenRepo(repo)
-                        setRememberedRepo(repo)
-                        storage.write(composerRepoKey(org), repo)
-                      }}
-                      onClose={() => {
-                        const column = composing
-                        const opener = composerOpener.current
-                        setComposing(null)
-                        requestAnimationFrame(() =>
-                          (opener?.isConnected
-                            ? opener
-                            : document.querySelector<HTMLElement>(
-                                `button[aria-label="New issue in ${CSS.escape(columnTitle(column))}"]`,
-                              )
-                          )?.focus(),
-                        )
-                      }}
-                      onCreate={(repo, title) => {
-                        setChosenRepo(repo)
-                        dismissCreateFailure(titleDraftKey(org, composing))
-                        if (!navigator.onLine) {
-                          offlineNotice(
-                            "The new issue is created in Forgejo once you are back online.",
-                          )
-                        }
-                        create.mutate(
-                          madeCreate(
-                            { org: data.org, board: data.board.id },
-                            { repo, title, column: composing },
-                            new Date().toISOString(),
-                          ),
-                        )
-                      }}
-                    />
-                  )
-                }
+                composer={composerView}
                 actions={actions}
                 hrefBase={hrefBase}
                 onMove={(cardMove) => startMove(cardMove)}

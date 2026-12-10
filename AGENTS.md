@@ -128,8 +128,9 @@ major version.
   the server refuses either once someone moved or closed the card since. Only a move the member
   makes on the board goes from the column the board shows the card in (`seenFrom`). A failed new
   issue goes again only from its composer, which keeps its title: its notice offers no Retry, the
-  composer sends nothing while a new issue from its column is on its way (`sendingFrom`), and a
-  created issue clears the title only while the composer still holds it (`draftAfterCreate`).
+  composer sends nothing while a new issue from its column of its board is on its way
+  (`sendingFrom`), and a created issue clears the title only while the composer still holds it
+  (`draftAfterCreate`).
   `refusal` is the one rule for a write that is not sent: a move after a failed move of its
   card (`MoveSkipped`), and a write dropped beside an issue whose own earlier write failed or was
   saved without its place (`NeighbourNotSaved`). A write to an end still goes. Every other refusal
@@ -195,8 +196,14 @@ major version.
   applied in part, `moveWrites` reads again, before the next write, each cached board and plan that
   a page shows or that a write on its way was made on. The others read themselves when a page shows
   them.
-- `src/client/board/card-notices.tsx` owns what the board says about a move or new issue that is
-  saved or not.
+- `src/client/board/card-notices.tsx` owns what the board says about a move that is saved or not.
+- `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
+  the titles typed, by board and column (`composerTitles`), the notices of new issues that failed
+  (`createFailedNotice`, `keepCreateFailure`), and Edit, which takes the member back to the board a
+  failed new issue was made on and opens that column's composer with its title (`askComposer`,
+  `takeComposerRequest`), or says why it cannot (`afterCreateFailure`). `useComposer` in
+  `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open column, the chosen
+  and remembered repository, and the create mutation.
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
   contents: the notices, the empty and missing states, the options menu, `useNow`, and
   `useOnline`. `BoardSwitcher` takes the view its links open, so switching boards stays on the

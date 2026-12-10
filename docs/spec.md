@@ -244,8 +244,9 @@ the board.
     open issues in no sprint. So the member's writes made before it count, those made after it do
     not, and so do issues of a repository that a settings save added or that the user could read
     only since. When a repository of the board fails to list, or needs more than 100 pages, the
-    server cannot tell where the end is: it changes nothing, and a notice says so and offers
-    Retry.
+    server cannot tell where the end is: it changes nothing, and a notice says so. A move's or
+    placement's notice offers Retry; a new issue's offers Edit, which takes the member back to its
+    composer, as **Failures** says.
   - **Failures.** When the server does not save a move or placement of an issue, or saves a move
     without its place in the order, a drop the member made beside that issue is not sent, since the
     issue is not where the board showed it. The dropped card shows where it stays once the earlier
@@ -264,9 +265,13 @@ the board.
     also when the board or plan no longer shows the issue, as after its repository failed to list,
     and the server decides. A move's Retry goes from the column the failed move went from, never
     the one the board shows now, so the server refuses it when someone moved or closed the card
-    since. A new issue that was not created keeps its title in its column's
-    composer, the one place that sends it again: its notice offers Edit, which opens the composer,
-    never a Retry of its own, and sending from the composer takes the notice away.
+    since. A new issue that was not created keeps its title in the composer of the column and
+    board it was made in, the one place that sends it again; another board's composer does not
+    show it. Its notice never offers a Retry of its own: it offers Edit, which takes the member
+    back to that board from wherever they went meanwhile and opens the column's composer with the
+    title, focused. When that board no longer shows the column, or is gone, the notice says so and
+    offers no Edit. Sending from the composer takes the notice away. While a new issue from a
+    composer is on its way, the composer cannot discard the title; Escape closes it and keeps it.
   - **Privacy.** Ranks span repositories that different users can read, so the ranks a user sees
     can show that cards they cannot read lie between two of theirs, though never which issues
     those are.
