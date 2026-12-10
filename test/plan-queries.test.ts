@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers"
 import { Effect } from "effect"
 import { generateKeyBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
+import { BOARD_DELETE_SQL } from "../src/worker/board-store.ts"
 import {
   makePlanStore,
   PLAN_SQL,
@@ -80,6 +81,16 @@ const fullReads = async (sql: string) => {
 }
 
 /**
+ * The foreign key check of issue_plans that D1 runs when a statement inserts or deletes a sprint.
+ * Without statistics SQLite plans it by the organization alone, whatever index issue_plans has.
+ * sprint-create's check runs only while a violation is outstanding (`FkIfZero`), which immediate
+ * keys never leave. sprint-delete-2's reads every plan of the organization once per sprint
+ * delete, which members do rarely; no statement Tabulo can write avoids it.
+ */
+const SPRINT_KEY_CHECK = "SEARCH issue_plans USING PRIMARY KEY (org=?)"
+const WRITES_A_SPRINT = new Set(["sprint-create", "sprint-delete-2"])
+
+/**
  * The steps that read more of a stored table than the statement's keys name: a full read of a
  * table or index, a seek by the organization alone or by a range of organizations, or a lookup
  * through an index that does not cover the statement.
@@ -91,6 +102,7 @@ const wideReads = async (name: string, sql: string) => {
     ...(await fullReads(sql)),
     ...steps.filter((step) => {
       const index = / USING INDEX (\S+)/.exec(step)?.[1]
+      if (WRITES_A_SPRINT.has(name) && step === SPRINT_KEY_CHECK) return false
       return (
         // read-last-rank reads one entry from the end of the organization's ranks.
         (name !== "read-last-rank" && /^SEARCH .*\(org[<>=]+\?( AND org[<>=]+\?)?\)$/.test(step)) ||
@@ -102,10 +114,13 @@ const wideReads = async (name: string, sql: string) => {
 }
 
 describe("PlanStore's statements on D1", () => {
-  it.each(Object.entries(PLAN_SQL))("%s seeks a key or an index", async (name, sql) => {
-    expect((await queryPlan(sql)).length).toBeGreaterThan(0)
-    expect(await wideReads(name, sql)).toEqual([])
-  })
+  it.each([...Object.entries(PLAN_SQL), ["board-delete", BOARD_DELETE_SQL] as const])(
+    "%s seeks a key or an index",
+    async (name, sql) => {
+      expect((await queryPlan(sql)).length).toBeGreaterThan(0)
+      expect(await wideReads(name, sql)).toEqual([])
+    },
+  )
 
   it.each([
     ["scans", "SELECT rank FROM issue_plans WHERE points = ?1"],

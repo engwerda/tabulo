@@ -415,6 +415,22 @@ export type MarkNotificationReadRequest = typeof MarkNotificationReadRequest.Typ
 
 const PlanId = Schema.Int.check(Schema.isGreaterThan(0))
 
+/** The most planned and active sprints a board has. */
+export const MAX_OPEN_SPRINTS = 20
+/** The most issues a sprint holds. */
+export const MAX_SPRINT_ISSUES = 200
+export const MAX_SPRINT_NAME = 60
+
+/** `YYYY-MM-DD`; the server also refuses a day that is not on the calendar, such as 02-30. */
+const Day = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/))
+const SprintName = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(MAX_SPRINT_NAME),
+)
+/** The version of a sprint the client loaded; another answers 409 and changes nothing. */
+const PlanVersion = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+
 export const Sprint = Schema.Struct({
   id: Schema.Number,
   /** The board's id. */
@@ -424,9 +440,43 @@ export const Sprint = Schema.Struct({
   startsOn: Schema.String,
   endsOn: Schema.String,
   state: Schema.Literals(["planned", "active", "closed"]),
+  /** 1 for a new sprint; every change adds 1. */
   version: Schema.Number,
 })
 export type Sprint = typeof Sprint.Type
+
+/** What a sprint write answers: the sprint as stored, without reading Forgejo again. */
+export const SprintResult = Schema.Struct({ sprint: Sprint })
+export type SprintResult = typeof SprintResult.Type
+
+/** Adds a planned sprint to a board. */
+export const CreateSprintRequest = Schema.Struct({
+  org: Schema.String,
+  board: Schema.String,
+  name: SprintName,
+  startsOn: Day,
+  endsOn: Day,
+})
+export type CreateSprintRequest = typeof CreateSprintRequest.Type
+
+/** Renames or redates a planned or active sprint. */
+export const UpdateSprintRequest = Schema.Struct({
+  org: Schema.String,
+  sprint: PlanId,
+  version: PlanVersion,
+  name: SprintName,
+  startsOn: Day,
+  endsOn: Day,
+})
+export type UpdateSprintRequest = typeof UpdateSprintRequest.Type
+
+/** Starts or deletes a sprint. */
+export const SprintVersionRequest = Schema.Struct({
+  org: Schema.String,
+  sprint: PlanId,
+  version: PlanVersion,
+})
+export type SprintVersionRequest = typeof SprintVersionRequest.Type
 
 /** An issue on the Plan page is a board card: its plan, or null for a New issue. */
 export const PlanItem = BoardCard
@@ -441,7 +491,10 @@ export const Plan = Schema.Struct({
   columns: Schema.Array(BoardColumn),
   /** The board's active sprint first, then its planned sprints by first day. */
   sprints: Schema.Array(Sprint),
-  /** The open issues of the board's repositories that the user can read. */
+  /**
+   * The open issues of the board's repositories that the user can read, and the closed ones of
+   * its planned and active sprints that its Done column would show.
+   */
   items: Schema.Array(PlanItem),
   /** By sprint id: issues of each open sprint that `items` leaves out, never named. */
   unlisted: Schema.Record(Schema.String, Schema.Number),
@@ -449,7 +502,7 @@ export const Plan = Schema.Struct({
 })
 export type Plan = typeof Plan.Type
 
-/** Where a placement puts an issue in the backlog of the board it names. */
+/** Where a placement puts an issue in its target list: the backlog or a sprint. */
 export const BacklogPlace = Schema.Union([Between, End])
 export type BacklogPlace = typeof BacklogPlace.Type
 
@@ -459,7 +512,7 @@ export const PlaceIssueRequest = Schema.Struct({
   board: Schema.String,
   /** The open sprint the client showed the issue in, or null for the backlog and New. */
   fromSprint: Schema.NullOr(PlanId),
-  /** The open sprint to put it in, or null for the backlog. */
+  /** The planned or active sprint to put it in, or null for the backlog. */
   toSprint: Schema.NullOr(PlanId),
   place: BacklogPlace,
 })

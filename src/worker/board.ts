@@ -400,6 +400,19 @@ export const requireMember = (token: AccessToken, org: string, message: string) 
 export const requireOrgVisible = (token: AccessToken, org: string) =>
   ForgejoClient.use((forgejo) => forgejo.org(token, org)).pipe(Effect.asVoid)
 
+/**
+ * Refuses an organization Forgejo does not show the user (404), then a user who is not its member
+ * (BoardWriteForbidden with `message`), as `openBoard` and every board write tell them apart.
+ */
+export const requireVisibleMember = (token: AccessToken, org: string, message: string) =>
+  Effect.all([requireOrgVisible(token, org), isOrgMember(token, org)], {
+    concurrency: "unbounded",
+  }).pipe(
+    Effect.flatMap(([, member]) =>
+      member ? Effect.void : Effect.fail(new BoardWriteForbidden({ message })),
+    ),
+  )
+
 export const defaultPlan = (org: string) =>
   Effect.gen(function* () {
     const stored = yield* BoardStore.use((boards) => boards.find(org, DEFAULT_BOARD))

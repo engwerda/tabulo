@@ -1257,6 +1257,20 @@ INSERT INTO result SELECT 'R sprintStates answers each named sprint of the organ
     (SELECT id FROM sprints WHERE name = 'Sprint 3') || '|default|closed' || char(10)
     || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|cap00001|planned'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1')"
+.output sprint.tmp
+.read statements/read-sprint.sql
+.output stdout
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'other' AND name = 'Other org')"
+.output sprint-other.tmp
+.read statements/read-sprint.sql
+.output stdout
+INSERT INTO result SELECT 'R sprint answers one sprint of the organization, and none of another',
+  trim(readfile('sprint.tmp'), char(10)) =
+    (SELECT id || '|cap00001|Cap 1|' || starts_on || '|' || ends_on || '|planned|' || version
+     FROM sprints WHERE name = 'Cap 1')
+  AND trim(readfile('sprint-other.tmp'), char(10)) = ''
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 "json_array((SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign'), (SELECT id FROM epics WHERE org = 'other' AND title = 'Theirs'), (SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign'))"
 .output epic-titles.tmp
 .read statements/read-epic-titles.sql

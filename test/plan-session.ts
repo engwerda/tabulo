@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers"
 import { expect } from "vitest"
-import type { Plan } from "../src/shared/api.ts"
+import type { Plan, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeForgejoFixtures } from "./fake-forgejo.ts"
 import {
@@ -25,6 +25,7 @@ export const clearPlanTables = () =>
       "DELETE FROM oauth_states",
       "DELETE FROM boards",
       "DELETE FROM issue_plans",
+      "DELETE FROM sprints",
     ].map((sql) => env.DB.prepare(sql)),
   )
 
@@ -175,3 +176,31 @@ export const renamedBetweenReads = async (
   }
   return { ...context, rename }
 }
+
+/** A sprint's fields as a member adds it to the default board, with `fields` in place of those. */
+export const sprintRequest = (fields: Record<string, unknown> = {}) => ({
+  org: "acme",
+  board: "default",
+  name: "Sprint 1",
+  startsOn: "2026-12-01",
+  endsOn: "2026-12-14",
+  ...fields,
+})
+
+/** Adds a sprint as `post`'s user and answers it; the server must take it. */
+export const addSprint = async (
+  post: (path: string, body: unknown) => Promise<Response>,
+  fields: Record<string, unknown> = {},
+) => {
+  const response = await post("/api/sprints", sprintRequest(fields))
+  expect(response.status).toBe(200)
+  return ((await response.json()) as { sprint: Sprint }).sprint
+}
+
+/** A placement of `repo#number` into `toSprint`, at the bottom of it unless `fields` say otherwise. */
+export const sprintPlacement = (
+  repo: string,
+  number: number,
+  toSprint: number | null,
+  fields: Record<string, unknown> = {},
+) => ({ ...backlogPlacement(repo, number), toSprint, ...fields })

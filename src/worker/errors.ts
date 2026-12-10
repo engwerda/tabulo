@@ -70,6 +70,19 @@ export class BoardChanged extends Schema.TaggedError<BoardChanged>()("BoardChang
  */
 export class PlanChanged extends Schema.TaggedError<PlanChanged>()("PlanChanged", {}) {}
 
+/** The organization has no such sprint: it never had one, or it was deleted. */
+export class PlanNotFound extends Schema.TaggedError<PlanNotFound>()("PlanNotFound", {
+  what: Schema.Literal("sprint"),
+}) {}
+
+/** A plan write would pass a limit, such as a board's 20 open sprints or a sprint's 200 issues. */
+export class PlanLimitReached extends Schema.TaggedError<PlanLimitReached>()("PlanLimitReached", {
+  message: Schema.String,
+}) {}
+
+/** A board delete names a board that has a planned or active sprint. */
+export class BoardHasSprints extends Schema.TaggedError<BoardHasSprints>()("BoardHasSprints", {}) {}
+
 /**
  * A placement names an issue that is closed, as after someone closed it since the page listed it:
  * a plan places only open issues. `issue` names it as `repo#number`.

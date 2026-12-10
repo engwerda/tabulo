@@ -1,7 +1,8 @@
 import { Clock, Context, Effect, Schema } from "effect"
-import type { MovePlace } from "../shared/api.ts"
+import { MAX_OPEN_SPRINTS, MAX_SPRINT_ISSUES, type MovePlace } from "../shared/api.ts"
 import { compareRanks, type RankedKey, rankBetween, rankSuffix } from "../shared/card-order.ts"
-import { PlanChanged } from "./errors.ts"
+import { type BoardId, BoardIdText } from "./board-store.ts"
+import { BoardNotFound, PlanChanged, PlanLimitReached, PlanNotFound } from "./errors.ts"
 
 const RepoIdNumber = Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.brand("RepoId"))
 export type RepoId = typeof RepoIdNumber.Type
@@ -24,6 +25,29 @@ export type StoredPlan = {
   readonly sprint: SprintId | null
   readonly points: number | null
 }
+
+export type SprintState = "planned" | "active" | "closed"
+
+/** A sprint of a board, as stored. */
+export type SprintRecord = {
+  readonly id: SprintId
+  readonly board: BoardId
+  readonly name: string
+  /** `YYYY-MM-DD`. */
+  readonly startsOn: string
+  readonly endsOn: string
+  readonly state: SprintState
+  readonly version: number
+}
+
+/** What a member sets of a sprint: its name and its first and last day. */
+export type SprintFields = Pick<SprintRecord, "name" | "startsOn" | "endsOn">
+
+/** A sprint at the version its writer read, which a write compares and swaps on (S7). */
+export type SprintVersion = Pick<SprintRecord, "id" | "version">
+
+/** An issue of a sprint, as `sprintIssues` answers it. */
+export type SprintIssue = PlanIssue & { readonly sprint: SprintId }
 
 /** Where a placement puts the issue: a planned or active sprint, or null for the backlog. */
 export type Placement = {
@@ -88,6 +112,36 @@ RETURNING rank, sprint_id, points, epic_id;`,
   "plan-points-clear": `UPDATE issue_plans SET points = NULL, updated_at = ?4, updated_by = ?5
 WHERE org = ?1 AND repo_id = ?2 AND number = ?3
 RETURNING rank, sprint_id, points, epic_id;`,
+  "read-open-sprints": `SELECT id, board_id, name, starts_on, ends_on, state, version FROM sprints
+WHERE org = ?1 AND board_id = ?2 AND state IN ('planned', 'active')
+ORDER BY state = 'planned', starts_on, id;`,
+  "read-sprint": `SELECT id, board_id, name, starts_on, ends_on, state, version FROM sprints
+WHERE org = ?1 AND id = ?2;`,
+  "read-sprint-issues": `SELECT sprint_id, repo_id, number FROM issue_plans
+WHERE org = ?1 AND sprint_id IN (SELECT value FROM json_each(?2));`,
+  "sprint-create": `INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+SELECT ?1, ?2, ?3, ?4, ?5, 'planned', 1, ?6, ?7
+WHERE (?2 = 'default' OR EXISTS (SELECT 1 FROM boards WHERE org = ?1 AND id = ?2))
+  AND (SELECT count(*) FROM sprints
+       WHERE org = ?1 AND board_id = ?2 AND state IN ('planned', 'active')) < 20
+RETURNING id, board_id, name, starts_on, ends_on, state, version;`,
+  "sprint-update": `UPDATE sprints SET name = ?3, starts_on = ?4, ends_on = ?5, version = version + 1,
+  updated_at = ?6, updated_by = ?7
+WHERE org = ?1 AND id = ?2 AND version = ?8 AND state <> 'closed'
+RETURNING id, board_id, name, starts_on, ends_on, state, version;`,
+  "sprint-start": `UPDATE sprints SET state = 'active', version = version + 1, updated_at = ?3, updated_by = ?4
+WHERE org = ?1 AND id = ?2 AND version = ?5 AND state = 'planned'
+  AND NOT EXISTS (SELECT 1 FROM sprints AS active
+                  WHERE active.org = sprints.org AND active.board_id = sprints.board_id
+                    AND active.state = 'active')
+RETURNING id, board_id, name, starts_on, ends_on, state, version;`,
+  "sprint-delete-1": `UPDATE issue_plans SET sprint_id = NULL, updated_at = ?3, updated_by = ?4
+WHERE org = ?1
+  AND (repo_id, number) IN (SELECT repo_id, number FROM issue_plans
+                            WHERE org = ?1 AND sprint_id = ?2)
+  AND EXISTS (SELECT 1 FROM sprints
+              WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed');`,
+  "sprint-delete-2": `DELETE FROM sprints WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed';`,
 } as const
 
 // D1 binds at most 100 parameters, and read-plans binds the organization and the repository.
@@ -123,16 +177,61 @@ export class PlanStore extends Context.Service<
       moved: PlanIssue,
       seek: RankSeek,
     ) => Effect.Effect<string | null>
+    /** The board's planned and active sprints, the active one first, then by first day. */
+    readonly openSprints: (
+      org: string,
+      board: BoardId,
+    ) => Effect.Effect<ReadonlyArray<SprintRecord>>
+    /** One sprint of the organization, in any state; undefined for one it does not have. */
+    readonly sprint: (org: string, id: SprintId) => Effect.Effect<SprintRecord | undefined>
+    /** The issues of the given sprints, read from the sprints' index. */
+    readonly sprintIssues: (
+      org: string,
+      sprints: ReadonlyArray<SprintId>,
+    ) => Effect.Effect<ReadonlyArray<SprintIssue>>
+    /**
+     * Adds a planned sprint to a board at version 1. BoardNotFound when the board is gone, and
+     * PlanLimitReached when it has 20 planned or active sprints (S1, S2).
+     */
+    readonly createSprint: (
+      org: string,
+      board: BoardId,
+      fields: SprintFields,
+      updatedBy: string,
+    ) => Effect.Effect<SprintRecord, BoardNotFound | PlanLimitReached>
+    /** Renames or redates a planned or active sprint at `current.version` (S6, S7). */
+    readonly updateSprint: (
+      org: string,
+      current: SprintVersion,
+      fields: SprintFields,
+      updatedBy: string,
+    ) => Effect.Effect<SprintRecord, PlanChanged | PlanNotFound>
+    /** Starts a planned sprint at `current.version` while its board has no active one (S5). */
+    readonly startSprint: (
+      org: string,
+      current: SprintVersion,
+      updatedBy: string,
+    ) => Effect.Effect<SprintRecord, PlanChanged | PlanNotFound>
+    /**
+     * Deletes a planned or active sprint at `current.version` and returns its issues to the
+     * backlog with their ranks, in one batch (S8).
+     */
+    readonly deleteSprint: (
+      org: string,
+      current: SprintVersion,
+      updatedBy: string,
+    ) => Effect.Effect<void, PlanChanged | PlanNotFound>
     /**
      * Stores the issue's rank and sprint while it is where `placement.from` says (P6), and
-     * answers its plan; PlanChanged when it is not.
+     * answers its plan. PlanChanged when it is not, or when `placement.to` is closed or gone (P7);
+     * PlanLimitReached when `placement.to` holds 200 other issues (P8).
      */
     readonly place: (
       org: string,
       issue: PlanIssue,
       placement: Placement,
       updatedBy: string,
-    ) => Effect.Effect<StoredPlan, PlanChanged>
+    ) => Effect.Effect<StoredPlan, PlanChanged | PlanLimitReached>
     /**
      * Stores the issue's estimate and answers its plan. An issue without a plan gets one, in the
      * backlog at `newRank`.
@@ -174,6 +273,31 @@ const SprintStateRow = Schema.Struct({
 
 const RankRow = Schema.Struct({ rank: Schema.String })
 
+const SprintRow = Schema.Struct({
+  id: SprintIdNumber,
+  board_id: BoardIdText,
+  name: Schema.String,
+  starts_on: Schema.String,
+  ends_on: Schema.String,
+  state: Schema.Literals(["planned", "active", "closed"]),
+  version: Schema.Int,
+})
+
+const toSprintRecord = (row: unknown): SprintRecord => {
+  const { id, board_id, name, starts_on, ends_on, state, version } =
+    Schema.decodeUnknownSync(SprintRow)(row)
+  return { id, board: board_id, name, startsOn: starts_on, endsOn: ends_on, state, version }
+}
+
+const SprintIssueRow = Schema.Struct({
+  sprint_id: SprintIdNumber,
+  repo_id: RepoIdNumber,
+  number: Schema.Int,
+})
+
+const OPEN_SPRINTS_FULL = `A board can have at most ${MAX_OPEN_SPRINTS} planned or active sprints`
+const SPRINT_FULL = `A sprint holds at most ${MAX_SPRINT_ISSUES} issues`
+
 const PlacedRow = Schema.Struct({ rank: Schema.String, sprint_id: SprintRef, points: Points })
 
 /** The plan a write's RETURNING row names. */
@@ -207,7 +331,116 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
           ),
         )
 
+  const sprintById = (org: string, id: SprintId) =>
+    query(() => db.prepare(PLAN_SQL["read-sprint"]).bind(org, id).first()).pipe(
+      Effect.map((row) => (row === null ? undefined : toSprintRecord(row))),
+    )
+
+  const sprintIssuesOf = (org: string, sprints: ReadonlyArray<SprintId>) =>
+    sprints.length === 0
+      ? Effect.succeed([])
+      : query(() =>
+          db.prepare(PLAN_SQL["read-sprint-issues"]).bind(org, JSON.stringify(sprints)).all(),
+        ).pipe(
+          Effect.map(({ results }) =>
+            decode(SprintIssueRow, results).map(
+              (row): SprintIssue => ({
+                sprint: row.sprint_id,
+                repoId: row.repo_id,
+                number: row.number,
+              }),
+            ),
+          ),
+        )
+
+  /** Why a sprint write at `version` found no row: the sprint is gone, or it changed since. */
+  const sprintRefusal = (org: string, id: SprintId) =>
+    Effect.flatMap(
+      sprintById(org, id),
+      (sprint): Effect.Effect<never, PlanChanged | PlanNotFound> =>
+        Effect.fail(
+          sprint === undefined ? new PlanNotFound({ what: "sprint" }) : new PlanChanged(),
+        ),
+    )
+
+  /** A sprint write's RETURNING row, or why it found none. */
+  const sprintWritten = (org: string, id: SprintId, row: unknown) =>
+    row === null ? sprintRefusal(org, id) : Effect.succeed(toSprintRecord(row))
+
   return {
+    openSprints: (org, board) =>
+      query(() => db.prepare(PLAN_SQL["read-open-sprints"]).bind(org, board).all()).pipe(
+        Effect.map(({ results }) => results.map(toSprintRecord)),
+      ),
+
+    sprint: sprintById,
+
+    sprintIssues: sprintIssuesOf,
+
+    createSprint: (org, board, fields, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const row = yield* query(() =>
+          db
+            .prepare(PLAN_SQL["sprint-create"])
+            .bind(org, board, fields.name, fields.startsOn, fields.endsOn, now, updatedBy)
+            .first(),
+        )
+        if (row !== null) return toSprintRecord(row)
+        const open = yield* query(() =>
+          db.prepare(PLAN_SQL["read-open-sprints"]).bind(org, board).all(),
+        )
+        return yield* open.results.length >= MAX_OPEN_SPRINTS
+          ? new PlanLimitReached({ message: OPEN_SPRINTS_FULL })
+          : new BoardNotFound()
+      }),
+
+    updateSprint: (org, current, fields, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const row = yield* query(() =>
+          db
+            .prepare(PLAN_SQL["sprint-update"])
+            .bind(
+              org,
+              current.id,
+              fields.name,
+              fields.startsOn,
+              fields.endsOn,
+              now,
+              updatedBy,
+              current.version,
+            )
+            .first(),
+        )
+        return yield* sprintWritten(org, current.id, row)
+      }),
+
+    startSprint: (org, current, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const row = yield* query(() =>
+          db
+            .prepare(PLAN_SQL["sprint-start"])
+            .bind(org, current.id, now, updatedBy, current.version)
+            .first(),
+        )
+        return yield* sprintWritten(org, current.id, row)
+      }),
+
+    deleteSprint: (org, current, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const values = [org, current.id, now, updatedBy, current.version]
+        const [, deleted] = yield* query(() =>
+          db.batch([
+            db.prepare(PLAN_SQL["sprint-delete-1"]).bind(...values),
+            db.prepare(PLAN_SQL["sprint-delete-2"]).bind(...values),
+          ]),
+        )
+        if (deleted?.meta.changes === 0) return yield* sprintRefusal(org, current.id)
+      }),
+
     plansOf: (org, issues) =>
       Effect.gen(function* () {
         const byRepo = new Map<RepoId, Set<number>>()
@@ -274,8 +507,16 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
             )
             .first(),
         )
-        if (row === null) return yield* new PlanChanged()
-        return toStoredPlan(row)
+        if (row !== null) return toStoredPlan(row)
+        // The statement refuses a stale `from`, a closed or gone `to`, and a full `to`; only the
+        // last is the member's to fix.
+        const to = placement.to === null ? undefined : yield* sprintById(org, placement.to)
+        if (to === undefined || to.state === "closed") return yield* new PlanChanged()
+        const held = yield* sprintIssuesOf(org, [to.id])
+        const others = held.filter((each) => planKey(each) !== planKey(issue))
+        return yield* others.length >= MAX_SPRINT_ISSUES
+          ? new PlanLimitReached({ message: SPRINT_FULL })
+          : new PlanChanged()
       }),
 
     setPoints: (org, issue, points, newRank, updatedBy) =>

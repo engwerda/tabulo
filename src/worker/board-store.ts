@@ -6,10 +6,10 @@ import {
   MAX_REPOS,
   type SavedBoard,
 } from "../shared/api.ts"
-import { BoardChanged, BoardLimitReached, BoardNotFound } from "./errors.ts"
+import { BoardChanged, BoardHasSprints, BoardLimitReached, BoardNotFound } from "./errors.ts"
 import type { ForgejoRepo } from "./forgejo/schemas.ts"
 
-const BoardIdText = Schema.String.check(Schema.isPattern(/^(default|[a-z0-9]{8})$/)).pipe(
+export const BoardIdText = Schema.String.check(Schema.isPattern(/^(default|[a-z0-9]{8})$/)).pipe(
   Schema.brand("BoardId"),
 )
 export type BoardId = typeof BoardIdText.Type
@@ -63,12 +63,22 @@ export class BoardStore extends Context.Service<
       fields: BoardFields,
       updatedBy: string,
     ) => Effect.Effect<BoardRecord, BoardChanged | BoardNotFound>
+    /** Deletes the board at `current.version` unless it has a planned or active sprint (S10). */
     readonly remove: (
       org: string,
       current: BoardVersion,
-    ) => Effect.Effect<void, BoardChanged | BoardNotFound>
+    ) => Effect.Effect<void, BoardChanged | BoardHasSprints | BoardNotFound>
   }
 >()("tabulo/BoardStore") {}
+
+/**
+ * docs/planning/sql/statements/board-delete.sql, which test/plan-sql.test.ts holds this copy to:
+ * the board is deleted only at the version its writer read and while no planned or active sprint
+ * belongs to it. Guards may read another store's table; only PlanStore writes sprints.
+ */
+export const BOARD_DELETE_SQL = `DELETE FROM boards WHERE org = ?1 AND id = ?2 AND version = ?3
+  AND NOT EXISTS (SELECT 1 FROM sprints
+                  WHERE org = ?1 AND board_id = ?2 AND state IN ('planned', 'active'));`
 
 const KeyList = Schema.fromJsonString(Schema.Array(Schema.String))
 
@@ -190,12 +200,20 @@ export const makeBoardStore = (db: D1Database): BoardStore["Service"] => {
     remove: (org, current) =>
       Effect.gen(function* () {
         const { meta } = yield* query(() =>
-          db
-            .prepare("DELETE FROM boards WHERE org = ? AND id = ? AND version = ?")
-            .bind(org, current.id, current.version)
-            .run(),
+          db.prepare(BOARD_DELETE_SQL).bind(org, current.id, current.version).run(),
         )
-        if (meta.changes === 0) return yield* refusal(org, current.id)
+        if (meta.changes > 0) return
+        const row = yield* query(() =>
+          db
+            .prepare("SELECT version FROM boards WHERE org = ? AND id = ?")
+            .bind(org, current.id)
+            .first<{ version: number }>(),
+        )
+        return yield* row === null
+          ? new BoardNotFound()
+          : row.version === current.version
+            ? new BoardHasSprints()
+            : new BoardChanged()
       }),
   }
 }
