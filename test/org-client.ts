@@ -35,6 +35,7 @@ import {
   storeSavedBoard,
   syncBoardsWithWrites,
   undoWhenSaved,
+  writesAhead,
 } from "../src/client/board/board-sync.ts"
 import {
   boardQueryKey,
@@ -375,7 +376,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const send = (issueMove: IssueMove, origin: MoveOrigin): MoveWrite =>
     enqueue(
       moves,
-      madeMove(issueMove, { ahead: pendingWrites(queryClient, org), origin, madeAt: MADE_AT }),
+      madeMove(issueMove, { ahead: writesAhead(queryClient, org), origin, madeAt: MADE_AT }),
     )
 
   /**
@@ -424,7 +425,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     if (shown === undefined) throw new Error(`the plan of ${board} is not cached`)
     const made = planPlacement(shown, placement)
     if (made === undefined) throw new Error(`the placement of ${placement.key} does not fit`)
-    return enqueue(placements, madePlacement(made, pendingWrites(queryClient, org)))
+    return enqueue(placements, madePlacement(made, writesAhead(queryClient, org)))
   }
 
   /**
@@ -451,7 +452,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     } else if (write._tag === "Place") {
       const again = placeRetries.get(write)
       if (again !== undefined) {
-        return enqueue(placements, madePlacement(again, pendingWrites(queryClient, org)))
+        return enqueue(placements, madePlacement(again, writesAhead(queryClient, org)))
       }
     } else if (estimateRetries.has(write)) {
       // Made as the notice makes it once it goes: by how the pages show the issue then.

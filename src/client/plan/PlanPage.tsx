@@ -13,6 +13,7 @@ import {
   storeComment,
   storePlan,
   undoWhenSaved,
+  writesAhead,
   writingBoards,
 } from "../board/board-sync.ts"
 import { boardWriteKey } from "../board/board-view.ts"
@@ -499,7 +500,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (!navigator.onLine) {
       offlineNotice(`${repo}#${number} takes its place in the plan once you are back online.`)
     }
-    place.mutate(madePlacement(made, pendingWrites(queryClient, org)))
+    place.mutate(madePlacement(made, writesAhead(queryClient, org)))
   }
 
   /**

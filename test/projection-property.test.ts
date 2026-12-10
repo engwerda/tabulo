@@ -1132,10 +1132,12 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
         ? {
             boards: new Map<string, Board>(),
             plans: new Map([[write.board, await client.fetchPlan(write.board)]]),
+            placedBy: new Map(),
           }
         : {
             boards: new Map([[write.board, await client.fetchBoard(write.board)]]),
             plans: new Map<string, Plan>(),
+            placedBy: new Map(),
           }
     return {
       shown: endNeighbour(shown, write, writtenKey(write), end),

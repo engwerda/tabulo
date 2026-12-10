@@ -59,6 +59,7 @@ import {
   storeBoardCard,
   storeComment,
   undoWhenSaved,
+  writesAhead,
   writingBoards,
 } from "./board-sync.ts"
 import {
@@ -429,7 +430,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     // settles into its new place rather than flying back to the old one.
     move.mutate(
       madeMove(made, {
-        ahead: pendingWrites(queryClient, org),
+        ahead: writesAhead(queryClient, org),
         origin,
         madeAt: new Date().toISOString(),
       }),

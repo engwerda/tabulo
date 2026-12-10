@@ -338,11 +338,15 @@ const moveOn = (
 ): MoveWrite => {
   const move = boardMove(board, cardMove)
   if (move === undefined) throw new Error(`no card ${cardMove.key}`)
-  return madeMove(move, { ahead, origin: "board", madeAt: "2026-11-09T12:00:00Z" })
+  return madeMove(move, {
+    ahead: { writes: ahead, placedBy: viewsWith(board, ahead).placedBy },
+    origin: "board",
+    madeAt: "2026-11-09T12:00:00Z",
+  })
 }
 
-/** `board` as it shows with `writes`, moves made on it, on their way. */
-const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+/** `board`, and what puts each card where it shows it, with `writes`, moves made on it, on their way. */
+const viewsWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
   project(
     {
       boards: new Map([[board.board.id, { data: board, readAt: 1 }]]),
@@ -350,7 +354,11 @@ const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
       saved: new Map(),
     },
     { ...NO_WRITES, pending: writes },
-  ).boards.get(board.board.id) ?? board
+  )
+
+/** `board` as it shows with `writes`, moves made on it, on their way. */
+const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+  viewsWith(board, writes).boards.get(board.board.id) ?? board
 
 /** Reads for writes that never read a board or plan again. */
 const NO_READS: BoardReads = {

@@ -51,6 +51,7 @@ import {
   type Read,
 } from "./projection.ts"
 import {
+  type Ahead,
   type CreateWrite,
   type MoveWrite,
   type OrgQueue,
@@ -324,6 +325,15 @@ const sendTo = async <A>(
 /** The organization's cached boards and plans as they show now, with every write on its way. */
 export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), orgQueue(queryClient, org))
+
+/**
+ * The organization's writes on their way as the member makes a write now, and which of them put
+ * each issue where the pages show it, which a drop made now rests on.
+ */
+export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
+  const queue = orgQueue(queryClient, org)
+  return { writes: queue.pending, placedBy: project(orgReads(queryClient, org), queue).placedBy }
+}
 
 /**
  * Runs `undo` once no write of the organization is pending; otherwise `wait` says so and offers it

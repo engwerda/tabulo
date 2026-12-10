@@ -249,32 +249,23 @@ describe("a failed estimate", () => {
     expect(listsOf(await client.fetchPlan("default"))).toEqual(seen)
   })
 
-  it("refuses a drop beside the issue after a later placement of it to an end, which rests on the writes ahead", async () => {
+  it("lets a drop go beside the issue that a later placement put at an end, where the page showed it", async () => {
     const client = await session([1])
-    const estimate = client.estimate("default", "acme/api#3", 8)
+    client.estimate("default", "acme/api#3", 8)
     client.place("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } })
     client.place("default", {
       key: "acme/api#2",
       target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#1" },
     })
-    expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
-      "api#3",
-      "api#2",
-      "api#1",
-    ])
+    const seen = listsOf(client.views().plans.get("default"))
+    expect(seen.backlog).toEqual(["api#3", "api#2", "api#1"])
 
     expect(await client.fail()).toMatchObject({ status: "rejected" })
+    // The page showed api#3 where the placement put it, at the top, which the server finds.
     expect(await client.step()).toMatchObject(fulfilled)
-    expect(await client.step()).toMatchObject({
-      status: "rejected",
-      reason: { neighbour: estimate },
-    })
+    expect(await client.step()).toMatchObject(fulfilled)
 
-    expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/place"])
-    expect(listsOf(await client.fetchPlan("default"))).toEqual({
-      backlog: ["api#3", "api#1"],
-      fresh: ["api#2", "api#4"],
-    })
+    expect(listsOf(await client.fetchPlan("default"))).toEqual(seen)
   })
 
   it("refuses a drop beside the issue after a later estimate of it was saved, which planned it last", async () => {
@@ -332,6 +323,42 @@ describe("a failed estimate", () => {
       "It was placed next to api#1, whose estimate could not be saved.",
     )
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/points", "/api/plan/points"])
+    expect(listsOf(await client.fetchPlan("default"))).toEqual({
+      backlog: ["api#2", "api#1"],
+      fresh: ["api#3", "api#4"],
+    })
+  })
+
+  it("refuses a drop beside an issue that a later estimate showed planned once the first had failed", async () => {
+    const client = await session([])
+    client.estimate("default", "acme/api#1", 3)
+    const second = client.estimate("default", "acme/api#1", 5)
+    client.estimate("default", "acme/api#2", 5)
+    client.estimate("default", "acme/api#1", 8)
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    // The page now shows api#1 planned by the second estimate, which named it planned.
+    expect(second).toMatchObject({ fromNew: false })
+    client.place("default", {
+      key: "acme/api#3",
+      target: { _tag: "Between", afterKey: null, beforeKey: "acme/api#1" },
+    })
+    expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
+      "api#3",
+      "api#1",
+      "api#2",
+    ])
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    // The last estimate plans api#1 after api#2, so the drop above it rests on the one that failed.
+    expect(await client.step()).toMatchObject(fulfilled)
+    const refused = await client.step()
+
+    expect(refused).toMatchObject({ status: "rejected", reason: { neighbour: second } })
+    expect(notSavedBeside((refused as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#1, whose estimate could not be saved.",
+    )
+    expect(client.sent.map(({ path }) => path)).not.toContain("/api/plan/place")
     expect(listsOf(await client.fetchPlan("default"))).toEqual({
       backlog: ["api#2", "api#1"],
       fresh: ["api#3", "api#4"],

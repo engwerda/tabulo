@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { project } from "../src/client/board/projection.ts"
 import {
+  madePlacement,
   type NeighbourNotSaved,
   type OrgWrite,
   type PlaceWrite,
@@ -110,25 +111,8 @@ const place = (key: number, afterKey: number | null, beforeKey: number | null): 
   beforeKey: beforeKey === null ? null : `acme/api#${beforeKey}`,
 })
 
-/**
- * A placement made on the plan of `board`, behind `ahead`. Only what the page shows it with and
- * what it sends when its turn comes read the rest, which this leaves as the page would not.
- */
-const placeWrite = (
-  board: string,
-  placement: Placement,
-  ahead: ReadonlyArray<PlaceWrite> = [],
-): PlaceWrite => ({
-  _tag: "Place",
-  org: "acme",
-  board,
-  placement,
-  shown: item(Number(placement.key.split("#")[1]), null),
-  ahead,
-})
-
-/** `plans` as they show with `writes` on their way, in order. */
-const queuedPlans = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<PlaceWrite>) =>
+/** `plans` and what puts each issue where they show it, with `writes` on their way, in order. */
+const queuedViews = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<PlaceWrite>) =>
   project(
     {
       boards: new Map(),
@@ -136,7 +120,31 @@ const queuedPlans = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<Pla
       saved: new Map(),
     },
     { ...NO_WRITES, pending: writes },
-  ).plans
+  )
+
+/** `plans` as they show with `writes` on their way, in order. */
+const queuedPlans = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<PlaceWrite>) =>
+  queuedViews(plans, writes).plans
+
+/**
+ * A placement made on the plan of `board`, which shows `backlog` with the placements `ahead` on
+ * their way. Only what the page shows it with and what it sends when its turn comes read the
+ * issue as the member saw it, which this leaves New.
+ */
+const placeWrite = (
+  board: string,
+  placement: Placement,
+  ahead: ReadonlyArray<PlaceWrite> = [],
+): PlaceWrite =>
+  madePlacement(
+    {
+      org: "acme",
+      board,
+      placement,
+      shown: item(Number(placement.key.split("#")[1]), null),
+    },
+    { writes: ahead, placedBy: queuedViews(new Map([[board, backlog]]), ahead).placedBy },
+  )
 
 /** `plan` as it shows once the placement `drop`, made on it, is on its way. */
 const applyPlace = (plan: Plan, drop: PlannedPlace) =>
