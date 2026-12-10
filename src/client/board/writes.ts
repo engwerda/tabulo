@@ -51,10 +51,15 @@ export type OrgQueue = {
  * and an estimate that gave the issue its plan. A write gives a rank when the server ranks the
  * issue by it: beside a neighbour, at the rank an Undo names, or after every plan for an issue
  * without one. One to an end of a list where no other issue is planned keeps the issue's rank, so
- * the write before it that gave that rank stays the one that ranked it. Neither when a read put it
- * there.
+ * the write before it that gave that rank stays the one that ranked it. A plan lists only open
+ * issues, so the last move that took the issue out of a closed column also put it on the plans,
+ * whichever rank it kept (`opened`). None when a read put it there.
  */
-export type PlacedBy = { readonly column?: OrgWrite; readonly rank?: OrgWrite }
+export type PlacedBy = {
+  readonly column?: OrgWrite
+  readonly rank?: OrgWrite
+  readonly opened?: OrgWrite
+}
 
 /**
  * The organization's writes on their way as the member makes a write, in the order made, and which
@@ -344,7 +349,8 @@ export type PlaceWrite = {
   readonly shown: PlanItem
   /**
    * The organization's writes on their way when the member made it that put the issues it was
-   * placed beside at the rank the page showed them (`PlacedBy`), in the order made.
+   * placed beside on the plan, by opening them, and at the rank the page showed them (`PlacedBy`),
+   * in the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
 }
@@ -384,7 +390,7 @@ export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement 
 export const madePlacement = (placement: IssuePlacement, ahead: Ahead): PlaceWrite => ({
   _tag: "Place",
   ...placement,
-  rests: restsOn(ahead, placement.placement.target, ["rank"]),
+  rests: restsOn(ahead, placement.placement.target, ["opened", "rank"]),
 })
 
 /** `write` naming the keys new issues got, where it was dropped beside one before it had one. */

@@ -814,6 +814,45 @@ describe("a write dropped beside an issue whose write kept the rank an earlier w
       "api#4",
     ])
   })
+
+  it("is not sent once the move that took the issue out of Done, keeping its rank, failed", async () => {
+    const { client, seed } = await session([
+      repo("api", API, [
+        issue("api", 1),
+        issue("api", 2),
+        issue("api", 3, "done"),
+        issue("api", 4),
+      ]),
+    ])
+    await seed(API, 1, "a1")
+    await seed(API, 2, "a2")
+    await seed(API, 3, "a3")
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the board, the closed api#3 goes to the empty Review, which keeps its rank and
+    // puts it on the Plan page; then, on the Plan page, the New api#4 goes directly above it.
+    const opened = client.move("default", toTop("acme/api#3", REVIEW))
+    client.place("default", {
+      key: "acme/api#4",
+      target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
+    })
+    expect(backlogOf(client.views().plans.get("default"))).toEqual([
+      "api#1",
+      "api#2",
+      "api#4",
+      "api#3",
+    ])
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    // api#3 stays closed, so the plan does not list it, and the server would refuse the placement.
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({ status: "rejected", reason: { neighbour: opened } })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#3, which could not be saved.",
+    )
+    expect(client.sent).toEqual([])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(["api#1", "api#2"])
+  })
 })
 
 describe("Undo of a move", () => {

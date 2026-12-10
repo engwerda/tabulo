@@ -604,18 +604,19 @@ first. When the server refuses a placement, its issue goes back. A placement of 
 someone closed after the page listed it changes nothing, Retry's included, and the page says the
 issue is closed. A drag to the top or bottom of the backlog, beside an issue on one side only, goes
 to that end, as Move to top or bottom does, since the page hides no issue beyond it, and a later
-placement at an end still goes to that end. A drop beside an issue rests on the member's write on
-its way that put the issue at its place in the backlog when the member made the drop, as on the
+placement at an end still goes to that end. A drop beside an issue rests on the member's writes on
+their way that put the issue at its place in the backlog when the member made the drop, as on the
 board: its last placement, board move, new issue, or estimate of it while New that gave it a rank,
-since one to an end where no other issue is planned keeps the rank it had. When the server does
-not save that write, or saves such a move without its place, the drop is not sent, and the page says
-the issue did not move, naming the issue it was placed next to. A failed estimate says so and that
-the issue keeps the estimate it had, or stays New; it offers Retry, which sends the same estimate
-again, unless the server refused it, and says nothing while a later estimate of the same issue is on
-its way. Retry goes only once none of the member's writes of the organization is on its way; until
-then a notice offers it again, as for Undo. It puts the issue in the backlog, and says so, only when
-the pages show the issue New as it goes, or, when no page shows the issue, when the failed estimate
-put it there. Once a later estimate of the issue was saved, Retry sends nothing, since it would undo
+since one to an end where no other issue is planned keeps the rank it had, and its last board move
+out of Done, since the backlog lists only open issues. When the server does not save one of those
+writes, or saves such a move without its place, the drop is not sent, and the page says the issue
+did not move, naming the issue it was placed next to. A failed estimate says so and that the issue
+keeps the estimate it had, or stays New; it offers Retry, which sends the same estimate again,
+unless the server refused it, and says nothing while a later estimate of the same issue is on its
+way. Retry goes only once none of the member's writes of the organization is on its way; until then
+a notice offers it again, as for Undo. It puts the issue in the backlog, and says so, only when the
+pages show the issue New as it goes, or, when no page shows the issue, when the failed estimate put
+it there. Once a later estimate of the issue was saved, Retry sends nothing, since it would undo
 that estimate, and the page says the issue keeps the later one. A stored estimate takes back every
 earlier notice that one failed, a notice that its Retry waits included. After a 409 the page reads
 the plan again and says so, and it never sends a refused placement again by itself, because the same

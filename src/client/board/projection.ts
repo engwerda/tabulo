@@ -266,7 +266,8 @@ const rankedIn = (plans: ReadonlyMap<string, CardPlan | null>, key: string | nul
 /**
  * Puts `card` on every board and plan as the server's answer to `write`, a move or new issue, will
  * (`withCard`, `withBoardCard`): in its column, at its rank, which `write` gave it when `ranks`, and
- * an earlier write or a read otherwise.
+ * an earlier write or a read otherwise. A plan lists only open issues, so `write` put the issue on
+ * the plans when it opened it, and an earlier write did while it stays open.
  */
 const placeCard = (
   { plans, cards, boards, lists, placedBy }: Projecting,
@@ -274,10 +275,21 @@ const placeCard = (
   write: OrgWrite,
   ranks: boolean,
 ) => {
-  const rank = ranks ? write : placedBy.get(card.key)?.rank
+  const before = placedBy.get(card.key)
+  const rank = ranks ? write : before?.rank
+  const opened =
+    card.state === "closed"
+      ? undefined
+      : cards.get(card.key)?.state === "closed"
+        ? write
+        : before?.opened
   plans.set(card.key, card.plan)
   cards.set(card.key, card)
-  placedBy.set(card.key, rank === undefined ? { column: write } : { column: write, rank })
+  placedBy.set(card.key, {
+    column: write,
+    ...(rank === undefined ? {} : { rank }),
+    ...(opened === undefined ? {} : { opened }),
+  })
   for (const [id, board] of boards) boards.set(id, withCard(board, card))
   for (const [id, plan] of lists) lists.set(id, withBoardCard(plan, card))
 }
