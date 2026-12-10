@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { applySavedBoard } from "../src/client/board/board-settings.ts"
-import { editCached, NeighbourNotSaved } from "../src/client/board/board-sync.ts"
+import { editCached } from "../src/client/board/board-sync.ts"
 import {
   boardQueryKey,
   type CardMove,
@@ -9,7 +9,8 @@ import {
   NO_HOLD,
   nextHold,
 } from "../src/client/board/board-view.ts"
-import { notSavedBeside, type OrgViews } from "../src/client/board/projection.ts"
+import type { OrgViews } from "../src/client/board/projection.ts"
+import { NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
 import { planLists } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, MoveCardRequest, Plan, SavedBoard } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"

@@ -1,0 +1,290 @@
+import type {
+  Board,
+  BoardCard,
+  CreateCardRequest,
+  MoveCardRequest,
+  PlaceIssueRequest,
+  Plan,
+  PlanItem,
+} from "../../shared/api.ts"
+import { type Placement, placeRequest } from "../plan/plan-view.ts"
+import { type CardMove, movePlace, plannedEnd } from "./board-view.ts"
+
+// A write on its way, from when the member makes it to what it sends when its turn comes: card
+// moves, new issues, and Plan page placements, which share one queue per organization.
+
+/**
+ * A write on its way that changes the organization's one order: a card move or a Plan page
+ * placement. Both go in one queue per organization, in the order the member made them.
+ */
+export type OrgWrite = MoveWrite | PlaceWrite
+
+/**
+ * The move that puts `card` back where it is. A planned card names its rank, which takes it back
+ * among the plans of other columns and the backlog too. Nothing takes an issue back out of the
+ * plan, so one without a plan lands directly after its column's last planned card, as a drop
+ * among the column's cards without a plan does.
+ */
+export const undoMove = (card: BoardCard): CardMove => ({
+  key: card.key,
+  toColumn: card.column,
+  target:
+    card.plan === null ? { _tag: "End", end: "bottom" } : { _tag: "Rank", rank: card.plan.rank },
+})
+
+/**
+ * A card move on its way to the server. `cardMove` is what the member chose; the neighbours it
+ * names, the column it says the card is in, and the Undo it offers come from the board as the
+ * server has it when the move's turn comes (`sentMove`).
+ */
+export type MoveWrite = {
+  readonly _tag: "Move"
+  /** The board it was made on. */
+  readonly board: string
+  readonly cardMove: CardMove
+  /** When it was made, which a move to Done shows as the card's close until the server answers. */
+  readonly madeAt: string
+  /** Whether it is an Undo, which offers no Undo of its own. */
+  readonly undoing: boolean
+  /**
+   * The organization's moves and placements that were on their way when it was made, in the order
+   * they were made. Where the board showed the card and its neighbours rests on them.
+   */
+  readonly ahead: ReadonlyArray<OrgWrite>
+  /**
+   * The request as the board showed it, with the column it showed the card in. Sent as it is when
+   * the board has no card to send from.
+   */
+  readonly request: MoveCardRequest
+}
+
+/**
+ * The move a member makes on `board`, which shows the writes on their way, of which `ahead` lists
+ * the organization's. `shownColumn` is the column the member sees the card in, which a held board
+ * may keep from before someone else moved it, so the server refuses a move made on a layout that
+ * is out of date. Undefined when the board does not show the card.
+ */
+export const madeMove = (
+  board: Board,
+  cardMove: CardMove,
+  made: {
+    readonly ahead: ReadonlyArray<OrgWrite>
+    readonly undoing: boolean
+    readonly madeAt: string
+    readonly shownColumn?: string | undefined
+  },
+): MoveWrite | undefined => {
+  const card = board.cards.find((each) => each.key === cardMove.key)
+  if (card === undefined) return undefined
+  return {
+    _tag: "Move",
+    board: board.board.id,
+    cardMove,
+    madeAt: made.madeAt,
+    undoing: made.undoing,
+    ahead: made.ahead,
+    request: {
+      org: board.org,
+      repo: card.repo,
+      number: card.number,
+      fromColumn: made.shownColumn ?? card.column,
+      toColumn: cardMove.toColumn,
+      ...movePlace(board.cards, cardMove),
+    },
+  }
+}
+
+/** The member's moves of the same card that were on their way when `write` was made. */
+const earlierMoves = (write: MoveWrite) =>
+  write.ahead.filter(
+    (earlier): earlier is MoveWrite =>
+      earlier._tag === "Move" && earlier.cardMove.key === write.cardMove.key,
+  )
+
+/**
+ * The first of the member's earlier moves of the same card that the server did not save, among
+ * `unsaved`, the organization's writes that ended without being saved. The board showed `write`'s
+ * card where that move would have put it, so `write` is not sent. Undefined when there is none.
+ */
+export const unsavedBasis = (write: MoveWrite, unsaved: ReadonlyArray<OrgWrite>) =>
+  earlierMoves(write).find((earlier) => unsaved.includes(earlier))
+
+/**
+ * Whether a later move of the same card, made on top of `write`, is among `pending`. It is not
+ * sent when `write` fails, and its notice tells how both went.
+ */
+export const movedAgain = (write: MoveWrite, pending: ReadonlyArray<OrgWrite>) =>
+  pending.some((later) => later._tag === "Move" && earlierMoves(later).includes(write))
+
+/**
+ * What a move sends when its turn comes, and the Undo it then offers, from `stored`: the board it
+ * was made on as the server has it once the writes made before it are stored. An end of a column
+ * names its card there, also when a settings save since changed the board's repositories or
+ * columns, and Undo takes the card back to the column and rank the server has. A move made on top
+ * of the member's own earlier moves of the card, which the server saved since, names the column
+ * the server has. Any other move names the column the board showed, so the server refuses a move
+ * made on a layout that someone else has changed. Without the card, as when the board has left the
+ * cache, the move goes as the board showed it, without an Undo.
+ */
+export const sentMove = (
+  stored: Board | undefined,
+  write: MoveWrite,
+): { readonly request: MoveCardRequest; readonly undo: CardMove | null } => {
+  const card = stored?.cards.find((each) => each.key === write.cardMove.key)
+  if (stored === undefined || card === undefined) return { request: write.request, undo: null }
+  return {
+    request: {
+      ...write.request,
+      fromColumn: earlierMoves(write).length === 0 ? write.request.fromColumn : card.column,
+      ...movePlace(stored.cards, write.cardMove),
+    },
+    undo: write.undoing ? null : undoMove(card),
+  }
+}
+
+/** A new issue on its way to the server, made on `board`. */
+export type CreateWrite = { readonly board: string; readonly request: CreateCardRequest }
+
+/**
+ * What a new issue sends when its turn comes: before the first planned card of its column on
+ * `stored`, the board it was made on as the server has it once the writes made before it are
+ * stored. Without that board, the request as the board showed it.
+ */
+export const sentCreate = (stored: Board | undefined, request: CreateCardRequest) =>
+  stored === undefined
+    ? request
+    : { ...request, beforeKey: plannedEnd(stored.cards, request.column, "top") }
+
+/**
+ * A placement on its way to the server, made on the plan of `board`. Its neighbours come from that
+ * plan as the server has it when its turn comes (`sentPlacement`).
+ */
+export type PlaceWrite = {
+  readonly _tag: "Place"
+  readonly board: string
+  readonly placement: Placement
+  /** The issue as the member saw it. */
+  readonly shown: PlanItem
+  /** The request as the page showed the plan, for when that plan has left the cache. */
+  readonly request: PlaceIssueRequest
+  /**
+   * The organization's moves and placements that were on their way when the member made this one,
+   * among which the page showed the issues it was placed beside.
+   */
+  readonly ahead: ReadonlyArray<OrgWrite>
+}
+
+/**
+ * Whether a later placement of the same issue is on its way, so that one decides where the issue
+ * ends and a failure of `write` needs no notice. An organization's writes go one at a time, so
+ * every other placement of the issue in `pending` was made after `write`.
+ */
+export const placedAgain = (write: PlaceWrite, pending: ReadonlyArray<OrgWrite>) =>
+  pending.some(
+    (other) =>
+      other !== write && other._tag === "Place" && other.placement.key === write.placement.key,
+  )
+
+/**
+ * The placement a member makes on `plan`, which shows the writes on their way, of which `ahead`
+ * lists the organization's. Undefined when the plan does not list the issue or the placement does
+ * not fit it.
+ */
+export const madePlacement = (
+  plan: Plan,
+  placement: Placement,
+  ahead: ReadonlyArray<OrgWrite>,
+): PlaceWrite | undefined => {
+  const shown = plan.items.find((item) => item.key === placement.key)
+  const request = placeRequest(plan, placement)
+  if (shown === undefined || request === undefined) return undefined
+  return { _tag: "Place", board: plan.board.id, placement, shown, request, ahead }
+}
+
+/**
+ * What a placement sends when its turn comes: resolved against `stored`, the plan of the board it
+ * was made on as the server has it once the writes made before it are stored, or undefined when
+ * it no longer fits there. Without that plan, the request as the page showed it.
+ */
+export const sentPlacement = (
+  stored: Plan | undefined,
+  { placement, request }: { readonly placement: Placement; readonly request: PlaceIssueRequest },
+): PlaceIssueRequest | undefined =>
+  stored === undefined ? request : placeRequest(stored, placement)
+
+/** The issue a write moves or places. */
+export const writtenKey = (write: OrgWrite) =>
+  write._tag === "Move" ? write.cardMove.key : write.placement.key
+
+/** The issue a write moves or places, as its notices name it. */
+export const writtenIssue = (write: OrgWrite) =>
+  write._tag === "Move"
+    ? { repo: write.request.repo, number: write.request.number }
+    : { repo: write.shown.repo, number: write.shown.number }
+
+/** What a notice says about a write that was not sent because `neighbour`'s write failed. */
+export const notSavedBeside = (neighbour: OrgWrite) => {
+  const { repo, number } = writtenIssue(neighbour)
+  return `It was placed next to ${repo}#${number}, which could not be saved.`
+}
+
+/** The issues the member dropped `write`'s issue between; none for an end or a rank. */
+const droppedBeside = (write: OrgWrite): ReadonlyArray<string | null> => {
+  const target = write._tag === "Move" ? write.cardMove.target : write.placement.target
+  return target._tag === "Between" ? [target.afterKey, target.beforeKey] : []
+}
+
+/**
+ * The write that a drop no longer fits beside: the last of the organization's writes that were on
+ * their way when `write` was made, among `unsaved`, the writes that ended without being saved,
+ * that moved or placed an issue `write` was dropped beside. The page showed that issue where its
+ * write would have put it, so `write` is not sent. Undefined for a write to an end, which takes its
+ * neighbours when it is sent, or when no neighbour's write failed.
+ */
+export const unsavedNeighbour = (
+  write: OrgWrite,
+  unsaved: ReadonlyArray<OrgWrite>,
+): OrgWrite | undefined => {
+  const beside = droppedBeside(write)
+  return write.ahead.findLast(
+    (earlier) => unsaved.includes(earlier) && beside.includes(writtenKey(earlier)),
+  )
+}
+
+/**
+ * A move or placement that was not sent because it was dropped beside an issue whose own write,
+ * made before it, was not saved, so the page showed that issue where it is not.
+ */
+export class NeighbourNotSaved extends Error {
+  /** The neighbour's write that was not saved. */
+  readonly neighbour: OrgWrite
+
+  constructor(neighbour: OrgWrite) {
+    super("A neighbour's move was not saved")
+    this.neighbour = neighbour
+  }
+}
+
+/** A placement that no longer fit the plan when its turn came, so it was not sent. */
+export class PlaceSkipped extends Error {
+  constructor() {
+    super("The placement no longer fits the plan")
+  }
+}
+
+/**
+ * A move that was not sent because an earlier move of the same card, which the board showed it
+ * after, was not saved. A move skipped in turn names the move that failed first.
+ */
+export class MoveSkipped extends Error {
+  /** The earlier move that failed. */
+  readonly after: MoveWrite
+  /** Why the server did not save it. */
+  readonly reason: Error
+
+  constructor(after: MoveWrite, reason: Error) {
+    super("An earlier move of the card was not saved")
+    this.after = reason instanceof MoveSkipped ? reason.after : after
+    this.reason = reason instanceof MoveSkipped ? reason.reason : reason
+  }
+}

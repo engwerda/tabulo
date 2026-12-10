@@ -18,18 +18,17 @@ import {
   boardQueryKey,
   type CardDrop,
   type CardMove,
-  type CreateWrite,
   cardLanding,
+} from "../src/client/board/board-view.ts"
+import {
+  type CreateWrite,
   type MoveWrite,
   madeMove,
-} from "../src/client/board/board-view.ts"
-import type { OrgWrite } from "../src/client/board/projection.ts"
-import {
   madePlacement,
-  type Placement,
+  type OrgWrite,
   type PlaceWrite,
-  planQueryKey,
-} from "../src/client/plan/plan-view.ts"
+} from "../src/client/board/writes.ts"
+import { type Placement, planQueryKey } from "../src/client/plan/plan-view.ts"
 import {
   Board,
   type CreateCardRequest,

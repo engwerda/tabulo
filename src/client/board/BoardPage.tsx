@@ -56,9 +56,7 @@ import {
 import {
   createWrites,
   editCached,
-  MoveSkipped,
   moveWrites,
-  NeighbourNotSaved,
   orgViews,
   pendingWrites,
   storeBoardCard,
@@ -73,9 +71,7 @@ import {
   FILTER_PARAMS,
   isFiltered,
   ME,
-  madeMove,
   matchesFilters,
-  movedAgain,
   plannedEnd,
   readFilters,
   replaceCard,
@@ -95,11 +91,18 @@ import {
   useNow,
   useOnline,
 } from "./page-parts.tsx"
-import { notSavedBeside, writtenKey } from "./projection.ts"
 import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
 import { useColumnsInUse, useHeldBoard } from "./use-held-board.ts"
 import { useOrgViews } from "./use-org-views.ts"
+import {
+  MoveSkipped,
+  madeMove,
+  movedAgain,
+  NeighbourNotSaved,
+  notSavedBeside,
+  writtenKey,
+} from "./writes.ts"
 
 const REFRESH_MS = 60_000
 const WAITING = "Changes waiting"

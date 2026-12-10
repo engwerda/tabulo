@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useRef, useSyncExternalStore } from "react"
 import { orgReads, pendingWrites } from "./board-sync.ts"
-import { type OrgReads, type OrgViews, type OrgWrite, project } from "./projection.ts"
+import { type OrgReads, type OrgViews, project } from "./projection.ts"
+import type { OrgWrite } from "./writes.ts"
 
 type Snapshot = {
   readonly reads: OrgReads

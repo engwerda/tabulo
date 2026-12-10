@@ -1,20 +1,14 @@
 import type { Board, BoardCard, CardPlan, Plan } from "../../shared/api.ts"
 import { optimisticRank, type RankedKey, rankOrder } from "../../shared/card-order.ts"
-import { type PlaceWrite, placedPlan, resolvePlace, withBoardCard } from "../plan/plan-view.ts"
+import { placedPlan, resolvePlace, withBoardCard } from "../plan/plan-view.ts"
 import {
   type MovePlacement,
-  type MoveWrite,
   movedCard,
   moveNeighbours,
   withCard,
   withCardPlan,
 } from "./board-view.ts"
-
-/**
- * A write on its way that changes the organization's one order: a card move or a Plan page
- * placement. Both go in one queue per organization, in the order the member made them.
- */
-export type OrgWrite = MoveWrite | PlaceWrite
+import type { MoveWrite, OrgWrite, PlaceWrite } from "./writes.ts"
 
 /** A board or plan as the server last answered it, and when it read it (`dataUpdatedAt`). */
 export type Read<A> = { readonly data: A; readonly readAt: number }
@@ -185,43 +179,4 @@ export const project = (reads: OrgReads, writes: ReadonlyArray<OrgWrite>): OrgVi
     else projectPlacement(projecting, write)
   }
   return { boards: projecting.boards, plans: projecting.lists }
-}
-
-/** The issue a write moves or places. */
-export const writtenKey = (write: OrgWrite) =>
-  write._tag === "Move" ? write.cardMove.key : write.placement.key
-
-/** The issue a write moves or places, as its notices name it. */
-export const writtenIssue = (write: OrgWrite) =>
-  write._tag === "Move"
-    ? { repo: write.request.repo, number: write.request.number }
-    : { repo: write.shown.repo, number: write.shown.number }
-
-/** What a notice says about a write that was not sent because `neighbour`'s write failed. */
-export const notSavedBeside = (neighbour: OrgWrite) => {
-  const { repo, number } = writtenIssue(neighbour)
-  return `It was placed next to ${repo}#${number}, which could not be saved.`
-}
-
-/** The issues the member dropped `write`'s issue between; none for an end or a rank. */
-const droppedBeside = (write: OrgWrite): ReadonlyArray<string | null> => {
-  const target = write._tag === "Move" ? write.cardMove.target : write.placement.target
-  return target._tag === "Between" ? [target.afterKey, target.beforeKey] : []
-}
-
-/**
- * The write that a drop no longer fits beside: the last of the organization's writes that were on
- * their way when `write` was made, among `unsaved`, the writes that ended without being saved,
- * that moved or placed an issue `write` was dropped beside. The page showed that issue where its
- * write would have put it, so `write` is not sent. Undefined for a write to an end, which takes its
- * neighbours when it is sent, or when no neighbour's write failed.
- */
-export const unsavedNeighbour = (
-  write: OrgWrite,
-  unsaved: ReadonlyArray<OrgWrite>,
-): OrgWrite | undefined => {
-  const beside = droppedBeside(write)
-  return write.ahead.findLast(
-    (earlier) => unsaved.includes(earlier) && beside.includes(writtenKey(earlier)),
-  )
 }

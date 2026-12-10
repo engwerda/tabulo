@@ -12,8 +12,8 @@ import {
   plannedMove,
   previewKeys,
   sameLanding,
-  undoMove,
 } from "../src/client/board/board-view.ts"
+import { undoMove } from "../src/client/board/writes.ts"
 import type { BoardCard } from "../src/shared/api.ts"
 import { rankBetween } from "../src/shared/card-order.ts"
 

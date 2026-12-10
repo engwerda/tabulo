@@ -6,9 +6,7 @@ import { fetchOrgs, fetchPlan, placeIssue, RequestFailed } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
   editCached,
-  NeighbourNotSaved,
   orgViews,
-  PlaceSkipped,
   pendingWrites,
   placeWrites,
   storePlacement,
@@ -25,8 +23,16 @@ import {
   useNow,
   useOnline,
 } from "../board/page-parts.tsx"
-import { notSavedBeside, type OrgWrite, writtenKey } from "../board/projection.ts"
 import { useOrgViews } from "../board/use-org-views.ts"
+import {
+  madePlacement,
+  NeighbourNotSaved,
+  notSavedBeside,
+  type OrgWrite,
+  PlaceSkipped,
+  placedAgain,
+  writtenKey,
+} from "../board/writes.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { PREVIEW_PARAM } from "../issue/preview.ts"
@@ -50,9 +56,7 @@ import { PlanSections, SECTION_IDS } from "./PlanSections.tsx"
 import {
   type BacklogEnd,
   findPlanPreview,
-  madePlacement,
   type Placement,
-  placedAgain,
   planItemRef,
   planLists,
   planPreviewMiss,

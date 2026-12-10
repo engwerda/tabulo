@@ -4,7 +4,6 @@ import { RequestFailed } from "../src/client/api.ts"
 import {
   type BoardReads,
   createWrites,
-  MoveSkipped,
   moveWrites,
   orgReads,
   storeBoardCard,
@@ -16,11 +15,10 @@ import {
   boardQueryKey,
   boardWriteKey,
   type CardMove,
-  type MoveWrite,
-  madeMove,
   replaceCard,
 } from "../src/client/board/board-view.ts"
-import { type OrgWrite, project } from "../src/client/board/projection.ts"
+import { project } from "../src/client/board/projection.ts"
+import { MoveSkipped, type MoveWrite, madeMove, type OrgWrite } from "../src/client/board/writes.ts"
 import {
   placeMutationKey,
   placeRequest,

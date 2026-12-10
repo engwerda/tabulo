@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { project, unsavedNeighbour } from "../src/client/board/projection.ts"
+import { project } from "../src/client/board/projection.ts"
+import {
+  type PlaceWrite,
+  placedAgain,
+  sentPlacement,
+  unsavedNeighbour,
+} from "../src/client/board/writes.ts"
 import {
   dropIndex,
   dropNeighbours,
@@ -7,15 +13,12 @@ import {
   enteringRow,
   findPlanPreview,
   type Placement,
-  type PlaceWrite,
   type PlannedPlace,
-  placedAgain,
   placedPlan,
   placeRequest,
   placeScope,
   planLists,
   planPreviewMiss,
-  sentPlacement,
   tabStop,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"

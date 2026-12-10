@@ -13,7 +13,6 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { boardWriteKey, everyBoardQueryKey, readsRepo } from "../board/board-view.ts"
-import type { OrgWrite } from "../board/projection.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
 
@@ -182,36 +181,6 @@ export const resolvePlace = (plan: Plan, { key, target }: Placement): PlannedPla
 }
 
 /**
- * A placement on its way to the server, made on the plan of `board`. Its neighbours come from that
- * plan as the server has it when its turn comes (`sentPlacement`).
- */
-export type PlaceWrite = {
-  readonly _tag: "Place"
-  readonly board: string
-  readonly placement: Placement
-  /** The issue as the member saw it. */
-  readonly shown: PlanItem
-  /** The request as the page showed the plan, for when that plan has left the cache. */
-  readonly request: PlaceIssueRequest
-  /**
-   * The organization's moves and placements that were on their way when the member made this one,
-   * among which the page showed the issues it was placed beside.
-   */
-  readonly ahead: ReadonlyArray<OrgWrite>
-}
-
-/**
- * Whether a later placement of the same issue is on its way, so that one decides where the issue
- * ends and a failure of `write` needs no notice. An organization's writes go one at a time, so
- * every other placement of the issue in `pending` was made after `write`.
- */
-export const placedAgain = (write: PlaceWrite, pending: ReadonlyArray<OrgWrite>) =>
-  pending.some(
-    (other) =>
-      other !== write && other._tag === "Place" && other.placement.key === write.placement.key,
-  )
-
-/**
  * The request for a placement, resolved against `plan` once the placements before it are stored:
  * an end of the backlog names the issues there now. Undefined when the placement no longer fits,
  * so it is not sent.
@@ -230,33 +199,6 @@ export const placeRequest = (plan: Plan, placement: Placement): PlaceIssueReques
     beforeKey: place.beforeKey,
   }
 }
-
-/**
- * The placement a member makes on `plan`, which shows the writes on their way, of which `ahead`
- * lists the organization's. Undefined when the plan does not list the issue or the placement does
- * not fit it.
- */
-export const madePlacement = (
-  plan: Plan,
-  placement: Placement,
-  ahead: ReadonlyArray<OrgWrite>,
-): PlaceWrite | undefined => {
-  const shown = plan.items.find((item) => item.key === placement.key)
-  const request = placeRequest(plan, placement)
-  if (shown === undefined || request === undefined) return undefined
-  return { _tag: "Place", board: plan.board.id, placement, shown, request, ahead }
-}
-
-/**
- * What a placement sends when its turn comes: resolved against `stored`, the plan of the board it
- * was made on as the server has it once the writes made before it are stored, or undefined when
- * it no longer fits there. Without that plan, the request as the page showed it.
- */
-export const sentPlacement = (
-  stored: Plan | undefined,
-  { placement, request }: { readonly placement: Placement; readonly request: PlaceIssueRequest },
-): PlaceIssueRequest | undefined =>
-  stored === undefined ? request : placeRequest(stored, placement)
 
 /** The plan with the server's answer to a placement. */
 export const placedPlan = (plan: Plan, result: PlanResult): Plan =>

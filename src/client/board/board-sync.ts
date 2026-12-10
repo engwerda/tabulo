@@ -18,36 +18,36 @@ import type {
 import { isNotFound, RequestFailed } from "../api.ts"
 import {
   everyPlanQueryKey,
-  type PlaceWrite,
   placedPlan,
   placeMutationKey,
   placeScope,
   planQueryKey,
-  sentPlacement,
   withBoardCard,
 } from "../plan/plan-view.ts"
 import {
   boardQueryKey,
   boardWriteKey,
-  type CreateWrite,
   everyBoardOnly,
   everyBoardQueryKey,
-  type MoveWrite,
   moveMutationKey,
-  sentCreate,
-  sentMove,
-  unsavedBasis,
   withCard,
   withCardPlan,
 } from "./board-view.ts"
+import { type OrgReads, type OrgViews, project, type Read } from "./projection.ts"
 import {
-  type OrgReads,
-  type OrgViews,
+  type CreateWrite,
+  MoveSkipped,
+  type MoveWrite,
+  NeighbourNotSaved,
   type OrgWrite,
-  project,
-  type Read,
+  PlaceSkipped,
+  type PlaceWrite,
+  sentCreate,
+  sentMove,
+  sentPlacement,
+  unsavedBasis,
   unsavedNeighbour,
-} from "./projection.ts"
+} from "./writes.ts"
 
 const [BOARD_WRITE] = boardWriteKey("")
 
@@ -249,44 +249,6 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
   return Promise.allSettled(
     reading.map(async ({ queryKey, read }) => queryClient.setQueryData(queryKey, await read())),
   )
-}
-
-/**
- * A move or placement that was not sent because it was dropped beside an issue whose own write,
- * made before it, was not saved, so the page showed that issue where it is not.
- */
-export class NeighbourNotSaved extends Error {
-  /** The neighbour's write that was not saved. */
-  readonly neighbour: OrgWrite
-
-  constructor(neighbour: OrgWrite) {
-    super("A neighbour's move was not saved")
-    this.neighbour = neighbour
-  }
-}
-
-/** A placement that no longer fit the plan when its turn came, so it was not sent. */
-export class PlaceSkipped extends Error {
-  constructor() {
-    super("The placement no longer fits the plan")
-  }
-}
-
-/**
- * A move that was not sent because an earlier move of the same card, which the board showed it
- * after, was not saved. A move skipped in turn names the move that failed first.
- */
-export class MoveSkipped extends Error {
-  /** The earlier move that failed. */
-  readonly after: MoveWrite
-  /** Why the server did not save it. */
-  readonly reason: Error
-
-  constructor(after: MoveWrite, reason: Error) {
-    super("An earlier move of the card was not saved")
-    this.after = reason instanceof MoveSkipped ? reason.after : after
-    this.reason = reason instanceof MoveSkipped ? reason.reason : reason
-  }
 }
 
 /**

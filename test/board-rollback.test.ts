@@ -4,20 +4,23 @@ import {
   type CardMove,
   cardLanding,
   columnCards,
-  type MoveWrite,
-  madeMove,
-  movedAgain,
   movePlace,
   plannedEnd,
   replaceCard,
+  withCard,
+  withCardPlan,
+} from "../src/client/board/board-view.ts"
+import { project } from "../src/client/board/projection.ts"
+import {
+  type MoveWrite,
+  madeMove,
+  movedAgain,
+  type OrgWrite,
   sentCreate,
   sentMove,
   undoMove,
   unsavedBasis,
-  withCard,
-  withCardPlan,
-} from "../src/client/board/board-view.ts"
-import { type OrgWrite, project } from "../src/client/board/projection.ts"
+} from "../src/client/board/writes.ts"
 import { withBoardCard } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, BoardColumn, Plan } from "../src/shared/api.ts"
 
