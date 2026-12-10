@@ -1,15 +1,15 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { lazy, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
-import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type Plan, type PlanItem } from "../../shared/api.ts"
+import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type PlanItem } from "../../shared/api.ts"
 import { fetchOrgs, fetchPlan, placeIssue, RequestFailed } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
-  editCached,
   orgQueue,
   orgViews,
   pendingWrites,
   placeWrites,
+  storeComment,
   storePlacement,
   writingBoards,
 } from "../board/board-sync.ts"
@@ -370,14 +370,6 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     })
   }
 
-  const bumpComments = (key: string) =>
-    editCached<Plan>(queryClient, planKey, (current) => ({
-      ...current,
-      items: current.items.map((item) =>
-        item.key === key ? { ...item, comments: item.comments + 1 } : item,
-      ),
-    }))
-
   const preview = useIssuePreview({
     find: (ref) =>
       data === undefined || lists === undefined ? undefined : findPlanPreview(data.org, lists, ref),
@@ -399,7 +391,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           columns={data.columns}
           viewerCanArrange={data.viewerCanArrange}
           onAddToBacklog={(item) => placeAt(item, "bottom")}
-          onCommented={bumpComments}
+          onCommented={(key) => storeComment(queryClient, org, key)}
           {...controls}
         />
       ),
