@@ -239,15 +239,18 @@ const planLayout = (plan: Plan, except: ReadonlySet<string>) => {
   return { backlog: keys(lists.backlog), fresh: keys(lists.fresh) }
 }
 
-/** Where the member saw a write put its issue: the planned issues they saw directly around it. */
+/**
+ * Where the member saw a write put its issue: the planned issues they saw above it and below it,
+ * nearest first.
+ */
 type Seen = {
   readonly view: ViewId
   readonly key: string
-  readonly above: string | null
-  readonly below: string | null
+  readonly above: ReadonlyArray<string>
+  readonly below: ReadonlyArray<string>
 }
 
-/** The planned issues `visible` shows directly around `key` on the board or plan `view`. */
+/** The planned issues `visible` shows around `key` on the board or plan `view`. */
 const seenAround = (
   views: OrgViews,
   view: ViewId,
@@ -272,8 +275,11 @@ const seenAround = (
   return {
     view,
     key,
-    above: shown[index - 1]?.key ?? null,
-    below: shown[index + 1]?.key ?? null,
+    above: shown
+      .slice(0, index)
+      .reverse()
+      .map((each) => each.key),
+    below: shown.slice(index + 1).map((each) => each.key),
   }
 }
 
@@ -831,6 +837,23 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     )
 
   /**
+   * Whether the page may have shown `key` where the server has it not, for a reason the client
+   * cannot know when it sends `write`: someone else changed it, its write to an end landed beside
+   * another issue than the page showed, or a write of it on its way when `write` was made was
+   * dropped beside an issue whose place the client could not know either.
+   */
+  const placeUnknown = (write: OrgWrite, key: string): boolean =>
+    changedFor(write, key) ||
+    landedElsewhere(write, key) ||
+    (aheadOf.get(write) ?? []).some(
+      (earlier) =>
+        (saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) === key &&
+        besideOf(earlier).some(
+          (each) => each !== null && placeUnknown(earlier, saved.get(each) ?? each),
+        ),
+    )
+
+  /**
    * Whether `write` is a Retry and an issue among `named` moved after the member made the drop it
    * sends again, by a write of the member's or of someone else's.
    */
@@ -912,49 +935,44 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
   }
 
   /**
-   * Why the spec says `write` is not sent: a move made on the board after an earlier move of its
-   * card, made before it, was not saved, since Undo and Retry go from the column their notice
-   * names; a write dropped beside an issue whose last write that placed it, made before it, was not
-   * saved or was saved without its place. Undefined when it is sent.
+   * Whether the spec says `write` is not sent because an earlier move of its card failed: a move
+   * made on the board after an earlier move of its card, made before it, was not saved, since Undo
+   * and Retry go from the column their notice names.
    */
-  const notSent = (write: OrgWrite) => {
-    const ahead = aheadOf.get(write) ?? []
-    if (
-      write._tag === "Move" &&
-      !retryOf.has(write) &&
-      !undoOf.has(write) &&
-      ahead.some(
-        (earlier) =>
-          earlier._tag === "Move" &&
-          earlier.cardMove.key === write.cardMove.key &&
-          rejected.has(earlier),
-      )
-    ) {
-      return MoveSkipped
-    }
-    // The last write made before it that gave the neighbour the place the member saw decides. An
-    // estimate gives an issue a place only when the member saw it New; one of an issue they saw
-    // planned, saved after such an estimate failed, plans it where they saw it, last in the backlog.
-    const notWhereSeen = (key: string | null) => {
-      let lost: OrgWrite | undefined
-      for (const earlier of ahead) {
-        if (key === null || writtenKey(earlier) !== key) continue
-        const notSaved = rejected.has(earlier) || unplaced.has(earlier)
-        if (earlier._tag !== "Points" || (earlier.fromNew && earlier.points !== null)) {
-          lost = notSaved ? earlier : undefined
-        } else if (earlier.points !== null && lost?._tag === "Points" && !notSaved) {
-          lost = undefined
-        }
-      }
-      return lost !== undefined
-    }
-    return besideOf(write).some(notWhereSeen) ? NeighbourNotSaved : undefined
+  const skipsMove = (write: OrgWrite) =>
+    write._tag === "Move" &&
+    !retryOf.has(write) &&
+    !undoOf.has(write) &&
+    (aheadOf.get(write) ?? []).some(
+      (earlier) =>
+        earlier._tag === "Move" &&
+        earlier.cardMove.key === write.cardMove.key &&
+        rejected.has(earlier),
+    )
+
+  /**
+   * Checks a write the client did not send for a neighbour's sake: it was dropped beside an issue
+   * whose own write, made before it, ended without being saved or was saved without its place,
+   * and it names that write. Which of those it may still send is judged by where a sent one lands
+   * (`expectWhereSeen`), not by a copy of the rule.
+   */
+  const expectRefusedBeside = (write: OrgWrite, reason: NeighbourNotSaved, label: string) => {
+    const { neighbour } = reason
+    expect(aheadOf.get(write) ?? [], `${label}: its neighbour's write`).toContain(neighbour)
+    expect(besideOf(write), `${label}: its neighbour`).toContain(writtenKey(neighbour))
+    expect(rejected.has(neighbour) || unplaced.has(neighbour), `${label}: not saved`).toBe(true)
   }
 
   /**
-   * Checks a saved write against where the member saw it: after the issue they saw above it and
-   * before the one they saw below it. A write dropped beside an issue whose own write was not
-   * saved is not sent, so this holds after a failure too.
+   * Checks a saved write against where the member saw it, on a fresh read. A drop lands directly
+   * beside the issues it names, so it stays on the side the member saw of every issue they saw
+   * around it, unless the run explains why the page showed that issue where the server does not
+   * have it: the client could not know its place (`placeUnknown`), or its own write made before the
+   * drop failed or was saved without its place. A drop the client sent beside such an issue lands
+   * where the member saw it only when a later write of the issue put it back there, so this judges
+   * which drops the client may send. When the client could not know where a neighbour the drop
+   * names is, the drop lands beside it there. A write to an end, or an estimate, is checked against
+   * the issues directly around it.
    */
   const expectWhereSeen = async (write: OrgWrite, key: string) => {
     const where = seenAt.get(write)
@@ -971,21 +989,25 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     }
     const label = `event ${event}: ${key} on ${where.view.kind} ${where.view.board}`
     expect(at, label).not.toBe(-1)
+    const named = besideOf(write).flatMap((each) =>
+      each === null ? [] : [saved.get(each) ?? each],
+    )
+    if (named.some((each) => placeUnknown(write, each))) return
     for (const [seen, side] of [
       [where.above, -1],
       [where.below, 1],
     ] as const) {
-      const neighbour = seen === null ? null : (saved.get(seen) ?? seen)
-      if (
-        neighbour === null ||
-        changedFor(write, neighbour) ||
-        landedElsewhere(write, neighbour) ||
-        notSavedAhead(write, neighbour) ||
-        !order.includes(neighbour)
-      ) {
-        continue
+      for (const each of named.length > 0 ? seen : seen.slice(0, 1)) {
+        const neighbour = saved.get(each) ?? each
+        if (
+          placeUnknown(write, neighbour) ||
+          notSavedAhead(write, neighbour) ||
+          !order.includes(neighbour)
+        ) {
+          continue
+        }
+        expect(Math.sign(order.indexOf(neighbour) - at), `${label}, ${neighbour}`).toBe(side)
       }
-      expect(Math.sign(order.indexOf(neighbour) - at), `${label}, ${neighbour}`).toBe(side)
     }
   }
 
@@ -1153,7 +1175,7 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     if (!("_tag" in next)) return settingsTurn(next, how)
     const write = next
     const label = `event ${event}: ${write._tag} of ${writtenKey(write)}`
-    const refusal = notSent(write)
+    const afterFailedMove = skipsMove(write)
     const was =
       write._tag === "Move" && write.origin !== "undo"
         ? await serverPlace(write.board, write.cardMove.key)
@@ -1196,14 +1218,9 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
         ? `${write._tag} ${fullySaved(settled) ? "saved" : "unplaced"}`
         : `${write._tag} ${(settled.reason as Partial<RequestFailed>).code ?? (settled.reason as Error).name}`,
     )
-    if (refusal === undefined) {
-      const reason = settled.status === "rejected" ? settled.reason : undefined
-      expect(reason instanceof NeighbourNotSaved || reason instanceof MoveSkipped, label).toBe(
-        false,
-      )
-    } else {
-      expect(settled, label).toMatchObject({ status: "rejected", reason: expect.any(refusal) })
-    }
+    const reason = settled.status === "rejected" ? settled.reason : undefined
+    expect(reason instanceof MoveSkipped, `${label}: skipped`).toBe(afterFailedMove)
+    if (reason instanceof NeighbourNotSaved) expectRefusedBeside(write, reason, label)
     const created = createdKey(settled)
     if (settled.status === "rejected") {
       rejected.add(write)
