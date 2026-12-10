@@ -1,8 +1,16 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { Sprint } from "../src/shared/api.ts"
+import type { Plan, Sprint } from "../src/shared/api.ts"
 import { acme, boardRepo } from "./fixtures.ts"
-import { addSprint, clearPlanTables, planOrg, session, sprintRequest } from "./plan-session.ts"
+import {
+  addSprint,
+  clearPlanTables,
+  plan,
+  planOrg,
+  session,
+  sprintPlacement,
+  sprintRequest,
+} from "./plan-session.ts"
 
 beforeEach(clearPlanTables)
 
@@ -36,8 +44,8 @@ const errorOf = async (response: Response) =>
   }
 
 describe("POST /api/sprints", () => {
-  it("adds a planned sprint at version 1", async () => {
-    const { post } = await session()
+  it("adds a planned sprint at version 1, which the plan lists", async () => {
+    const { get, post } = await session()
 
     const sprint = await sprintOf(await post("/api/sprints", sprintRequest()))
 
@@ -50,6 +58,9 @@ describe("POST /api/sprints", () => {
       state: "planned",
       version: 1,
     })
+    const answer = await plan(await get("/api/plan?org=acme"))
+    expect(answer.sprints).toEqual([sprint])
+    expect(answer.unlisted).toEqual({ [sprint.id]: 0 })
   })
 
   it("answers 403 to a non-member, 404 for a hidden organization, and board_not_found for an unknown board", async () => {
@@ -155,7 +166,7 @@ describe("the sprint writes", () => {
   })
 
   it("renames and redates a sprint, also an active one, adding 1 to its version each time", async () => {
-    const { post } = await session()
+    const { get, post } = await session()
     const sprint = await addSprint(post)
 
     const renamed = await sprintOf(
@@ -188,6 +199,7 @@ describe("the sprint writes", () => {
       version: 2,
     })
     expect(redated).toMatchObject({ state: "active", endsOn: "2026-12-22", version: 4 })
+    expect((await plan(await get("/api/plan?org=acme"))).sprints).toEqual([redated])
   })
 
   it("answers 409 to an update or delete at a stale version and changes nothing", async () => {
@@ -252,6 +264,40 @@ describe("the sprint writes", () => {
       { org: "acme", state: "planned", version: 1 },
     ])
   })
+
+  it("deletes a sprint and returns its issues to the backlog with their ranks", async () => {
+    const { get, post } = await session()
+    const sprint = await addSprint(post)
+    for (const [repo, number] of [
+      ["api", 1],
+      ["api", 2],
+      ["web", 9],
+    ] as const) {
+      expect((await post("/api/plan/place", sprintPlacement(repo, number, sprint.id))).status).toBe(
+        200,
+      )
+    }
+    const before = await plan(await get("/api/plan?org=acme"))
+    expect(before.items.filter((item) => item.plan?.sprint === sprint.id)).toHaveLength(3)
+
+    const removed = await post("/api/sprints/delete", {
+      org: "acme",
+      sprint: sprint.id,
+      version: 1,
+    })
+
+    expect(removed.status).toBe(200)
+    expect(await removed.json()).toEqual({})
+    const after = await plan(await get("/api/plan?org=acme"))
+    expect(after.sprints).toEqual([])
+    expect(after.unlisted).toEqual({})
+    expect(after.items).toEqual(
+      before.items.map((item) =>
+        item.plan === null ? item : { ...item, plan: { ...item.plan, sprint: null } },
+      ),
+    )
+    expect(await sprintRows()).toEqual([])
+  })
 })
 
 describe("POST /api/boards/delete of a board with sprints", () => {
@@ -279,5 +325,123 @@ describe("POST /api/boards/delete of a board with sprints", () => {
 
     expect(await errorOf(active)).toMatchObject({ status: 409, code: "board_has_sprints" })
     expect(await errorOf(stale)).toMatchObject({ status: 409, code: "board_changed" })
+  })
+})
+
+describe("GET /api/plan with sprints", () => {
+  const placeInto = async (
+    post: (path: string, body: unknown) => Promise<Response>,
+    repo: string,
+    number: number,
+    sprint: number,
+    board = "default",
+  ) => {
+    const response = await post("/api/plan/place", {
+      ...sprintPlacement(repo, number, sprint),
+      board,
+    })
+    expect(response.status).toBe(200)
+  }
+
+  const keysIn = (answer: Plan, sprint: number) =>
+    answer.items.filter((item) => item.plan?.sprint === sprint).map((item) => item.key)
+
+  it("lists the board's active sprint first, then its planned sprints by first day", async () => {
+    const { get, post } = await session()
+    const later = await addSprint(post, {
+      name: "Later",
+      startsOn: "2027-01-04",
+      endsOn: "2027-01-15",
+    })
+    const sooner = await addSprint(post, { name: "Sooner" })
+    const active = await addSprint(post, {
+      name: "Now",
+      startsOn: "2027-02-01",
+      endsOn: "2027-02-12",
+    })
+    await sprintOf(await post("/api/sprints/start", { org: "acme", sprint: active.id, version: 1 }))
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    expect(answer.sprints.map((sprint) => sprint.name)).toEqual(["Now", "Sooner", "Later"])
+    expect(answer.sprints.map((sprint) => sprint.id)).toEqual([active.id, sooner.id, later.id])
+  })
+
+  it("leaves out an issue whose repository left the board and counts it in unlisted", async () => {
+    const { get, post } = await session()
+    const sprint = await addSprint(post)
+    await placeInto(post, "api", 1, sprint.id)
+    await placeInto(post, "web", 9, sprint.id)
+    const saved = await post("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: 0,
+      name: "Board",
+      repos: ["api", "secret"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    expect(saved.status).toBe(200)
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    expect(keysIn(answer, sprint.id)).toEqual(["acme/api#1"])
+    expect(answer.items.map((item) => item.key)).not.toContain("acme/web#9")
+    expect(answer.unlisted).toEqual({ [sprint.id]: 1 })
+  })
+
+  it("lists an issue of another board's sprint with that sprint, which it does not answer", async () => {
+    const { get, post } = await session()
+    const a = await addBoard(post, "A", ["api", "web"])
+    const b = await addBoard(post, "B", ["api"])
+    const sprint = await addSprint(post, { board: a.id })
+    await placeInto(post, "api", 1, sprint.id, a.id)
+
+    const answer = await plan(await get(`/api/plan?org=acme&board=${b.id}`))
+
+    expect(answer.sprints).toEqual([])
+    expect(answer.unlisted).toEqual({})
+    expect(answer.items.find((item) => item.key === "acme/api#1")?.plan?.sprint).toBe(sprint.id)
+  })
+
+  it("lists the sprint's issues closed within the Done window, and counts the others in unlisted", async () => {
+    const { get, post, forgejo } = await session()
+    const sprint = await addSprint(post)
+    await placeInto(post, "api", 1, sprint.id)
+    await placeInto(post, "api", 2, sprint.id)
+    const close = (number: number, closedAt: string) =>
+      Object.assign(forgejo.issue("acme", "api", number) ?? {}, {
+        state: "closed",
+        closed_at: closedAt,
+        updated_at: closedAt,
+      })
+    close(1, "2026-11-06T09:00:00Z")
+    close(2, "2026-10-01T09:00:00Z")
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    expect(answer.items.find((item) => item.key === "acme/api#1")).toMatchObject({
+      state: "closed",
+      plan: { sprint: sprint.id },
+    })
+    expect(answer.items.map((item) => item.key)).not.toContain("acme/api#2")
+    // An issue closed without a sprint stays off the plan, as before.
+    expect(answer.items.map((item) => item.key)).not.toContain("acme/api#3")
+    expect(answer.unlisted).toEqual({ [sprint.id]: 1 })
+  })
+
+  it("reads closed issues only for a board with a sprint", async () => {
+    const { get, post, forgejo } = await session()
+    const closedReads = () =>
+      forgejo.requests.filter(({ query }) => query.get("state") === "closed").length
+
+    await plan(await get("/api/plan?org=acme"))
+    const without = closedReads()
+    await addSprint(post)
+    await plan(await get("/api/plan?org=acme"))
+
+    expect(without).toBe(0)
+    expect(closedReads()).toBeGreaterThan(0)
   })
 })
