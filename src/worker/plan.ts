@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect"
 import type {
+  BoardCard,
   PlaceIssueRequest,
   Plan,
   PlanResult,
@@ -15,6 +16,7 @@ import {
   openBoard,
   parseName,
   parsePlace,
+  planIssueOf,
   plannedCards,
   readShownIssue,
   refuseArchived,
@@ -88,17 +90,14 @@ export const loadPlan = (
     const results = yield* readBoardRepos(token, query.org, board.repos, closedSince, listed)
     const shown = shownSince(windowStart)
     const sprintIds = new Set<number>(sprints.map((sprint) => sprint.id))
+    const read = results.flatMap((result) =>
+      result._tag === "Loaded"
+        ? result.issues.filter(shown).map((issue) => ({ repo: result.repo, issue }))
+        : [],
+    )
     const [cards, sprintIssues] = yield* Effect.all(
       [
-        plannedCards(
-          layout,
-          query.org,
-          results.flatMap((result) =>
-            result._tag === "Loaded"
-              ? result.issues.filter(shown).map((issue) => ({ repo: result.repo, issue }))
-              : [],
-          ),
-        ),
+        plannedCards(layout, query.org, read),
         store.sprintIssues(
           query.org,
           sprints.map((sprint) => sprint.id),
@@ -106,20 +105,24 @@ export const loadPlan = (
       ],
       { concurrency: "unbounded" },
     )
-    const items = cards.filter(
-      (card) =>
-        card.state === "open" || (card.plan?.sprint != null && sprintIds.has(card.plan.sprint)),
-    )
-    const listedIn = new Map<number, number>()
-    for (const item of items) {
-      const sprint = item.plan?.sprint
-      if (sprint != null && sprintIds.has(sprint)) {
-        listedIn.set(sprint, (listedIn.get(sprint) ?? 0) + 1)
-      }
+    const inOpenSprint = (card: BoardCard) =>
+      card.plan?.sprint != null && sprintIds.has(card.plan.sprint)
+    const items: Array<BoardCard> = []
+    const itemIssues = new Set<string>()
+    for (const [index, card] of cards.entries()) {
+      const issue = read[index]?.issue
+      if (issue === undefined || (card.state === "closed" && !inOpenSprint(card))) continue
+      items.push(card)
+      itemIssues.add(planKey(planIssueOf(issue)))
     }
+    // A sprint's issues that no item is, by identity: a placement made between the two reads
+    // moves an issue into a list, and counting would make a sprint hold fewer than none.
     const unlisted: Record<string, number> = {}
-    for (const sprint of sprints) unlisted[sprint.id] = -(listedIn.get(sprint.id) ?? 0)
-    for (const issue of sprintIssues) unlisted[issue.sprint] = (unlisted[issue.sprint] ?? 0) + 1
+    for (const sprint of sprints) unlisted[sprint.id] = 0
+    for (const issue of sprintIssues) {
+      if (!itemIssues.has(planKey(issue)))
+        unlisted[issue.sprint] = (unlisted[issue.sprint] ?? 0) + 1
+    }
     return {
       org: query.org,
       ...boardRepos(board, results),

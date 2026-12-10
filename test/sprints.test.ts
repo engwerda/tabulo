@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { planLists, sprintProgress } from "../src/client/plan/plan-view.ts"
 import type { Plan, Sprint } from "../src/shared/api.ts"
+import { PLAN_SQL } from "../src/worker/plan-store.ts"
 import { acme, boardRepo } from "./fixtures.ts"
 import {
   addSprint,
@@ -492,6 +493,69 @@ describe("GET /api/plan with sprints", () => {
       .filter(({ query }) => query.get("state") === "closed")
       .map(({ query }) => query.get("since"))
     expect(new Set(since)).toEqual(new Set(["2026-10-24T09:00:00.000Z"]))
+  })
+
+  it("counts a sprint's unlisted issues by identity while a placement lands between its reads", async () => {
+    // Ada's read of the sprint's issues answers before grace places acme/api#1 into the sprint,
+    // and Ada's read of the plans after.
+    let between: (() => Promise<void>) | null = null
+    let watching = false
+    let sprintIssuesRead = () => {}
+    const membership = new Promise<void>((resolve) => {
+      sprintIssuesRead = resolve
+    })
+    const db = new Proxy(env.DB, {
+      get: (target, name) => {
+        if (name === "prepare") {
+          return (sql: string) =>
+            watching && sql === PLAN_SQL["read-sprint-issues"]
+              ? {
+                  bind: (...values: Array<unknown>) => ({
+                    all: async () => {
+                      watching = false
+                      const rows = await target
+                        .prepare(sql)
+                        .bind(...values)
+                        .all()
+                      sprintIssuesRead()
+                      return rows
+                    },
+                  }),
+                }
+              : target.prepare(sql)
+        }
+        if (name === "batch") {
+          return async (statements: Array<D1PreparedStatement>) => {
+            const place = between
+            between = null
+            if (place !== null) {
+              await membership
+              await place()
+            }
+            return target.batch(statements)
+          }
+        }
+        const value = Reflect.get(target, name)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    const { get, post, cookies } = await session({}, { DB: db })
+    const sprint = await addSprint(post)
+    watching = true
+    between = async () => {
+      const placed = await post(
+        "/api/plan/place",
+        sprintPlacement("api", 1, sprint.id),
+        cookies.grace,
+      )
+      expect(placed.status).toBe(200)
+    }
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    expect([between, watching]).toEqual([null, false])
+    expect(keysIn(answer, sprint.id)).toEqual(["acme/api#1"])
+    expect(answer.unlisted).toEqual({ [sprint.id]: 0 })
   })
 
   it("reads closed issues only for a board with a sprint", async () => {

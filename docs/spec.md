@@ -721,7 +721,8 @@ closed since `closedSince`, the start of the plan's window as an ISO time. An it
 board's sprint names that sprint, which `sprints` does not hold. `unlisted` counts, by sprint id,
 the issues of each of the board's planned or active sprints that `items` leaves out: closed before
 `closedSince`, in a repository the board does not list or that failed to load, or in one the user
-cannot read. It names none of them.
+cannot read. It names none of them, and counts by identity the sprint's issues that are no item,
+so an issue placed into the sprint while the plan is read is an item or counted, never both.
 
 `GET /api/plan` answers 404 when Forgejo does not show the organization to the user, and 404
 with the code `board_not_found` when the organization has no such board. It reads the board's
