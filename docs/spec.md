@@ -662,10 +662,13 @@ other change while it is on its way. A sprint whose issues the plan leaves out, 
 before the plan's window or their repository is not on the board, says how many. A settings save on
 its way that takes a repository off the board counts the sprint's issues there at once; one that
 puts a repository on the board lists its issues only once the plan reads itself again, and counts
-them until then. A sprint write goes
-in turn with the organization's other writes. When the server refuses one, as after someone deleted
-or changed the sprint, or started another sprint of the board, a notice says what happened and the
-plan shows the sprint as it is now; the page never sends the write again by itself. A placement
+them until then. A sprint write goes in turn with the organization's other writes. When the server
+refuses one, as after someone deleted or changed the sprint, or started another sprint of the board,
+a notice says what happened and the plan shows the sprint as it is now; the page never sends the
+write again. One that failed on its way, offline or on a server error, says so and offers Retry,
+which sends it again behind the writes made since; a new sprint goes again under a new id. A
+notice names the sprint as the page showed it when the member made the write, so a deleted sprint
+keeps its name. A placement
 made after the member's earlier placement of the same issue into another list is not sent when the
 server did not save the earlier one, since the issue is not in the list the page showed it in; one
 notice names both lists and offers Retry from where the issue is.

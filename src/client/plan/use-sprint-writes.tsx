@@ -15,6 +15,16 @@ import { nextSprintDraft, type PlanLists, sprintLists } from "./plan-view.ts"
 import { SprintDeleteDialog, SprintDialog, type SprintDialogMode } from "./SprintDialog.tsx"
 import type { SprintActions } from "./SprintSection.tsx"
 
+/**
+ * The name each sprint write's notices call its sprint by: the one the page showed when the member
+ * made it, since a deletion or a rename shows at once and the sprint may be gone when they appear.
+ */
+const sprintNames = new WeakMap<SprintWrite, string>()
+
+/** A failed sprint write made again; a new sprint gets a new id, as the failed one leaves the plan. */
+const sprintAgain = (write: SprintWrite): SprintWrite =>
+  write._tag === "SprintCreate" ? madeSprint(write.org, write.board, write.fields) : { ...write }
+
 /** What the Plan page tells its sprint writes each time it renders. */
 export type SprintPage = {
   /** The plan as the page shows it, with the organization's writes on their way. */
@@ -46,11 +56,6 @@ export const useSprintWrites = (
   const toast = useToast()
   const { plan, lists, changing, today, offlineNotice } = page
 
-  const sprintName = (write: SprintWrite) =>
-    write._tag === "SprintCreate"
-      ? write.fields.name
-      : (plan?.sprints.find((sprint) => sprint.id === write.sprint)?.name ?? "The sprint")
-
   const sprintWrite = useMutation({
     // In the one queue with the organization's other writes, so a placement made after a sprint
     // was added, started, or deleted reaches the server after it.
@@ -68,15 +73,15 @@ export const useSprintWrites = (
       storeSprintDeleted(queryClient, org, write.sprint)
       toast({
         tone: "success",
-        title: `Deleted ${sprintName(write)}`,
+        title: `Deleted ${sprintNames.get(write)}`,
         detail: "Its issues are back in the backlog, in their order.",
         key: `sprint:${write.sprint}`,
       })
     },
-    // The page shows the sprint as the plan has it again, as the write leaves the queue. A 409
-    // would answer the same again, so nothing goes again on its own.
+    // The page shows the sprint as the plan has it again, as the write leaves the queue. The
+    // server would refuse a refused write again, so only one that failed on the way offers Retry.
     onError: (error, write) => {
-      const name = sprintName(write)
+      const name = sprintNames.get(write) ?? ""
       const what =
         write._tag === "SprintCreate"
           ? `add ${name}`
@@ -85,6 +90,7 @@ export const useSprintWrites = (
             : write._tag === "SprintStart"
               ? `start ${name}`
               : `delete ${name}`
+      const refused = error instanceof RequestFailed && error.status < 500
       const code = error instanceof RequestFailed ? error.code : undefined
       const detail =
         code === "sprint_not_found"
@@ -95,21 +101,23 @@ export const useSprintWrites = (
               ? write._tag === "SprintStart"
                 ? "Another sprint of the board started, or someone changed this one, meanwhile. The plan shows it as it is now."
                 : "Someone changed it meanwhile. The plan shows it as it is now."
-              : `${sentence(error.message)}${error instanceof RequestFailed && error.status < 500 ? "" : " Try again in a moment."}`
+              : sentence(error.message)
       toast({
-        tone: code === undefined ? "error" : "warning",
+        tone: refused ? "warning" : "error",
         title: `Could not ${what}`,
         detail,
         key: `sprint:${write.sprint}`,
+        ...(refused
+          ? {}
+          : { action: { label: "Retry", run: () => sendSprint(sprintAgain(write), name) } }),
       })
     },
   })
 
   /** Queues a write of a sprint behind the organization's other writes; the plan shows it at once. */
-  const sendSprint = (write: SprintWrite) => {
-    if (!navigator.onLine) {
-      offlineNotice(`${sprintName(write)} is saved once you are back online.`)
-    }
+  const sendSprint = (write: SprintWrite, name: string) => {
+    sprintNames.set(write, name)
+    if (!navigator.onLine) offlineNotice(`${name} is saved once you are back online.`)
     sprintWrite.mutate(write)
   }
 
@@ -119,28 +127,35 @@ export const useSprintWrites = (
     add: () => setSprintDialog({ _tag: "Add", draft: nextSprintDraft(plan?.sprints ?? [], today) }),
     edit: (sprint) => setSprintDialog({ _tag: "Edit", sprint }),
     start: (sprint) =>
-      sendSprint({
-        _tag: "SprintStart",
-        org,
-        board: sprint.board,
-        sprint: sprint.id,
-        version: sprint.version,
-      }),
+      sendSprint(
+        {
+          _tag: "SprintStart",
+          org,
+          board: sprint.board,
+          sprint: sprint.id,
+          version: sprint.version,
+        },
+        sprint.name,
+      ),
     remove: setDeleting,
   }
   const saveSprint = (fields: SprintFields) => {
     if (sprintDialog === null) return
+    if (sprintDialog._tag === "Add") {
+      sendSprint(madeSprint(org, board, fields), fields.name)
+      return
+    }
+    const { sprint } = sprintDialog
     sendSprint(
-      sprintDialog._tag === "Add"
-        ? madeSprint(org, board, fields)
-        : {
-            _tag: "SprintUpdate",
-            org,
-            board: sprintDialog.sprint.board,
-            sprint: sprintDialog.sprint.id,
-            version: sprintDialog.sprint.version,
-            fields,
-          },
+      {
+        _tag: "SprintUpdate",
+        org,
+        board: sprint.board,
+        sprint: sprint.id,
+        version: sprint.version,
+        fields,
+      },
+      sprint.name,
     )
   }
 
@@ -164,13 +179,16 @@ export const useSprintWrites = (
                 0)) + (plan?.unlisted[deleting.id] ?? 0)
           }
           onDelete={() =>
-            sendSprint({
-              _tag: "SprintDelete",
-              org,
-              board: deleting.board,
-              sprint: deleting.id,
-              version: deleting.version,
-            })
+            sendSprint(
+              {
+                _tag: "SprintDelete",
+                org,
+                board: deleting.board,
+                sprint: deleting.id,
+                version: deleting.version,
+              },
+              deleting.name,
+            )
           }
           onClose={() => setDeleting(null)}
         />
