@@ -156,7 +156,8 @@ major version.
   each one that ended, and how, until no write of the organization is pending (`KEPT_WRITES`),
   however long a write waits; `syncBoardsWithWrites` then lets them go. Undo and its Retry start
   only once no write is pending (`undoWhenSaved`). After a move that Forgejo applied in part,
-  `moveWrites` reads every cached board and plan again before the next write.
+  `moveWrites` reads again, before the next write, each cached board and plan that a page shows or
+  that a write on its way was made on. The others read themselves when a page shows them.
 - `src/client/board/card-notices.tsx` owns what the board says about a move that is saved or not.
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
   contents: the notices, the empty and missing states, the options menu, `useNow`, and

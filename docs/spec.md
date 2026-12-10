@@ -235,8 +235,9 @@ the board.
     notice says that others may see the card elsewhere in the column. A move of a card made while
     an earlier move of the same card is on its way starts where the earlier move puts the card;
     when the earlier move is not saved, the later one is not sent, and one notice says why and
-    offers Retry of the later move. When Forgejo applied a move only in part, the board reads every
-    board and plan again before it sends the next write. A move or new issue placed beside a card
+    offers Retry of the later move. When Forgejo applied a move only in part, the board reads again
+    every board and plan that a page shows or that a write on its way was made on, before it sends
+    the next write. A move or new issue placed beside a card
     that moved since the board read it, by someone else or after the member's own earlier write
     failed, changes nothing: a notice says the board changed before it was saved, and the board
     reads itself again.

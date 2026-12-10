@@ -513,7 +513,7 @@ const inColumn = (card: BoardCard, column: string): BoardCard => ({
 })
 
 describe("a move that Forgejo applied only in part", () => {
-  it("reads every board and plan again before a new issue queued behind it, past a write that starts meanwhile", async () => {
+  it("reads the boards and plans a page shows or a write was made on before a new issue queued behind it, past a write that starts meanwhile", async () => {
     const queryClient = new QueryClient()
     syncBoardsWithWrites(queryClient)
     const cards = [
@@ -524,6 +524,13 @@ describe("a move that Forgejo applied only in part", () => {
     const board = fullBoard(cards)
     queryClient.setQueryData(boardQueryKey("acme", "default"), board)
     queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards.slice(1)))
+    // The Plan page shows the plan; a board no page shows and no write was made on stays cached.
+    new QueryObserver(queryClient, {
+      queryKey: planQueryKey("acme", "default"),
+      queryFn: () => planOf(cards.slice(1)),
+      staleTime: Number.POSITIVE_INFINITY,
+    }).subscribe(() => {})
+    queryClient.setQueryData(boardQueryKey("acme", "other"), board)
     // Forgejo added Blocked to #57, then refused to reopen it, so #57 stays in Done.
     const now = replaceCard(board, "acme/api#57", (card) => ({ ...card, labels: [BLOCKED_LABEL] }))
     const read = deferred<Board>()

@@ -1,4 +1,10 @@
-import type { QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query"
+import {
+  hashKey,
+  type Query,
+  type QueryClient,
+  type QueryFilters,
+  type QueryKey,
+} from "@tanstack/react-query"
 import type {
   Board,
   BoardCard,
@@ -16,6 +22,7 @@ import {
   placedPlan,
   placeMutationKey,
   placeScope,
+  planQueryKey,
   replaceItem,
   withBoardCard,
 } from "../plan/plan-view.ts"
@@ -264,25 +271,35 @@ export type BoardReads = {
 }
 
 /**
- * Reads every cached board and plan of the organization again and stores the answers. The reads
- * go past the query cache, so a write that starts meanwhile, which stops the organization's
- * reads, does not stop these. A read that fails leaves its board or plan as it was.
+ * Reads again the organization's cached boards and plans that a page shows or that a write on its
+ * way was made on, and stores the answers: what the member sees, and what the writes resolve their
+ * places from. Every other board and plan reads itself again when a page shows it, once no write
+ * is pending. The reads go past the query cache, so a write that starts meanwhile, which stops the
+ * organization's reads, does not stop these. A read that fails leaves its board or plan as it was.
  */
 const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardReads) => {
   readAgainInFlight(queryClient, org)
+  const madeOn = new Set(
+    pendingWrites(queryClient, org).map((write) =>
+      hashKey(
+        write._tag === "Place" ? planQueryKey(org, write.board) : boardQueryKey(org, write.board),
+      ),
+    ),
+  )
   const cache = queryClient.getQueryCache()
+  const needed = (query: Query) => query.getObserversCount() > 0 || madeOn.has(query.queryHash)
   const reading = [
-    ...cache.findAll(everyBoardOnly(org)).map(({ queryKey }) => ({
-      queryKey,
-      read: () => reads.board(org, String(queryKey.at(-1))),
+    ...cache.findAll(everyBoardOnly(org)).map((query) => ({
+      query,
+      read: () => reads.board(org, String(query.queryKey.at(-1))),
     })),
-    ...cache.findAll({ queryKey: everyPlanQueryKey(org) }).map(({ queryKey }) => ({
-      queryKey,
-      read: () => reads.plan(org, String(queryKey.at(-1))),
+    ...cache.findAll({ queryKey: everyPlanQueryKey(org) }).map((query) => ({
+      query,
+      read: () => reads.plan(org, String(query.queryKey.at(-1))),
     })),
-  ]
+  ].filter(({ query }) => needed(query))
   return Promise.allSettled(
-    reading.map(async ({ queryKey, read }) => queryClient.setQueryData(queryKey, await read())),
+    reading.map(async ({ query, read }) => queryClient.setQueryData(query.queryKey, await read())),
   )
 }
 
@@ -295,7 +312,8 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
  * placement made before it was not saved (`NeighbourNotSaved`). `send` makes the request; its
  * answer comes back with the request and the Undo the move then offers. A move that Forgejo
  * applied only in part changed the issue in ways the client cannot tell, so every cached board and
- * plan of the organization is read again with `reads` before the write queued behind it starts.
+ * plan of the organization that a page shows or a write on its way was made on is read again with
+ * `reads` before the write queued behind it starts.
  */
 export const moveWrites = (
   queryClient: QueryClient,
