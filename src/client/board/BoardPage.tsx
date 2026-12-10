@@ -68,11 +68,12 @@ import {
   boardQueryKey,
   boardWriteKey,
   type CardMove,
-  columnCards,
   FILTER_PARAMS,
   isFiltered,
+  isNewIssue,
   ME,
   matchesFilters,
+  panelCards,
   readFilters,
   sameKeys,
   withFilter,
@@ -660,14 +661,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const selectedCard =
     selectedRef === null || data === undefined
       ? undefined
-      : data.cards.find((card) => cardRef(card).toLowerCase() === selectedRef.toLowerCase())
-  // The open card stays in the list even when a filter hides it, so stepping starts from it.
+      : data.cards.find(
+          (card) =>
+            !isNewIssue(card.key) && cardRef(card).toLowerCase() === selectedRef.toLowerCase(),
+        )
   const selectedColumn =
     selectedCard === undefined || data === undefined
       ? []
-      : columnCards(data.cards, selectedCard.column).filter(
-          (card) => visible(card) || card.key === selectedCard.key,
-        )
+      : panelCards(data.cards, selectedCard.key, visible)
   const selectedIndex =
     selectedCard === undefined
       ? -1

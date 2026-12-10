@@ -140,6 +140,33 @@ export const filterChoices = (cards: ReadonlyArray<BoardCard>) => {
   }
 }
 
+/** The prefix of the key a new issue shows under until the server answers with its number. */
+export const NEW_ISSUE_PREFIX = "new:"
+
+/** Whether `key` names a new issue on its way, which has no number yet. */
+export const isNewIssue = (key: string) => key.startsWith(NEW_ISSUE_PREFIX)
+
+/** How screen readers and notices name a card: by number, or a new issue on its way by title. */
+export const cardName = (card: Pick<BoardCard, "key" | "repo" | "number" | "title">) =>
+  isNewIssue(card.key) ? `the new issue “${card.title}”` : `${card.repo}#${card.number}`
+
+/**
+ * The cards the issue panel's previous and next step through for the open card `key`: its
+ * column's cards that the filters show, in order, with the open card among them even when the
+ * filters hide it, and no new issue on its way, which nothing opens.
+ */
+export const panelCards = (
+  cards: ReadonlyArray<BoardCard>,
+  key: string,
+  visible: (card: BoardCard) => boolean,
+) => {
+  const open = cards.find((card) => card.key === key)
+  if (open === undefined) return []
+  return columnCards(cards, open.column).filter(
+    (card) => !isNewIssue(card.key) && (visible(card) || card.key === key),
+  )
+}
+
 /** Where a card was dropped: a column, and the cards shown directly above and below the drop. */
 export type CardDrop = {
   readonly key: string
@@ -582,6 +609,21 @@ export const withAnswers = (
   return changed ? next : listed
 }
 
+/**
+ * The board with each of `cards`, by key, where a move or new issue puts it, as the server
+ * answered it or, for a move on its way, will answer it: where the board shows it (`showsCard`),
+ * whether or not the board showed the card before, and off the board otherwise, as when it moved
+ * to a column the board hides. The board itself when nothing changes.
+ */
+export const withCards = (board: Board, cards: ReadonlyMap<string, BoardCard>): Board => {
+  const next = withAnswers(board.cards, cards, (card) => showsCard(board, card))
+  return next === board.cards ? board : { ...board, cards: next }
+}
+
+/** The board with `card` where a move or new issue puts it (`withCards`). */
+export const withCard = (board: Board, card: BoardCard): Board =>
+  withCards(board, new Map([[card.key, card]]))
+
 /** The board with the plan the server stored for the card `key`, if the board shows it. */
 export const withCardPlan = (board: Board, key: string, plan: CardPlan | null): Board =>
   board.cards.some((card) => card.key === key)
@@ -609,20 +651,6 @@ const heldPlan = (held: CardPlan | null, live: CardPlan | null): CardPlan | null
   const plan = { ...live, rank: held.rank }
   return sameFields(plan, held) ? held : plan
 }
-/**
- * The board with each of `cards`, by key, where a move or new issue puts it, as the server
- * answered it or, for a move on its way, will answer it: where the board shows it (`showsCard`),
- * whether or not the board showed the card before, and off the board otherwise, as when it moved
- * to a column the board hides. The board itself when nothing changes.
- */
-export const withCards = (board: Board, cards: ReadonlyMap<string, BoardCard>): Board => {
-  const next = withAnswers(board.cards, cards, (card) => showsCard(board, card))
-  return next === board.cards ? board : { ...board, cards: next }
-}
-
-/** The board with `card` where a move or new issue puts it (`withCards`). */
-export const withCard = (board: Board, card: BoardCard): Board =>
-  withCards(board, new Map([[card.key, card]]))
 
 /**
  * The board with `held`'s layout, its columns and where each card is, and everything else from

@@ -25,7 +25,7 @@ import {
 } from "@dnd-kit/sortable"
 import { type FocusEvent, type ReactNode, useRef, useState } from "react"
 import type { BoardColumn, Plan, PlanItem } from "../../shared/api.ts"
-import { isNewIssue } from "../board/writes.ts"
+import { isNewIssue } from "../board/board-view.ts"
 import { previewSection } from "../issue/use-issue-preview.tsx"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"

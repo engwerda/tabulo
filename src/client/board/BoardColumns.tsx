@@ -59,18 +59,19 @@ import {
   type Announcement,
   type CardMove,
   cardLanding,
+  cardName,
   columnCards,
   columnItems,
   type DragPreview,
   type DropMove,
   dragLandings,
   isDivider,
+  isNewIssue,
   type Landing,
   landingSlot,
   previewKeys,
   sameLanding,
 } from "./board-view.ts"
-import { isNewIssue } from "./writes.ts"
 
 const COLUMN_LIST_PREFIX = "column:"
 const SORTABLE_COLUMN_PREFIX = "sortable-column:"
@@ -627,7 +628,7 @@ export const BoardColumns = ({
   }
   const reference = (key: string) => {
     const card = cardsByKey.get(key)
-    return card === undefined ? "another card" : `${card.repo}#${card.number}`
+    return card === undefined ? "another card" : cardName(card)
   }
 
   const overKeyOf = (id: UniqueIdentifier) => {

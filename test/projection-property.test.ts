@@ -1,9 +1,8 @@
 import { env } from "cloudflare:workers"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { type CardMove, columnCards } from "../src/client/board/board-view.ts"
+import { type CardMove, columnCards, isNewIssue } from "../src/client/board/board-view.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
 import {
-  isNewIssue,
   MoveSkipped,
   NeighbourNotSaved,
   type OrgWrite,

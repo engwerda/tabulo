@@ -8,7 +8,7 @@ import type {
   PlanItem,
 } from "../../shared/api.ts"
 import { type Placement, placeRequest } from "../plan/plan-view.ts"
-import { type CardMove, movePlace, plannedEnd } from "./board-view.ts"
+import { type CardMove, isNewIssue, movePlace, NEW_ISSUE_PREFIX, plannedEnd } from "./board-view.ts"
 
 // A write on its way, from when the member makes it to what it sends when its turn comes: card
 // moves, new issues, and Plan page placements, which share one queue per organization.
@@ -37,11 +37,6 @@ export const NO_WRITES: OrgQueue = {
   unplaced: [],
   created: new Map(),
 }
-
-const NEW_ISSUE_PREFIX = "new:"
-
-/** Whether `key` names a new issue on its way, which has no number yet. */
-export const isNewIssue = (key: string) => key.startsWith(NEW_ISSUE_PREFIX)
 
 /** `key`, or the key the new issue it names got once the server answered. */
 const savedKey = (key: string | null, created: ReadonlyMap<string, string>) =>

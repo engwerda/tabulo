@@ -6,9 +6,11 @@ import {
   boardQueryKey,
   boardWriteKey,
   type CardMove,
+  cardName,
   columnCards,
   NO_HOLD,
   nextHold,
+  panelCards,
 } from "../src/client/board/board-view.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
 import { NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
@@ -1195,5 +1197,28 @@ describe("a write that waits longer than TanStack Query keeps one that ended", (
     expect(writes()).toHaveLength(2)
     await client.step()
     expect(writes()).toEqual([])
+  })
+})
+
+describe("a new issue on its way, which has no number yet", () => {
+  it("is not among the cards the issue panel steps through, and is named by its title", async () => {
+    const { client, order } = await session([repo("api", API, [issue("api", 1), issue("api", 2)])])
+    await order(["acme/api#1", "acme/api#2"])
+    await client.readBoard("default")
+    const created = client.create("default", { repo: "api", title: "Ship it", column: "todo" })
+    const cards = client.views().boards.get("default")?.cards ?? []
+    expect(column(client.views().boards.get("default"))).toEqual([
+      short(created.key),
+      "api#1",
+      "api#2",
+    ])
+
+    // Previous from api#1, the column's first card with a number, has nowhere to go.
+    const steps = panelCards(cards, "acme/api#1", () => true).map((card) => short(card.key))
+    expect(steps).toEqual(["api#1", "api#2"])
+    const fresh = cards.find((card) => card.key === created.key)
+    expect(fresh === undefined ? undefined : cardName(fresh)).toBe("the new issue “Ship it”")
+    const first = cards.find((card) => card.key === "acme/api#1")
+    expect(first === undefined ? undefined : cardName(first)).toBe("api#1")
   })
 })
