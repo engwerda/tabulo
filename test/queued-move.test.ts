@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
+import { dropColumn } from "../src/client/board/board-settings.ts"
 import { storeSavedBoard } from "../src/client/board/board-sync.ts"
 import {
   boardQueryKey,
@@ -1544,5 +1545,38 @@ describe("a write made on a board whose listing is older than its newest setting
     expect(await client.step()).toMatchObject(fulfilled)
     expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/web#5" })
     expect(backlogOf(await client.fetchPlan(narrow))).toEqual(["mobile#45", "web#5", "mobile#46"])
+  })
+})
+
+describe("a column drag on a board whose newer column order only the Plan page read", () => {
+  it("saves from the order and version the board shows, and keeps the board's read as listed", async () => {
+    // Round 12: offline after the Plan page read a newer column order, every column drag on the
+    // board stopped with "Someone changed the columns meanwhile", as it compared the older read.
+    const { client, ok, boardOver } = await session([repo("api", API, [issue("api", 85)])])
+    const scope = await boardOver("Delivery scope", ["api"])
+    const read = await client.readBoard(scope)
+    const [first = "", second = "", ...rest] = read.allColumns.map((each) => each.key)
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: scope,
+      version: read.board.version,
+      name: read.board.name,
+      repos: ["api"],
+      columns: [second, first, ...rest],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readPlan(scope)
+    const order = (board: Board | undefined) => board?.allColumns.map((each) => each.key)
+    expect(order(client.views().boards.get(scope))).toEqual([second, first, ...rest])
+
+    // The member drops the first column they see after the second.
+    const status = await client.arrangeColumns(scope, (draft) => dropColumn(draft, second, first))
+    expect(status).toBe(200)
+    expect(order(client.views().boards.get(scope))).toEqual([first, second, ...rest])
+    expect(order(await client.fetchBoard(scope))).toEqual([first, second, ...rest])
+    // The board's read keeps the settings it was listed under until the board is read again.
+    const cached = client.queryClient.getQueryData<Board>(boardQueryKey("acme", scope))
+    expect(cached?.board).toEqual(read.board)
   })
 })

@@ -172,7 +172,8 @@ the board.
   column's cards are left off that board, and nothing changes in Forgejo or in the plan.
   A member sets the column order and the hidden columns in the board's settings, or drags a
   column by the grip in its header to move it. Either way the order is saved for the board, for
-  everyone.
+  everyone. A drag moves the column among the columns the board shows, by its newest settings,
+  and the board shows the new order while it is saved.
 - **Card column.** A closed issue is in Done if it was closed within `BOARD_DONE_DAYS`, and is
   left off the board otherwise. An open issue with a label named like a status column is in
   that column, whether the label is the organization's or the repository's own. Every other

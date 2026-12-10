@@ -236,3 +236,21 @@ export const withColumnOrder = (board: Board, order: ReadonlyArray<string>): Boa
   const allColumns = columnsInOrder(board.allColumns, order)
   return { ...board, allColumns, columns: allColumns.filter((column) => shown.has(column.key)) }
 }
+
+/**
+ * The settings save of a column drag that `arrange` makes on `board`, the board as the member sees
+ * it by its newest settings: it names their version, so the server answers 409 only when someone
+ * changed them since, and moves only the dragged column within their order. `before` is the order
+ * that Undo puts back and `after` the order that Retry makes again. Undefined when nothing moves.
+ */
+export const columnSave = (
+  org: string,
+  board: Board,
+  arrange: (draft: BoardDraft) => BoardDraft,
+) => {
+  const base = draftOf(board)
+  const after = withColumnOrder(board, arrange(base).order).allColumns.map((column) => column.key)
+  const draft = { ...base, order: after }
+  if (!isDirty(board, draft)) return undefined
+  return { before: base.order, after, request: toUpdateRequest(org, board, draft) }
+}

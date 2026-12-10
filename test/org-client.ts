@@ -12,7 +12,12 @@ import {
 } from "@tanstack/react-query"
 import { Schema } from "effect"
 import { RequestFailed } from "../src/client/api.ts"
-import { draftOf, toUpdateRequest } from "../src/client/board/board-settings.ts"
+import {
+  type BoardDraft,
+  columnSave,
+  draftOf,
+  toUpdateRequest,
+} from "../src/client/board/board-settings.ts"
 import {
   createWrites,
   keepBoardReads,
@@ -381,6 +386,24 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     return saved
   }
 
+  /**
+   * A column drag on `board` as it shows now, as the board makes it, whose save the server answers
+   * with the status it gives; the board stores the settings of a save that succeeds.
+   */
+  const arrangeColumns = async (board: string, arrange: (draft: BoardDraft) => BoardDraft) => {
+    const save = columnSave(org, shownBoard(board), arrange)
+    if (save === undefined) throw new Error(`the drag on ${board} moves no column`)
+    const response = await postJson(call, cookie, "/api/boards/update", save.request)
+    if (response.status === 200) {
+      storeSavedBoard(
+        queryClient,
+        org,
+        Schema.decodeUnknownSync(SavedBoardResult)(await response.json()).board,
+      )
+    }
+    return response.status
+  }
+
   /** A new issue made with the composer of a column on `board` as it shows now. */
   const create = (
     board: string,
@@ -445,6 +468,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     place,
     create,
     saveSettings,
+    arrangeColumns,
     step,
     fail,
     settle,

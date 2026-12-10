@@ -1,13 +1,19 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  useIsMutating,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useSearchParams } from "wouter"
 import {
-  type Board,
   type BoardCard,
   type CardUpdateResult,
   DEFAULT_BOARD_ID,
   DEFAULT_BOARD_NAME,
   MAX_BOARDS,
+  type UpdateBoardRequest,
 } from "../../shared/api.ts"
 import {
   createCard,
@@ -46,16 +52,15 @@ import { BoardSwitcher, useBoardList } from "./BoardSwitcher.tsx"
 import { boardCommands } from "./board-commands.ts"
 import {
   type BoardDraft,
+  columnSave,
   draftOf,
   dropColumn,
-  isDirty,
   placeColumnAsIn,
   toUpdateRequest,
   withColumnOrder,
 } from "./board-settings.ts"
 import {
   createWrites,
-  editCached,
   moveWrites,
   orgQueue,
   orgViews,
@@ -277,7 +282,20 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // agree on the order of the cards they share. The cache holds the boards as the server has them.
   // A board that answered 404 is left out, since nothing may act on its last answer.
   const { views, writes: queued } = useOrgViews(org)
-  const live = views.boards.get(boardId)
+  // A settings save of this board on its way shows its column order, as a column drag's does. The
+  // cache takes the server's answer, so a save that fails leaves nothing to put back.
+  const arranging = useMutationState({
+    filters: { mutationKey: settingsKey, status: "pending" },
+    select: (mutation) => mutation.state.variables as UpdateBoardRequest | undefined,
+  }).findLast((request) => request?.board === boardId)
+  const projected = views.boards.get(boardId)
+  const live = useMemo(
+    () =>
+      projected === undefined || arranging === undefined
+        ? projected
+        : withColumnOrder(projected, arranging.columns),
+    [projected, arranging],
+  )
   const visible = (card: BoardCard) => matchesFilters(card, boardFilters, viewer.login)
   // Judged on the live board: a held board keeps showing a column that a settings save hid, and
   // with it the composer, which would hold the board for good.
@@ -472,9 +490,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     })
 
   /**
-   * `arrange` runs against the board as it is when the save starts, also for Undo and Retry, so
-   * they move only this column and never send back an order someone has changed since. `again`
-   * is the button that offers it once more when a pending save turns it away.
+   * `arrange` runs against the board's newest settings as the member sees them when the save
+   * starts, also for Undo and Retry, so they move only this column and never send back an order
+   * someone has changed since (`columnSave`). The board shows the order while the save is on its
+   * way, and the cache takes the server's answer. `again` is the button that offers it once more
+   * when a pending save turns it away.
    */
   const arrangeColumns = (
     key: string,
@@ -482,7 +502,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     kind: "move" | "undo",
     again: "Undo" | "Retry",
   ) => {
-    const current = queryClient.getQueryData<Board>(boardKey)
+    const current = boardNow()
     if (current === undefined) return
     if (settingsSavePending()) {
       stillSaving({ label: again, run: () => arrangeColumns(key, arrange, kind, again) })
@@ -501,17 +521,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       })
       return
     }
-    const base = draftOf(current)
-    const arranged = withColumnOrder(current, arrange(base).order)
-    const draft = { ...base, order: arranged.allColumns.map((column) => column.key) }
-    if (!isDirty(current, draft)) return
-    const title = arranged.allColumns.find((column) => column.key === key)?.title ?? key
+    const save = columnSave(org, current, arrange)
+    if (save === undefined) return
+    const title = current.allColumns.find((column) => column.key === key)?.title ?? key
     if (!navigator.onLine) {
       offlineNotice(`The ${title} column moves for everyone once you are back online.`)
     }
-    editCached<Board>(queryClient, boardKey, () => arranged)
     // The promise settles even once the page is gone, where mutate's callbacks would not run.
-    columnOrderSave.mutateAsync(toUpdateRequest(org, current, draft)).then(
+    columnOrderSave.mutateAsync(save.request).then(
       () =>
         toast({
           tone: "success",
@@ -525,7 +542,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                   run: () =>
                     arrangeColumns(
                       key,
-                      (latest) => placeColumnAsIn(latest, key, base.order),
+                      (latest) => placeColumnAsIn(latest, key, save.before),
                       "undo",
                       "Undo",
                     ),
@@ -533,7 +550,6 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
               }),
         }),
       (error: Error) => {
-        editCached<Board>(queryClient, boardKey, (latest) => withColumnOrder(latest, base.order))
         if (error instanceof RequestFailed && error.code === "board_changed") {
           toast({
             tone: "warning",
@@ -553,7 +569,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
             run: () =>
               arrangeColumns(
                 key,
-                (latest) => placeColumnAsIn(latest, key, draft.order),
+                (latest) => placeColumnAsIn(latest, key, save.after),
                 kind,
                 "Retry",
               ),

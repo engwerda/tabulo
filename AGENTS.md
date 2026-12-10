@@ -102,7 +102,8 @@ major version.
   next skip it (`panelCards`).
 - `src/client/board/board-settings.ts` owns the settings dialog's draft, its requests, and the
   rebase after a 409, and the column drag's order (`dropColumn`, `placeColumnAsIn`,
-  `withColumnOrder`).
+  `withColumnOrder`) and save (`columnSave`), which starts from the board's newest settings as the
+  member sees them.
 - `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
   moves, new issues, and Plan page placements (`OrgWrite`). A write keeps only the member's intent,
   such as a drop's neighbours or the top of a column, and the writes on their way when it was made
@@ -157,8 +158,8 @@ major version.
   reads in flight, whose answers predate the write. `editCached` keeps a cache's `dataUpdatedAt`, so
   the newest read stays known. A settings save stores the server's answer apart from the board's
   read (`storeSavedBoard`, `savedBoardQueryKey`), so the read keeps the settings it was listed
-  under. The one other cache edit is a column drag, which writes the new order before the save and
-  puts it back when the save fails.
+  under. A column drag edits no cache: the board shows the order of a settings save on its way until
+  the answer comes.
 - `moveWrites`, `createWrites`, and `placeWrites` in `board-sync.ts` share one mutation scope per
   organization (`placeScope`, whatever the spelling of its name), so the writes reach the server
   one at a time in the order made. `orgQueue` reads them from the mutation cache, which keeps
