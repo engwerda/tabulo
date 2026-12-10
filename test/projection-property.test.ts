@@ -246,7 +246,10 @@ const boardLayout = (board: Board, except: ReadonlySet<string>) =>
     ]),
   )
 
-/** A plan's lists, in order, with their ranks and points. */
+/**
+ * A plan's lists, in order, with their ranks and points, and how many issues each sprint holds
+ * that it does not list, unless an issue is left out of the comparison, which a sprint may count.
+ */
 const planLayout = (plan: Plan, except: ReadonlySet<string>) => {
   const lists = planLists(plan)
   const keys = (items: ReadonlyArray<BoardCard>) =>
@@ -259,6 +262,7 @@ const planLayout = (plan: Plan, except: ReadonlySet<string>) => {
     sprints: sprintLists(lists).map((list) => [
       `${list.sprint.name} ${list.sprint.state} ${list.sprint.endsOn}`,
       keys(list.items),
+      ...(except.size === 0 ? [`${list.unlisted} unlisted`] : []),
     ]),
   }
 }

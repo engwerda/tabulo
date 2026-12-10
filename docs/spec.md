@@ -659,7 +659,10 @@ confirmation, focused on Keep it, that says how many issues go back to the backl
 that this cannot be undone. A new sprint shows at once, marked Saving, and takes no issues until the
 server answers; a change, start, or deletion of a sprint shows at once too, and the sprint offers no
 other change while it is on its way. A sprint whose issues the plan leaves out, as when they closed
-before the plan's window or their repository is not on the board, says how many. A sprint write goes
+before the plan's window or their repository is not on the board, says how many. A settings save on
+its way that takes a repository off the board counts the sprint's issues there at once; one that
+puts a repository on the board lists its issues only once the plan reads itself again, and counts
+them until then. A sprint write goes
 in turn with the organization's other writes. When the server refuses one, as after someone deleted
 or changed the sprint, or started another sprint of the board, a notice says what happened and the
 plan shows the sprint as it is now; the page never sends the write again by itself. A placement

@@ -25,12 +25,15 @@ const FIELDS = { name: "Sprint 1", startsOn: "2026-11-09", endsOn: "2026-11-20" 
 /**
  * A member of acme whose default board shows api#1 to api#4, the first three in the backlog in
  * that order, api#4 New, with one planned sprint, `sprint`, which holds none of them, and the
- * client's reads of the board and its plan.
+ * client's reads of the board and its plan. acme/web, which the board does not show, has web#1.
  */
 const setUp = async () => {
   const forgejo = createFakeForgejo({
     orgs: [
-      acme([boardRepo("api", { id: API, issues: [1, 2, 3, 4].map((n) => boardIssue("api", n)) })]),
+      acme([
+        boardRepo("api", { id: API, issues: [1, 2, 3, 4].map((n) => boardIssue("api", n)) }),
+        boardRepo("web", { id: API + 1, issues: [boardIssue("web", 1)] }),
+      ]),
     ],
   })
   const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
@@ -333,6 +336,28 @@ describe("a sprint on its way", () => {
       sprints: [],
       backlog: ["api#2", "api#1", "api#3"],
     })
+  })
+
+  it("counts an issue whose repository a settings save on its way takes off the board", async () => {
+    const { client, sprint, ok } = await setUp()
+    await ok("/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number: 2,
+      fromSprint: null,
+      toSprint: sprint.id,
+      place: { _tag: "End", end: "bottom" },
+    })
+    await client.readPlan("default")
+
+    client.saveSettings("default", { repos: ["web"] })
+
+    const shown = client.views().plans.get("default")
+    expect(listsOf(shown)?.sprints).toEqual([["Sprint 1", []]])
+    expect(shown?.unlisted).toEqual({ [sprint.id]: 1 })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect((await client.fetchPlan("default")).unlisted).toEqual(shown?.unlisted)
   })
 
   it("leaves a start the server refuses for another active sprint unsent again, as it was", async () => {
