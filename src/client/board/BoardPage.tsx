@@ -538,7 +538,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       queryClient,
       org,
       () => startMove(undo, true),
-      (again) => stillSaving({ label: "Undo", run: again }, aboutCard(about)),
+      (again) => stillSaving({ label: "Undo", run: again }, aboutCard(about), navigator.onLine),
     )
 
   /**
@@ -552,16 +552,20 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   /**
    * `action` comes back on the notice, since the toast that offered it closes when clicked, and
-   * the notice takes the place of the toasts keyed `key`.
+   * the notice takes the place of the toasts keyed `key`. Offline, the writes wait until the
+   * member is back online, and so does the action.
    */
   const stillSaving = (
     action?: { readonly label: string; readonly run: () => void },
     key = COLUMN_ORDER_TOAST,
+    online = true,
   ) =>
     toast({
       tone: "info",
-      title: "The board is still being saved",
-      detail: "Try again once it is saved.",
+      title: online ? "The board is still being saved" : "You are offline",
+      detail: online
+        ? "Try again once it is saved."
+        : `${action?.label ?? "It"} works once you are back online and the board is saved.`,
       ...(action === undefined ? {} : { key, action }),
     })
 
