@@ -1197,11 +1197,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * have it: the client could not know its place (`placeUnknown`), or its own write made before the
    * drop failed or was saved without its place. A drop the client sent beside such an issue lands
    * where the member saw it only when a later write of the issue put it back there, so this judges
-   * which drops the client may send. A drop lands directly after the issue it names above it, or
-   * with none, directly before the one below, wherever the server has that issue, which is all
-   * this checks when the client could not know where a neighbour the drop names is, or the page
-   * showed a Retry nowhere. A write to an end, or an estimate, is checked against the issues
-   * directly around it.
+   * which drops the client may send. Where the client could not know where a neighbour the drop
+   * names is, or the page showed a Retry nowhere, only `expectBesideNamed` judges it. A write to an
+   * end, or an estimate, is checked against the issues directly around it.
    */
   const expectWhereSeen = async (write: OrgWrite, key: string) => {
     const where = seenAt.get(write)
@@ -1223,15 +1221,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     }
     const label = `event ${event}: ${key} on ${where.view.kind} ${where.view.board}`
     expect(at, label).not.toBe(-1)
-    const [after, before] = besideOf(write).map((each) =>
-      each === null ? null : (saved.get(each) ?? each),
+    const named = besideOf(write).flatMap((each) =>
+      each === null ? [] : [saved.get(each) ?? each],
     )
-    if (after != null && order.includes(after)) {
-      expect(order[at - 1], `${label}, directly after ${after}`).toBe(after)
-    } else if (after === null && before != null && order.includes(before)) {
-      expect(order[at + 1], `${label}, directly before ${before}`).toBe(before)
-    }
-    const named = [after, before].flatMap((each) => (each == null ? [] : [each]))
     if (named.some((each) => placeUnknown(write, each))) return
     for (const [seen, side] of [
       [where.above, -1],
@@ -1248,6 +1240,29 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         }
         expect(Math.sign(order.indexOf(neighbour) - at), `${label}, ${neighbour}`).toBe(side)
       }
+    }
+  }
+
+  /**
+   * Checks that a saved drop landed directly after the issue it names above it, or with none,
+   * directly before the one below, on a fresh read of the board or plan it was made on that lists
+   * both. The server ranks it there wherever it has that issue, so this holds also where the page
+   * could not know that issue's place.
+   */
+  const expectBesideNamed = async (write: OrgWrite, key: string) => {
+    const [after, before] = besideOf(write).map((each) =>
+      each === null ? null : (saved.get(each) ?? each),
+    )
+    if (after === undefined || write._tag === "Points") return
+    const view: ViewId = { kind: write._tag === "Place" ? "plan" : "board", board: write.board }
+    const order = await savedOrder(client, view, key)
+    const at = order.indexOf(key)
+    if (at === -1) return
+    const label = `event ${event}: ${key} on ${view.kind} ${view.board}`
+    if (after !== null && order.includes(after)) {
+      expect(order[at - 1], `${label}, directly after ${after}`).toBe(after)
+    } else if (after === null && before != null && order.includes(before)) {
+      expect(order[at + 1], `${label}, directly before ${before}`).toBe(before)
     }
   }
 
@@ -1609,6 +1624,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         created ?? writtenKey(write),
         new Set([...foreign, ...[...changedAt.keys()].filter((key) => changedFor(write, key))]),
       )
+    await expectBesideNamed(write, created ?? writtenKey(write))
     if (!besideChanged) await expectWhereSeen(write, created ?? writtenKey(write))
     await expectBesideInColumn(write, request)
     // A write to an end lands there on the board as the server has it.
