@@ -21,7 +21,10 @@ type CardComposerProps = {
    */
   readonly sending: boolean
   readonly onCreate: (repo: string, title: string) => void
+  /** Closes the composer and keeps the title for next time, as Escape does. */
   readonly onClose: () => void
+  /** Throws the title away and closes the composer. */
+  readonly onDiscard: () => void
 }
 
 /** An inline form at the top of a column that creates issues one after another. */
@@ -35,6 +38,7 @@ export const CardComposer = ({
   sending,
   onCreate,
   onClose,
+  onDiscard,
 }: CardComposerProps) => {
   const input = useRef<HTMLTextAreaElement>(null)
   const repoSelect = useRef<HTMLSelectElement>(null)
@@ -137,18 +141,15 @@ export const CardComposer = ({
         <div className="ml-auto flex items-center gap-2">
           {/*
             Escape closes and keeps the title for next time; this button throws it away, but not
-            while the new issue is on its way, whose title a failure leaves here to send again.
+            while the new issue is on its way, whose title a failure leaves here to send again:
+            then it closes as Escape does, which a touch screen has no key for.
           */}
           <button
             type="button"
-            disabled={sending}
-            onClick={() => {
-              onTitleChange("")
-              onClose()
-            }}
+            onClick={sending ? onClose : onDiscard}
             className={`${buttonClass.ghost} h-7 px-2 text-xs pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-sm`}
           >
-            {title.trim() === "" ? "Cancel" : "Discard"}
+            {sending ? "Close" : title.trim() === "" ? "Cancel" : "Discard"}
           </button>
           <button
             type="submit"

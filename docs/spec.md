@@ -274,8 +274,9 @@ the board.
     whatever the member chose in another composer since. When the board no longer takes that
     repository, the composer asks for one. When that board no longer shows the column, or is gone,
     or the server refused the issue because the board hides its column, the notice says so and
-    offers no Edit. Sending from the composer takes the notice away. While a new issue from a
-    composer is on its way, the composer cannot discard the title; Escape closes it and keeps it.
+    offers no Edit. Sending from the composer, or discarding its title, takes the notice away. While
+    a new issue from a composer is on its way, the composer cannot discard the title: its Discard
+    button becomes Close, which closes it and keeps the title, as Escape does.
   - **Privacy.** Ranks span repositories that different users can read, so the ranks a user sees
     can show that cards they cannot read lie between two of theirs, though never which issues
     those are.

@@ -18,6 +18,7 @@ import {
   composerRequests,
   composerTitles,
   createFailedNotice,
+  discardTitle,
   dismissCreateFailure,
   editOnBoard,
   keepCreateFailure,
@@ -176,6 +177,18 @@ export const useComposer = (org: string, board: string) => {
       return null
     }
     const here = at(column)
+    const close = () => {
+      const from = opener.current
+      setComposing(null)
+      requestAnimationFrame(() =>
+        (from?.isConnected
+          ? from
+          : document.querySelector<HTMLElement>(
+              `button[aria-label="New issue in ${CSS.escape(columnTitle(shown.board, column))}"]`,
+            )
+        )?.focus(),
+      )
+    }
     return (
       <CardComposer
         key={column}
@@ -190,17 +203,10 @@ export const useComposer = (org: string, board: string) => {
           setRememberedRepo(repo)
           rememberedComposerRepo.write(org, repo)
         }}
-        onClose={() => {
-          const from = opener.current
-          setComposing(null)
-          requestAnimationFrame(() =>
-            (from?.isConnected
-              ? from
-              : document.querySelector<HTMLElement>(
-                  `button[aria-label="New issue in ${CSS.escape(columnTitle(shown.board, column))}"]`,
-                )
-            )?.focus(),
-          )
+        onClose={close}
+        onDiscard={() => {
+          discardTitle(here)
+          close()
         }}
         onCreate={(repo, title) => {
           setChosenRepo(repo)

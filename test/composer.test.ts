@@ -7,7 +7,10 @@ import {
   askComposer,
   composerTitles,
   createFailedNotice,
+  discardTitle,
+  dismissCreateFailure,
   editOnBoard,
+  keepCreateFailure,
   showingBoard,
   takeComposerRequest,
 } from "../src/client/board/composer.ts"
@@ -75,6 +78,22 @@ describe("the titles typed in composers", () => {
 
     expect(seen).toEqual(["Fix the login"])
     expect(composerTitles.read(at)).toBe("Fix the login page")
+  })
+})
+
+describe("Discard of a title", () => {
+  it("takes back the notice that its new issue was not created, whose Edit has nothing to open", () => {
+    // Round 17: the notice stayed, and its Edit opened an empty composer.
+    const at = { org: "acme", board: "default", column: "todo" }
+    composerTitles.edit(at, () => "Fix the login")
+    const shown = new Set(["todo", "Status/Blocked"])
+    for (const column of shown) keepCreateFailure({ ...at, column }, () => shown.delete(column))
+
+    discardTitle(at)
+
+    expect(composerTitles.read(at)).toBe("")
+    expect([...shown]).toEqual(["Status/Blocked"])
+    dismissCreateFailure({ ...at, column: "Status/Blocked" })
   })
 })
 

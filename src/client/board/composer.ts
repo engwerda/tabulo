@@ -84,6 +84,15 @@ export const keepCreateFailure = (at: ComposerAt, dismiss: () => void) => {
 }
 
 /**
+ * Throws away the title typed at `at`, as Discard does, and with it the notice that its new issue
+ * was not created, whose Edit would open an empty composer.
+ */
+export const discardTitle = (at: ComposerAt) => {
+  composerTitles.edit(at, () => "")
+  dismissCreateFailure(at)
+}
+
+/**
  * What a failed new issue's Edit asks its board for: the composer it was made in, with the
  * repository it went to, which the draft keeps whatever the member chose in another composer.
  */
