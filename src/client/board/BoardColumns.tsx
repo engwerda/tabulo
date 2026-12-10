@@ -270,6 +270,8 @@ const GRIP_INSTRUCTIONS =
 
 type BoardColumnsProps = {
   readonly board: Board
+  /** The columns whose cards the board's read did not list, which say so when empty. */
+  readonly unloaded: ReadonlySet<string>
   /** Cards that pass the filters. Moves are computed against every card of the board. */
   readonly visible: (card: BoardCard) => boolean
   readonly filtered: boolean
@@ -296,6 +298,7 @@ type BoardColumnsProps = {
 
 export const BoardColumns = ({
   board,
+  unloaded,
   visible,
   filtered,
   viewer,
@@ -833,7 +836,11 @@ export const BoardColumns = ({
                   >
                     {isComposing && <li>{composer}</li>}
                     {cards.length === 0 && !isComposing && (
-                      <EmptyColumn filtered={filtered && all.length > 0} column={column} />
+                      <EmptyColumn
+                        filtered={filtered && all.length > 0}
+                        loading={unloaded.has(column.key)}
+                        column={column}
+                      />
                     )}
                     {items.map((item) => {
                       const card = cardsByKey.get(item)

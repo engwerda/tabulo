@@ -11,6 +11,7 @@ import {
   NO_HOLD,
   nextHold,
   panelCards,
+  unloadedColumns,
 } from "../src/client/board/board-view.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
 import { NeighbourNotSaved, notSavedBeside, undoMove } from "../src/client/board/writes.ts"
@@ -1763,6 +1764,33 @@ describe("a write made after a settings save on its way", () => {
 
     expect(await client.online()).toMatchObject([fulfilled, fulfilled])
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/issues", "/api/boards/delete"])
+  })
+})
+
+describe("a board that shows what its own read did not list", () => {
+  it("says its empty columns have not loaded yet, until the board reads them", async () => {
+    const { client, boardOver } = await session([
+      repo("mobile", MOBILE, [issue("mobile", 53)]),
+      repo("web", WEB, [issue("web", 5, REVIEW)]),
+    ])
+    const narrow = await boardOver("Mobile", ["mobile"], [REVIEW])
+    await client.readBoard(narrow)
+    const read = () => client.queryClient.getQueryData<Board>(boardQueryKey("acme", narrow))
+    const unloaded = () => [...unloadedColumns(client.views().boards.get(narrow), read())]
+    expect(unloaded()).toEqual([])
+
+    // A save that shows Review waits: only Review's cards are unknown.
+    client.saveSettings(narrow, { hidden: [] })
+    expect(unloaded()).toEqual([REVIEW])
+    // One that also adds web: every column's are.
+    client.saveSettings(narrow, { repos: ["mobile", "web"], hidden: [] })
+    const columns = client.views().boards.get(narrow)?.columns.map((each) => each.key)
+    expect(columns).toContain(REVIEW)
+    expect(unloaded()).toEqual(columns)
+
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    await client.readBoard(narrow)
+    expect(unloaded()).toEqual([])
   })
 })
 

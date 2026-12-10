@@ -265,12 +265,26 @@ export const PlanDivider = ({ id }: { id: string }) => {
   )
 }
 
-export const EmptyColumn = ({ filtered, column }: { filtered: boolean; column: BoardColumn }) => (
+/**
+ * What an empty column says: that the filters hide its cards, that its cards have not loaded yet
+ * (`loading`), or that it holds none.
+ */
+export const EmptyColumn = ({
+  filtered,
+  loading,
+  column,
+}: {
+  readonly filtered: boolean
+  readonly loading: boolean
+  readonly column: BoardColumn
+}) => (
   <li className="px-3 py-5 text-center text-xs text-zinc-600 dark:text-zinc-400">
     {filtered
       ? "No cards match the filters"
-      : column._tag === "Done"
-        ? "Nothing closed recently"
-        : "No cards"}
+      : loading
+        ? "The cards have not loaded yet"
+        : column._tag === "Done"
+          ? "Nothing closed recently"
+          : "No cards"}
   </li>
 )

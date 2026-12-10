@@ -75,6 +75,7 @@ import {
   readFilters,
   sameKeys,
   settingsMutationKey,
+  unloadedColumns,
   withFilter,
 } from "./board-view.ts"
 import { CardComposer } from "./CardComposer.tsx"
@@ -255,8 +256,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const writeKey = boardWriteKey(org)
   // A refetch that lands during a drag or before a write is stored would undo it on screen.
   const moving = useIsMutating({ mutationKey: writeKey }) > 0
-  // Any settings save of the organization, also one from a dialog that already closed. Only one
-  // runs at a time: a second would carry the version the first replaced and answer 409.
+  // Any settings save of the organization, also one from a dialog that already closed. Saves go one
+  // at a time in the organization's queue; a second made while the first waits names the version
+  // the first makes, so it answers 409 if the first failed.
   const settingsKey = settingsMutationKey(org)
   const savingSettings = useIsMutating({ mutationKey: settingsKey }) > 0
   const settingsSavePending = () => queryClient.isMutating({ mutationKey: settingsKey }) > 0
@@ -655,6 +657,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   )
   const canCreate = data?.viewerCanArrange === true && creatableRepos.length > 0
   const firstCreatable = data?.columns.find((column) => column._tag !== "Done")
+  // The columns whose cards the board's own read did not list: every column while the board shows
+  // a repository that read did not read, as while a save that adds one waits, and a column that
+  // read hid. Empty, they have not loaded yet rather than hold no cards.
+  const unloaded = unloadedColumns(data, board.data)
 
   const selectedCard =
     selectedRef === null || data === undefined
@@ -836,7 +842,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (data === undefined) return
     // The dialog would start from the version that the pending save replaces.
     if (settingsSavePending()) {
-      stillSaving()
+      stillSaving({ label: "Edit board", run: () => editBoard(focus) }, undefined, navigator.onLine)
       return
     }
     // The board's newest settings, which a read of its plan may have brought.
@@ -1238,6 +1244,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
             <div ref={columnsArea.ref} {...columnsArea.handlers} className="min-h-0 flex-1">
               <BoardColumns
                 board={data}
+                unloaded={unloaded}
                 saving={saving}
                 panelOpen={selectedCard !== undefined}
                 visible={visible}

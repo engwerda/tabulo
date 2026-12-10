@@ -235,6 +235,14 @@ export const BoardSettingsDialog = ({
       close()
       return
     }
+    // Offline, the save waits, as a column drag's does, and the notice says so.
+    if (!navigator.onLine) {
+      toast({
+        tone: "info",
+        title: "You are offline",
+        detail: `${base.board.name} is saved for everyone once you are back online.`,
+      })
+    }
     writes.update.mutateAsync(toUpdateRequest(org, base, draft)).then(
       (saved) => {
         toast({ tone: "success", title: `Saved ${saved.name}` })
