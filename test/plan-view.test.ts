@@ -135,6 +135,7 @@ const queuedPlans = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<Pla
     {
       boards: new Map(),
       plans: new Map([...plans].map(([id, plan]) => [id, { data: plan, readAt: 1 }] as const)),
+      saved: new Map(),
     },
     { ...NO_WRITES, pending: writes },
   ).plans

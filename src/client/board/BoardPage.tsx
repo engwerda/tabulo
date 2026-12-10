@@ -511,62 +511,60 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     }
     editCached<Board>(queryClient, boardKey, () => arranged)
     // The promise settles even once the page is gone, where mutate's callbacks would not run.
-    columnOrderSave
-      .mutateAsync({ request: toUpdateRequest(org, current, draft), order: draft.order })
-      .then(
-        () =>
+    columnOrderSave.mutateAsync(toUpdateRequest(org, current, draft)).then(
+      () =>
+        toast({
+          tone: "success",
+          title: kind === "undo" ? `Moved the ${title} column back` : `Moved the ${title} column`,
+          key: COLUMN_ORDER_TOAST,
+          ...(kind === "undo"
+            ? {}
+            : {
+                action: {
+                  label: "Undo",
+                  run: () =>
+                    arrangeColumns(
+                      key,
+                      (latest) => placeColumnAsIn(latest, key, base.order),
+                      "undo",
+                      "Undo",
+                    ),
+                },
+              }),
+        }),
+      (error: Error) => {
+        editCached<Board>(queryClient, boardKey, (latest) => withColumnOrder(latest, base.order))
+        if (error instanceof RequestFailed && error.code === "board_changed") {
           toast({
-            tone: "success",
-            title: kind === "undo" ? `Moved the ${title} column back` : `Moved the ${title} column`,
+            tone: "warning",
+            title: "Someone changed the board meanwhile",
+            detail: "The columns did not move. The board has been reloaded; try again.",
             key: COLUMN_ORDER_TOAST,
-            ...(kind === "undo"
-              ? {}
-              : {
-                  action: {
-                    label: "Undo",
-                    run: () =>
-                      arrangeColumns(
-                        key,
-                        (latest) => placeColumnAsIn(latest, key, base.order),
-                        "undo",
-                        "Undo",
-                      ),
-                  },
-                }),
-          }),
-        (error: Error) => {
-          editCached<Board>(queryClient, boardKey, (latest) => withColumnOrder(latest, base.order))
-          if (error instanceof RequestFailed && error.code === "board_changed") {
-            toast({
-              tone: "warning",
-              title: "Someone changed the board meanwhile",
-              detail: "The columns did not move. The board has been reloaded; try again.",
-              key: COLUMN_ORDER_TOAST,
-            })
-            return
-          }
-          toast({
-            tone: "error",
-            title: `Could not move the ${title} column`,
-            detail: error.message,
-            key: COLUMN_ORDER_TOAST,
-            action: {
-              label: "Retry",
-              run: () =>
-                arrangeColumns(
-                  key,
-                  (latest) => placeColumnAsIn(latest, key, draft.order),
-                  kind,
-                  "Retry",
-                ),
-            },
           })
-        },
-      )
+          return
+        }
+        toast({
+          tone: "error",
+          title: `Could not move the ${title} column`,
+          detail: error.message,
+          key: COLUMN_ORDER_TOAST,
+          action: {
+            label: "Retry",
+            run: () =>
+              arrangeColumns(
+                key,
+                (latest) => placeColumnAsIn(latest, key, draft.order),
+                kind,
+                "Retry",
+              ),
+          },
+        })
+      },
+    )
   }
 
   const create = useMutation({
-    ...createWrites(queryClient, org, createCard),
+    ...createWrites(queryClient, org, createCard, { board: fetchBoard, plan: fetchPlan }),
     onSuccess: ({ card, orderSaved }) => {
       storeBoardCard(queryClient, org, card)
       toast({
@@ -857,27 +855,24 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (data === undefined || settingsSavePending()) return
     const failed = new Set(failures.map((failure) => failure.repo.toLowerCase()))
     const loading = data.board.repos.filter((repo) => !failed.has(repo.toLowerCase()))
-    repoRemoval.mutate(
-      { request: toUpdateRequest(org, data, { ...draftOf(data), repos: loading }) },
-      {
-        onSuccess: (saved) =>
+    repoRemoval.mutate(toUpdateRequest(org, data, { ...draftOf(data), repos: loading }), {
+      onSuccess: (saved) =>
+        toast({
+          tone: "success",
+          title: `Removed ${failures.length === 1 ? failures[0]?.repo : `${failures.length} repositories`} from ${saved.name}`,
+        }),
+      onError: (error) => {
+        if (error instanceof RequestFailed && error.code === "board_changed") {
           toast({
-            tone: "success",
-            title: `Removed ${failures.length === 1 ? failures[0]?.repo : `${failures.length} repositories`} from ${saved.name}`,
-          }),
-        onError: (error) => {
-          if (error instanceof RequestFailed && error.code === "board_changed") {
-            toast({
-              tone: "warning",
-              title: "Someone changed the board meanwhile",
-              detail: "Nothing was removed. The board has been reloaded; try again.",
-            })
-          } else {
-            toast({ tone: "error", title: "Could not change the board", detail: error.message })
-          }
-        },
+            tone: "warning",
+            title: "Someone changed the board meanwhile",
+            detail: "Nothing was removed. The board has been reloaded; try again.",
+          })
+        } else {
+          toast({ tone: "error", title: "Could not change the board", detail: error.message })
+        }
       },
-    )
+    })
   }
   const clearFilters = () =>
     setParams(

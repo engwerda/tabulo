@@ -7,6 +7,7 @@ import {
   withBoardCard,
   withBoardCards,
 } from "../plan/plan-view.ts"
+import { columnsInOrder } from "./board-settings.ts"
 import {
   type MovePlacement,
   movedCard,
@@ -21,6 +22,7 @@ import {
   type CreateWrite,
   type MoveWrite,
   type OrgQueue,
+  type OrgWrite,
   type PlaceWrite,
   refusal,
   withSavedKeys,
@@ -29,10 +31,14 @@ import {
 /** A board or plan as the server last answered it, and when it read it (`dataUpdatedAt`). */
 export type Read<A> = { readonly data: A; readonly readAt: number }
 
-/** What the client holds of an organization: its cached boards and plans, by board id. */
+/**
+ * What the client holds of an organization, by board id: its cached boards and plans, each listed
+ * under the settings it holds, and the settings the server answered the member's saves with.
+ */
 export type OrgReads = {
   readonly boards: ReadonlyMap<string, Read<Board>>
   readonly plans: ReadonlyMap<string, Read<Plan>>
+  readonly saved: ReadonlyMap<string, Read<SavedBoard>>
 }
 
 /** The organization's cached boards and plans as they show, by board id. */
@@ -87,8 +93,10 @@ type Settings = {
 }
 
 /**
- * Each board's settings as the newest read of them has them, by board id: the read, of the board
- * or its plan, whose settings have the highest version. A tie keeps the board's.
+ * Each board's newest settings, by board id: those with the highest version that a read of the
+ * board or its plan, or the answer to a save of them, has. A tie keeps the board's read. Saved
+ * settings lay out the columns of the newest read by their order, and keep its failed repositories
+ * that they still name.
  */
 const newestSettings = (reads: OrgReads) => {
   const newest = new Map<string, Settings>()
@@ -104,7 +112,32 @@ const newestSettings = (reads: OrgReads) => {
   for (const [id, { data }] of reads.plans) {
     take(id, { saved: data.board, allColumns: data.columns, failedRepos: data.failedRepos })
   }
+  for (const [id, { data: saved }] of reads.saved) {
+    const read = newest.get(id)
+    if (read === undefined) continue
+    const repos = new Set(saved.repos.map((name) => name.toLowerCase()))
+    take(id, {
+      saved,
+      allColumns: columnsInOrder(read.allColumns, saved.columns),
+      failedRepos: read.failedRepos.filter((failure) => repos.has(failure.repo.toLowerCase())),
+    })
+  }
   return newest
+}
+
+/**
+ * Whether the read that `write` resolves its place from lists every issue that the board's newest
+ * settings show there: the read of the board it was made on, or of that board's plan for a
+ * placement, listed under those settings. A read under older settings may leave out the issues of
+ * a repository or column they added, and a plan read never lists recently closed issues. Another
+ * board's read does not count, since it may predate the change. True when the read is not cached.
+ */
+export const covers = (reads: OrgReads, write: OrgWrite): boolean => {
+  const read = write._tag === "Place" ? reads.plans.get(write.board) : reads.boards.get(write.board)
+  const newest = newestSettings(reads).get(write.board)
+  return (
+    read === undefined || newest === undefined || read.data.board.version >= newest.saved.version
+  )
 }
 
 /** `board` with `settings` in place of its own when they are newer, which decide what it shows. */
@@ -260,14 +293,19 @@ const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrit
  * resolves its place from when its turn comes, and that Undo takes its rank from.
  *
  * One projection serves every board and plan, so they agree on the issues they share. A board and
- * its plan show by the board's newest settings that a read of either has: its repositories, its
- * columns, and those it hides, so a write the member makes goes where those settings show, and a
- * write made before them that they no longer take is refused (`refusal`). Each issue shows on
- * every board and plan as the newest read that lists it has it, by the rules that place an answer
+ * its plan show by the board's newest settings that a read of either, or the answer to a save,
+ * has: its repositories, its columns, and those it hides, so a write the member makes goes where
+ * those settings show, and a write made before them that they no longer take is refused
+ * (`refusal`). Each read keeps the settings it was listed under, which say what it lists: a board
+ * read lists the open and recently closed issues of its repositories in the columns it shows, a
+ * plan read the open issues of its repositories. So a write resolves its place only from a read of
+ * the board or plan it was made on that was listed under the newest settings (`covers`), and when
+ * its turn comes and that read is older, its board or plan is read first. Each issue shows on every
+ * board and plan as the newest read that lists it has it, by the rules that place an answer
  * (`withCards`, `withBoardCards`): its fields, its plan, its column, and whether a board or plan
- * shows it at all. An issue that a newer read leaves out, though that read would show it
- * as the newest read that lists it has it, shows nowhere until a read lists it: someone moved or
- * closed it since, and no read has shown where it went, so no write names it as a neighbour.
+ * shows it at all. An issue that a newer read leaves out, though that read would show it as the
+ * newest read that lists it has it, shows nowhere until a read lists it: someone moved or closed it
+ * since, and no read has shown where it went, so no write names it as a neighbour.
  *
  * Then each write in turn names its neighbours on the board or plan it was made on, as the writes
  * before it leave it, and is ranked once among every plan the client knows, as the server ranks

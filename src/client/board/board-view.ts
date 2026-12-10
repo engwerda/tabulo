@@ -13,9 +13,16 @@ export const everyBoardQueryKey = (org: string) => ["board", org.toLowerCase()] 
 export const boardQueryKey = (org: string, board: string) =>
   [...everyBoardQueryKey(org), board] as const
 
+/**
+ * A board's settings as the server answered the member's last save of them. The board's read keeps
+ * the settings it was listed under, so it says which issues its listing covers.
+ */
+export const savedBoardQueryKey = (org: string, board: string) =>
+  [...everyBoardQueryKey(org), "saved", board] as const
+
 export const boardListQueryKey = (org: string) => ["boards", org] as const
 
-/** The organization's cached boards, without its plans, whose keys run one longer. */
+/** The organization's cached boards, without its plans and saved settings, whose keys run longer. */
 export const everyBoardOnly = (org: string) => ({
   queryKey: everyBoardQueryKey(org),
   predicate: ({ queryKey }: { readonly queryKey: ReadonlyArray<unknown> }) =>

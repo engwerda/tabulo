@@ -1,7 +1,6 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
-import { applySavedBoard } from "../src/client/board/board-settings.ts"
-import { editCached } from "../src/client/board/board-sync.ts"
+import { storeSavedBoard } from "../src/client/board/board-sync.ts"
 import {
   boardQueryKey,
   boardWriteKey,
@@ -1035,9 +1034,7 @@ describe("a move to the top of a column on its way while the board's settings ar
       hidden: [],
       dropUnreadable: false,
     })
-    editCached<Board>(client.queryClient, boardQueryKey("acme", triage), (current) =>
-      applySavedBoard(current, saved.board),
-    )
+    storeSavedBoard(client.queryClient, "acme", saved.board)
     expect(column(client.views().boards.get(triage))).toEqual(["api#71", "api#85"])
     expect(column(client.views().boards.get("default"))).toEqual(["mobile#54", "api#71", "api#85"])
 
@@ -1429,5 +1426,123 @@ describe("a board whose settings a newer read has", () => {
       "The board no longer shows the Review column",
     )
     expect(client.sent).toEqual([])
+  })
+})
+
+describe("a write made on a board whose listing is older than its newest settings", () => {
+  it("goes first on a board that a settings save widened, as the server lists the board", async () => {
+    // Round 12: web#59 was first in Todo on the default board. A settings save added web to a
+    // board over mobile, and while the board's read after the save was loading, the member created
+    // an issue there. It went before mobile#60, behind web#59.
+    const { client, boardOver, order } = await session([
+      repo("mobile", MOBILE, [issue("mobile", 60)]),
+      repo("web", WEB, [issue("web", 59)]),
+    ])
+    await order(["acme/web#59", "acme/mobile#60"])
+    const narrow = await boardOver("Mobile", ["mobile"])
+    await client.readBoard("default")
+    await client.readBoard(narrow)
+    await client.saveSettings(narrow, { repos: ["mobile", "web"] })
+    expect(client.views().boards.get(narrow)?.board.repos).toEqual(["mobile", "web"])
+    client.create(narrow, { repo: "mobile", title: "First on the wider board", column: "todo" })
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/web#59" })
+    expect(column(await client.fetchBoard(narrow))).toEqual(["mobile#61", "web#59", "mobile#60"])
+  })
+
+  it("does not take the order from another board's read, which predates the settings save", async () => {
+    // The default board's read lists web, but web#58 went first after it.
+    const { client, boardOver, order, ok } = await session([
+      repo("mobile", MOBILE, [issue("mobile", 60)]),
+      repo("web", WEB, [issue("web", 58), issue("web", 59)]),
+    ])
+    await order(["acme/web#59", "acme/mobile#60"])
+    const narrow = await boardOver("Mobile", ["mobile"])
+    await client.readBoard("default")
+    await client.readBoard(narrow)
+    await ok("/api/plan/place", {
+      org: "acme",
+      repo: "web",
+      number: 58,
+      fromSprint: null,
+      toSprint: null,
+      afterKey: null,
+      beforeKey: "acme/web#59",
+    })
+    await client.saveSettings(narrow, { repos: ["mobile", "web"] })
+    client.create(narrow, { repo: "mobile", title: "First on the wider board", column: "todo" })
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/web#58" })
+    expect(column(await client.fetchBoard(narrow))).toEqual([
+      "mobile#61",
+      "web#58",
+      "web#59",
+      "mobile#60",
+    ])
+  })
+
+  it("goes first in Done on a board whose wider settings only the Plan page read", async () => {
+    // Round 12: the Plan page read a board that now also covers web, whose recently closed issues
+    // only a board read lists. Back on the board offline, the card menu moved mobile#45 to the top
+    // of Done, which sent mobile#51 as its neighbour, behind web#54.
+    const { client, boardOver, ok } = await session([
+      repo("mobile", MOBILE, [issue("mobile", 45), issue("mobile", 51, "done")]),
+      repo("web", WEB, [issue("web", 5), issue("web", 54, "done")]),
+    ])
+    // A closed issue takes its place in Done with a move within the column.
+    const rankInDone = (name: string, number: number, beforeKey: string | null) =>
+      ok("/api/board/move", {
+        org: "acme",
+        repo: name,
+        number,
+        fromColumn: "done",
+        toColumn: "done",
+        afterKey: null,
+        beforeKey,
+      })
+    await rankInDone("mobile", 51, null)
+    await rankInDone("web", 54, "acme/mobile#51")
+    const narrow = await boardOver("Mobile", ["mobile"])
+    const { board } = await client.readBoard(narrow)
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: narrow,
+      version: board.version,
+      name: board.name,
+      repos: ["mobile", "web"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readPlan(narrow)
+    expect(client.views().boards.get(narrow)?.board.repos).toEqual(["mobile", "web"])
+    client.move(narrow, toTop("acme/mobile#45", "done"))
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/web#54" })
+    expect(column(await client.fetchBoard(narrow), "done")).toEqual([
+      "mobile#45",
+      "web#54",
+      "mobile#51",
+    ])
+  })
+
+  it("goes first in the backlog of a plan whose board a settings save widened", async () => {
+    const { client, boardOver, order } = await session([
+      repo("mobile", MOBILE, [issue("mobile", 45), issue("mobile", 46)]),
+      repo("web", WEB, [issue("web", 5)]),
+    ])
+    await order(["acme/web#5", "acme/mobile#46"])
+    const narrow = await boardOver("Mobile", ["mobile"])
+    await client.readBoard(narrow)
+    await client.readPlan(narrow)
+    await client.saveSettings(narrow, { repos: ["mobile", "web"] })
+    client.place(narrow, { key: "acme/mobile#45", target: { _tag: "End", end: "top" } })
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/web#5" })
+    expect(backlogOf(await client.fetchPlan(narrow))).toEqual(["mobile#45", "web#5", "mobile#46"])
   })
 })

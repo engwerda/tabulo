@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 import {
-  applySavedBoard,
   type BoardDraft,
   columnRows,
   describeFields,
@@ -18,6 +17,8 @@ import {
   toUpdateRequest,
   withColumnOrder,
 } from "../src/client/board/board-settings.ts"
+import { project } from "../src/client/board/projection.ts"
+import { NO_WRITES } from "../src/client/board/writes.ts"
 import type { Board, BoardCard, BoardColumn, SavedBoard } from "../src/shared/api.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
@@ -408,7 +409,7 @@ describe("rebaseDraft after someone else saved first", () => {
   })
 })
 
-describe("applySavedBoard", () => {
+describe("a board once the server answers a save of its settings", () => {
   const card = (key: string, column: string, repo = "web"): BoardCard => ({
     key: `acme/${repo}#${key}`,
     repo,
@@ -428,59 +429,88 @@ describe("applySavedBoard", () => {
     plan: null,
     readOnlyReason: null,
   })
+  const repos = ["web", "mobile", "docs"]
   const loaded: Board = {
     org: "acme",
-    board: saved(),
+    board: saved({ repos }),
     viewerCanArrange: true,
     columns: [TODO, PROGRESS, REVIEW, DONE],
     allColumns: [TODO, PROGRESS, REVIEW, DONE],
     cards: [card("1", "todo"), card("2", "done"), card("3", "Status/Review", "mobile")],
-    failedRepos: [{ repo: "mobile", message: "Forgejo answered 500" }],
+    failedRepos: [{ repo: "docs", message: "Forgejo answered 500" }],
   }
+  /** `read` as every view shows it once the server answered a save with `answer`. */
+  const shownAfter = (read: Board, answer: SavedBoard) =>
+    project(
+      {
+        boards: new Map([[read.board.id, { data: read, readAt: 1 }]]),
+        plans: new Map(),
+        saved: new Map([[answer.id, { data: answer, readAt: 2 }]]),
+      },
+      NO_WRITES,
+    ).boards.get(read.board.id)
 
   it("hides a column and its cards and orders the columns at once", () => {
-    const next = saved({ hidden: ["done"], version: 5 })
-    const shown = applySavedBoard(loaded, next, [
+    const next = saved({
+      repos,
+      columns: ["done", "todo", "Status/In Progress", "Status/Review"],
+      hidden: ["done"],
+      version: 5,
+    })
+    const shown = shownAfter(loaded, next)
+    expect(shown?.board).toBe(next)
+    expect(keys(shown?.allColumns ?? [])).toEqual([
       "done",
       "todo",
       "Status/In Progress",
       "Status/Review",
     ])
-    expect(shown.board).toBe(next)
-    expect(keys(shown.allColumns)).toEqual(["done", "todo", "Status/In Progress", "Status/Review"])
-    expect(keys(shown.columns)).toEqual(["todo", "Status/In Progress", "Status/Review"])
-    expect(shown.cards.map((each) => each.number)).toEqual([1, 3])
+    expect(keys(shown?.columns ?? [])).toEqual(["todo", "Status/In Progress", "Status/Review"])
+    expect(shown?.cards.map((each) => each.number)).toEqual([1, 3])
   })
 
-  it("drops the cards and failures of removed repositories and keeps the order by default", () => {
-    const shown = applySavedBoard(loaded, saved({ repos: ["web"], version: 5 }))
-    expect(keys(shown.columns)).toEqual(keys(loaded.columns))
-    expect(shown.cards.map((each) => each.number)).toEqual([1, 2])
-    expect(shown.failedRepos).toEqual([])
+  it("drops the cards and failures of removed repositories and keeps the order", () => {
+    const shown = shownAfter(loaded, saved({ repos: ["web"], version: 5 }))
+    expect(keys(shown?.columns ?? [])).toEqual(keys(loaded.columns))
+    expect(shown?.cards.map((each) => each.number)).toEqual([1, 2])
+    expect(shown?.failedRepos).toEqual([])
   })
 
   it("keeps a column that appeared after the order was arranged, after the column it follows", () => {
     const grown = { ...loaded, columns: [TODO, BLOCKED, PROGRESS, REVIEW, DONE] }
     const now = { ...grown, allColumns: grown.columns }
-    const shown = applySavedBoard(now, saved({ version: 5 }), [
-      "done",
-      "todo",
-      "Status/In Progress",
-      "Status/Review",
-    ])
+    const shown = shownAfter(
+      now,
+      saved({
+        repos,
+        columns: ["done", "todo", "Status/In Progress", "Status/Review"],
+        version: 5,
+      }),
+    )
     const expected = ["done", "todo", "Status/Blocked", "Status/In Progress", "Status/Review"]
-    expect(keys(shown.allColumns)).toEqual(expected)
-    expect(keys(shown.columns)).toEqual(expected)
+    expect(keys(shown?.allColumns ?? [])).toEqual(expected)
+    expect(keys(shown?.columns ?? [])).toEqual(expected)
   })
 
   it("shows a column that was hidden, whose cards come with the next read", () => {
     const hiding = {
       ...loaded,
       columns: [TODO, PROGRESS, REVIEW],
-      board: saved({ hidden: ["done"] }),
+      board: saved({ repos, hidden: ["done"] }),
+      cards: loaded.cards.filter((each) => each.column !== "done"),
     }
-    const shown = applySavedBoard(hiding, saved({ hidden: [], version: 5 }))
-    expect(keys(shown.columns)).toEqual(["todo", "Status/In Progress", "Status/Review", "done"])
+    const shown = shownAfter(hiding, saved({ repos, hidden: [], version: 5 }))
+    expect(keys(shown?.columns ?? [])).toEqual([
+      "todo",
+      "Status/In Progress",
+      "Status/Review",
+      "done",
+    ])
+    expect(shown?.cards.map((each) => each.number)).toEqual([1, 3])
+  })
+
+  it("shows the board's read where the read is as new as the answer", () => {
+    expect(shownAfter(loaded, saved({ repos: ["web"] }))).toBe(loaded)
   })
 })
 

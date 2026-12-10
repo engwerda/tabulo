@@ -112,25 +112,32 @@ major version.
   (`OffBoard`), a move after a failed move of its card (`MoveSkipped`), and a write dropped beside
   an issue whose own earlier write failed or was saved without its place (`NeighbourNotSaved`). A
   write to an end still goes. It names the end of the column on the board it was made on as stored
-  when its turn comes, so after a settings save it is among the repositories the board shows then. A
-  write dropped beside a new issue on its way sends the number the server gave it, and so does its
-  Retry after a failure (`retryMove`, `retryPlacement`), which the page makes as the write fails,
-  since the queue lets go of that number once no write is pending.
+  when its turn comes, read under the board's newest settings (`covers`), so after a settings save
+  it is among every issue of the repositories and columns the board shows then. A write dropped
+  beside a new issue on its way sends the number the server gave it, and so does its Retry after a
+  failure (`retryMove`, `retryPlacement`), which the page makes as the write fails, since the queue
+  lets go of that number once no write is pending.
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
-  the board's newest settings, those of the highest version that a read of the board or its plan has
-  (`newestSettings`): repositories, columns, hidden columns, and failed repositories. So the
-  composer offers those repositories, and the settings dialog starts from them. Each issue shows on
-  every board and plan as the newest read that lists it has it, placed by the rules that place an
-  answer (`withCards`, `withBoardCards`): fields, plan, column, and whether it shows at all. An
-  issue that a newer read would show there but leaves out shows nowhere until a read lists it
-  (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made, names its
-  neighbours on the board or plan it was made on, is ranked once among every plan the client knows,
-  and goes on every board and plan by the functions that place an answer (`withCard`,
-  `withBoardCard`, `placedPlan`, `withCardPlan`). A write that `refusal` refuses does not show.
-  Without writes, `project` is the base that a write resolves its place from and Undo its rank, so
-  they use the reads the boards show. A projected rank is compared only with ranks of the same run.
-  No request, Undo, cache, or held board carries one.
+  the board's newest settings, those of the highest version that a read of the board or its plan, or
+  the server's answer to a save of them, has (`newestSettings`): repositories, columns, hidden
+  columns, and failed repositories. So the composer offers those repositories, and the settings
+  dialog starts from them. Each read keeps the settings it was listed under, which say what it
+  lists: a board read the open and recently closed issues of its repositories in the columns it
+  shows, a plan read the open issues of its repositories. A write resolves its place only from a
+  read of the board or plan it was made on that was listed under the board's newest settings
+  (`covers`); when its turn comes and that read is older, `readCovering` in `board-sync.ts` reads
+  the board or plan first. Another board's read never counts, since it may predate the settings
+  change. Each issue shows on every board and plan as the newest read that lists it has it, placed
+  by the rules that place an answer (`withCards`, `withBoardCards`): fields, plan, column, and
+  whether it shows at all. An issue that a newer read would show there but leaves out shows nowhere
+  until a read lists it (`goneIssues`), so no write names it as a neighbour. Then each write, in the
+  order made, names its neighbours on the board or plan it was made on, is ranked once among every
+  plan the client knows, and goes on every board and plan by the functions that place an answer
+  (`withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`). A write that `refusal` refuses does
+  not show. Without writes, `project` is the base that a write resolves its place from and Undo its
+  rank, so they use the reads the boards show. A projected rank is compared only with ranks of the
+  same run. No request, Undo, cache, or held board carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the
@@ -143,13 +150,15 @@ major version.
   `everyBoardQueryKey(org)`, so the plans are among those reads. While `writingBoards` is true, a
   refresh of a loaded board or plan does nothing, and the settings dialog's 409 reload reads past
   the cache.
-- The caches hold only what the server answered. A confirmed move, new issue, or card edit goes
-  on every cached board and plan (`storeBoardCard`), and a placement (`storePlacement`) and a
-  comment's count (`storeComment`) too, in `onSuccess`, before the next write starts, since every
-  board and plan shows an issue as its newest read has it. Moves, new issues, and placements start
-  again the reads in flight, whose answers predate the write. `editCached` keeps a cache's
-  `dataUpdatedAt`, so the newest read stays known. The one other cache edit is a column drag,
-  which writes the new order before the save and puts it back when the save fails.
+- The caches hold only what the server answered. A confirmed move, new issue, or card edit goes on
+  every cached board and plan (`storeBoardCard`), and a placement (`storePlacement`) and a comment's
+  count (`storeComment`) too, in `onSuccess`, before the next write starts, since every board and
+  plan shows an issue as its newest read has it. Moves, new issues, and placements start again the
+  reads in flight, whose answers predate the write. `editCached` keeps a cache's `dataUpdatedAt`, so
+  the newest read stays known. A settings save stores the server's answer apart from the board's
+  read (`storeSavedBoard`, `savedBoardQueryKey`), so the read keeps the settings it was listed
+  under. The one other cache edit is a column drag, which writes the new order before the save and
+  puts it back when the save fails.
 - `moveWrites`, `createWrites`, and `placeWrites` in `board-sync.ts` share one mutation scope per
   organization (`placeScope`, whatever the spelling of its name), so the writes reach the server
   one at a time in the order made. `orgQueue` reads them from the mutation cache, which keeps

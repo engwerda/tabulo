@@ -336,7 +336,11 @@ const moveOn = (
 /** `board` as it shows with `writes`, moves made on it, on their way. */
 const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
   project(
-    { boards: new Map([[board.board.id, { data: board, readAt: 1 }]]), plans: new Map() },
+    {
+      boards: new Map([[board.board.id, { data: board, readAt: 1 }]]),
+      plans: new Map(),
+      saved: new Map(),
+    },
     { ...NO_WRITES, pending: writes },
   ).boards.get(board.board.id) ?? board
 
@@ -431,10 +435,15 @@ describe("a confirmed card move or new issue", () => {
     )
     const create = new MutationObserver(
       queryClient,
-      createWrites(queryClient, "acme", (request) => {
-        created.push(request)
-        return Promise.resolve({ card: issue(9, "a0F"), orderSaved: true })
-      }),
+      createWrites(
+        queryClient,
+        "acme",
+        (request) => {
+          created.push(request)
+          return Promise.resolve({ card: issue(9, "a0F"), orderSaved: true })
+        },
+        NO_READS,
+      ),
     ).mutate({
       _tag: "Create",
       key: "new:1",
@@ -572,13 +581,18 @@ describe("a move that Forgejo applied only in part", () => {
     )
     const create = new MutationObserver(
       queryClient,
-      createWrites(queryClient, "acme", (request) => {
-        happened.push(`create before ${request.beforeKey}`)
-        return Promise.resolve({
-          card: inColumn(issue(90, "a0"), request.column),
-          orderSaved: true,
-        })
-      }),
+      createWrites(
+        queryClient,
+        "acme",
+        (request) => {
+          happened.push(`create before ${request.beforeKey}`)
+          return Promise.resolve({
+            card: inColumn(issue(90, "a0"), request.column),
+            orderSaved: true,
+          })
+        },
+        reads,
+      ),
     ).mutate({
       _tag: "Create",
       key: "new:1",

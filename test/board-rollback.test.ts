@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { applySavedBoard } from "../src/client/board/board-settings.ts"
+import { withColumnOrder } from "../src/client/board/board-settings.ts"
 import {
   type CardMove,
   cardLanding,
@@ -107,7 +107,11 @@ const writeOn = (
 /** `board` as it shows with `writes`, made on it, on their way. */
 const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
   project(
-    { boards: new Map([[board.board.id, { data: board, readAt: 1 }]]), plans: new Map() },
+    {
+      boards: new Map([[board.board.id, { data: board, readAt: 1 }]]),
+      plans: new Map(),
+      saved: new Map(),
+    },
     { ...NO_WRITES, pending: writes },
   ).boards.get(board.board.id)
 
@@ -261,7 +265,11 @@ describe("a queued move or new issue at the top of a column", () => {
     }
     const write = writeOn(both, toTop(3, "todo"))
     expect(write.request.beforeKey).toBe("acme/web#57")
-    const saved = applySavedBoard(both, { ...both.board, repos: ["api"], version: 5 })
+    const saved = {
+      ...both,
+      board: { ...both.board, repos: ["api"], version: 5 },
+      cards: both.cards.filter((each) => each.repo === "api"),
+    }
 
     expect(sentMove(saved, write, new Map()).request).toMatchObject({
       afterKey: null,
@@ -371,9 +379,17 @@ describe("a move made on top of the member's earlier moves of the card", () => {
 describe("the board with its moves on their way", () => {
   it("shows each over what the server stored since it was made", () => {
     const write = writeOn(loaded, toTop(1, "Status/Review"))
-    const saved = applySavedBoard(
-      loaded,
-      { ...loaded.board, name: "Product", columns: ["done", "todo", "Status/Review"], version: 5 },
+    // A read since, of settings that renamed the board and moved Done first.
+    const saved = withColumnOrder(
+      {
+        ...loaded,
+        board: {
+          ...loaded.board,
+          name: "Product",
+          columns: ["done", "todo", "Status/Review"],
+          version: 5,
+        },
+      },
       ["done", "todo", "Status/Review"],
     )
     const stored = replaceCard(saved, "acme/api#1", (each) => ({
@@ -451,6 +467,7 @@ describe("two reads that disagree on a card's plan", () => {
     const reads = (boardReadAt: number) => ({
       boards: new Map([[loaded.board.id, { data: loaded, readAt: boardReadAt }]]),
       plans: new Map([["default", { data: plan, readAt: 2 }]]),
+      saved: new Map(),
     })
     const todo = (views: ReturnType<typeof project>) =>
       columnCards(views.boards.get(loaded.board.id)?.cards ?? [], "todo").map((each) => each.number)
@@ -482,6 +499,7 @@ describe("two reads that disagree on a card's plan", () => {
     const reads = {
       boards: new Map([[loaded.board.id, { data: loaded, readAt: 1 }]]),
       plans: new Map([["default", { data: plan, readAt: 2 }]]),
+      saved: new Map(),
     }
     const write = writeOn(loaded, {
       key: "acme/api#1",

@@ -4,7 +4,6 @@ import {
   type CreateBoardRequest,
   MAX_BOARD_NAME,
   MAX_REPOS,
-  type SavedBoard,
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
 
@@ -220,31 +219,20 @@ export const describeFields = (fields: ReadonlyArray<DraftField>) => {
     : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`
 }
 
-export const withColumnOrder = (board: Board, order: ReadonlyArray<string>): Board => {
-  const byKey = new Map(board.allColumns.map((column) => [column.key, column]))
-  const shown = new Set(board.columns.map((column) => column.key))
-  const allColumns = withCurrentColumns(order, [...byKey.keys()]).flatMap(
-    (key) => byKey.get(key) ?? [],
-  )
-  return { ...board, allColumns, columns: allColumns.filter((column) => shown.has(column.key)) }
+/**
+ * `columns` in `order`, which may name keys without a column. A column that `order` leaves out,
+ * as one that appeared since, keeps its place after the column it follows in `columns`.
+ */
+export const columnsInOrder = (
+  columns: ReadonlyArray<BoardColumn>,
+  order: ReadonlyArray<string>,
+): ReadonlyArray<BoardColumn> => {
+  const byKey = new Map(columns.map((column) => [column.key, column]))
+  return withCurrentColumns(order, [...byKey.keys()]).flatMap((key) => byKey.get(key) ?? [])
 }
 
-export const applySavedBoard = (
-  board: Board,
-  saved: SavedBoard,
-  order: ReadonlyArray<string> = board.allColumns.map((column) => column.key),
-): Board => {
-  const { allColumns } = withColumnOrder(board, order)
-  const hidden = new Set(saved.hidden)
-  const repos = new Set(saved.repos.map((name) => name.toLowerCase()))
-  return {
-    ...board,
-    board: saved,
-    allColumns,
-    columns: allColumns.filter((column) => !hidden.has(column.key)),
-    cards: board.cards.filter(
-      (card) => !hidden.has(card.column) && repos.has(card.repo.toLowerCase()),
-    ),
-    failedRepos: board.failedRepos.filter((failure) => repos.has(failure.repo.toLowerCase())),
-  }
+export const withColumnOrder = (board: Board, order: ReadonlyArray<string>): Board => {
+  const shown = new Set(board.columns.map((column) => column.key))
+  const allColumns = columnsInOrder(board.allColumns, order)
+  return { ...board, allColumns, columns: allColumns.filter((column) => shown.has(column.key)) }
 }

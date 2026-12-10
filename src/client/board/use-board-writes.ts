@@ -1,26 +1,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import type { Board, UpdateBoardRequest } from "../../shared/api.ts"
+import type { UpdateBoardRequest } from "../../shared/api.ts"
 import { createBoard, deleteBoard, updateBoard } from "../api.ts"
 import { forgetBoard } from "../scope/remembered.ts"
-import { applySavedBoard } from "./board-settings.ts"
-import { editCached } from "./board-sync.ts"
-import { boardListQueryKey, boardQueryKey, boardWriteKey } from "./board-view.ts"
-
-export type BoardUpdate = {
-  readonly request: UpdateBoardRequest
-  readonly order?: ReadonlyArray<string> | undefined
-}
+import { storeSavedBoard } from "./board-sync.ts"
+import { boardListQueryKey, boardWriteKey } from "./board-view.ts"
 
 /** Saves a board's settings and shows the saved board at once. */
 export const useBoardUpdate = (org: string) => {
   const queryClient = useQueryClient()
   return useMutation({
     mutationKey: [...boardWriteKey(org), "settings"],
-    mutationFn: ({ request }: BoardUpdate) => updateBoard(request),
-    onSuccess: (saved, { request, order }) => {
-      editCached<Board>(queryClient, boardQueryKey(org, request.board), (current) =>
-        applySavedBoard(current, saved, order),
-      )
+    mutationFn: (request: UpdateBoardRequest) => updateBoard(request),
+    onSuccess: (saved) => {
+      storeSavedBoard(queryClient, org, saved)
       void queryClient.invalidateQueries({ queryKey: boardListQueryKey(org) })
     },
   })

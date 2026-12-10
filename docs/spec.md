@@ -220,12 +220,13 @@ the board.
     made before a settings save, in a repository the board no longer reads or to a column it no
     longer shows when its turn comes, is not sent, and a notice says what the board no longer
     shows.
-  - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan,
-    and Undo of a card without a plan go to the end of the column as the server has it when they
-    are sent, however long they wait and wherever in Tabulo the member goes meanwhile. So the
-    member's writes made before them count, and those made after them do not. The end is that of
-    the column on the board the write was made on, as the board shows it then, also after a
-    settings save changed its repositories.
+  - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan, and
+    Undo of a card without a plan go to the end of the column as the server has it when they are
+    sent, however long they wait and wherever in Tabulo the member goes meanwhile. So the member's
+    writes made before them count, and those made after them do not. The end is that of the column
+    on the board the write was made on, by the board's newest settings, also after a settings save
+    changed its repositories or columns and before the board shows the issues of those it added: the
+    board is read first.
   - **Failures.** When the server does not save a move or placement of an issue, or saves a move
     without its place in the order, a drop the member made beside that issue is not sent, since the
     issue is not where the board showed it. The dropped card shows where it stays once the earlier
@@ -503,15 +504,17 @@ way shows in the backlog marked Saving, and nothing opens or moves it until the 
 sends the organization's placements one at a time with the board's moves and new issues, in the
 order the member made them, and names each one's neighbours from the plan of the board it was made
 on as the writes before it left it, so a placement can name an issue that an earlier one put in
-the backlog, and an issue's last move lands last. When the server refuses a placement, its issue
-goes back. A later placement at an end of the backlog still goes to that end; a later drop beside
-an issue whose own placement, board move, or creation failed, or whose move was saved without its
-place, is not sent, and the page says the issue did not move, naming the issue it was placed next
-to. After a 409 the page reads the plan again and says so, and it never sends a refused placement
-again by itself, because the same placement can answer 409 again. A refused placement says nothing
-while a later placement of the same issue is on its way, which decides where the issue ends, and a
-stored placement takes back an earlier notice that its issue did not move, on whichever board's
-plan either was made.
+the backlog, and an issue's last move lands last. A placement at an end of a list goes to that end
+of the plan as the server lists it by the board's newest settings, also before the page shows the
+issues of a repository that a settings save added: the plan is read first. When the server refuses a
+placement, its issue goes back. A later placement at an end of the backlog still goes to that end; a
+later drop beside an issue whose own placement, board move, or creation failed, or whose move was
+saved without its place, is not sent, and the page says the issue did not move, naming the issue it
+was placed next to. After a 409 the page reads the plan again and says so, and it never sends a
+refused placement again by itself, because the same placement can answer 409 again. A refused
+placement says nothing while a later placement of the same issue is on its way, which decides where
+the issue ends, and a stored placement takes back an earlier notice that its issue did not move, on
+whichever board's plan either was made.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog or on a board, or creating it on a board, gives it a plan. Nothing returns an issue to

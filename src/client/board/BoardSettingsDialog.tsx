@@ -235,19 +235,17 @@ export const BoardSettingsDialog = ({
       close()
       return
     }
-    writes.update
-      .mutateAsync({ request: toUpdateRequest(org, base, draft), order: draft.order })
-      .then(
-        (saved) => {
-          toast({ tone: "success", title: `Saved ${saved.name}` })
-          close()
-        },
-        (error: Error) => {
-          if (isCode(error, "board_changed")) void rebase(base, "save")
-          else if (isCode(error, "board_not_found")) boardGone(base)
-          else fail(`Could not save ${base.board.name}`, error.message)
-        },
-      )
+    writes.update.mutateAsync(toUpdateRequest(org, base, draft)).then(
+      (saved) => {
+        toast({ tone: "success", title: `Saved ${saved.name}` })
+        close()
+      },
+      (error: Error) => {
+        if (isCode(error, "board_changed")) void rebase(base, "save")
+        else if (isCode(error, "board_not_found")) boardGone(base)
+        else fail(`Could not save ${base.board.name}`, error.message)
+      },
+    )
   }
 
   const reposProblem = problemShown && problem?.field === "repos" ? `${id}-problem` : undefined

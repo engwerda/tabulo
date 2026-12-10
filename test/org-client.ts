@@ -12,6 +12,7 @@ import {
 } from "@tanstack/react-query"
 import { Schema } from "effect"
 import { RequestFailed } from "../src/client/api.ts"
+import { draftOf, toUpdateRequest } from "../src/client/board/board-settings.ts"
 import {
   createWrites,
   keepBoardReads,
@@ -23,6 +24,7 @@ import {
   placeWrites,
   storeBoardCard,
   storePlacement,
+  storeSavedBoard,
   syncBoardsWithWrites,
   undoWhenSaved,
 } from "../src/client/board/board-sync.ts"
@@ -54,6 +56,9 @@ import {
   MoveCardResult,
   Plan,
   PlanResult,
+  type SavedBoard,
+  SavedBoardResult,
+  type UpdateBoardRequest,
 } from "../src/shared/api.ts"
 import { type Call, postJson } from "./harness.ts"
 
@@ -263,23 +268,21 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
   // What each failed move's or placement's Retry makes again, as its page's notice offers it.
   const moveRetries = new Map<MoveWrite, CardMove>()
   const placeRetries = new Map<PlaceWrite, Placement>()
+  const reads = { board: fetchBoard, plan: fetchPlan }
   const moves = {
-    ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), {
-      board: fetchBoard,
-      plan: fetchPlan,
-    }),
+    ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), reads),
     onSuccess: ({ card }: MoveCardResult) => storeBoardCard(queryClient, org, card),
     onError: (_: Error, write: MoveWrite) =>
       moveRetries.set(write, retryMove(write, orgQueue(queryClient, org).created)),
   }
   const placements = {
-    ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult)),
+    ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult), reads),
     onSuccess: (result: PlanResult) => storePlacement(queryClient, org, result),
     onError: (_: Error, write: PlaceWrite) =>
       placeRetries.set(write, retryPlacement(write, orgQueue(queryClient, org).created)),
   }
   const creates = {
-    ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
+    ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult), reads),
     onSuccess: ({ card }: CreateCardResult) => storeBoardCard(queryClient, org, card),
   }
 
@@ -361,6 +364,23 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     throw new Error(`no Retry of ${writtenKey(write)} was offered`)
   }
 
+  /**
+   * Saves `change` to the settings of `board` as its settings dialog does, from the board as it
+   * shows now, and stores the server's answer as the dialog does.
+   */
+  const saveSettings = async (
+    board: string,
+    change: Partial<Pick<UpdateBoardRequest, "repos" | "columns" | "hidden">>,
+  ): Promise<SavedBoard> => {
+    const shown = shownBoard(board)
+    const request = { ...toUpdateRequest(org, shown, draftOf(shown)), ...change }
+    const response = await postJson(call, cookie, "/api/boards/update", request)
+    if (response.status !== 200) throw new Error(`the settings save answered ${response.status}`)
+    const saved = Schema.decodeUnknownSync(SavedBoardResult)(await response.json()).board
+    storeSavedBoard(queryClient, org, saved)
+    return saved
+  }
+
   /** A new issue made with the composer of a column on `board` as it shows now. */
   const create = (
     board: string,
@@ -424,6 +444,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     retry,
     place,
     create,
+    saveSettings,
     step,
     fail,
     settle,
