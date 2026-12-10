@@ -2114,6 +2114,28 @@ describe("round 14", () => {
     expect((await client.fetchPlan("default")).items.map((item) => item.plan)).toEqual([null])
   })
 
+  it("keeps a board that answered 404 out of every view once a move elsewhere is saved", async () => {
+    // A saved move stored its card on every cached board, which made the deleted board's last
+    // read current again: its page showed it, and every view showed the writes made on it.
+    const { client, ok, boardOver } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2)]),
+    ])
+    const gone = await boardOver("Short lived", ["api"])
+    const view = { kind: "board", board: gone } as const
+    await client.open(view)
+    await client.land(view)
+    await client.readBoard("default")
+    await ok("/api/boards/delete", { org: "acme", board: gone, version: 1 })
+    await client.refresh(view)
+    await client.land(view)
+    expect(client.views().boards.has(gone)).toBe(false)
+
+    client.move("default", toTop("acme/api#2", REVIEW))
+    expect(await client.step()).toMatchObject(fulfilled)
+
+    expect(client.views().boards.has(gone)).toBe(false)
+  })
+
   it.each(["settings save", "delete"] as const)(
     "lets go of the cached board and plan of a board someone deleted when a %s finds it gone",
     async (write) => {

@@ -117,14 +117,17 @@ export const editCached = <A>(
   )
 }
 
-/** `editCached` for every cached query that `filters` finds. */
+/**
+ * `editCached` for every cached query that `filters` finds, but a board or plan that answered 404,
+ * which every view leaves out (`orgReads`): an edit would store its last answer as current again.
+ */
 const editEveryCached = <A>(
   queryClient: QueryClient,
   filters: QueryFilters,
   edit: (data: A) => A,
 ) => {
-  for (const { queryKey } of queryClient.getQueryCache().findAll(filters)) {
-    editCached(queryClient, queryKey, edit)
+  for (const { queryKey, state } of queryClient.getQueryCache().findAll(filters)) {
+    if (!isNotFound(state.error)) editCached(queryClient, queryKey, edit)
   }
 }
 
