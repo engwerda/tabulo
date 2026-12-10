@@ -1,24 +1,8 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
-import {
-  DEFAULT_BOARD_ID,
-  DEFAULT_BOARD_NAME,
-  type Plan,
-  type PlanItem,
-  type Sprint,
-} from "../../shared/api.ts"
-import {
-  createSprint,
-  deleteSprint,
-  fetchOrgs,
-  fetchPlan,
-  placeIssue,
-  RequestFailed,
-  setPoints,
-  startSprint,
-  updateSprint,
-} from "../api.ts"
+import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type Plan, type PlanItem } from "../../shared/api.ts"
+import { fetchOrgs, fetchPlan, placeIssue, RequestFailed, setPoints } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
   orgQueue,
@@ -26,11 +10,8 @@ import {
   pendingWrites,
   placeWrites,
   pointsWrites,
-  sprintWrites,
   storeComment,
   storePlan,
-  storeSprint,
-  storeSprintDeleted,
   undoWhenSaved,
   writesAhead,
   writingBoards,
@@ -56,7 +37,6 @@ import {
   itemEstimate,
   madeEstimate,
   madePlacement,
-  madeSprint,
   NeighbourNotSaved,
   notSavedBeside,
   PlacementSkipped,
@@ -65,8 +45,6 @@ import {
   planPlacement,
   retryEstimate,
   retryPlacement,
-  type SprintFields,
-  type SprintWrite,
   writtenKey,
 } from "../board/writes.ts"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
@@ -97,7 +75,6 @@ import {
   findPlanPreview,
   listName,
   localDay,
-  nextSprintDraft,
   type Placement,
   planItemRef,
   planLists,
@@ -108,9 +85,8 @@ import {
   sprintLists,
   uncontradicted,
 } from "./plan-view.ts"
-import { SprintDeleteDialog, SprintDialog, type SprintDialogMode } from "./SprintDialog.tsx"
-import type { SprintActions } from "./SprintSection.tsx"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
+import { useSprintWrites } from "./use-sprint-writes.tsx"
 
 // The panel and its HTML sanitizer load when a preview first opens, not with the page.
 const PlanPanel = lazy(() => import("./PlanPanel.tsx").then((m) => ({ default: m.PlanPanel })))
@@ -521,107 +497,14 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     },
   })
 
-  const sprintName = (write: SprintWrite) =>
-    write._tag === "SprintCreate"
-      ? write.fields.name
-      : (data?.sprints.find((sprint) => sprint.id === write.sprint)?.name ?? "The sprint")
-
-  const sprintWrite = useMutation({
-    // In the one queue with the organization's other writes, so a placement made after a sprint
-    // was added, started, or deleted reaches the server after it.
-    ...sprintWrites(queryClient, org, {
-      create: createSprint,
-      update: updateSprint,
-      start: startSprint,
-      delete: deleteSprint,
-    }),
-    onSuccess: (saved, write) => {
-      if (saved !== null) {
-        storeSprint(queryClient, org, saved)
-        return
-      }
-      storeSprintDeleted(queryClient, org, write.sprint)
-      toast({
-        tone: "success",
-        title: `Deleted ${sprintName(write)}`,
-        detail: "Its issues are back in the backlog, in their order.",
-        key: `sprint:${write.sprint}`,
-      })
-    },
-    // The page shows the sprint as the plan has it again, as the write leaves the queue. A 409
-    // would answer the same again, so nothing goes again on its own.
-    onError: (error, write) => {
-      const name = sprintName(write)
-      const what =
-        write._tag === "SprintCreate"
-          ? `add ${name}`
-          : write._tag === "SprintUpdate"
-            ? `save ${name}`
-            : write._tag === "SprintStart"
-              ? `start ${name}`
-              : `delete ${name}`
-      const code = error instanceof RequestFailed ? error.code : undefined
-      const detail =
-        code === "sprint_not_found"
-          ? "Someone deleted it meanwhile."
-          : code === "board_not_found"
-            ? "Someone deleted this board meanwhile."
-            : code === "plan_changed"
-              ? write._tag === "SprintStart"
-                ? "Another sprint of the board started, or someone changed this one, meanwhile. The plan shows it as it is now."
-                : "Someone changed it meanwhile. The plan shows it as it is now."
-              : `${sentence(error.message)}${error instanceof RequestFailed && error.status < 500 ? "" : " Try again in a moment."}`
-      toast({
-        tone: code === undefined ? "error" : "warning",
-        title: `Could not ${what}`,
-        detail,
-        key: `sprint:${write.sprint}`,
-      })
-    },
-  })
-
-  /** Queues a write of a sprint behind the organization's other writes; the plan shows it at once. */
-  const sendSprint = (write: SprintWrite) => {
-    if (!navigator.onLine) {
-      offlineNotice(`${sprintName(write)} is saved once you are back online.`)
-    }
-    sprintWrite.mutate(write)
-  }
-
-  const [sprintDialog, setSprintDialog] = useState<SprintDialogMode | null>(null)
-  const [deleting, setDeleting] = useState<Sprint | null>(null)
   const today = localDay(now)
-  const sprintActions: SprintActions = {
-    add: () => setSprintDialog({ _tag: "Add", draft: nextSprintDraft(data?.sprints ?? [], today) }),
-    edit: (sprint) => setSprintDialog({ _tag: "Edit", sprint }),
-    start: (sprint) =>
-      sendSprint({
-        _tag: "SprintStart",
-        org,
-        board: sprint.board,
-        sprint: sprint.id,
-        version: sprint.version,
-      }),
-    remove: setDeleting,
-  }
-  const saveSprint = (fields: SprintFields) => {
-    if (sprintDialog === null) return
-    sendSprint(
-      sprintDialog._tag === "Add"
-        ? madeSprint(org, boardId, fields)
-        : {
-            _tag: "SprintUpdate",
-            org,
-            board: sprintDialog.sprint.board,
-            sprint: sprintDialog.sprint.id,
-            version: sprintDialog.sprint.version,
-            fields,
-          },
-    )
-  }
-  const sprintsSaving = new Set(
-    queue.changing.flatMap((change) => (change._tag === "Sprint" ? [change.write.sprint] : [])),
-  )
+  const sprintPage = useSprintWrites(org, boardId, {
+    plan: data,
+    lists,
+    changing: queue.changing,
+    today,
+    offlineNotice,
+  })
 
   /**
    * Queues an estimate behind the organization's other writes; every board and plan shows it at
@@ -990,11 +873,11 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
               lists={lists}
               today={today}
               saving={saving}
-              sprintsSaving={sprintsSaving}
+              sprintsSaving={sprintPage.saving}
               landed={landed}
               selectedKey={selectedKey}
               actions={actions}
-              sprintActions={sprintActions}
+              sprintActions={sprintPage.actions}
               onPlace={startPlace}
               onDragChange={(isDragging) => {
                 setDragging(isDragging)
@@ -1004,35 +887,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           )}
         </div>
         {preview.panel}
-        {sprintDialog !== null && data !== undefined && (
-          <SprintDialog
-            boardName={data.board.name}
-            mode={sprintDialog}
-            onSave={saveSprint}
-            onClose={() => setSprintDialog(null)}
-          />
-        )}
-        {deleting !== null && (
-          <SprintDeleteDialog
-            sprint={deleting}
-            issues={
-              (lists === undefined
-                ? 0
-                : (sprintLists(lists).find((each) => each.sprint.id === deleting.id)?.items
-                    .length ?? 0)) + (data?.unlisted[deleting.id] ?? 0)
-            }
-            onDelete={() =>
-              sendSprint({
-                _tag: "SprintDelete",
-                org,
-                board: deleting.board,
-                sprint: deleting.id,
-                version: deleting.version,
-              })
-            }
-            onClose={() => setDeleting(null)}
-          />
-        )}
+        {sprintPage.dialogs}
         <ShortcutsDialog
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
