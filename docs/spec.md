@@ -561,13 +561,18 @@ the bottom of the backlog, and a New issue's row also adds it at the bottom with
 preview says where the plan has the issue: a backlog issue's place, such as 3 of 12, or New, with
 Add to backlog, which adds it at the bottom; focus on the button moves to the issue's new place,
 and back to the button when the server refuses the add. Beneath it, **Points** shows the issue's
-estimate, and a member sets it there: a picker takes a typed whole number from 0 to 100 with Enter,
-or one of the common estimates 0, 1, 2, 3, 5, 8, 13, 20, 40, and 100 with one press, and Clear
-estimate removes it. Enter on an empty field clears it too, and the arrow keys move from the field
-through the common estimates. A digit pressed on the closed picker opens it with the digit typed.
+estimate, and a member sets it there: a picker takes a typed whole number from 0 to 100 with Enter
+or its return button, or one of the common estimates 0, 1, 2, 3, 5, 8, 13, 20, 40, and 100 with one
+press, and Clear estimate removes it. Enter on an empty field clears it too. Anything else typed,
+such as 2.5, 101, or a word, keeps the picker open with a hint that an estimate is a whole number,
+and sends nothing. The arrow keys move from the field through the common estimates, and down from
+the last row to Clear estimate when there is one. A digit pressed on the closed picker opens it with
+the digit typed, and one pressed on a common estimate goes on in the field after what was typed. On
+a touch screen the picker opens on the chosen estimate, or the first, so no keyboard covers them.
 The picker says that an estimate puts a New issue at the bottom of the backlog, and the page says
-the issue was added. Each backlog row shows its estimate at its end, or a quiet dash without one,
-and its link names the estimate. **Open on board** goes to the issue's card on the board while the
+the issue was added. For a screen reader the preview says that the estimate is saving, names the
+points once the server saved them, or says that they were not saved. Each row of an issue with an
+estimate shows it at its end, and its link names the estimate. **Open on board** goes to the issue's card on the board while the
 board shows its repository and column. When a refresh no longer lists the issue, the preview says
 it is no longer in this plan, or, when its repository failed to load, that its place could not be
 refreshed and why, and offers neither Add to backlog, an estimate to change, nor Open on board. A
@@ -587,9 +592,12 @@ the page listed it changes nothing, Retry's included, and the page says the issu
 later placement at an end of the backlog still goes to that end; a later drop beside an issue whose
 own placement, board move, or creation failed, whose estimate that put it in the backlog failed, or
 whose move was saved without its place, is not sent, and the page says the issue did not move,
-naming the issue it was placed next to. A failed estimate says so and that the issue keeps the
+naming the issue it was placed next to. The last of the issue's writes made before the drop that
+placed it decides: once a later placement, move, or estimate of the issue was saved where the page
+showed it, the drop goes. A failed estimate says so and that the issue keeps the
 estimate it had, or stays New; it offers Retry, which sends the same estimate again, unless the
-server refused it, and says nothing while a later estimate of the same issue is on its way. A
+server refused it, and says nothing while a later estimate of the same issue is on its way. Retry
+puts the issue in the backlog, and says so, only when the pages show it New as Retry is pressed. A
 stored estimate takes back an earlier notice that one failed. After a 409 the page reads the plan
 again and says so, and it never sends a refused placement again by itself, because the same
 placement can answer 409 again. A refused placement says nothing while a later placement of the
@@ -676,11 +684,12 @@ into an empty list sends the bottom. The server makes every check before it writ
 from 0 to 100, or null to clear the estimate. It names no board. The server answers 400 to other
 points, such as 101, -1, 2.5, or `"5"`, and otherwise answers as `POST /api/plan/place` does to an
 invalid key, a non-member, an issue the user cannot read, a repository answered under another full
-name (409 `off_board`), an archived repository, and a pull request, with membership checked before
-any other read. It takes a closed issue too. It then stores the estimate. An issue without a plan
+name (409 `off_board`, which says the repository was renamed or transferred), an archived
+repository, and a pull request, with membership checked before any other read. It takes a closed issue too. It then stores the estimate. An issue without a plan
 gets one in the backlog, ranked after every other plan of the organization. A planned issue keeps
 its rank and sprint, and a board move or placement keeps its estimate. Clearing the estimate of an
-issue without a plan changes nothing and answers `plan: null`, so the issue stays New.
+issue without a plan changes nothing and answers `plan: null`, so the issue stays New; clearing
+reads no rank.
 
 ### Insights
 

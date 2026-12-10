@@ -123,7 +123,8 @@ major version.
   member's intent, such as a drop's neighbours or the top of a column, the board it was made on, and
   the writes on their way when it was made (`ahead`). An estimate names no board and no neighbour
   (`PointsWrite`); it keeps whether the member saw its issue New (`fromNew`), since then it puts the
-  issue in the backlog. `sentMove`, `sentCreate`, `sentPlacement`, and `sentEstimate` build the
+  issue in the backlog, and its Retry reads that again from how the pages show the issue when it is
+  pressed (`retryEstimate` of `shownIssue`), since a write saved since may have planned it. `sentMove`, `sentCreate`, `sentPlacement`, and `sentEstimate` build the
   request from the write and the keys new issues got, never from a cache: none takes a board or
   plan, and an end goes as an end, which the server finds. A move the member makes on the board
   after their own earlier move of the card names that move's column (`MoveOrigin`). Undo and Retry
@@ -137,9 +138,9 @@ major version.
   nothing while a new issue from its column of its board is on its way (`sendingFrom`), and a
   created issue clears the title only while the composer still holds it (`draftAfterCreate`).
   `refusal` is the one rule for a write that is not sent: a move made on the board after a failed
-  move of its card (`MoveSkipped`), and a write dropped beside an issue whose own earlier write
-  failed or was saved without its place (`NeighbourNotSaved`), an estimate counting when it put a
-  New issue in the backlog. A write to an end, a new issue, and an estimate still go. Every other
+  move of its card (`MoveSkipped`), and a write dropped beside an issue whose last earlier write
+  that placed it failed or was saved without its place (`NeighbourNotSaved`, `lostPlace`), an
+  estimate counting when it put a New issue in the backlog. A write to an end, a new issue, and an estimate still go. Every other
   refusal is the server's, which is never sent again. A write dropped beside a new issue on its way
   sends the number the server gave it, and so does its Retry after a failure (`retryMove`,
   `retryPlacement`), which the page makes as the write fails, since the queue lets go of that number
