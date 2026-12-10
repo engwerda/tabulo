@@ -482,7 +482,7 @@ Each row names what enforces it; the ids match the check names that `sql/run-che
 | P8 | A sprint holds at most 200 issues. | `plan-place.sql` count; `sprint-close-1.sql` count of the target plus the sprint's issues outside `?4` |
 | P9 | An issue joins only an open epic of its organization. | `plan-epic.sql`: `EXISTS (... state = 'open')` |
 | P10 | An epic holds at most 200 issues. | `plan-epic.sql` count; `epic-import-2.sql` per-epic count |
-| P11 | Clearing an estimate or an epic gives an issue without a plan none; it stays New. | `plan-points.sql` and `plan-epic.sql`: insert only when the value is not NULL or the issue's plan `EXISTS` |
+| P11 | Clearing an estimate or an epic gives an issue without a plan none; it stays New. | `plan-points.sql`: insert only when the points are not NULL; `plan-points-clear.sql`: an `UPDATE`, which inserts nothing; `plan-epic.sql`: insert only when the value is not NULL or the issue's plan `EXISTS` |
 | S1 | A sprint's board exists. | `sprint-create.sql`: `default` or `EXISTS` in `boards` |
 | S2 | A board has at most 20 planned or active sprints. | `sprint-create.sql` count |
 | S3 | A sprint's name has 1 to 60 characters, its days are calendar days, the last not before the first, and its board id is well formed. | `CHECK`s on `sprints` |
@@ -713,8 +713,14 @@ export class PlanStore extends Context.Service<
     readonly setPoints: (
       org: string,
       issue: PlanIssue,
-      points: number | null,
+      points: number,
       newRank: string,
+      updatedBy: string,
+    ) => Effect.Effect<StoredPlan>
+    /** `plan-points-clear.sql`: null for an issue without a plan. Clearing needs no rank. */
+    readonly clearPoints: (
+      org: string,
+      issue: PlanIssue,
       updatedBy: string,
     ) => Effect.Effect<StoredPlan | null>
     /** `board-delete-sprints.sql`: the closed sprints of a board that no longer exists. */

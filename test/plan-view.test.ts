@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { project } from "../src/client/board/projection.ts"
 import {
+  madePlacement,
   type NeighbourNotSaved,
   type OrgWrite,
   type PlaceWrite,
@@ -9,19 +10,28 @@ import {
   sentPlacement,
 } from "../src/client/board/writes.ts"
 import {
+  COMMON_POINTS,
   dropIndex,
   dropNeighbours,
+  dropPlace,
+  type EstimateNews,
   enteringIndex,
   enteringRow,
+  estimateSaid,
   findPlanPreview,
   type Placement,
   type PlannedPlace,
+  parsePoints,
   placedPlan,
   placeScope,
   planLists,
   planPreviewMiss,
+  pointsChoice,
+  pointsLabel,
+  pointsStep,
   resolvePlace,
   tabStop,
+  uncontradicted,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
 import type { CardPlan, Plan, PlanItem } from "../src/shared/api.ts"
@@ -104,25 +114,8 @@ const place = (key: number, afterKey: number | null, beforeKey: number | null): 
   beforeKey: beforeKey === null ? null : `acme/api#${beforeKey}`,
 })
 
-/**
- * A placement made on the plan of `board`, behind `ahead`. Only what the page shows it with and
- * what it sends when its turn comes read the rest, which this leaves as the page would not.
- */
-const placeWrite = (
-  board: string,
-  placement: Placement,
-  ahead: ReadonlyArray<PlaceWrite> = [],
-): PlaceWrite => ({
-  _tag: "Place",
-  org: "acme",
-  board,
-  placement,
-  shown: item(Number(placement.key.split("#")[1]), null),
-  ahead,
-})
-
-/** `plans` as they show with `writes` on their way, in order. */
-const queuedPlans = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<PlaceWrite>) =>
+/** `plans` and what puts each issue where they show it, with `writes` on their way, in order. */
+const queuedViews = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<PlaceWrite>) =>
   project(
     {
       boards: new Map(),
@@ -130,7 +123,31 @@ const queuedPlans = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<Pla
       saved: new Map(),
     },
     { ...NO_WRITES, pending: writes },
-  ).plans
+  )
+
+/** `plans` as they show with `writes` on their way, in order. */
+const queuedPlans = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<PlaceWrite>) =>
+  queuedViews(plans, writes).plans
+
+/**
+ * A placement made on the plan of `board`, which shows `backlog` with the placements `ahead` on
+ * their way. Only what the page shows it with and what it sends when its turn comes read the
+ * issue as the member saw it, which this leaves New.
+ */
+const placeWrite = (
+  board: string,
+  placement: Placement,
+  ahead: ReadonlyArray<PlaceWrite> = [],
+): PlaceWrite =>
+  madePlacement(
+    {
+      org: "acme",
+      board,
+      placement,
+      shown: item(Number(placement.key.split("#")[1]), null),
+    },
+    { writes: ahead, placedBy: queuedViews(new Map([[board, backlog]]), ahead).placedBy },
+  )
 
 /** `plan` as it shows once the placement `drop`, made on it, is on its way. */
 const applyPlace = (plan: Plan, drop: PlannedPlace) =>
@@ -205,6 +222,25 @@ describe("dropIndex and dropNeighbours", () => {
     expect(dropIndex(keys(list), "acme/api#3", null)).toBe(2)
     expect(dropIndex(keys(list), "acme/api#9", null)).toBe(4)
     expect(dropIndex(keys(list), "acme/api#9", "acme/api#2")).toBe(1)
+  })
+})
+
+describe("dropPlace", () => {
+  const list = [item(1, null), item(2, null), item(3, null)]
+  const placeAt = (index: number) => dropPlace(dropNeighbours(list, "acme/api#9", index))
+
+  it("names the issues around a drop between two of them", () => {
+    expect(placeAt(1)).toEqual({
+      _tag: "Between",
+      afterKey: "acme/api#1",
+      beforeKey: "acme/api#2",
+    })
+  })
+
+  it("sends a drop at the top or the bottom of the backlog as that end, which the server finds", () => {
+    expect(placeAt(0)).toEqual({ _tag: "End", end: "top" })
+    expect(placeAt(3)).toEqual({ _tag: "End", end: "bottom" })
+    expect(dropPlace(dropNeighbours([], "acme/api#9", 0))).toEqual({ _tag: "End", end: "bottom" })
   })
 })
 
@@ -602,5 +638,108 @@ describe("findPlanPreview and planPreviewMiss", () => {
     expect(
       planPreviewMiss({ ...backlog, failedRepos: [{ repo: "api", message: "down" }] }, "x"),
     ).toBeNull()
+  })
+})
+
+describe("the estimate a member types", () => {
+  it.each([
+    ["", null],
+    [" ", null],
+    ["0", 0],
+    ["5", 5],
+    [" 5 ", 5],
+    ["05", 5],
+    ["100", 100],
+    ["101", undefined],
+    ["1000", undefined],
+    ["2.5", undefined],
+    ["2,5", undefined],
+    ["-1", undefined],
+    ["1e2", undefined],
+    ["abc", undefined],
+  ])("reads %j as %j", (typed, points) => {
+    expect(parsePoints(typed)).toBe(points)
+  })
+
+  it.each(["2.5", "101", "-1", "abc"])(
+    "sends nothing for %j and stays open, whatever the estimate",
+    (typed) => {
+      for (const points of [null, 2, 5, 25]) {
+        expect(pointsChoice(parsePoints(typed), points)).toEqual({ _tag: "Invalid" })
+      }
+    },
+  )
+
+  it("sets a new estimate, clears with nothing typed, and closes on the estimate it has", () => {
+    expect(pointsChoice(parsePoints("8"), 5)).toEqual({ _tag: "Set", points: 8 })
+    expect(pointsChoice(parsePoints("0"), null)).toEqual({ _tag: "Set", points: 0 })
+    expect(pointsChoice(parsePoints(""), 5)).toEqual({ _tag: "Set", points: null })
+    expect(pointsChoice(parsePoints("5"), 5)).toEqual({ _tag: "Unchanged" })
+    expect(pointsChoice(parsePoints(""), null)).toEqual({ _tag: "Unchanged" })
+  })
+
+  it("says one point and any other number of points", () => {
+    expect([0, 1, 2].map(pointsLabel)).toEqual(["0 points", "1 point", "2 points"])
+  })
+
+  it("tells a screen reader how an estimate went, naming the points only once they are saved", () => {
+    expect(estimateSaid({ points: 8, outcome: "saving" }, 8)).toBe("Saving the estimate")
+    expect(estimateSaid({ points: 8, outcome: "saved" }, 8)).toBe("8 points saved")
+    expect(estimateSaid({ points: 1, outcome: "saved" }, 1)).toBe("1 point saved")
+    expect(estimateSaid({ points: null, outcome: "saved" }, null)).toBe("Estimate cleared")
+    expect(estimateSaid({ points: 8, outcome: "failed" }, 5)).toBe("Estimate not saved")
+    expect(estimateSaid(undefined, 5)).toBe("")
+  })
+
+  it("says nothing of a saved estimate once the issue shows another, as someone else saved", () => {
+    expect(estimateSaid({ points: 20, outcome: "saved" }, 5)).toBe("")
+    expect(estimateSaid({ points: null, outcome: "saved" }, 5)).toBe("")
+    expect(estimateSaid({ points: 20, outcome: "saved" }, null)).toBe("")
+  })
+
+  it("forgets a saved estimate once the plan shows its issue with other points", () => {
+    const item = (key: string, points: number | null) => ({ key, plan: { points } })
+    const plan = (...items: ReturnType<typeof item>[]) => ({ items }) as unknown as Plan
+    const news = new Map<string, EstimateNews>([
+      ["a", { points: 20, outcome: "saved" }],
+      ["b", { points: 8, outcome: "saved" }],
+      ["c", { points: 3, outcome: "failed" }],
+      ["d", { points: 5, outcome: "saved" }],
+    ])
+    const kept = uncontradicted(news, plan(item("a", 5), item("b", 8), item("c", 1)))
+    expect([...kept.keys()]).toEqual(["b", "c", "d"])
+    expect(estimateSaid(kept.get("a"), 20)).toBe("")
+    expect(uncontradicted(kept, plan(item("b", 8)))).toBe(kept)
+  })
+
+  it("offers a planning-poker deck that ends at the most an estimate takes", () => {
+    expect(COMMON_POINTS).toEqual([0, 1, 2, 3, 5, 8, 13, 20, 40, 100])
+    expect(COMMON_POINTS.every((points) => parsePoints(String(points)) === points)).toBe(true)
+  })
+})
+
+describe("arrow keys among the common estimates", () => {
+  // Two rows of five: 0 1 2 3 5 / 8 13 20 40 100.
+  it.each([
+    [0, "ArrowRight", { to: "pick", index: 1 }],
+    [4, "ArrowRight", { to: "pick", index: 5 }],
+    [9, "ArrowRight", undefined],
+    [0, "ArrowLeft", undefined],
+    [5, "ArrowLeft", { to: "pick", index: 4 }],
+    [2, "ArrowDown", { to: "pick", index: 7 }],
+    [7, "ArrowDown", { to: "clear" }],
+    [7, "ArrowUp", { to: "pick", index: 2 }],
+    [2, "ArrowUp", { to: "field" }],
+    [6, "Home", { to: "pick", index: 0 }],
+    [3, "End", { to: "pick", index: 9 }],
+    [3, "Enter", undefined],
+  ] as const)("move from %i on %s to %j", (index, key, step) => {
+    expect(pointsStep(index, key, true)).toEqual(step)
+  })
+
+  it("stays on the last row going down when there is no estimate to clear", () => {
+    expect(pointsStep(7, "ArrowDown", false)).toEqual({ to: "pick", index: 7 })
+    expect(pointsStep(2, "ArrowDown", false)).toEqual({ to: "pick", index: 7 })
+    expect(pointsStep(2, "ArrowUp", false)).toEqual({ to: "field" })
   })
 })

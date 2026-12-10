@@ -88,6 +88,21 @@ const find = (board: Board | undefined, number: number) => {
 }
 const rankOf = (board: Board | undefined, number: number) => find(board, number).plan?.rank ?? ""
 
+/** `board`, and what puts each card where it shows it, with `writes`, made on it, on their way. */
+const viewsWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+  project(
+    {
+      boards: new Map([[board.board.id, { data: board, readAt: 1 }]]),
+      plans: new Map(),
+      saved: new Map(),
+    },
+    { ...NO_WRITES, pending: writes },
+  )
+
+/** `board` as it shows with `writes`, made on it, on their way. */
+const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+  viewsWith(board, writes).boards.get(board.board.id)
+
 /** A move as the board makes it when the member makes it on `board`, which shows `ahead`. */
 const writeOn = (
   board: Board,
@@ -96,19 +111,13 @@ const writeOn = (
 ): MoveWrite => {
   const move = boardMove(board, cardMove)
   if (move === undefined) throw new Error(`${board.board.id} does not show ${cardMove.key}`)
-  return madeMove(move, { ahead: made.ahead ?? [], origin: made.origin ?? "board", madeAt: NOW })
+  const writes = made.ahead ?? []
+  return madeMove(move, {
+    ahead: { writes, placedBy: viewsWith(board, writes).placedBy },
+    origin: made.origin ?? "board",
+    madeAt: NOW,
+  })
 }
-
-/** `board` as it shows with `writes`, made on it, on their way. */
-const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
-  project(
-    {
-      boards: new Map([[board.board.id, { data: board, readAt: 1 }]]),
-      plans: new Map(),
-      saved: new Map(),
-    },
-    { ...NO_WRITES, pending: writes },
-  ).boards.get(board.board.id)
 
 const between = (number: number, toColumn: string, after: number | null, before: number | null) =>
   writeOn(loaded, {

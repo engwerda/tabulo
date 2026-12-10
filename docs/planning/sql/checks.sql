@@ -450,16 +450,29 @@ INSERT INTO result SELECT 'P5 an estimate of a planned issue keeps its rank and 
 .output points-cleared.tmp
 .read statements/plan-points.sql
 .output stdout
+INSERT INTO result SELECT 'P11 an estimate without points gives a New issue no plan and answers no row',
+  (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 47) = 0
+  AND trim(readfile('points-cleared.tmp'), char(10)) = ''
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 11
+.parameter set ?3 47
+.parameter set ?4 4400
+.parameter set ?5 "'ada'"
+.output points-cleared.tmp
+.read statements/plan-points-clear.sql
+.output stdout
 INSERT INTO result SELECT 'P11 clearing the estimate of a New issue gives it no plan and answers no row',
   (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 47) = 0
   AND trim(readfile('points-cleared.tmp'), char(10)) = ''
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?3 46
 .output points-cleared.tmp
-.read statements/plan-points.sql
+.read statements/plan-points-clear.sql
 .output stdout
 INSERT INTO result SELECT 'P11 clearing the estimate of a planned issue clears it and keeps its plan',
-  (SELECT points IS NULL AND rank = 'd0' AND updated_at = 4300
+  (SELECT points IS NULL AND rank = 'd0' AND updated_at = 4400
    FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 46)
   AND trim(readfile('points-cleared.tmp'), char(10)) = 'd0|||'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;

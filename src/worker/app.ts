@@ -16,6 +16,7 @@ import {
   SetAssigneeRequest,
   SetLabelRequest,
   SetMilestoneRequest,
+  SetPointsRequest,
   UpdateBoardRequest,
 } from "../shared/api.ts"
 import { beginLogin, completeLogin } from "./auth/oauth.ts"
@@ -63,6 +64,7 @@ import {
   type OffBoard,
   type PageBudgetExhausted,
   type PlanChanged,
+  type RepoRenamed,
   type SessionNotFound,
 } from "./errors.ts"
 import {
@@ -75,7 +77,7 @@ import {
 } from "./forgejo/client.ts"
 import { loadActivity, loadInsights, parseInsightsQuery, parseTimeZone } from "./load-insights.ts"
 import { markNotificationRead } from "./notifications.ts"
-import { loadPlan, placeIssue } from "./plan.ts"
+import { loadPlan, placeIssue, setPoints } from "./plan.ts"
 import { makePlanStore, PlanStore } from "./plan-store.ts"
 import { parseSearchQuery, searchItems } from "./search.ts"
 import {
@@ -111,6 +113,7 @@ type AppError =
   | BoardWriteForbidden
   | PageBudgetExhausted
   | PlanChanged
+  | RepoRenamed
   | SessionNotFound
 
 type AppContext = Context<{ Bindings: Env }>
@@ -168,6 +171,8 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
       return c.json({ error: "There is no such board", code: "board_not_found" }, 404)
     case "OffBoard":
       return c.json({ error: `The board no longer shows ${error.repo}`, code: "off_board" }, 409)
+    case "RepoRenamed":
+      return c.json({ error: `${error.repo} was renamed or transferred`, code: "off_board" }, 409)
     case "ColumnHidden":
       return c.json(
         { error: `The board no longer shows the ${error.column} column`, code: "column_hidden" },
@@ -536,6 +541,7 @@ export const createApp = (dependencies: Dependencies) => {
   app.post("/api/board/milestone", jsonWrite(SetMilestoneRequest, setMilestone))
   app.post("/api/board/comment", jsonWrite(AddCommentRequest, addComment))
   app.post("/api/plan/place", jsonWrite(PlaceIssueRequest, placeIssue))
+  app.post("/api/plan/points", jsonWrite(SetPointsRequest, setPoints))
   app.post("/api/notifications/read", jsonWrite(MarkNotificationReadRequest, markNotificationRead))
 
   return app

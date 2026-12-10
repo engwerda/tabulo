@@ -465,8 +465,21 @@ export const PlaceIssueRequest = Schema.Struct({
 })
 export type PlaceIssueRequest = typeof PlaceIssueRequest.Type
 
-/** The issue's plan after the write. */
-export const PlanResult = Schema.Struct({ key: Schema.String, plan: CardPlan })
+/** The most points an estimate can have. */
+export const MAX_POINTS = 100
+
+/** An estimate: a whole number of points from 0 to `MAX_POINTS`. */
+export const Points = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_POINTS }))
+
+/**
+ * Sets an issue's estimate, or clears it with null. An estimate gives an issue without a plan one,
+ * after every other plan of the organization.
+ */
+export const SetPointsRequest = Schema.Struct({ ...IssueRef, points: Schema.NullOr(Points) })
+export type SetPointsRequest = typeof SetPointsRequest.Type
+
+/** The issue's plan after the write; null when clearing left an issue without a plan. */
+export const PlanResult = Schema.Struct({ key: Schema.String, plan: Schema.NullOr(CardPlan) })
 export type PlanResult = typeof PlanResult.Type
 
 // Insights and activity.

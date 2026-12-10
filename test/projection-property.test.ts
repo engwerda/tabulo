@@ -12,6 +12,7 @@ import {
 } from "../src/client/board/board-view.ts"
 import { type OrgViews, project } from "../src/client/board/projection.ts"
 import {
+  EstimateOvertaken,
   type IssueMove,
   issueMove,
   MoveSkipped,
@@ -19,6 +20,7 @@ import {
   NeighbourNotSaved,
   type OrgWrite,
   type PlaceWrite,
+  type PointsWrite,
   undoMove,
   writtenKey,
 } from "../src/client/board/writes.ts"
@@ -49,7 +51,7 @@ import {
 
 // Random boards over random repositories and hidden columns, and a member who makes every kind of
 // write the pages make on them (drops, filtered drops, moves to a column's top, Plan placements,
-// new issues, Undo, Retry, settings saves, board deletes) while the writes wait, reads land, pages
+// estimates, new issues, Undo, Retry, settings saves, board deletes) while the writes wait, reads land, pages
 // close, time passes, and someone else re-ranks, moves, and closes issues, changes and deletes
 // boards, a repository's listing fails, and the member gains access to a repository. The writes go
 // one at a time, saved, failed at the request, refused by the server, or with their place refused.
@@ -116,6 +118,9 @@ const boardShapes = (random: Random): ReadonlyArray<Shape> =>
       hidden: COLUMNS.filter(() => random(4) === 0).slice(0, 2),
     }
   })
+
+/** The estimates a member mostly picks, one press each in the preview. */
+const COMMON = [1, 2, 3, 5, 8, 13] as const
 
 const issueIn = (repo: string, number: number, column: string): FakeIssue => {
   const label = STATUS[column]
@@ -214,36 +219,39 @@ const expectAgreement = (views: OrgViews, step: string) => {
   }
 }
 
-/** A board's cards by column, in order, with their ranks. */
+/** A board's cards by column, in order, with their ranks and points. */
 const boardLayout = (board: Board, except: ReadonlySet<string>) =>
   Object.fromEntries(
     board.columns.map((column) => [
       column.key,
       columnCards(board.cards, column.key)
         .filter((card) => !except.has(card.key))
-        .map((card) => `${card.key} ${card.plan?.rank ?? "-"}`),
+        .map((card) => `${card.key} ${card.plan?.rank ?? "-"} ${card.plan?.points ?? "-"}`),
     ]),
   )
 
-/** A plan's lists, in order, with their ranks. */
+/** A plan's lists, in order, with their ranks and points. */
 const planLayout = (plan: Plan, except: ReadonlySet<string>) => {
   const lists = planLists(plan)
   const keys = (items: ReadonlyArray<BoardCard>) =>
     items
       .filter((item) => !except.has(item.key))
-      .map((item) => `${item.key} ${item.plan?.rank ?? "-"}`)
+      .map((item) => `${item.key} ${item.plan?.rank ?? "-"} ${item.plan?.points ?? "-"}`)
   return { backlog: keys(lists.backlog), fresh: keys(lists.fresh) }
 }
 
-/** Where the member saw a write put its issue: the planned issues they saw directly around it. */
+/**
+ * Where the member saw a write put its issue: the planned issues they saw above it and below it,
+ * nearest first.
+ */
 type Seen = {
   readonly view: ViewId
   readonly key: string
-  readonly above: string | null
-  readonly below: string | null
+  readonly above: ReadonlyArray<string>
+  readonly below: ReadonlyArray<string>
 }
 
-/** The planned issues `visible` shows directly around `key` on the board or plan `view`. */
+/** The planned issues `visible` shows around `key` on the board or plan `view`. */
 const seenAround = (
   views: OrgViews,
   view: ViewId,
@@ -268,8 +276,11 @@ const seenAround = (
   return {
     view,
     key,
-    above: shown[index - 1]?.key ?? null,
-    below: shown[index + 1]?.key ?? null,
+    above: shown
+      .slice(0, index)
+      .reverse()
+      .map((each) => each.key),
+    below: shown.slice(index + 1).map((each) => each.key),
   }
 }
 
@@ -285,6 +296,47 @@ const savedOrder = async (client: OrgClient, view: ViewId, key: string) => {
     : columnCards(board.cards, column)
         .filter((card) => card.plan !== null)
         .map((card) => card.key)
+}
+
+/** The end of its list a write goes to: a new issue's top, or an end it names. */
+const endOf = (write: OrgWrite): "top" | "bottom" | undefined => {
+  if (write._tag === "Create") return "top"
+  const target =
+    write._tag === "Move"
+      ? write.cardMove.target
+      : write._tag === "Place"
+        ? write.placement.target
+        : undefined
+  return target?._tag === "End" ? target.end : undefined
+}
+
+/**
+ * The planned issue next to `write`, a write to the `side` end of its list, on the board or plan
+ * it was made on as `views` show it, when they show its issue at that end: below it at the top,
+ * above it at the bottom. Null when no other planned issue is there, and undefined when they show
+ * its issue elsewhere or nowhere.
+ */
+const besideEnd = (
+  views: OrgViews,
+  write: BoardWrite,
+  side: "top" | "bottom",
+): string | null | undefined => {
+  let keys: ReadonlyArray<string>
+  if (write._tag === "Place") {
+    const plan = views.plans.get(write.board)
+    if (plan === undefined) return undefined
+    keys = planLists(plan).backlog.map((item) => item.key)
+  } else {
+    const board = views.boards.get(write.board)
+    if (board === undefined) return undefined
+    const column = write._tag === "Move" ? write.cardMove.toColumn : write.column
+    keys = columnCards(board.cards, column)
+      .filter((card) => card.plan !== null)
+      .map((card) => card.key)
+  }
+  const ordered = side === "top" ? keys : [...keys].reverse()
+  if (ordered[0] !== writtenKey(write)) return undefined
+  return ordered[1] ?? null
 }
 
 const SEEDS = [
@@ -311,11 +363,108 @@ const SEEDS = [
   // A board deleted by someone else let go of the only read that showed an issue closed, which
   // showed again where an older read had it until a read showed it in Done.
   15812314,
+  // A read that first lists, on a board whose column a new issue on its way goes to the top of,
+  // issues of the repository the member gained access to.
+  84411544,
+  // Undo of a move of a card that a read showed gone after someone else closed it.
+  58313542,
+  // A read that lands once the pages let go of an issue's last change by someone else, which then
+  // shows elsewhere.
+  3895694,
+  // A drop on the Plan page beside an issue that a move on its way took out of Done.
+  32110196,
 ]
+/**
+ * Seeds whose member also estimates issues, which they draw for with rolls of their own, so the
+ * seeds above keep the events that found what they were added for.
+ */
+const ESTIMATE_SEEDS = [
+  6108, 24129,
+  // A drop beside an issue that an estimate put in the backlog, whose estimate then failed.
+  216353, 408577,
+  // An estimate made on a plan whose board, someone else's settings save showed later, no longer
+  // reads the issue's repository: the server stores it all the same.
+  114234,
+  // An estimate saved after someone else moved its issue, which only a read the pages let go of
+  // had brought: its answer brings the plan, and the pages keep the column an older read had.
+  240381,
+  // A read that brings settings someone else saved, which no longer take a placement on its way,
+  // which then shows nowhere.
+  276423,
+  // Placements on their way on a board someone else deleted, which stop showing once a read of it
+  // answers 404, and the writes after them.
+  31695965,
+  // A drop beside an issue moved to a column's top beside one whose own move there landed
+  // elsewhere.
+  48040275,
+  // A drop beside an issue that a move on its way put after one someone else moved unread.
+  61581819,
+  // An estimate of an issue that the member's move to Done, which the page showed nowhere, closed.
+  80664818,
+  // A drop beside an issue whose placement failed and whose later estimate, which leaves a planned
+  // issue where it is, was saved.
+  59054638, 5785711,
+  // A read that brings a board's new settings, which change the end of a column that a move to its
+  // top on its way goes to.
+  26361937,
+  // A page opened again after a board deletion, which brings back an issue's last change that only
+  // the deleted board's read held.
+  40742873,
+  // A saved move that lands where the page could not know, beside which a move on its way was
+  // dropped.
+  45651820,
+  // A read that brings settings someone else saved, so whether the board takes a move on its way
+  // depends on the settings at its turn.
+  65737816,
+]
+
+/**
+ * Seeds whose member also writes the issue they wrote last again, on the board or the Plan page,
+ * and then drops another beside it, with rolls of their own above the estimates', so a drop often
+ * rests on the later of two writes of its neighbour.
+ */
+const AGAIN_SEEDS = [
+  // A drop beside a card whose first move was saved and whose second, which put it where the page
+  // showed it, failed.
+  27812031,
+  // A drop beside an issue whose later placement failed after an earlier write of it was saved.
+  11333430,
+  // A move dropped beside an issue whose last change by someone else the pages let go of while it
+  // waited, which then showed nowhere until the server took it; and a placement beside an issue
+  // whose place the page could not know, which lands directly after it all the same.
+  18872185,
+  // A Retry made while earlier writes of its card wait, which the page shows nowhere, so it is
+  // judged by the neighbours it names.
+  33356751,
+  // An Undo to a rank, saved across an issue someone else moved unread, while a later move of its
+  // card waits, beside which drops wait too.
+  98299571,
+]
+
+/**
+ * Seeds whose member also moves the issue they wrote last, often while that write waits, to the top
+ * of a column where the board shows no other planned card, which keeps its rank, and then places
+ * another beside it on the Plan page, so a drop rests on the write before the move.
+ */
+const ENDS_SEEDS = [
+  // A drop beside an issue whose move to a lone end kept the rank its failed write had given it:
+  // sent, it would land across an issue the page showed above it, or answer 409.
+  86843581, 60120033,
+]
+
+/**
+ * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
+ * estimates, then writing an issue again, then moving it to a lone end. Each adds rolls of its own
+ * at the top, so the seeds of a narrower range keep their events.
+ */
+const ROLLS = { moves: 112, estimates: 128, again: 144, ends: 152 } as const
+type Rolls = keyof typeof ROLLS
+
 /** The rolls that make an event of a kind happen, for the events that follow another. */
 const ROLL = {
   drop: 5,
   top: 20,
+  place: 25,
   create: 33,
   undo: 38,
   retry: 42,
@@ -323,6 +472,8 @@ const ROLL = {
   close: 78,
   land: 85,
   gap: 90,
+  again: 136,
+  alone: 148,
 } as const
 const EVENTS = 56
 /** Longer than TanStack Query keeps a write that ended, or a read, once no page observes it. */
@@ -333,6 +484,9 @@ type EventKind =
   | "filtered drop"
   | "top"
   | "place"
+  | "estimate"
+  | "again"
+  | "lone end"
   | "create"
   | "undo"
   | "undo waited"
@@ -447,6 +601,27 @@ const crossesChanged = (
   })
 }
 
+/** A write that names the board or plan it was made on: every one but an estimate. */
+type BoardWrite = Exclude<OrgWrite, PointsWrite>
+
+/**
+ * Whether the board or plan `write` was made on, as `views` show it by its newest settings, takes
+ * the write: it reads the issue's repository, and a board shows the column a move or new issue
+ * goes to. The projection shows a write it no longer takes nowhere, as the server refuses it.
+ * Undefined when no page holds that board or plan.
+ */
+const takes = (views: OrgViews, write: BoardWrite) => {
+  const repo = (write._tag === "Place" ? write.shown.repo : write.repo).toLowerCase()
+  const shown =
+    write._tag === "Place" ? views.plans.get(write.board) : views.boards.get(write.board)
+  if (shown === undefined) return undefined
+  const reads = shown.board.repos.some((each) => each.toLowerCase() === repo)
+  if (write._tag === "Place") return reads
+  const column = write._tag === "Move" ? write.cardMove.toColumn : write.column
+  const board = views.boards.get(write.board)
+  return reads && (board?.columns.some((each) => each.key === column) ?? false)
+}
+
 /** Where a card was on the server before a move: Undo takes it back there. */
 type Was = { readonly column: string; readonly rank: string | null }
 
@@ -514,7 +689,7 @@ type Transcript = {
   readonly server: ReadonlyArray<string>
 }
 
-const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
+const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transcript> => {
   const random = randomFrom(seed)
   const shapes = boardShapes(random)
   /** A repository the member cannot read until an "access" event lets them. */
@@ -683,23 +858,46 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
    */
   const forgottenWhenMade = new Map<OrgWrite, ReadonlySet<string>>()
   /**
+   * The last event after which no read the pages held had an issue's last change by someone else,
+   * so they showed it as an older read has it, and a write dropped beside it showed nowhere.
+   */
+  const forgottenAt = new Map<string, number>()
+  /**
    * Whether someone else changed `key` without a read of the member's bringing it, or with one the
-   * pages no longer held when the member made `write`, or after the member made `write`, which then
-   * rests on where the member saw the issue.
+   * pages no longer held when the member made `write` or since, or after the member made `write`,
+   * which then rests on where the member saw the issue.
    */
   const changedFor = (write: OrgWrite, key: string) =>
     foreign.has(key) ||
     forgottenWhenMade.get(write)?.has(key) === true ||
-    (changedAt.get(key) ?? -1) >= (madeAt.get(write) ?? event)
+    (changedAt.get(key) ?? -1) >= (madeAt.get(write) ?? event) ||
+    (forgottenAt.get(key) ?? -1) >= (madeAt.get(write) ?? event)
   /**
    * The writes to an end that the server put beside another issue than the page showed there, so
    * a write dropped beside their issue while they waited rests on a place the server did not give.
    */
   const endedElsewhere = new Set<OrgWrite>()
+  /**
+   * For each write, the issue that each write to an end on its way when it was made was ranked
+   * beside on its own list as the page ranked it then: null when no other planned issue was at
+   * that end, and undefined when the page did not show the write's issue at that end.
+   */
+  const endsWhenMade = new Map<OrgWrite, ReadonlyMap<OrgWrite, string | null | undefined>>()
+  /**
+   * The issue the server put each saved write to an end beside on its own list, as a fresh read
+   * after it has it: null when no other planned issue was at that end, so the issue kept its rank.
+   */
+  const endFound = new Map<OrgWrite, string | null | undefined>()
   /** The failed write each Retry sends again, with the neighbours the member saw then. */
   const retryOf = new Map<OrgWrite, OrgWrite>()
   /** The last event at which a write of the member's saved each issue, with its place or not. */
   const savedAt = new Map<string, number>()
+  /**
+   * The last event at which the answer to a write of the member's brought each issue's card, which
+   * the pages then show as the server has it: a move's or a new issue's. A placement's or an
+   * estimate's answer brings its plan only, so the pages keep the column a read had.
+   */
+  const cardSavedAt = new Map<string, number>()
   /** The writes that ended without being saved, and those saved without their place. */
   const rejected = new Set<OrgWrite>()
   const unplaced = new Set<OrgWrite>()
@@ -715,7 +913,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   const undoOf = new Map<OrgWrite, Offer>()
   /** The key each saved new issue got, by the key it showed under before. */
   const saved = new Map<string, string>()
-  const failedWrites: Array<MoveWrite | PlaceWrite> = []
+  const failedWrites: Array<MoveWrite | PlaceWrite | PointsWrite> = []
   /** The last event at which each board's stored settings changed, or a save of them ended. */
   const settingsAt = new Map<string, number>()
   /** The boards whose settings changed, which list by other settings from then on. */
@@ -745,15 +943,39 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   }
 
   /**
+   * The issues of the writes on their way from the first one made on a board deleted since: the
+   * pages show that write until a read of its board answers 404, whenever that comes, and then its
+   * issue shows where the writes before it leave it, as the server refuses it, and every later
+   * write ranks its issue among that place.
+   */
+  const onDeletedBoards = () => {
+    const queued = queuedWrites()
+    const first = queued.findIndex((write) => write._tag !== "Points" && deleted.has(write.board))
+    return first === -1
+      ? []
+      : queued.slice(first).map((write) => saved.get(writtenKey(write)) ?? writtenKey(write))
+  }
+
+  /**
    * The issues an event may move besides `except`: those someone else changed that no read has
    * brought; those a read showed gone, which show again as an older read has them once the pages
-   * let go of that read, as with a deleted board, until a read shows where they went; and those
-   * whose facts the pages let go of (`forgottenSince`).
+   * let go of that read, as with a deleted board, until a read shows where they went; those whose
+   * facts the pages let go of (`forgottenSince`), and those whose last change by someone else no
+   * read held as the event began, which the pages show as an older read has them until a read
+   * brings that change again (`forgottenIn`); and those of writes on a deleted board.
    */
   const mayMove = (
     except: ReadonlySet<string>,
     factsBefore: ReadonlyMap<string, ReadonlySet<string>>,
-  ) => new Set([...except, ...foreign, ...missing, ...forgottenSince(factsBefore)])
+  ) =>
+    new Set([
+      ...except,
+      ...foreign,
+      ...missing,
+      ...forgottenSince(factsBefore),
+      ...forgottenIn(factsBefore),
+      ...onDeletedBoards(),
+    ])
 
   /**
    * Whether `key` is the issue of a write, on its way when `write` was made, that ended without
@@ -776,6 +998,64 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       (earlier) =>
         endedElsewhere.has(earlier) &&
         (saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) === key,
+    )
+
+  /**
+   * Whether `key` is the issue of a write to an end, on its way when `write` was made, whose rank
+   * the page `write` was made on could not know: the server ranks it beside the end of its own list
+   * as it has it, a column of its board or the backlog of its plan, and a write made before it,
+   * still on its way then, ended without being saved or was saved without its place, so that end
+   * was another issue than the page showed, or was a write to an end that landed elsewhere, so that
+   * end had another rank. The end of its own list holds it alike; every other list, as a plan for a
+   * new issue or a move to a column's top, shows it among other lists' issues by that rank. A write
+   * to an end where neither the page nor the server had another planned issue kept its issue's rank,
+   * so where the page showed the issue rests on the writes before it, not on an end.
+   */
+  const endUnknown = (write: OrgWrite, key: string) => {
+    const view = seenAt.get(write)?.view
+    const ahead = aheadOf.get(write) ?? []
+    return ahead.some((end) => {
+      if (end._tag === "Points" || (saved.get(writtenKey(end)) ?? writtenKey(end)) !== key) {
+        return false
+      }
+      // A new issue goes to the top of its column.
+      const target =
+        end._tag === "Move"
+          ? end.cardMove.target
+          : end._tag === "Place"
+            ? end.placement.target
+            : null
+      if (target !== null && target._tag !== "End") return false
+      const own = end._tag === "Place" ? "plan" : "board"
+      if (view?.kind === own && view.board === end.board) return false
+      // With no other planned issue at that end on the page or on the server, the issue kept the
+      // rank the writes before it gave it, which the checks of those writes cover.
+      if (endsWhenMade.get(write)?.get(end) === null && endFound.get(end) === null) return false
+      return (aheadOf.get(end) ?? []).some(
+        (earlier) =>
+          ahead.includes(earlier) &&
+          (rejected.has(earlier) || unplaced.has(earlier) || endedElsewhere.has(earlier)),
+      )
+    })
+  }
+
+  /**
+   * Whether the page may have shown `key` where the server has it not, for a reason the client
+   * cannot know when it sends `write`: someone else changed it, its write to an end landed beside
+   * another issue than the page showed (`landedElsewhere`, `endUnknown`), or a write of it on its
+   * way when `write` was made was dropped beside an issue whose place the client could not know
+   * either.
+   */
+  const placeUnknown = (write: OrgWrite, key: string): boolean =>
+    changedFor(write, key) ||
+    landedElsewhere(write, key) ||
+    endUnknown(write, key) ||
+    (aheadOf.get(write) ?? []).some(
+      (earlier) =>
+        (saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) === key &&
+        besideOf(earlier).some(
+          (each) => each !== null && placeUnknown(earlier, saved.get(each) ?? each),
+        ),
     )
 
   /**
@@ -814,18 +1094,47 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   const noteMade = (write: OrgWrite, ahead: ReadonlyArray<OrgWrite>) => {
     aheadOf.set(write, ahead)
     madeAt.set(write, event)
-    const held = heldFacts()
-    forgottenWhenMade.set(
-      write,
-      new Set(
-        [...changedFacts]
-          .filter(
-            ([key, facts]) =>
-              (changedAt.get(key) ?? -1) > (savedAt.get(key) ?? -1) && !held.get(key)?.has(facts),
-          )
-          .map(([key]) => key),
-      ),
-    )
+    forgottenWhenMade.set(write, new Set(forgottenNow()))
+    endsWhenMade.set(write, endsRanked(ahead))
+  }
+
+  /**
+   * The issue each write to an end among `ahead` was ranked beside on its own list, as the page
+   * ranks it now: on the board or plan it was made on, with the writes up to it (`besideEnd`).
+   */
+  const endsRanked = (ahead: ReadonlyArray<OrgWrite>) => {
+    const reads = orgReads(client.queryClient, "acme")
+    const queue = orgQueue(client.queryClient, "acme")
+    const ends = new Map<OrgWrite, string | null | undefined>()
+    for (const end of ahead) {
+      const side = endOf(end)
+      const index = queue.pending.indexOf(end)
+      if (end._tag === "Points" || side === undefined || index === -1) continue
+      const upTo = {
+        ...queue,
+        pending: queue.pending.slice(0, index + 1),
+        saving: queue.saving.filter((save) => save.after <= index),
+      }
+      ends.set(end, besideEnd(project(reads, upTo), end, side))
+    }
+    return ends
+  }
+
+  /** The issues whose last change by someone else no read among `held` has. */
+  const forgottenIn = (held: ReadonlyMap<string, ReadonlySet<string>>) =>
+    [...changedFacts]
+      .filter(
+        ([key, facts]) =>
+          (changedAt.get(key) ?? -1) > (cardSavedAt.get(key) ?? -1) && !held.get(key)?.has(facts),
+      )
+      .map(([key]) => key)
+
+  /** The issues whose last change by someone else no read the pages hold has now. */
+  const forgottenNow = () => forgottenIn(heldFacts())
+
+  /** Notes the issues the pages hold no read of the last change of after an event. */
+  const noteForgotten = () => {
+    for (const key of forgottenNow()) forgottenAt.set(key, event)
   }
 
   /** Records the writes on their way as `make` makes a write. */
@@ -847,6 +1156,24 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     if (where !== undefined) seenAt.set(write, where)
   }
 
+  /**
+   * Records where the member saw a Retry or Undo put its issue as they made it on `view`. One made
+   * while an earlier write of its card waits may show nowhere, as it goes from the column its notice
+   * names, and the page then shows the card where the earlier writes put it: such a one is judged
+   * by the neighbours it names alone (`expectWhereSeen`).
+   */
+  const madeAgainOn = (write: OrgWrite, view: ViewId, key: string) => {
+    const reads = orgReads(client.queryClient, "acme")
+    const queue = orgQueue(client.queryClient, "acme")
+    const without = { ...queue, pending: queue.pending.filter((each) => each !== write) }
+    const shows = (views: OrgViews) => JSON.stringify([...sequences(views)])
+    if (shows(project(reads, queue)) === shows(project(reads, without))) {
+      seenAt.set(write, { view, key, above: [], below: [] })
+    } else {
+      madeOn(write, view, key)
+    }
+  }
+
   /** The issues a write was dropped beside, which name its place. */
   const besideOf = (write: OrgWrite) => {
     const target =
@@ -859,62 +1186,107 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   }
 
   /**
-   * Why the spec says `write` is not sent: a move made on the board after an earlier move of its
-   * card, made before it, was not saved, since Undo and Retry go from the column their notice
-   * names; a write dropped beside an issue whose own write, made before it, was not saved or was
-   * saved without its place. Undefined when it is sent.
+   * Whether the spec says `write` is not sent because an earlier move of its card failed: a move
+   * made on the board after an earlier move of its card, made before it, was not saved, since Undo
+   * and Retry go from the column their notice names.
    */
-  const notSent = (write: OrgWrite) => {
-    const ahead = aheadOf.get(write) ?? []
-    if (
-      write._tag === "Move" &&
-      !retryOf.has(write) &&
-      !undoOf.has(write) &&
-      ahead.some(
-        (earlier) =>
-          earlier._tag === "Move" &&
-          earlier.cardMove.key === write.cardMove.key &&
-          rejected.has(earlier),
-      )
-    ) {
-      return MoveSkipped
-    }
-    const beside = besideOf(write)
-    const unsaved = ahead.some(
+  const skipsMove = (write: OrgWrite) =>
+    write._tag === "Move" &&
+    !retryOf.has(write) &&
+    !undoOf.has(write) &&
+    (aheadOf.get(write) ?? []).some(
       (earlier) =>
-        (rejected.has(earlier) || unplaced.has(earlier)) && beside.includes(writtenKey(earlier)),
+        earlier._tag === "Move" &&
+        earlier.cardMove.key === write.cardMove.key &&
+        rejected.has(earlier),
     )
-    return unsaved ? NeighbourNotSaved : undefined
+
+  /**
+   * Checks a write the client did not send for a neighbour's sake: it was dropped beside an issue
+   * whose own write, made before it, ended without being saved or was saved without its place,
+   * and it names that write. Which of those it may still send is judged by where a sent one lands
+   * (`expectWhereSeen`), not by a copy of the rule.
+   */
+  const expectRefusedBeside = (write: OrgWrite, reason: NeighbourNotSaved, label: string) => {
+    const { neighbour } = reason
+    expect(aheadOf.get(write) ?? [], `${label}: its neighbour's write`).toContain(neighbour)
+    expect(besideOf(write), `${label}: its neighbour`).toContain(writtenKey(neighbour))
+    expect(rejected.has(neighbour) || unplaced.has(neighbour), `${label}: not saved`).toBe(true)
   }
 
   /**
-   * Checks a saved write against where the member saw it: after the issue they saw above it and
-   * before the one they saw below it. A write dropped beside an issue whose own write was not
-   * saved is not sent, so this holds after a failure too.
+   * Checks a saved write against where the member saw it, on a fresh read. A drop lands directly
+   * beside the issues it names, so it stays on the side the member saw of every issue they saw
+   * around it, unless the run explains why the page showed that issue where the server does not
+   * have it: the client could not know its place (`placeUnknown`), or its own write made before the
+   * drop failed or was saved without its place. A drop the client sent beside such an issue lands
+   * where the member saw it only when a later write of the issue put it back there, so this judges
+   * which drops the client may send. Where the client could not know where a neighbour the drop
+   * names is, or the page showed a Retry nowhere, only `expectBesideNamed` judges it. A write to an
+   * end, or an estimate, is checked against the issues directly around it.
    */
   const expectWhereSeen = async (write: OrgWrite, key: string) => {
     const where = seenAt.get(write)
     // Someone else may have closed the issue, or moved it to a column the board hides.
     if (where === undefined || foreign.has(key) || missing.has(key)) return
+    // An estimate names no board, so the server stores it also once the board of the plan the
+    // member saw it on is gone or no longer reads its repository, and that plan no longer lists it.
+    if (write._tag === "Points" && deleted.has(where.view.board)) return
     const order = await savedOrder(client, where.view, key)
     const at = order.indexOf(key)
+    if (write._tag === "Points" && at === -1) {
+      const { board } = await client.fetchPlan(where.view.board)
+      if (!board.repos.includes(write.repo.toLowerCase())) return
+      // A plan lists open issues, and the server stores an estimate of a closed one all the same,
+      // as of one that a move of the member's to Done, on its way, closed: the page showed that
+      // move nowhere, since a read had moved the issue it was dropped beside out of Done, and the
+      // server took it once someone closed that issue again.
+      if (forgejo.issue("acme", write.repo, write.number)?.state === "closed") return
+    }
     const label = `event ${event}: ${key} on ${where.view.kind} ${where.view.board}`
     expect(at, label).not.toBe(-1)
+    const named = besideOf(write).flatMap((each) =>
+      each === null ? [] : [saved.get(each) ?? each],
+    )
+    if (named.some((each) => placeUnknown(write, each))) return
     for (const [seen, side] of [
       [where.above, -1],
       [where.below, 1],
     ] as const) {
-      const neighbour = seen === null ? null : (saved.get(seen) ?? seen)
-      if (
-        neighbour === null ||
-        changedFor(write, neighbour) ||
-        landedElsewhere(write, neighbour) ||
-        notSavedAhead(write, neighbour) ||
-        !order.includes(neighbour)
-      ) {
-        continue
+      for (const each of named.length > 0 ? seen : seen.slice(0, 1)) {
+        const neighbour = saved.get(each) ?? each
+        if (
+          placeUnknown(write, neighbour) ||
+          notSavedAhead(write, neighbour) ||
+          !order.includes(neighbour)
+        ) {
+          continue
+        }
+        expect(Math.sign(order.indexOf(neighbour) - at), `${label}, ${neighbour}`).toBe(side)
       }
-      expect(Math.sign(order.indexOf(neighbour) - at), `${label}, ${neighbour}`).toBe(side)
+    }
+  }
+
+  /**
+   * Checks that a saved drop landed directly after the issue it names above it, or with none,
+   * directly before the one below, on a fresh read of the board or plan it was made on that lists
+   * both. The server ranks it there wherever it has that issue, so this holds also where the page
+   * could not know that issue's place.
+   */
+  const expectBesideNamed = async (write: OrgWrite, key: string) => {
+    const [after, before] = besideOf(write).map((each) =>
+      each === null ? null : (saved.get(each) ?? each),
+    )
+    if (after === undefined || write._tag === "Points") return
+    const view: ViewId = { kind: write._tag === "Place" ? "plan" : "board", board: write.board }
+    const order = await savedOrder(client, view, key)
+    const at = order.indexOf(key)
+    if (at === -1) return
+    const label = `event ${event}: ${key} on ${view.kind} ${view.board}`
+    if (after !== null && order.includes(after)) {
+      expect(order[at - 1], `${label}, directly after ${after}`).toBe(after)
+    } else if (after === null && before != null && order.includes(before)) {
+      expect(order[at + 1], `${label}, directly before ${before}`).toBe(before)
     }
   }
 
@@ -925,7 +1297,8 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
    */
   const expectUndone = async (offer: Offer, key: string) => {
     const was = offer.was
-    if (was === undefined || foreign.has(key)) return
+    // Someone else may have moved or closed the card, and a read showed it gone from where it was.
+    if (was === undefined || foreign.has(key) || missing.has(key)) return
     const label = `event ${event}: Undo of ${key} on board ${offer.board}`
     const board = await client.fetchBoard(offer.board)
     const planned = columnCards(board.cards, was.column).filter(
@@ -951,7 +1324,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
    * it refuses one beside a card that left the column, whoever moved it.
    */
   const expectBesideInColumn = async (write: OrgWrite, body: unknown) => {
-    if (write._tag === "Place" || body === undefined) return
+    if (write._tag === "Place" || write._tag === "Points" || body === undefined) return
     const request = body as { readonly toColumn?: string; readonly column?: string }
     const cards = (await client.fetchBoard("default")).cards
     for (const key of neighboursOf(body)) {
@@ -974,7 +1347,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
    * Checks that a fresh read of the board or plan a saved write to an end was made on has its
    * issue at that end: first or last among the planned cards of its column, or of the backlog.
    */
-  const expectAtEnd = async (write: OrgWrite, key: string, end: "top" | "bottom") => {
+  const expectAtEnd = async (write: BoardWrite, key: string, end: "top" | "bottom") => {
     // Someone else may have closed the issue, which a plan then leaves out.
     if (foreign.has(key) || missing.has(key) || changedFor(write, key)) return
     count("end checked")
@@ -999,7 +1372,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
    */
   const endNeighbour = (
     views: OrgViews,
-    write: OrgWrite,
+    write: BoardWrite,
     key: string,
     end: "top" | "bottom",
   ): string | null | undefined => {
@@ -1029,7 +1402,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
    * as it is.
    */
   const endNeighbours = async (
-    write: OrgWrite,
+    write: BoardWrite,
     shown: OrgViews,
     key: string,
     end: "top" | "bottom",
@@ -1039,10 +1412,12 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         ? {
             boards: new Map<string, Board>(),
             plans: new Map([[write.board, await client.fetchPlan(write.board)]]),
+            placedBy: new Map(),
           }
         : {
             boards: new Map([[write.board, await client.fetchBoard(write.board)]]),
             plans: new Map<string, Plan>(),
+            placedBy: new Map(),
           }
     return {
       shown: endNeighbour(shown, write, writtenKey(write), end),
@@ -1082,7 +1457,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     if (!("_tag" in next)) return settingsTurn(next, how)
     const write = next
     const label = `event ${event}: ${write._tag} of ${writtenKey(write)}`
-    const refusal = notSent(write)
+    const afterFailedMove = skipsMove(write)
     const was =
       write._tag === "Move" && write.origin !== "undo"
         ? await serverPlace(write.board, write.cardMove.key)
@@ -1102,16 +1477,21 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     // server's do not put it, as after someone else saved them unread or the member's save failed.
     const settingsOf = (board: Board | undefined) =>
       board === undefined ? null : JSON.stringify([board.board.repos, board.board.hidden])
+    // An estimate names no board, so no board's settings change where the server puts it.
     const settingsKnown =
-      !deleted.has(write.board) &&
-      settingsOf(known.boards.get(write.board)) ===
-        settingsOf(await client.fetchBoard(write.board).catch(() => undefined))
+      write._tag === "Points" ||
+      (!deleted.has(write.board) &&
+        settingsOf(known.boards.get(write.board)) ===
+          settingsOf(await client.fetchBoard(write.board).catch(() => undefined)))
+    const endsWas = endsRanked(queuedWrites())
     const rowsBefore = await planRows()
     const writesBefore = forgejoWrites()
     // Sometimes a repository's listing fails while the server answers this write.
     const listing = how === "step" && random(6) === 0 ? (pick(random, REPOS) ?? null) : null
     listingFor = listing
-    if (how === "refuse") d1.arm()
+    // The server stores an estimate whatever the plan holds, so only a placement's or move's plan
+    // can be refused.
+    if (how === "refuse" && write._tag !== "Points") d1.arm()
     const settled = how === "fail" ? await client.fail() : await client.step()
     d1.disarm()
     listingFor = null
@@ -1121,14 +1501,9 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         ? `${write._tag} ${fullySaved(settled) ? "saved" : "unplaced"}`
         : `${write._tag} ${(settled.reason as Partial<RequestFailed>).code ?? (settled.reason as Error).name}`,
     )
-    if (refusal === undefined) {
-      const reason = settled.status === "rejected" ? settled.reason : undefined
-      expect(reason instanceof NeighbourNotSaved || reason instanceof MoveSkipped, label).toBe(
-        false,
-      )
-    } else {
-      expect(settled, label).toMatchObject({ status: "rejected", reason: expect.any(refusal) })
-    }
+    const reason = settled.status === "rejected" ? settled.reason : undefined
+    expect(reason instanceof MoveSkipped, `${label}: skipped`).toBe(afterFailedMove)
+    if (reason instanceof NeighbourNotSaved) expectRefusedBeside(write, reason, label)
     const created = createdKey(settled)
     if (settled.status === "rejected") {
       rejected.add(write)
@@ -1161,6 +1536,8 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         // repository, or it hides the column. The refusal changed nothing, so the board as the
         // server has it now is the board it had then.
         count("off board")
+        // No repository is renamed here, so an estimate, which names no board, is never off one.
+        if (write._tag === "Points") throw new Error(`${refused}: an estimate was off the board`)
         const named = request as { readonly repo: string; readonly toColumn?: string }
         const column = named.toColumn ?? (request as { readonly column?: string }).column
         const { board, allColumns } = await client.fetchBoard(write.board)
@@ -1184,29 +1561,30 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         expect(failure.message, refused).toBe(`${named.repo}#${named.number} is closed`)
       } else if (failure.code === "board_not_found") {
         count("board gone")
-        expect(deleted.has(write.board), refused).toBe(true)
+        expect(write._tag !== "Points" && deleted.has(write.board), refused).toBe(true)
       } else if (failure.code === "board_read_failed") {
         // The server finds an end only from a listing of every repository of the board.
         count("read failed")
         expect(listing, refused).not.toBeNull()
       } else {
         // A request names what the member saw, so the server refuses one only when it names an
-        // issue that someone else changed and no read of the member's brought, or one whose own
-        // write the page showed by settings that changed after it was made, or at an end of a
-        // list where the server found another issue than the page showed. A Retry names the
+        // issue whose place the page could not know (`placeUnknown`), as one that someone else
+        // changed and no read of the member's brought, or one placed beside such an issue or at an
+        // end of a list where the server found another issue than the page showed, or one whose
+        // own write the page showed by settings that changed after it was made. A Retry names the
         // neighbours of the drop it sends again, which may have moved since, and an Undo the
         // column the move it takes back left the card in.
         count("conflict")
         expect(failure.status, refused).toBe(409)
         const named = namedIssues(request)
         expect(
-          named.some((key) => changedFor(write, key)) ||
+          named.some((key) => placeUnknown(write, key)) ||
             movedSinceDrop(write, named) ||
             movedSinceUndone(write) ||
-            named.some((key) => landedElsewhere(write, key)) ||
             (aheadOf.get(write) ?? []).some(
               (earlier) =>
                 named.includes(saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) &&
+                earlier._tag !== "Points" &&
                 (settingsAt.get(earlier.board) ?? -1) >= (madeAt.get(earlier) ?? event),
             ),
           refused,
@@ -1219,24 +1597,39 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       count("place refused")
       // It moved its issue all the same, in Forgejo.
       savedAt.set(created ?? writtenKey(write), event)
+      cardSavedAt.set(created ?? writtenKey(write), event)
       return { settled, except: null }
     }
     count("saved")
     savedAt.set(created ?? writtenKey(write), event)
+    if (write._tag === "Move" || write._tag === "Create") {
+      cardSavedAt.set(created ?? writtenKey(write), event)
+    }
     if (write._tag === "Create" && created !== undefined) saved.set(write.key, created)
     const request = client.sent.slice(sentBefore).at(-1)?.body
     const place = (request as { readonly place?: MovePlace } | undefined)?.place
-    const end = write._tag === "Create" ? "top" : place?._tag === "End" ? place.end : null
+    // An estimate names no place: one of a New issue goes after every plan of the organization,
+    // which `expectWhereSeen` checks against the issue the member saw above it.
+    const placing = write._tag === "Points" ? null : write
+    const end =
+      placing === null
+        ? null
+        : placing._tag === "Create"
+          ? "top"
+          : place?._tag === "End"
+            ? place.end
+            : null
     // Where the page showed it, as the write ranked it and as the page shows it with the writes
     // made after it, which the member saw when they made those.
     const neighbours =
-      end === null
+      end === null || placing === null
         ? []
         : await Promise.all(
             [ranked, shown].map((view) =>
-              endNeighbours(write, view, created ?? writtenKey(write), end),
+              endNeighbours(placing, view, created ?? writtenKey(placing), end),
             ),
           )
+    if (placing !== null && end !== null) endFound.set(placing, neighbours[0]?.fresh)
     // The server put it beside another issue than the page showed, or beside one that someone
     // else changed, whose rank the page did not know.
     const elsewhere = neighbours.some(
@@ -1250,16 +1643,25 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       elsewhere ||
       crossesChanged(
         ranked,
-        client.views(),
+        // Where the server put it, which the reads hold once it answered: later writes on their
+        // way may move the issue again.
+        project(orgReads(client.queryClient, "acme"), {
+          ...orgQueue(client.queryClient, "acme"),
+          pending: [],
+          saving: [],
+        }),
         known,
         writtenKey(write),
         created ?? writtenKey(write),
         new Set([...foreign, ...[...changedAt.keys()].filter((key) => changedFor(write, key))]),
       )
+    await expectBesideNamed(write, created ?? writtenKey(write))
     if (!besideChanged) await expectWhereSeen(write, created ?? writtenKey(write))
     await expectBesideInColumn(write, request)
     // A write to an end lands there on the board as the server has it.
-    if (end !== null) await expectAtEnd(write, created ?? writtenKey(write), end)
+    if (end !== null && placing !== null) {
+      await expectAtEnd(placing, created ?? writtenKey(placing), end)
+    }
     const undone = undoOf.get(write)
     if (undone !== undefined && !besideChanged) await expectUndone(undone, writtenKey(write))
     const value = settled.value as Partial<MoveCardResult> & {
@@ -1282,16 +1684,38 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       if (random(2) === 0) followUps.push(ROLL.undo, ROLL.step)
     }
     // It lands beside that issue as the server has it, and so do the writes on their way beside it.
+    // So does a write whose board's settings the pages did not know: they may have shown it
+    // nowhere, as by settings that do not take it, and so every write on its way beside it.
     return {
       settled,
       except: new Set(
-        besideChanged
-          ? [writtenKey(write), created ?? writtenKey(write), ...queuedWrites().map(writtenKey)]
-          : settingsKnown
-            ? []
-            : [writtenKey(write), created ?? writtenKey(write)],
+        besideChanged || !settingsKnown
+          ? [
+              writtenKey(write),
+              ...rankedBeside(created ?? writtenKey(write), [endsWas, endsRanked(queuedWrites())]),
+            ]
+          : [],
       ),
     }
+  }
+
+  /**
+   * `key` and the issues of the writes on their way that the pages rank beside it wherever it goes:
+   * dropped beside it, or at an end of a list where it is the next planned issue by one of `ends`
+   * (`endsRanked`), and in turn beside one of those.
+   */
+  const rankedBeside = (
+    key: string,
+    ends: ReadonlyArray<ReadonlyMap<OrgWrite, string | null | undefined>>,
+  ) => {
+    const keys = new Set([key])
+    for (const queued of queuedWrites()) {
+      const beside = [...besideOf(queued), ...ends.map((each) => each.get(queued))]
+      if (beside.some((each) => each != null && keys.has(saved.get(each) ?? each))) {
+        keys.add(saved.get(writtenKey(queued)) ?? writtenKey(queued))
+      }
+    }
+    return keys
   }
 
   /** The cards of a board that a member can pick up: not new issues, which have no number yet. */
@@ -1307,11 +1731,14 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     return last !== -1 && random(3) !== 0 ? last + random(2) : random(others.length + 1)
   }
 
-  const dropOn = (board: string, filtered: boolean) => {
+  /** A drop on `board` of `again`, the issue written last, or of any card. */
+  const dropOn = (board: string, filtered: boolean, again?: string) => {
     const shown = client.views().boards.get(board)
     const hiddenRepo = pick(random, REPOS)
     const visible = (card: BoardCard) => !filtered || card.repo !== hiddenRepo
-    const card = pick(random, movable(shown?.cards).filter(visible))
+    const cards = movable(shown?.cards).filter(visible)
+    const card =
+      again === undefined ? pick(random, cards) : cards.find((each) => each.key === again)
     const besideLast = shown?.cards.find((each) => each.key === lastWritten)?.column
     const column =
       besideLast !== undefined && random(3) !== 0
@@ -1357,11 +1784,33 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     return card.key
   }
 
-  const placeOn = (board: string) => {
+  /**
+   * A move on `board` of `key` to the top of a column where the board shows no other planned card,
+   * which keeps its rank, as the server keeps it.
+   */
+  const toLoneEnd = (board: string, key: string) => {
+    const shown = client.views().boards.get(board)
+    if (shown?.cards.some((each) => each.key === key) !== true) return undefined
+    const lone = shown.columns.filter((column) =>
+      columnCards(shown.cards, column.key).every((each) => each.plan === null || each.key === key),
+    )
+    const column = pick(random, lone)?.key
+    if (column === undefined) return undefined
+    const write = made(() =>
+      client.move(board, { key, toColumn: column, target: { _tag: "End", end: "top" } }),
+    )
+    madeOn(write, { kind: "board", board }, key)
+    return key
+  }
+
+  /** A placement on the plan of `board` of `again`, the issue written last, or of any issue. */
+  const placeOn = (board: string, again?: string) => {
     const plan = client.views().plans.get(board)
     if (plan === undefined) return undefined
     const lists = planLists(plan)
-    const item = pick(random, movable([...lists.backlog, ...lists.fresh]))
+    const items = movable([...lists.backlog, ...lists.fresh])
+    const item =
+      again === undefined ? pick(random, items) : items.find((each) => each.key === again)
     if (item === undefined) return undefined
     const choice = random(4)
     const others = lists.backlog.filter((each) => each.key !== item.key)
@@ -1370,7 +1819,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       const write = made(() =>
         client.place(board, {
           key: item.key,
-          // A drop names its neighbours as the Plan page does, the bottom in an empty backlog.
+          // A drop names its neighbours as the Plan page does, or the end it was dropped at.
           target:
             choice < 2
               ? { _tag: "End", end: choice === 0 ? "top" : "bottom" }
@@ -1386,6 +1835,27 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       // The page says the issue did not move, and sends nothing.
       return undefined
     }
+  }
+
+  /**
+   * The member sets an issue's estimate in its preview on the plan of `board`: mostly a common
+   * one, sometimes another number, and sometimes none. An estimate of a New issue puts it after
+   * every plan, where the member then sees it.
+   */
+  const estimateOn = (wanted: string) => {
+    // The plan of `wanted`, or another the pages hold when its page has not read it.
+    const plans = client.views().plans
+    const board = plans.has(wanted) ? wanted : pick(random, [...plans.keys()])
+    const plan = board === undefined ? undefined : plans.get(board)
+    if (board === undefined || plan === undefined) return undefined
+    const lists = planLists(plan)
+    const item = pick(random, movable([...lists.backlog, ...lists.fresh]))
+    if (item === undefined) return undefined
+    const choice = random(6)
+    const points = choice === 0 ? null : choice === 1 ? random(101) : (pick(random, COMMON) ?? 3)
+    const write = made(() => client.estimate(board, item.key, points))
+    if (write.fromNew && write.points !== null) madeOn(write, { kind: "plan", board }, item.key)
+    return { key: item.key, board }
   }
 
   const createOn = (board: string) => {
@@ -1604,26 +2074,85 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   /** Makes one random event happen, and checks what every board and plan shows after it. */
   const happen = async () => {
     event += 1
-    const before = sequences(client.views())
+    const shownBefore = client.views()
+    const readsBefore = orgReads(client.queryClient, "acme")
+    const before = sequences(shownBefore)
     const factsBefore = heldFacts()
     const writing = client.waiting().length > 0
     const forced = followUps.shift()
     const board = (forced === undefined ? null : followBoard) ?? pick(random, boards) ?? "default"
     if (forced !== undefined) followBoard = null
-    const roll = forced ?? random(112)
+    const roll = forced ?? random(ROLLS[rolls])
     let except: ReadonlySet<string> | null = new Set()
     const moved = (key: string | undefined, kind: EventKind) => {
       if (key === undefined) return
       count(kind)
       lastWritten = key
       except = new Set([key])
+      // A member who writes issues again often does so at once, while the first write waits.
+      const placing = kind === "drop" || kind === "top" || kind === "place"
+      if (rolls === "again" && placing && random(2) === 0) {
+        followUps.push(ROLL.again)
+        followBoard = board
+      } else if (rolls === "ends" && placing && random(2) === 0) {
+        followUps.push(ROLL.alone)
+        followBoard = board
+      }
     }
     /** A read landed or a page opened, which may bring what someone else changed. */
     const brought = () => {
       // A write on its way beside an issue someone else changed shows where the server will put
-      // it once a read brings the change.
-      if (foreign.size === 0) return
-      except = new Set(queuedWrites().map(writtenKey))
+      // it once a read brings the change. So does a write to an end of a list, and every write
+      // after it, once a read lists there issues of the repository the member gained access to,
+      // one of which may be that end now, or brings settings of its board that someone else
+      // saved, since the server finds the end among the issues the board shows by those.
+      const shownNow = client.views()
+      const listedBefore = sequences(shownBefore)
+      const joined = [...sequences(shownNow)].some(([name, keys]) =>
+        keys.some((key) => arriving(key) && !listedBefore.get(name)?.includes(key)),
+      )
+      const queued = queuedWrites()
+      if (foreign.size > 0) {
+        except = new Set(queued.map(writtenKey))
+        return
+      }
+      const settingsOf = (views: OrgViews, write: BoardWrite) => {
+        const shown =
+          write._tag === "Place" ? views.plans.get(write.board) : views.boards.get(write.board)
+        return JSON.stringify([shown?.board.repos, shown?.board.hidden])
+      }
+      const firstEnd = queued.findIndex(
+        (write) =>
+          endOf(write) !== undefined &&
+          (joined ||
+            (write._tag !== "Points" &&
+              settingsOf(shownBefore, write) !== settingsOf(shownNow, write))),
+      )
+      // One whose board the read brought settings of that take it no longer, or take it again,
+      // shows nowhere, or shows again, by the settings its board has at its turn, which a save on
+      // its way after it does not change, or by those it has after every save.
+      const readsNow = orgReads(client.queryClient, "acme")
+      const queue = orgQueue(client.queryClient, "acme")
+      const takenAtTurn = (reads: typeof readsNow, write: BoardWrite) => {
+        const index = queue.pending.indexOf(write)
+        const upTo = {
+          ...queue,
+          pending: queue.pending.slice(0, index),
+          saving: queue.saving.filter((save) => save.after <= index),
+        }
+        return takes(project(reads, upTo), write)
+      }
+      except = new Set(
+        queued
+          .filter(
+            (write, index) =>
+              (firstEnd !== -1 && index >= firstEnd) ||
+              (write._tag !== "Points" &&
+                (takes(shownBefore, write) !== takes(shownNow, write) ||
+                  takenAtTurn(readsBefore, write) !== takenAtTurn(readsNow, write))),
+          )
+          .map(writtenKey),
+      )
     }
     /** The member clicks Undo on a move's notice, often as soon as the move is saved. */
     const undoOne = () => {
@@ -1639,7 +2168,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         count("undo")
         noteMade(write, [])
         undoOf.set(write, offer)
-        madeOn(write, { kind: "board", board: offer.board }, offer.undo.cardMove.key)
+        madeAgainOn(write, { kind: "board", board: offer.board }, offer.undo.cardMove.key)
         except = new Set([offer.undo.cardMove.key])
       }
     }
@@ -1669,14 +2198,27 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       const write = failedWrites.splice(random(failedWrites.length), 1)[0]
       if (write !== undefined) {
         const key = writtenKey(write)
-        const view = write._tag === "Move" ? "board" : "plan"
-        const retried = made(() => client.retry(write))
+        // Retry of an estimate sends nothing once a later estimate of its issue was saved, which
+        // took the failed one's notice back.
+        let overtaken: EstimateOvertaken | undefined
+        const retried = made(() => {
+          const again = client.retry(write)
+          if (!(again instanceof EstimateOvertaken)) return again
+          overtaken = again
+          return undefined
+        })
         if (retried !== undefined) retryOf.set(retried, retryOf.get(write) ?? write)
-        if (retried === undefined) {
-          // Retry of an Undo waits, as Undo does, and its notice offers it again.
+        if (overtaken !== undefined) {
+          expect(writtenKey(overtaken.later), `event ${event}: Retry overtaken`).toBe(key)
+        } else if (retried === undefined) {
+          // Retry of an Undo or an estimate waits, as Undo does, and its notice offers it again.
           failedWrites.push(write)
         } else {
-          madeOn(retried, { kind: view, board: write.board }, key)
+          // An estimate's Retry names no board or plan the member saw it on.
+          if (write._tag !== "Points") {
+            const view = write._tag === "Move" ? "board" : "plan"
+            madeAgainOn(retried, { kind: view, board: write.board }, key)
+          }
           moved(key, "retry")
         }
       }
@@ -1768,6 +2310,44 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       }
     } else if (roll < 109) {
       if (await deleteOne(board)) except = null
+    } else if (roll >= ROLLS.again) {
+      // The member moves the issue they wrote last to a lone end, and then places another beside
+      // it on the Plan page, which rests on the write that gave it its rank.
+      const key =
+        lastWritten === null || isNewIssue(lastWritten) ? undefined : toLoneEnd(board, lastWritten)
+      moved(key, "lone end")
+      if (key !== undefined) {
+        followUps.push(ROLL.place)
+        followBoard = board
+      }
+    } else if (roll >= ROLLS.estimates) {
+      // The member writes the issue they wrote last again, on the board or the Plan page, and then
+      // drops another beside it, on the board or the Plan page, which rests on the later write.
+      const again = lastWritten === null || isNewIssue(lastWritten) ? undefined : lastWritten
+      // On the Plan page of the board, or of another the pages hold when they do not hold it.
+      const plans = client.views().plans
+      const onPlan =
+        random(2) === 0 ? null : plans.has(board) ? board : pick(random, [...plans.keys()])
+      const on = onPlan ?? board
+      const key =
+        again === undefined
+          ? undefined
+          : onPlan === null
+            ? dropOn(on, false, again)
+            : placeOn(on, again)
+      moved(key, "again")
+      if (key !== undefined) {
+        followUps.push(random(2) === 0 ? ROLL.drop : ROLL.place)
+        followBoard = board
+      }
+    } else if (roll >= ROLLS.moves) {
+      const estimated = estimateOn(board)
+      moved(estimated?.key, "estimate")
+      // Often an issue is then placed beside it, as after an estimate put a New issue last.
+      if (estimated !== undefined && random(2) === 0) {
+        followUps.push(ROLL.place)
+        followBoard = estimated.board
+      }
     } else if (blocked !== null) {
       // The member can read the repository from now on, at the same board versions.
       gained = blocked
@@ -1776,6 +2356,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     }
     const after = client.views()
     expectAgreement(after, `event ${event}`)
+    noteForgotten()
     if (except !== null) {
       const exempt = mayMove(except, factsBefore)
       expectUnchanged(
@@ -1799,6 +2380,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     const factsBefore = heldFacts()
     const { except } = await endTurn("step")
     expectAgreement(client.views(), `event ${event}`)
+    noteForgotten()
     if (except !== null) {
       const exempt = mayMove(except, factsBefore)
       expectUnchanged(
@@ -1828,7 +2410,9 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     return [...changedAt]
       .filter(([key, at]) => {
         const facts = now.get(key)
-        return facts !== undefined && !held.get(key)?.has(facts) && at > (savedAt.get(key) ?? -1)
+        return (
+          facts !== undefined && !held.get(key)?.has(facts) && at > (cardSavedAt.get(key) ?? -1)
+        )
       })
       .map(([key]) => key)
   }
@@ -1915,18 +2499,20 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   }
 }
 
-/** How each seed's run ended: undefined when every check held. */
-const outcomes = new Map<number, unknown>()
+/** How each seed's run ended, by `runName`: undefined when every check held. */
+const outcomes = new Map<string, unknown>()
+
+const runName = (seed: number, rolls: Rolls) => `${seed} ${rolls}`
 
 describe("the projection of an organization's writes on their way", () => {
   // The seeds run once, before the tests that report them, so the coverage test needs no other.
   beforeAll(async () => {
     /** One run of `seed`, with its caches corrupted as each write builds its request or not. */
-    const once = async (seed: number, corrupt: boolean) => {
+    const once = async (seed: number, corrupt: boolean, rolls: Rolls) => {
       trace.length = 0
       await startRun()
       try {
-        return await run(seed, corrupt)
+        return await run(seed, corrupt, rolls)
       } catch (error) {
         if (error instanceof Error) {
           error.message += `\n${corrupt ? "Corrupted run" : "Run"}, events: ${trace.join(", ")}`
@@ -1936,26 +2522,58 @@ describe("the projection of an organization's writes on their way", () => {
         vi.restoreAllMocks()
       }
     }
-    for (const seed of SEEDS) {
+    const runs = [
+      ...SEEDS.map((seed) => ({ seed, rolls: "moves" as const })),
+      ...ESTIMATE_SEEDS.map((seed) => ({ seed, rolls: "estimates" as const })),
+      ...AGAIN_SEEDS.map((seed) => ({ seed, rolls: "again" as const })),
+      ...ENDS_SEEDS.map((seed) => ({ seed, rolls: "ends" as const })),
+    ]
+    for (const { seed, rolls } of runs) {
       try {
-        const clean = await once(seed, false)
-        const corrupted = await once(seed, true)
+        const clean = await once(seed, false, rolls)
+        const corrupted = await once(seed, true, rolls)
         // What a write sends comes from the write and the writes before it, never from a cache.
         expect(corrupted, "the run with corrupted caches").toEqual(clean)
-        outcomes.set(seed, undefined)
+        outcomes.set(runName(seed, rolls), undefined)
       } catch (error) {
-        outcomes.set(seed, error)
+        outcomes.set(runName(seed, rolls), error)
       }
     }
-  }, 240_000)
+  }, 320_000)
 
   it.each(SEEDS)("matches the server at every step, whatever the caches hold (seed %i)", (seed) => {
-    const outcome = outcomes.get(seed)
+    const outcome = outcomes.get(runName(seed, "moves"))
     if (outcome !== undefined) throw outcome
   })
 
+  it.each(ESTIMATE_SEEDS)(
+    "matches the server at every step with estimates, whatever the caches hold (seed %i)",
+    (seed) => {
+      const outcome = outcomes.get(runName(seed, "estimates"))
+      if (outcome !== undefined) throw outcome
+    },
+  )
+
+  it.each(AGAIN_SEEDS)(
+    "matches the server at every step when issues are written again, whatever the caches hold (seed %i)",
+    (seed) => {
+      const outcome = outcomes.get(runName(seed, "again"))
+      if (outcome !== undefined) throw outcome
+    },
+  )
+
+  it.each(ENDS_SEEDS)(
+    "matches the server at every step when issues are moved to a lone end, whatever the caches hold (seed %i)",
+    (seed) => {
+      const outcome = outcomes.get(runName(seed, "ends"))
+      if (outcome !== undefined) throw outcome
+    },
+  )
+
   it("covers different boards and every kind of event across its seeds", () => {
-    const shapes = SEEDS.flatMap((seed) => boardShapes(randomFrom(seed)))
+    const shapes = [...SEEDS, ...ESTIMATE_SEEDS, ...AGAIN_SEEDS, ...ENDS_SEEDS].flatMap((seed) =>
+      boardShapes(randomFrom(seed)),
+    )
     expect(new Set(shapes.map((shape) => shape.repos.join())).size).toBeGreaterThanOrEqual(8)
     expect(new Set(shapes.map((shape) => shape.hidden.join())).size).toBeGreaterThanOrEqual(6)
     const kinds: ReadonlyArray<EventKind> = [
@@ -1963,6 +2581,9 @@ describe("the projection of an organization's writes on their way", () => {
       "filtered drop",
       "top",
       "place",
+      "estimate",
+      "again",
+      "lone end",
       "create",
       "undo",
       "undo waited",

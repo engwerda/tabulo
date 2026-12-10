@@ -1,10 +1,11 @@
-import type {
-  BacklogPlace,
-  BoardCard,
-  CardPlan,
-  Plan,
-  PlanItem,
-  PlanResult,
+import {
+  type BacklogPlace,
+  type BoardCard,
+  type CardPlan,
+  MAX_POINTS,
+  type Plan,
+  type PlanItem,
+  type PlanResult,
 } from "../../shared/api.ts"
 import {
   compareCardOrder,
@@ -129,16 +130,21 @@ export type BacklogEnd = "top" | "bottom"
 export type Placement = { readonly key: string; readonly target: BacklogPlace }
 
 /**
- * Where a drop with `neighbours` puts an issue: between them, or at the bottom of the backlog
- * when it has none, as in an empty backlog.
+ * Where a drop with `neighbours` puts an issue: between them, or at the end of the backlog it was
+ * dropped at, the top with nothing above it and the bottom with nothing below it, as in an empty
+ * backlog. The server finds an end when the placement comes, so it rests on no issue's place, and
+ * the page hides no issue that could sit above or below it there.
  */
-export const dropPlace = (neighbours: {
+export const dropPlace = ({
+  afterKey,
+  beforeKey,
+}: {
   readonly afterKey: string | null
   readonly beforeKey: string | null
 }): BacklogPlace =>
-  neighbours.afterKey === null && neighbours.beforeKey === null
-    ? { _tag: "End", end: "bottom" }
-    : { _tag: "Between", ...neighbours }
+  afterKey !== null && beforeKey !== null
+    ? { _tag: "Between", afterKey, beforeKey }
+    : { _tag: "End", end: afterKey === null && beforeKey !== null ? "top" : "bottom" }
 
 /** The plan with `change` made to the item `key`; the plan itself when it does not list it. */
 export const replaceItem = (plan: Plan, key: string, change: (item: PlanItem) => PlanItem): Plan =>
@@ -269,3 +275,125 @@ export const planPreviewMiss = (plan: Plan, ref: string): MissNotice | null =>
         title: `${ref} is not in this plan`,
         detail: "It may be closed, a pull request, or in a repository the board does not show.",
       }
+
+/** The estimates a member picks with one press: a planning-poker deck, ending at `MAX_POINTS`. */
+export const COMMON_POINTS = [0, 1, 2, 3, 5, 8, 13, 20, 40, MAX_POINTS] as const
+
+/** How many common estimates a row of the picker holds. */
+export const POINTS_COLUMNS = 5
+
+/** An estimate in words. */
+export const pointsLabel = (points: number) => (points === 1 ? "1 point" : `${points} points`)
+
+/** How far an estimate got: on its way, saved by the server, or not saved. */
+export type EstimateOutcome = "saving" | "saved" | "failed"
+
+/** How the latest estimate of an issue went: the points it sets, and how far it got. */
+export type EstimateNews = { readonly points: number | null; readonly outcome: EstimateOutcome }
+
+/**
+ * What an issue's preview says to a screen reader about the latest estimate of the issue (`news`),
+ * whether the picker or a notice's Retry sent it, while the preview shows the issue's estimate as
+ * `shown`: that it is saving, the points once saved, or that it was not saved. A saved estimate
+ * goes unsaid once the issue shows another, as after someone else changed it.
+ */
+export const estimateSaid = (news: EstimateNews | undefined, shown: number | null) =>
+  news === undefined || (news.outcome === "saved" && news.points !== shown)
+    ? ""
+    : news.outcome === "saving"
+      ? "Saving the estimate"
+      : news.outcome === "failed"
+        ? "Estimate not saved"
+        : news.points === null
+          ? "Estimate cleared"
+          : `${pointsLabel(news.points)} saved`
+
+/**
+ * `news` without each saved estimate that `plan` shows its issue without: someone else changed the
+ * estimate since, so the member's save is not said again if the estimate comes back to its points.
+ * The same map when nothing goes, so a page that keeps it sees no change.
+ */
+export const uncontradicted = (
+  news: ReadonlyMap<string, EstimateNews>,
+  plan: Plan,
+): ReadonlyMap<string, EstimateNews> => {
+  const shown = new Map(plan.items.map((item) => [item.key, item.plan?.points ?? null]))
+  const gone = [...news].filter(
+    ([key, each]) => each.outcome === "saved" && shown.has(key) && shown.get(key) !== each.points,
+  )
+  if (gone.length === 0) return news
+  const kept = new Map(news)
+  for (const [key] of gone) kept.delete(key)
+  return kept
+}
+
+/**
+ * The estimate a member typed, as typed: a whole number from 0 to `MAX_POINTS`, null for nothing,
+ * which clears it, or undefined for anything else, such as 2.5, 101, -1, or letters. Spaces around
+ * it do not count.
+ */
+export const parsePoints = (typed: string): number | null | undefined => {
+  const text = typed.trim()
+  if (text === "") return null
+  if (!/^[0-9]+$/.test(text)) return undefined
+  const points = Number(text)
+  return points <= MAX_POINTS ? points : undefined
+}
+
+/**
+ * What the picker does with an estimate the member chose, typed or picked, for an issue whose
+ * estimate is `points`: for what is not an estimate, it stays open and sends nothing; for the
+ * estimate the issue has, it closes and sends nothing; otherwise it sets the estimate, or clears it
+ * for null.
+ */
+export type PointsChoice =
+  | { readonly _tag: "Invalid" }
+  | { readonly _tag: "Unchanged" }
+  | { readonly _tag: "Set"; readonly points: number | null }
+
+/** The choice of `chosen`, as `parsePoints` reads it, for an issue whose estimate is `points`. */
+export const pointsChoice = (
+  chosen: number | null | undefined,
+  points: number | null,
+): PointsChoice =>
+  chosen === undefined
+    ? { _tag: "Invalid" }
+    : chosen === points
+      ? { _tag: "Unchanged" }
+      : { _tag: "Set", points: chosen }
+
+/** Where an arrow key moves focus in the picker from a common estimate. */
+export type PointsStep =
+  | { readonly to: "pick"; readonly index: number }
+  /** The typed field above the estimates. */
+  | { readonly to: "field" }
+  /** Clear estimate, below the estimates. */
+  | { readonly to: "clear" }
+
+/**
+ * Where `key` moves focus from the common estimate at `index`, in rows of `POINTS_COLUMNS`: left
+ * and right along the estimates, up and down between rows, up from the first row to the typed
+ * field, and down from the last row to Clear estimate when the issue has an estimate to clear.
+ * Down from the last row stays there without one, as down from Clear does. Undefined for another
+ * key, or at either end of the estimates.
+ */
+export const pointsStep = (
+  index: number,
+  key: string,
+  clearable: boolean,
+): PointsStep | undefined => {
+  const count = COMMON_POINTS.length
+  const pick = (next: number) =>
+    next >= 0 && next < count ? ({ to: "pick", index: next } as const) : undefined
+  if (key === "ArrowLeft") return pick(index - 1)
+  if (key === "ArrowRight") return pick(index + 1)
+  if (key === "Home") return pick(0)
+  if (key === "End") return pick(count - 1)
+  if (key === "ArrowUp")
+    return index < POINTS_COLUMNS ? { to: "field" } : pick(index - POINTS_COLUMNS)
+  if (key === "ArrowDown") {
+    if (index + POINTS_COLUMNS < count) return pick(index + POINTS_COLUMNS)
+    return clearable ? { to: "clear" } : pick(index)
+  }
+  return undefined
+}

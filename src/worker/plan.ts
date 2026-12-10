@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import type { PlaceIssueRequest, Plan, PlanResult } from "../shared/api.ts"
+import type { PlaceIssueRequest, Plan, PlanResult, SetPointsRequest } from "../shared/api.ts"
 import {
   answersAs,
   boardRepos,
@@ -10,6 +10,7 @@ import {
   plannedCards,
   readShownIssue,
   refuseArchived,
+  requireMember,
   toCardPlan,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
@@ -21,8 +22,9 @@ import {
   IssueClosed,
   OffBoard,
   PlanChanged,
+  RepoRenamed,
 } from "./errors.ts"
-import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
+import { type AccessToken, ForgejoClient, type RepoRef } from "./forgejo/client.ts"
 import {
   type PlanIssue,
   PlanStore,
@@ -31,6 +33,7 @@ import {
   planKey,
   type RankedNeighbour,
   SprintIdNumber,
+  type StoredPlan,
   toRepoId,
 } from "./plan-store.ts"
 
@@ -66,15 +69,55 @@ export const loadPlan = (
     } satisfies Plan
   })
 
+/** The repository a plan write names, by its organization and name, both checked to be names. */
+const parseRepoRef = (request: { readonly org: string; readonly repo: string }) =>
+  Effect.gen(function* () {
+    const owner = yield* parseName("org", request.org)
+    return { owner, name: yield* parseName("repository", request.repo) } satisfies RepoRef
+  })
+
 /**
- * The issue a plan write names, read as the user, and the board whose plan it was made on. Refuses,
- * in this order, an unknown board and a non-member (`openBoardToWrite`) before any other read, then
- * a repository Forgejo answers under another full name than `<org>/<repo>` (renamed or
- * transferred, which the board no longer shows under its name, as `loadBoard` treats it), an issue
- * the user cannot read (Forgejo's 404), an issue read that names the repository by another full
- * name (renamed between the two reads, refused as the first), an issue of another repository than
- * the one read (another renamed into the name between the two reads, 404 alike), a pull request,
- * an archived repository, and a repository the board does not read.
+ * The issue a plan write names, read as the user. Refuses, in this order, a repository Forgejo
+ * answers under another full name than `<org>/<repo>` (`RepoRenamed`: renamed or transferred, which
+ * no board shows under its name any more, as `loadBoard` treats it), an issue the user cannot read
+ * (Forgejo's 404), an issue read that names the repository by another full name (renamed between
+ * the two reads, refused as the first), an issue of another repository than the one read (another
+ * renamed into the name between the two reads, 404 alike), a pull request, and an archived
+ * repository.
+ */
+const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
+  Effect.gen(function* () {
+    const forgejo = yield* ForgejoClient
+    const [repo, issueRead] = yield* Effect.all(
+      [forgejo.repo(token, repoRef), Effect.result(forgejo.issue(token, repoRef, number))],
+      { concurrency: "unbounded" },
+    )
+    // A repository renamed or transferred since is no longer on the board under its name, whatever
+    // its issue read answered.
+    if (!answersAs(repo.full_name, repoRef)) return yield* new RepoRenamed({ repo: repoRef.name })
+    const issue = yield* Effect.fromResult(issueRead)
+    // Nor is one renamed between the two reads, which the issue read names by its new name. An
+    // issue of another repository means another one was renamed into the name meanwhile.
+    if (!answersAs(issue.repository.full_name, repoRef)) {
+      return yield* new RepoRenamed({ repo: repoRef.name })
+    }
+    if (issue.repository.id !== repo.id) return yield* new ForgejoNotFound()
+    if (issue.pull_request != null) {
+      return yield* new BoardRequestInvalid({ message: "Pull requests have no plan" })
+    }
+    yield* refuseArchived(repo)
+    return {
+      key: cardKey(repoRef.owner, repo.name, issue.number),
+      issue: { repoId: toRepoId(repo.id), number: issue.number } satisfies PlanIssue,
+      open: issue.state === "open",
+    }
+  })
+
+/**
+ * The issue a placement names, read as the user, and the board whose plan it was made on. Refuses
+ * an unknown board and a non-member (`openBoardToWrite`) before any other read, then what
+ * `readPlanIssue` refuses, a renamed repository as one the board no longer shows (`OffBoard`),
+ * then a repository the board does not read.
  */
 const planTarget = (
   token: AccessToken,
@@ -86,41 +129,18 @@ const planTarget = (
   },
 ) =>
   Effect.gen(function* () {
-    const org = yield* parseName("org", request.org)
-    const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
+    const repoRef = yield* parseRepoRef(request)
     const opened = yield* openBoardToWrite(
       token,
-      org,
+      repoRef.owner,
       request.board,
-      `Only members of ${org} can change its plans`,
+      `Only members of ${repoRef.owner} can change its plans`,
     )
-    const forgejo = yield* ForgejoClient
-    const [repo, issueRead] = yield* Effect.all(
-      [forgejo.repo(token, repoRef), Effect.result(forgejo.issue(token, repoRef, request.number))],
-      { concurrency: "unbounded" },
+    const target = yield* readPlanIssue(token, repoRef, request.number).pipe(
+      Effect.catchTag("RepoRenamed", ({ repo }) => Effect.fail(new OffBoard({ repo }))),
     )
-    // A repository renamed or transferred since is no longer on the board under its name, whatever
-    // its issue read answered.
-    if (!answersAs(repo.full_name, repoRef)) return yield* new OffBoard({ repo: request.repo })
-    const issue = yield* Effect.fromResult(issueRead)
-    // Nor is one renamed between the two reads, which the issue read names by its new name. An
-    // issue of another repository means another one was renamed into the name meanwhile.
-    if (!answersAs(issue.repository.full_name, repoRef)) {
-      return yield* new OffBoard({ repo: request.repo })
-    }
-    if (issue.repository.id !== repo.id) return yield* new ForgejoNotFound()
-    if (issue.pull_request != null) {
-      return yield* new BoardRequestInvalid({ message: "Pull requests have no plan" })
-    }
-    yield* refuseArchived(repo)
     yield* boardTakes(opened, repoRef.name)
-    return {
-      org,
-      opened,
-      key: cardKey(org, repo.name, issue.number),
-      issue: { repoId: toRepoId(repo.id), number: issue.number } satisfies PlanIssue,
-      open: issue.state === "open",
-    }
+    return { ...target, opened }
   })
 
 /**
@@ -191,4 +211,33 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
       login,
     )
     return { key: target.key, plan: toCardPlan(plan) } satisfies PlanResult
+  })
+
+/**
+ * Sets the estimate of the issue the request names, or clears it with null. A member's estimate
+ * gives an issue without a plan one in the backlog, ranked after every other plan of the
+ * organization; clearing changes only a plan the issue has, so an issue without one stays New, and
+ * reads no rank. Every Forgejo read comes before the one D1 write.
+ */
+export const setPoints = (token: AccessToken, login: string, request: SetPointsRequest) =>
+  Effect.gen(function* () {
+    const repoRef = yield* parseRepoRef(request)
+    yield* requireMember(
+      token,
+      repoRef.owner,
+      `Only members of ${repoRef.owner} can change its plans`,
+    )
+    const target = yield* readPlanIssue(token, repoRef, request.number)
+    const store = yield* PlanStore
+    const answer = (plan: StoredPlan | null) =>
+      ({ key: target.key, plan: plan === null ? null : toCardPlan(plan) }) satisfies PlanResult
+    const { points } = request
+    if (points === null) return answer(yield* store.clearPoints(repoRef.owner, target.issue, login))
+    const rank = yield* placementRank(repoRef.owner, target.issue, {
+      lower: null,
+      upper: null,
+      current: null,
+    })
+    if (rank === undefined) return yield* new PlanChanged()
+    return answer(yield* store.setPoints(repoRef.owner, target.issue, points, rank, login))
   })

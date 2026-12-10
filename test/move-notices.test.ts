@@ -7,6 +7,7 @@ import {
   MoveSkipped,
   madeMove,
   NeighbourNotSaved,
+  NOTHING_AHEAD,
 } from "../src/client/board/writes.ts"
 import type { BoardCard } from "../src/shared/api.ts"
 
@@ -32,7 +33,7 @@ const moveOf = (from: string, to: string, origin: MoveOrigin = "board") =>
         target: { _tag: "End", end: "top" },
       },
     ),
-    { ahead: [], origin, madeAt: "2026-11-09T12:00:00Z" },
+    { ahead: NOTHING_AHEAD, origin, madeAt: "2026-11-09T12:00:00Z" },
   )
 
 const refused = (code: string, message: string, status = 409) =>

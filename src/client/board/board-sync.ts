@@ -17,6 +17,7 @@ import type {
   Plan,
   PlanResult,
   SavedBoard,
+  SetPointsRequest,
   UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { isNotFound, RequestFailed } from "../api.ts"
@@ -50,14 +51,17 @@ import {
   type Read,
 } from "./projection.ts"
 import {
+  type Ahead,
   type CreateWrite,
   type MoveWrite,
   type OrgQueue,
   type OrgWrite,
   type PlaceWrite,
+  type PointsWrite,
   refusal,
   type SettingsSave,
   sentCreate,
+  sentEstimate,
   sentMove,
   sentPlacement,
 } from "./writes.ts"
@@ -183,8 +187,11 @@ export const storeComment = (queryClient: QueryClient, org: string, key: string)
 export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: SavedBoard) =>
   queryClient.setQueryData(savedBoardQueryKey(org, saved.id), saved)
 
-/** Shows a placement's stored plan on every cached plan and board of the organization. */
-export const storePlacement = (queryClient: QueryClient, org: string, result: PlanResult) => {
+/**
+ * Shows the plan the server stored for a placement or an estimate on every cached plan and board of
+ * the organization.
+ */
+export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
     placedPlan(plan, result),
   )
@@ -236,15 +243,15 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
 }
 
 /**
- * How long a card move, new issue, or placement stays in the mutation cache once it ends: until
- * the organization's last pending write ends (`syncBoardsWithWrites`). A write on its way rests
- * on how each write made before it ended (`orgQueue`), however long it waits, as offline.
+ * How long a card move, new issue, placement, or estimate stays in the mutation cache once it ends:
+ * until the organization's last pending write ends (`syncBoardsWithWrites`). A write on its way
+ * rests on how each write made before it ended (`orgQueue`), however long it waits, as offline.
  */
 const KEPT_WRITES = { gcTime: Number.POSITIVE_INFINITY } as const
 
 const isOrgWrite = (variables: unknown): variables is OrgWrite => {
   const tag = (variables as { readonly _tag?: unknown } | undefined)?._tag
-  return tag === "Move" || tag === "Place" || tag === "Create"
+  return tag === "Move" || tag === "Place" || tag === "Create" || tag === "Points"
 }
 
 /** The organization's writes as the mutation cache holds them, in the order the member made them. */
@@ -320,6 +327,15 @@ export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), orgQueue(queryClient, org))
 
 /**
+ * The organization's writes on their way as the member makes a write now, and which of them put
+ * each issue where the pages show it, which a drop made now rests on.
+ */
+export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
+  const queue = orgQueue(queryClient, org)
+  return { writes: queue.pending, placedBy: project(orgReads(queryClient, org), queue).placedBy }
+}
+
+/**
  * Runs `undo` once no write of the organization is pending; otherwise `wait` says so and offers it
  * again. Undo names the rank a card had, which the board can show where the server will put it
  * only among ranks the server has stored, never among the ranks the writes on their way show.
@@ -350,10 +366,16 @@ export type BoardReads = {
 const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardReads) => {
   readAgainInFlight(queryClient, org)
   const madeOn = new Set(
-    pendingWrites(queryClient, org).map((write) =>
-      hashKey(
-        write._tag === "Place" ? planQueryKey(org, write.board) : boardQueryKey(org, write.board),
-      ),
+    pendingWrites(queryClient, org).flatMap((write) =>
+      write._tag === "Points"
+        ? []
+        : [
+            hashKey(
+              write._tag === "Place"
+                ? planQueryKey(org, write.board)
+                : boardQueryKey(org, write.board),
+            ),
+          ],
     ),
   )
   const cache = queryClient.getQueryCache()
@@ -429,6 +451,23 @@ export const placeWrites = (
     if (refused !== undefined) throw refused
     return sendTo(queryClient, write, () => send(sentPlacement(write, queue.created)))
   },
+})
+
+/**
+ * What every estimate of the organization shares: it waits for the writes made before it, the
+ * board's moves and the Plan page's placements among them, then sends what the member set, never
+ * read from a cache (`sentEstimate`). It names no neighbour, so nothing refuses it before it goes.
+ * Its answer is stored (`storePlan`, in the page's `onSuccess`) before the write queued behind it
+ * starts.
+ */
+export const pointsWrites = (
+  org: string,
+  send: (request: SetPointsRequest) => Promise<PlanResult>,
+) => ({
+  mutationKey: [...boardWriteKey(org), "points"],
+  scope: placeScope(org),
+  ...KEPT_WRITES,
+  mutationFn: (write: PointsWrite) => send(sentEstimate(write)),
 })
 
 /**

@@ -1,0 +1,330 @@
+import { type KeyboardEvent, useId, useRef, useState } from "react"
+import { MAX_POINTS } from "../../shared/api.ts"
+import { Property } from "../issue/IssuePanel.tsx"
+import { BacklogAddIcon, ChevronDownIcon, EnterIcon, RefreshIcon, XIcon } from "../ui/icons.tsx"
+import { inputClass, Popover, propertyTrigger } from "../ui/primitives.tsx"
+import {
+  COMMON_POINTS,
+  type PointsChoice,
+  parsePoints,
+  pointsChoice,
+  pointsLabel,
+  pointsStep,
+} from "./plan-view.ts"
+
+const muted = "text-zinc-500 dark:text-zinc-400"
+
+const pickClass = (selected: boolean) =>
+  `flex h-8 items-center justify-center rounded-lg text-sm font-medium tabular-nums transition pointer-coarse:h-11 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 ${
+    selected
+      ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-300 ring-inset dark:bg-indigo-500/15 dark:text-indigo-200 dark:ring-indigo-400/40"
+      : "bg-zinc-50 text-zinc-700 ring-1 ring-zinc-200/80 ring-inset hover:bg-zinc-100 hover:text-zinc-900 dark:bg-zinc-800/50 dark:text-zinc-200 dark:ring-zinc-700/60 dark:hover:bg-zinc-800 dark:hover:text-zinc-50"
+  }`
+
+const clearClass =
+  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-zinc-700 transition pointer-coarse:min-h-11 hover:bg-zinc-100 focus-visible:bg-zinc-100 focus-visible:outline-none dark:text-zinc-300 dark:hover:bg-zinc-800 dark:focus-visible:bg-zinc-800"
+
+/** An estimate as the trigger and the read-only row show it: the number, then its unit, quiet. */
+const PointsValue = ({ points }: { points: number | null }) =>
+  points === null ? (
+    <span className={muted}>None</span>
+  ) : (
+    <span className="tabular-nums">
+      <span className="font-medium text-zinc-900 dark:text-zinc-50">{points}</span>{" "}
+      <span className={muted}>{points === 1 ? "point" : "points"}</span>
+    </span>
+  )
+
+type PointsPickerProps = {
+  readonly points: number | null
+  /** The issue is New, so an estimate puts it in the backlog. */
+  readonly fresh: boolean
+  readonly estimating: boolean
+  /** What a screen reader hears of the issue's latest estimate, from the picker or a Retry. */
+  readonly said: string
+  /** Sends the estimate. */
+  readonly onEstimate: (points: number | null) => void
+}
+
+/** Whether the screen's main pointer is a finger, whose taps a soft keyboard would cover. */
+const coarsePointer = () => window.matchMedia("(pointer: coarse)").matches
+
+/**
+ * The estimate as a picker that reads as its value. Its panel takes a typed number, Enter or the
+ * return button to set it, or nothing to clear it, and offers the common estimates one press each,
+ * in rows that the arrow keys walk. A digit pressed on the closed picker opens it with the digit
+ * typed. On a touch screen the panel opens on the estimates, so no keyboard covers them.
+ */
+const PointsPicker = ({ points, fresh, estimating, said, onEstimate }: PointsPickerProps) => {
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState("")
+  // Whether the member typed the draft, whose caret then follows it, rather than the panel filling
+  // it with the estimate, which focus selects so that typing replaces it.
+  const typed = useRef(false)
+  const field = useRef<HTMLInputElement>(null)
+  const picks = useRef<Array<HTMLButtonElement | null>>([])
+  const clear = useRef<HTMLButtonElement>(null)
+  const fieldId = useId()
+  const hintId = useId()
+  const parsed = parsePoints(draft)
+  const entered = pointsChoice(parsed, points)
+  // The estimate shown chosen, or the first.
+  const chosenPick = () => {
+    const chosen = COMMON_POINTS.findIndex((value) => value === points)
+    return picks.current[Math.max(chosen, 0)]
+  }
+
+  const openOn = (text: string, onDigit: boolean) => {
+    setDraft(text)
+    typed.current = onDigit
+    setOpen(true)
+  }
+  const choose = (choice: PointsChoice, close: () => void) => {
+    if (choice._tag === "Invalid") {
+      field.current?.focus()
+      return
+    }
+    close()
+    if (choice._tag !== "Unchanged") onEstimate(choice.points)
+  }
+  const hint =
+    parsed === undefined
+      ? `An estimate is a whole number from 0 to ${MAX_POINTS}.`
+      : parsed === null
+        ? points === null
+          ? "Type a number, or pick one."
+          : "Enter clears the estimate."
+        : parsed === points
+          ? `It is ${pointsLabel(parsed)}.`
+          : `Enter sets ${pointsLabel(parsed)}.`
+
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          if (next) openOn(points === null ? "" : String(points), false)
+          else setOpen(false)
+        }}
+        onTriggerKeyDown={(event) => {
+          if (open || !/^[0-9]$/.test(event.key)) return
+          if (event.metaKey || event.ctrlKey || event.altKey) return
+          event.preventDefault()
+          openOn(event.key, true)
+        }}
+        initialFocus={() => (typed.current || !coarsePointer() ? field.current : chosenPick())}
+        chevron={false}
+        accessibleLabel={`Points: ${points === null ? "none" : pointsLabel(points)}. Change`}
+        triggerClass={propertyTrigger}
+        containerClass="relative min-w-0"
+        panelClass="w-64 p-1.5"
+        label={
+          <>
+            <PointsValue points={points} />
+            <ChevronDownIcon className="size-3.5 shrink-0 text-zinc-400" />
+          </>
+        }
+      >
+        {(close) => (
+          // biome-ignore lint/a11y/noStaticElementInteractions: arrow keys move among the controls inside
+          <div
+            onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
+              const index = picks.current.indexOf(event.target as HTMLButtonElement)
+              if (index === -1) return
+              if (/^[0-9]$/.test(event.key)) {
+                // A digit goes on in the field: after what the member typed, or in place of the
+                // estimate the panel opened with.
+                event.preventDefault()
+                setDraft(typed.current ? draft + event.key : event.key)
+                typed.current = true
+                field.current?.focus()
+                return
+              }
+              const step = pointsStep(index, event.key, clear.current !== null)
+              if (step === undefined) return
+              event.preventDefault()
+              event.stopPropagation()
+              if (step.to === "pick") picks.current[step.index]?.focus()
+              else if (step.to === "field") field.current?.focus()
+              else clear.current?.focus()
+            }}
+          >
+            <form
+              onSubmit={(event) => {
+                event.preventDefault()
+                choose(entered, close)
+              }}
+            >
+              <label htmlFor={fieldId} className="sr-only">
+                Points, a whole number from 0 to {MAX_POINTS}
+              </label>
+              <span className="relative block">
+                <input
+                  ref={field}
+                  id={fieldId}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  enterKeyHint="done"
+                  value={draft}
+                  placeholder={`0 to ${MAX_POINTS}`}
+                  aria-invalid={parsed === undefined}
+                  aria-describedby={hintId}
+                  onChange={(event) => {
+                    setDraft(event.currentTarget.value)
+                    typed.current = true
+                  }}
+                  onFocus={(event) => {
+                    const input = event.currentTarget
+                    if (!typed.current) input.select()
+                    else input.setSelectionRange(input.value.length, input.value.length)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    if (event.key === "ArrowDown") chosenPick()?.focus()
+                  }}
+                  className={`${inputClass} pr-10 tabular-nums pointer-coarse:pr-12 aria-invalid:border-rose-400 aria-invalid:focus:ring-rose-500/15 dark:aria-invalid:border-rose-500/70`}
+                />
+                {/* Enter does the same; this is the press a touch screen has for it. */}
+                <button
+                  type="submit"
+                  tabIndex={-1}
+                  aria-label={
+                    entered._tag === "Set" && entered.points === null
+                      ? "Clear the estimate"
+                      : "Save the estimate"
+                  }
+                  title="Save (Enter)"
+                  className={`absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-lg transition pointer-coarse:w-11 ${
+                    entered._tag === "Set"
+                      ? "text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300"
+                      : "text-zinc-400 hover:text-zinc-600 dark:text-zinc-500 dark:hover:text-zinc-300"
+                  }`}
+                >
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded border border-current/30 border-b-2 px-1 pointer-coarse:h-7 pointer-coarse:min-w-7">
+                    <EnterIcon className="size-3 pointer-coarse:size-4" />
+                  </span>
+                </button>
+              </span>
+              <p
+                id={hintId}
+                aria-live="polite"
+                className={`px-1 pt-1.5 pb-2 text-xs ${
+                  parsed === undefined ? "text-rose-600 dark:text-rose-400" : muted
+                }`}
+              >
+                {hint}
+              </p>
+            </form>
+            <div role="menu" aria-label="Common estimates" className="grid grid-cols-5 gap-1">
+              {COMMON_POINTS.map((value, index) => (
+                <button
+                  key={value}
+                  ref={(element) => {
+                    picks.current[index] = element
+                  }}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={value === points}
+                  aria-label={pointsLabel(value)}
+                  tabIndex={-1}
+                  onClick={() => choose(pointsChoice(value, points), close)}
+                  className={pickClass(value === points)}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+            {points !== null && (
+              <div
+                role="menu"
+                aria-label="Estimate"
+                className="mt-1.5 border-t border-zinc-100 pt-1.5 dark:border-zinc-800"
+              >
+                <button
+                  ref={clear}
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  onClick={() => choose(pointsChoice(null, points), close)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+                    // Down stays: Clear is the panel's last control.
+                    event.preventDefault()
+                    event.stopPropagation()
+                    if (event.key === "ArrowUp") picks.current.at(-1)?.focus()
+                  }}
+                  className={clearClass}
+                >
+                  <XIcon className="size-4 text-zinc-400" />
+                  Clear estimate
+                </button>
+              </div>
+            )}
+            {fresh && (
+              <p className="mt-1.5 flex items-start gap-2 rounded-lg bg-indigo-50/70 px-2 py-1.5 text-xs text-indigo-900 dark:bg-indigo-500/10 dark:text-indigo-200">
+                <BacklogAddIcon className="mt-px size-3.5 shrink-0" />
+                An estimate adds it to the bottom of the backlog.
+              </p>
+            )}
+          </div>
+        )}
+      </Popover>
+      {estimating && (
+        <span aria-hidden="true" className={`flex items-center gap-1 text-2xs ${muted}`}>
+          <RefreshIcon className="size-3 animate-spin" />
+          Saving
+        </span>
+      )}
+      <span className="sr-only" aria-live="polite">
+        {said}
+      </span>
+    </span>
+  )
+}
+
+type PlanPropertiesProps = {
+  /** The issue's estimate, or null without one. */
+  readonly points: number | null
+  /** The issue has no plan, so an estimate puts it in the backlog. */
+  readonly fresh: boolean
+  /** Whether the viewer may change the issue's plan here. */
+  readonly editable: boolean
+  /** Whether an estimate of the issue is on its way. */
+  readonly estimating: boolean
+  /** What a screen reader hears of the issue's latest estimate. */
+  readonly said: string
+  /** Sends the estimate. */
+  readonly onEstimate: (points: number | null) => void
+}
+
+/**
+ * The issue's plan as its preview shows it beside the description, besides its place: its
+ * estimate, which a member changes here.
+ */
+export const PlanProperties = ({
+  points,
+  fresh,
+  editable,
+  estimating,
+  said,
+  onEstimate,
+}: PlanPropertiesProps) => (
+  <Property name="Points">
+    {editable ? (
+      <PointsPicker
+        points={points}
+        fresh={fresh}
+        estimating={estimating}
+        said={said}
+        onEstimate={onEstimate}
+      />
+    ) : (
+      <span className="block px-1.5 py-1">
+        <PointsValue points={points} />
+      </span>
+    )}
+  </Property>
+)
