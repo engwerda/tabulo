@@ -216,7 +216,7 @@ describe("a renamed repository's plans", () => {
     })
   })
 
-  it("answer 404 to a write that names the old name and write nothing", async () => {
+  it("answer 409 off_board to a write that names the old name and write nothing", async () => {
     const { forgejo, post } = await session()
     expect((await post("/api/plan/place", backlogPlacement("web", 9))).status).toBe(200)
     forgejo.renameRepo("acme", "web", "site")
@@ -224,11 +224,15 @@ describe("a renamed repository's plans", () => {
 
     const response = await post("/api/plan/place", backlogPlacement("web", 9))
 
-    expect(response.status).toBe(404)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({
+      code: "off_board",
+      error: "The board no longer shows web",
+    })
     expect(await storedRows()).toEqual(before)
   })
 
-  it("answer 404 to a write that names the old name when the issue read fails", async () => {
+  it("answer 409 off_board to a write that names the old name when the issue read fails", async () => {
     const org = planOrg()
     const repos = org.repos.map((repo) =>
       repo.name === "web" ? { ...repo, failIssueReads: true } : repo,
@@ -239,11 +243,15 @@ describe("a renamed repository's plans", () => {
 
     const response = await post("/api/plan/place", backlogPlacement("web", 9))
 
-    expect(response.status).toBe(404)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({
+      code: "off_board",
+      error: "The board no longer shows web",
+    })
     expect(await storedRows()).toEqual(before)
   })
 
-  it("answer 404, not the archived refusal, to a write that names an archived repository's old name", async () => {
+  it("answer 409 off_board, not the archived refusal, to a write that names an archived repository's old name", async () => {
     const org = planOrg()
     const repos = org.repos.map((repo) =>
       repo.name === "web" ? { ...repo, archived: true } : repo,
@@ -254,8 +262,11 @@ describe("a renamed repository's plans", () => {
 
     const response = await post("/api/plan/place", backlogPlacement("web", 9))
 
-    expect(response.status).toBe(404)
-    expect(await response.text()).not.toMatch(/site/)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({
+      code: "off_board",
+      error: "The board no longer shows web",
+    })
     expect(await storedRows()).toEqual(before)
   })
 

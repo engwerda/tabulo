@@ -16,7 +16,7 @@ import {
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
 import type { BoardId } from "./board-store.ts"
-import { BoardRequestInvalid, ForgejoNotFound, PlanChanged } from "./errors.ts"
+import { BoardRequestInvalid, ForgejoNotFound, OffBoard, PlanChanged } from "./errors.ts"
 import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
 import {
   type PlanIssue,
@@ -65,9 +65,10 @@ export const loadPlan = (
  * The issue a plan write names, read as the user, and the board whose plan it was made on. Refuses,
  * in this order, an unknown board and a non-member (`openBoardToWrite`) before any other read, then
  * a repository Forgejo answers under another full name than `<org>/<repo>` (renamed or
- * transferred, 404 as `loadBoard` treats it), an issue the user cannot read (Forgejo's 404), an
- * issue of another repository than the one read (one renamed into the name between the two reads,
- * 404 alike), a pull request, an archived repository, and a repository the board does not read.
+ * transferred, which the board no longer shows under its name, as `loadBoard` treats it), an issue
+ * the user cannot read (Forgejo's 404), an issue of another repository than the one read (one
+ * renamed into the name between the two reads, 404 alike), a pull request, an archived repository,
+ * and a repository the board does not read.
  */
 const planTarget = (
   token: AccessToken,
@@ -92,9 +93,10 @@ const planTarget = (
       [forgejo.repo(token, repoRef), Effect.result(forgejo.issue(token, repoRef, request.number))],
       { concurrency: "unbounded" },
     )
-    // A renamed repository answers 404 whatever its issue read answered.
+    // A repository renamed or transferred since is no longer on the board under its name, whatever
+    // its issue read answered.
     if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
-      return yield* new ForgejoNotFound()
+      return yield* new OffBoard({ what: request.repo })
     }
     const issue = yield* Effect.fromResult(issueRead)
     if (

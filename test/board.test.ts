@@ -1325,13 +1325,17 @@ describe("card order", () => {
     expect(await planRows()).toEqual(before)
   })
 
-  it("answers 409 to a card whose repository was renamed since the board was read", async () => {
+  it("answers 409 off_board to a card whose repository was renamed since the board was read", async () => {
     const { forgejo, move } = await orderSession()
     forgejo.renameRepo("acme", "web", "site")
 
     const response = await move({ repo: "web", number: 3, toColumn: "todo" })
 
     expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({
+      code: "off_board",
+      error: "The board no longer shows web",
+    })
     expect(writes(forgejo)).toEqual([])
     expect(await planRows()).toEqual([])
   })

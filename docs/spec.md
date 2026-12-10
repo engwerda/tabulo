@@ -389,11 +389,11 @@ The server makes every check before it writes anything:
    the organization has no such board, and 403 unless the user is a member of the organization or
    if the repository is archived.
 2. Answers 409 with the code `off_board` when the board does not read the card's repository or
-   hides `toColumn`, as after a settings save since the move was made. The message names the
-   repository or the column.
+   hides `toColumn`, as after a settings save since the move was made, or when Forgejo answers the
+   repository under another full name, because it was renamed or transferred, so the board no
+   longer shows it under that name. The message names the repository or the column.
 3. Checks that the user's board is current. If Forgejo has the card in another column than
-   `fromColumn` or answers its repository under another full name, because it was renamed or
-   transferred, if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
+   `fromColumn`, if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
    names an issue the user cannot read, or if `beforeKey` sorts before `afterKey`, it answers
    409 with the code `board_changed` and changes nothing in Forgejo or in the plan. It answers
    the same when another plan has the rank of the neighbour the drop starts from, or `rank`
@@ -439,7 +439,7 @@ server makes every check, and reads the column's top, before Forgejo creates the
 2. Answers 400 if `column` is Done, and 409 with the code `board_changed` if it is no current
    column, such as a status label removed since the user's board was loaded.
 3. Answers 409 with the code `off_board` when the board does not read the repository, or hides
-   `column`.
+   `column`, or when Forgejo answers the repository under another full name, as a move does.
 4. Reads the board's repositories and takes the first planned card it shows in `column`, as a move
    to the top does, and answers 503 with the code `board_read_failed` when a repository's listing
    fails or needs more than 100 pages.
@@ -594,13 +594,14 @@ into an empty list sends the bottom. The server makes every check before it writ
 1. Answers 400 to an invalid key or place, a key of another organization, a neighbour that is the
    issue itself, or a pull request, 404 with the code `board_not_found` when the organization has
    no such board, and 403 unless the user is a member of the organization or when the repository
-   is archived. Forgejo answers 404 for an issue the user cannot read. A repository that Forgejo
-   answers under another full name, because it was renamed or transferred, answers 404 as well,
-   as the board leaves it out until a member saves the new name. So does an issue read that names
-   another repository id or full name than the repository read, because a rename between the two
-   reads moved the name. The server checks the board and membership before any other read, and
-   the repository's name before the issue read's failure or whether the repository is archived.
-2. Answers 409 with the code `off_board` when the board does not read the issue's repository.
+   is archived. Forgejo answers 404 for an issue the user cannot read. So does an issue read that
+   names another repository id or full name than the repository read, because a rename between
+   the two reads moved the name. The server checks the board and membership before any other
+   read, and the repository's name before the issue read's failure or whether the repository is
+   archived.
+2. Answers 409 with the code `off_board` when the board does not read the issue's repository, or
+   when Forgejo answers the repository under another full name, because it was renamed or
+   transferred, as the board leaves it out until a member saves the new name.
 3. Answers 409 with the code `plan_changed` and changes nothing when the issue is no longer
    where `fromSprint` says, when `afterKey` or `beforeKey` names an issue that is not in the
    target list or that the user cannot read, when `beforeKey` sorts before `afterKey`, or when

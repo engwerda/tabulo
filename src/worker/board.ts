@@ -811,16 +811,14 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       return yield* new BoardRequestInvalid({ message: `There is no column ${request.toColumn}` })
     }
     yield* boardTakes(opened, repoRef.name, target)
-
+    // A repository renamed or transferred since is no longer on the board under its name.
+    if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
+      return yield* new OffBoard({ what: request.repo })
+    }
     // A card that left the column the client saw was moved by someone else; acting on the
-    // stale view would undo their status change in Forgejo. A repository renamed or transferred
-    // since is no longer on the board under its name, and an issue of another repository than
+    // stale view would undo their status change in Forgejo. An issue of another repository than
     // the one read means a rename moved the name between the two reads.
-    if (
-      repo.full_name.toLowerCase() !== `${org}/${repoRef.name}` ||
-      issue.repository.id !== repo.id ||
-      layout.columnOf(issue) !== request.fromColumn
-    ) {
+    if (issue.repository.id !== repo.id || layout.columnOf(issue) !== request.fromColumn) {
       return yield* new BoardChanged()
     }
     // A neighbour the user cannot read answers as one in another column, so the answer does not
