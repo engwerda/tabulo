@@ -9,7 +9,6 @@ import { useToast } from "../ui/toast.tsx"
 import { createWrites, orgViews, storeBoardCard } from "./board-sync.ts"
 import { composerRepo } from "./board-view.ts"
 import { CardComposer } from "./CardComposer.tsx"
-import { aboutCard } from "./card-notices.tsx"
 import {
   afterCreateFailure,
   askComposer,
@@ -27,6 +26,7 @@ import {
   showingBoard,
   takeComposerRequest,
 } from "./composer.ts"
+import { aboutCard } from "./move-notices.ts"
 import { draftAfterCreate, madeCreate, type OrgWrite, sendingFrom } from "./writes.ts"
 
 /** What the board page tells its composer each time it renders the board. */

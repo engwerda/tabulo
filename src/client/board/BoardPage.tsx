@@ -78,7 +78,8 @@ import {
   withFilter,
 } from "./board-view.ts"
 import { CardPanel } from "./CardPanel.tsx"
-import { aboutCard, movedNotice, moveFailedNotice } from "./card-notices.tsx"
+import { moveToast } from "./card-notices.tsx"
+import { aboutCard, movedNotice, moveFailedNotice } from "./move-notices.ts"
 import {
   BoardNotFound,
   EmptyBoard,
@@ -373,7 +374,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           ? null
           : { label: "Undo", run: () => startUndo(issueMove(write, card, undoMove(card.key, was))) }
       const notice = movedNotice(answer, write, columnTitle, offered)
-      if (notice !== null) toast(notice)
+      if (notice !== null) toast(moveToast(notice))
     },
     onError: (error, write) => {
       // A later move of the card, made on top of this one, is not sent now; its notice tells.
@@ -383,7 +384,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         label: "Retry",
         run: () => (write.origin === "undo" ? startUndo(again) : sendMove(again, "retry")),
       }
-      toast(moveFailedNotice(error, write, columnTitle, retry))
+      toast(moveToast(moveFailedNotice(error, write, columnTitle, retry)))
     },
   })
 

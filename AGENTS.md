@@ -203,7 +203,8 @@ major version.
   applied in part, `moveWrites` reads again, before the next write, each cached board and plan that
   a page shows or that a write on its way was made on. The others read themselves when a page shows
   them.
-- `src/client/board/card-notices.tsx` owns what the board says about a move that is saved or not.
+- `src/client/board/move-notices.ts` owns what the board says about a move that is saved or not, and
+  `card-notices.tsx` shows it as a toast.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
   the titles typed, by board and column (`composerTitles`), which also take once a title a tab kept
   by organization and column before drafts named their board (`columnDraftKey`), the notices of new
