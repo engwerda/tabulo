@@ -261,6 +261,21 @@ export const sentCreate = ({
   column,
 })
 
+/**
+ * Whether a new issue made with the composer of `column` is on its way among `pending`. The
+ * composer then waits for the server's answer and sends nothing more, so its title goes once.
+ */
+export const sendingFrom = (pending: ReadonlyArray<OrgWrite>, column: string) =>
+  pending.some((write) => write._tag === "Create" && write.column === column)
+
+/**
+ * What a composer holds once the server created the new issue `title` it sent: nothing while it
+ * still holds that title, and the member's newer text otherwise. A new issue that failed leaves
+ * its title in the composer, the one place the member makes it again from.
+ */
+export const draftAfterCreate = (draft: string, title: string) =>
+  draft.trim() === title ? "" : draft
+
 /** A Plan page placement on its way to the server, as the member made it on the plan of `board`. */
 export type PlaceWrite = {
   readonly _tag: "Place"

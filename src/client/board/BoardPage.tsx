@@ -98,6 +98,7 @@ import { useColumnsInUse, useHeldBoard } from "./use-held-board.ts"
 import { useOrgViews } from "./use-org-views.ts"
 import {
   boardMove,
+  draftAfterCreate,
   type IssueMove,
   issueMove,
   madeCreate,
@@ -105,6 +106,7 @@ import {
   movedAgain,
   retryMove,
   seenFrom,
+  sendingFrom,
   undoMove,
   writtenKey,
 } from "./writes.ts"
@@ -158,6 +160,16 @@ const collapsedKey = (org: string, board: string) =>
     ? collapsedKeyBeforeBoards(org)
     : `${collapsedKeyBeforeBoards(org)}/${board}`
 const composerRepoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase()}`
+
+/**
+ * The notices that a new issue failed, by its composer's draft key. Sending from that composer
+ * again takes its notice back, also once the board that showed it is gone.
+ */
+const createFailures = new Map<string, () => void>()
+const dismissCreateFailure = (key: string) => {
+  createFailures.get(key)?.()
+  createFailures.delete(key)
+}
 
 const readCollapsed = (key: string): ReadonlySet<string> => {
   try {
@@ -242,6 +254,16 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const [collapsed, setCollapsed] = useState(() => readCollapsed(collapsedKey(org, boardId)))
   const [composing, setComposing] = useState<string | null>(null)
   const [composerRepo, setComposerRepo] = useState(() => storage.read(composerRepoKey(org)))
+  // The title typed in each column's composer, kept while the tab is open (`drafts`).
+  const [titles, setTitles] = useState<ReadonlyMap<string, string>>(new Map())
+  const titleIn = (column: string) => titles.get(column) ?? drafts.read(titleDraftKey(org, column))
+  const editTitle = (column: string, edit: (title: string) => string) => {
+    const key = titleDraftKey(org, column)
+    drafts.write(key, edit(drafts.read(key)))
+    setTitles((current) =>
+      new Map(current).set(column, edit(current.get(column) ?? drafts.read(key))),
+    )
+  }
   const searchInput = useRef<HTMLInputElement>(null)
   // Where focus goes when the shortcuts dialog closes and what had it before is gone: the control
   // it was opened from, or the board's options after a key press from the page.
@@ -583,8 +605,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   const create = useMutation({
     ...createWrites(queryClient, org, createCard),
-    onSuccess: ({ card, orderSaved }) => {
+    onSuccess: ({ card, orderSaved }, write) => {
       storeBoardCard(queryClient, org, card)
+      editTitle(write.column, (title) => draftAfterCreate(title, write.title))
       toast({
         tone: orderSaved ? "success" : "warning",
         title: (
@@ -599,14 +622,15 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         action: { label: "Open", run: () => latestActions.current?.open(card) },
       })
     },
-    // The composer keeps the title of an issue that was not created; Retry makes it again.
-    onError: (error, write) =>
-      toast(
-        createFailedNotice(error, write, {
-          label: "Retry",
-          run: () => create.mutate(madeCreate(write, write, new Date().toISOString())),
-        }),
-      ),
+    // The composer keeps the title of an issue that was not created, and the member sends it
+    // again from there, the one place that makes it, where the board still shows its column.
+    onError: (error, write) => {
+      const key = titleDraftKey(org, write.column)
+      dismissCreateFailure(key)
+      const shown = boardNow()?.columns.some((column) => column.key === write.column) === true
+      const edit = { label: "Edit", run: () => latestCompose.current(write.column) }
+      createFailures.set(key, toast(createFailedNotice(error, write, shown ? edit : null)))
+    },
   })
 
   const update = useMutation({
@@ -765,6 +789,15 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     composerOpener.current = opener
     setComposing(column)
     if (collapsed.has(column)) toggleCollapsed(column)
+  }
+  // A notice opens a column's composer, or puts focus back in it when it is open, through the
+  // latest page, since the notice outlives the render that showed it.
+  const latestCompose = useRef((_column: string) => {})
+  latestCompose.current = (column) => {
+    openComposer(column)
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLTextAreaElement>("textarea[data-composer-title]")?.focus(),
+    )
   }
 
   const toggleMine = () =>
@@ -1278,8 +1311,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                     <CardComposer
                       key={composing}
                       columnTitle={columnTitle(composing)}
-                      draft={drafts.read(titleDraftKey(org, composing))}
-                      onDraftChange={(title) => drafts.write(titleDraftKey(org, composing), title)}
+                      title={titleIn(composing)}
+                      onTitleChange={(title) => editTitle(composing, () => title)}
+                      sending={sendingFrom(queued, composing)}
                       repos={creatableRepos}
                       repo={composerTarget}
                       onRepoChange={(repo) => {
@@ -1299,13 +1333,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                           )?.focus(),
                         )
                       }}
-                      onCreate={async (repo, title) => {
+                      onCreate={(repo, title) => {
+                        dismissCreateFailure(titleDraftKey(org, composing))
                         if (!navigator.onLine) {
                           offlineNotice(
                             "The new issue is created in Forgejo once you are back online.",
                           )
                         }
-                        await create.mutateAsync(
+                        create.mutate(
                           madeCreate(
                             { org: data.org, board: data.board.id },
                             { repo, title, column: composing },

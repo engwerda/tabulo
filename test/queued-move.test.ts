@@ -15,9 +15,11 @@ import {
 } from "../src/client/board/board-view.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
 import {
+  draftAfterCreate,
   issueMove,
   NeighbourNotSaved,
   notSavedBeside,
+  sendingFrom,
   undoMove,
 } from "../src/client/board/writes.ts"
 import { planLists } from "../src/client/plan/plan-view.ts"
@@ -654,6 +656,41 @@ describe("Undo of a move", () => {
       reason: { code: "board_changed" },
     })
     expect(layout(await client.fetchBoard("default"))).toEqual(before)
+  })
+})
+
+describe("a new issue that failed", () => {
+  it("goes again only from its composer, which sends it once and then lets go of its title", async () => {
+    // Round 15: the composer kept the title and the notice offered Retry; both created it.
+    const { client } = await session([repo("api", API, [issue("api", 1)])])
+    await client.readBoard("default")
+    let draft = "Fix the login"
+    const send = () => {
+      if (sendingFrom(client.waiting(), "todo")) return undefined
+      return client.create("default", { repo: "api", title: draft.trim(), column: "todo" })
+    }
+
+    expect(send()).toBeDefined()
+    expect(send()).toBeUndefined()
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(client.waiting()).toEqual([])
+    expect(client.queued()).toEqual([])
+
+    const again = send()
+    expect(again).toBeDefined()
+    const created = await client.step()
+    expect(created).toMatchObject(fulfilled)
+    draft = draftAfterCreate(draft, again?.title ?? "")
+    expect(draft).toBe("")
+    expect(client.failedRequests).toHaveLength(1)
+    expect(client.sent).toHaveLength(1)
+    const titles = (await client.fetchBoard("default")).cards.map((card) => card.title)
+    expect(titles.filter((title) => title === "Fix the login")).toHaveLength(1)
+  })
+
+  it("leaves newer text in the composer once the server creates the issue", () => {
+    expect(draftAfterCreate("Fix the login ", "Fix the login")).toBe("")
+    expect(draftAfterCreate("Fix the logout", "Fix the login")).toBe("Fix the logout")
   })
 })
 

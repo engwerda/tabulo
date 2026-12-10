@@ -167,20 +167,23 @@ export const moveFailedNotice = (
 }
 
 /**
- * What the board says when a new issue was not created, with `retry` to make it again where that
- * can work. The composer keeps its title.
+ * What the board says when a new issue was not created. Its title stays in the composer of its
+ * column, the one place the member makes it again from, which `compose` opens where the board
+ * still shows that column; the notice itself never creates.
  */
 export const createFailedNotice = (
   error: Error,
   { title }: CreateWrite,
-  retry: Action,
+  compose: Action | null,
 ): ToastInput => {
+  const edit = compose === null ? {} : { action: compose }
   // A settings save took the issue's repository or column off the board after the member made it.
   if (refusedWith(error, "off_board")) {
     return {
       tone: "warning",
       title: "The board changed before the issue could be created",
       detail: `${error.message}, so “${title}” was not created.`,
+      ...edit,
     }
   }
   if (refusedWith(error, "board_not_found")) {
@@ -202,6 +205,6 @@ export const createFailedNotice = (
     tone: "error",
     title: "Could not create the issue",
     detail: `${sentence(error.message)} “${title}” was not created.`,
-    action: retry,
+    ...edit,
   }
 }

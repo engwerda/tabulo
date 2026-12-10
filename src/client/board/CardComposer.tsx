@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useRef } from "react"
 import { ChevronDownIcon, RepoIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
 
@@ -8,11 +8,15 @@ type CardComposerProps = {
   readonly repos: ReadonlyArray<string>
   readonly repo: string
   readonly onRepoChange: (repo: string) => void
-  /** The title typed before Escape last closed the composer in this column. */
-  readonly draft: string
-  readonly onDraftChange: (title: string) => void
-  /** Resolves once the issue exists; the composer then clears for the next one. */
-  readonly onCreate: (repo: string, title: string) => Promise<void>
+  /** The title typed, which the board keeps while the tab is open. */
+  readonly title: string
+  readonly onTitleChange: (title: string) => void
+  /**
+   * Whether the new issue the composer sent is on its way. It keeps its title, which a failure
+   * leaves for the member to send again, and sends nothing more until the server answers.
+   */
+  readonly sending: boolean
+  readonly onCreate: (repo: string, title: string) => void
   readonly onClose: () => void
 }
 
@@ -22,17 +26,12 @@ export const CardComposer = ({
   repos,
   repo,
   onRepoChange,
-  draft,
-  onDraftChange,
+  title,
+  onTitleChange,
+  sending,
   onCreate,
   onClose,
 }: CardComposerProps) => {
-  const [title, setTitleState] = useState(draft)
-  const setTitle = (next: string) => {
-    setTitleState(next)
-    onDraftChange(next)
-  }
-  const [pending, setPending] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const repoId = useId()
 
@@ -45,15 +44,8 @@ export const CardComposer = ({
 
   const submit = () => {
     const trimmed = title.trim()
-    if (trimmed === "" || pending) return
-    setPending(true)
+    if (trimmed === "" || sending) return
     onCreate(repo, trimmed)
-      .then(() => setTitle(""))
-      .catch(() => {})
-      .finally(() => {
-        setPending(false)
-        input.current?.focus()
-      })
   }
 
   return (
@@ -76,12 +68,13 @@ export const CardComposer = ({
       <textarea
         id={`${repoId}-title`}
         ref={input}
+        data-composer-title
         value={title}
         rows={2}
         maxLength={255}
-        readOnly={pending}
+        readOnly={sending}
         placeholder="Issue title"
-        onChange={(event) => setTitle(event.target.value.replace(/\n/g, " "))}
+        onChange={(event) => onTitleChange(event.target.value.replace(/\n/g, " "))}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault()
@@ -100,7 +93,7 @@ export const CardComposer = ({
             <select
               value={repo}
               onChange={(event) => onRepoChange(event.target.value)}
-              disabled={pending}
+              disabled={sending}
               className="h-6 max-w-40 min-w-0 cursor-pointer appearance-none truncate rounded-md bg-transparent pr-5 pl-6 font-medium [field-sizing:content] focus:outline-none pointer-coarse:h-11 pointer-coarse:pr-7 pointer-coarse:pl-8"
             >
               {repos.map((name) => (
@@ -122,7 +115,7 @@ export const CardComposer = ({
           <button
             type="button"
             onClick={() => {
-              setTitle("")
+              onTitleChange("")
               onClose()
             }}
             className={`${buttonClass.ghost} h-7 px-2 text-xs pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-sm`}
@@ -131,10 +124,10 @@ export const CardComposer = ({
           </button>
           <button
             type="submit"
-            disabled={pending || title.trim() === ""}
+            disabled={sending || title.trim() === ""}
             className={`${buttonClass.primary} h-7 px-2.5 text-xs pointer-coarse:h-11 pointer-coarse:px-4 pointer-coarse:text-sm`}
           >
-            {pending ? "Adding…" : "Add"}
+            {sending ? "Adding…" : "Add"}
           </button>
         </div>
       </div>
