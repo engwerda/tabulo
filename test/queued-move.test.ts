@@ -528,9 +528,9 @@ describe("a write dropped beside an issue whose own write failed", () => {
     expect(await client.fail()).toMatchObject({ status: "rejected" })
     const skipped = await client.step()
     expect(skipped).toMatchObject({ status: "rejected", reason: expect.any(NeighbourNotSaved) })
-    const { neighbour } = (skipped as { reason: NeighbourNotSaved }).reason
-    expect(neighbour).toBe(first)
-    expect(notSavedBeside(neighbour)).toBe("It was placed next to api#4, which could not be saved.")
+    const { reason } = skipped as { reason: NeighbourNotSaved }
+    expect(reason.neighbour).toBe(first)
+    expect(notSavedBeside(reason)).toBe("It was placed next to api#4, which could not be saved.")
     // A drop to the top of the column takes its neighbour when it is sent, so it still goes.
     expect(await client.step()).toMatchObject(fulfilled)
     expect(sentNumbers(client)).toEqual([2])
@@ -834,8 +834,8 @@ describe("a drop beside a card whose move was saved without its place", () => {
     expect(skipped).toMatchObject({ status: "rejected" })
     const reason = (skipped as { reason: unknown }).reason
     expect(reason).toBeInstanceOf(NeighbourNotSaved)
-    expect(notSavedBeside((reason as NeighbourNotSaved).neighbour)).toBe(
-      "It was placed next to api#1, which could not be saved.",
+    expect(notSavedBeside(reason as NeighbourNotSaved)).toBe(
+      "It was placed next to api#1, whose place in the column was not saved.",
     )
     expect(dropped).toBeDefined()
     expect(client.sent).toHaveLength(1)

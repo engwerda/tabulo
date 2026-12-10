@@ -29,7 +29,6 @@ import {
   madePlacement,
   NeighbourNotSaved,
   notSavedBeside,
-  type OrgWrite,
   PlaceSkipped,
   placedAgain,
   retryPlacement,
@@ -237,7 +236,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const placeFailed = (item: Pick<PlanItem, "key">, notice: ToastInput) =>
     failedNotices.set(item.key, toast(notice))
 
-  const didNotMove = (item: Pick<PlanItem, "key" | "repo" | "number">, beside?: OrgWrite) =>
+  const didNotMove = (
+    item: Pick<PlanItem, "key" | "repo" | "number">,
+    beside?: NeighbourNotSaved,
+  ) =>
     placeFailed(item, {
       tone: "warning",
       title: (
@@ -281,7 +283,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       const { shown } = write
       const placement = retryPlacement(write, orgQueue(queryClient, org).created)
       if (error instanceof NeighbourNotSaved) {
-        didNotMove(shown, error.neighbour)
+        didNotMove(shown, error)
         return
       }
       if (error instanceof PlaceSkipped) {
@@ -293,7 +295,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       if (error instanceof RequestFailed && error.code === "plan_changed") {
         placeFailed(shown, {
           tone: "warning",
-          title: "Someone changed the plan meanwhile",
+          title: "The plan changed before the move could be saved",
           detail: `${shown.repo}#${shown.number} did not move. The plan has been reloaded; try again.`,
           key: aboutIssue(shown),
         })

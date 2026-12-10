@@ -340,15 +340,17 @@ export const writtenKey = (write: OrgWrite) =>
       ? write.placement.key
       : write.key
 
-/** What a notice says about a write that was not sent because `neighbour`'s write failed. */
-export const notSavedBeside = (neighbour: OrgWrite) => {
+/** What a notice says about a write that was not sent because its neighbour's was not saved. */
+export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
   const issue =
     neighbour._tag === "Move"
       ? `${neighbour.request.repo}#${neighbour.request.number}`
       : neighbour._tag === "Place"
         ? `${neighbour.shown.repo}#${neighbour.shown.number}`
         : `the new issue “${neighbour.request.title}”`
-  return `It was placed next to ${issue}, which could not be saved.`
+  return outcome === "failed"
+    ? `It was placed next to ${issue}, which could not be saved.`
+    : `It was placed next to ${issue}, whose place in the column was not saved.`
 }
 
 /**
@@ -387,7 +389,8 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
     write,
     (earlier) => failed.has(earlier) || unplaced.includes(earlier),
   )
-  return neighbour === undefined ? undefined : new NeighbourNotSaved(neighbour)
+  if (neighbour === undefined) return undefined
+  return new NeighbourNotSaved(neighbour, failed.has(neighbour) ? "failed" : "unplaced")
 }
 
 /**
@@ -397,10 +400,13 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
 export class NeighbourNotSaved extends Error {
   /** The neighbour's write that was not saved. */
   readonly neighbour: OrgWrite
+  /** Whether the neighbour's write failed, or was saved without its place in the order. */
+  readonly outcome: "failed" | "unplaced"
 
-  constructor(neighbour: OrgWrite) {
+  constructor(neighbour: OrgWrite, outcome: "failed" | "unplaced") {
     super("A neighbour's move was not saved")
     this.neighbour = neighbour
+    this.outcome = outcome
   }
 }
 

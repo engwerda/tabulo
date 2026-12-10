@@ -97,7 +97,7 @@ export const moveFailedNotice = (
           <IssueRef repo={request.repo} number={request.number} /> did not move
         </>
       ),
-      detail: notSavedBeside(error.neighbour),
+      detail: notSavedBeside(error),
       key: aboutCard(request),
     }
   }
@@ -111,10 +111,12 @@ export const moveFailedNotice = (
       key: aboutCard(request),
     }
   }
+  // The cards around the drop moved before it was saved, by someone else or by the member's own
+  // write that failed.
   if (error instanceof RequestFailed && error.code === "board_changed") {
     return {
       tone: "warning",
-      title: "Someone changed the board meanwhile",
+      title: "The board changed before the move could be saved",
       detail: "The card did not move. The board has been reloaded; try again.",
       key: aboutCard(request),
     }
