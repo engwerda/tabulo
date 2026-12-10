@@ -1,13 +1,21 @@
 import type { Board, BoardCard, CardPlan, Plan } from "../../shared/api.ts"
 import { optimisticRank, rankOrder } from "../../shared/card-order.ts"
-import { placedPlan, resolvePlace, withBoardCard } from "../plan/plan-view.ts"
+import {
+  listsCard,
+  placedPlan,
+  resolvePlace,
+  withBoardCard,
+  withBoardCards,
+} from "../plan/plan-view.ts"
 import {
   type MovePlacement,
   movedCard,
   moveNeighbours,
   plannedEnd,
+  showsCard,
   withCard,
   withCardPlan,
+  withCards,
 } from "./board-view.ts"
 import {
   type CreateWrite,
@@ -33,44 +41,45 @@ export type OrgViews = {
   readonly plans: ReadonlyMap<string, Plan>
 }
 
-const samePlan = (a: CardPlan | null, b: CardPlan | null) =>
-  a === b ||
-  (a !== null &&
-    b !== null &&
-    a.rank === b.rank &&
-    a.sprint === b.sprint &&
-    a.points === b.points &&
-    a.epic?.id === b.epic?.id &&
-    a.epic?.title === b.epic?.title)
-
-/** Each issue as the newest read of it has it; a tie keeps the read met first. */
+/** Each issue as the newest read that lists it has it, and when; a tie keeps the read met first. */
 const newestCards = (reads: OrgReads) => {
-  const newest = new Map<string, { readonly card: BoardCard; readonly readAt: number }>()
+  const newest = new Map<string, Read<BoardCard>>()
   const take = (cards: ReadonlyArray<BoardCard>, readAt: number) => {
     for (const card of cards) {
       const known = newest.get(card.key)
-      if (known === undefined || readAt > known.readAt) newest.set(card.key, { card, readAt })
+      if (known === undefined || readAt > known.readAt) newest.set(card.key, { data: card, readAt })
     }
   }
   for (const { data, readAt } of reads.boards.values()) take(data.cards, readAt)
   for (const { data, readAt } of reads.plans.values()) take(data.items, readAt)
-  return new Map([...newest].map(([key, { card }]) => [key, card] as const))
+  return newest
 }
 
-/** `cards` with the plans of `plans` where they differ; `cards` itself when none does. */
-const withPlans = (
-  cards: ReadonlyArray<BoardCard>,
-  plans: ReadonlyMap<string, CardPlan | null>,
-): ReadonlyArray<BoardCard> => {
-  let changed = false
-  const next = cards.map((card) => {
-    const plan = plans.get(card.key) ?? null
-    if (samePlan(card.plan, plan)) return card
-    changed = true
-    return { ...card, plan }
-  })
-  return changed ? next : cards
+/**
+ * The issues that a read leaves out although it would show them as the newest read that lists
+ * them has them, and that read answered before it: someone moved or closed them since, and no
+ * read has shown where they went.
+ */
+const goneIssues = (reads: OrgReads, newest: ReadonlyMap<string, Read<BoardCard>>) => {
+  const gone = new Set<string>()
+  const leftOut = <A>(
+    { data, readAt }: Read<A>,
+    cards: ReadonlyArray<BoardCard>,
+    shows: (data: A, card: BoardCard) => boolean,
+  ) => {
+    const listed = new Set(cards.map((card) => card.key))
+    for (const [key, card] of newest) {
+      if (card.readAt < readAt && !listed.has(key) && shows(data, card.data)) gone.add(key)
+    }
+  }
+  for (const read of reads.boards.values()) leftOut(read, read.data.cards, showsCard)
+  for (const read of reads.plans.values()) leftOut(read, read.data.items, listsCard)
+  return gone
 }
+
+/** `cards` without those `gone` names; `cards` itself when it has none of them. */
+const without = (cards: ReadonlyArray<BoardCard>, gone: ReadonlySet<string>) =>
+  cards.some((card) => gone.has(card.key)) ? cards.filter((card) => !gone.has(card.key)) : cards
 
 /**
  * The rank the server gives `key` once a write names `place` for it, worked out as
@@ -91,8 +100,6 @@ const projectedRank = (
 }
 
 type Projecting = {
-  /** Each issue as the newest read of it has it, whose fields a projected card takes. */
-  readonly newest: ReadonlyMap<string, BoardCard>
   readonly plans: Map<string, CardPlan | null>
   readonly boards: Map<string, Board>
   readonly lists: Map<string, Plan>
@@ -118,14 +125,14 @@ const placeCard = ({ plans, boards, lists }: Projecting, card: BoardCard) => {
  * as the newest read of it has it.
  */
 const projectMove = (projecting: Projecting, write: MoveWrite) => {
-  const { newest, plans, boards } = projecting
+  const { plans, boards } = projecting
   const madeOn = boards.get(write.board)
   const card = madeOn?.cards.find((each) => each.key === write.cardMove.key)
   if (madeOn === undefined || card === undefined) return
   const place = moveNeighbours(madeOn.cards, write.cardMove)
   const rank = place === undefined ? undefined : projectedRank(plans, card.key, place)
   if (rank === undefined) return
-  const fields = { ...(newest.get(card.key) ?? card), plan: plans.get(card.key) ?? null }
+  const fields = { ...card, plan: plans.get(card.key) ?? null }
   placeCard(projecting, movedCard(fields, write.cardMove.toColumn, rank, write.madeAt))
 }
 
@@ -198,40 +205,44 @@ const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrit
  * their way, in the order the member made them. Without writes, it is the base that a write
  * resolves its place from when its turn comes, and that Undo takes its rank from.
  *
- * One projection serves every board and plan, so they agree on the order of the cards they share.
- * Each issue takes the plan its newest read has. Then each write in turn names its neighbours on
- * the board or plan it was made on, as the writes before it leave it, and is ranked once among
- * every plan the client knows, as the server ranks it among every plan of the organization:
- * directly after or before a neighbour there is directly after or before it in any set of cards
- * that holds it, so the plans the client cannot see never change the order it shows. Its card or
- * plan then goes on every board and plan as the server's answer will. A new issue shows under a
- * key of its own, first in its column, until the server answers with its number, and a write
- * dropped beside it names the number once the server has answered. A projected rank is only ever
- * compared with ranks of the same projection, and never leaves it: no request, Undo, cache, or
- * held board carries one. A write whose board or plan is not cached, that will not be sent
- * (`refusal`), or that the server will refuse, leaves its issue where it is until the server
- * answers. Without writes, and with reads that agree, each board and plan is the one read.
+ * One projection serves every board and plan, so they agree on the issues they share. Each issue
+ * shows on every board and plan as the newest read that lists it has it, by the rules that place
+ * an answer (`withCards`, `withBoardCards`): its fields, its plan, its column, and whether a board
+ * or plan shows it at all. An issue that a newer read leaves out, though that read would show it
+ * as the newest read that lists it has it, shows nowhere until a read lists it: someone moved or
+ * closed it since, and no read has shown where it went, so no write names it as a neighbour.
+ *
+ * Then each write in turn names its neighbours on the board or plan it was made on, as the writes
+ * before it leave it, and is ranked once among every plan the client knows, as the server ranks
+ * it among every plan of the organization: directly after or before a neighbour there is directly
+ * after or before it in any set of cards that holds it, so the plans the client cannot see never
+ * change the order it shows. Its card or plan then goes on every board and plan as the server's
+ * answer will. A new issue shows under a key of its own, first in its column, until the server
+ * answers with its number, and a write dropped beside it names the number once the server has
+ * answered. A projected rank is only ever compared with ranks of the same projection, and never
+ * leaves it: no request, Undo, cache, or held board carries one. A write whose board or plan is
+ * not cached, that will not be sent (`refusal`), or that the server will refuse, leaves its issue
+ * where it is until the server answers. Without writes, and with reads that agree, each board and
+ * plan is the one read.
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newest = newestCards(reads)
-  const plans = new Map([...newest].map(([key, card]) => [key, card.plan] as const))
-  const normalize = <A extends Board | Plan>(views: ReadonlyMap<string, Read<A>>) =>
-    new Map(
-      [...views].map(([id, { data }]): [string, A] => {
-        if ("cards" in data) {
-          const cards = withPlans(data.cards, plans)
-          return [id, cards === data.cards ? data : { ...data, cards }]
-        }
-        const items = withPlans(data.items, plans)
-        return [id, items === data.items ? data : { ...data, items }]
-      }),
-    )
-  const projecting = {
-    newest,
-    plans,
-    boards: normalize(reads.boards),
-    lists: normalize(reads.plans),
+  const gone = goneIssues(reads, newest)
+  const shown = new Map(
+    [...newest].flatMap(([key, { data }]) => (gone.has(key) ? [] : [[key, data] as const])),
+  )
+  const boards = new Map<string, Board>()
+  for (const [id, { data }] of reads.boards) {
+    const cards = without(data.cards, gone)
+    boards.set(id, withCards(cards === data.cards ? data : { ...data, cards }, shown))
   }
+  const lists = new Map<string, Plan>()
+  for (const [id, { data }] of reads.plans) {
+    const items = without(data.items, gone)
+    lists.set(id, withBoardCards(items === data.items ? data : { ...data, items }, shown))
+  }
+  const plans = new Map([...newest].map(([key, { data }]) => [key, data.plan] as const))
+  const projecting = { plans, boards, lists }
   for (const made of queue.pending) {
     if (refusal(made, queue) !== undefined) continue
     const write = withSavedKeys(made, queue.created)

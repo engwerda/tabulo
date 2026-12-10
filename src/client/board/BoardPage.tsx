@@ -60,6 +60,7 @@ import {
   orgViews,
   pendingWrites,
   storeBoardCard,
+  storeComment,
   undoWhenSaved,
   writingBoards,
 } from "./board-sync.ts"
@@ -73,7 +74,6 @@ import {
   ME,
   matchesFilters,
   readFilters,
-  replaceCard,
   sameKeys,
   withFilter,
 } from "./board-view.ts"
@@ -562,13 +562,6 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       )
   }
 
-  const putCard = (card: BoardCard) =>
-    editCached<Board>(queryClient, boardKey, (current) =>
-      current.cards.some((candidate) => candidate.key === card.key)
-        ? replaceCard(current, card.key, () => card)
-        : { ...current, cards: [...current.cards, card] },
-    )
-
   const create = useMutation({
     ...createWrites(queryClient, org, createCard),
     onSuccess: ({ card, orderSaved }) => {
@@ -595,7 +588,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     mutationKey: [...writeKey, "update"],
     mutationFn: ({ run }: CardUpdate) => run(),
     onSuccess: ({ card }, { done, issue, undo }) => {
-      putCard(card)
+      // Every board and plan shows an issue as its newest read has it, so the answer goes on all.
+      storeBoardCard(queryClient, org, card)
       toast({
         tone: "success",
         title: done,
@@ -1325,11 +1319,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
               onMoveTo={(column) => moveToTop(selectedCard, column)}
               onToggleAssigned={() => toggleAssigned(selectedCard)}
               onUpdate={(change) => update.mutate(change)}
-              onCommented={(key) =>
-                editCached<Board>(queryClient, boardKey, (current) =>
-                  replaceCard(current, key, (card) => ({ ...card, comments: card.comments + 1 })),
-                )
-              }
+              onCommented={(key) => storeComment(queryClient, org, key)}
               updating={update.isPending}
               onClose={closePanel}
             />

@@ -1038,3 +1038,93 @@ describe("a move to the top of a column on its way while the board's settings ar
     expect(column(await client.fetchBoard("default"))).toEqual(["mobile#54", "api#71", "api#85"])
   })
 })
+
+describe("an issue that a newer read shows elsewhere", () => {
+  it("moves on every board, so a new issue goes first in the column the member saw", async () => {
+    // Round 9: the Plan page read that someone moved api#1 from Todo to Review; the board kept it
+    // in Todo and named it as the new issue's neighbour, and the new issue landed second.
+    const { client, order, ok } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2)]),
+    ])
+    await order(["acme/api#1", "acme/api#2"])
+    await client.readBoard("default")
+    await ok("/api/board/move", {
+      org: "acme",
+      repo: "api",
+      number: 1,
+      fromColumn: "todo",
+      toColumn: REVIEW,
+      afterKey: null,
+      beforeKey: null,
+    })
+    await client.readPlan("default")
+    expect(layout(client.views().boards.get("default"))).toEqual({
+      todo: ["api#2"],
+      [REVIEW]: ["api#1"],
+    })
+
+    client.create("default", { repo: "api", title: "Expected first", column: "todo" })
+    const [made] = await client.settle()
+    expect(made).toMatchObject({ status: "fulfilled", value: { orderSaved: true } })
+    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/api#2" })
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#3", "api#2"])
+  })
+
+  it("leaves every board when a newer read that would show it leaves it out", async () => {
+    // A board over api that hides Review reads after someone moved api#1 there; the default board,
+    // read before, cannot tell where api#1 went, so it shows it nowhere and names api#2 instead.
+    const { client, order, ok, boardOver } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2)]),
+    ])
+    await order(["acme/api#1", "acme/api#2"])
+    const narrow = await boardOver("API", ["api"], [REVIEW])
+    await client.readBoard("default")
+    await ok("/api/board/move", {
+      org: "acme",
+      repo: "api",
+      number: 1,
+      fromColumn: "todo",
+      toColumn: REVIEW,
+      afterKey: null,
+      beforeKey: null,
+    })
+    await client.readBoard(narrow)
+    expect(layout(client.views().boards.get("default"))).toEqual({ todo: ["api#2"], [REVIEW]: [] })
+
+    client.move("default", toTop("acme/api#2", REVIEW))
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: null })
+    // Once a read shows where api#1 went, every board shows it there. A move that names no
+    // neighbour keeps the card's rank, which sorts after api#1's.
+    await client.readBoard("default")
+    expect(layout(client.views().boards.get("default"))).toEqual({
+      todo: [],
+      [REVIEW]: ["api#1", "api#2"],
+    })
+  })
+
+  it("leaves every board and plan once a newer plan read leaves it out as closed", async () => {
+    const { client, order, ok } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2)]),
+    ])
+    await order(["acme/api#1", "acme/api#2"])
+    await client.readBoard("default")
+    await ok("/api/board/move", {
+      org: "acme",
+      repo: "api",
+      number: 1,
+      fromColumn: "todo",
+      toColumn: "done",
+      afterKey: null,
+      beforeKey: null,
+    })
+    await client.readPlan("default")
+    expect(column(client.views().boards.get("default"))).toEqual(["api#2"])
+    expect(column(client.views().boards.get("default"), "done")).toEqual([])
+
+    client.create("default", { repo: "api", title: "Expected first", column: "todo" })
+    await client.settle()
+    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/api#2" })
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#3", "api#2"])
+  })
+})

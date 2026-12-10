@@ -460,11 +460,12 @@ describe("queuedPlans and placeRequest", () => {
       inRepo("api", 2, planned("a3")),
       inRepo("api", 64, null),
     ])
-    const onDefault = planOf([
+    const listed = planOf([
       ...onApi.items,
       inRepo("mobile", 53, planned("a5")),
       inRepo("mobile", 54, null),
     ])
+    const onDefault = { ...listed, board: { ...listed.board, repos: ["api", "mobile"] } }
     const plans = new Map([
       ["api", onApi],
       ["default", onDefault],

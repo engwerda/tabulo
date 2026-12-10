@@ -544,21 +544,42 @@ export const readsRepo = (
 }
 
 /**
- * The board with a card where a move or new issue puts it, as the server answered it or, for a
- * move on its way, will answer it: in its column when the board shows that column and the card's
- * repository, whose read did not fail, whether or not the board showed the card before, and off
- * the board otherwise, as when it moved to a column the board hides.
+ * Whether the board shows `card` where a move or new issue puts it: in its column when the board
+ * shows that column and the card's repository, whose read did not fail.
  */
-export const withCard = (board: Board, card: BoardCard): Board => {
-  const shown =
-    board.columns.some((column) => column.key === card.column) && readsRepo(board, card.repo)
-  const listed = board.cards.some((each) => each.key === card.key)
-  if (!shown) {
-    return listed ? { ...board, cards: board.cards.filter((each) => each.key !== card.key) } : board
+export const showsCard = (board: Board, card: BoardCard) =>
+  board.columns.some((column) => column.key === card.column) && readsRepo(board, card.repo)
+
+/**
+ * `listed` with each of `answers`, by key, where `shows` puts it, whether or not `listed` had it
+ * before, and left out where `shows` does not; `listed` itself when nothing changes.
+ */
+export const withAnswers = (
+  listed: ReadonlyArray<BoardCard>,
+  answers: ReadonlyMap<string, BoardCard>,
+  shows: (card: BoardCard) => boolean,
+): ReadonlyArray<BoardCard> => {
+  let changed = false
+  const keys = new Set<string>()
+  const next: Array<BoardCard> = []
+  for (const card of listed) {
+    keys.add(card.key)
+    const answer = answers.get(card.key)
+    if (answer === undefined) {
+      next.push(card)
+    } else if (shows(answer)) {
+      next.push(answer)
+      changed ||= answer !== card
+    } else {
+      changed = true
+    }
   }
-  return listed
-    ? replaceCard(board, card.key, () => card)
-    : { ...board, cards: [...board.cards, card] }
+  for (const [key, answer] of answers) {
+    if (keys.has(key) || !shows(answer)) continue
+    next.push(answer)
+    changed = true
+  }
+  return changed ? next : listed
 }
 
 /** The board with the plan the server stored for the card `key`, if the board shows it. */
@@ -588,6 +609,20 @@ const heldPlan = (held: CardPlan | null, live: CardPlan | null): CardPlan | null
   const plan = { ...live, rank: held.rank }
   return sameFields(plan, held) ? held : plan
 }
+/**
+ * The board with each of `cards`, by key, where a move or new issue puts it, as the server
+ * answered it or, for a move on its way, will answer it: where the board shows it (`showsCard`),
+ * whether or not the board showed the card before, and off the board otherwise, as when it moved
+ * to a column the board hides. The board itself when nothing changes.
+ */
+export const withCards = (board: Board, cards: ReadonlyMap<string, BoardCard>): Board => {
+  const next = withAnswers(board.cards, cards, (card) => showsCard(board, card))
+  return next === board.cards ? board : { ...board, cards: next }
+}
+
+/** The board with `card` where a move or new issue puts it (`withCards`). */
+export const withCard = (board: Board, card: BoardCard): Board =>
+  withCards(board, new Map([[card.key, card]]))
 
 /**
  * The board with `held`'s layout, its columns and where each card is, and everything else from

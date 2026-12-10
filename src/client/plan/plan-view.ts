@@ -12,7 +12,7 @@ import {
   type RankedKey,
   rankOrder,
 } from "../../shared/card-order.ts"
-import { boardWriteKey, everyBoardQueryKey, readsRepo } from "../board/board-view.ts"
+import { boardWriteKey, everyBoardQueryKey, readsRepo, withAnswers } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
 
@@ -205,21 +205,26 @@ export const placedPlan = (plan: Plan, result: PlanResult): Plan =>
   withItemPlan(plan, result.key, result.plan)
 
 /**
- * The plan with a card as a board move or new issue answered it, or for a move on its way will
- * answer it, so a placement queued behind the write takes its neighbours from the order as the
- * server stored it. The plan lists open issues, so a closed card leaves it, and a new open issue
- * joins it when the plan's board shows its repository and its read of it did not fail.
+ * Whether the plan lists `card` as a board move or new issue answers it: the plan lists the open
+ * issues of its board's repositories whose read did not fail.
  */
-export const withBoardCard = (plan: Plan, card: BoardCard): Plan => {
-  const listed = plan.items.some((item) => item.key === card.key)
-  if (card.state === "closed") {
-    return listed ? { ...plan, items: plan.items.filter((item) => item.key !== card.key) } : plan
-  }
-  if (listed) {
-    return { ...plan, items: plan.items.map((item) => (item.key === card.key ? card : item)) }
-  }
-  return readsRepo(plan, card.repo) ? { ...plan, items: [...plan.items, card] } : plan
+export const listsCard = (plan: Plan, card: BoardCard) =>
+  card.state !== "closed" && readsRepo(plan, card.repo)
+
+/**
+ * The plan with each of `cards`, by key, as a board move or new issue answered it, or for a move
+ * on its way will answer it, so a placement queued behind the write takes its neighbours from the
+ * order as the server stored it: listed where the plan lists it (`listsCard`), whether or not it
+ * did before, and left out otherwise, as when it was closed. The plan itself when nothing changes.
+ */
+export const withBoardCards = (plan: Plan, cards: ReadonlyMap<string, BoardCard>): Plan => {
+  const items = withAnswers(plan.items, cards, (card) => listsCard(plan, card))
+  return items === plan.items ? plan : { ...plan, items }
 }
+
+/** The plan with a card as a board move or new issue answered it (`withBoardCards`). */
+export const withBoardCard = (plan: Plan, card: BoardCard): Plan =>
+  withBoardCards(plan, new Map([[card.key, card]]))
 
 /** The issue a preview shows, and where the page lists it. */
 export type PlanPreview = {

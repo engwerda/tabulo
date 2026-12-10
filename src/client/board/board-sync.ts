@@ -29,6 +29,7 @@ import {
   everyBoardOnly,
   everyBoardQueryKey,
   moveMutationKey,
+  replaceCard,
   withCard,
   withCardPlan,
 } from "./board-view.ts"
@@ -144,6 +145,22 @@ export const storeBoardCard = (queryClient: QueryClient, org: string, card: Boar
   )
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => withCard(board, card))
   readAgainInFlight(queryClient, org)
+}
+
+/**
+ * Counts a comment the member added to the issue `key` on every cached plan and board of the
+ * organization, which all show the issue as its newest read has it.
+ */
+export const storeComment = (queryClient: QueryClient, org: string, key: string) => {
+  const counted = (card: BoardCard) => ({ ...card, comments: card.comments + 1 })
+  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
+    plan.items.some((item) => item.key === key)
+      ? { ...plan, items: plan.items.map((item) => (item.key === key ? counted(item) : item)) }
+      : plan,
+  )
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
+    board.cards.some((card) => card.key === key) ? replaceCard(board, key, counted) : board,
+  )
 }
 
 /** Shows a placement's stored plan on every cached plan and board of the organization. */
