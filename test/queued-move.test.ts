@@ -1906,6 +1906,28 @@ describe("a write made after a settings save on its way", () => {
 })
 
 describe("a board that shows what its own read did not list", () => {
+  it("says its empty columns have not loaded yet while a repository fails to list", async () => {
+    // Round 15: Done said "Nothing closed recently" while web, whose issue was closed, failed.
+    let down = true
+    const { client } = await session(
+      [repo("api", API, [issue("api", 1)]), repo("web", WEB, [issue("web", 55, "done")])],
+      (method, path) =>
+        down && method === "GET" && path === "/api/v1/repos/acme/web/issues"
+          ? new Response(JSON.stringify({ message: "listing outage" }), { status: 503 })
+          : undefined,
+    )
+    await client.readBoard("default")
+    const read = () => client.queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))
+    const unloaded = () => [...unloadedColumns(client.views().boards.get("default"), read())]
+    expect(read()?.failedRepos).toMatchObject([{ repo: "web" }])
+    expect(unloaded()).toContain("done")
+
+    down = false
+    await client.readBoard("default")
+    expect(unloaded()).toEqual([])
+    expect(column(read(), "done")).toEqual(["web#55"])
+  })
+
   it("says its empty columns have not loaded yet, until the board reads them", async () => {
     const { client, boardOver } = await session([
       repo("mobile", MOBILE, [issue("mobile", 53)]),

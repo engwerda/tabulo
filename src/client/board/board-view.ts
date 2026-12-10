@@ -574,14 +574,17 @@ export const readsRepo = (
 /**
  * The columns of `shown`, a board as it shows by its newest settings, whose cards `read`, the
  * board's own read, did not list: every column when `shown` reads a repository that `read` did
- * not, and each column that `read` hid. Empty when the board has not been read.
+ * not list, as one that failed, and each column that `read` hid. Empty when the board has not
+ * been read.
  */
 export const unloadedColumns = (
   shown: Board | undefined,
   read: Board | undefined,
 ): ReadonlySet<string> => {
   if (shown === undefined || read === undefined) return new Set()
-  const listed = new Set(read.board.repos.map((repo) => repo.toLowerCase()))
+  const listed = new Set(
+    read.board.repos.filter((repo) => readsRepo(read, repo)).map((repo) => repo.toLowerCase()),
+  )
   const readColumns = new Set(read.columns.map((column) => column.key))
   const everyColumn = shown.board.repos.some((repo) => !listed.has(repo.toLowerCase()))
   return new Set(

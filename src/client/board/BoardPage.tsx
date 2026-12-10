@@ -702,8 +702,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const canCreate = data?.viewerCanArrange === true && creatableRepos.length > 0
   const firstCreatable = data?.columns.find((column) => column._tag !== "Done")
   // The columns whose cards the board's own read did not list: every column while the board shows
-  // a repository that read did not read, as while a save that adds one waits, and a column that
-  // read hid. Empty, they have not loaded yet rather than hold no cards.
+  // a repository that read did not list, as one that failed or while a save that adds one waits,
+  // and a column that read hid. Empty, they have not loaded yet rather than hold no cards.
   const unloaded = unloadedColumns(data, board.data)
 
   const selectedCard =
