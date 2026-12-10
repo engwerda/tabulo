@@ -60,8 +60,10 @@ export const writingBoards = (queryClient: QueryClient, org: string) =>
  * plan of the organization in the cache, also once no page shows it, since a write queued behind
  * it resolves its place from them when its turn comes. When the organization's last pending write
  * ends, it stops the reads that started meanwhile and reads the boards again, once, however many
- * writes ended with it, and lets the boards and plans it kept go. A board's first read would
- * otherwise not restart: the read again joins a read in flight while the board has no answer yet.
+ * writes ended with it, and lets go of the boards and plans it kept and of the writes that ended,
+ * which the writes that the board's moves, new issues, and placements keep (`KEPT_WRITES`). A
+ * board's first read would otherwise not restart: the read again joins a read in flight while the
+ * board has no answer yet.
  */
 export const syncBoardsWithWrites = (queryClient: QueryClient) => {
   // By organization, a way to let go of each board or plan kept, by its query's hash.
@@ -84,6 +86,10 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
   const letGo = (org: string) => {
     for (const release of kept.get(org)?.values() ?? []) release()
     kept.delete(org)
+    const writes = queryClient.getMutationCache()
+    for (const write of writes.findAll({ mutationKey: boardWriteKey(org) })) {
+      if (write.state.status !== "pending") writes.remove(write)
+    }
   }
   return queryClient.getMutationCache().subscribe((event) => {
     if (event.type !== "updated") return
@@ -210,6 +216,13 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
   return { boards, plans }
 }
 
+/**
+ * How long a card move, new issue, or placement stays in the mutation cache once it ends: until
+ * the organization's last pending write ends (`syncBoardsWithWrites`). A write on its way rests
+ * on how each write made before it ended (`orgQueue`), however long it waits, as offline.
+ */
+const KEPT_WRITES = { gcTime: Number.POSITIVE_INFINITY } as const
+
 const isOrgWrite = (variables: unknown): variables is OrgWrite => {
   const tag = (variables as { readonly _tag?: unknown } | undefined)?._tag
   return tag === "Move" || tag === "Place" || tag === "Create"
@@ -314,6 +327,7 @@ export const moveWrites = (
 ) => ({
   mutationKey: moveMutationKey(org),
   scope: placeScope(org),
+  ...KEPT_WRITES,
   mutationFn: async (write: MoveWrite) => {
     const queue = orgQueue(queryClient, org)
     const refused = refusal(write, queue)
@@ -345,6 +359,7 @@ export const placeWrites = (
 ) => ({
   mutationKey: placeMutationKey(org),
   scope: placeScope(org),
+  ...KEPT_WRITES,
   mutationFn: async (write: PlaceWrite) => {
     const queue = orgQueue(queryClient, org)
     const refused = refusal(write, queue)
@@ -367,6 +382,7 @@ export const createWrites = (
 ) => ({
   mutationKey: [...boardWriteKey(org), "create"],
   scope: placeScope(org),
+  ...KEPT_WRITES,
   mutationFn: (write: CreateWrite) =>
     send(
       sentCreate(

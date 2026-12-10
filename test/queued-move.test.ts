@@ -4,6 +4,7 @@ import { applySavedBoard } from "../src/client/board/board-settings.ts"
 import { editCached } from "../src/client/board/board-sync.ts"
 import {
   boardQueryKey,
+  boardWriteKey,
   type CardMove,
   columnCards,
   NO_HOLD,
@@ -1126,5 +1127,73 @@ describe("an issue that a newer read shows elsewhere", () => {
     await client.settle()
     expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/api#2" })
     expect(column(await client.fetchBoard("default"))).toEqual(["api#3", "api#2"])
+  })
+})
+
+describe("a write that waits longer than TanStack Query keeps one that ended", () => {
+  const LONG = 10 * 60 * 1000
+
+  it("sends the number a new issue got when a drop beside it goes", async () => {
+    const { client, order } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3)]),
+    ])
+    await order(["acme/api#1", "acme/api#2", "acme/api#3"])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    const created = client.create("default", { repo: "api", title: "New", column: "todo" })
+    client.drop("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      afterKey: created.key,
+      beforeKey: "acme/api#1",
+    })
+    expect(await client.step()).toMatchObject({ status: "fulfilled", value: { orderSaved: true } })
+    client.passTime(LONG)
+
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent[1]?.body).toMatchObject({ afterKey: "acme/api#4", beforeKey: "acme/api#1" })
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#4", "api#3", "api#1", "api#2"])
+  })
+
+  it("does not send a drop beside a move saved without its place", async () => {
+    const { client, order, refusePlacement } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 9, REVIEW)]),
+    ])
+    await order(["acme/api#1", "acme/api#2", "acme/api#9"])
+    await client.readBoard("default")
+    const first = client.drop("default", {
+      key: "acme/api#1",
+      toColumn: REVIEW,
+      afterKey: "acme/api#9",
+      beforeKey: null,
+    })
+    client.drop("default", {
+      key: "acme/api#2",
+      toColumn: REVIEW,
+      afterKey: "acme/api#1",
+      beforeKey: null,
+    })
+    refusePlacement()
+    expect(await client.step()).toMatchObject({ value: { orderSaved: false } })
+    client.passTime(LONG)
+
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({ status: "rejected", reason: expect.any(NeighbourNotSaved) })
+    expect((skipped as { reason: NeighbourNotSaved }).reason.neighbour).toBe(first)
+    expect(client.sent).toHaveLength(1)
+  })
+
+  it("lets go of the writes that ended once none is pending", async () => {
+    const { client, order } = await session([repo("api", API, [issue("api", 1), issue("api", 2)])])
+    await order(["acme/api#1", "acme/api#2"])
+    await client.readBoard("default")
+    client.move("default", toTop("acme/api#2", "todo"))
+    client.create("default", { repo: "api", title: "New", column: "todo" })
+    await client.step()
+    const writes = () =>
+      client.queryClient.getMutationCache().findAll({ mutationKey: boardWriteKey("acme") })
+    expect(writes()).toHaveLength(2)
+    await client.step()
+    expect(writes()).toEqual([])
   })
 })
