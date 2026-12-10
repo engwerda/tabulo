@@ -253,9 +253,10 @@ major version.
   beyond it, what `?item=` names (`findPlanPreview`), the estimate picker's rules (`COMMON_POINTS`,
   `parsePoints`, `pointsStep`), and what a screen reader hears of an estimate (`estimateSaid`),
   which the page says from the estimate's outcome in that issue's preview, so the picker and Retry
-  alike are heard. `PlanProperties` in `src/client/plan/PlanProperties.tsx` is the plan's own
-  properties in an issue's preview: for now its estimate. The worker tsconfig includes the client's
-  pure modules so tests can import them.
+  alike are heard; `PlanPage` keeps that news by issue beside `failedEstimates`, since a notice's
+  Retry outlives the page that showed it. `PlanProperties` in `src/client/plan/PlanProperties.tsx`
+  is the plan's own properties in an issue's preview: for now its estimate. The worker tsconfig
+  includes the client's pure modules so tests can import them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
   composes it with the status menu, the pickers, and previous and next; the dashboard's

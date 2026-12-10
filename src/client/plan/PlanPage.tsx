@@ -1,5 +1,5 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { lazy, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
 import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type PlanItem } from "../../shared/api.ts"
 import { fetchOrgs, fetchPlan, placeIssue, RequestFailed, setPoints } from "../api.ts"
@@ -109,6 +109,26 @@ type FailedEstimate = {
  */
 const failedEstimates = new Map<string, FailedEstimate>()
 
+/**
+ * What each issue's preview says to a screen reader of the issue's latest estimate, by card key
+ * (`estimateSaid`). A notice's Retry outlives the page that showed the notice, so the news does
+ * too, and whichever Plan page shows the issue's preview says how the estimate went.
+ */
+let estimateNews: ReadonlyMap<string, string> = new Map()
+const estimateListeners = new Set<() => void>()
+
+const tellEstimate = (write: Pick<PointsWrite, "key" | "points">, outcome: EstimateOutcome) => {
+  estimateNews = new Map(estimateNews).set(write.key, estimateSaid(write.points, outcome))
+  for (const listener of estimateListeners) listener()
+}
+
+const listenToEstimates = (listener: () => void) => {
+  estimateListeners.add(listener)
+  return () => {
+    estimateListeners.delete(listener)
+  }
+}
+
 /** The toast key of an issue: a newer toast about it replaces an older one. */
 const aboutIssue = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
   `plan:${repo}#${number}`
@@ -178,13 +198,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [dismissedFailures, setDismissedFailures] = useState<string | null>(null)
   const [landed, setLanded] = useState<string | null>(null)
-  // How the latest estimate went, by card key, which only that issue's preview says.
-  const [estimateNews, setEstimateNews] = useState<{
-    readonly key: string
-    readonly said: string
-  } | null>(null)
-  const tellEstimate = (write: Pick<PointsWrite, "key" | "points">, outcome: EstimateOutcome) =>
-    setEstimateNews({ key: write.key, said: estimateSaid(write.points, outcome) })
+  // How the latest estimate of each issue went, which only that issue's preview says.
+  const news = useSyncExternalStore(listenToEstimates, () => estimateNews)
   // Where focus goes when the shortcuts dialog closes and what had it before is gone.
   const shortcutsOpener = useRef<HTMLElement | null>(null)
   const openShortcuts = () => {
@@ -588,7 +603,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           estimating={queued.some(
             (write) => write._tag === "Points" && write.key === previewed.item.key,
           )}
-          estimateSaid={estimateNews?.key === previewed.item.key ? estimateNews.said : ""}
+          estimateSaid={news.get(previewed.item.key) ?? ""}
           onCommented={(key) => storeComment(queryClient, org, key)}
           {...controls}
         />
