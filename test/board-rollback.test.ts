@@ -4,10 +4,8 @@ import {
   type CardMove,
   cardLanding,
   columnCards,
-  movePlace,
   replaceCard,
   withCard,
-  withCardPlan,
 } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
@@ -86,7 +84,6 @@ const find = (board: Board | undefined, number: number) => {
   if (found === undefined) throw new Error(`no card ${number}`)
   return found
 }
-const original = (number: number) => find(loaded, number)
 const rankOf = (board: Board | undefined, number: number) => find(board, number).plan?.rank ?? ""
 
 /** A move as the board makes it when the member makes it on `board`, which shows `ahead`. */
@@ -186,7 +183,9 @@ describe("Undo after a move", () => {
     const top = shownWith(loaded, [between(3, "todo", null, 1)])
     if (top === undefined) throw new Error("no board")
     expect(rankOf(top, 3) < rankOf(top, 1)).toBe(true)
-    const undone = shownWith(top, [writeOn(top, undoMove(original(3)), { undoing: true })])
+    // The move's answer says #3 was in Review at its rank, which Undo puts it back to.
+    const was = { column: "Status/Review", rank: rankOf(loaded, 3) }
+    const undone = shownWith(top, [writeOn(top, undoMove("acme/api#3", was), { undoing: true })])
     expect(find(undone, 3)).toMatchObject({ column: "Status/Review" })
     expect(
       [...(undone?.cards ?? [])]
@@ -199,7 +198,8 @@ describe("Undo after a move", () => {
     // The server ranks Undo between the plans at or below and at or above the rank, and answers
     // 409 when one holds the rank itself: no rank is left between them.
     const tied = replaceCard(loaded, "acme/api#1", (each) => ({ ...each, plan: planned("a2") }))
-    const undo = writeOn(tied, undoMove(original(3)), { undoing: true })
+    const was = { column: "Status/Review", rank: rankOf(loaded, 3) }
+    const undo = writeOn(tied, undoMove("acme/api#3", was), { undoing: true })
     expect(shownWith(tied, [undo])).toBe(tied)
   })
 })
@@ -212,67 +212,41 @@ const toTop = (number: number, toColumn: string): CardMove => ({
 
 const newIssue = { repo: "api", title: "New", column: "todo" }
 
-describe("a queued move or new issue at the top of a column", () => {
-  it("names the column's first planned card as the writes stored before it left it", () => {
-    // Made offline: #3 to the top of Todo, which names #1, and a new issue at the top of Todo.
+describe("what a queued move or new issue sends", () => {
+  it("is what the member made, with an end of a column as an end, and no cache to read", () => {
+    // Made offline: #3 to the top of Todo, and a new issue at the top of Todo.
     const write = writeOn(loaded, toTop(3, "todo"))
-    expect(write.request.beforeKey).toBe("acme/api#1")
-    const created = madeCreate(loaded, newIssue, NOW)
-    expect(created.request.beforeKey).toBe("acme/api#1")
-    // Back online, a placement made before them stores #2 first in the plan.
-    const stored = withCardPlan(loaded, "acme/api#2", planned("Zz"))
+    const created = madeCreate({ org: "acme", board: loaded.board.id }, newIssue, NOW)
 
-    expect(sentMove(stored, write, new Map()).request).toMatchObject({
-      afterKey: null,
-      beforeKey: "acme/api#2",
-      rank: null,
+    expect(sentMove(write, new Map())).toEqual({
+      org: "acme",
+      board: "k3x9q2m7",
+      repo: "api",
+      number: 3,
+      fromColumn: "Status/Review",
+      toColumn: "todo",
+      place: { _tag: "End", end: "top" },
     })
-    expect(sentCreate(stored, created, new Map()).beforeKey).toBe("acme/api#2")
+    expect(sentCreate(created)).toEqual({
+      org: "acme",
+      board: "k3x9q2m7",
+      repo: "api",
+      title: "New",
+      column: "todo",
+    })
   })
 
-  it("sends as the board showed it, without an Undo, once the board has no card to send from", () => {
-    const write = writeOn(loaded, toTop(3, "todo"))
-    const created = madeCreate(loaded, newIssue, NOW)
-
-    expect(sentMove(undefined, write, new Map())).toEqual({ request: write.request, undo: null })
-    expect(sentMove({ ...loaded, cards: [original(1)] }, write, new Map())).toEqual({
-      request: write.request,
-      undo: null,
+  it("names the number a new issue got, where a drop named it before it had one", () => {
+    const created = madeCreate({ org: "acme", board: loaded.board.id }, newIssue, NOW)
+    const write = writeOn(loaded, {
+      key: "acme/api#3",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: created.key, beforeKey: "acme/api#1" },
     })
-    expect(sentCreate(undefined, created, new Map())).toEqual(created.request)
-  })
 
-  it("puts a card without a plan back after the column's planned cards as they are when sent", () => {
-    const fresh = replaceCard(loaded, "acme/api#2", (each) => ({ ...each, plan: null }))
-    const undo = undoMove(find(fresh, 2))
-    expect(movePlace(fresh.cards, undo)).toEqual({
-      afterKey: "acme/api#1",
-      beforeKey: null,
-      rank: null,
-    })
-    // #4 joins Todo's planned cards before the Undo is sent.
-    const joined = replaceCard(fresh, "acme/api#4", (each) => ({ ...each, column: "todo" }))
-    expect(movePlace(joined.cards, undo).afterKey).toBe("acme/api#4")
-  })
-
-  it("means the top of the board it was made on as the server has it when it is sent", () => {
-    // Made on a board of api and web, while a settings save that drops web waits before it.
-    const web = { ...card(57, "todo", "Zz"), key: "acme/web#57", repo: "web" }
-    const both = {
-      ...loaded,
-      board: { ...loaded.board, repos: ["api", "web"] },
-      cards: [web, ...loaded.cards],
-    }
-    const write = writeOn(both, toTop(3, "todo"))
-    expect(write.request.beforeKey).toBe("acme/web#57")
-    const saved = {
-      ...both,
-      board: { ...both.board, repos: ["api"], version: 5 },
-      cards: both.cards.filter((each) => each.repo === "api"),
-    }
-
-    expect(sentMove(saved, write, new Map()).request).toMatchObject({
-      afterKey: null,
+    expect(sentMove(write, new Map([[created.key, "acme/api#7"]])).place).toEqual({
+      _tag: "Between",
+      afterKey: "acme/api#7",
       beforeKey: "acme/api#1",
     })
   })
@@ -287,7 +261,7 @@ describe("a drop above the column's first planned card", () => {
       beforeKey: "acme/api#2",
     }).move
 
-  it("goes to the top of the column, which it names when it is sent", () => {
+  it("goes to the top of the column, which the server finds when the move comes", () => {
     // Nothing that the filters hide is above api#2 once api#1 leaves Todo.
     const cards = loaded.cards.map((each) =>
       each.number === 1 ? { ...each, column: "done" } : each,
@@ -304,45 +278,20 @@ describe("a drop above the column's first planned card", () => {
   })
 })
 
-describe("the Undo a queued move offers", () => {
-  it("takes the card back to the column and rank the server has when the move is sent", () => {
-    // Offline, a placement puts #2 first in the plan, then a move takes #2 from Todo to Review.
-    const write = writeOn(loaded, toTop(2, "Status/Review"))
-    // Back online, the placement is stored before the move is sent.
-    const stored = withCardPlan(loaded, "acme/api#2", planned("Zz"))
-
-    expect(sentMove(stored, write, new Map()).undo).toEqual({
-      key: "acme/api#2",
-      toColumn: "todo",
-      target: { _tag: "Rank", rank: "Zz" },
-    })
-  })
-
-  it("offers none for a move that is an Undo", () => {
-    const write = writeOn(loaded, toTop(2, "Status/Review"), { undoing: true })
-    expect(sentMove(loaded, write, new Map()).undo).toBeNull()
-  })
-})
-
 describe("the column a queued move says the card is in", () => {
-  it("is the one the server has once the member's earlier moves of the card are saved", () => {
+  it("is the one the member's last earlier move of the card puts it in", () => {
     const earlier = writeOn(loaded, toTop(1, "Status/Review"))
     const write = writeOn(loaded, toTop(1, "done"), { ahead: [earlier] })
-    const stored = replaceCard(loaded, "acme/api#1", (each) => ({
-      ...each,
-      column: "Status/Review",
-    }))
 
-    expect(sentMove(stored, write, new Map()).request.fromColumn).toBe("Status/Review")
+    expect(sentMove(write, new Map()).fromColumn).toBe("Status/Review")
   })
 
   it("stays the one the board showed when other writes went before it", () => {
-    // The server already had #1 in Review, but the board held it in Todo while the member used it.
-    const read = replaceCard(loaded, "acme/api#1", (each) => ({ ...each, column: "Status/Review" }))
+    // The board held #1 in Todo while the member used it, whatever the server has.
     const other = writeOn(loaded, toTop(2, "done"))
     const write = writeOn(loaded, toTop(1, "done"), { ahead: [other] })
 
-    expect(sentMove(read, write, new Map()).request.fromColumn).toBe("todo")
+    expect(sentMove(write, new Map()).fromColumn).toBe("todo")
   })
 })
 
@@ -361,11 +310,11 @@ describe("a move made on top of the member's earlier moves of the card", () => {
       failed: new Map(writes.map((write) => [write, new Error("Forgejo answered 500")] as const)),
     })
     const skippedAfter = (write: MoveWrite, failed: ReadonlyArray<OrgWrite>) =>
-      (refusal(write, failing(...failed), new Map()) as MoveSkipped | undefined)?.after
+      (refusal(write, failing(...failed)) as MoveSkipped | undefined)?.after
     expect(skippedAfter(toDone, [other, toReview])).toBe(toReview)
     expect(skippedAfter(back, [toDone, toReview])).toBe(toReview)
-    expect(refusal(back, failing(other), new Map())).toBeUndefined()
-    expect(refusal(other, failing(toReview), new Map())).toBeUndefined()
+    expect(refusal(back, failing(other))).toBeUndefined()
+    expect(refusal(other, failing(toReview))).toBeUndefined()
   })
 
   it("tells how an earlier move went in place of that move's own notice", () => {

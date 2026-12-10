@@ -1,5 +1,5 @@
 import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import {
   type BoardReads,
@@ -18,20 +18,27 @@ import {
   boardQueryKey,
   boardWriteKey,
   type CardMove,
+  columnCards,
   replaceCard,
 } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
+  type CreateWrite,
   MoveSkipped,
   type MoveWrite,
+  madeCreate,
   madeMove,
   NO_WRITES,
   type OrgWrite,
+  type PlaceWrite,
+  sentCreate,
+  sentMove,
+  sentPlacement,
 } from "../src/client/board/writes.ts"
 import {
   placeMutationKey,
-  placeRequest,
   placeScope,
+  planLists,
   planQueryKey,
 } from "../src/client/plan/plan-view.ts"
 import type {
@@ -266,7 +273,7 @@ const rankIn = (cards: ReadonlyArray<BoardCard> | undefined, number: number) =>
   cards?.find((card) => card.number === number)?.plan?.rank
 
 describe("a confirmed write of the one order", () => {
-  it("reaches the plans and boards held, before the placement queued behind it resolves", async () => {
+  it("reaches the plans and boards held, before the placement queued behind it starts", async () => {
     const queryClient = new QueryClient()
     const cards = [issue(1, "a1"), issue(2, "a2"), issue(3, "a3")]
     queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards))
@@ -281,20 +288,18 @@ describe("a confirmed write of the one order", () => {
       mutationFn: () => moved.promise,
       onSuccess: (card: BoardCard) => storeBoardCard(queryClient, "acme", card),
     }).mutate()
-    const sent = new MutationObserver(queryClient, {
+    const shown = new MutationObserver(queryClient, {
       mutationKey: placeMutationKey("acme"),
       scope: placeScope("acme"),
       mutationFn: async () => {
         const plan = queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
-        return (
-          plan && placeRequest(plan, { key: "acme/api#2", target: { _tag: "End", end: "top" } })
-        )
+        return plan && planLists(plan).backlog[0]?.key
       },
     }).mutate()
     moved.resolve(issue(3, "a0V"))
     await move
 
-    expect(await sent).toMatchObject({ afterKey: null, beforeKey: "acme/api#3" })
+    expect(await shown).toBe("acme/api#3")
     for (const board of ["default", "k3x9q2m7"]) {
       expect(rankIn(queryClient.getQueryData<Board>(boardQueryKey("acme", board))?.cards, 3)).toBe(
         "a0V",
@@ -350,60 +355,8 @@ const NO_READS: BoardReads = {
   plan: () => Promise.reject(new Error("No plan read expected")),
 }
 
-/** A server that moves each card at once; `sent` holds each request. */
-const moveServer = () => {
-  const sent: Array<MoveCardRequest> = []
-  const send = (request: MoveCardRequest): Promise<MoveCardResult> => {
-    sent.push(request)
-    return Promise.resolve({
-      card: { ...issue(request.number, "a9"), column: request.toColumn },
-      orderSaved: true,
-    })
-  }
-  return { sent, send }
-}
-
-describe("a queued card move", () => {
-  it("offers Undo to the rank a placement made before it stored", async () => {
-    const queryClient = new QueryClient()
-    const cards = [issue(1, "a1"), issue(2, "a2"), issue(3, "a3")]
-    queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards))
-    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards))
-    const placed = deferred<{ key: string; plan: NonNullable<BoardCard["plan"]> }>()
-    const { send } = moveServer()
-
-    // Offline, a placement puts #3 first in the plan; then the board moves #3 out of Todo.
-    const placement = new MutationObserver(queryClient, {
-      mutationKey: placeMutationKey("acme"),
-      scope: placeScope("acme"),
-      mutationFn: () => placed.promise,
-      onSuccess: (result) => storePlacement(queryClient, "acme", result),
-    }).mutate()
-    const write = moveOn(boardOf(cards), {
-      key: "acme/api#3",
-      toColumn: "Status/Blocked",
-      target: { _tag: "End", end: "top" },
-    })
-    const moved = new MutationObserver(
-      queryClient,
-      moveWrites(queryClient, "acme", send, NO_READS),
-    ).mutate(write)
-    placed.resolve({
-      key: "acme/api#3",
-      plan: { rank: "a0V", sprint: null, points: null, epic: null },
-    })
-    await placement
-
-    expect((await moved).undo).toEqual({
-      key: "acme/api#3",
-      toColumn: "todo",
-      target: { _tag: "Rank", rank: "a0V" },
-    })
-  })
-})
-
 describe("a confirmed card move or new issue", () => {
-  it("reaches the column of every board held, before a new issue queued behind it resolves", async () => {
+  it("reaches the column of every board held, before a new issue queued behind it starts", async () => {
     const queryClient = new QueryClient()
     const cards = [issue(1, "a1"), issue(2, "a2"), { ...issue(5, "a5"), column: "Status/Blocked" }]
     const saved = { ...boardOf(cards), board: { ...SAVED, id: "k3x9q2m7" } }
@@ -421,6 +374,7 @@ describe("a confirmed card move or new issue", () => {
           Promise.resolve({
             card: { ...issue(request.number, "a0V"), column: request.toColumn },
             orderSaved: true,
+            was: { column: request.fromColumn, rank: "a5" },
           }),
         NO_READS,
       ),
@@ -433,28 +387,31 @@ describe("a confirmed card move or new issue", () => {
         target: { _tag: "End", end: "top" },
       }),
     )
+    let todoWhenSent: ReadonlyArray<number> | undefined
     const create = new MutationObserver(
       queryClient,
-      createWrites(
-        queryClient,
-        "acme",
-        (request) => {
-          created.push(request)
-          return Promise.resolve({ card: issue(9, "a0F"), orderSaved: true })
-        },
-        NO_READS,
+      createWrites(queryClient, "acme", (request) => {
+        created.push(request)
+        todoWhenSent = columnCards(
+          queryClient.getQueryData<Board>(boardQueryKey("acme", "k3x9q2m7"))?.cards ?? [],
+          "todo",
+        ).map((card) => card.number)
+        return Promise.resolve({ card: issue(9, "a0F"), orderSaved: true })
+      }),
+    ).mutate(
+      madeCreate(
+        { org: "acme", board: "k3x9q2m7" },
+        { repo: "api", title: "New", column: "todo" },
+        "2026-11-09T12:00:00Z",
       ),
-    ).mutate({
-      _tag: "Create",
-      key: "new:1",
-      board: "k3x9q2m7",
-      request: { org: "acme", repo: "api", title: "New", column: "todo", beforeKey: "acme/api#1" },
-      madeAt: "2026-11-09T12:00:00Z",
-    })
+    )
     await move
     await create
 
-    expect(created).toEqual([expect.objectContaining({ beforeKey: "acme/api#5" })])
+    expect(created).toEqual([
+      { org: "acme", board: "k3x9q2m7", repo: "api", title: "New", column: "todo" },
+    ])
+    expect(todoWhenSent).toEqual([5, 1, 2])
     const todo = queryClient
       .getQueryData<Board>(boardQueryKey("acme", "k3x9q2m7"))
       ?.cards.filter((card) => card.column === "todo")
@@ -581,31 +538,20 @@ describe("a move that Forgejo applied only in part", () => {
     )
     const create = new MutationObserver(
       queryClient,
-      createWrites(
-        queryClient,
-        "acme",
-        (request) => {
-          happened.push(`create before ${request.beforeKey}`)
-          return Promise.resolve({
-            card: inColumn(issue(90, "a0"), request.column),
-            orderSaved: true,
-          })
-        },
-        reads,
+      createWrites(queryClient, "acme", (request) => {
+        happened.push(`create in ${request.column}`)
+        return Promise.resolve({
+          card: inColumn(issue(90, "a0"), request.column),
+          orderSaved: true,
+        })
+      }),
+    ).mutate(
+      madeCreate(
+        { org: "acme", board: "default" },
+        { repo: "api", title: "New", column: "Status/Blocked" },
+        "2026-11-09T12:00:00Z",
       ),
-    ).mutate({
-      _tag: "Create",
-      key: "new:1",
-      board: "default",
-      madeAt: "2026-11-09T12:00:00Z",
-      request: {
-        org: "acme",
-        repo: "api",
-        title: "New",
-        column: "Status/Blocked",
-        beforeKey: "acme/api#57",
-      },
-    })
+    )
     await vi.waitFor(() => expect(happened).toContain("read board acme default"))
     // A write that starts now stops the organization's board reads.
     const saving = deferred<void>()
@@ -622,7 +568,7 @@ describe("a move that Forgejo applied only in part", () => {
     expect(happened).toEqual([
       "read board acme default",
       "read plan acme default",
-      "create before acme/api#63",
+      "create in Status/Blocked",
     ])
     const stored = queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))
     expect(stored?.cards.find((card) => card.number === 57)).toMatchObject({
@@ -677,6 +623,7 @@ describe("a move made on top of an earlier move of the same card", () => {
         Promise.resolve({
           card: inColumn(issue(request.number, "a1"), request.toColumn),
           orderSaved: true,
+          was: { column: request.fromColumn, rank: "a1" },
         }),
       [toBlocked, toDone],
     )
@@ -761,5 +708,15 @@ describe("a confirmed write", () => {
     expect(plans.get("default")?.readAt).toBe(20)
     expect(rankIn(boards.get("default")?.data.cards, 1)).toBe("a3")
     expect(rankIn(plans.get("default")?.data.items, 2)).toBe("a0")
+  })
+})
+
+describe("what a write sends", () => {
+  it("comes from the write and the keys new issues got, and from no board or plan", () => {
+    expectTypeOf(sentMove).parameters.toEqualTypeOf<[MoveWrite, ReadonlyMap<string, string>]>()
+    expectTypeOf(sentCreate).parameters.toEqualTypeOf<[CreateWrite]>()
+    expectTypeOf(sentPlacement).parameters.toEqualTypeOf<
+      [PlaceWrite, ReadonlyMap<string, string>]
+    >()
   })
 })

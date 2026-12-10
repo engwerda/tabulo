@@ -7,7 +7,7 @@ import {
   columnItems,
   dragLandings,
   landingSlot,
-  movePlace,
+  moveNeighbours,
   neighboursAfterDrop,
   plannedMove,
   previewKeys,
@@ -110,32 +110,30 @@ describe("the neighbours a card drop names", () => {
     )
   })
 
-  it("lands a drop among the cards without a plan after the column's last planned card", () => {
+  it("lands a drop among the cards without a plan at the bottom of the column's planned cards", () => {
     const move = plannedMove(planned, drop("z", "todo", "x", "y"))
     expect(move).toEqual(afterPlanned("z", "todo"))
     expect(plannedMove(planned, drop("z", "todo", "y", null))).toEqual(afterPlanned("z", "todo"))
-    expect(movePlace(cards, move)).toEqual({ afterKey: "b", beforeKey: null, rank: null })
+    // The board shows it below the last planned card until the server answers.
+    expect(moveNeighbours(cards, move)).toEqual({
+      after: { key: "b", rank: "a1" },
+      before: null,
+      at: null,
+    })
   })
 
-  it("names the column's last planned card when the move is sent, not when it is dropped", () => {
-    const move = plannedMove(planned, drop("z", "todo", "x", "y"))
-    // A write made before the drop gives x a plan before the move is sent.
-    const sent = cards.map((each) => (each.key === "x" ? card("x", "todo", "a2") : each))
-    expect(movePlace(sent, move).afterKey).toBe("x")
-  })
-
-  it("never names the dragged card as the column's last planned card", () => {
+  it("never shows the dragged card as the column's last planned card", () => {
     const move = plannedMove(planned, drop("b", "todo", "x", "y"))
     expect(move).toEqual(afterPlanned("b", "todo"))
-    expect(movePlace(cards, move).afterKey).toBe("a")
+    expect(moveNeighbours(cards, move)?.after?.key).toBe("a")
   })
 
-  it("names no neighbour in a column without planned cards", () => {
+  it("sends a drop with no planned card around it to the bottom of the column", () => {
     expect(plannedMove(planned, drop("a", "review", null, "z"))).toEqual(
-      between("a", "review", null, null),
+      afterPlanned("a", "review"),
     )
     const below = plannedMove(planned, drop("a", "review", "z", null))
-    expect(movePlace(cards, below)).toEqual({ afterKey: null, beforeKey: null, rank: null })
+    expect(moveNeighbours(cards, below)).toEqual({ after: null, before: null, at: null })
   })
 })
 
@@ -210,7 +208,7 @@ describe("where a dropped card lands", () => {
       above: null,
     })
     expect(land("x", "done", null, null)).toEqual({
-      move: between("x", "done", null, null),
+      move: afterPlanned("x", "done"),
       index: 0,
       above: null,
     })
@@ -334,22 +332,18 @@ describe("the places a keyboard move counts as one", () => {
   })
 })
 
-describe("the move Undo makes", () => {
+describe("the move Undo makes from where the server says the card was", () => {
   it("puts a planned card back at its rank in its column", () => {
-    const [a] = cards
-    if (a === undefined) throw new Error("no card a")
-    expect(undoMove({ ...a, column: "review" })).toEqual({
+    expect(undoMove("a", { column: "review", rank: "a0" })).toEqual({
       key: "a",
       toColumn: "review",
       target: { _tag: "Rank", rank: "a0" },
     })
   })
 
-  it("puts a card without a plan after its column's planned cards, as they are when it is sent", () => {
-    const y = cards.find((each) => each.key === "y")
-    if (y === undefined) throw new Error("no card y")
-    const undo = undoMove(y)
+  it("puts a card that had no plan at the bottom of its column's planned cards", () => {
+    const undo = undoMove("y", { column: "todo", rank: null })
     expect(undo).toEqual({ key: "y", toColumn: "todo", target: { _tag: "End", end: "bottom" } })
-    expect(movePlace(cards, undo)).toEqual({ afterKey: "b", beforeKey: null, rank: null })
+    expect(moveNeighbours(cards, undo)?.after?.key).toBe("b")
   })
 })

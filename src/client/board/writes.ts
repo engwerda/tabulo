@@ -1,15 +1,15 @@
 import type {
   Board,
-  BoardCard,
   CreateCardRequest,
   MoveCardRequest,
+  MoveCardResult,
   PlaceIssueRequest,
   Plan,
   PlanItem,
   UpdateBoardRequest,
 } from "../../shared/api.ts"
-import { type Placement, placeRequest } from "../plan/plan-view.ts"
-import { type CardMove, isNewIssue, movePlace, NEW_ISSUE_PREFIX, plannedEnd } from "./board-view.ts"
+import { type Placement, resolvePlace } from "../plan/plan-view.ts"
+import { type CardMove, isNewIssue, NEW_ISSUE_PREFIX } from "./board-view.ts"
 
 // A write on its way, from when the member makes it to what it sends when its turn comes: card
 // moves, new issues, and Plan page placements, which share one queue per organization.
@@ -65,27 +65,32 @@ const savedNeighbours = <
 })
 
 /**
- * The move that puts `card` back where it is. A planned card names its rank, which takes it back
- * among the plans of other columns and the backlog too. Nothing takes an issue back out of the
- * plan, so one without a plan lands directly after its column's last planned card, as a drop
+ * The move that puts a card back where a move's answer says it was (`was`): a planned card at its
+ * rank, which takes it back among the plans of other columns and the backlog too. Nothing takes an
+ * issue back out of the plan, so one that had no plan lands at the bottom of its column, as a drop
  * among the column's cards without a plan does.
  */
-export const undoMove = (card: BoardCard): CardMove => ({
-  key: card.key,
-  toColumn: card.column,
-  target:
-    card.plan === null ? { _tag: "End", end: "bottom" } : { _tag: "Rank", rank: card.plan.rank },
+export const undoMove = (key: string, was: MoveCardResult["was"]): CardMove => ({
+  key,
+  toColumn: was.column,
+  target: was.rank === null ? { _tag: "End", end: "bottom" } : { _tag: "Rank", rank: was.rank },
 })
 
 /**
- * A card move on its way to the server. `cardMove` is what the member chose; the neighbours it
- * names, the column it says the card is in, and the Undo it offers come from the board as the
- * server has it when the move's turn comes (`sentMove`).
+ * A card move on its way to the server, as the member made it on `board`: the card, the column the
+ * member saw it in, and where they put it. What it sends comes from it and the writes made before
+ * it, never from a cache (`sentMove`), so the server finds an end of a column on the board as it
+ * is when the move comes, and refuses a move the board no longer takes.
  */
 export type MoveWrite = {
   readonly _tag: "Move"
+  readonly org: string
   /** The board it was made on. */
   readonly board: string
+  readonly repo: string
+  readonly number: number
+  /** The column the member saw the card in, which the server checks Forgejo still has. */
+  readonly fromColumn: string
   readonly cardMove: CardMove
   /** When it was made, which a move to Done shows as the card's close until the server answers. */
   readonly madeAt: string
@@ -96,11 +101,6 @@ export type MoveWrite = {
    * made. Where the board showed the card and its neighbours rests on them.
    */
   readonly ahead: ReadonlyArray<OrgWrite>
-  /**
-   * The request as the board showed it, with the column it showed the card in. Sent as it is when
-   * the board has no card to send from.
-   */
-  readonly request: MoveCardRequest
 }
 
 /**
@@ -124,19 +124,15 @@ export const madeMove = (
   if (card === undefined || isNewIssue(card.key)) return undefined
   return {
     _tag: "Move",
+    org: board.org,
     board: board.board.id,
+    repo: card.repo,
+    number: card.number,
+    fromColumn: made.shownColumn ?? card.column,
     cardMove,
     madeAt: made.madeAt,
     undoing: made.undoing,
     ahead: made.ahead,
-    request: {
-      org: board.org,
-      repo: card.repo,
-      number: card.number,
-      fromColumn: made.shownColumn ?? card.column,
-      toColumn: cardMove.toColumn,
-      ...movePlace(board.cards, cardMove),
-    },
   }
 }
 
@@ -158,39 +154,28 @@ export const movedAgain = (write: MoveWrite, pending: ReadonlyArray<OrgWrite>) =
 const savedMove = (write: MoveWrite, created: ReadonlyMap<string, string>): MoveWrite => {
   const { target } = write.cardMove
   if (target._tag !== "Between") return write
-  return {
-    ...write,
-    cardMove: { ...write.cardMove, target: savedNeighbours(target, created) },
-    request: savedNeighbours(write.request, created),
-  }
+  return { ...write, cardMove: { ...write.cardMove, target: savedNeighbours(target, created) } }
 }
 
 /**
- * What a move sends when its turn comes, and the Undo it then offers, from `stored`: the board it
- * was made on as the server has it once the writes made before it are stored, which `created`
- * names the new issues of. An end of a column names its card there, also when a settings save
- * since changed the board's repositories or columns, and Undo takes the card back to the column
- * and rank the server has. A move made on top of the member's own earlier moves of the card, which
- * the server saved since, names the column the server has. Any other move names the column the
- * board showed, so the server refuses a move made on a layout that someone else has changed.
- * Without the card, as when the board has left the cache, the move goes as the board showed it,
- * without an Undo.
+ * What a move sends when its turn comes: the member's move, naming the keys new issues got
+ * (`created`), from the column the member's last earlier move of the card put it in, or else the
+ * column the member saw it in. An end of a column goes as an end, which the server finds on the
+ * board as it is then.
  */
 export const sentMove = (
-  stored: Board | undefined,
-  made: MoveWrite,
+  write: MoveWrite,
   created: ReadonlyMap<string, string>,
-): { readonly request: MoveCardRequest; readonly undo: CardMove | null } => {
-  const write = savedMove(made, created)
-  const card = stored?.cards.find((each) => each.key === write.cardMove.key)
-  if (stored === undefined || card === undefined) return { request: write.request, undo: null }
+): MoveCardRequest => {
+  const { cardMove } = savedMove(write, created)
   return {
-    request: {
-      ...write.request,
-      fromColumn: earlierMoves(write).length === 0 ? write.request.fromColumn : card.column,
-      ...movePlace(stored.cards, write.cardMove),
-    },
-    undo: write.undoing ? null : undoMove(card),
+    org: write.org,
+    board: write.board,
+    repo: write.repo,
+    number: write.number,
+    fromColumn: earlierMoves(write).at(-1)?.cardMove.toColumn ?? write.fromColumn,
+    toColumn: cardMove.toColumn,
+    place: cardMove.target,
   }
 }
 
@@ -201,62 +186,57 @@ export const sentMove = (
 export type CreateWrite = {
   readonly _tag: "Create"
   readonly key: string
+  readonly org: string
   readonly board: string
-  /** The request as the board showed it. */
-  readonly request: CreateCardRequest
+  readonly repo: string
+  readonly title: string
+  readonly column: string
   /** When it was made, which shows as the issue's creation until the server answers. */
   readonly madeAt: string
 }
 
-/** The new issue a member makes in a column of `board`, first among the cards the board shows. */
+/** The new issue a member makes in a column of `on`, a board, which goes first in the column. */
 export const madeCreate = (
-  board: Board,
+  on: { readonly org: string; readonly board: string },
   issue: { readonly repo: string; readonly title: string; readonly column: string },
   madeAt: string,
 ): CreateWrite => ({
   _tag: "Create",
   key: `${NEW_ISSUE_PREFIX}${crypto.randomUUID()}`,
-  board: board.board.id,
-  request: {
-    org: board.org,
-    ...issue,
-    beforeKey: plannedEnd(board.cards, issue.column, "top"),
-  },
+  org: on.org,
+  board: on.board,
+  repo: issue.repo,
+  title: issue.title,
+  column: issue.column,
   madeAt,
 })
 
 /**
- * What a new issue sends when its turn comes: before the first planned card of its column on
- * `stored`, the board it was made on as the server has it once the writes made before it are
- * stored. Without that board, the request as the board showed it.
+ * What a new issue sends when its turn comes: its board, repository, title, and column. The server
+ * puts it at the top of the column on the board as it is then.
  */
-export const sentCreate = (
-  stored: Board | undefined,
-  { request }: CreateWrite,
-  created: ReadonlyMap<string, string>,
-): CreateCardRequest => ({
-  ...request,
-  beforeKey:
-    stored === undefined
-      ? unlessNew(savedKey(request.beforeKey, created))
-      : plannedEnd(stored.cards, request.column, "top"),
+export const sentCreate = ({
+  org,
+  board,
+  repo,
+  title,
+  column,
+}: CreateWrite): CreateCardRequest => ({
+  org,
+  board,
+  repo,
+  title,
+  column,
 })
 
-/** `key`, or null for a new issue that the server did not answer with a number. */
-const unlessNew = (key: string | null) => (key !== null && isNewIssue(key) ? null : key)
-
-/**
- * A placement on its way to the server, made on the plan of `board`. Its neighbours come from that
- * plan as the server has it when its turn comes (`sentPlacement`).
- */
+/** A Plan page placement on its way to the server, as the member made it on the plan of `board`. */
 export type PlaceWrite = {
   readonly _tag: "Place"
+  readonly org: string
   readonly board: string
   readonly placement: Placement
   /** The issue as the member saw it. */
   readonly shown: PlanItem
-  /** The request as the page showed the plan, for when that plan has left the cache. */
-  readonly request: PlaceIssueRequest
   /**
    * The organization's writes that were on their way when the member made this one, among which
    * the page showed the issues it was placed beside.
@@ -278,7 +258,7 @@ export const placedAgain = (write: PlaceWrite, pending: ReadonlyArray<OrgWrite>)
 /**
  * The placement a member makes on `plan`, which shows the writes on their way, of which `ahead`
  * lists the organization's. Undefined when the plan does not list the issue, the issue is new and
- * has no number yet, or the placement does not fit the plan.
+ * has no number yet, or the placement does not fit the plan as the member sees it.
  */
 export const madePlacement = (
   plan: Plan,
@@ -286,35 +266,38 @@ export const madePlacement = (
   ahead: ReadonlyArray<OrgWrite>,
 ): PlaceWrite | undefined => {
   const shown = plan.items.find((item) => item.key === placement.key)
-  const request = placeRequest(plan, placement)
-  if (shown === undefined || isNewIssue(shown.key) || request === undefined) return undefined
-  return { _tag: "Place", board: plan.board.id, placement, shown, request, ahead }
+  if (shown === undefined || isNewIssue(shown.key) || resolvePlace(plan, placement) === undefined) {
+    return undefined
+  }
+  return { _tag: "Place", org: plan.org, board: plan.board.id, placement, shown, ahead }
 }
 
 /** `write` naming the keys new issues got, where it was dropped beside one before it had one. */
 const savedPlacement = (write: PlaceWrite, created: ReadonlyMap<string, string>): PlaceWrite => {
   const { target } = write.placement
   if (target._tag !== "Between") return write
-  return {
-    ...write,
-    placement: { ...write.placement, target: savedNeighbours(target, created) },
-    request: savedNeighbours(write.request, created),
-  }
+  return { ...write, placement: { ...write.placement, target: savedNeighbours(target, created) } }
 }
 
 /**
- * What a placement sends when its turn comes: resolved against `stored`, the plan of the board it
- * was made on as the server has it once the writes made before it are stored, which `created`
- * names the new issues of, or undefined when it no longer fits there. Without that plan, the
- * request as the page showed it.
+ * What a placement sends when its turn comes: the member's placement, naming the keys new issues
+ * got (`created`). An end of the backlog goes as an end, which the server finds on the board's plan
+ * as it is then.
  */
 export const sentPlacement = (
-  stored: Plan | undefined,
-  made: PlaceWrite,
+  write: PlaceWrite,
   created: ReadonlyMap<string, string>,
-): PlaceIssueRequest | undefined => {
-  const { placement, request } = savedPlacement(made, created)
-  return stored === undefined ? request : placeRequest(stored, placement)
+): PlaceIssueRequest => {
+  const { placement, shown } = savedPlacement(write, created)
+  return {
+    org: write.org,
+    board: write.board,
+    repo: shown.repo,
+    number: shown.number,
+    fromSprint: shown.plan?.sprint ?? null,
+    toSprint: null,
+    place: placement.target,
+  }
 }
 
 /**
@@ -354,10 +337,10 @@ export const writtenKey = (write: OrgWrite) =>
 export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
   const issue =
     neighbour._tag === "Move"
-      ? `${neighbour.request.repo}#${neighbour.request.number}`
+      ? `${neighbour.repo}#${neighbour.number}`
       : neighbour._tag === "Place"
         ? `${neighbour.shown.repo}#${neighbour.shown.number}`
-        : `the new issue “${neighbour.request.title}”`
+        : `the new issue “${neighbour.title}”`
   return outcome === "failed"
     ? `It was placed next to ${issue}, which could not be saved.`
     : `It was placed next to ${issue}, whose place in the column was not saved.`
@@ -381,40 +364,15 @@ const unsavedNeighbour = (
 }
 
 /**
- * Why `board`, the board a move or new issue was made on as its newest settings show it, no longer
- * takes a write in `repo` to `column`: it does not read the repository, or does not show the
- * column. Undefined when it takes it, or is not cached.
+ * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
+ * made before it ended. A move is not sent after an earlier move of its card failed, since the
+ * board showed the card where that move put it (`MoveSkipped`). A move or placement is not sent
+ * when it was dropped beside an issue whose own write, made before it, failed or was saved without
+ * its place, since the page showed that issue where it is not (`NeighbourNotSaved`). The
+ * projection leaves out what this refuses, so a refused write shows where it stays as soon as the
+ * write it rests on ends.
  */
-const offBoard = (board: Board | undefined, repo: string, column: string) => {
-  if (board === undefined) return undefined
-  const name = repo.toLowerCase()
-  if (!board.board.repos.some((each) => each.toLowerCase() === name)) return new OffBoard(repo)
-  if (board.columns.some((each) => each.key === column)) return undefined
-  const title = board.allColumns.find((each) => each.key === column)?.title ?? column
-  return new OffBoard(`the ${title} column`)
-}
-
-/**
- * Why `write` is not sent when its turn comes, or undefined when it is sent. `boards` are the
- * organization's boards as the server has them. A move or new issue is not sent when the board it
- * was made on no longer reads its repository or shows the column it goes to, since a settings save
- * changed the board after the member made it (`OffBoard`). A move is not sent after an earlier
- * move of its card failed, since the board showed the card where that move put it
- * (`MoveSkipped`). A move or placement is not sent when it was dropped beside an issue whose own
- * write, made before it, failed or was saved without its place, since the page showed that issue
- * where it is not (`NeighbourNotSaved`). The projection leaves out what this refuses, so a refused
- * write shows where it stays as soon as the write it rests on ends.
- */
-export const refusal = (
-  write: OrgWrite,
-  { failed, unplaced }: OrgQueue,
-  boards: ReadonlyMap<string, Board>,
-): Error | undefined => {
-  if (write._tag !== "Place") {
-    const column = write._tag === "Move" ? write.cardMove.toColumn : write.request.column
-    const off = offBoard(boards.get(write.board), write.request.repo, column)
-    if (off !== undefined) return off
-  }
+export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
   if (write._tag === "Create") return undefined
   if (write._tag === "Move") {
     const after = earlierMoves(write).find((earlier) => failed.has(earlier))
@@ -443,27 +401,6 @@ export class NeighbourNotSaved extends Error {
     super("A neighbour's move was not saved")
     this.neighbour = neighbour
     this.outcome = outcome
-  }
-}
-
-/**
- * A move or new issue that was not sent because the board it was made on no longer showed `what`,
- * its repository or the column it goes to, when its turn came.
- */
-export class OffBoard extends Error {
-  /** The repository, or "the … column", that the board no longer shows. */
-  readonly what: string
-
-  constructor(what: string) {
-    super(`The board no longer shows ${what}`)
-    this.what = what
-  }
-}
-
-/** A placement that no longer fit the plan when its turn came, so it was not sent. */
-export class PlaceSkipped extends Error {
-  constructor() {
-    super("The placement no longer fits the plan")
   }
 }
 

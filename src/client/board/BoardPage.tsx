@@ -95,7 +95,7 @@ import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
 import { useColumnsInUse, useHeldBoard } from "./use-held-board.ts"
 import { useOrgViews } from "./use-org-views.ts"
-import { madeCreate, madeMove, movedAgain, retryMove, writtenKey } from "./writes.ts"
+import { madeCreate, madeMove, movedAgain, retryMove, undoMove, writtenKey } from "./writes.ts"
 
 const REFRESH_MS = 60_000
 const WAITING = "Changes waiting"
@@ -371,20 +371,22 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const move = useMutation({
     ...moveWrites(queryClient, org, moveCard, { board: fetchBoard, plan: fetchPlan }),
     onSuccess: (answer, write) => {
-      const { card, undo } = answer
+      const { card, was } = answer
       storeBoardCard(queryClient, org, card)
-      const offered = undo === null ? null : { label: "Undo", run: () => startUndo(undo, card) }
+      // Undo puts the card back where the server says it was.
+      const offered = write.undoing
+        ? null
+        : { label: "Undo", run: () => startUndo(undoMove(card.key, was), card) }
       const notice = movedNotice(answer, write, columnTitle, offered)
       if (notice !== null) toast(notice)
     },
     onError: (error, write) => {
       // A later move of the card, made on top of this one, is not sent now; its notice tells.
       if (movedAgain(write, pendingWrites(queryClient, org))) return
-      const { request } = write
       const cardMove = retryMove(write, orgQueue(queryClient, org).created)
       const retry = {
         label: "Retry",
-        run: () => (write.undoing ? startUndo(cardMove, request) : startMove(cardMove)),
+        run: () => (write.undoing ? startUndo(cardMove, write) : startMove(cardMove)),
       }
       toast(moveFailedNotice(error, write, columnTitle, retry))
     },
@@ -562,7 +564,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   }
 
   const create = useMutation({
-    ...createWrites(queryClient, org, createCard, { board: fetchBoard, plan: fetchPlan }),
+    ...createWrites(queryClient, org, createCard),
     onSuccess: ({ card, orderSaved }) => {
       storeBoardCard(queryClient, org, card)
       toast({
@@ -579,7 +581,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         action: { label: "Open", run: () => latestActions.current?.open(card) },
       })
     },
-    onError: (error, write) => toast(createFailedNotice(error, write)),
+    // The composer keeps the title of an issue that was not created; Retry makes it again.
+    onError: (error, write) =>
+      toast(
+        createFailedNotice(error, write, {
+          label: "Retry",
+          run: () => create.mutate(madeCreate(write, write, new Date().toISOString())),
+        }),
+      ),
   })
 
   const update = useMutation({
@@ -1275,7 +1284,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                         }
                         await create.mutateAsync(
                           madeCreate(
-                            boardNow() ?? data,
+                            { org: data.org, board: data.board.id },
                             { repo, title, column: composing },
                             new Date().toISOString(),
                           ),

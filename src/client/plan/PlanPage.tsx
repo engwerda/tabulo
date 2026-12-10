@@ -2,7 +2,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { lazy, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
 import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type PlanItem } from "../../shared/api.ts"
-import { fetchBoard, fetchOrgs, fetchPlan, placeIssue, RequestFailed } from "../api.ts"
+import { fetchOrgs, fetchPlan, placeIssue, RequestFailed } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
   orgQueue,
@@ -29,7 +29,6 @@ import {
   madePlacement,
   NeighbourNotSaved,
   notSavedBeside,
-  PlaceSkipped,
   placedAgain,
   retryPlacement,
   writtenKey,
@@ -258,7 +257,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // One at a time with the board's writes, in the order the member made them: a placement can
     // name an issue that the one before it put in the backlog, and a later move of the same issue
     // must land last.
-    ...placeWrites(queryClient, org, placeIssue, { board: fetchBoard, plan: fetchPlan }),
+    ...placeWrites(queryClient, org, placeIssue),
     onSuccess: (result, { shown, placement }) => {
       failedNotices.get(placement.key)?.()
       failedNotices.delete(placement.key)
@@ -286,8 +285,21 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         didNotMove(shown, error)
         return
       }
-      if (error instanceof PlaceSkipped) {
-        didNotMove(shown)
+      // A settings save took the issue's repository off the board, or someone deleted the board,
+      // after the member placed it.
+      if (
+        error instanceof RequestFailed &&
+        (error.code === "off_board" || error.code === "board_not_found")
+      ) {
+        const adding = shown.plan === null
+        placeFailed(shown, {
+          tone: "warning",
+          title: adding
+            ? "The board changed before the issue could be added"
+            : "The board changed before the move could be saved",
+          detail: `${error.code === "off_board" ? sentence(error.message) : "Someone deleted this board meanwhile."} ${shown.repo}#${shown.number} ${adding ? "was not added to the backlog" : "did not move"}.`,
+          key: aboutIssue(shown),
+        })
         return
       }
       // The same placement would answer 409 again, as with two neighbours that share a rank, so

@@ -9,7 +9,6 @@ import {
   type MoveWrite,
   NeighbourNotSaved,
   notSavedBeside,
-  OffBoard,
 } from "./writes.ts"
 
 /** The toast key of a card: a newer toast about the card replaces an older one and its Undo. */
@@ -66,6 +65,10 @@ export const movedNotice = (
   }
 }
 
+/** Whether the server refused a write with `code`. */
+const refusedWith = (error: Error, code: string) =>
+  error instanceof RequestFailed && error.code === code
+
 /**
  * What the board says about a move that ended without being saved, with `retry` to make it again
  * where that can work. A failed move leaves the queue, so the board shows the card where the
@@ -73,13 +76,19 @@ export const movedNotice = (
  */
 export const moveFailedNotice = (
   error: Error,
-  { request }: MoveWrite,
+  write: MoveWrite,
   columnTitle: (key: string) => string,
   retry: Action,
 ): ToastInput => {
+  const request = { repo: write.repo, number: write.number, toColumn: write.cardMove.toColumn }
   const couldNotMove = (
     <>
       Could not move <IssueRef repo={request.repo} number={request.number} />
+    </>
+  )
+  const didNotMove = (
+    <>
+      <IssueRef repo={request.repo} number={request.number} /> did not move
     </>
   )
   if (error instanceof MoveSkipped) {
@@ -104,32 +113,33 @@ export const moveFailedNotice = (
   if (error instanceof NeighbourNotSaved) {
     return {
       tone: "warning",
-      title: (
-        <>
-          <IssueRef repo={request.repo} number={request.number} /> did not move
-        </>
-      ),
+      title: didNotMove,
       detail: notSavedBeside(error),
       key: aboutCard(request),
     }
   }
   // A settings save took the card's repository or the column it goes to off the board after the
   // member made the move.
-  if (error instanceof OffBoard) {
+  if (refusedWith(error, "off_board")) {
     return {
       tone: "warning",
-      title: (
-        <>
-          <IssueRef repo={request.repo} number={request.number} /> did not move
-        </>
-      ),
+      title: didNotMove,
       detail: sentence(error.message),
+      key: aboutCard(request),
+    }
+  }
+  // Someone deleted the board after the member made the move.
+  if (refusedWith(error, "board_not_found")) {
+    return {
+      tone: "warning",
+      title: didNotMove,
+      detail: "Someone deleted this board meanwhile.",
       key: aboutCard(request),
     }
   }
   // The move changed Forgejo in part. The boards were read again before the next write, so they
   // show the issue as it is now.
-  if (error instanceof RequestFailed && error.code === "move_partly_applied") {
+  if (refusedWith(error, "move_partly_applied")) {
     return {
       tone: "error",
       title: "The move was only partly applied",
@@ -139,7 +149,7 @@ export const moveFailedNotice = (
   }
   // The cards around the drop moved before it was saved, by someone else or by the member's own
   // write that failed.
-  if (error instanceof RequestFailed && error.code === "board_changed") {
+  if (refusedWith(error, "board_changed")) {
     return {
       tone: "warning",
       title: "The board changed before the move could be saved",
@@ -156,23 +166,42 @@ export const moveFailedNotice = (
   }
 }
 
-/** What the board says when a new issue was not created. */
-export const createFailedNotice = (error: Error, { request }: CreateWrite): ToastInput => {
+/**
+ * What the board says when a new issue was not created, with `retry` to make it again where that
+ * can work. The composer keeps its title.
+ */
+export const createFailedNotice = (
+  error: Error,
+  { title }: CreateWrite,
+  retry: Action,
+): ToastInput => {
   // A settings save took the issue's repository or column off the board after the member made it.
-  if (error instanceof OffBoard) {
+  if (refusedWith(error, "off_board")) {
     return {
       tone: "warning",
       title: "The board changed before the issue could be created",
-      detail: `It no longer shows ${error.what}, so “${request.title}” was not created.`,
+      detail: `${error.message}, so “${title}” was not created.`,
     }
   }
-  // The card it was to go before left its column, or lost its plan, before it was created.
-  if (error instanceof RequestFailed && error.code === "board_changed") {
+  if (refusedWith(error, "board_not_found")) {
+    return {
+      tone: "warning",
+      title: "The board is gone",
+      detail: `Someone deleted it meanwhile, so “${title}” was not created.`,
+    }
+  }
+  // The column's status label is gone.
+  if (refusedWith(error, "board_changed")) {
     return {
       tone: "warning",
       title: "The board changed before the issue could be created",
       detail: "Nothing was created. The board has been reloaded; try again.",
     }
   }
-  return { tone: "error", title: "Could not create the issue", detail: error.message }
+  return {
+    tone: "error",
+    title: "Could not create the issue",
+    detail: `${sentence(error.message)} “${title}” was not created.`,
+    action: retry,
+  }
 }

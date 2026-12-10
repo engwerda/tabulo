@@ -42,6 +42,7 @@ import {
 import {
   dropIndex,
   dropNeighbours,
+  dropPlace,
   enteringIndex,
   enteringRow,
   type Placement,
@@ -413,7 +414,7 @@ export const PlanSections = ({
         return
       }
     }
-    onPlace({ key, target: { _tag: "Between", ...neighbours } })
+    onPlace({ key, target: dropPlace(neighbours) })
     // A row dropped into a long backlog stays in sight.
     requestAnimationFrame(() =>
       rowOf(key)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),

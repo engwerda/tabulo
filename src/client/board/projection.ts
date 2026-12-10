@@ -21,7 +21,6 @@ import {
   movedCard,
   moveNeighbours,
   plannedEnd,
-  readsRepo,
   showsCard,
   withCard,
   withCardPlan,
@@ -31,7 +30,6 @@ import {
   type CreateWrite,
   type MoveWrite,
   type OrgQueue,
-  type OrgWrite,
   type PlaceWrite,
   refusal,
   withSavedKeys,
@@ -154,34 +152,6 @@ const newestSettings = (reads: OrgReads) => {
   return newest
 }
 
-/**
- * Whether the read that `write` resolves its place from lists every issue that the board's newest
- * settings show there: the read of the board it was made on, or of that board's plan for a
- * placement. A board read lists the open and recently closed issues of each repository it reads,
- * in each column it shows; a plan read lists the open issues of each repository it reads. Which
- * repositories a read reads rests on its settings and on what the member could read then. So it
- * covers the write when it reads every repository that the newest settings read and, for a move or
- * new issue, shows the column the write goes to. Another board's read does not count, since it may
- * predate the change. True when the read is not cached.
- */
-export const covers = (reads: OrgReads, write: OrgWrite): boolean => {
-  const newest = newestSettings(reads).get(write.board)
-  if (newest === undefined) return true
-  const shown = { board: newest.saved, failedRepos: newest.failedRepos }
-  const readsAll = (read: Board | Plan) =>
-    newest.saved.repos.every((repo) => !readsRepo(shown, repo) || readsRepo(read, repo))
-  if (write._tag === "Place") {
-    const read = reads.plans.get(write.board)
-    return read === undefined || readsAll(read.data)
-  }
-  const read = reads.boards.get(write.board)
-  const column = write._tag === "Move" ? write.cardMove.toColumn : write.request.column
-  return (
-    read === undefined ||
-    (readsAll(read.data) && read.data.columns.some((each) => each.key === column))
-  )
-}
-
 /** `board` with `settings` in place of its own when they are others, which decide what it shows. */
 const boardWith = (board: Board, settings: Settings | undefined): Board => {
   if (settings === undefined || settings.saved === board.board) return board
@@ -254,6 +224,14 @@ const placeCard = ({ plans, cards, boards, lists }: Projecting, card: BoardCard)
 }
 
 /**
+ * Whether `board` shows `column`. The server refuses a move or new issue to a column that the board
+ * it names hides (409 off_board), so one that its board's settings no longer take shows nowhere
+ * until the server answers, as one in a repository the board no longer reads does.
+ */
+const showsColumn = (board: Board, column: string) =>
+  board.columns.some((each) => each.key === column)
+
+/**
  * A move, with its neighbours as the board it was made on shows them so far, ranked among every
  * plan, and its card placed on every board and plan: its column and plan from the move, the rest
  * as the newest read of it has it.
@@ -263,6 +241,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite) => {
   const madeOn = boards.get(write.board)
   const card = madeOn?.cards.find((each) => each.key === write.cardMove.key)
   if (madeOn === undefined || card === undefined) return
+  if (!showsColumn(madeOn, write.cardMove.toColumn)) return
   const place = moveNeighbours(madeOn.cards, write.cardMove)
   const rank = place === undefined ? undefined : projectedRank(plans, card.key, place)
   if (rank === undefined) return
@@ -277,8 +256,15 @@ const projectMove = (projecting: Projecting, write: MoveWrite) => {
  */
 const projectCreate = (projecting: Projecting, write: CreateWrite) => {
   const madeOn = projecting.boards.get(write.board)
-  if (madeOn === undefined) return
-  const { column, repo, title } = write.request
+  const { column, repo, title } = write
+  const name = repo.toLowerCase()
+  if (
+    madeOn === undefined ||
+    !madeOn.board.repos.some((each) => each.toLowerCase() === name) ||
+    !showsColumn(madeOn, column)
+  ) {
+    return
+  }
   const before = rankedIn(projecting.plans, plannedEnd(madeOn.cards, column, "top"))
   const rank =
     before === undefined
@@ -364,38 +350,32 @@ const projectSave = (projecting: Projecting, request: UpdateBoardRequest) => {
 
 /**
  * Every cached board and plan of the organization as it shows: `reads` with `queue`'s writes on
- * their way, in the order the member made them. Without writes, it is the base that a write
- * resolves its place from when its turn comes, and that Undo takes its rank from.
+ * their way, in the order the member made them. What a write sends never comes from here
+ * (`sentMove`, `sentCreate`, `sentPlacement`): a projection that is wrong shows a wrong picture
+ * until the next read, or the write earns a refusal, and nothing is saved from it.
  *
  * One projection serves every board and plan, so they agree on the issues they share. A board and
  * its plan show by the board's newest settings that a read of either, or the answer to a save,
- * has: its repositories, its columns, and those it hides, so a write the member makes goes where
- * those settings show, and a write made before them that they no longer take is refused
- * (`refusal`). A save of them on its way shows from where the member made it among the writes
- * (`projectSave`). Each read keeps the settings it was listed under, which say what it lists: a
- * board read lists the open and recently closed issues of the repositories it reads in the columns
- * it shows, a plan read the open issues of the repositories it reads. So a write resolves its place
- * only from a read of the board or plan it was made on that lists what the newest settings show
- * (`covers`), and when its turn comes and that read leaves something out, its board or plan is
- * read first. Each issue shows on every board and plan as the newest read that lists it has it, by
- * the rules that place an answer (`withCards`, `withBoardCards`): its fields, its plan, its column,
- * and whether a board or plan shows it at all. An issue that a newer read leaves out, though that
- * read would show it as the newest read that lists it has it, shows nowhere until a read lists it:
- * someone moved or closed it since, and no read has shown where it went, so no write names it as a
- * neighbour.
+ * has: its repositories, its columns, and those it hides. A save of them on its way shows from
+ * where the member made it among the writes (`projectSave`). Each issue shows on every board and
+ * plan as the newest read that lists it has it, by the rules that place an answer (`withCards`,
+ * `withBoardCards`): its fields, its plan, its column, and whether a board or plan shows it at
+ * all. An issue that a newer read leaves out, though that read would show it as the newest read
+ * that lists it has it, shows nowhere until a read lists it: someone moved or closed it since, and
+ * no read has shown where it went, so no drop names it as a neighbour.
  *
  * Then each write in turn names its neighbours on the board or plan it was made on, as the writes
- * before it leave it, and is ranked once among every plan the client knows, as the server ranks
- * it among every plan of the organization: directly after or before a neighbour there is directly
- * after or before it in any set of cards that holds it, so the plans the client cannot see never
- * change the order it shows. Its card or plan then goes on every board and plan as the server's
- * answer will. A new issue shows under a key of its own, first in its column, until the server
- * answers with its number, and a write dropped beside it names the number once the server has
- * answered. A projected rank is only ever compared with ranks of the same projection, and never
- * leaves it: no request, Undo, cache, or held board carries one. A write whose board or plan is
- * not cached, that will not be sent (`refusal`), or that the server will refuse, leaves its issue
- * where it is until the server answers. Without writes, and with reads that agree, each board and
- * plan is the one read.
+ * before it leave it, an end of a list as the planned card there, and is ranked once among every
+ * plan the client knows, as the server ranks it among every plan of the organization: directly
+ * after or before a neighbour there is directly after or before it in any set of cards that holds
+ * it, so the plans the client cannot see never change the order it shows. Its card or plan then
+ * goes on every board and plan as the server's answer will, and off those that do not show it. A
+ * new issue shows under a key of its own, first in its column, until the server answers with its
+ * number, and a write dropped beside it names the number once the server has answered. A projected
+ * rank is only ever compared with ranks of the same projection, and never leaves it: no request,
+ * Undo, cache, or held board carries one. A write whose board or plan is not cached, that will not
+ * be sent (`refusal`), or that the server will refuse, leaves its issue where it is until the
+ * server answers. Without writes, and with reads that agree, each board and plan is the one read.
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newest = newestCards(reads)
@@ -428,7 +408,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   }
   for (const [index, made] of queue.pending.entries()) {
     saveBefore(index)
-    if (refusal(made, queue, boards) !== undefined) continue
+    if (refusal(made, queue) !== undefined) continue
     const write = withSavedKeys(made, queue.created)
     if (write._tag === "Move") projectMove(projecting, write)
     else if (write._tag === "Create") projectCreate(projecting, write)

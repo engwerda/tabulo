@@ -1,4 +1,4 @@
-import type { Board, BoardCard, CardPlan } from "../../shared/api.ts"
+import type { Board, BoardCard, CardPlan, MovePlace } from "../../shared/api.ts"
 import {
   compareCardOrder,
   optimisticRank,
@@ -189,31 +189,22 @@ export type CardDrop = {
 type ColumnEnd = "top" | "bottom"
 
 /**
- * Where a card goes in its column: between the planned cards around a drop, as `plannedMove`
- * names them; before the column's first planned card or after its last, which the move names
- * when it is sent, so the writes made before it count; or where a rank it had sorts, as Undo
- * puts a planned card back.
+ * A move of a card to `toColumn`, with its place there as the request carries it: between the
+ * planned cards around a drop, as `plannedMove` names them; at the top or bottom of the column's
+ * planned cards, which the server finds on the board when the move comes; or where a rank it had
+ * sorts, as Undo puts a planned card back.
  */
-type MoveTarget =
-  | {
-      readonly _tag: "Between"
-      readonly afterKey: string | null
-      readonly beforeKey: string | null
-    }
-  | { readonly _tag: "End"; readonly end: ColumnEnd }
-  | { readonly _tag: "Rank"; readonly rank: string }
-
 export type CardMove = {
   readonly key: string
   readonly toColumn: string
-  readonly target: MoveTarget
+  readonly target: MovePlace
 }
 
 /** A drop's move: between the planned cards around it, or at an end of the column's planned cards. */
-export type DropMove = CardMove & { readonly target: Exclude<MoveTarget, { _tag: "Rank" }> }
+export type DropMove = CardMove & { readonly target: Exclude<MovePlace, { _tag: "Rank" }> }
 
-/** The neighbours or the rank a move sends. */
-type MovePlace = {
+/** The neighbours or the rank a move names among a board's cards. */
+type NamedPlace = {
   readonly afterKey: string | null
   readonly beforeKey: string | null
   readonly rank: string | null
@@ -232,8 +223,8 @@ export const plannedEnd = (
   return (end === "top" ? planned[0] : planned.at(-1))?.key ?? null
 }
 
-/** What `move` sends, with an end of its column named among `cards`. */
-export const movePlace = (cards: ReadonlyArray<BoardCard>, move: CardMove): MovePlace => {
+/** What `move` names among `cards`, an end of its column as the planned card there. */
+const namedPlace = (cards: ReadonlyArray<BoardCard>, move: CardMove): NamedPlace => {
   const { target } = move
   switch (target._tag) {
     case "Between":
@@ -286,25 +277,19 @@ export const neighboursAfterDrop = (keys: ReadonlyArray<string>, key: string) =>
 /**
  * The move with the planned cards around the drop as its neighbours, given the cards shown
  * directly above and below it, and which cards have a plan. Cards without a plan have no place to
- * drop between, so a drop below one lands directly after the column's last planned card, which
- * the move names when it is sent, and a card without a plan below the drop is no neighbour.
+ * drop between, so a drop below one, or one with no planned card around it, goes to the bottom of
+ * the column's planned cards, which the server finds when the move comes, and a card without a
+ * plan below the drop is no neighbour.
  */
 export const plannedMove = (
   planned: (key: string) => boolean,
   { key, toColumn, afterKey, beforeKey }: CardDrop,
 ): DropMove => {
-  if (afterKey !== null && !planned(afterKey)) {
+  const below = beforeKey !== null && planned(beforeKey) ? beforeKey : null
+  if ((afterKey !== null && !planned(afterKey)) || (afterKey === null && below === null)) {
     return { key, toColumn, target: { _tag: "End", end: "bottom" } }
   }
-  return {
-    key,
-    toColumn,
-    target: {
-      _tag: "Between",
-      afterKey,
-      beforeKey: beforeKey !== null && planned(beforeKey) ? beforeKey : null,
-    },
-  }
+  return { key, toColumn, target: { _tag: "Between", afterKey, beforeKey: below } }
 }
 
 const NEW_PLAN = { sprint: null, points: null, epic: null } as const
@@ -317,9 +302,10 @@ export type MovePlacement = {
 }
 
 /**
- * What `move` names among `cards`, the board it is made on, as `sentMove` sends it, with the
- * neighbours' ranks there; `find` looks a card up by key. Undefined when the server answers 409
- * instead: a neighbour without a plan or in another column.
+ * What `move` names among `cards`, the board it is made on, with the neighbours' ranks there: an
+ * end of the column as its planned card there, as the server finds it; `find` looks a card up by
+ * key. Undefined when the server answers 409 instead: a neighbour without a plan or in another
+ * column.
  */
 export const moveNeighbours = (
   cards: ReadonlyArray<BoardCard>,
@@ -333,7 +319,7 @@ export const moveNeighbours = (
       ? undefined
       : { key, rank: card.plan.rank }
   }
-  const place = movePlace(cards, move)
+  const place = namedPlace(cards, move)
   const after = neighbour(place.afterKey)
   const before = neighbour(place.beforeKey)
   if (after === undefined || before === undefined) return undefined

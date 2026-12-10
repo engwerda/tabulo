@@ -13,12 +13,12 @@ import {
   type MoveWrite,
   NeighbourNotSaved,
   type OrgWrite,
-  PlaceSkipped,
   type PlaceWrite,
+  undoMove,
   writtenKey,
 } from "../src/client/board/writes.ts"
 import { planLists } from "../src/client/plan/plan-view.ts"
-import type { Board, BoardCard, Plan } from "../src/shared/api.ts"
+import type { Board, BoardCard, MoveCardResult, MovePlace, Plan } from "../src/shared/api.ts"
 import { compareCardOrder, compareRanks } from "../src/shared/card-order.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeIssue } from "./fake-forgejo.ts"
@@ -287,15 +287,13 @@ const count = (kind: EventKind) => {
 }
 
 const skipped = (reason: unknown) =>
-  reason instanceof NeighbourNotSaved ||
-  reason instanceof MoveSkipped ||
-  reason instanceof PlaceSkipped
+  reason instanceof NeighbourNotSaved || reason instanceof MoveSkipped
 
-/** The key of the issue an ended write made, when it made one. */
+/** The key of the issue an ended write made, when it made one: a move's answer says where it was. */
 const createdKey = (settled: Settled) => {
   if (settled.status !== "fulfilled") return undefined
-  const value = settled.value as { readonly card?: BoardCard; readonly undo?: unknown }
-  return value.card !== undefined && !("undo" in value) ? value.card.key : undefined
+  const value = settled.value as { readonly card?: BoardCard; readonly was?: unknown }
+  return value.card !== undefined && !("was" in value) ? value.card.key : undefined
 }
 
 /** Whether an ended write saved everything it asked for. */
@@ -303,57 +301,26 @@ const fullySaved = (settled: Settled) =>
   settled.status === "fulfilled" &&
   (settled.value as { readonly orderSaved?: boolean }).orderSaved !== false
 
+/** The neighbours a request's place names, when it is between two cards. */
+const neighboursOf = (body: unknown) => {
+  const place = (body as { readonly place?: MovePlace }).place
+  return place?._tag === "Between" ? [place.afterKey, place.beforeKey] : []
+}
+
 /** The issues a request names: the one it writes, and the neighbours it names. */
 const namedIssues = (body: unknown) => {
-  const request = body as {
-    readonly org?: string
-    readonly repo?: string
-    readonly number?: number
-    readonly afterKey?: string | null
-    readonly beforeKey?: string | null
-  }
+  const request = body as { readonly repo?: string; readonly number?: number }
   return [
     request.number === undefined ? null : `acme/${request.repo}#${request.number}`.toLowerCase(),
-    request.afterKey ?? null,
-    request.beforeKey ?? null,
+    ...neighboursOf(body),
   ].filter((key) => key !== null)
 }
 
-/**
- * Whether the neighbours a request names fit where it names them in `base`, the boards and plans
- * the write resolved its place from when it was sent: planned, in its column or the backlog, and
- * in order. One that does not fit showed where its card stays, and the server refuses it.
- */
-const fitsBase = (write: OrgWrite, body: unknown, base: OrgViews) => {
-  const request = body as {
-    readonly toColumn?: string
-    readonly column?: string
-    readonly afterKey?: string | null
-    readonly beforeKey?: string | null
-  }
-  const plan = base.plans.get(write.board)
-  const cards =
-    write._tag === "Place"
-      ? plan === undefined
-        ? undefined
-        : planLists(plan).backlog
-      : base.boards.get(write.board)?.cards
-  if (cards === undefined) return true
-  const column = request.toColumn ?? request.column
-  const find = (key: string | null | undefined) =>
-    key == null
-      ? null
-      : cards.find(
-          (card) =>
-            card.key === key &&
-            card.plan !== null &&
-            (column === undefined || card.column === column),
-        )
-  const after = find(request.afterKey)
-  const before = find(request.beforeKey)
-  if (after === undefined || before === undefined) return false
-  return after === null || before === null || compareCardOrder(after, before) < 0
-}
+/** A place between two cards, or the bottom of the list when there is neither. */
+const placeBetween = (afterKey: string | null, beforeKey: string | null): MovePlace =>
+  afterKey === null && beforeKey === null
+    ? { _tag: "End", end: "bottom" }
+    : { _tag: "Between", afterKey, beforeKey }
 
 /** The rank a board or plan of `views` shows `key` at, if one shows it with a plan. */
 const rankIn = (views: OrgViews, key: string) =>
@@ -440,12 +407,12 @@ const run = async (seed: number) => {
     if (random(3) === 0) continue
     await ok("/api/board/move", {
       org: "acme",
+      board: "default",
       repo: card.repo,
       number: card.number,
       fromColumn: card.column,
       toColumn: card.column,
-      afterKey: null,
-      beforeKey: null,
+      place: { _tag: "End", end: "bottom" },
     })
   }
   const views: ReadonlyArray<ViewId> = boards.flatMap((board) => [
@@ -639,14 +606,9 @@ const run = async (seed: number) => {
    */
   const expectBesideInColumn = async (write: OrgWrite, body: unknown) => {
     if (write._tag === "Place" || body === undefined) return
-    const request = body as {
-      readonly toColumn?: string
-      readonly column?: string
-      readonly afterKey?: string | null
-      readonly beforeKey?: string | null
-    }
+    const request = body as { readonly toColumn?: string; readonly column?: string }
     const cards = (await client.fetchBoard("default")).cards
-    for (const key of [request.afterKey, request.beforeKey]) {
+    for (const key of neighboursOf(body)) {
       if (key == null) continue
       const card = cards.find((each) => each.key === key)
       expect(card?.column, `event ${event}: ${writtenKey(write)} saved beside ${key}`).toBe(
@@ -673,7 +635,6 @@ const run = async (seed: number) => {
         : undefined
     const sentBefore = client.sent.length
     const failedBefore = client.failedRequests.length
-    const base = client.base()
     const shown = client.views()
     if (how === "refuse") d1.arm()
     const settled = how === "fail" ? await client.fail() : await client.step()
@@ -712,8 +673,7 @@ const run = async (seed: number) => {
         const request = client.sent.slice(sentBefore).at(-1)?.body
         expect((reason as RequestFailed).status, `${label}: ${JSON.stringify(request)}`).toBe(409)
         expect(
-          namedIssues(request).some((key) => changedFor(write, key)) ||
-            !fitsBase(write, request, base),
+          namedIssues(request).some((key) => changedFor(write, key)),
           `${label}: ${JSON.stringify(request)}`,
         ).toBe(true)
       }
@@ -732,7 +692,7 @@ const run = async (seed: number) => {
       crossesChanged(
         shown,
         client.views(),
-        base,
+        shown,
         writtenKey(write),
         created ?? writtenKey(write),
         new Set([...foreign, ...[...changedAt.keys()].filter((key) => changedFor(write, key))]),
@@ -741,16 +701,21 @@ const run = async (seed: number) => {
     await expectBesideInColumn(write, request)
     const undone = undoOf.get(write)
     if (undone !== undefined && !besideChanged) await expectUndone(undone, writtenKey(write))
-    const value = settled.value as {
+    const value = settled.value as Partial<MoveCardResult> & {
       readonly request?: { readonly fromColumn: string; readonly toColumn: string }
-      readonly undo?: CardMove | null
+    }
+    if (write._tag === "Move" && was !== undefined && value.was !== undefined) {
+      // The answer says where the server had the card, which Undo puts it back to.
+      expect(value.was, `${label}: was`).toEqual(was)
     }
     if (
       write._tag === "Move" &&
-      value.undo != null &&
+      !write.undoing &&
+      value.card !== undefined &&
+      value.was !== undefined &&
       value.request?.fromColumn !== value.request?.toColumn
     ) {
-      offered.push({ board: write.board, undo: value.undo, was })
+      offered.push({ board: write.board, undo: undoMove(value.card.key, value.was), was })
       // Often the member clicks Undo on its notice, and the Undo goes.
       if (random(2) === 0) followUps.push(ROLL.undo, ROLL.step)
     }
@@ -898,12 +863,12 @@ const run = async (seed: number) => {
       if (item === undefined) return undefined
       const response = await postJson(call, cookie, "/api/plan/place", {
         org: "acme",
+        board: "default",
         repo: item.repo,
         number: item.number,
         fromSprint: null,
         toSprint: null,
-        afterKey: others[at - 1]?.key ?? null,
-        beforeKey: others[at]?.key ?? null,
+        place: placeBetween(others[at - 1]?.key ?? null, others[at]?.key ?? null),
       })
       if (response.status === 200) {
         key = item.key
@@ -932,12 +897,12 @@ const run = async (seed: number) => {
       const at = random(planned.length + 1)
       const response = await postJson(call, cookie, "/api/board/move", {
         org: "acme",
+        board: "default",
         repo: card.repo,
         number: card.number,
         fromColumn: card.column,
         toColumn: column,
-        afterKey: planned[at - 1]?.key ?? null,
-        beforeKey: planned[at]?.key ?? null,
+        place: placeBetween(planned[at - 1]?.key ?? null, planned[at]?.key ?? null),
       })
       if (response.status === 200) {
         key = card.key

@@ -24,7 +24,6 @@ import {
   keepBoardReads,
   moveWrites,
   orgQueue,
-  orgReads,
   orgViews,
   pendingWrites,
   placeWrites,
@@ -41,14 +40,12 @@ import {
   type CardMove,
   cardLanding,
 } from "../src/client/board/board-view.ts"
-import { project } from "../src/client/board/projection.ts"
 import {
   type CreateWrite,
   type MoveWrite,
   madeCreate,
   madeMove,
   madePlacement,
-  NO_WRITES,
   type OrgWrite,
   type PlaceWrite,
   retryMove,
@@ -128,8 +125,8 @@ export type ViewId = { readonly kind: "board" | "plan"; readonly board: string }
  * answers in the caches at once, each read later than the one before. `open` reads a board or plan
  * as its page does, through the query cache, and so does every read that the board writes' sync
  * starts: each takes the worker's answer when it starts and holds it until `land` lets it land.
- * Writes wait, as they do offline, until `step` lets the next one go, which then resolves what it
- * sends from the caches and sends it, until `fail` lets it go to a request that answers 502, or
+ * Writes wait, as they do offline, until `step` lets the next one go, which then sends what the
+ * member made, until `fail` lets it go to a request that answers 502, or
  * until `online` lets every one go at once, as TanStack Query does when the browser is back. No
  * page observes a write once it is made, as when the member made another or left the page, so
  * TanStack Query collects a write that ended once `passTime` passes its gcTime, and so a board or
@@ -285,13 +282,13 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
       moveRetries.set(write, retryMove(write, orgQueue(queryClient, org).created)),
   }
   const placements = {
-    ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult), reads),
+    ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult)),
     onSuccess: (result: PlanResult) => storePlacement(queryClient, org, result),
     onError: (_: Error, write: PlaceWrite) =>
       placeRetries.set(write, retryPlacement(write, orgQueue(queryClient, org).created)),
   }
   const creates = {
-    ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult), reads),
+    ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
     onSuccess: ({ card }: CreateCardResult) => storeBoardCard(queryClient, org, card),
   }
   const saveRequest = sending("/api/boards/update", SavedBoardResult)
@@ -305,8 +302,6 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
   })
 
   const views = () => orgViews(queryClient, org)
-  /** The boards and plans as the server answered them, which a write resolves its place from. */
-  const base = () => project(orgReads(queryClient, org), NO_WRITES)
   const shownBoard = (board: string) => {
     const shown = views().boards.get(board)
     if (shown === undefined) throw new Error(`board ${board} is not cached`)
@@ -410,7 +405,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
   const create = (
     board: string,
     issue: { readonly repo: string; readonly title: string; readonly column: string },
-  ): CreateWrite => enqueue(creates, madeCreate(shownBoard(board), issue, MADE_AT))
+  ): CreateWrite => {
+    shownBoard(board)
+    return enqueue(creates, madeCreate({ org, board }, issue, MADE_AT))
+  }
 
   const turn = () => {
     const write = queue[next]
@@ -475,7 +473,6 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     reading,
     land,
     views,
-    base,
     move,
     drop,
     undo,

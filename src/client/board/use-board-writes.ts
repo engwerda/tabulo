@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { createBoard, deleteBoard, updateBoard } from "../api.ts"
 import { forgetBoard } from "../scope/remembered.ts"
-import { boardDeletes, settingsWrites, storeSavedBoard } from "./board-sync.ts"
+import { boardDeletes, dropBoardReads, settingsWrites, storeSavedBoard } from "./board-sync.ts"
 import { boardListQueryKey } from "./board-view.ts"
 
 /** Saves a board's settings and shows the saved board at once. */
@@ -25,6 +25,8 @@ export const useBoardWrites = (org: string) => {
     ...boardDeletes(org, deleteBoard),
     onSuccess: (_, { board }) => {
       forgetBoard(org, board)
+      // No page offers a write on the board from a read that predates the deletion.
+      dropBoardReads(queryClient, org, board)
       refreshList()
     },
   })

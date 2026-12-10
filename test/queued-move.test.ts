@@ -13,14 +13,16 @@ import {
   panelCards,
 } from "../src/client/board/board-view.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
-import {
-  NeighbourNotSaved,
-  notSavedBeside,
-  OffBoard,
-  PlaceSkipped,
-} from "../src/client/board/writes.ts"
+import { NeighbourNotSaved, notSavedBeside, undoMove } from "../src/client/board/writes.ts"
 import { planLists } from "../src/client/plan/plan-view.ts"
-import type { Board, BoardCard, MoveCardRequest, Plan, SavedBoard } from "../src/shared/api.ts"
+import type {
+  Board,
+  BoardCard,
+  MoveCardRequest,
+  MoveCardResult,
+  Plan,
+  SavedBoard,
+} from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import {
   createFakeForgejo,
@@ -101,12 +103,15 @@ const session = async (
       const [name = "", number = ""] = key.replace("acme/", "").split("#")
       await ok("/api/plan/place", {
         org: "acme",
+        board: "default",
         repo: name,
         number: Number(number),
         fromSprint: null,
         toSprint: null,
-        afterKey,
-        beforeKey: null,
+        place:
+          afterKey === null
+            ? { _tag: "End", end: "bottom" }
+            : { _tag: "Between", afterKey, beforeKey: null },
       })
       afterKey = key
     }
@@ -177,12 +182,12 @@ describe("a move on its way on another board", () => {
     await seed(WEB, 60, "aH")
     await ok("/api/board/move", {
       org: "acme",
+      board: "default",
       repo: "mobile",
       number: 54,
       fromColumn: "todo",
       toColumn: "todo",
-      afterKey: "acme/api#70",
-      beforeKey: "acme/web#57",
+      place: { _tag: "Between", afterKey: "acme/api#70", beforeKey: "acme/web#57" },
     })
     const web = await boardOver("Web", ["web"])
     await client.readBoard("default")
@@ -214,8 +219,7 @@ describe("a move on its way on another board", () => {
     expect(await client.settle()).toMatchObject([fulfilled, fulfilled, fulfilled])
     expect(client.sent.at(-1)?.body).toMatchObject({
       number: 66,
-      afterKey: "acme/mobile#54",
-      beforeKey: "acme/web#60",
+      place: { _tag: "Between", afterKey: "acme/mobile#54", beforeKey: "acme/web#60" },
     })
     expect(column(await client.fetchBoard("default"))).toEqual(seen)
   })
@@ -257,8 +261,7 @@ describe("a move on its way on another board", () => {
     expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
     expect(client.sent[1]?.body).toMatchObject({
       number: 59,
-      afterKey: "acme/web#57",
-      beforeKey: "acme/api#71",
+      place: { _tag: "Between", afterKey: "acme/web#57", beforeKey: "acme/api#71" },
     })
     for (const [id, cards] of Object.entries(seen)) {
       expect(column(await client.fetchBoard(id)), id).toEqual(cards)
@@ -547,10 +550,11 @@ describe("a write dropped beside an issue whose own write failed", () => {
     const { reason } = skipped as { reason: NeighbourNotSaved }
     expect(reason.neighbour).toBe(first)
     expect(notSavedBeside(reason)).toBe("It was placed next to api#4, which could not be saved.")
-    // A drop to the top of the column takes its neighbour when it is sent, so it still goes.
+    // A drop to the top of the column goes as an end, which the server finds when it comes, so
+    // it still goes.
     expect(await client.step()).toMatchObject(fulfilled)
     expect(sentNumbers(client)).toEqual([2])
-    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/api#1" })
+    expect(client.sent[0]?.body).toMatchObject({ place: { _tag: "End", end: "top" } })
     expect(column(await client.fetchBoard("default"))).toEqual(["api#2", "api#1", "api#3", "api#4"])
   })
 
@@ -600,9 +604,8 @@ describe("Undo of a move", () => {
     // On the API board, api#3 goes from Review to the top of Todo, and the server saves it.
     all.client.move(api, toTop("acme/api#3", "todo"))
     const moved = await all.client.step()
-    const { undo } = (moved as { value: { undo: CardMove | null } }).value
-    if (undo === null) throw new Error("no Undo")
-    return { ...all, api, undo }
+    const { card, was } = (moved as { value: MoveCardResult }).value
+    return { ...all, api, undo: undoMove(card.key, was) }
   }
   /** Every planned card of a board, in the one order. */
   const planOrder = (board: Board | undefined) =>
@@ -691,11 +694,13 @@ describe("a new issue on its way", () => {
     const [answer, moved] = await client.settle()
     expect(moved).toMatchObject(fulfilled)
     const { card } = (answer as { value: { card: BoardCard } }).value
-    expect(client.sent[1]?.body).toMatchObject(
-      above === null
-        ? { afterKey: null, beforeKey: card.key }
-        : { afterKey: card.key, beforeKey: "acme/api#1" },
-    )
+    // Above the new issue is the top of the column, which the server finds once it has the issue.
+    expect(client.sent[1]?.body).toMatchObject({
+      place:
+        above === null
+          ? { _tag: "End", end: "top" }
+          : { _tag: "Between", afterKey: card.key, beforeKey: "acme/api#1" },
+    })
     expect(todoOf(await client.fetchBoard("default"), card.key)).toEqual(seen)
   })
 
@@ -726,7 +731,9 @@ describe("a new issue on its way", () => {
     const [answer, ...rest] = await client.settle()
     expect(rest).toMatchObject([fulfilled, fulfilled])
     const { card } = (answer as { value: { card: BoardCard } }).value
-    expect(client.sent[2]?.body).toMatchObject({ afterKey: "acme/web#58", beforeKey: card.key })
+    expect(client.sent[2]?.body).toMatchObject({
+      place: { _tag: "Between", afterKey: "acme/web#58", beforeKey: card.key },
+    })
     expect(column(await client.fetchBoard("default"), REVIEW)).toEqual(
       seen.map((each) => (each === short(created.key) ? short(card.key) : each)),
     )
@@ -748,12 +755,12 @@ describe("a write sent after two reads disagree", () => {
     await read(older)
     await ok("/api/plan/place", {
       org: "acme",
+      board: "default",
       repo: "api",
       number: 70,
       fromSprint: null,
       toSprint: null,
-      afterKey: null,
-      beforeKey: "acme/api#66",
+      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#66" },
     })
     await read(older === "board" ? "plan" : "board")
     expect(column(client.views().boards.get("default"))).toEqual(["api#70", "api#66", "api#72"])
@@ -772,7 +779,7 @@ describe("a write sent after two reads disagree", () => {
     expect(column(client.views().boards.get("default"))).toEqual(["api#72", "api#70", "api#66"])
 
     expect(await client.settle()).toMatchObject([fulfilled])
-    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/api#70" })
+    expect(client.sent[0]?.body).toMatchObject({ place: { _tag: "End", end: "top" } })
     expect(column(await client.fetchBoard("default"))).toEqual(["api#72", "api#70", "api#66"])
   })
 
@@ -782,7 +789,13 @@ describe("a write sent after two reads disagree", () => {
 
     const [created] = await client.settle()
     const { card } = (created as { value: { card: BoardCard } }).value
-    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/api#70" })
+    expect(client.sent[0]?.body).toEqual({
+      org: "acme",
+      board: "default",
+      repo: "api",
+      title: "New",
+      column: "todo",
+    })
     expect(column(await client.fetchBoard("default"))).toEqual([
       short(card.key),
       "api#70",
@@ -796,7 +809,7 @@ describe("a write sent after two reads disagree", () => {
     client.place("default", { key: "acme/api#72", target: { _tag: "End", end: "top" } })
 
     expect(await client.settle()).toMatchObject([fulfilled])
-    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/api#70" })
+    expect(client.sent[0]?.body).toMatchObject({ place: { _tag: "End", end: "top" } })
     expect(backlogOf(await client.fetchPlan("default"))).toEqual(["api#72", "api#70", "api#66"])
   })
 
@@ -804,9 +817,9 @@ describe("a write sent after two reads disagree", () => {
     const client = await disagreeing("board")
     client.move("default", toTop("acme/api#70", REVIEW))
     const [moved] = await client.settle()
-    const { undo } = (moved as { value: { undo: CardMove } }).value
+    const { card, was } = (moved as { value: MoveCardResult }).value
 
-    expect(client.undo("default", undo)).toBe("made")
+    expect(client.undo("default", undoMove(card.key, was))).toBe("made")
     expect(column(client.views().boards.get("default"))).toEqual(["api#70", "api#66", "api#72"])
     await client.settle()
     expect(column(await client.fetchBoard("default"))).toEqual(["api#70", "api#66", "api#72"])
@@ -1007,13 +1020,15 @@ describe("the ranks a projection gives", () => {
 
     const ended = await client.settle()
     const undos = ended.flatMap((result) => {
-      const undo = (result as { value?: { undo?: CardMove | null } }).value?.undo
-      return undo?.target._tag === "Rank" ? [undo.target.rank] : []
+      const was = (result as { value?: Partial<MoveCardResult> }).value?.was
+      return was?.rank == null ? [] : [was.rank]
     })
     expect(undos).toHaveLength(2)
+    const rankOf = (place: MoveCardRequest["place"] | undefined) =>
+      place?._tag === "Rank" ? place.rank : null
     const sentRanks = [
-      ...writes.map((write) => (write?._tag === "Move" ? write.request.rank : null)),
-      ...client.sent.map(({ body }) => (body as Partial<MoveCardRequest>).rank ?? null),
+      ...writes.map((write) => (write?._tag === "Move" ? rankOf(write.cardMove.target) : null)),
+      ...client.sent.map(({ body }) => rankOf((body as Partial<MoveCardRequest>).place)),
     ].flatMap((rank) => (rank == null ? [] : [rank]))
     for (const rank of [...undos, ...sentRanks, ...stored()]) {
       expect(projected.has(rank), rank).toBe(false)
@@ -1032,9 +1047,9 @@ describe("a move to the top of a column on its way while the board's settings ar
     await client.readBoard("default")
     const read = await client.readBoard(triage)
 
-    // Offline, on Triage, api#71 goes to the top of Todo, which is mobile#54's place.
-    const write = client.move(triage, toTop("acme/api#71", "todo"))
-    expect(write.request.beforeKey).toBe("acme/mobile#54")
+    // Offline, on Triage, api#71 goes to the top of Todo, above mobile#54.
+    client.move(triage, toTop("acme/api#71", "todo"))
+    expect(column(client.views().boards.get(triage))).toEqual(["api#71", "mobile#54", "api#85"])
     // A settings save that takes mobile off Triage is stored first, as its dialog stores it.
     const saved = await ok("/api/boards/update", {
       org: "acme",
@@ -1050,8 +1065,12 @@ describe("a move to the top of a column on its way while the board's settings ar
     expect(column(client.views().boards.get(triage))).toEqual(["api#71", "api#85"])
     expect(column(client.views().boards.get("default"))).toEqual(["mobile#54", "api#71", "api#85"])
 
+    // The server finds the top of Todo on Triage as it is when the move comes: above api#85.
     expect(await client.step()).toMatchObject(fulfilled)
-    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/api#85" })
+    expect(client.sent[0]?.body).toMatchObject({
+      board: triage,
+      place: { _tag: "End", end: "top" },
+    })
     expect(column(await client.fetchBoard("default"))).toEqual(["mobile#54", "api#71", "api#85"])
   })
 })
@@ -1067,12 +1086,12 @@ describe("an issue that a newer read shows elsewhere", () => {
     await client.readBoard("default")
     await ok("/api/board/move", {
       org: "acme",
+      board: "default",
       repo: "api",
       number: 1,
       fromColumn: "todo",
       toColumn: REVIEW,
-      afterKey: null,
-      beforeKey: null,
+      place: { _tag: "End", end: "bottom" },
     })
     await client.readPlan("default")
     expect(layout(client.views().boards.get("default"))).toEqual({
@@ -1083,7 +1102,6 @@ describe("an issue that a newer read shows elsewhere", () => {
     client.create("default", { repo: "api", title: "Expected first", column: "todo" })
     const [made] = await client.settle()
     expect(made).toMatchObject({ status: "fulfilled", value: { orderSaved: true } })
-    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/api#2" })
     expect(column(await client.fetchBoard("default"))).toEqual(["api#3", "api#2"])
   })
 
@@ -1098,25 +1116,25 @@ describe("an issue that a newer read shows elsewhere", () => {
     await client.readBoard("default")
     await ok("/api/board/move", {
       org: "acme",
+      board: "default",
       repo: "api",
       number: 1,
       fromColumn: "todo",
       toColumn: REVIEW,
-      afterKey: null,
-      beforeKey: null,
+      place: { _tag: "End", end: "bottom" },
     })
     await client.readBoard(narrow)
     expect(layout(client.views().boards.get("default"))).toEqual({ todo: ["api#2"], [REVIEW]: [] })
 
     client.move("default", toTop("acme/api#2", REVIEW))
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: null })
-    // Once a read shows where api#1 went, every board shows it there. A move that names no
-    // neighbour keeps the card's rank, which sorts after api#1's.
+    expect(client.sent[0]?.body).toMatchObject({ place: { _tag: "End", end: "top" } })
+    // Once a read shows where api#1 went, every board shows it there, below api#2: the server put
+    // api#2 at the top of Review as it was when the move came.
     await client.readBoard("default")
     expect(layout(client.views().boards.get("default"))).toEqual({
       todo: [],
-      [REVIEW]: ["api#1", "api#2"],
+      [REVIEW]: ["api#2", "api#1"],
     })
   })
 
@@ -1128,20 +1146,19 @@ describe("an issue that a newer read shows elsewhere", () => {
     await client.readBoard("default")
     await ok("/api/board/move", {
       org: "acme",
+      board: "default",
       repo: "api",
       number: 1,
       fromColumn: "todo",
       toColumn: "done",
-      afterKey: null,
-      beforeKey: null,
+      place: { _tag: "End", end: "bottom" },
     })
     await client.readPlan("default")
     expect(column(client.views().boards.get("default"))).toEqual(["api#2"])
     expect(column(client.views().boards.get("default"), "done")).toEqual([])
 
     client.create("default", { repo: "api", title: "Expected first", column: "todo" })
-    await client.settle()
-    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/api#2" })
+    expect(await client.settle()).toMatchObject([fulfilled])
     expect(column(await client.fetchBoard("default"))).toEqual(["api#3", "api#2"])
   })
 })
@@ -1167,7 +1184,6 @@ describe("a newer read on a page the member left", () => {
 
     client.create("default", { repo: "api", title: "Expected first", column: "todo" })
     expect(await client.step()).toMatchObject({ status: "fulfilled", value: { orderSaved: true } })
-    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/api#2" })
     expect(column(await client.fetchBoard("default"))).toEqual(["api#3", "api#2", "api#1"])
   })
 
@@ -1180,12 +1196,12 @@ describe("a newer read on a page the member left", () => {
     await client.land(board)
     await ok("/api/board/move", {
       org: "acme",
+      board: "default",
       repo: "api",
       number: 1,
       fromColumn: "todo",
       toColumn: "done",
-      afterKey: null,
-      beforeKey: null,
+      place: { _tag: "End", end: "bottom" },
     })
     await client.open(plan)
     await client.land(plan)
@@ -1217,7 +1233,9 @@ describe("a write that waits longer than TanStack Query keeps one that ended", (
     client.passTime(LONG)
 
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect(client.sent[1]?.body).toMatchObject({ afterKey: "acme/api#4", beforeKey: "acme/api#1" })
+    expect(client.sent[1]?.body).toMatchObject({
+      place: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#1" },
+    })
     expect(column(await client.fetchBoard("default"))).toEqual(["api#4", "api#3", "api#1", "api#2"])
   })
 
@@ -1287,8 +1305,7 @@ describe("Retry of a write dropped beside a new issue", () => {
     client.retry(drop)
     expect(await client.step()).toMatchObject(fulfilled)
     expect(client.sent.at(-1)?.body).toMatchObject({
-      afterKey: "acme/api#4",
-      beforeKey: "acme/api#1",
+      place: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#1" },
     })
     expect(column(await client.fetchBoard("default"))).toEqual(["api#4", "api#3", "api#1", "api#2"])
   })
@@ -1312,8 +1329,7 @@ describe("Retry of a write dropped beside a new issue", () => {
     client.retry(placed)
     expect(await client.step()).toMatchObject(fulfilled)
     expect(client.sent.at(-1)?.body).toMatchObject({
-      afterKey: "acme/api#4",
-      beforeKey: "acme/api#1",
+      place: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#1" },
     })
     expect(backlogOf(await client.fetchPlan("default"))).toEqual([
       "api#4",
@@ -1348,7 +1364,7 @@ describe("a new issue on its way, which has no number yet", () => {
 })
 
 describe("a board whose settings a newer read has", () => {
-  it("shows them on the board, and sends no new issue made in a repository they took off", async () => {
+  it("shows them on the board, and the server refuses a new issue made in a repository they took off", async () => {
     // Round 11: a board over api; a settings save put web in its place, and the Plan page read
     // that. Back on the board as cached before, offline, the member created an issue in api, which
     // Forgejo created on reconnect where the board cannot show it.
@@ -1378,14 +1394,16 @@ describe("a board whose settings a newer read has", () => {
     client.create(scope, { repo: "web", title: "Made on web", column: "todo" })
 
     const [onApi, onWeb] = await client.settle()
-    expect(onApi).toMatchObject({ status: "rejected", reason: expect.any(OffBoard) })
-    expect((onApi as { reason: Error }).reason.message).toBe("The board no longer shows api")
+    expect(onApi).toMatchObject({
+      status: "rejected",
+      reason: { code: "off_board", message: "The board no longer shows api" },
+    })
     expect(onWeb).toMatchObject(fulfilled)
-    expect(client.sent.map(({ body }) => (body as { repo: string }).repo)).toEqual(["web"])
     expect(column(await client.fetchBoard(scope))).toEqual(["web#6", "web#5"])
+    expect(column(await client.fetchBoard("default"))).toEqual(["web#6", "api#85", "web#5"])
   })
 
-  it("lists by them on the Plan page, and sends no placement of an issue they took off", async () => {
+  it("lists by them on the Plan page, and the server refuses a placement of an issue they took off", async () => {
     const { client, ok, boardOver, order } = await session([
       repo("api", API, [issue("api", 85), issue("api", 86)]),
       repo("web", WEB, [issue("web", 5)]),
@@ -1409,12 +1427,12 @@ describe("a board whose settings a newer read has", () => {
 
     expect(await client.step()).toMatchObject({
       status: "rejected",
-      reason: expect.any(PlaceSkipped),
+      reason: { code: "off_board", message: "The board no longer shows api" },
     })
-    expect(client.sent).toEqual([])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(["api#85", "api#86", "web#5"])
   })
 
-  it("sends no move to a column they hide", async () => {
+  it("shows no move to a column they hide, which the server refuses", async () => {
     const { client, ok, boardOver } = await session([repo("api", API, [issue("api", 85)])])
     const scope = await boardOver("Delivery scope", ["api"])
     const { board } = await client.readBoard(scope)
@@ -1433,11 +1451,11 @@ describe("a board whose settings a newer read has", () => {
     expect(layout(client.views().boards.get(scope))).toEqual({ todo: ["api#85"] })
 
     const moved = await client.step()
-    expect(moved).toMatchObject({ status: "rejected", reason: expect.any(OffBoard) })
-    expect((moved as { reason: Error }).reason.message).toBe(
-      "The board no longer shows the Review column",
-    )
-    expect(client.sent).toEqual([])
+    expect(moved).toMatchObject({
+      status: "rejected",
+      reason: { code: "off_board", message: "The board no longer shows the Review column" },
+    })
+    expect(layout(await client.fetchBoard("default"))).toEqual({ todo: ["api#85"], [REVIEW]: [] })
   })
 })
 
@@ -1460,11 +1478,10 @@ describe("a write made on a board whose listing leaves out what its newest setti
     client.create(narrow, { repo: "mobile", title: "First on the wider board", column: "todo" })
 
     expect(await client.step()).toMatchObject(fulfilled)
-    expect(client.sent[1]?.body).toMatchObject({ beforeKey: "acme/web#59" })
     expect(column(await client.fetchBoard(narrow))).toEqual(["mobile#61", "web#59", "mobile#60"])
   })
 
-  it("does not take the order from another board's read, which predates the settings save", async () => {
+  it("goes first by the board as the server has it, whatever an older read of another board lists", async () => {
     // The default board's read lists web, but web#58 went first after it.
     const { client, boardOver, order, ok } = await session([
       repo("mobile", MOBILE, [issue("mobile", 60)]),
@@ -1476,18 +1493,17 @@ describe("a write made on a board whose listing leaves out what its newest setti
     await client.readBoard(narrow)
     await ok("/api/plan/place", {
       org: "acme",
+      board: "default",
       repo: "web",
       number: 58,
       fromSprint: null,
       toSprint: null,
-      afterKey: null,
-      beforeKey: "acme/web#59",
+      place: { _tag: "Between", afterKey: null, beforeKey: "acme/web#59" },
     })
     client.saveSettings(narrow, { repos: ["mobile", "web"] })
     client.create(narrow, { repo: "mobile", title: "First on the wider board", column: "todo" })
 
     expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
-    expect(client.sent[1]?.body).toMatchObject({ beforeKey: "acme/web#58" })
     expect(column(await client.fetchBoard(narrow))).toEqual([
       "mobile#61",
       "web#58",
@@ -1508,12 +1524,15 @@ describe("a write made on a board whose listing leaves out what its newest setti
     const rankInDone = (name: string, number: number, beforeKey: string | null) =>
       ok("/api/board/move", {
         org: "acme",
+        board: "default",
         repo: name,
         number,
         fromColumn: "done",
         toColumn: "done",
-        afterKey: null,
-        beforeKey,
+        place:
+          beforeKey === null
+            ? { _tag: "End", end: "bottom" }
+            : { _tag: "Between", afterKey: null, beforeKey },
       })
     await rankInDone("mobile", 51, null)
     await rankInDone("web", 54, "acme/mobile#51")
@@ -1534,7 +1553,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
     client.move(narrow, toTop("acme/mobile#45", "done"))
 
     expect(await client.step()).toMatchObject(fulfilled)
-    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/web#54" })
+    expect(client.sent[0]?.body).toMatchObject({ place: { _tag: "End", end: "top" } })
     expect(column(await client.fetchBoard(narrow), "done")).toEqual([
       "mobile#45",
       "web#54",
@@ -1555,7 +1574,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
     client.place(narrow, { key: "acme/mobile#45", target: { _tag: "End", end: "top" } })
 
     expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
-    expect(client.sent[1]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/web#5" })
+    expect(client.sent[1]?.body).toMatchObject({ place: { _tag: "End", end: "top" } })
     expect(backlogOf(await client.fetchPlan(narrow))).toEqual(["mobile#45", "web#5", "mobile#46"])
   })
 
@@ -1572,7 +1591,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
     client.move(triage, toTop("acme/api#85", REVIEW))
 
     expect(await client.step()).toMatchObject(fulfilled)
-    expect(client.sent[1]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/api#71" })
+    expect(client.sent[1]?.body).toMatchObject({ place: { _tag: "End", end: "top" } })
     expect(layout(await client.fetchBoard(triage))).toEqual({
       todo: [],
       [REVIEW]: ["api#85", "api#71"],
@@ -1598,12 +1617,15 @@ describe("a write made on a board whose listing leaves out what its newest setti
     const rankInDone = (name: string, number: number, beforeKey: string | null) =>
       ok("/api/board/move", {
         org: "acme",
+        board: "default",
         repo: name,
         number,
         fromColumn: "done",
         toColumn: "done",
-        afterKey: null,
-        beforeKey,
+        place:
+          beforeKey === null
+            ? { _tag: "End", end: "bottom" }
+            : { _tag: "Between", afterKey: null, beforeKey },
       })
     await rankInDone("mobile", 51, null)
     await rankInDone("web", 54, "acme/mobile#51")
@@ -1619,7 +1641,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
     client.move(board, toTop("acme/mobile#45", "done"))
 
     expect(await client.step()).toMatchObject(fulfilled)
-    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/web#54" })
+    expect(client.sent[0]?.body).toMatchObject({ place: { _tag: "End", end: "top" } })
     expect(column(await client.fetchBoard(board), "done")).toEqual([
       "mobile#45",
       "web#54",
@@ -1653,7 +1675,7 @@ describe("a write made after a settings save on its way", () => {
 
     expect(await client.online()).toMatchObject([fulfilled, fulfilled])
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/boards/update", "/api/board/issues"])
-    expect(client.sent[1]?.body).toMatchObject({ repo: "mobile", beforeKey: "acme/web#59" })
+    expect(client.sent[1]?.body).toMatchObject({ board: narrow, repo: "mobile", column: "todo" })
     expect(column(await client.fetchBoard(narrow))).toEqual([
       "mobile#54",
       "web#59",
@@ -1662,7 +1684,7 @@ describe("a write made after a settings save on its way", () => {
     ])
   })
 
-  it("sends no new issue in a repository the save took off, and says why", async () => {
+  it("is refused by the server in a repository the save took off, which says why", async () => {
     // Round 13: offline, the member put web in place of mobile and closed the dialog while the
     // save waited. A new issue made in mobile, as the composer offered before the save, was
     // created on reconnect where the board cannot show it.
@@ -1683,13 +1705,16 @@ describe("a write made after a settings save on its way", () => {
 
     const [saved, created] = await client.online()
     expect(saved).toMatchObject(fulfilled)
-    expect(created).toMatchObject({ status: "rejected", reason: expect.any(OffBoard) })
-    expect((created as { reason: Error }).reason.message).toBe("The board no longer shows mobile")
-    expect(client.sent.map(({ path }) => path)).toEqual(["/api/boards/update"])
+    expect(created).toMatchObject({
+      status: "rejected",
+      reason: { code: "off_board", message: "The board no longer shows mobile" },
+    })
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/boards/update", "/api/board/issues"])
     expect(column(await client.fetchBoard(narrow))).toEqual(["web#5"])
+    expect(column(await client.fetchBoard("default"))).toEqual(["mobile#61", "web#5"])
   })
 
-  it("resolves against the stored settings when the save fails", async () => {
+  it("is refused by the stored settings when the save fails", async () => {
     const { client, boardOver } = await session([
       repo("mobile", MOBILE, [issue("mobile", 61)]),
       repo("web", WEB, [issue("web", 5)]),
@@ -1702,9 +1727,12 @@ describe("a write made after a settings save on its way", () => {
     expect(await client.fail()).toMatchObject({ status: "rejected" })
     expect(client.views().boards.get(narrow)?.board.repos).toEqual(["mobile"])
     const created = await client.step()
-    expect(created).toMatchObject({ status: "rejected", reason: expect.any(OffBoard) })
-    expect((created as { reason: Error }).reason.message).toBe("The board no longer shows web")
-    expect(client.sent).toEqual([])
+    expect(created).toMatchObject({
+      status: "rejected",
+      reason: { code: "off_board", message: "The board no longer shows web" },
+    })
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/issues"])
+    expect(column(await client.fetchBoard("default"))).toEqual(["mobile#61", "web#5"])
   })
 
   it("leaves a new issue made before the save on every board that shows its repository", async () => {
@@ -1776,5 +1804,122 @@ describe("a column drag on a board whose newer column order only the Plan page r
     // The board's read keeps the settings it was listed under until the board is read again.
     const cached = client.queryClient.getQueryData<Board>(boardQueryKey("acme", scope))
     expect(cached?.board).toEqual(read.board)
+  })
+})
+
+describe("a write the server refuses", () => {
+  it("is not sent again, and the writes behind it still go", async () => {
+    const { client, ok, boardOver, order } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2)]),
+      repo("web", WEB, [issue("web", 5)]),
+    ])
+    await order(["acme/api#1", "acme/api#2"])
+    const scope = await boardOver("Delivery scope", ["web"])
+    const { board } = await client.readBoard(scope)
+    await client.readBoard("default")
+    client.create(scope, { repo: "web", title: "Made on web", column: "todo" })
+    client.move("default", toTop("acme/api#2", "todo"))
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: scope,
+      version: board.version,
+      name: board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+
+    const [created, moved] = await client.settle()
+    expect(created).toMatchObject({ status: "rejected", reason: { code: "off_board" } })
+    expect(moved).toMatchObject(fulfilled)
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/issues", "/api/board/move"])
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#2", "api#1", "web#5"])
+  })
+})
+
+describe("round 14", () => {
+  it("refuses a new issue in a repository another member took off while the member's own save failed", async () => {
+    // Offline, the member renamed a board over mobile, and created an issue in mobile while the save
+    // waited. Meanwhile another session replaced mobile with web. On reconnect the save answered
+    // 409, and the new issue was created in mobile, where the board no longer shows it.
+    const { client, ok, boardOver } = await session([
+      repo("mobile", MOBILE, [issue("mobile", 53)]),
+      repo("web", WEB, [issue("web", 5)]),
+    ])
+    const release = await boardOver("Mobile release", ["mobile"])
+    const { board } = await client.readBoard(release)
+    await client.readBoard("default")
+    client.saveSettings(release, { repos: ["mobile"] })
+    client.create(release, { repo: "mobile", title: "Track release work", column: "todo" })
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: release,
+      version: board.version,
+      name: board.name,
+      repos: ["web"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+
+    const [saved, created] = await client.online()
+    expect(saved).toMatchObject({ status: "rejected", reason: { code: "board_changed" } })
+    expect(created).toMatchObject({
+      status: "rejected",
+      reason: { code: "off_board", message: "The board no longer shows mobile" },
+    })
+    expect(column(await client.fetchBoard("default"))).toEqual(["mobile#53", "web#5"])
+  })
+
+  it("creates nothing when a repository of the board fails to list as the server finds the top", async () => {
+    // Offline, the member added web to a board over mobile, then created an issue in mobile. On
+    // reconnect, listing web failed with 503, and the new issue went beside mobile#53, below
+    // web#59, the first card the board showed.
+    let failWeb = false
+    const { client, boardOver, order } = await session(
+      [repo("mobile", MOBILE, [issue("mobile", 53)]), repo("web", WEB, [issue("web", 59)])],
+      (method, path) =>
+        failWeb && method === "GET" && path === "/api/v1/repos/acme/web/issues"
+          ? Response.json({ message: "Temporarily unavailable" }, { status: 503 })
+          : undefined,
+    )
+    await order(["acme/web#59", "acme/mobile#53"])
+    const narrow = await boardOver("Mobile", ["mobile"])
+    await client.readBoard("default")
+    await client.readBoard(narrow)
+    client.saveSettings(narrow, { repos: ["mobile", "web"] })
+    client.create(narrow, { repo: "mobile", title: "First on the wider board", column: "todo" })
+    expect(column(client.views().boards.get(narrow)).slice(1)).toEqual(["web#59", "mobile#53"])
+
+    failWeb = true
+    const [saved, created] = await client.online()
+    failWeb = false
+    expect(saved).toMatchObject(fulfilled)
+    expect(created).toMatchObject({ status: "rejected", reason: { code: "board_read_failed" } })
+    expect(column(await client.fetchBoard(narrow))).toEqual(["web#59", "mobile#53"])
+
+    // Retry, once web lists again, puts it first.
+    client.create(narrow, { repo: "mobile", title: "First on the wider board", column: "todo" })
+    expect(await client.settle()).toMatchObject([fulfilled])
+    expect(column(await client.fetchBoard(narrow))).toEqual(["mobile#54", "web#59", "mobile#53"])
+  })
+
+  it("stores no placement made on the cached plan of a deleted board, and lets that plan go", async () => {
+    // After a confirmed delete, the cached Plan page of the deleted board still offered Add to
+    // backlog, and the placement stored a rank.
+    const { client, ok, boardOver } = await session([repo("mobile", MOBILE, [issue("mobile", 49)])])
+    const gone = await boardOver("Short lived", ["mobile"])
+    const { board } = await client.readPlan(gone)
+    await client.readPlan("default")
+    client.place(gone, { key: "acme/mobile#49", target: { _tag: "End", end: "bottom" } })
+    await ok("/api/boards/delete", { org: "acme", board: gone, version: board.version })
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "board_not_found" },
+    })
+    expect(client.views().plans.has(gone)).toBe(false)
+    expect((await client.fetchPlan("default")).items.map((item) => item.plan)).toEqual([null])
   })
 })

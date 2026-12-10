@@ -18,10 +18,10 @@ import {
   type Placement,
   type PlannedPlace,
   placedPlan,
-  placeRequest,
   placeScope,
   planLists,
   planPreviewMiss,
+  resolvePlace,
   tabStop,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
@@ -114,18 +114,10 @@ const placeWrite = (
   ahead: ReadonlyArray<PlaceWrite> = [],
 ): PlaceWrite => ({
   _tag: "Place",
+  org: "acme",
   board,
   placement,
   shown: item(Number(placement.key.split("#")[1]), null),
-  request: {
-    org: "acme",
-    repo: "api",
-    number: Number(placement.key.split("#")[1]),
-    fromSprint: null,
-    toSprint: null,
-    afterKey: null,
-    beforeKey: null,
-  },
   ahead,
 })
 
@@ -326,11 +318,11 @@ describe("withBoardCard", () => {
     target: { _tag: "End", end: "top" },
   })
 
-  it("lets a placement queued behind a board move take its neighbours from the order the move stored", () => {
+  it("shows a placement queued behind a board move among the order the move stored", () => {
     // A move on the board put #3 first; Move to top on #2 waited behind it.
     const moved = withBoardCard(backlog, item(3, planned("a0V", { points: 5 })))
     expect(backlogOf(moved)).toEqual([3, 1, 2])
-    expect(placeRequest(moved, top(2))).toMatchObject({ afterKey: null, beforeKey: "acme/api#3" })
+    expect(resolvePlace(moved, top(2))).toMatchObject({ afterKey: null, beforeKey: "acme/api#3" })
   })
 
   it("lists a new issue of the board's repositories, and drops an issue a move closed", () => {
@@ -343,7 +335,7 @@ describe("withBoardCard", () => {
   })
 })
 
-describe("queuedPlans and placeRequest", () => {
+describe("queuedPlans and resolvePlace", () => {
   const atEnd = (key: number, end: "top" | "bottom"): Placement => ({
     key: `acme/api#${key}`,
     target: { _tag: "End", end },
@@ -357,12 +349,13 @@ describe("queuedPlans and placeRequest", () => {
   }
   /** What the server answers once it stores `placement` in `plan`. */
   const store = (plan: Plan, placement: Placement, rank: string) => {
-    if (placeRequest(plan, placement) === undefined) throw new Error("the server answers 409")
+    if (resolvePlace(plan, placement) === undefined) throw new Error("the server answers 409")
     return placedPlan(plan, { key: placement.key, plan: planned(rank) })
   }
+  /** The neighbours `plan` shows the placement between. */
   const neighbours = (plan: Plan, placement: Placement) => {
-    const request = placeRequest(plan, placement)
-    return request && { afterKey: request.afterKey, beforeKey: request.beforeKey }
+    const place = resolvePlace(plan, placement)
+    return place && { afterKey: place.afterKey, beforeKey: place.beforeKey }
   }
   /** `plan` as the page shows it with `placements`, all made on its board, on their way. */
   const queuedPlan = (plan: Plan, placements: ReadonlyArray<Placement>) => {
@@ -371,7 +364,7 @@ describe("queuedPlans and placeRequest", () => {
     return queuedPlans(new Map([["default", plan]]), writes).get("default") as Plan
   }
 
-  it("shows a later move of an issue over an earlier one still saving, and sends it last", () => {
+  it("shows a later move of an issue over an earlier one still saving, and last once both are stored", () => {
     // #2 goes to the top, then to the bottom, while the first save is slow.
     const first = atEnd(2, "top")
     const second = atEnd(2, "bottom")
@@ -381,12 +374,12 @@ describe("queuedPlans and placeRequest", () => {
     const stored = store(backlog, first, "a0V")
     expect(backlogOf(stored)).toEqual([2, 1, 3])
     expect(backlogOf(queuedPlan(stored, [second]))).toEqual([1, 3, 2])
-    // Only then is the second sent, below the issues the first left.
+    // Then the second goes, below the issues the first left.
     expect(neighbours(stored, second)).toEqual({ afterKey: "acme/api#3", beforeKey: null })
     expect(backlogOf(store(stored, second, "a4V"))).toEqual([1, 3, 2])
   })
 
-  it("sends a placement that names an issue the one before it adds once that one is stored", () => {
+  it("shows a placement that names an issue the one before it adds, also once that one is stored", () => {
     const empty = planOf([
       item(5, null, "2026-10-03T08:00:00Z"),
       item(6, null, "2026-10-05T08:00:00Z"),
@@ -399,8 +392,8 @@ describe("queuedPlans and placeRequest", () => {
       expect(neighbours(stored, second)).toEqual({ afterKey: "acme/api#5", beforeKey: null })
       expect(backlogOf(store(stored, second, "a1V"))).toEqual([5, 6])
     }
-    // Sent before #5 was stored, a drop after #5 names an issue the server does not plan yet.
-    expect(placeRequest(empty, between(6, 5, null))).toBeUndefined()
+    // Without #5's placement, a drop after #5 names an issue the plan does not plan.
+    expect(resolvePlace(empty, between(6, 5, null))).toBeUndefined()
   })
 
   it("puts a failed placement back, keeps an end, and drops a later drop that named its issue", () => {
@@ -413,7 +406,7 @@ describe("queuedPlans and placeRequest", () => {
     const shown = queuedPlan(backlog, [dropped, moved])
     expect(backlogOf(shown)).toEqual([2, 3, 1])
     expect(numbers(planLists(shown).fresh)).toEqual([6, 5])
-    expect(placeRequest(backlog, dropped)).toBeUndefined()
+    expect(resolvePlace(backlog, dropped)).toBeUndefined()
     expect(neighbours(backlog, moved)).toEqual({ afterKey: "acme/api#3", beforeKey: null })
   })
 
@@ -436,13 +429,13 @@ describe("queuedPlans and placeRequest", () => {
       failed: new Map(writes.map((write) => [write, new Error("Forgejo answered 500")] as const)),
     })
     const beside = (write: PlaceWrite, failed: ReadonlyArray<OrgWrite>) =>
-      (refusal(write, failing(...failed), new Map()) as NeighbourNotSaved | undefined)?.neighbour
+      (refusal(write, failing(...failed)) as NeighbourNotSaved | undefined)?.neighbour
     expect(beside(dropped, [failed])).toBe(failed)
     // A drop after #6, which in turn did not move, names #6.
     const after = placeWrite("default", between(2, 6, null), [failed, other, dropped])
     expect(beside(after, [failed, dropped])).toBe(dropped)
     expect(beside(dropped, [other])).toBeUndefined()
-    // An end takes its neighbours when it is sent, so no failure before it moves them.
+    // An end goes as an end, which the server finds, so no failure before it refuses it.
     const end = placeWrite("default", atEnd(6, "bottom"), [failed])
     expect(beside(end, [failed])).toBeUndefined()
   })
@@ -478,7 +471,7 @@ describe("queuedPlans and placeRequest", () => {
       target: { _tag: "End", end: "bottom" },
     })
 
-    it("shows a placement on another board between the neighbours it is sent with", () => {
+    it("shows a placement on another board between the neighbours that board shows", () => {
       const shown = queuedPlans(plans, [toBottomOnApi])
       expect(backlogKeys(shown.get("api"))).toEqual(["acme/api#1", "acme/api#2", "acme/api#64"])
       expect(neighbours(onApi, toBottomOnApi.placement)).toEqual({
@@ -530,7 +523,7 @@ describe("queuedPlans and placeRequest", () => {
     })
   })
 
-  it("resolves an end against the backlog without the issue, and an issue the plan lost to nothing", () => {
+  it("shows an end against the backlog without the issue, and an issue the plan lost nowhere", () => {
     expect(neighbours(backlog, atEnd(1, "top"))).toEqual({
       afterKey: null,
       beforeKey: "acme/api#2",
@@ -539,13 +532,8 @@ describe("queuedPlans and placeRequest", () => {
       afterKey: null,
       beforeKey: "acme/api#1",
     })
-    expect(placeRequest(backlog, atEnd(42, "top"))).toBeUndefined()
-    expect(placeRequest(backlog, atEnd(5, "bottom"))).toEqual({
-      org: "acme",
-      repo: "api",
-      number: 5,
-      fromSprint: null,
-      toSprint: null,
+    expect(resolvePlace(backlog, atEnd(42, "top"))).toBeUndefined()
+    expect(neighbours(backlog, atEnd(5, "bottom"))).toEqual({
       afterKey: "acme/api#3",
       beforeKey: null,
     })
@@ -553,21 +541,31 @@ describe("queuedPlans and placeRequest", () => {
 })
 
 describe("sentPlacement", () => {
-  it("names the top of the backlog as a board move stored before the placement left it", () => {
-    // Made offline: #3 to the top of the backlog, which then starts with #1.
-    const placement: Placement = { key: "acme/api#3", target: { _tag: "End", end: "top" } }
-    const request = placeRequest(backlog, placement)
-    if (request === undefined) throw new Error("no request")
-    expect(request.beforeKey).toBe("acme/api#1")
-    // Back online, a board move made before it puts #2 first.
-    const stored = withBoardCard(backlog, item(2, planned("a0V")))
+  it("sends an end of the backlog as an end, which the server finds on the board's plan", () => {
+    const write = placeWrite("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } })
 
-    const write = { ...placeWrite("default", placement), request }
-    expect(sentPlacement(stored, write, new Map())).toMatchObject({
-      afterKey: null,
-      beforeKey: "acme/api#2",
+    expect(sentPlacement(write, new Map())).toEqual({
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number: 3,
+      fromSprint: null,
+      toSprint: null,
+      place: { _tag: "End", end: "top" },
     })
-    expect(sentPlacement(undefined, write, new Map())).toBe(request)
+  })
+
+  it("names the number a new issue got, where a drop named it before it had one", () => {
+    const write = placeWrite("default", {
+      key: "acme/api#3",
+      target: { _tag: "Between", afterKey: "new:1", beforeKey: "acme/api#1" },
+    })
+
+    expect(sentPlacement(write, new Map([["new:1", "acme/api#9"]])).place).toEqual({
+      _tag: "Between",
+      afterKey: "acme/api#9",
+      beforeKey: "acme/api#1",
+    })
   })
 })
 

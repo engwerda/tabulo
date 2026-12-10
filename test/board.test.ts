@@ -1348,7 +1348,7 @@ describe("card order", () => {
     await move({ repo: "web", number: 3, toColumn: "todo", afterKey: "acme/api#1" })
     await move({ repo: "web", number: 3, toColumn: "Status/In Progress" })
     const order = await backlog()
-    const third = (await planFor("acme/web#3"))?.rank ?? null
+    const third = (await planFor("acme/web#3"))?.rank ?? ""
     expect(order[2]).toBe("acme/web#3")
     await move({ repo: "web", number: 3, toColumn: "todo", beforeKey: "acme/web#1" })
     expect((await backlog())[0]).toBe("acme/web#3")
@@ -1365,7 +1365,7 @@ describe("card order", () => {
       repo: "web",
       number: 3,
       toColumn: "todo",
-      rank: (await planFor("acme/web#1"))?.rank ?? null,
+      rank: (await planFor("acme/web#1"))?.rank ?? "",
     })
     expect(tied.status).toBe(409)
     expect(writes(forgejo).slice(start)).toEqual([])

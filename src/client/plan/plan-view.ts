@@ -1,7 +1,7 @@
 import type {
+  BacklogPlace,
   BoardCard,
   CardPlan,
-  PlaceIssueRequest,
   Plan,
   PlanItem,
   PlanResult,
@@ -122,19 +122,23 @@ export type PlannedPlace = {
 export type BacklogEnd = "top" | "bottom"
 
 /**
- * Where a member put an issue: at an end of the backlog, or between the issues shown directly
- * around a drop.
+ * A member's placement of the issue `key`, with its place as the request carries it: between the
+ * issues shown directly around a drop, or at an end of the backlog, which the server finds on the
+ * board's plan when the placement comes.
  */
-type PlaceTarget =
-  | { readonly _tag: "End"; readonly end: BacklogEnd }
-  | {
-      readonly _tag: "Between"
-      readonly afterKey: string | null
-      readonly beforeKey: string | null
-    }
+export type Placement = { readonly key: string; readonly target: BacklogPlace }
 
-/** A member's placement of the issue `key`. */
-export type Placement = { readonly key: string; readonly target: PlaceTarget }
+/**
+ * Where a drop with `neighbours` puts an issue: between them, or at the bottom of the backlog
+ * when it has none, as in an empty backlog.
+ */
+export const dropPlace = (neighbours: {
+  readonly afterKey: string | null
+  readonly beforeKey: string | null
+}): BacklogPlace =>
+  neighbours.afterKey === null && neighbours.beforeKey === null
+    ? { _tag: "End", end: "bottom" }
+    : { _tag: "Between", ...neighbours }
 
 /** The plan with `change` made to the item `key`; the plan itself when it does not list it. */
 export const replaceItem = (plan: Plan, key: string, change: (item: PlanItem) => PlanItem): Plan =>
@@ -182,26 +186,6 @@ export const resolvePlace = (plan: Plan, { key, target }: Placement): PlannedPla
         ? { key, afterKey: null, beforeKey: others()[0]?.key ?? null }
         : { key, afterKey: others().at(-1)?.key ?? null, beforeKey: null }
   return placedItemPlan(plan, place) === undefined ? undefined : place
-}
-
-/**
- * The request for a placement, resolved against `plan` once the placements before it are stored:
- * an end of the backlog names the issues there now. Undefined when the placement no longer fits,
- * so it is not sent.
- */
-export const placeRequest = (plan: Plan, placement: Placement): PlaceIssueRequest | undefined => {
-  const item = plan.items.find((each) => each.key === placement.key)
-  const place = resolvePlace(plan, placement)
-  if (item === undefined || place === undefined) return undefined
-  return {
-    org: plan.org,
-    repo: item.repo,
-    number: item.number,
-    fromSprint: item.plan?.sprint ?? null,
-    toSprint: null,
-    afterKey: place.afterKey,
-    beforeKey: place.beforeKey,
-  }
 }
 
 /** The plan with the server's answer to a placement. */
