@@ -86,9 +86,11 @@ export const moveFailedNotice = (
       <IssueRef repo={request.repo} number={request.number} /> did not move
     </>
   )
+  // A move made on top of an earlier move of the card that was not saved. Retry goes from where
+  // that move found the card, which a move applied in part may have changed already.
   if (error instanceof MoveSkipped) {
     const { reason } = error
-    const partly = reason instanceof RequestFailed && reason.code === "move_partly_applied"
+    const partly = refusedWith(reason, "move_partly_applied")
     return {
       tone: "error",
       title: couldNotMove,
@@ -100,7 +102,7 @@ export const moveFailedNotice = (
         ...(partly ? ["The board shows the issue as it is now."] : []),
       ].join(" "),
       key: aboutCard(request),
-      action: retry,
+      ...(partly ? {} : { action: retry }),
     }
   }
   // Dropped beside a card whose own write was not saved, the card would not land where the board
@@ -139,6 +141,19 @@ export const moveFailedNotice = (
       tone: "error",
       title: "The move was only partly applied",
       detail: `${sentence(error.message)} The board shows the issue as it is now.`,
+      key: aboutCard(request),
+    }
+  }
+  // Undo goes from the column the move put the card in, so the card moved or closed since.
+  if (refusedWith(error, "board_changed") && write.origin === "undo") {
+    return {
+      tone: "warning",
+      title: (
+        <>
+          <IssueRef repo={request.repo} number={request.number} /> did not move back
+        </>
+      ),
+      detail: "It was moved or closed since the move it undoes. The board shows it as it is now.",
       key: aboutCard(request),
     }
   }

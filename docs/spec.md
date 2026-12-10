@@ -204,8 +204,8 @@ the board.
     on its way. Until then a notice offers Undo again: it says the board is still being saved, or,
     offline, that Undo works once the member is back online and the board is saved. Undo goes
     whether or not the board still shows the card, from the column the move put it in, so when
-    someone moved or closed the card since, the server refuses it and a notice says the board
-    changed.
+    someone moved or closed the card since, the server refuses it and a notice says the card was
+    moved or closed since.
   - **Writes on their way.** The board sends a member's moves and new issues one at a time with
     their Plan page placements, saves of board settings, and deletions of boards, in the order the
     member made them. Until the server answers, every board and plan of the organization that the
@@ -256,27 +256,28 @@ the board.
     may see the card elsewhere in the column. A move the member makes on the board while an earlier
     move of the same card is on its way starts where the earlier move puts the card; when the
     earlier move is not saved, the later one is not sent, and one notice says why and offers Retry
-    of the later move. When Forgejo applied a move only in part, the board reads again every board
-    and plan that a page shows or that a write on its way was made on, before it sends the next
-    write. A move placed beside a card that moved since the board read it, by someone else or after
-    the member's own earlier write failed, changes nothing: a notice says the board changed before
-    it was saved, and the board reads itself again. A write the server refuses is not sent again,
-    and the writes made after it still go. Retry sends a failed move or placement again as the
-    member made it, also when the board or plan no longer shows the issue, as after its repository
-    failed to list, and the server decides. A move's Retry goes from the column the failed move went
-    from, never the one the board shows now or one that a move of the card on its way takes it to,
-    so the server refuses it when the card moved or closed since, also by the member's own later
-    move. Undo likewise goes from the column its notice names. A new issue that was not created
-    keeps its title in the composer of the column and board it was made in, the one place that sends
-    it again; another board's composer does not show it. Its notice never offers a Retry of its own:
-    it offers Edit, which takes the member back to that board from wherever they went meanwhile and
-    opens the column's composer with the title, focused, and the repository the issue went to,
-    whatever the member chose in another composer since. When the board no longer takes that
-    repository, the composer asks for one. When that board no longer shows the column, or is gone,
-    or the server refused the issue because the board hides its column, the notice says so and
-    offers no Edit. Sending from the composer, or discarding its title, takes the notice away. While
-    a new issue from a composer is on its way, the composer cannot discard the title: its Discard
-    button becomes Close, which closes it and keeps the title, as Escape does.
+    of the later move, unless Forgejo applied the earlier move in part. When Forgejo applied a move
+    only in part, the board reads again every board and plan that a page shows or that a write on
+    its way was made on, before it sends the next write. A move placed beside a card that moved
+    since the board read it, by someone else or after the member's own earlier write failed, changes
+    nothing: a notice says the board changed before it was saved, and the board reads itself again.
+    A write the server refuses is not sent again, and the writes made after it still go. Retry sends
+    a failed move or placement again as the member made it, also when the board or plan no longer
+    shows the issue, as after its repository failed to list, and the server decides. A move's Retry
+    goes from the column the failed move went from, never the one the board shows now or one that a
+    move of the card on its way takes it to, so the server refuses it when the card moved or closed
+    since, also by the member's own later move. Undo likewise goes from the column its notice names.
+    A new issue that was not created keeps its title in the composer of the column and board it was
+    made in, the one place that sends it again; another board's composer does not show it. Its
+    notice never offers a Retry of its own: it offers Edit, which takes the member back to that
+    board from wherever they went meanwhile and opens the column's composer with the title, focused,
+    and the repository the issue went to, whatever the member chose in another composer since. When
+    the board no longer takes that repository, the composer asks for one. When that board no longer
+    shows the column, or is gone, or the server refused the issue because the board hides its
+    column, the notice says so and offers no Edit. Sending from the composer, or discarding its
+    title, takes the notice away. While a new issue from a composer is on its way, the composer
+    cannot discard the title: its Discard button becomes Close, which closes it and keeps the title,
+    as Escape does.
   - **Privacy.** Ranks span repositories that different users can read, so the ranks a user sees
     can show that cards they cannot read lie between two of theirs, though never which issues
     those are.
