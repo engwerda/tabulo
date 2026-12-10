@@ -368,6 +368,11 @@ const SEEDS = [
   84411544,
   // Undo of a move of a card that a read showed gone after someone else closed it.
   58313542,
+  // A read that lands once the pages let go of an issue's last change by someone else, which then
+  // shows elsewhere.
+  3895694,
+  // A drop on the Plan page beside an issue that a move on its way took out of Done.
+  32110196,
 ]
 /**
  * Seeds whose member also estimates issues, which they draw for with rolls of their own, so the
@@ -399,6 +404,18 @@ const ESTIMATE_SEEDS = [
   // A drop beside an issue whose placement failed and whose later estimate, which leaves a planned
   // issue where it is, was saved.
   59054638, 5785711,
+  // A read that brings a board's new settings, which change the end of a column that a move to its
+  // top on its way goes to.
+  26361937,
+  // A page opened again after a board deletion, which brings back an issue's last change that only
+  // the deleted board's read held.
+  40742873,
+  // A saved move that lands where the page could not know, beside which a move on its way was
+  // dropped.
+  45651820,
+  // A read that brings settings someone else saved, so whether the board takes a move on its way
+  // depends on the settings at its turn.
+  65737816,
 ]
 
 /**
@@ -413,8 +430,12 @@ const AGAIN_SEEDS = [
   // A drop beside an issue whose later placement failed after an earlier write of it was saved.
   11333430,
   // A move dropped beside an issue whose last change by someone else the pages let go of while it
-  // waited, which then showed nowhere until the server took it.
+  // waited, which then showed nowhere until the server took it; and a placement beside an issue
+  // whose place the page could not know, which lands directly after it all the same.
   18872185,
+  // A Retry made while earlier writes of its card wait, which the page shows nowhere, so it is
+  // judged by the neighbours it names.
+  33356751,
 ]
 
 /**
