@@ -120,36 +120,38 @@ major version.
   member sees them.
 - `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
   moves, new issues, Plan page placements, and estimates (`OrgWrite`). A write keeps only the
-  member's intent, such as a drop's neighbours or the top of a column, the board it was made on, and
-  the writes on their way when it was made (`ahead`). An estimate names no board and no neighbour
+  member's intent, such as a drop's neighbours or the top of a column, the board it was made on, the
+  writes on their way when it was made (`ahead`), and of those the ones that put its neighbours
+  where the page showed them then (`rests`), which `writesAhead` in `board-sync.ts` reads from the
+  projection's `placedBy` as the member makes it. An estimate names no board and no neighbour
   (`PointsWrite`); it keeps whether the member saw its issue New (`fromNew`), since then it puts the
   issue in the backlog, and its Retry, which waits until no write is pending, reads that again from
   how the pages show the issue as it goes (`retryEstimate` of `shownIssue`), since a write saved
-  since may have planned it. `sentMove`, `sentCreate`, `sentPlacement`, and `sentEstimate` build
-  the request from the write and the keys new issues got, never from a cache: none takes a board or
-  plan, and an end goes as an end, which the server finds. A move the member makes on the board
-  after their own earlier move of the card names that move's column (`MoveOrigin`). Undo and Retry
-  make their write from what their notice names (`IssueMove`, `IssuePlacement`, `IssueEstimate`),
-  never from what the page shows or from a move of the card on its way, so they go whether or not
-  the page shows the issue: Undo from the server's answer (`undoMove` of `was`), from the column the
-  server put the card in, Retry from the failed write, from the column it went from. So the server
-  refuses either once someone moved or closed the card since. Only a move the member makes on the
-  board goes from the column the board shows the card in (`seenFrom`). A failed new issue goes again
-  only from its composer, which keeps its title: its notice offers no Retry, the composer sends
-  nothing while a new issue from its column of its board is on its way (`sendingFrom`), and a
-  created issue clears the title only while the composer still holds it (`draftAfterCreate`).
-  `refusal` is the one rule for a write that is not sent: a move made on the board after a failed
-  move of its card (`MoveSkipped`), and a write dropped beside an issue whose earlier write that
-  placed it failed or was saved without its place (`NeighbourNotSaved`, `lostPlace`), an estimate
-  counting when it put a New issue in the backlog. Only a later write of the issue, made before the
-  drop and saved, that set exactly what the drop rests on lets it go (`restores`): a move between
-  two cards for a board drop, and also a placement between two issues for a plan drop. A write to
-  an end and an estimate land where the writes before them leave the end, so they restore nothing.
-  A write to an end, a new issue, and an estimate still go. Every other refusal is the server's,
-  which is never sent again. A write dropped beside a new issue on its way
-  sends the number the server gave it, and so does its Retry after a failure (`retryMove`,
-  `retryPlacement`), which the page makes as the write fails, since the queue lets go of that number
-  once no write is pending.
+  since may have planned it, and sends nothing once a later estimate of the issue was saved, which
+  it would undo (`EstimateOvertaken`). `sentMove`, `sentCreate`, `sentPlacement`, and `sentEstimate`
+  build the request from the write and the keys new issues got, never from a cache: none takes a
+  board or plan, and an end goes as an end, which the server finds. A move the member makes on the
+  board after their own earlier move of the card names that move's column (`MoveOrigin`). Undo and
+  Retry make their write from what their notice names (`IssueMove`, `IssuePlacement`,
+  `IssueEstimate`), never from what the page shows or from a move of the card on its way, so they go
+  whether or not the page shows the issue: Undo from the server's answer (`undoMove` of `was`), from
+  the column the server put the card in, Retry from the failed write, from the column it went from.
+  So the server refuses either once someone moved or closed the card since. Only a move the member
+  makes on the board goes from the column the board shows the card in (`seenFrom`). A failed new
+  issue goes again only from its composer, which keeps its title: its notice offers no Retry, the
+  composer sends nothing while a new issue from its column of its board is on its way
+  (`sendingFrom`), and a created issue clears the title only while the composer still holds it
+  (`draftAfterCreate`). `refusal` is the one rule for a write that is not sent: a move made on the
+  board after a failed move of its card (`MoveSkipped`), and a write dropped beside an issue when a
+  write it rests on failed or was saved without its place (`NeighbourNotSaved`): on a board the last
+  write on its way that put the issue in its column and the last that ranked it there, on a plan the
+  last that ranked it, an estimate ranking only an issue it put in the backlog. A drop rests on no
+  write that failed before it was made, since the page then showed the issue where the writes after
+  it put it. A write to an end, a new issue, and an estimate rest on nothing, so they still
+  go. Every other refusal is the server's, which is never sent again. A write dropped beside a new
+  issue on its way sends the number the server gave it, and so does its Retry after a failure
+  (`retryMove`, `retryPlacement`), which the page makes as the write fails, since the queue lets go
+  of that number once no write is pending.
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
   the board's newest settings, those of the highest version that a read of the board or its plan, or
@@ -173,12 +175,14 @@ major version.
   client knows, and goes on every board and plan by the functions that place an answer (`withCard`,
   `withBoardCard`, `placedPlan`, `withCardPlan`). An estimate sets the points of its issue's plan,
   and gives an issue without one a plan after every plan the client knows (`projectPoints`), as the
-  server ranks it after every plan of the organization. A write that `refusal` refuses does not
-  show, and neither does a move or new issue to a column or repository its board no longer takes,
-  which the server refuses, nor an Undo or Retry from another column than the one the card is in so
-  far. A move from a column its board hides since still shows, found among every issue that shows,
-  since the server takes it. A projected rank is compared only with ranks of the same run. No
-  request, Undo, cache, or held board carries one.
+  server ranks it after every plan of the organization. The views also say which write on its way,
+  as the member made it, put each issue in its column and which ranked it there (`placedBy`), which
+  a drop rests on (`rests`). A write that `refusal` refuses does not show, and neither does a move
+  or new issue to a column or repository its board no longer takes, which the server refuses, nor an
+  Undo or Retry from another column than the one the card is in so far. A move from a column its
+  board hides since still shows, found among every issue that shows, since the server takes it. A
+  projected rank is compared only with ranks of the same run. No request, Undo, cache, or held board
+  carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the
@@ -243,13 +247,14 @@ major version.
   `landingSlot`, not at the pointer. The dividers are sortable items that collisions and keyboard
   moves skip. A new issue on its way is a card that nothing opens or drags.
 - `src/client/plan/plan-view.ts` owns the Plan page's pure logic: its lists (`planLists`), a drop's
-  place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`), what `?item=`
-  names (`findPlanPreview`), the estimate picker's rules (`COMMON_POINTS`, `parsePoints`,
-  `pointsStep`), and what a screen reader hears of an estimate (`estimateSaid`), which the page
-  says from the estimate's outcome in that issue's preview, so the picker and Retry alike are heard.
-  `PlanProperties` in `src/client/plan/PlanProperties.tsx` is the plan's own properties in an
-  issue's preview: for now its estimate. The worker tsconfig includes the client's pure modules so
-  tests can import them.
+  place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`), where a drop
+  with a neighbour on one side only names the end of the backlog, since the page hides no issue
+  beyond it, what `?item=` names (`findPlanPreview`), the estimate picker's rules (`COMMON_POINTS`,
+  `parsePoints`, `pointsStep`), and what a screen reader hears of an estimate (`estimateSaid`),
+  which the page says from the estimate's outcome in that issue's preview, so the picker and Retry
+  alike are heard. `PlanProperties` in `src/client/plan/PlanProperties.tsx` is the plan's own
+  properties in an issue's preview: for now its estimate. The worker tsconfig includes the client's
+  pure modules so tests can import them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
   composes it with the status menu, the pickers, and previous and next; the dashboard's

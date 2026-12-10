@@ -237,33 +237,35 @@ the board.
     will land. One on a board that someone deleted changes nothing; a notice says so, the page shows
     the board missing, and the deleted board's other pages let go of what they had read.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan or
-    at the top with no planned card below it, Move to top or bottom on the Plan page, and Undo of a
-    card without a plan name an end of a list, not a card. The server finds that end when the write
-    comes, however long it waited and wherever in Tabulo the member went meanwhile: on the board
-    the write was made on, as the board is then, among the issues the user can read of every
-    repository it reads, in Done among those closed in its window, and in the backlog among the
-    open issues in no sprint. So the member's writes made before it count, those made after it do
-    not, and so do issues of a repository that a settings save added or that the user could read
-    only since. When a repository of the board fails to list, or needs more than 100 pages, the
-    server cannot tell where the end is: it changes nothing, and a notice says so. A move's or
-    placement's notice offers Retry; a new issue's offers Edit, which takes the member back to its
-    composer, as **Failures** says.
-  - **Failures.** When the server does not save a move or placement of an issue, or an estimate
-    that put it in the backlog, or saves a move without its place in the order, a drop the member
-    made beside that issue is not sent, since the issue may not be where the board showed it. It
-    goes only when a later move of the issue between two cards, made before the drop, was saved,
-    which put the issue in the column and at the place the board showed. A later placement does
-    not, since it leaves the column, and neither does a move to an end or an estimate, since where
-    it lands rests on the writes before it. The dropped card shows where it stays once the earlier
-    write ends, and a notice says it did not move, naming the issue it was placed next to and
-    whether that issue's write failed or was saved without its place. A drop to an end of a column
-    still goes. A move saved without its place keeps its new column, and a notice says that others
-    may see the card elsewhere in the column. A move the member makes on the board while an earlier
-    move of the same card is on its way starts where the earlier move puts the card; when the
-    earlier move is not saved, the later one is not sent, and one notice says why and offers Retry
-    of the later move, unless Forgejo applied the earlier move in part. When Forgejo applied a move
-    only in part, the board reads again every board and plan that a page shows or that a write on
-    its way was made on, before it sends the next write. A move placed beside a card that moved
+    at the top with no planned card below it, Move to top or bottom on the Plan page and a drag to
+    the top or bottom of its backlog, and Undo of a card without a plan name an end of a list, not
+    a card. The server finds that end when the write comes, however long it waited and wherever in
+    Tabulo the member went meanwhile: on the board the write was made on, as the board is then,
+    among the issues the user can read of every repository it reads, in Done among those closed in
+    its window, and in the backlog among the open issues in no sprint. So the member's writes made
+    before it count, those made after it do not, and so do issues of a repository that a settings
+    save added or that the user could read only since. When a repository of the board fails to list,
+    or needs more than 100 pages, the server cannot tell where the end is: it changes nothing, and a
+    notice says so. A move's or placement's notice offers Retry; a new issue's offers Edit, which
+    takes the member back to its composer, as **Failures** says.
+  - **Failures.** A drop beside an issue rests on the member's writes on their way that put that
+    issue where the board showed it when the member made the drop: the last move or new issue that
+    put it in its column, and the last move, placement, or estimate of a New issue that put it at
+    its place in the order. When the server does not save one of those, or saves such a move without
+    its place in the order, the drop is not sent, since the issue may not be where the board showed
+    it. A placement or an estimate rests a drop on the issue's place only, since it does not set the
+    column, and an estimate of a planned issue leaves its place to the writes before it. A write of
+    the issue that failed before the member made the drop counts for nothing, since the board then
+    showed the issue where the writes after it put it. The dropped card shows where it stays once
+    the write it rests on ends, and a notice says it did not move, naming the issue it was placed
+    next to and whether that issue's write failed or was saved without its place. A drop to an end
+    of a column still goes. A move saved without its place keeps its new column, and a notice says
+    that others may see the card elsewhere in the column. A move the member makes on the board while
+    an earlier move of the same card is on its way starts where the earlier move puts the card; when
+    the earlier move is not saved, the later one is not sent, and one notice says why and offers
+    Retry of the later move, unless Forgejo applied the earlier move in part. When Forgejo applied a
+    move only in part, the board reads again every board and plan that a page shows or that a write
+    on its way was made on, before it sends the next write. A move placed beside a card that moved
     since the board read it, by someone else or after the member's own earlier write failed, changes
     nothing: a notice says the board changed before it was saved, and the board reads itself again.
     A write the server refuses is not sent again, and the writes made after it still go. Retry sends
@@ -595,23 +597,25 @@ lists it by the board's newest settings, also before the page shows the issues o
 a settings save added, or that the member could not read when the plan was read: the plan is read
 first. When the server refuses a placement, its issue goes back. A placement of an issue that
 someone closed after the page listed it changes nothing, Retry's included, and the page says the
-issue is closed. A later placement at an end of the backlog still goes to that end; a later drop
-beside an issue whose own placement, board move, or creation failed, whose estimate that put it in
-the backlog failed, or whose move was saved without its place, is not sent, and the page says the
-issue did not move, naming the issue it was placed next to. It goes only when a later placement or
-move of the issue between two issues, made before the drop, was saved, which put the issue where the
-page showed it. A later placement or move to an end, or an estimate, does not, since where it lands
-rests on the writes before it. A failed estimate says so and that the issue keeps the estimate it
-had, or stays New; it offers Retry, which sends the same estimate again, unless the server refused
-it, and says nothing while a later estimate of the same issue is on its way. Retry goes only once
-none of the member's writes of the organization is on its way; until then a notice offers it again,
-as for Undo. It puts the issue in the backlog, and says so, only when the pages show the issue New
-as it goes, or, when no page shows the issue, when the failed estimate put it there. A stored
-estimate takes back an earlier notice that one failed. After a 409 the page reads the plan again and
-says so, and it never sends a refused placement again by itself, because the same placement can
-answer 409 again. A refused placement says nothing while a later placement of the same issue is on
-its way, which decides where the issue ends, and a stored placement takes back an earlier notice
-that its issue did not move, on whichever board's plan either was made.
+issue is closed. A drag to the top or bottom of the backlog, beside an issue on one side only, goes
+to that end, as Move to top or bottom does, since the page hides no issue beyond it, and a later
+placement at an end still goes to that end. A drop beside an issue rests on the member's write on
+its way that put the issue at its place in the backlog when the member made the drop, as on the
+board: its last placement, board move, new issue, or estimate of it while New. When the server does
+not save that write, or saves such a move without its place, the drop is not sent, and the page says
+the issue did not move, naming the issue it was placed next to. A failed estimate says so and that
+the issue keeps the estimate it had, or stays New; it offers Retry, which sends the same estimate
+again, unless the server refused it, and says nothing while a later estimate of the same issue is on
+its way. Retry goes only once none of the member's writes of the organization is on its way; until
+then a notice offers it again, as for Undo. It puts the issue in the backlog, and says so, only when
+the pages show the issue New as it goes, or, when no page shows the issue, when the failed estimate
+put it there. Once a later estimate of the issue was saved, Retry sends nothing, since it would undo
+that estimate, and the page says the issue keeps the later one. A stored estimate takes back every
+earlier notice that one failed, a notice that its Retry waits included. After a 409 the page reads
+the plan again and says so, and it never sends a refused placement again by itself, because the same
+placement can answer 409 again. A refused placement says nothing while a later placement of the same
+issue is on its way, which decides where the issue ends, and a stored placement takes back an
+earlier notice that its issue did not move, on whichever board's plan either was made.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog or on a board, estimating it, or creating it on a board, gives it a plan. Nothing
