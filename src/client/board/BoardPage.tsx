@@ -1,10 +1,4 @@
-import {
-  useIsMutating,
-  useMutation,
-  useMutationState,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query"
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useSearchParams } from "wouter"
 import {
@@ -13,7 +7,6 @@ import {
   DEFAULT_BOARD_ID,
   DEFAULT_BOARD_NAME,
   MAX_BOARDS,
-  type UpdateBoardRequest,
 } from "../../shared/api.ts"
 import {
   createCard,
@@ -57,7 +50,6 @@ import {
   dropColumn,
   placeColumnAsIn,
   toUpdateRequest,
-  withColumnOrder,
 } from "./board-settings.ts"
 import {
   createWrites,
@@ -82,6 +74,7 @@ import {
   panelCards,
   readFilters,
   sameKeys,
+  settingsMutationKey,
   withFilter,
 } from "./board-view.ts"
 import { CardComposer } from "./CardComposer.tsx"
@@ -264,7 +257,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const moving = useIsMutating({ mutationKey: writeKey }) > 0
   // Any settings save of the organization, also one from a dialog that already closed. Only one
   // runs at a time: a second would carry the version the first replaced and answer 409.
-  const settingsKey = [...writeKey, "settings"]
+  const settingsKey = settingsMutationKey(org)
   const savingSettings = useIsMutating({ mutationKey: settingsKey }) > 0
   const settingsSavePending = () => queryClient.isMutating({ mutationKey: settingsKey }) > 0
   const settled = !dragging && !moving
@@ -280,22 +273,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // Every cached board and plan of the organization shows the organization's moves and placements
   // the server has not confirmed yet, for example while offline, from one projection, so they
   // agree on the order of the cards they share. The cache holds the boards as the server has them.
-  // A board that answered 404 is left out, since nothing may act on its last answer.
+  // A board that answered 404 is left out, since nothing may act on its last answer. A settings
+  // save on its way, a column drag's among them, shows by the settings it sends. The cache takes
+  // the server's answer, so a save that fails leaves nothing to put back.
   const { views, writes: queued } = useOrgViews(org)
-  // A settings save of this board on its way shows its column order, as a column drag's does. The
-  // cache takes the server's answer, so a save that fails leaves nothing to put back.
-  const arranging = useMutationState({
-    filters: { mutationKey: settingsKey, status: "pending" },
-    select: (mutation) => mutation.state.variables as UpdateBoardRequest | undefined,
-  }).findLast((request) => request?.board === boardId)
-  const projected = views.boards.get(boardId)
-  const live = useMemo(
-    () =>
-      projected === undefined || arranging === undefined
-        ? projected
-        : withColumnOrder(projected, arranging.columns),
-    [projected, arranging],
-  )
+  const live = views.boards.get(boardId)
   const visible = (card: BoardCard) => matchesFilters(card, boardFilters, viewer.login)
   // Judged on the live board: a held board keeps showing a column that a settings save hid, and
   // with it the composer, which would hold the board for good.

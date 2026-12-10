@@ -1,4 +1,12 @@
-import type { Board, BoardCard, BoardColumn, CardPlan, Plan, SavedBoard } from "../../shared/api.ts"
+import type {
+  Board,
+  BoardCard,
+  BoardColumn,
+  CardPlan,
+  Plan,
+  SavedBoard,
+  UpdateBoardRequest,
+} from "../../shared/api.ts"
 import { optimisticRank, rankOrder } from "../../shared/card-order.ts"
 import {
   listsCard,
@@ -83,7 +91,7 @@ const goneIssues = (reads: OrgReads, newest: ReadonlyMap<string, Read<BoardCard>
   return gone
 }
 
-/** A board's settings as a read of the board or its plan has them. */
+/** A board's settings as a read of the board or its plan, or a save of them, has them. */
 type Settings = {
   readonly saved: SavedBoard
   /** Every column in the board's order, hidden ones included. */
@@ -93,10 +101,22 @@ type Settings = {
 }
 
 /**
+ * `saved` in place of `known`: the columns `known` lays out in the order `saved` stores, and the
+ * failed repositories of `known` that `saved` still names.
+ */
+const savedAs = (known: Settings, saved: SavedBoard): Settings => {
+  const repos = new Set(saved.repos.map((name) => name.toLowerCase()))
+  return {
+    saved,
+    allColumns: columnsInOrder(known.allColumns, saved.columns),
+    failedRepos: known.failedRepos.filter((failure) => repos.has(failure.repo.toLowerCase())),
+  }
+}
+
+/**
  * Each board's newest settings, by board id: those with the highest version that a read of the
  * board or its plan, or the answer to a save of them, has. A tie keeps the board's read. Saved
- * settings lay out the columns of the newest read by their order, and keep its failed repositories
- * that they still name.
+ * settings lay out the columns of the newest read (`savedAs`).
  */
 const newestSettings = (reads: OrgReads) => {
   const newest = new Map<string, Settings>()
@@ -114,13 +134,7 @@ const newestSettings = (reads: OrgReads) => {
   }
   for (const [id, { data: saved }] of reads.saved) {
     const read = newest.get(id)
-    if (read === undefined) continue
-    const repos = new Set(saved.repos.map((name) => name.toLowerCase()))
-    take(id, {
-      saved,
-      allColumns: columnsInOrder(read.allColumns, saved.columns),
-      failedRepos: read.failedRepos.filter((failure) => repos.has(failure.repo.toLowerCase())),
-    })
+    if (read !== undefined) take(id, savedAs(read, saved))
   }
   return newest
 }
@@ -188,6 +202,10 @@ const projectedRank = (
 
 type Projecting = {
   readonly plans: Map<string, CardPlan | null>
+  /** Every issue that shows, as the writes so far leave it. */
+  readonly cards: Map<string, BoardCard>
+  /** Each board's settings, as the saves so far leave them. */
+  readonly settings: Map<string, Settings>
   readonly boards: Map<string, Board>
   readonly lists: Map<string, Plan>
 }
@@ -200,8 +218,9 @@ const rankedIn = (plans: ReadonlyMap<string, CardPlan | null>, key: string | nul
 }
 
 /** Puts `card` on every board and plan as the server's answer will (`withCard`, `withBoardCard`). */
-const placeCard = ({ plans, boards, lists }: Projecting, card: BoardCard) => {
+const placeCard = ({ plans, cards, boards, lists }: Projecting, card: BoardCard) => {
   plans.set(card.key, card.plan)
+  cards.set(card.key, card)
   for (const [id, board] of boards) boards.set(id, withCard(board, card))
   for (const [id, plan] of lists) lists.set(id, withBoardCard(plan, card))
 }
@@ -264,7 +283,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
  * every plan, and its plan placed on every plan and board as the server's answer will be
  * (`placedPlan`, `withCardPlan`).
  */
-const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrite) => {
+const projectPlacement = ({ plans, cards, boards, lists }: Projecting, write: PlaceWrite) => {
   const madeOn = lists.get(write.board)
   const place = madeOn === undefined ? undefined : resolvePlace(madeOn, write.placement)
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
@@ -283,8 +302,36 @@ const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrit
     epic: item.plan?.epic ?? null,
   }
   plans.set(item.key, plan)
+  cards.set(item.key, { ...(cards.get(item.key) ?? item), plan })
   for (const [id, list] of lists) lists.set(id, placedPlan(list, { key: item.key, plan }))
   for (const [id, board] of boards) boards.set(id, withCardPlan(board, item.key, plan))
+}
+
+/**
+ * A save of a board's settings, where the member made it among the writes: from then on the board
+ * and its plan show by the settings it sends, as its answer will have them, and every issue as the
+ * writes before it leave it goes where they place it. A save that names another version than the
+ * board's settings so far changes nothing, since the server refuses it.
+ */
+const projectSave = (projecting: Projecting, request: UpdateBoardRequest) => {
+  const { settings, cards, boards, lists } = projecting
+  const known = settings.get(request.board)
+  if (known === undefined || known.saved.version !== request.version) return
+  const saved = {
+    ...known.saved,
+    name: request.name,
+    repos: request.repos,
+    unreadableRepos: request.dropUnreadable ? 0 : known.saved.unreadableRepos,
+    columns: request.columns,
+    hidden: request.hidden,
+    version: request.version + 1,
+  }
+  const next = savedAs(known, saved)
+  settings.set(request.board, next)
+  const board = boards.get(request.board)
+  if (board !== undefined) boards.set(request.board, withCards(boardWith(board, next), cards))
+  const plan = lists.get(request.board)
+  if (plan !== undefined) lists.set(request.board, withBoardCards(planWith(plan, next), cards))
 }
 
 /**
@@ -296,16 +343,17 @@ const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrit
  * its plan show by the board's newest settings that a read of either, or the answer to a save,
  * has: its repositories, its columns, and those it hides, so a write the member makes goes where
  * those settings show, and a write made before them that they no longer take is refused
- * (`refusal`). Each read keeps the settings it was listed under, which say what it lists: a board
- * read lists the open and recently closed issues of its repositories in the columns it shows, a
- * plan read the open issues of its repositories. So a write resolves its place only from a read of
- * the board or plan it was made on that was listed under the newest settings (`covers`), and when
- * its turn comes and that read is older, its board or plan is read first. Each issue shows on every
- * board and plan as the newest read that lists it has it, by the rules that place an answer
- * (`withCards`, `withBoardCards`): its fields, its plan, its column, and whether a board or plan
- * shows it at all. An issue that a newer read leaves out, though that read would show it as the
- * newest read that lists it has it, shows nowhere until a read lists it: someone moved or closed it
- * since, and no read has shown where it went, so no write names it as a neighbour.
+ * (`refusal`). A save of them on its way shows from where the member made it among the writes
+ * (`projectSave`). Each read keeps the settings it was listed under, which say what it lists: a
+ * board read lists the open and recently closed issues of its repositories in the columns it
+ * shows, a plan read the open issues of its repositories. So a write resolves its place only from a
+ * read of the board or plan it was made on that was listed under the newest settings (`covers`),
+ * and when its turn comes and that read is older, its board or plan is read first. Each issue shows on every board and plan as the newest read that lists it has it, by
+ * the rules that place an answer (`withCards`, `withBoardCards`): its fields, its plan, its column,
+ * and whether a board or plan shows it at all. An issue that a newer read leaves out, though that
+ * read would show it as the newest read that lists it has it, shows nowhere until a read lists it:
+ * someone moved or closed it since, and no read has shown where it went, so no write names it as a
+ * neighbour.
  *
  * Then each write in turn names its neighbours on the board or plan it was made on, as the writes
  * before it leave it, and is ranked once among every plan the client knows, as the server ranks
@@ -340,13 +388,23 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     lists.set(id, withBoardCards(plan, shown))
   }
   const plans = new Map([...newest].map(([key, { data }]) => [key, data.plan] as const))
-  const projecting = { plans, boards, lists }
-  for (const made of queue.pending) {
+  const projecting = { plans, cards: new Map(shown), settings, boards, lists }
+  const saves = [...queue.saving]
+  /** Shows the saves the member made before the first `count` writes. */
+  const saveBefore = (count: number) => {
+    while (saves[0] !== undefined && saves[0].after <= count) {
+      projectSave(projecting, saves[0].request)
+      saves.shift()
+    }
+  }
+  for (const [index, made] of queue.pending.entries()) {
+    saveBefore(index)
     if (refusal(made, queue, boards) !== undefined) continue
     const write = withSavedKeys(made, queue.created)
     if (write._tag === "Move") projectMove(projecting, write)
     else if (write._tag === "Create") projectCreate(projecting, write)
     else projectPlacement(projecting, write)
   }
+  saveBefore(queue.pending.length)
   return { boards: projecting.boards, plans: projecting.lists }
 }

@@ -10,12 +10,14 @@ import type {
   BoardCard,
   CreateCardRequest,
   CreateCardResult,
+  DeleteBoardRequest,
   MoveCardRequest,
   MoveCardResult,
   PlaceIssueRequest,
   Plan,
   PlanResult,
   SavedBoard,
+  UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { isNotFound, RequestFailed } from "../api.ts"
 import {
@@ -35,6 +37,7 @@ import {
   moveMutationKey,
   replaceCard,
   savedBoardQueryKey,
+  settingsMutationKey,
   withCard,
   withCardPlan,
 } from "./board-view.ts"
@@ -48,6 +51,7 @@ import {
   PlaceSkipped,
   type PlaceWrite,
   refusal,
+  type SettingsSave,
   sentCreate,
   sentMove,
   sentPlacement,
@@ -230,13 +234,19 @@ const isOrgWrite = (variables: unknown): variables is OrgWrite => {
 /** The organization's writes as the mutation cache holds them, in the order the member made them. */
 export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const pending: Array<OrgWrite> = []
+  const saving: Array<SettingsSave> = []
   const failed = new Map<OrgWrite, Error>()
   const unplaced: Array<OrgWrite> = []
   const created = new Map<string, string>()
-  for (const { state } of queryClient
+  const settings = hashKey(settingsMutationKey(org))
+  for (const { options, state } of queryClient
     .getMutationCache()
     .findAll({ mutationKey: boardWriteKey(org) })) {
     const { variables: write, status, error } = state
+    const key = options.mutationKey
+    if (status === "pending" && key !== undefined && hashKey(key) === settings) {
+      saving.push({ request: write as UpdateBoardRequest, after: pending.length })
+    }
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
     if (status === "error" && error !== null) failed.set(write, error)
@@ -246,7 +256,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     if (write._tag === "Create" && answer.card !== undefined)
       created.set(write.key, answer.card.key)
   }
-  return { pending, failed, unplaced, created }
+  return { pending, saving, failed, unplaced, created }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -407,6 +417,35 @@ export const placeWrites = (
     if (request === undefined) throw new PlaceSkipped()
     return send(request)
   },
+})
+
+/**
+ * What every save of a board's settings shares, a column drag's among them: it goes in the
+ * organization's one queue with its moves, new issues, and placements, so a write the member makes
+ * after it is sent once its answer is stored (`storeSavedBoard`, in the page's `onSuccess`) and
+ * resolves its place by the saved settings, or by the stored ones when the save fails. While it
+ * waits, every view of the board shows by the settings it sends (`project`).
+ */
+export const settingsWrites = (
+  org: string,
+  send: (request: UpdateBoardRequest) => Promise<SavedBoard>,
+) => ({
+  mutationKey: settingsMutationKey(org),
+  scope: placeScope(org),
+  mutationFn: send,
+})
+
+/**
+ * What every deletion of a board shares: it goes in the organization's one queue, after the writes
+ * the member made on the board before it.
+ */
+export const boardDeletes = (
+  org: string,
+  send: (request: DeleteBoardRequest) => Promise<void>,
+) => ({
+  mutationKey: [...boardWriteKey(org), "delete"],
+  scope: placeScope(org),
+  mutationFn: send,
 })
 
 /**

@@ -6,6 +6,7 @@ import type {
   PlaceIssueRequest,
   Plan,
   PlanItem,
+  UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { type Placement, placeRequest } from "../plan/plan-view.ts"
 import { type CardMove, isNewIssue, movePlace, NEW_ISSUE_PREFIX, plannedEnd } from "./board-view.ts"
@@ -19,10 +20,18 @@ import { type CardMove, isNewIssue, movePlace, NEW_ISSUE_PREFIX, plannedEnd } fr
  */
 export type OrgWrite = MoveWrite | CreateWrite | PlaceWrite
 
+/** A save of a board's settings on its way, which the member made after the first `after` writes. */
+export type SettingsSave = { readonly request: UpdateBoardRequest; readonly after: number }
+
 /** The organization's writes as the client holds them. */
 export type OrgQueue = {
   /** The writes on their way, in the order the member made them. */
   readonly pending: ReadonlyArray<OrgWrite>
+  /**
+   * The saves of board settings on their way, in the order the member made them, each after the
+   * writes of `pending` that the member made before it.
+   */
+  readonly saving: ReadonlyArray<SettingsSave>
   /** The writes that ended without being saved, with why. */
   readonly failed: ReadonlyMap<OrgWrite, Error>
   /** The moves and new issues that were saved without their place in the order. */
@@ -33,6 +42,7 @@ export type OrgQueue = {
 
 export const NO_WRITES: OrgQueue = {
   pending: [],
+  saving: [],
   failed: new Map(),
   unplaced: [],
   created: new Map(),

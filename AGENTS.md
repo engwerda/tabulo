@@ -122,9 +122,11 @@ major version.
   way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
   the board's newest settings, those of the highest version that a read of the board or its plan, or
   the server's answer to a save of them, has (`newestSettings`): repositories, columns, hidden
-  columns, and failed repositories. So the composer offers those repositories, and the settings
-  dialog starts from them. Each read keeps the settings it was listed under, which say what it
-  lists: a board read the open and recently closed issues of its repositories in the columns it
+  columns, and failed repositories. A settings save on its way, a column drag's among them, shows
+  from where the member made it among the writes, by the settings it sends, when it names the
+  version the board has so far (`projectSave`). So the composer offers those repositories, and the
+  settings dialog starts from them. Each read keeps the settings it was listed under, which say what
+  it lists: a board read the open and recently closed issues of its repositories in the columns it
   shows, a plan read the open issues of its repositories. A write resolves its place only from a
   read of the board or plan it was made on that was listed under the board's newest settings
   (`covers`); when its turn comes and that read is older, `readCovering` in `board-sync.ts` reads
@@ -156,18 +158,21 @@ major version.
   count (`storeComment`) too, in `onSuccess`, before the next write starts, since every board and
   plan shows an issue as its newest read has it. Moves, new issues, and placements start again the
   reads in flight, whose answers predate the write. `editCached` keeps a cache's `dataUpdatedAt`, so
-  the newest read stays known. A settings save stores the server's answer apart from the board's
-  read (`storeSavedBoard`, `savedBoardQueryKey`), so the read keeps the settings it was listed
-  under. A column drag edits no cache: the board shows the order of a settings save on its way until
-  the answer comes.
-- `moveWrites`, `createWrites`, and `placeWrites` in `board-sync.ts` share one mutation scope per
-  organization (`placeScope`, whatever the spelling of its name), so the writes reach the server
-  one at a time in the order made. `orgQueue` reads them from the mutation cache, which keeps
-  each one that ended, and how, until no write of the organization is pending (`KEPT_WRITES`),
-  however long a write waits; `syncBoardsWithWrites` then lets them go. Undo and its Retry start
-  only once no write is pending (`undoWhenSaved`). After a move that Forgejo applied in part,
-  `moveWrites` reads again, before the next write, each cached board and plan that a page shows or
-  that a write on its way was made on. The others read themselves when a page shows them.
+  the newest read stays known. A settings save, a column drag's among them, stores the server's
+  answer apart from the board's read (`storeSavedBoard`, `savedBoardQueryKey`) in `onSuccess`,
+  before the next write starts, so the read keeps the settings it was listed under, and a write made
+  after the save resolves its place by the saved settings, or by the stored ones when the save
+  fails. No settings save edits a cache while it is on its way; `project` shows it.
+- `moveWrites`, `createWrites`, `placeWrites`, `settingsWrites`, and `boardDeletes` in
+  `board-sync.ts` share one mutation scope per organization (`placeScope`, whatever the spelling of
+  its name), so the writes reach the server one at a time in the order made. `orgQueue` reads from
+  the mutation cache the settings saves on their way, and the moves, new issues, and placements, of
+  which the cache keeps each one that ended, and how, until no write of the organization is pending
+  (`KEPT_WRITES`), however long a write waits; `syncBoardsWithWrites` then lets them go. Undo and
+  its Retry start only once no write is pending (`undoWhenSaved`). After a move that Forgejo
+  applied in part, `moveWrites` reads again, before the next write, each cached board and plan that
+  a page shows or that a write on its way was made on. The others read themselves when a page shows
+  them.
 - `src/client/board/card-notices.tsx` owns what the board says about a move or new issue that is
   saved or not.
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their

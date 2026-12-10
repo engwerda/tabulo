@@ -33,6 +33,9 @@ export const boardWriteKey = (org: string) => ["board-write", org.toLowerCase()]
 
 export const moveMutationKey = (org: string) => [...boardWriteKey(org), "move"] as const
 
+/** The mutation key of an organization's settings saves, a column drag's among them. */
+export const settingsMutationKey = (org: string) => [...boardWriteKey(org), "settings"] as const
+
 /** Every card of a column in the organization's one order. */
 export const columnCards = (cards: ReadonlyArray<BoardCard>, column: string) =>
   cards.filter((card) => card.column === column).sort(compareCardOrder)

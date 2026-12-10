@@ -1443,12 +1443,13 @@ describe("a write made on a board whose listing is older than its newest setting
     const narrow = await boardOver("Mobile", ["mobile"])
     await client.readBoard("default")
     await client.readBoard(narrow)
-    await client.saveSettings(narrow, { repos: ["mobile", "web"] })
+    client.saveSettings(narrow, { repos: ["mobile", "web"] })
+    expect(await client.step()).toMatchObject(fulfilled)
     expect(client.views().boards.get(narrow)?.board.repos).toEqual(["mobile", "web"])
     client.create(narrow, { repo: "mobile", title: "First on the wider board", column: "todo" })
 
     expect(await client.step()).toMatchObject(fulfilled)
-    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/web#59" })
+    expect(client.sent[1]?.body).toMatchObject({ beforeKey: "acme/web#59" })
     expect(column(await client.fetchBoard(narrow))).toEqual(["mobile#61", "web#59", "mobile#60"])
   })
 
@@ -1471,11 +1472,11 @@ describe("a write made on a board whose listing is older than its newest setting
       afterKey: null,
       beforeKey: "acme/web#59",
     })
-    await client.saveSettings(narrow, { repos: ["mobile", "web"] })
+    client.saveSettings(narrow, { repos: ["mobile", "web"] })
     client.create(narrow, { repo: "mobile", title: "First on the wider board", column: "todo" })
 
-    expect(await client.step()).toMatchObject(fulfilled)
-    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/web#58" })
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    expect(client.sent[1]?.body).toMatchObject({ beforeKey: "acme/web#58" })
     expect(column(await client.fetchBoard(narrow))).toEqual([
       "mobile#61",
       "web#58",
@@ -1539,12 +1540,122 @@ describe("a write made on a board whose listing is older than its newest setting
     const narrow = await boardOver("Mobile", ["mobile"])
     await client.readBoard(narrow)
     await client.readPlan(narrow)
-    await client.saveSettings(narrow, { repos: ["mobile", "web"] })
+    client.saveSettings(narrow, { repos: ["mobile", "web"] })
     client.place(narrow, { key: "acme/mobile#45", target: { _tag: "End", end: "top" } })
 
-    expect(await client.step()).toMatchObject(fulfilled)
-    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/web#5" })
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    expect(client.sent[1]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/web#5" })
     expect(backlogOf(await client.fetchPlan(narrow))).toEqual(["mobile#45", "web#5", "mobile#46"])
+  })
+})
+
+describe("a write made after a settings save on its way", () => {
+  it("goes first on the board the save widened, once the save is stored", async () => {
+    // Round 13: offline, on a board over mobile, the member added web in its settings and closed
+    // the dialog while the save waited, then created an issue in Todo. On reconnect the new issue
+    // went beside the save, before mobile#53, so behind web#59.
+    const { client, boardOver, order } = await session([
+      repo("mobile", MOBILE, [issue("mobile", 53)]),
+      repo("web", WEB, [issue("web", 57), issue("web", 59)]),
+    ])
+    await order(["acme/web#59", "acme/mobile#53", "acme/web#57"])
+    const narrow = await boardOver("Expand offline board", ["mobile"])
+    await client.readBoard("default")
+    await client.readBoard(narrow)
+    client.saveSettings(narrow, { repos: ["mobile", "web"] })
+    // The board shows by the settings the save sends while it waits.
+    expect(client.views().boards.get(narrow)?.board.repos).toEqual(["mobile", "web"])
+    expect(column(client.views().boards.get(narrow))).toEqual(["web#59", "mobile#53", "web#57"])
+    client.create(narrow, {
+      repo: "mobile",
+      title: "Put this first on the expanded board",
+      column: "todo",
+    })
+
+    expect(await client.online()).toMatchObject([fulfilled, fulfilled])
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/boards/update", "/api/board/issues"])
+    expect(client.sent[1]?.body).toMatchObject({ repo: "mobile", beforeKey: "acme/web#59" })
+    expect(column(await client.fetchBoard(narrow))).toEqual([
+      "mobile#54",
+      "web#59",
+      "mobile#53",
+      "web#57",
+    ])
+  })
+
+  it("sends no new issue in a repository the save took off, and says why", async () => {
+    // Round 13: offline, the member put web in place of mobile and closed the dialog while the
+    // save waited. A new issue made in mobile, as the composer offered before the save, was
+    // created on reconnect where the board cannot show it.
+    const { client, boardOver } = await session([
+      repo("mobile", MOBILE, [issue("mobile", 61)]),
+      repo("web", WEB, [issue("web", 5)]),
+    ])
+    const narrow = await boardOver("Offline repo switch", ["mobile"])
+    await client.readBoard(narrow)
+    client.saveSettings(narrow, { repos: ["web"] })
+    // While the save waits, the board shows web, so its composer offers web.
+    expect(client.views().boards.get(narrow)?.board.repos).toEqual(["web"])
+    client.create(narrow, {
+      repo: "mobile",
+      title: "Review reconnect with saved repositories",
+      column: "todo",
+    })
+
+    const [saved, created] = await client.online()
+    expect(saved).toMatchObject(fulfilled)
+    expect(created).toMatchObject({ status: "rejected", reason: expect.any(OffBoard) })
+    expect((created as { reason: Error }).reason.message).toBe("The board no longer shows mobile")
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/boards/update"])
+    expect(column(await client.fetchBoard(narrow))).toEqual(["web#5"])
+  })
+
+  it("resolves against the stored settings when the save fails", async () => {
+    const { client, boardOver } = await session([
+      repo("mobile", MOBILE, [issue("mobile", 61)]),
+      repo("web", WEB, [issue("web", 5)]),
+    ])
+    const narrow = await boardOver("Offline repo switch", ["mobile"])
+    await client.readBoard(narrow)
+    client.saveSettings(narrow, { repos: ["web"] })
+    client.create(narrow, { repo: "web", title: "Made on web", column: "todo" })
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(client.views().boards.get(narrow)?.board.repos).toEqual(["mobile"])
+    const created = await client.step()
+    expect(created).toMatchObject({ status: "rejected", reason: expect.any(OffBoard) })
+    expect((created as { reason: Error }).reason.message).toBe("The board no longer shows web")
+    expect(client.sent).toEqual([])
+  })
+
+  it("leaves a new issue made before the save on every board that shows its repository", async () => {
+    const { client, boardOver } = await session([
+      repo("mobile", MOBILE, [issue("mobile", 61)]),
+      repo("web", WEB, [issue("web", 5)]),
+    ])
+    const narrow = await boardOver("Offline repo switch", ["mobile"])
+    await client.readBoard("default")
+    await client.readBoard(narrow)
+    client.create(narrow, { repo: "mobile", title: "Made before the save", column: "todo" })
+    client.saveSettings(narrow, { repos: ["web"] })
+    const made = (board: Board | undefined) =>
+      board?.cards.filter((card) => card.title === "Made before the save").map((card) => card.repo)
+    expect(made(client.views().boards.get(narrow))).toEqual([])
+    expect(made(client.views().boards.get("default"))).toEqual(["mobile"])
+
+    expect(await client.online()).toMatchObject([fulfilled, fulfilled])
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/issues", "/api/boards/update"])
+  })
+
+  it("deletes a board only after the writes made before the deletion", async () => {
+    const { client, boardOver } = await session([repo("mobile", MOBILE, [issue("mobile", 61)])])
+    const narrow = await boardOver("Short lived", ["mobile"])
+    await client.readBoard(narrow)
+    client.create(narrow, { repo: "mobile", title: "Made before the deletion", column: "todo" })
+    client.deleteBoard(narrow)
+
+    expect(await client.online()).toMatchObject([fulfilled, fulfilled])
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/issues", "/api/boards/delete"])
   })
 })
 
@@ -1570,9 +1681,17 @@ describe("a column drag on a board whose newer column order only the Plan page r
     const order = (board: Board | undefined) => board?.allColumns.map((each) => each.key)
     expect(order(client.views().boards.get(scope))).toEqual([second, first, ...rest])
 
-    // The member drops the first column they see after the second.
-    const status = await client.arrangeColumns(scope, (draft) => dropColumn(draft, second, first))
-    expect(status).toBe(200)
+    // The member drops the first column they see after the second, which the board and its plan
+    // show while the save waits.
+    client.arrangeColumns(scope, (draft) => dropColumn(draft, second, first))
+    expect(order(client.views().boards.get(scope))).toEqual([first, second, ...rest])
+    expect(
+      client
+        .views()
+        .plans.get(scope)
+        ?.columns.map((each) => each.key),
+    ).toEqual([first, second, ...rest])
+    expect(await client.step()).toMatchObject(fulfilled)
     expect(order(client.views().boards.get(scope))).toEqual([first, second, ...rest])
     expect(order(await client.fetchBoard(scope))).toEqual([first, second, ...rest])
     // The board's read keeps the settings it was listed under until the board is read again.

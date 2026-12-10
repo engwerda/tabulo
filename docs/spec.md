@@ -203,24 +203,27 @@ the board.
     Until then a notice offers Undo again: it says the board is still being saved, or, offline,
     that Undo works once the member is back online and the board is saved.
   - **Writes on their way.** The board sends a member's moves and new issues one at a time with
-    their Plan page placements, in the order the member made them. Until the server answers, every
-    board and plan of the organization that the page holds shows them as it will show the answers,
-    in the same order on every board and plan: a moved card in its column on a board that shows
-    that column and its repository, also one that did not show the card before, and off a board
-    that hides the column. A new issue on its way shows first in its column, marked Saving, and
-    nothing opens, moves, or changes it until the server answers with its number; a card dropped
-    beside it lands beside the issue it becomes. A board whose read of a repository failed shows
-    no card of it until a read succeeds. A drop on any board or plan saves what the member saw.
+    their Plan page placements, saves of board settings, and deletions of boards, in the order the
+    member made them. Until the server answers, every board and plan of the organization that the
+    page holds shows them as it will show the answers, in the same order on every board and plan: a
+    moved card in its column on a board that shows that column and its repository, also one that did
+    not show the card before, and off a board that hides the column. A new issue on its way shows
+    first in its column, marked Saving, and nothing opens, moves, or changes it until the server
+    answers with its number; a card dropped beside it lands beside the issue it becomes. A board
+    whose read of a repository failed shows no card of it until a read succeeds. A drop on any board
+    or plan saves what the member saw.
   - **Newest reads.** Every board and plan shows an issue as the newest read of it has it, also
     one that another page made: its column, its labels, whether it is open, and its place in the
     order. When a newer read leaves out an issue that it would show where the other pages have it,
     someone moved or closed it, and it shows on no board or plan until a read shows where it went.
-  - **Newest settings.** A board and its plan show by the newest settings of the board that the
-    page has read, on the board or on the Plan page: its repositories, its columns, and those it
-    hides. The new-issue composer offers those repositories. A move or new issue that the member
-    made before a settings save, in a repository the board no longer reads or to a column it no
-    longer shows when its turn comes, is not sent, and a notice says what the board no longer
-    shows.
+  - **Newest settings.** A board and its plan show by the newest settings of the board that the page
+    has read, on the board or on the Plan page: its repositories, its columns, and those it hides.
+    While the member's save of the settings is on its way, the board and its plan show by the
+    settings it sends. The new-issue composer offers those repositories. A move or new issue goes by
+    the board's settings when its turn comes: one made after a settings save goes once the save is
+    answered, by the saved settings, or by the settings before it when the save fails. One in a
+    repository the board no longer reads or to a column it no longer shows then is not sent, and a
+    notice says what the board no longer shows.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan, and
     Undo of a card without a plan go to the end of the column as the server has it when they are
     sent, however long they wait and wherever in Tabulo the member goes meanwhile. So the member's

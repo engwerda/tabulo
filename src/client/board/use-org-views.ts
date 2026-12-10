@@ -27,6 +27,11 @@ const sameItems = <A>(a: ReadonlyArray<A>, b: ReadonlyArray<A>) =>
 
 const sameQueue = (a: OrgQueue, b: OrgQueue) =>
   sameItems(a.pending, b.pending) &&
+  a.saving.length === b.saving.length &&
+  a.saving.every(
+    (save, index) =>
+      save.request === b.saving[index]?.request && save.after === b.saving[index]?.after,
+  ) &&
   sameItems([...a.failed].flat(), [...b.failed].flat()) &&
   sameItems(a.unplaced, b.unplaced) &&
   sameItems([...a.created].flat(), [...b.created].flat())

@@ -19,6 +19,7 @@ import {
   toUpdateRequest,
 } from "../src/client/board/board-settings.ts"
 import {
+  boardDeletes,
   createWrites,
   keepBoardReads,
   moveWrites,
@@ -27,6 +28,7 @@ import {
   orgViews,
   pendingWrites,
   placeWrites,
+  settingsWrites,
   storeBoardCard,
   storePlacement,
   storeSavedBoard,
@@ -58,6 +60,7 @@ import {
   Board,
   type BoardCard,
   CreateCardResult,
+  type DeleteBoardRequest,
   MoveCardResult,
   Plan,
   PlanResult,
@@ -126,7 +129,8 @@ export type ViewId = { readonly kind: "board" | "plan"; readonly board: string }
  * as its page does, through the query cache, and so does every read that the board writes' sync
  * starts: each takes the worker's answer when it starts and holds it until `land` lets it land.
  * Writes wait, as they do offline, until `step` lets the next one go, which then resolves what it
- * sends from the caches and sends it, or until `fail` lets it go to a request that answers 502. No
+ * sends from the caches and sends it, until `fail` lets it go to a request that answers 502, or
+ * until `online` lets every one go at once, as TanStack Query does when the browser is back. No
  * page observes a write once it is made, as when the member made another or left the page, so
  * TanStack Query collects a write that ended once `passTime` passes its gcTime, and so a board or
  * plan that no page shows, as it does in a browser, unless Tabulo keeps it.
@@ -290,6 +294,15 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult), reads),
     onSuccess: ({ card }: CreateCardResult) => storeBoardCard(queryClient, org, card),
   }
+  const saveRequest = sending("/api/boards/update", SavedBoardResult)
+  const settings = {
+    ...settingsWrites(org, async (request) => (await saveRequest(request)).board),
+    onSuccess: (saved: SavedBoard) => storeSavedBoard(queryClient, org, saved),
+  }
+  const deleteRequest = sending("/api/boards/delete", Schema.Unknown)
+  const deletes = boardDeletes(org, async (request: DeleteBoardRequest) => {
+    await deleteRequest(request)
+  })
 
   const views = () => orgViews(queryClient, org)
   /** The boards and plans as the server answered them, which a write resolves its place from. */
@@ -370,39 +383,28 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
   }
 
   /**
-   * Saves `change` to the settings of `board` as its settings dialog does, from the board as it
-   * shows now, and stores the server's answer as the dialog does.
+   * A save of `change` to the settings of `board`, made as its settings dialog makes it from the
+   * board as it shows now, and queued behind the writes on their way. The dialog stores the
+   * server's answer.
    */
-  const saveSettings = async (
+  const saveSettings = (
     board: string,
     change: Partial<Pick<UpdateBoardRequest, "repos" | "columns" | "hidden">>,
-  ): Promise<SavedBoard> => {
+  ): UpdateBoardRequest => {
     const shown = shownBoard(board)
-    const request = { ...toUpdateRequest(org, shown, draftOf(shown)), ...change }
-    const response = await postJson(call, cookie, "/api/boards/update", request)
-    if (response.status !== 200) throw new Error(`the settings save answered ${response.status}`)
-    const saved = Schema.decodeUnknownSync(SavedBoardResult)(await response.json()).board
-    storeSavedBoard(queryClient, org, saved)
-    return saved
+    return enqueue(settings, { ...toUpdateRequest(org, shown, draftOf(shown)), ...change })
   }
 
-  /**
-   * A column drag on `board` as it shows now, as the board makes it, whose save the server answers
-   * with the status it gives; the board stores the settings of a save that succeeds.
-   */
-  const arrangeColumns = async (board: string, arrange: (draft: BoardDraft) => BoardDraft) => {
+  /** A column drag on `board` as it shows now, whose save the board makes as a settings save. */
+  const arrangeColumns = (board: string, arrange: (draft: BoardDraft) => BoardDraft) => {
     const save = columnSave(org, shownBoard(board), arrange)
     if (save === undefined) throw new Error(`the drag on ${board} moves no column`)
-    const response = await postJson(call, cookie, "/api/boards/update", save.request)
-    if (response.status === 200) {
-      storeSavedBoard(
-        queryClient,
-        org,
-        Schema.decodeUnknownSync(SavedBoardResult)(await response.json()).board,
-      )
-    }
-    return response.status
+    return enqueue(settings, save.request)
   }
+
+  /** A deletion of `board`, made from its settings dialog as the board shows now. */
+  const deleteBoard = (board: string): DeleteBoardRequest =>
+    enqueue(deletes, { org, board, version: shownBoard(board).board.version })
 
   /** A new issue made with the composer of a column on `board` as it shows now. */
   const create = (
@@ -438,6 +440,19 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     await answered()
     return settled
   }
+  /**
+   * Lets every write that waits go at once, as TanStack Query resumes every paused write when the
+   * browser is back online, and answers how each ended, in the order made, once the reads they
+   * started have answers.
+   */
+  const online = async () => {
+    const waiting = queue.slice(next)
+    next = queue.length
+    for (const { write } of waiting) gates.get(write)?.resolve()
+    const ended = await Promise.all(waiting.map(({ result }) => result))
+    await answered()
+    return ended
+  }
   /** Lets every write go, in turn. */
   const settle = async () => {
     const ended: Array<Settled> = []
@@ -469,8 +484,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     create,
     saveSettings,
     arrangeColumns,
+    deleteBoard,
     step,
     fail,
+    online,
     settle,
     waiting,
     queued,
