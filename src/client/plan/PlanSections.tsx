@@ -25,12 +25,20 @@ import {
 } from "@dnd-kit/sortable"
 import { type FocusEvent, type ReactNode, useRef, useState } from "react"
 import type { BoardColumn, Plan, PlanItem } from "../../shared/api.ts"
+import { isNewIssue } from "../board/writes.ts"
 import { previewSection } from "../issue/use-issue-preview.tsx"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
 import { cardClass } from "../ui/primitives.tsx"
 import { useFocusFollows } from "../ui/use-focus-follows.ts"
-import { OverlayRow, PLAN_ROWS, type RowActions, rowOf, SortableRow } from "./PlanRow.tsx"
+import {
+  NewIssueRow,
+  OverlayRow,
+  PLAN_ROWS,
+  type RowActions,
+  rowOf,
+  SortableRow,
+} from "./PlanRow.tsx"
 import {
   dropIndex,
   dropNeighbours,
@@ -275,7 +283,10 @@ export const PlanSections = ({
   const freshShown = lists.fresh.filter((item) => item.key !== arriving?.key)
   const inBacklog = (id: UniqueIdentifier) => id === BACKLOG || backlogShown.includes(String(id))
   const stops: Record<PlanListId, string | undefined> = {
-    backlog: tabStop(backlogShown, lastFocused.backlog),
+    backlog: tabStop(
+      backlogShown.filter((key) => !isNewIssue(key)),
+      lastFocused.backlog,
+    ),
     fresh: tabStop(
       freshShown.map((item) => item.key),
       lastFocused.fresh,
@@ -409,24 +420,27 @@ export const PlanSections = ({
     )
   }
 
-  const row = (item: PlanItem, list: PlanListId, index: number, count: number) => (
-    <SortableRow
-      key={item.key}
-      org={plan.org}
-      item={item}
-      list={list}
-      column={columns.get(item.column)}
-      showRepo={showRepo}
-      arrangeable={arrangeable}
-      first={index === 0}
-      last={index === count - 1}
-      selected={selectedKey === item.key}
-      saving={saving.has(item.key)}
-      landed={landed === item.key}
-      tabbable={stops[list] === item.key}
-      actions={actions}
-    />
-  )
+  const row = (item: PlanItem, list: PlanListId, index: number, count: number) =>
+    isNewIssue(item.key) ? (
+      <NewIssueRow key={item.key} item={item} showRepo={showRepo} />
+    ) : (
+      <SortableRow
+        key={item.key}
+        org={plan.org}
+        item={item}
+        list={list}
+        column={columns.get(item.column)}
+        showRepo={showRepo}
+        arrangeable={arrangeable}
+        first={index === 0}
+        last={index === count - 1}
+        selected={selectedKey === item.key}
+        saving={saving.has(item.key)}
+        landed={landed === item.key}
+        tabbable={stops[list] === item.key}
+        actions={actions}
+      />
+    )
   const backlogRows = backlogShown.flatMap((key) => itemsByKey.get(key) ?? [])
   const activeItem = activeKey === null ? undefined : itemsByKey.get(activeKey)
 

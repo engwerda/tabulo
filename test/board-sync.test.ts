@@ -431,8 +431,11 @@ describe("a confirmed card move or new issue", () => {
         return Promise.resolve({ card: issue(9, "a0F"), orderSaved: true })
       }),
     ).mutate({
+      _tag: "Create",
+      key: "new:1",
       board: "k3x9q2m7",
       request: { org: "acme", repo: "api", title: "New", column: "todo", beforeKey: "acme/api#1" },
+      madeAt: "2026-11-09T12:00:00Z",
     })
     await move
     await create
@@ -550,7 +553,10 @@ describe("a move that Forgejo applied only in part", () => {
         })
       }),
     ).mutate({
+      _tag: "Create",
+      key: "new:1",
       board: "default",
+      madeAt: "2026-11-09T12:00:00Z",
       request: {
         org: "acme",
         repo: "api",

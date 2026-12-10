@@ -560,11 +560,12 @@ describe("sentPlacement", () => {
     // Back online, a board move made before it puts #2 first.
     const stored = withBoardCard(backlog, item(2, planned("a0V")))
 
-    expect(sentPlacement(stored, { placement, request })).toMatchObject({
+    const write = { ...placeWrite("default", placement), request }
+    expect(sentPlacement(stored, write, new Map())).toMatchObject({
       afterKey: null,
       beforeKey: "acme/api#2",
     })
-    expect(sentPlacement(undefined, { placement, request })).toBe(request)
+    expect(sentPlacement(undefined, write, new Map())).toBe(request)
   })
 })
 

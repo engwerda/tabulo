@@ -48,7 +48,13 @@ import {
   PlusIcon,
 } from "../ui/icons.tsx"
 import { buttonClass, Segmented } from "../ui/primitives.tsx"
-import { type CardActions, ColumnDot, OverlayCard, SortableCard } from "./BoardCardView.tsx"
+import {
+  type CardActions,
+  ColumnDot,
+  NewIssueCard,
+  OverlayCard,
+  SortableCard,
+} from "./BoardCardView.tsx"
 import {
   type Announcement,
   type CardMove,
@@ -64,6 +70,7 @@ import {
   previewKeys,
   sameLanding,
 } from "./board-view.ts"
+import { isNewIssue } from "./writes.ts"
 
 const COLUMN_LIST_PREFIX = "column:"
 const SORTABLE_COLUMN_PREFIX = "sortable-column:"
@@ -1100,10 +1107,12 @@ export const BoardColumns = ({
                       const card = cardsByKey.get(item)
                       return card === undefined ? (
                         <PlanDivider key={item} id={item} />
+                      ) : isNewIssue(card.key) ? (
+                        <NewIssueCard key={card.key} card={card} showRepo={showRepo} />
                       ) : (
                         <SortableCard
                           key={card.key}
-                          tabbable={card.key === cards[0]?.key}
+                          tabbable={card.key === cards.find((each) => !isNewIssue(each.key))?.key}
                           card={card}
                           columns={board.columns}
                           viewerCanArrange={board.viewerCanArrange}

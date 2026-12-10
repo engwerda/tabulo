@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { type CardMove, columnCards } from "../src/client/board/board-view.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
 import {
+  isNewIssue,
   MoveSkipped,
   NeighbourNotSaved,
   type OrgWrite,
   PlaceSkipped,
+  writtenKey,
 } from "../src/client/board/writes.ts"
 import { planLists } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, Plan } from "../src/shared/api.ts"
@@ -112,17 +114,19 @@ type Sequences = ReturnType<typeof sequences>
 
 /**
  * That every column and list shows the same keys in the same order as before, leaving out
- * `except` and keys that no list showed before, as a new issue's.
+ * `except` and keys that no list showed before, with each new issue that `saved` names under the
+ * key the server gave it.
  */
 const expectUnchanged = (
   before: Sequences,
   after: Sequences,
   except: ReadonlySet<string>,
+  saved: ReadonlyMap<string, string>,
   step: string,
 ) => {
-  const known = new Set([...before.values()].flat())
+  const known = new Set([...before.values()].flat().map((key) => saved.get(key) ?? key))
   const kept = (keys: ReadonlyArray<string>) =>
-    keys.filter((key) => !except.has(key) && known.has(key))
+    keys.map((key) => saved.get(key) ?? key).filter((key) => !except.has(key) && known.has(key))
   for (const [name, keys] of before) {
     const now = after.get(name)
     if (now !== undefined) expect(kept(now), `${step}: ${name}`).toEqual(kept(keys))
@@ -359,6 +363,8 @@ const run = async (seed: number) => {
   let event = 0
   const seenAt = new Map<object, Seen>()
   const offered: Array<{ readonly board: string; readonly undo: CardMove }> = []
+  /** The key each saved new issue got, by the key it showed under before. */
+  const saved = new Map<string, string>()
   const failedWrites: Array<OrgWrite> = []
 
   const madeOn = (
@@ -380,10 +386,11 @@ const run = async (seed: number) => {
     const at = order.indexOf(key)
     const label = `event ${event}: ${key} on ${where.view.kind} ${where.view.board}`
     expect(at, label).not.toBe(-1)
-    for (const [neighbour, side] of [
+    for (const [seen, side] of [
       [where.above, -1],
       [where.below, 1],
     ] as const) {
+      const neighbour = seen === null ? null : (saved.get(seen) ?? seen)
       if (neighbour === null || foreign.has(neighbour) || !order.includes(neighbour)) continue
       expect(Math.sign(order.indexOf(neighbour) - at), `${label}, ${neighbour}`).toBe(side)
     }
@@ -399,7 +406,7 @@ const run = async (seed: number) => {
       disturbed = event
       if (skipped(settled.reason)) count("skipped")
       else count("failed")
-      if (how === "fail" && write !== undefined && write._tag !== undefined) {
+      if (how === "fail" && write !== undefined && write._tag !== "Create") {
         failedWrites.push(write)
       }
       return { settled, except: null }
@@ -410,7 +417,8 @@ const run = async (seed: number) => {
       return { settled, except: null }
     }
     count("saved")
-    if (write !== undefined) await expectWhereSeen(write, created ?? writtenKeyOf(write))
+    if (write?._tag === "Create" && created !== undefined) saved.set(write.key, created)
+    if (write !== undefined) await expectWhereSeen(write, created ?? writtenKey(write))
     const value = settled.value as {
       readonly request?: { readonly fromColumn: string; readonly toColumn: string }
       readonly undo?: CardMove | null
@@ -423,17 +431,18 @@ const run = async (seed: number) => {
     ) {
       offered.push({ board: write.board, undo: value.undo })
     }
-    return { settled, except: new Set(created === undefined ? [] : [created]) }
+    return { settled, except: new Set<string>() }
   }
 
-  const writtenKeyOf = (write: OrgWrite) =>
-    write._tag === "Move" ? write.cardMove.key : write.placement.key
+  /** The cards of a board that a member can pick up: not new issues, which have no number yet. */
+  const movable = (cards: ReadonlyArray<BoardCard> = []) =>
+    cards.filter((card) => !isNewIssue(card.key))
 
   const dropOn = (board: string, filtered: boolean) => {
     const shown = client.views().boards.get(board)
     const hiddenRepo = pick(random, REPOS)
     const visible = (card: BoardCard) => !filtered || card.repo !== hiddenRepo
-    const card = pick(random, shown?.cards.filter(visible) ?? [])
+    const card = pick(random, movable(shown?.cards).filter(visible))
     const column = pick(random, shown?.columns ?? [])?.key
     if (shown === undefined || card === undefined || column === undefined) return undefined
     const others = columnCards(shown.cards, column)
@@ -456,7 +465,7 @@ const run = async (seed: number) => {
 
   const toTop = (board: string) => {
     const shown = client.views().boards.get(board)
-    const card = pick(random, shown?.cards ?? [])
+    const card = pick(random, movable(shown?.cards))
     const column = pick(random, shown?.columns ?? [])?.key
     if (card === undefined || column === undefined || column === card.column) return undefined
     const write = client.move(board, {
@@ -472,7 +481,7 @@ const run = async (seed: number) => {
     const plan = client.views().plans.get(board)
     if (plan === undefined) return undefined
     const lists = planLists(plan)
-    const item = pick(random, [...lists.backlog, ...lists.fresh])
+    const item = pick(random, movable([...lists.backlog, ...lists.fresh]))
     if (item === undefined) return undefined
     const choice = random(3)
     const others = lists.backlog.filter((each) => each.key !== item.key)
@@ -505,7 +514,8 @@ const run = async (seed: number) => {
     )?.key
     const repo = pick(random, shown?.board.repos ?? [])
     if (column === undefined || repo === undefined) return false
-    client.compose(board, column, repo, `New ${event}`)
+    const write = client.create(board, { repo, title: `New ${event}`, column })
+    madeOn(write, { kind: "board", board }, write.key)
     return true
   }
 
@@ -622,7 +632,13 @@ const run = async (seed: number) => {
     const after = client.views()
     expectAgreement(after, `event ${event}`)
     if (except !== null) {
-      expectUnchanged(before, sequences(after), new Set([...except, ...foreign]), `event ${event}`)
+      expectUnchanged(
+        before,
+        sequences(after),
+        new Set([...except, ...foreign]),
+        saved,
+        `event ${event}`,
+      )
     }
   }
 
@@ -636,7 +652,7 @@ const run = async (seed: number) => {
     expectAgreement(client.views(), `event ${event}`)
     if (except !== null) {
       const exempt = new Set([...except, ...foreign])
-      expectUnchanged(before, sequences(client.views()), exempt, `event ${event}`)
+      expectUnchanged(before, sequences(client.views()), exempt, saved, `event ${event}`)
     }
   }
 

@@ -1,14 +1,22 @@
 import type { Board, BoardCard, CardPlan, Plan } from "../../shared/api.ts"
-import { optimisticRank, type RankedKey, rankOrder } from "../../shared/card-order.ts"
+import { optimisticRank, rankOrder } from "../../shared/card-order.ts"
 import { placedPlan, resolvePlace, withBoardCard } from "../plan/plan-view.ts"
 import {
   type MovePlacement,
   movedCard,
   moveNeighbours,
+  plannedEnd,
   withCard,
   withCardPlan,
 } from "./board-view.ts"
-import { type MoveWrite, type OrgQueue, type PlaceWrite, refusal } from "./writes.ts"
+import {
+  type CreateWrite,
+  type MoveWrite,
+  type OrgQueue,
+  type PlaceWrite,
+  refusal,
+  withSavedKeys,
+} from "./writes.ts"
 
 /** A board or plan as the server last answered it, and when it read it (`dataUpdatedAt`). */
 export type Read<A> = { readonly data: A; readonly readAt: number }
@@ -90,12 +98,27 @@ type Projecting = {
   readonly lists: Map<string, Plan>
 }
 
+/** The plan of `key` with its rank, as the projection has it so far; undefined without one. */
+const rankedIn = (plans: ReadonlyMap<string, CardPlan | null>, key: string | null) => {
+  if (key === null) return null
+  const plan = plans.get(key)
+  return plan == null ? undefined : { key, rank: plan.rank }
+}
+
+/** Puts `card` on every board and plan as the server's answer will (`withCard`, `withBoardCard`). */
+const placeCard = ({ plans, boards, lists }: Projecting, card: BoardCard) => {
+  plans.set(card.key, card.plan)
+  for (const [id, board] of boards) boards.set(id, withCard(board, card))
+  for (const [id, plan] of lists) lists.set(id, withBoardCard(plan, card))
+}
+
 /**
  * A move, with its neighbours as the board it was made on shows them so far, ranked among every
- * plan, and its card placed on every board and plan as the server's answer will be (`withCard`,
- * `withBoardCard`): its column and plan from the move, the rest as the newest read of it has it.
+ * plan, and its card placed on every board and plan: its column and plan from the move, the rest
+ * as the newest read of it has it.
  */
-const projectMove = ({ newest, plans, boards, lists }: Projecting, write: MoveWrite) => {
+const projectMove = (projecting: Projecting, write: MoveWrite) => {
+  const { newest, plans, boards } = projecting
   const madeOn = boards.get(write.board)
   const card = madeOn?.cards.find((each) => each.key === write.cardMove.key)
   if (madeOn === undefined || card === undefined) return
@@ -103,10 +126,43 @@ const projectMove = ({ newest, plans, boards, lists }: Projecting, write: MoveWr
   const rank = place === undefined ? undefined : projectedRank(plans, card.key, place)
   if (rank === undefined) return
   const fields = { ...(newest.get(card.key) ?? card), plan: plans.get(card.key) ?? null }
-  const landed = movedCard(fields, write.cardMove.toColumn, rank, write.madeAt)
-  plans.set(card.key, landed.plan)
-  for (const [id, board] of boards) boards.set(id, withCard(board, landed))
-  for (const [id, plan] of lists) lists.set(id, withBoardCard(plan, landed))
+  placeCard(projecting, movedCard(fields, write.cardMove.toColumn, rank, write.madeAt))
+}
+
+/**
+ * A new issue, first in its column on the board it was made on as that board shows it so far,
+ * ranked among every plan, and placed on every board and plan under the key it shows with until
+ * the server answers.
+ */
+const projectCreate = (projecting: Projecting, write: CreateWrite) => {
+  const madeOn = projecting.boards.get(write.board)
+  if (madeOn === undefined) return
+  const { column, repo, title } = write.request
+  const before = rankedIn(projecting.plans, plannedEnd(madeOn.cards, column, "top"))
+  const rank =
+    before === undefined
+      ? undefined
+      : projectedRank(projecting.plans, write.key, { after: null, before, at: null })
+  if (rank === undefined) return
+  placeCard(projecting, {
+    key: write.key,
+    repo,
+    number: 0,
+    title,
+    url: "",
+    state: "open",
+    labels: [],
+    assignees: [],
+    milestone: null,
+    author: { login: "", avatarUrl: "" },
+    comments: 0,
+    createdAt: write.madeAt,
+    updatedAt: write.madeAt,
+    closedAt: null,
+    column,
+    plan: { rank, sprint: null, points: null, epic: null },
+    readOnlyReason: null,
+  })
 }
 
 /**
@@ -119,13 +175,8 @@ const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrit
   const place = madeOn === undefined ? undefined : resolvePlace(madeOn, write.placement)
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
   if (place === undefined || item === undefined) return
-  const ranked = (key: string | null): RankedKey | null | undefined => {
-    if (key === null) return null
-    const plan = plans.get(key)
-    return plan == null ? undefined : { key, rank: plan.rank }
-  }
-  const after = ranked(place.afterKey)
-  const before = ranked(place.beforeKey)
+  const after = rankedIn(plans, place.afterKey)
+  const before = rankedIn(plans, place.beforeKey)
   const rank =
     after === undefined || before === undefined
       ? undefined
@@ -143,9 +194,9 @@ const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrit
 }
 
 /**
- * Every cached board and plan of the organization as it shows: `reads` with `queue`'s moves and
- * placements on their way, in the order the member made them. Without writes, it is the base that
- * a write resolves its place from when its turn comes, and that Undo takes its rank from.
+ * Every cached board and plan of the organization as it shows: `reads` with `queue`'s writes on
+ * their way, in the order the member made them. Without writes, it is the base that a write
+ * resolves its place from when its turn comes, and that Undo takes its rank from.
  *
  * One projection serves every board and plan, so they agree on the order of the cards they share.
  * Each issue takes the plan its newest read has. Then each write in turn names its neighbours on
@@ -153,12 +204,13 @@ const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrit
  * every plan the client knows, as the server ranks it among every plan of the organization:
  * directly after or before a neighbour there is directly after or before it in any set of cards
  * that holds it, so the plans the client cannot see never change the order it shows. Its card or
- * plan then goes on every board and plan as the server's answer will. A projected rank is only
- * ever compared with ranks of the same projection, and never leaves it: no request, Undo, cache,
- * or held board carries one. A write whose board or plan is not cached, that will not be sent
+ * plan then goes on every board and plan as the server's answer will. A new issue shows under a
+ * key of its own, first in its column, until the server answers with its number, and a write
+ * dropped beside it names the number once the server has answered. A projected rank is only ever
+ * compared with ranks of the same projection, and never leaves it: no request, Undo, cache, or
+ * held board carries one. A write whose board or plan is not cached, that will not be sent
  * (`refusal`), or that the server will refuse, leaves its issue where it is until the server
- * answers. New issues have no key until the server answers, so they do not show before. Without
- * writes, and with reads that agree, each board and plan is the one read.
+ * answers. Without writes, and with reads that agree, each board and plan is the one read.
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newest = newestCards(reads)
@@ -180,9 +232,11 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     boards: normalize(reads.boards),
     lists: normalize(reads.plans),
   }
-  for (const write of queue.pending) {
-    if (refusal(write, queue) !== undefined) continue
+  for (const made of queue.pending) {
+    if (refusal(made, queue) !== undefined) continue
+    const write = withSavedKeys(made, queue.created)
     if (write._tag === "Move") projectMove(projecting, write)
+    else if (write._tag === "Create") projectCreate(projecting, write)
     else projectPlacement(projecting, write)
   }
   return { boards: projecting.boards, plans: projecting.lists }

@@ -72,7 +72,6 @@ import {
   isFiltered,
   ME,
   matchesFilters,
-  plannedEnd,
   readFilters,
   replaceCard,
   sameKeys,
@@ -97,6 +96,7 @@ import { useColumnsInUse, useHeldBoard } from "./use-held-board.ts"
 import { useOrgViews } from "./use-org-views.ts"
 import {
   MoveSkipped,
+  madeCreate,
   madeMove,
   movedAgain,
   NeighbourNotSaved,
@@ -1384,16 +1384,13 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                             "The new issue is created in Forgejo once you are back online.",
                           )
                         }
-                        await create.mutateAsync({
-                          board: boardId,
-                          request: {
-                            org: data.org,
-                            repo,
-                            title,
-                            column: composing,
-                            beforeKey: plannedEnd(boardNow()?.cards ?? [], composing, "top"),
-                          },
-                        })
+                        await create.mutateAsync(
+                          madeCreate(
+                            boardNow() ?? data,
+                            { repo, title, column: composing },
+                            new Date().toISOString(),
+                          ),
+                        )
                       }}
                     />
                   )

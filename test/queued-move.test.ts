@@ -624,38 +624,93 @@ describe("Undo of a move", () => {
   })
 })
 
-describe("a drop at the top of a column behind a new issue on its way", () => {
-  it("goes above the new issue, as the member saw it go to the top", async () => {
+describe("a new issue on its way", () => {
+  /** api#1, api#2, and api#3 in Todo, in that order, and a new issue made first in Todo. */
+  const queued = async () => {
     const { client, order } = await session([
       repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3)]),
     ])
     await order(["acme/api#1", "acme/api#2", "acme/api#3"])
     await client.readBoard("default")
-    // Offline, a new issue goes to the top of Todo; then api#3 is dropped above api#1.
-    client.create("default", {
-      org: "acme",
-      repo: "api",
-      title: "New",
-      column: "todo",
-      beforeKey: "acme/api#1",
-    })
+    await client.readPlan("default")
+    const created = client.create("default", { repo: "api", title: "New", column: "todo" })
+    return { client, created }
+  }
+  /** The keys of Todo on the default board, with the new issue as `name`. */
+  const todoOf = (board: Board | undefined, key: string, name = "new") =>
+    column(board).map((each) => (each === short(key) ? name : each))
+
+  it("shows first in its column on every board and plan while it waits", async () => {
+    const { client, created } = await queued()
+    expect(todoOf(client.views().boards.get("default"), created.key)).toEqual([
+      "new",
+      "api#1",
+      "api#2",
+      "api#3",
+    ])
+    expect(backlogOf(client.views().plans.get("default"))).toEqual([
+      short(created.key),
+      "api#1",
+      "api#2",
+      "api#3",
+    ])
+  })
+
+  it.each([
+    ["above it, as a drop at the top", null, ["api#3", "new", "api#1", "api#2"]],
+    ["below it, beside the issue it becomes", "new", ["new", "api#3", "api#1", "api#2"]],
+  ] as const)("takes a drop %s", async (_, above, seen) => {
+    const { client, created } = await queued()
     client.drop("default", {
       key: "acme/api#3",
       toColumn: "todo",
-      afterKey: null,
-      beforeKey: "acme/api#1",
+      afterKey: above === null ? null : created.key,
+      beforeKey: above === null ? created.key : "acme/api#1",
     })
-    expect(column(client.views().boards.get("default"))).toEqual(["api#3", "api#1", "api#2"])
+    expect(todoOf(client.views().boards.get("default"), created.key)).toEqual(seen)
 
-    const [created] = await client.settle()
-    const { card } = (created as { value: { card: BoardCard } }).value
-    expect(client.sent[1]?.body).toMatchObject({ afterKey: null, beforeKey: card.key })
-    expect(column(await client.fetchBoard("default"))).toEqual([
-      "api#3",
-      short(card.key),
-      "api#1",
-      "api#2",
+    const [answer, moved] = await client.settle()
+    expect(moved).toMatchObject(fulfilled)
+    const { card } = (answer as { value: { card: BoardCard } }).value
+    expect(client.sent[1]?.body).toMatchObject(
+      above === null
+        ? { afterKey: null, beforeKey: card.key }
+        : { afterKey: card.key, beforeKey: "acme/api#1" },
+    )
+    expect(todoOf(await client.fetchBoard("default"), card.key)).toEqual(seen)
+  })
+
+  it("is shown where a move on another board puts a card above it, and a drop below that card", async () => {
+    // Offline: a new web issue goes first in Review on the board of every repository, web#58 goes
+    // to the top of Review on the web board, and api#43 is dragged below web#58 on the first.
+    const { client, order, boardOver } = await session([
+      repo("api", API, [issue("api", 43), issue("api", 63, REVIEW)]),
+      repo("web", WEB, [issue("web", 58)]),
     ])
+    await order(["acme/api#63", "acme/web#58", "acme/api#43"])
+    const web = await boardOver("Web", ["web"])
+    await client.readBoard("default")
+    await client.readBoard(web)
+    const created = client.create("default", { repo: "web", title: "New", column: REVIEW })
+    client.move(web, toTop("acme/web#58", REVIEW))
+    const shown = columnCards(client.views().boards.get("default")?.cards ?? [], REVIEW)
+    const below = shown[shown.findIndex((card) => card.key === "acme/web#58") + 1]?.key ?? null
+    client.drop("default", {
+      key: "acme/api#43",
+      toColumn: REVIEW,
+      afterKey: "acme/web#58",
+      beforeKey: below,
+    })
+    const seen = column(client.views().boards.get("default"), REVIEW)
+    expect(seen).toEqual(["web#58", "api#43", short(created.key), "api#63"])
+
+    const [answer, ...rest] = await client.settle()
+    expect(rest).toMatchObject([fulfilled, fulfilled])
+    const { card } = (answer as { value: { card: BoardCard } }).value
+    expect(client.sent[2]?.body).toMatchObject({ afterKey: "acme/web#58", beforeKey: card.key })
+    expect(column(await client.fetchBoard("default"), REVIEW)).toEqual(
+      seen.map((each) => (each === short(created.key) ? short(card.key) : each)),
+    )
   })
 })
 
@@ -704,7 +759,7 @@ describe("a write sent after two reads disagree", () => {
 
   it("puts a new issue first in its column as the board showed it", async () => {
     const client = await disagreeing("board")
-    client.compose("default", "todo", "api", "New")
+    client.create("default", { repo: "api", title: "New", column: "todo" })
 
     const [created] = await client.settle()
     const { card } = (created as { value: { card: BoardCard } }).value

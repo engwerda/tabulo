@@ -195,7 +195,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
 
 const isOrgWrite = (variables: unknown): variables is OrgWrite => {
   const tag = (variables as { readonly _tag?: unknown } | undefined)?._tag
-  return tag === "Move" || tag === "Place"
+  return tag === "Move" || tag === "Place" || tag === "Create"
 }
 
 /** The organization's writes as the mutation cache holds them, in the order the member made them. */
@@ -203,6 +203,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const pending: Array<OrgWrite> = []
   const failed = new Map<OrgWrite, Error>()
   const unplaced: Array<OrgWrite> = []
+  const created = new Map<string, string>()
   for (const { state } of queryClient
     .getMutationCache()
     .findAll({ mutationKey: boardWriteKey(org) })) {
@@ -210,10 +211,13 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
     if (status === "error" && error !== null) failed.set(write, error)
-    const answer = state.data as { readonly orderSaved?: boolean } | undefined
-    if (status === "success" && answer?.orderSaved === false) unplaced.push(write)
+    if (status !== "success") continue
+    const answer = state.data as { readonly orderSaved?: boolean; readonly card?: BoardCard }
+    if (answer.orderSaved === false) unplaced.push(write)
+    if (write._tag === "Create" && answer.card !== undefined)
+      created.set(write.key, answer.card.key)
   }
-  return { pending, failed, unplaced }
+  return { pending, failed, unplaced, created }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -294,9 +298,11 @@ export const moveWrites = (
   mutationKey: moveMutationKey(org),
   scope: placeScope(org),
   mutationFn: async (write: MoveWrite) => {
-    const refused = refusal(write, orgQueue(queryClient, org))
+    const queue = orgQueue(queryClient, org)
+    const refused = refusal(write, queue)
     if (refused !== undefined) throw refused
-    const sent = sentMove(orgBase(queryClient, org).boards.get(write.board), write)
+    const stored = orgBase(queryClient, org).boards.get(write.board)
+    const sent = sentMove(stored, write, queue.created)
     try {
       return { ...(await send(sent.request)), ...sent }
     } catch (error) {
@@ -323,9 +329,11 @@ export const placeWrites = (
   mutationKey: placeMutationKey(org),
   scope: placeScope(org),
   mutationFn: async (write: PlaceWrite) => {
-    const refused = refusal(write, orgQueue(queryClient, org))
+    const queue = orgQueue(queryClient, org)
+    const refused = refusal(write, queue)
     if (refused !== undefined) throw refused
-    const request = sentPlacement(orgBase(queryClient, org).plans.get(write.board), write)
+    const stored = orgBase(queryClient, org).plans.get(write.board)
+    const request = sentPlacement(stored, write, queue.created)
     if (request === undefined) throw new PlaceSkipped()
     return send(request)
   },
@@ -342,6 +350,12 @@ export const createWrites = (
 ) => ({
   mutationKey: [...boardWriteKey(org), "create"],
   scope: placeScope(org),
-  mutationFn: ({ board, request }: CreateWrite) =>
-    send(sentCreate(orgBase(queryClient, org).boards.get(board), request)),
+  mutationFn: (write: CreateWrite) =>
+    send(
+      sentCreate(
+        orgBase(queryClient, org).boards.get(write.board),
+        write,
+        orgQueue(queryClient, org).created,
+      ),
+    ),
 })

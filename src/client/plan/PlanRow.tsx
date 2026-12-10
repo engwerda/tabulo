@@ -611,6 +611,42 @@ export const SortableRow = memo(function SortableRow({
   )
 })
 
+/**
+ * A new issue on its way to Forgejo, where it will land in the backlog. It has no number until
+ * the server answers, so nothing opens, moves, or changes it before; a row dropped beside it lands
+ * beside the issue it becomes.
+ */
+export const NewIssueRow = memo(function NewIssueRow({
+  item,
+  showRepo,
+}: {
+  readonly item: PlanItem
+  readonly showRepo: boolean
+}) {
+  const sortable = useSortable({ id: item.key, disabled: { draggable: true, droppable: false } })
+  return (
+    <li
+      ref={sortable.setNodeRef}
+      data-plan-key={item.key}
+      aria-busy="true"
+      style={{
+        transform: DndCSS.Translate.toString(sortable.transform),
+        transition: sortable.transition,
+      }}
+      className={`relative ${faceGrid} px-4 py-2.5 select-none`}
+    >
+      <span aria-hidden="true" className={`${glyphClass} text-zinc-400 dark:text-zinc-500`}>
+        <RefreshIcon className="size-3.5 animate-spin" />
+      </span>
+      <p className={`${titleClass} opacity-70`}>{item.title}</p>
+      <span />
+      <p className="col-start-2 col-end-4 mt-0.5 text-xs leading-5 text-zinc-500 sm:col-end-3 dark:text-zinc-400">
+        {showRepo ? `${item.repo} · ` : ""}New issue · Saving
+      </p>
+    </li>
+  )
+})
+
 // dnd-kit measures the overlay's only child for collisions and keyboard moves, so the lift sits
 // one level down, as on the board's card overlay.
 export const OverlayRow = ({

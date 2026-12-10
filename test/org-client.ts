@@ -27,11 +27,11 @@ import {
   type CardDrop,
   type CardMove,
   cardLanding,
-  plannedEnd,
 } from "../src/client/board/board-view.ts"
 import {
   type CreateWrite,
   type MoveWrite,
+  madeCreate,
   madeMove,
   madePlacement,
   type OrgWrite,
@@ -41,7 +41,6 @@ import { type Placement, planQueryKey } from "../src/client/plan/plan-view.ts"
 import {
   Board,
   type BoardCard,
-  type CreateCardRequest,
   CreateCardResult,
   MoveCardResult,
   Plan,
@@ -284,19 +283,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     return enqueue(placements, write)
   }
 
-  /** A new issue made on `board`, as the composer names the column's first planned card. */
-  const create = (board: string, request: CreateCardRequest): CreateWrite =>
-    enqueue(creates, { board, request })
-
-  /** A new issue made on `board` with the composer, at the top of `column`. */
-  const compose = (board: string, column: string, repo: string, title: string) =>
-    create(board, {
-      org,
-      repo,
-      title,
-      column,
-      beforeKey: plannedEnd(shownBoard(board).cards, column, "top"),
-    })
+  /** A new issue made with the composer of a column on `board` as it shows now. */
+  const create = (
+    board: string,
+    issue: { readonly repo: string; readonly title: string; readonly column: string },
+  ): CreateWrite => enqueue(creates, madeCreate(shownBoard(board), issue, MADE_AT))
 
   const turn = () => {
     const write = queue[next]
@@ -347,7 +338,6 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     undo,
     place,
     create,
-    compose,
     step,
     fail,
     settle,
