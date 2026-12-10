@@ -795,10 +795,11 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
 /**
  * Creates an issue in the column as the user who owns `token`, then gives it a plan ranked
  * directly before `beforeKey`, the first planned card the client shows in the column, so it
- * shows first there. Forgejo drops the status label when the user cannot write the repository's
- * issues, and the card then lands in Todo. A `beforeKey` without a plan, that the user cannot
- * read, or in another column than the issue landed in ranks it after every other plan, as null
- * does, which shows it first in a column without planned cards.
+ * shows first there, or after every plan without one, which shows it first in a column without
+ * planned cards. A `beforeKey` that left the column, that the user cannot read, or that has no
+ * plan means the board changed since the client read it, and as for a move nothing is written.
+ * Forgejo drops the status label when the user cannot write the repository's issues, and the
+ * card then lands in Todo, after every plan.
  */
 export const createCard = (token: AccessToken, login: string, request: CreateCardRequest) =>
   Effect.gen(function* () {
@@ -812,7 +813,7 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
       [
         forgejo.repo(token, repoRef),
         readOrgLabels(token, org),
-        beforeKey === null ? Effect.succeed(undefined) : readShownIssue(token, beforeKey),
+        beforeKey === null ? Effect.succeed(null) : readShownIssue(token, beforeKey),
       ],
       { concurrency: "unbounded" },
     )
@@ -829,6 +830,14 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     // user's board was loaded.
     const column = layout.column(request.column)
     if (column === undefined) return yield* new BoardChanged()
+    // A neighbour the user cannot read answers as one in another column, as for a move.
+    if (before === undefined || (before !== null && layout.columnOf(before.issue) !== column.key)) {
+      return yield* new BoardChanged()
+    }
+    const store = yield* PlanStore
+    const upper =
+      before === null ? null : rankedIn(yield* store.plansOf(org, [before.named]), before)
+    if (upper === undefined) return yield* new BoardChanged()
 
     const created = yield* forgejo.createIssue(token, repoRef, {
       title: request.title,
@@ -838,13 +847,9 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     const named = planIssueOf(created)
     const saved = yield* Effect.exit(
       Effect.gen(function* () {
-        const store = yield* PlanStore
-        const below =
-          before !== undefined && layout.columnOf(before.issue) === card.column ? before : undefined
-        const plans = yield* store.plansOf(org, below === undefined ? [] : [below.named])
         const rank = yield* placementRank(org, named, {
           lower: null,
-          upper: (below === undefined ? undefined : rankedIn(plans, below)) ?? null,
+          upper: card.column === column.key ? upper : null,
           current: null,
         })
         if (rank === undefined) return yield* new PlanChanged()

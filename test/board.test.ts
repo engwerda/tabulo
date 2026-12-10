@@ -1423,25 +1423,28 @@ describe("POST /api/board/issues", () => {
     ["without a plan", "acme/web#2"],
     ["in another column", "acme/api#3"],
     ["that is no issue", "acme/api#99"],
-  ])("ranks a new issue after every plan when beforeKey names a card %s", async (_, beforeKey) => {
-    const { move, post, plan } = await orderSession()
-    await plan([["web", 1]])
-    await move({ repo: "api", number: 3, toColumn: "Status/Review" })
+  ])(
+    "refuses a new issue before a card %s, as a move beside it, and creates nothing",
+    async (_, beforeKey) => {
+      const { forgejo, move, post, plan } = await orderSession()
+      await plan([["web", 1]])
+      await move({ repo: "api", number: 3, toColumn: "Status/Review" })
+      const before = writes(forgejo).length
 
-    const response = await post("/api/board/issues", {
-      org: "acme",
-      repo: "api",
-      title: "Write the changelog",
-      column: "todo",
-      beforeKey,
-    })
+      const response = await post("/api/board/issues", {
+        org: "acme",
+        repo: "api",
+        title: "Write the changelog",
+        column: "todo",
+        beforeKey,
+      })
 
-    expect(response.status).toBe(200)
-    const { card } = (await response.json()) as CardResult
-    const ranks = (await planRows()).map((row) => String(row.rank)).sort()
-    expect(ranks).toHaveLength(3)
-    expect(ranks.at(-1)).toBe(card.plan?.rank)
-  })
+      expect(response.status).toBe(409)
+      expect(await response.json()).toMatchObject({ code: "board_changed" })
+      expect(writes(forgejo)).toHaveLength(before)
+      expect(await planRows()).toHaveLength(2)
+    },
+  )
 
   it("puts the card in Todo when Forgejo drops the status label of a user who cannot write issues", async () => {
     const { forgejo, call, post } = await boardSession()
@@ -1498,35 +1501,39 @@ describe("POST /api/board/issues", () => {
   it.each([
     ["a repository the user cannot see", { hiddenFrom: ["grace"] }],
     ["a repository whose issues the user cannot read", { issuesHiddenFrom: ["grace"] }],
-  ])("ranks a new issue after every plan when beforeKey is a card in %s", async (_, access) => {
-    const org = orderOrg()
-    org.repos.push(
-      boardRepo("secret", { ...access, issues: [boardIssue("secret", 1, { title: "Plans" })] }),
-    )
-    const { forgejo, move, board, call, post } = await boardSession({ orgs: [org] })
-    await board(undefined, "api,web,secret")
-    await move({ repo: "secret", number: 1, toColumn: "todo" })
-    await move({ repo: "api", number: 1, toColumn: "todo", afterKey: "acme/secret#1" })
-    const graceCookie = await signIn(call, forgejo, "grace")
+  ])(
+    "refuses a new issue before a card in %s, as a move beside it, and creates nothing",
+    async (_, access) => {
+      const org = orderOrg()
+      org.repos.push(
+        boardRepo("secret", { ...access, issues: [boardIssue("secret", 1, { title: "Plans" })] }),
+      )
+      const { forgejo, move, board, call, post } = await boardSession({ orgs: [org] })
+      await board(undefined, "api,web,secret")
+      await move({ repo: "secret", number: 1, toColumn: "todo" })
+      await move({ repo: "api", number: 1, toColumn: "todo", afterKey: "acme/secret#1" })
+      const graceCookie = await signIn(call, forgejo, "grace")
+      const before = writes(forgejo).length
 
-    const response = await post(
-      "/api/board/issues",
-      {
-        org: "acme",
-        repo: "web",
-        title: "Cache the avatars",
-        column: "todo",
-        beforeKey: "acme/secret#1",
-      },
-      graceCookie,
-    )
+      const response = await post(
+        "/api/board/issues",
+        {
+          org: "acme",
+          repo: "web",
+          title: "Cache the avatars",
+          column: "todo",
+          beforeKey: "acme/secret#1",
+        },
+        graceCookie,
+      )
 
-    expect(response.status).toBe(200)
-    const { card } = (await response.json()) as CardResult
-    const ranks = (await planRows()).map((row) => String(row.rank)).sort()
-    expect(ranks).toHaveLength(3)
-    expect(ranks.at(-1)).toBe(card.plan?.rank)
-  })
+      // The answer is the one for a card in another column, so it does not tell that secret#1 exists.
+      expect(response.status).toBe(409)
+      expect(await response.json()).toMatchObject({ code: "board_changed" })
+      expect(writes(forgejo)).toHaveLength(before)
+      expect(await planRows()).toHaveLength(2)
+    },
+  )
 
   it("takes a request without beforeKey, as a tab opened before the field sends it", async () => {
     const { post, plan } = await orderSession()

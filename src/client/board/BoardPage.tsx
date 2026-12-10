@@ -581,7 +581,15 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       })
     },
     onError: (error) =>
-      toast({ tone: "error", title: "Could not create the issue", detail: error.message }),
+      toast(
+        error instanceof RequestFailed && error.code === "board_changed"
+          ? {
+              tone: "warning",
+              title: "Someone changed the board meanwhile",
+              detail: "The issue was not created. The board has been reloaded; try again.",
+            }
+          : { tone: "error", title: "Could not create the issue", detail: error.message },
+      ),
   })
 
   const update = useMutation({
