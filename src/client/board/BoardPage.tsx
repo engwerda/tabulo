@@ -79,6 +79,7 @@ import {
 } from "./board-view.ts"
 import { CardComposer } from "./CardComposer.tsx"
 import { CardPanel } from "./CardPanel.tsx"
+import { aboutCard, movedNotice, moveFailedNotice } from "./card-notices.tsx"
 import { drafts, titleDraftKey } from "./drafts.ts"
 import {
   BoardNotFound,
@@ -94,15 +95,7 @@ import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
 import { useColumnsInUse, useHeldBoard } from "./use-held-board.ts"
 import { useOrgViews } from "./use-org-views.ts"
-import {
-  MoveSkipped,
-  madeCreate,
-  madeMove,
-  movedAgain,
-  NeighbourNotSaved,
-  notSavedBeside,
-  writtenKey,
-} from "./writes.ts"
+import { madeCreate, madeMove, movedAgain, writtenKey } from "./writes.ts"
 
 const REFRESH_MS = 60_000
 const WAITING = "Changes waiting"
@@ -127,10 +120,6 @@ export type CardUpdate = {
   readonly undo?: { readonly run: () => Promise<CardUpdateResult>; readonly done: string }
 }
 const CARD_PARAM = "card"
-
-/** The toast key of a card: a newer toast about the card replaces an older one and its Undo. */
-const aboutCard = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
-  `card:${repo}#${number}`
 
 const COLUMN_ORDER_TOAST = "columns"
 
@@ -379,112 +368,22 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   const move = useMutation({
     ...moveWrites(queryClient, org, moveCard, { board: fetchBoard, plan: fetchPlan }),
-    onSuccess: ({ card, orderSaved, request, undo }, { cardMove, undoing }) => {
+    onSuccess: (answer, write) => {
+      const { card, undo } = answer
       storeBoardCard(queryClient, org, card)
-      if (!orderSaved) {
-        toast({
-          tone: "warning",
-          title: "Moved, but its place in the column was not saved",
-          detail: "Others may see the card elsewhere in the column.",
-          key: aboutCard(card),
-        })
-        return
-      }
-      if (request.fromColumn === request.toColumn) return
-      toast({
-        tone: "success",
-        title: (
-          <>
-            Moved <IssueRef repo={card.repo} number={card.number} /> {undoing ? "back to" : "to"}{" "}
-            {columnTitle(request.toColumn)}
-          </>
-        ),
-        // Undo of a card that had no plan leaves it in the plan, after the column's planned cards.
-        detail:
-          undoing && cardMove.target._tag === "End"
-            ? "It stays in the plan, below the column's planned cards."
-            : card.title,
-        key: aboutCard(card),
-        ...(undo === null ? {} : { action: { label: "Undo", run: () => startUndo(undo, card) } }),
-      })
+      const offered = undo === null ? null : { label: "Undo", run: () => startUndo(undo, card) }
+      const notice = movedNotice(answer, write, columnTitle, offered)
+      if (notice !== null) toast(notice)
     },
-    // A failed move leaves the queue, so the board shows the card where the server has it.
     onError: (error, write) => {
-      const { cardMove, request } = write
       // A later move of the card, made on top of this one, is not sent now; its notice tells.
       if (movedAgain(write, pendingWrites(queryClient, org))) return
+      const { cardMove, request } = write
       const retry = {
         label: "Retry",
         run: () => (write.undoing ? startUndo(cardMove, request) : startMove(cardMove)),
       }
-      if (error instanceof MoveSkipped) {
-        const { reason } = error
-        const partly = reason instanceof RequestFailed && reason.code === "move_partly_applied"
-        const earlier = columnTitle(error.after.cardMove.toColumn)
-        toast({
-          tone: "error",
-          title: (
-            <>
-              Could not move <IssueRef repo={request.repo} number={request.number} />
-            </>
-          ),
-          detail: [
-            `Its move to ${earlier} ${partly ? "was only partly applied" : "failed"},`,
-            `so its move to ${columnTitle(request.toColumn)} was not sent.`,
-            sentence(reason.message),
-            ...(partly ? ["The board shows the issue as it is now."] : []),
-          ].join(" "),
-          key: aboutCard(request),
-          action: retry,
-        })
-        return
-      }
-      // Dropped beside a card whose own move or placement failed, the card would not land where
-      // the board showed it, so it was not sent.
-      if (error instanceof NeighbourNotSaved) {
-        toast({
-          tone: "warning",
-          title: (
-            <>
-              <IssueRef repo={request.repo} number={request.number} /> did not move
-            </>
-          ),
-          detail: notSavedBeside(error.neighbour),
-          key: aboutCard(request),
-        })
-        return
-      }
-      // The move changed Forgejo in part. The boards were read again before the next write, so
-      // they show the issue as it is now.
-      if (error instanceof RequestFailed && error.code === "move_partly_applied") {
-        toast({
-          tone: "error",
-          title: "The move was only partly applied",
-          detail: `${sentence(error.message)} The board shows the issue as it is now.`,
-          key: aboutCard(request),
-        })
-        return
-      }
-      if (error instanceof RequestFailed && error.code === "board_changed") {
-        toast({
-          tone: "warning",
-          title: "Someone changed the board meanwhile",
-          detail: "The card did not move. The board has been reloaded; try again.",
-          key: aboutCard(request),
-        })
-        return
-      }
-      toast({
-        tone: "error",
-        title: (
-          <>
-            Could not move <IssueRef repo={request.repo} number={request.number} />
-          </>
-        ),
-        detail: error.message,
-        key: aboutCard(request),
-        action: retry,
-      })
+      toast(moveFailedNotice(error, write, columnTitle, retry))
     },
   })
 
