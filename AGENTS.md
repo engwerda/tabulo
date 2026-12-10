@@ -143,9 +143,8 @@ major version.
   (`sendingFrom`), and a created issue clears the title only while the composer still holds it
   (`draftAfterCreate`). `refusal` is the one rule for a write that is not sent: a move made on the
   board after a failed move of its card (`MoveSkipped`), and a write dropped beside an issue when a
-  write it rests on failed or was saved without its place (`NeighbourNotSaved`): on a board the last
-  write on its way that put the issue in its column and the last that ranked it there, on a plan the
-  last that took it out of Done, since a plan lists only open issues, and the last that ranked it,
+  write it rests on failed or was saved without its place (`NeighbourNotSaved`): the last write on
+  its way that put the issue in its column and the last that ranked it, on a board and a plan alike,
   an estimate ranking only an issue it put in the backlog. A drop rests on no write that failed
   before it was made, since the page then showed the issue where the writes after it put it. A write
   to an end, a new issue, and an estimate rest on nothing, so they still go. Every other refusal is
@@ -177,15 +176,14 @@ major version.
   `withBoardCard`, `placedPlan`, `withCardPlan`). An estimate sets the points of its issue's plan,
   and gives an issue without one a plan after every plan the client knows (`projectPoints`), as the
   server ranks it after every plan of the organization. The views also say which write on its way,
-  as the member made it, put each issue in its column, which ranked it there, and which took it out
-  of Done (`placedBy`), which a drop rests on (`rests`): a write ranks its issue only where the
-  server does (`givesRank`), so one to an end of a list where no other issue is planned leaves the
-  rank to the write before it. A write that `refusal` refuses does not show, and neither does a move
-  or new issue to a column or repository its board no longer takes, which the server refuses, nor an
-  Undo or Retry from another column than the one the card is in so far. A move from a column its
-  board hides since still shows, found among every issue that shows, since the server takes it. A
-  projected rank is compared only with ranks of the same run. No request, Undo, cache, or held board
-  carries one.
+  as the member made it, put each issue in its column and which ranked it there (`placedBy`), which
+  a drop rests on (`rests`): a write ranks its issue only where the server does (`givesRank`), so
+  one to an end of a list where no other issue is planned leaves the rank to the write before it. A
+  write that `refusal` refuses does not show, and neither does a move or new issue to a column or
+  repository its board no longer takes, which the server refuses, nor an Undo or Retry from another
+  column than the one the card is in so far. A move from a column its board hides since still shows,
+  found among every issue that shows, since the server takes it. A projected rank is compared only
+  with ranks of the same run. No request, Undo, cache, or held board carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the

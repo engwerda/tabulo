@@ -606,9 +606,9 @@ issue is closed. A drag to the top or bottom of the backlog, beside an issue on 
 to that end, as Move to top or bottom does, since the page hides no issue beyond it, and a later
 placement at an end still goes to that end. A drop beside an issue rests on the member's writes on
 their way that put the issue at its place in the backlog when the member made the drop, as on the
-board: its last placement, board move, new issue, or estimate of it while New that gave it a rank,
-since one to an end where no other issue is planned keeps the rank it had, and its last board move
-out of Done, since the backlog lists only open issues. When the server does not save one of those
+board: the last board move or new issue that put it in its column, and the last placement, board
+move, new issue, or estimate of it while New that gave it a rank, since one to an end where no other
+issue is planned keeps the rank it had. When the server does not save one of those
 writes, or saves such a move without its place, the drop is not sent, and the page says the issue
 did not move, naming the issue it was placed next to. A failed estimate says so and that the issue
 keeps the estimate it had, or stays New; it offers Retry, which sends the same estimate again,
