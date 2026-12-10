@@ -340,6 +340,12 @@ const ESTIMATE_SEEDS = [
   // A read that brings settings someone else saved, which no longer take a placement on its way,
   // which then shows nowhere.
   276423,
+  // Placements on their way on a board someone else deleted, which stop showing once a read of it
+  // answers 404, and the writes after them.
+  31695965,
+  // A drop beside an issue moved to a column's top beside one whose own move there landed
+  // elsewhere.
+  48040275,
 ]
 
 /** The rolls that make an event of a kind happen, for the events that follow another. */
@@ -804,15 +810,36 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
   }
 
   /**
+   * The issues of the writes on their way from the first one made on a board deleted since: the
+   * pages show that write until a read of its board answers 404, whenever that comes, and then its
+   * issue shows where the writes before it leave it, as the server refuses it, and every later
+   * write ranks its issue among that place.
+   */
+  const onDeletedBoards = () => {
+    const queued = queuedWrites()
+    const first = queued.findIndex((write) => write._tag !== "Points" && deleted.has(write.board))
+    return first === -1
+      ? []
+      : queued.slice(first).map((write) => saved.get(writtenKey(write)) ?? writtenKey(write))
+  }
+
+  /**
    * The issues an event may move besides `except`: those someone else changed that no read has
    * brought; those a read showed gone, which show again as an older read has them once the pages
-   * let go of that read, as with a deleted board, until a read shows where they went; and those
-   * whose facts the pages let go of (`forgottenSince`).
+   * let go of that read, as with a deleted board, until a read shows where they went; those whose
+   * facts the pages let go of (`forgottenSince`); and those of writes on a deleted board.
    */
   const mayMove = (
     except: ReadonlySet<string>,
     factsBefore: ReadonlyMap<string, ReadonlySet<string>>,
-  ) => new Set([...except, ...foreign, ...missing, ...forgottenSince(factsBefore)])
+  ) =>
+    new Set([
+      ...except,
+      ...foreign,
+      ...missing,
+      ...forgottenSince(factsBefore),
+      ...onDeletedBoards(),
+    ])
 
   /**
    * Whether `key` is the issue of a write, on its way when `write` was made, that ended without
@@ -842,9 +869,9 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
    * the page `write` was made on could not know: the server ranks it beside the end of its own list
    * as it has it, a column of its board or the backlog of its plan, and a write made before it,
    * still on its way then, ended without being saved or was saved without its place, so that end
-   * was another issue than the page showed. The end of its own list holds it alike; every other
-   * list, as a plan for a new issue or a move to a column's top, shows it among other lists' issues
-   * by that rank.
+   * was another issue than the page showed, or was a write to an end that landed elsewhere, so that
+   * end had another rank. The end of its own list holds it alike; every other list, as a plan for a
+   * new issue or a move to a column's top, shows it among other lists' issues by that rank.
    */
   const endUnknown = (write: OrgWrite, key: string) => {
     const view = seenAt.get(write)?.view
@@ -864,7 +891,9 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
       const own = end._tag === "Place" ? "plan" : "board"
       if (view?.kind === own && view.board === end.board) return false
       return (aheadOf.get(end) ?? []).some(
-        (earlier) => ahead.includes(earlier) && (rejected.has(earlier) || unplaced.has(earlier)),
+        (earlier) =>
+          ahead.includes(earlier) &&
+          (rejected.has(earlier) || unplaced.has(earlier) || endedElsewhere.has(earlier)),
       )
     })
   }
