@@ -371,14 +371,40 @@ const unsavedNeighbour = (
 }
 
 /**
- * Why `write` is not sent when its turn comes, or undefined when it is sent. A move is not sent
- * after an earlier move of its card failed, since the board showed the card where that move put it
+ * Why `board`, the board a move or new issue was made on as its newest settings show it, no longer
+ * takes a write in `repo` to `column`: it does not read the repository, or does not show the
+ * column. Undefined when it takes it, or is not cached.
+ */
+const offBoard = (board: Board | undefined, repo: string, column: string) => {
+  if (board === undefined) return undefined
+  const name = repo.toLowerCase()
+  if (!board.board.repos.some((each) => each.toLowerCase() === name)) return new OffBoard(repo)
+  if (board.columns.some((each) => each.key === column)) return undefined
+  const title = board.allColumns.find((each) => each.key === column)?.title ?? column
+  return new OffBoard(`the ${title} column`)
+}
+
+/**
+ * Why `write` is not sent when its turn comes, or undefined when it is sent. `boards` are the
+ * organization's boards as the server has them. A move or new issue is not sent when the board it
+ * was made on no longer reads its repository or shows the column it goes to, since a settings save
+ * changed the board after the member made it (`OffBoard`). A move is not sent after an earlier
+ * move of its card failed, since the board showed the card where that move put it
  * (`MoveSkipped`). A move or placement is not sent when it was dropped beside an issue whose own
  * write, made before it, failed or was saved without its place, since the page showed that issue
  * where it is not (`NeighbourNotSaved`). The projection leaves out what this refuses, so a refused
  * write shows where it stays as soon as the write it rests on ends.
  */
-export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
+export const refusal = (
+  write: OrgWrite,
+  { failed, unplaced }: OrgQueue,
+  boards: ReadonlyMap<string, Board>,
+): Error | undefined => {
+  if (write._tag !== "Place") {
+    const column = write._tag === "Move" ? write.cardMove.toColumn : write.request.column
+    const off = offBoard(boards.get(write.board), write.request.repo, column)
+    if (off !== undefined) return off
+  }
   if (write._tag === "Create") return undefined
   if (write._tag === "Move") {
     const after = earlierMoves(write).find((earlier) => failed.has(earlier))
@@ -407,6 +433,20 @@ export class NeighbourNotSaved extends Error {
     super("A neighbour's move was not saved")
     this.neighbour = neighbour
     this.outcome = outcome
+  }
+}
+
+/**
+ * A move or new issue that was not sent because the board it was made on no longer showed `what`,
+ * its repository or the column it goes to, when its turn came.
+ */
+export class OffBoard extends Error {
+  /** The repository, or "the … column", that the board no longer shows. */
+  readonly what: string
+
+  constructor(what: string) {
+    super(`The board no longer shows ${what}`)
+    this.what = what
   }
 }
 

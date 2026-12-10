@@ -435,7 +435,7 @@ describe("queuedPlans and placeRequest", () => {
       failed: new Map(writes.map((write) => [write, new Error("Forgejo answered 500")] as const)),
     })
     const beside = (write: PlaceWrite, failed: ReadonlyArray<OrgWrite>) =>
-      (refusal(write, failing(...failed)) as NeighbourNotSaved | undefined)?.neighbour
+      (refusal(write, failing(...failed), new Map()) as NeighbourNotSaved | undefined)?.neighbour
     expect(beside(dropped, [failed])).toBe(failed)
     // A drop after #6, which in turn did not move, names #6.
     const after = placeWrite("default", between(2, 6, null), [failed, other, dropped])

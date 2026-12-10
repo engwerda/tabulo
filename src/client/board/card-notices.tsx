@@ -3,7 +3,13 @@ import { RequestFailed } from "../api.ts"
 import { sentence } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import type { ToastInput } from "../ui/toast.tsx"
-import { MoveSkipped, type MoveWrite, NeighbourNotSaved, notSavedBeside } from "./writes.ts"
+import {
+  MoveSkipped,
+  type MoveWrite,
+  NeighbourNotSaved,
+  notSavedBeside,
+  OffBoard,
+} from "./writes.ts"
 
 /** The toast key of a card: a newer toast about the card replaces an older one and its Undo. */
 export const aboutCard = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
@@ -98,6 +104,20 @@ export const moveFailedNotice = (
         </>
       ),
       detail: notSavedBeside(error),
+      key: aboutCard(request),
+    }
+  }
+  // A settings save took the card's repository or the column it goes to off the board after the
+  // member made the move.
+  if (error instanceof OffBoard) {
+    return {
+      tone: "warning",
+      title: (
+        <>
+          <IssueRef repo={request.repo} number={request.number} /> did not move
+        </>
+      ),
+      detail: sentence(error.message),
       key: aboutCard(request),
     }
   }

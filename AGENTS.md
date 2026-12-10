@@ -103,38 +103,42 @@ major version.
 - `src/client/board/board-settings.ts` owns the settings dialog's draft, its requests, and the
   rebase after a 409, and the column drag's order (`dropColumn`, `placeColumnAsIn`,
   `withColumnOrder`).
-- `src/client/board/writes.ts` owns a write from when the member makes it to what it sends:
-  card moves, new issues, and Plan page placements (`OrgWrite`). A write keeps only the member's
-  intent, such as a drop's neighbours or the top of a column, and the writes on their way when it
-  was made (`ahead`). `sentMove`, `sentCreate`, and `sentPlacement` resolve the rest, and a move's
-  Undo, when its turn comes. `refusal` is the one rule for a write that is not sent: a move after
-  a failed move of its card (`MoveSkipped`), and a write dropped beside an issue whose own earlier
-  write failed or was saved without its place (`NeighbourNotSaved`). A write to an end still
-  goes. It names the end of the column on the board it was made on as stored when its turn comes,
-  so after a settings save it is among the repositories the board shows then. A write dropped
-  beside a new issue on its way sends the number the server gave it, and so does its Retry after
-  a failure (`retryMove`, `retryPlacement`), which the page makes as the write fails, since the
-  queue lets go of that number once no write is pending.
-- `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on
-  their way, which every board and the Plan page show through `useOrgViews`. Each issue shows on
+- `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
+  moves, new issues, and Plan page placements (`OrgWrite`). A write keeps only the member's intent,
+  such as a drop's neighbours or the top of a column, and the writes on their way when it was made
+  (`ahead`). `sentMove`, `sentCreate`, and `sentPlacement` resolve the rest, and a move's Undo, when
+  its turn comes. `refusal` is the one rule for a write that is not sent: a move or new issue in a
+  repository or to a column that the board it was made on no longer shows by its newest settings
+  (`OffBoard`), a move after a failed move of its card (`MoveSkipped`), and a write dropped beside
+  an issue whose own earlier write failed or was saved without its place (`NeighbourNotSaved`). A
+  write to an end still goes. It names the end of the column on the board it was made on as stored
+  when its turn comes, so after a settings save it is among the repositories the board shows then. A
+  write dropped beside a new issue on its way sends the number the server gave it, and so does its
+  Retry after a failure (`retryMove`, `retryPlacement`), which the page makes as the write fails,
+  since the queue lets go of that number once no write is pending.
+- `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
+  way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
+  the board's newest settings, those of the highest version that a read of the board or its plan has
+  (`newestSettings`): repositories, columns, hidden columns, and failed repositories. So the
+  composer offers those repositories, and the settings dialog starts from them. Each issue shows on
   every board and plan as the newest read that lists it has it, placed by the rules that place an
   answer (`withCards`, `withBoardCards`): fields, plan, column, and whether it shows at all. An
   issue that a newer read would show there but leaves out shows nowhere until a read lists it
-  (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made, names
-  its neighbours on the board or plan it was made on, is ranked once among every plan the client
-  knows, and goes on every board and plan by the functions that place an answer (`withCard`,
+  (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made, names its
+  neighbours on the board or plan it was made on, is ranked once among every plan the client knows,
+  and goes on every board and plan by the functions that place an answer (`withCard`,
   `withBoardCard`, `placedPlan`, `withCardPlan`). A write that `refusal` refuses does not show.
-  Without writes, `project` is the base that a write resolves its place from and Undo its rank,
-  so they use the reads the boards show. A projected rank is compared only with ranks of the same
-  run. No request, Undo, cache, or held board carries one.
+  Without writes, `project` is the base that a write resolves its place from and Undo its rank, so
+  they use the reads the boards show. A projected rank is compared only with ranks of the same run.
+  No request, Undo, cache, or held board carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
-  writes. Every board and plan read stays in the cache for the session, also once no page shows
-  it (`syncBoardsWithWrites`), since it may hold the newest facts of an issue, which every board
-  and plan shows and every write resolves its place from. An organization has at most
-  `MAX_BOARDS` boards. A write that changes what boards show (a card move, new issue, card edit,
-  comment, board settings, board delete, or placement) runs under `boardWriteKey(org)`. When one
-  starts, `syncBoardsWithWrites` stops the organization's reads in flight. When the last one
-  ends, it stops the reads that started meanwhile and reads every board and plan again.
+  writes. Every board and plan read stays in the cache for the session, also once no page shows it
+  (`syncBoardsWithWrites`), since it may hold the newest facts of an issue or the newest settings of
+  a board, which every board and plan shows and every write resolves its place from. An organization
+  has at most `MAX_BOARDS` boards. A write that changes what boards show (a card move, new issue,
+  card edit, comment, board settings, board delete, or placement) runs under `boardWriteKey(org)`.
+  When one starts, `syncBoardsWithWrites` stops the organization's reads in flight. When the last
+  one ends, it stops the reads that started meanwhile and reads every board and plan again.
   `planQueryKey` sits under `everyBoardQueryKey(org)`, so the plans are among those reads. While
   `writingBoards` is true, a refresh of a loaded board or plan does nothing, and the settings
   dialog's 409 reload reads past the cache.

@@ -97,7 +97,7 @@ import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
 import { useColumnsInUse, useHeldBoard } from "./use-held-board.ts"
 import { useOrgViews } from "./use-org-views.ts"
-import { madeCreate, madeMove, movedAgain, retryMove, writtenKey } from "./writes.ts"
+import { madeCreate, madeMove, movedAgain, OffBoard, retryMove, writtenKey } from "./writes.ts"
 
 const REFRESH_MS = 60_000
 const WAITING = "Changes waiting"
@@ -583,15 +583,21 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         action: { label: "Open", run: () => latestActions.current?.open(card) },
       })
     },
-    onError: (error) =>
+    onError: (error, { request }) =>
       toast(
-        error instanceof RequestFailed && error.code === "board_changed"
+        error instanceof OffBoard
           ? {
               tone: "warning",
               title: "The board changed before the issue could be created",
-              detail: "Nothing was created. The board has been reloaded; try again.",
+              detail: `It no longer shows ${error.what}, so “${request.title}” was not created.`,
             }
-          : { tone: "error", title: "Could not create the issue", detail: error.message },
+          : error instanceof RequestFailed && error.code === "board_changed"
+            ? {
+                tone: "warning",
+                title: "The board changed before the issue could be created",
+                detail: "Nothing was created. The board has been reloaded; try again.",
+              }
+            : { tone: "error", title: "Could not create the issue", detail: error.message },
       ),
   })
 
@@ -843,7 +849,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       stillSaving()
       return
     }
-    const latest = queryClient.getQueryData<Board>(boardKey) ?? data
+    // The board's newest settings, which a read of its plan may have brought.
+    const latest = boardNow() ?? data
     setSettings({ _tag: "Edit", board: latest, ...(focus ? { focus } : {}) })
   }
   const removeFailed = () => {

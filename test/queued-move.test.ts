@@ -13,7 +13,12 @@ import {
   panelCards,
 } from "../src/client/board/board-view.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
-import { NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
+import {
+  NeighbourNotSaved,
+  notSavedBeside,
+  OffBoard,
+  PlaceSkipped,
+} from "../src/client/board/writes.ts"
 import { planLists } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, MoveCardRequest, Plan, SavedBoard } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -1330,5 +1335,99 @@ describe("a new issue on its way, which has no number yet", () => {
     expect(fresh === undefined ? undefined : cardName(fresh)).toBe("the new issue “Ship it”")
     const first = cards.find((card) => card.key === "acme/api#1")
     expect(first === undefined ? undefined : cardName(first)).toBe("api#1")
+  })
+})
+
+describe("a board whose settings a newer read has", () => {
+  it("shows them on the board, and sends no new issue made in a repository they took off", async () => {
+    // Round 11: a board over api; a settings save put web in its place, and the Plan page read
+    // that. Back on the board as cached before, offline, the member created an issue in api, which
+    // Forgejo created on reconnect where the board cannot show it.
+    const { client, ok, boardOver } = await session([
+      repo("api", API, [issue("api", 85)]),
+      repo("web", WEB, [issue("web", 5)]),
+    ])
+    const scope = await boardOver("Delivery scope", ["api"])
+    const { board } = await client.readBoard(scope)
+    client.create(scope, { repo: "api", title: "Made on api", column: "todo" })
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: scope,
+      version: board.version,
+      name: board.name,
+      repos: ["web"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readPlan(scope)
+
+    // The board shows web, so its composer offers web, and leaves out the issue made on api.
+    const shown = client.views().boards.get(scope)
+    expect(shown?.board.repos).toEqual(["web"])
+    expect(column(shown)).toEqual(["web#5"])
+    client.create(scope, { repo: "web", title: "Made on web", column: "todo" })
+
+    const [onApi, onWeb] = await client.settle()
+    expect(onApi).toMatchObject({ status: "rejected", reason: expect.any(OffBoard) })
+    expect((onApi as { reason: Error }).reason.message).toBe("The board no longer shows api")
+    expect(onWeb).toMatchObject(fulfilled)
+    expect(client.sent.map(({ body }) => (body as { repo: string }).repo)).toEqual(["web"])
+    expect(column(await client.fetchBoard(scope))).toEqual(["web#6", "web#5"])
+  })
+
+  it("lists by them on the Plan page, and sends no placement of an issue they took off", async () => {
+    const { client, ok, boardOver, order } = await session([
+      repo("api", API, [issue("api", 85), issue("api", 86)]),
+      repo("web", WEB, [issue("web", 5)]),
+    ])
+    await order(["acme/api#85", "acme/api#86", "acme/web#5"])
+    const scope = await boardOver("Delivery scope", ["api"])
+    const { board } = await client.readPlan(scope)
+    client.place(scope, { key: "acme/api#86", target: { _tag: "End", end: "top" } })
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: scope,
+      version: board.version,
+      name: board.name,
+      repos: ["web"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readBoard(scope)
+    expect(backlogOf(client.views().plans.get(scope))).toEqual(["web#5"])
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: expect.any(PlaceSkipped),
+    })
+    expect(client.sent).toEqual([])
+  })
+
+  it("sends no move to a column they hide", async () => {
+    const { client, ok, boardOver } = await session([repo("api", API, [issue("api", 85)])])
+    const scope = await boardOver("Delivery scope", ["api"])
+    const { board } = await client.readBoard(scope)
+    client.move(scope, toTop("acme/api#85", REVIEW))
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: scope,
+      version: board.version,
+      name: board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [REVIEW],
+      dropUnreadable: false,
+    })
+    await client.readBoard(scope)
+    expect(layout(client.views().boards.get(scope))).toEqual({ todo: ["api#85"] })
+
+    const moved = await client.step()
+    expect(moved).toMatchObject({ status: "rejected", reason: expect.any(OffBoard) })
+    expect((moved as { reason: Error }).reason.message).toBe(
+      "The board no longer shows the Review column",
+    )
+    expect(client.sent).toEqual([])
   })
 })

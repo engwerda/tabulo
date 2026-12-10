@@ -353,11 +353,11 @@ describe("a move made on top of the member's earlier moves of the card", () => {
       failed: new Map(writes.map((write) => [write, new Error("Forgejo answered 500")] as const)),
     })
     const skippedAfter = (write: MoveWrite, failed: ReadonlyArray<OrgWrite>) =>
-      (refusal(write, failing(...failed)) as MoveSkipped | undefined)?.after
+      (refusal(write, failing(...failed), new Map()) as MoveSkipped | undefined)?.after
     expect(skippedAfter(toDone, [other, toReview])).toBe(toReview)
     expect(skippedAfter(back, [toDone, toReview])).toBe(toReview)
-    expect(refusal(back, failing(other))).toBeUndefined()
-    expect(refusal(other, failing(toReview))).toBeUndefined()
+    expect(refusal(back, failing(other), new Map())).toBeUndefined()
+    expect(refusal(other, failing(toReview), new Map())).toBeUndefined()
   })
 
   it("tells how an earlier move went in place of that move's own notice", () => {

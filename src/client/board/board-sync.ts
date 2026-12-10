@@ -285,8 +285,9 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
 /**
  * What every card move of the organization shares, wherever it is made: it waits for the writes
  * made before it, the Plan page's placements among them, and what it sends comes from the board it
- * was made on as the server has it when its turn comes. It is not sent when an earlier move of the
- * same card was not saved (`MoveSkipped`), or when it was dropped beside an issue whose move or
+ * was made on as the server has it when its turn comes. It is not sent when that board no longer
+ * reads its card's repository or shows the column it goes to (`OffBoard`), when an earlier move of
+ * the same card was not saved (`MoveSkipped`), or when it was dropped beside an issue whose move or
  * placement made before it was not saved (`NeighbourNotSaved`). `send` makes the request; its
  * answer comes back with the request and the Undo the move then offers. A move that Forgejo
  * applied only in part changed the issue in ways the client cannot tell, so every cached board and
@@ -303,9 +304,10 @@ export const moveWrites = (
   ...KEPT_WRITES,
   mutationFn: async (write: MoveWrite) => {
     const queue = orgQueue(queryClient, org)
-    const refused = refusal(write, queue)
+    const base = orgBase(queryClient, org)
+    const refused = refusal(write, queue, base.boards)
     if (refused !== undefined) throw refused
-    const stored = orgBase(queryClient, org).boards.get(write.board)
+    const stored = base.boards.get(write.board)
     const sent = sentMove(stored, write, queue.created)
     try {
       return { ...(await send(sent.request)), ...sent }
@@ -335,9 +337,10 @@ export const placeWrites = (
   ...KEPT_WRITES,
   mutationFn: async (write: PlaceWrite) => {
     const queue = orgQueue(queryClient, org)
-    const refused = refusal(write, queue)
+    const base = orgBase(queryClient, org)
+    const refused = refusal(write, queue, base.boards)
     if (refused !== undefined) throw refused
-    const stored = orgBase(queryClient, org).plans.get(write.board)
+    const stored = base.plans.get(write.board)
     const request = sentPlacement(stored, write, queue.created)
     if (request === undefined) throw new PlaceSkipped()
     return send(request)
@@ -346,7 +349,8 @@ export const placeWrites = (
 
 /**
  * What every new issue of the organization shares: it waits for the writes made before it, and
- * goes first in its column as the board it was made on has it when its turn comes.
+ * goes first in its column as the board it was made on has it when its turn comes. It is not sent
+ * when that board no longer reads its repository or shows its column (`OffBoard`).
  */
 export const createWrites = (
   queryClient: QueryClient,
@@ -356,12 +360,11 @@ export const createWrites = (
   mutationKey: [...boardWriteKey(org), "create"],
   scope: placeScope(org),
   ...KEPT_WRITES,
-  mutationFn: (write: CreateWrite) =>
-    send(
-      sentCreate(
-        orgBase(queryClient, org).boards.get(write.board),
-        write,
-        orgQueue(queryClient, org).created,
-      ),
-    ),
+  mutationFn: async (write: CreateWrite) => {
+    const queue = orgQueue(queryClient, org)
+    const { boards } = orgBase(queryClient, org)
+    const refused = refusal(write, queue, boards)
+    if (refused !== undefined) throw refused
+    return send(sentCreate(boards.get(write.board), write, queue.created))
+  },
 })

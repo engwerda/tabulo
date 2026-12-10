@@ -1,4 +1,4 @@
-import type { Board, BoardCard, CardPlan, Plan } from "../../shared/api.ts"
+import type { Board, BoardCard, BoardColumn, CardPlan, Plan, SavedBoard } from "../../shared/api.ts"
 import { optimisticRank, rankOrder } from "../../shared/card-order.ts"
 import {
   listsCard,
@@ -76,6 +76,60 @@ const goneIssues = (reads: OrgReads, newest: ReadonlyMap<string, Read<BoardCard>
   for (const read of reads.plans.values()) leftOut(read, read.data.items, listsCard)
   return gone
 }
+
+/** A board's settings as a read of the board or its plan has them. */
+type Settings = {
+  readonly saved: SavedBoard
+  /** Every column in the board's order, hidden ones included. */
+  readonly allColumns: ReadonlyArray<BoardColumn>
+  /** The repositories of these settings that the read could not read. */
+  readonly failedRepos: Board["failedRepos"]
+}
+
+/**
+ * Each board's settings as the newest read of them has them, by board id: the read, of the board
+ * or its plan, whose settings have the highest version. A tie keeps the board's.
+ */
+const newestSettings = (reads: OrgReads) => {
+  const newest = new Map<string, Settings>()
+  const take = (id: string, settings: Settings) => {
+    const known = newest.get(id)
+    if (known === undefined || settings.saved.version > known.saved.version) {
+      newest.set(id, settings)
+    }
+  }
+  for (const [id, { data }] of reads.boards) {
+    take(id, { saved: data.board, allColumns: data.allColumns, failedRepos: data.failedRepos })
+  }
+  for (const [id, { data }] of reads.plans) {
+    take(id, { saved: data.board, allColumns: data.columns, failedRepos: data.failedRepos })
+  }
+  return newest
+}
+
+/** `board` with `settings` in place of its own when they are newer, which decide what it shows. */
+const boardWith = (board: Board, settings: Settings | undefined): Board => {
+  if (settings === undefined || settings.saved.version <= board.board.version) return board
+  const hidden = new Set(settings.saved.hidden)
+  return {
+    ...board,
+    board: settings.saved,
+    allColumns: settings.allColumns,
+    columns: settings.allColumns.filter((column) => !hidden.has(column.key)),
+    failedRepos: settings.failedRepos,
+  }
+}
+
+/** `plan` with `settings` in place of its own when they are newer, which decide what it lists. */
+const planWith = (plan: Plan, settings: Settings | undefined): Plan =>
+  settings === undefined || settings.saved.version <= plan.board.version
+    ? plan
+    : {
+        ...plan,
+        board: settings.saved,
+        columns: settings.allColumns,
+        failedRepos: settings.failedRepos,
+      }
 
 /** `cards` without those `gone` names; `cards` itself when it has none of them. */
 const without = (cards: ReadonlyArray<BoardCard>, gone: ReadonlySet<string>) =>
@@ -205,10 +259,13 @@ const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrit
  * their way, in the order the member made them. Without writes, it is the base that a write
  * resolves its place from when its turn comes, and that Undo takes its rank from.
  *
- * One projection serves every board and plan, so they agree on the issues they share. Each issue
- * shows on every board and plan as the newest read that lists it has it, by the rules that place
- * an answer (`withCards`, `withBoardCards`): its fields, its plan, its column, and whether a board
- * or plan shows it at all. An issue that a newer read leaves out, though that read would show it
+ * One projection serves every board and plan, so they agree on the issues they share. A board and
+ * its plan show by the board's newest settings that a read of either has: its repositories, its
+ * columns, and those it hides, so a write the member makes goes where those settings show, and a
+ * write made before them that they no longer take is refused (`refusal`). Each issue shows on
+ * every board and plan as the newest read that lists it has it, by the rules that place an answer
+ * (`withCards`, `withBoardCards`): its fields, its plan, its column, and whether a board or plan
+ * shows it at all. An issue that a newer read leaves out, though that read would show it
  * as the newest read that lists it has it, shows nowhere until a read lists it: someone moved or
  * closed it since, and no read has shown where it went, so no write names it as a neighbour.
  *
@@ -231,20 +288,23 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const shown = new Map(
     [...newest].flatMap(([key, { data }]) => (gone.has(key) ? [] : [[key, data] as const])),
   )
+  const settings = newestSettings(reads)
   const boards = new Map<string, Board>()
   for (const [id, { data }] of reads.boards) {
     const cards = without(data.cards, gone)
-    boards.set(id, withCards(cards === data.cards ? data : { ...data, cards }, shown))
+    const board = boardWith(cards === data.cards ? data : { ...data, cards }, settings.get(id))
+    boards.set(id, withCards(board, shown))
   }
   const lists = new Map<string, Plan>()
   for (const [id, { data }] of reads.plans) {
     const items = without(data.items, gone)
-    lists.set(id, withBoardCards(items === data.items ? data : { ...data, items }, shown))
+    const plan = planWith(items === data.items ? data : { ...data, items }, settings.get(id))
+    lists.set(id, withBoardCards(plan, shown))
   }
   const plans = new Map([...newest].map(([key, { data }]) => [key, data.plan] as const))
   const projecting = { plans, boards, lists }
   for (const made of queue.pending) {
-    if (refusal(made, queue) !== undefined) continue
+    if (refusal(made, queue, boards) !== undefined) continue
     const write = withSavedKeys(made, queue.created)
     if (write._tag === "Move") projectMove(projecting, write)
     else if (write._tag === "Create") projectCreate(projecting, write)

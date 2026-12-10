@@ -214,6 +214,12 @@ the board.
     one that another page made: its column, its labels, whether it is open, and its place in the
     order. When a newer read leaves out an issue that it would show where the other pages have it,
     someone moved or closed it, and it shows on no board or plan until a read shows where it went.
+  - **Newest settings.** A board and its plan show by the newest settings of the board that the
+    page has read, on the board or on the Plan page: its repositories, its columns, and those it
+    hides. The new-issue composer offers those repositories. A move or new issue that the member
+    made before a settings save, in a repository the board no longer reads or to a column it no
+    longer shows when its turn comes, is not sent, and a notice says what the board no longer
+    shows.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan,
     and Undo of a card without a plan go to the end of the column as the server has it when they
     are sent, however long they wait and wherever in Tabulo the member goes meanwhile. So the
