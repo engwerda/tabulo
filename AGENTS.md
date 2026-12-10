@@ -123,8 +123,10 @@ major version.
   plan, and an end goes as an end, which the server finds. A move after the member's own earlier
   move of the card names that move's column. Undo and Retry make their write from what their
   notice names (`IssueMove`, `IssuePlacement`), never from what the page shows, so they go whether
-  or not the page shows the issue: Undo from the server's answer (`undoMove` of `was`), Retry from
-  the failed write. The board sends the column it shows the card in (`seenFrom`). A failed new
+  or not the page shows the issue: Undo from the server's answer (`undoMove` of `was`), from the
+  column the server put the card in, Retry from the failed write, from the column it went from. So
+  the server refuses either once someone moved or closed the card since. Only a move the member
+  makes on the board goes from the column the board shows the card in (`seenFrom`). A failed new
   issue goes again only from its composer, which keeps its title: its notice offers no Retry, the
   composer sends nothing while a new issue from its column is on its way (`sendingFrom`), and a
   created issue clears the title only while the composer still holds it (`draftAfterCreate`).

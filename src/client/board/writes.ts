@@ -99,7 +99,9 @@ export type MoveWrite = {
 /**
  * What a move names: the board it is made on, the issue, the column the member saw the card in,
  * and where it goes. Undo and Retry make theirs from what their notice names, never from what the
- * board shows, so they go whether or not the board shows the card, and the server decides.
+ * board shows: Undo from the column the server put the card in, Retry from the column the failed
+ * move went from. So they go whether or not the board shows the card, and the server refuses them
+ * when someone moved or closed the card since.
  */
 export type IssueMove = Pick<
   MoveWrite,
@@ -131,17 +133,15 @@ export const boardMove = (board: Board, cardMove: CardMove): IssueMove | undefin
 }
 
 /**
- * `move` from the column the first of `boards` that shows the card has it in: the board as the
- * member sees it, which a hold may keep from before someone else moved the card, so the server
- * refuses a move made on a layout that is out of date. `move` itself when none shows the card, as
- * for Undo or Retry of an issue whose repository failed to list.
+ * A move the member makes on the board, from the column `shown`, the board as the member sees it,
+ * has the card in. A hold may keep that board from before someone else moved the card, so the
+ * server refuses a move made on a layout that is out of date. Undo and Retry never go through it:
+ * they go from the column their notice names (`undoMove`, `retryMove`), so the server refuses them
+ * when someone moved or closed the card since.
  */
-export const seenFrom = (move: IssueMove, boards: ReadonlyArray<Board | undefined>): IssueMove => {
-  for (const board of boards) {
-    const card = board?.cards.find((each) => each.key === move.cardMove.key)
-    if (card !== undefined) return { ...move, fromColumn: card.column }
-  }
-  return move
+export const seenFrom = (move: IssueMove, shown: Board | undefined): IssueMove => {
+  const card = shown?.cards.find((each) => each.key === move.cardMove.key)
+  return card === undefined ? move : { ...move, fromColumn: card.column }
 }
 
 /** The move a member makes while the organization's writes `ahead` are on their way. */

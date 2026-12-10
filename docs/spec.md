@@ -203,7 +203,9 @@ the board.
     Undo, and Retry of an Undo, start only once none of the member's writes of the organization is
     on its way. Until then a notice offers Undo again: it says the board is still being saved, or,
     offline, that Undo works once the member is back online and the board is saved. Undo goes
-    whether or not the board still shows the card, and the server decides.
+    whether or not the board still shows the card, from the column the move put it in, so when
+    someone moved or closed the card since, the server refuses it and a notice says the board
+    changed.
   - **Writes on their way.** The board sends a member's moves and new issues one at a time with
     their Plan page placements, saves of board settings, and deletions of boards, in the order the
     member made them. Until the server answers, every board and plan of the organization that the
@@ -260,7 +262,9 @@ the board.
     and the board reads itself again. A write the server refuses is not sent again, and the writes
     made after it still go. Retry sends a failed move or placement again as the member made it,
     also when the board or plan no longer shows the issue, as after its repository failed to list,
-    and the server decides. A new issue that was not created keeps its title in its column's
+    and the server decides. A move's Retry goes from the column the failed move went from, never
+    the one the board shows now, so the server refuses it when someone moved or closed the card
+    since. A new issue that was not created keeps its title in its column's
     composer, the one place that sends it again: its notice offers Edit, which opens the composer,
     never a Retry of its own, and sending from the composer takes the notice away.
   - **Privacy.** Ranks span repositories that different users can read, so the ranks a user sees

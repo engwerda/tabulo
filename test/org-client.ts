@@ -55,7 +55,6 @@ import {
   planPlacement,
   retryMove,
   retryPlacement,
-  seenFrom,
   writtenKey,
 } from "../src/client/board/writes.ts"
 import { type Placement, planQueryKey } from "../src/client/plan/plan-view.ts"
@@ -354,20 +353,19 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
 
   /**
-   * `issueMove` queued behind the writes on their way, from the column its board shows the card
-   * in, or the one it names when the board does not show the card, as the board sends it.
+   * `issueMove` queued behind the writes on their way, from the column it names, as the board
+   * sends it: Undo and Retry name their own.
    */
   const send = (issueMove: IssueMove, undoing: boolean): MoveWrite =>
     enqueue(
       moves,
-      madeMove(seenFrom(issueMove, [views().boards.get(issueMove.board)]), {
-        ahead: pendingWrites(queryClient, org),
-        undoing,
-        madeAt: MADE_AT,
-      }),
+      madeMove(issueMove, { ahead: pendingWrites(queryClient, org), undoing, madeAt: MADE_AT }),
     )
 
-  /** A move made on `board` as it shows now, queued behind the writes on their way. */
+  /**
+   * A move made on `board` as it shows now, queued behind the writes on their way, from the column
+   * the board shows the card in. No hold keeps an older layout here.
+   */
   const move = (board: string, cardMove: CardMove): MoveWrite => {
     const issueMove = boardMove(shownBoard(board), cardMove)
     if (issueMove === undefined) throw new Error(`board ${board} does not show ${cardMove.key}`)

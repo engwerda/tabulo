@@ -1421,6 +1421,98 @@ describe("Retry of a write whose issue no page shows", () => {
   })
 })
 
+describe("Retry and Undo of a card someone changed since", () => {
+  /**
+   * A member whose default board shows web#68 and web#69 in Todo, and whose `close` closes an issue
+   * as someone else in another session does.
+   */
+  const changedSession = async () => {
+    const all = await session([repo("web", WEB, [issue("web", 68), issue("web", 69)])])
+    await all.order(["acme/web#68", "acme/web#69"])
+    await all.client.readBoard("default")
+    const close = (number: number, fromColumn: string) =>
+      all.ok("/api/board/move", {
+        org: "acme",
+        board: "default",
+        repo: "web",
+        number,
+        fromColumn,
+        toColumn: "done",
+        place: { _tag: "End", end: "bottom" },
+      })
+    /** The column the server has an issue in, and whether it is open. */
+    const where = async (key: string) => {
+      const card = (await all.client.fetchBoard("default")).cards.find((each) => each.key === key)
+      return card === undefined ? undefined : { column: card.column, state: card.state }
+    }
+    return { ...all, close, where }
+  }
+
+  it("refuses Retry of a move whose card someone closed after it failed, and leaves it closed", async () => {
+    // Round 16: Retry went from the column the refreshed board showed, Done, and reopened web#68.
+    const { client, close, where } = await changedSession()
+    const moved = client.move("default", toTop("acme/web#68", REVIEW))
+    expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    await close(68, "todo")
+    await client.readBoard("default")
+    expect(await where("acme/web#68")).toEqual({ column: "done", state: "closed" })
+
+    const retried = client.retry(moved)
+
+    expect(retried).toMatchObject({ _tag: "Move", fromColumn: "todo" })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "board_changed" },
+    })
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromColumn: "todo", toColumn: REVIEW })
+    expect(await where("acme/web#68")).toEqual({ column: "done", state: "closed" })
+  })
+
+  it("refuses Undo of a move whose card someone closed after it, and leaves it closed", async () => {
+    const { client, close, where } = await changedSession()
+    client.move("default", toTop("acme/web#69", REVIEW))
+    const moved = await client.step()
+    const { card, was } = (moved as { value: MoveCardResult }).value
+    await close(69, REVIEW)
+    await client.readBoard("default")
+
+    const undo = client.undo(
+      issueMove({ org: "acme", board: "default" }, card, undoMove(card.key, was)),
+    )
+
+    expect(undo).toMatchObject({ _tag: "Move", undoing: true, fromColumn: REVIEW })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "board_changed" },
+    })
+    expect(await where("acme/web#69")).toEqual({ column: "done", state: "closed" })
+  })
+
+  it("sends Retry of a move whose card the board still shows, and the server moves it", async () => {
+    const { client, where } = await changedSession()
+    const moved = client.move("default", toTop("acme/web#68", REVIEW))
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    await client.readBoard("default")
+
+    expect(client.retry(moved)).toMatchObject({ fromColumn: "todo" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await where("acme/web#68")).toEqual({ column: REVIEW, state: "open" })
+  })
+
+  it("sends Undo of a move whose card the board still shows, and the server puts it back", async () => {
+    const { client, where } = await changedSession()
+    client.move("default", toTop("acme/web#69", REVIEW))
+    const { card, was } = ((await client.step()) as { value: MoveCardResult }).value
+    await client.readBoard("default")
+
+    client.undo(issueMove({ org: "acme", board: "default" }, card, undoMove(card.key, was)))
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await where("acme/web#69")).toEqual({ column: "todo", state: "open" })
+    expect(column(await client.fetchBoard("default"))).toEqual(["web#68", "web#69"])
+  })
+})
+
 describe("Retry of a write dropped beside a new issue", () => {
   it("names the number the issue got on the board, once no write is pending", async () => {
     // Round 10: the move failed after the new issue was saved; Retry sent its new: key, 400.

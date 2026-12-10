@@ -643,6 +643,8 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     readonly undo: IssueMove
     /** Where the server had the card before the move, unless someone else had changed it. */
     readonly was: Was | undefined
+    /** The event the move was saved at. */
+    readonly at: number
   }
   const offered: Array<Offer> = []
   const undoOf = new Map<OrgWrite, Offer>()
@@ -686,6 +688,18 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     return named.some(
       (key) => (savedAt.get(key) ?? -1) >= since || (changedAt.get(key) ?? -1) >= since,
     )
+  }
+
+  /**
+   * Whether `write` is an Undo and its card moved after the move it takes back was saved, by a
+   * write of the member's or of someone else's: Undo goes from the column the server put the card
+   * in, so the server refuses it.
+   */
+  const movedSinceUndone = (write: OrgWrite) => {
+    const offer = undoOf.get(write)
+    if (offer === undefined) return false
+    const key = offer.undo.cardMove.key
+    return (savedAt.get(key) ?? -1) > offer.at || (changedAt.get(key) ?? -1) >= offer.at
   }
 
   /** The writes that wait for their turn, without the settings saves and board deletions. */
@@ -1029,13 +1043,15 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         // issue that someone else changed and no read of the member's brought, or one whose own
         // write the page showed by settings that changed after it was made, or at an end of a
         // list where the server found another issue than the page showed. A Retry names the
-        // neighbours of the drop it sends again, which may have moved since.
+        // neighbours of the drop it sends again, which may have moved since, and an Undo the
+        // column the move it takes back left the card in.
         count("conflict")
         expect(failure.status, refused).toBe(409)
         const named = namedIssues(request)
         expect(
           named.some((key) => changedFor(write, key)) ||
             movedSinceDrop(write, named) ||
+            movedSinceUndone(write) ||
             named.some((key) => landedElsewhere(write, key)) ||
             (aheadOf.get(write) ?? []).some(
               (earlier) =>
@@ -1099,7 +1115,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       value.request?.fromColumn !== value.request?.toColumn
     ) {
       const undo = issueMove(write, value.card, undoMove(value.card.key, value.was))
-      offered.push({ board: write.board, undo, was })
+      offered.push({ board: write.board, undo, was, at: event })
       // Often the member clicks Undo on its notice, and the Undo goes.
       if (random(2) === 0) followUps.push(ROLL.undo, ROLL.step)
     }

@@ -452,14 +452,16 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       }
       return
     }
-    sendMove(made, false)
+    // From the column the member sees the card in, so the server refuses a move made on a held
+    // layout that is out of date.
+    sendMove(seenFrom(made, shownBoard.current), false)
   }
 
   /**
-   * Sends a move, and offers to put the card back where it was unless the move is an Undo. It
-   * goes from the column the member sees the card in, so the server refuses a move made on a held
-   * layout that is out of date (`seenFrom`). Undo and Retry name their issue, so they go whether
-   * or not the board shows the card, and the server decides; the answer lands as any answer does.
+   * Sends a move, and offers to put the card back where it was unless the move is an Undo. Undo
+   * and Retry go from the column their notice names, never the one the board shows now, so the
+   * server refuses them when someone moved or closed the card since; they go whether or not the
+   * board shows the card, and the answer lands as any answer does.
    */
   const sendMove = (made: IssueMove, undoing: boolean) => {
     if (!navigator.onLine) {
@@ -468,7 +470,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     // The queued move shows in the same render that ends the drag, so the dropped card's overlay
     // settles into its new place rather than flying back to the old one.
     move.mutate(
-      madeMove(seenFrom(made, [shownBoard.current, boardNow()]), {
+      madeMove(made, {
         ahead: pendingWrites(queryClient, org),
         undoing,
         madeAt: new Date().toISOString(),
