@@ -16,6 +16,7 @@ import {
   placedPlan,
   placeMutationKey,
   placeScope,
+  replaceItem,
   withBoardCard,
 } from "../plan/plan-view.ts"
 import {
@@ -134,12 +135,10 @@ export const storeBoardCard = (queryClient: QueryClient, org: string, card: Boar
 export const storeComment = (queryClient: QueryClient, org: string, key: string) => {
   const counted = (card: BoardCard) => ({ ...card, comments: card.comments + 1 })
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    plan.items.some((item) => item.key === key)
-      ? { ...plan, items: plan.items.map((item) => (item.key === key ? counted(item) : item)) }
-      : plan,
+    replaceItem(plan, key, counted),
   )
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
-    board.cards.some((card) => card.key === key) ? replaceCard(board, key, counted) : board,
+    replaceCard(board, key, counted),
   )
 }
 

@@ -551,10 +551,15 @@ export const landingSlot = (
   return landing.above === null ? 0 : others.indexOf(landing.above) + 1
 }
 
-export const replaceCard = (board: Board, key: string, change: (card: BoardCard) => BoardCard) => ({
-  ...board,
-  cards: board.cards.map((card) => (card.key === key ? change(card) : card)),
-})
+/** The board with `change` made to the card `key`; the board itself when it does not show it. */
+export const replaceCard = (
+  board: Board,
+  key: string,
+  change: (card: BoardCard) => BoardCard,
+): Board =>
+  board.cards.some((card) => card.key === key)
+    ? { ...board, cards: board.cards.map((card) => (card.key === key ? change(card) : card)) }
+    : board
 
 /** Whether the board's last read of `repo` answered, which a failed read does not. */
 export const readsRepo = (
@@ -626,9 +631,7 @@ export const withCard = (board: Board, card: BoardCard): Board =>
 
 /** The board with the plan the server stored for the card `key`, if the board shows it. */
 export const withCardPlan = (board: Board, key: string, plan: CardPlan | null): Board =>
-  board.cards.some((card) => card.key === key)
-    ? replaceCard(board, key, (card) => ({ ...card, plan }))
-    : board
+  replaceCard(board, key, (card) => ({ ...card, plan }))
 
 const samePlacement = (a: BoardCard, b: BoardCard) =>
   a.column === b.column &&

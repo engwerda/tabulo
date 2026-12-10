@@ -136,10 +136,14 @@ type PlaceTarget =
 /** A member's placement of the issue `key`. */
 export type Placement = { readonly key: string; readonly target: PlaceTarget }
 
-const withItemPlan = (plan: Plan, key: string, itemPlan: CardPlan | null): Plan => ({
-  ...plan,
-  items: plan.items.map((item) => (item.key === key ? { ...item, plan: itemPlan } : item)),
-})
+/** The plan with `change` made to the item `key`; the plan itself when it does not list it. */
+export const replaceItem = (plan: Plan, key: string, change: (item: PlanItem) => PlanItem): Plan =>
+  plan.items.some((item) => item.key === key)
+    ? { ...plan, items: plan.items.map((item) => (item.key === key ? change(item) : item)) }
+    : plan
+
+const withItemPlan = (plan: Plan, key: string, itemPlan: CardPlan | null): Plan =>
+  replaceItem(plan, key, (item) => ({ ...item, plan: itemPlan }))
 
 /**
  * The issue's plan after a placement, ranked by `optimisticRank` among the plans the page has.
