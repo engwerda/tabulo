@@ -553,38 +553,48 @@ is in flight it shows nothing. It writes the reference as `#12` in the card's re
 
 ### Plan
 
-A board's plan is its New issues and its backlog. The Plan page lists the open issues of the board's
-repositories, whatever columns the board hides: the backlog in plan order beside New on a wide
-screen, above it on a narrow one. A member drags an issue from New into the backlog, or within the
-backlog, to place it there, by pointer or by keyboard. An issue's menu puts it at the top or the
-bottom of the backlog, and a New issue's row also adds it at the bottom with one press. The preview
-says where the plan has the issue: a backlog issue's place, such as 3 of 12, or New, with Add to
-backlog, which adds it at the bottom; focus on the button moves to the issue's new place, and back
-to the button when the server refuses the add. **Open on board** goes to the issue's card on the
-board while the board shows its repository and column. When a refresh no longer lists the issue,
-the preview says it is no longer in this plan, or, when its repository failed to load, that its
-place could not be refreshed and why, and offers neither Add to backlog nor Open on board. A
-non-member sees the same lists, without drag handles or any way to place an issue. The page shows a
-placement at once, and the member's board moves and new issues on their way too, as every board
-shows them, so the plan and the boards show the issues they share in one order. A new issue on its
-way shows in the backlog marked Saving, and nothing opens or moves it until the server answers. It
-sends the organization's placements one at a time with the board's moves and new issues, in the
-order the member made them, and names each one's neighbours from the plan of the board it was made
-on as the writes before it left it, so a placement can name an issue that an earlier one put in
-the backlog, and an issue's last move lands last. A placement at an end of a list goes to that end
-of the plan as the server lists it by the board's newest settings, also before the page shows the
-issues of a repository that a settings save added, or that the member could not read when the plan
-was read: the plan is read first. When the server refuses a placement, its issue goes back. A
-placement of an issue that someone closed after the page listed it changes nothing, Retry's
-included, and the page says the issue is closed. A later
-placement at an end of the backlog still goes to that end; a later drop beside an issue whose own
-placement, board move, or creation failed, or whose move was saved without its place, is not sent,
-and the page says the issue did not move, naming the issue it was placed next to. After a 409 the
-page reads the plan again and says so, and it never sends a refused placement again by itself,
-because the same placement can answer 409 again. A refused placement says nothing while a later
-placement of the same issue is on its way, which decides where the issue ends, and a stored
-placement takes back an earlier notice that its issue did not move, on whichever board's plan either
-was made.
+A board's plan is its New issues and its backlog. The Plan page lists the open issues of the
+board's repositories, whatever columns the board hides: the backlog in plan order beside New on a
+wide screen, above it on a narrow one. A member drags an issue from New into the backlog, or within
+the backlog, to place it there, by pointer or by keyboard. An issue's menu puts it at the top or
+the bottom of the backlog, and a New issue's row also adds it at the bottom with one press. The
+preview says where the plan has the issue: a backlog issue's place, such as 3 of 12, or New, with
+Add to backlog, which adds it at the bottom; focus on the button moves to the issue's new place,
+and back to the button when the server refuses the add. Beneath it, **Points** shows the issue's
+estimate, and a member sets it there: a picker takes a typed whole number from 0 to 100 with Enter,
+or one of the common estimates 0, 1, 2, 3, 5, 8, 13, 20, 40, and 100 with one press, and Clear
+estimate removes it. Enter on an empty field clears it too, and the arrow keys move from the field
+through the common estimates. A digit pressed on the closed picker opens it with the digit typed.
+The picker says that an estimate puts a New issue at the bottom of the backlog, and the page says
+the issue was added. Each backlog row shows its estimate at its end, or a quiet dash without one,
+and its link names the estimate. **Open on board** goes to the issue's card on the board while the
+board shows its repository and column. When a refresh no longer lists the issue, the preview says
+it is no longer in this plan, or, when its repository failed to load, that its place could not be
+refreshed and why, and offers neither Add to backlog, an estimate to change, nor Open on board. A
+non-member sees the same lists and estimates, without drag handles or any way to place or estimate
+an issue. The page shows a placement or an estimate at once, and the member's board moves and new
+issues on their way too, as every board shows them, so the plan and the boards show the issues they
+share in one order. A new issue on its way shows in the backlog marked Saving, and nothing opens or
+moves it until the server answers. It sends the organization's placements and estimates one at a
+time with the board's moves and new issues, in the order the member made them, and names each one's
+neighbours from the plan of the board it was made on as the writes before it left it, so a
+placement can name an issue that an earlier one put in the backlog, and an issue's last move lands
+last. A placement at an end of a list goes to that end of the plan as the server lists it by the
+board's newest settings, also before the page shows the issues of a repository that a settings save
+added, or that the member could not read when the plan was read: the plan is read first. When the
+server refuses a placement, its issue goes back. A placement of an issue that someone closed after
+the page listed it changes nothing, Retry's included, and the page says the issue is closed. A
+later placement at an end of the backlog still goes to that end; a later drop beside an issue whose
+own placement, board move, or creation failed, whose estimate that put it in the backlog failed, or
+whose move was saved without its place, is not sent, and the page says the issue did not move,
+naming the issue it was placed next to. A failed estimate says so and that the issue keeps the
+estimate it had, or stays New; it offers Retry, which sends the same estimate again, unless the
+server refused it, and says nothing while a later estimate of the same issue is on its way. A
+stored estimate takes back an earlier notice that one failed. After a 409 the page reads the plan
+again and says so, and it never sends a refused placement again by itself, because the same
+placement can answer 409 again. A refused placement says nothing while a later placement of the
+same issue is on its way, which decides where the issue ends, and a stored placement takes back an
+earlier notice that its issue did not move, on whichever board's plan either was made.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog or on a board, estimating it, or creating it on a board, gives it a plan. Nothing
@@ -604,7 +614,8 @@ was made.
   the issue as the user first, so a user plans only issues they can read.
 - **Address.** `/plan/<org>` opens the default board's plan and `/plan/<org>/<id>` another
   board's. `item=<owner>/<repo>#<number>` opens the issue's preview, as on the dashboard, with
-  where the plan has the issue, its place in the backlog or New, beside its description.
+  where the plan has the issue, its place in the backlog or New, and its estimate, beside its
+  description.
 
 | Endpoint | Result |
 |---|---|
