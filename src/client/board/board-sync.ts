@@ -278,8 +278,8 @@ export const dropBoardReads = (queryClient: QueryClient, org: string, board: str
 }
 
 /**
- * Sends a move, new issue, or placement, and lets go of the cached reads of the board it names when
- * the server answers that the board is gone.
+ * Sends a write, and lets go of the cached reads of the board it names when the server answers
+ * that the board is gone.
  */
 const sendTo = async <A>(
   queryClient: QueryClient,
@@ -417,28 +417,32 @@ export const placeWrites = (
  * organization's one queue with its moves, new issues, and placements, so the server has the saved
  * settings, or the stored ones when the save fails, when a write the member made after it comes.
  * Its answer is stored (`storeSavedBoard`, in the page's `onSuccess`) before that write starts.
- * While it waits, every view of the board shows by the settings it sends (`project`).
+ * While it waits, every view of the board shows by the settings it sends (`project`). A board that
+ * is gone has its cached reads dropped (`dropBoardReads`).
  */
 export const settingsWrites = (
+  queryClient: QueryClient,
   org: string,
   send: (request: UpdateBoardRequest) => Promise<SavedBoard>,
 ) => ({
   mutationKey: settingsMutationKey(org),
   scope: placeScope(org),
-  mutationFn: send,
+  mutationFn: (request: UpdateBoardRequest) => sendTo(queryClient, request, () => send(request)),
 })
 
 /**
  * What every deletion of a board shares: it goes in the organization's one queue, after the writes
- * the member made on the board before it.
+ * the member made on the board before it. A board someone else deleted first has its cached reads
+ * dropped as well (`dropBoardReads`).
  */
 export const boardDeletes = (
+  queryClient: QueryClient,
   org: string,
   send: (request: DeleteBoardRequest) => Promise<void>,
 ) => ({
   mutationKey: [...boardWriteKey(org), "delete"],
   scope: placeScope(org),
-  mutationFn: send,
+  mutationFn: (request: DeleteBoardRequest) => sendTo(queryClient, request, () => send(request)),
 })
 
 /**

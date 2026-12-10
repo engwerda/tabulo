@@ -8,7 +8,7 @@ import { boardListQueryKey } from "./board-view.ts"
 export const useBoardUpdate = (org: string) => {
   const queryClient = useQueryClient()
   return useMutation({
-    ...settingsWrites(org, updateBoard),
+    ...settingsWrites(queryClient, org, updateBoard),
     onSuccess: (saved) => {
       storeSavedBoard(queryClient, org, saved)
       void queryClient.invalidateQueries({ queryKey: boardListQueryKey(org) })
@@ -22,7 +22,7 @@ export const useBoardWrites = (org: string) => {
   const create = useMutation({ mutationFn: createBoard, onSuccess: refreshList })
   const update = useBoardUpdate(org)
   const remove = useMutation({
-    ...boardDeletes(org, deleteBoard),
+    ...boardDeletes(queryClient, org, deleteBoard),
     onSuccess: (_, { board }) => {
       forgetBoard(org, board)
       // No page offers a write on the board from a read that predates the deletion.

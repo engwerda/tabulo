@@ -334,12 +334,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   const saveRequest = sending("/api/boards/update", SavedBoardResult)
   const settings = {
-    ...settingsWrites(org, async (request) => (await saveRequest(request)).board),
+    ...settingsWrites(queryClient, org, async (request) => (await saveRequest(request)).board),
     onSuccess: (saved: SavedBoard) => storeSavedBoard(queryClient, org, saved),
   }
   const deleteRequest = sending("/api/boards/delete", Schema.Unknown)
   const deletes = {
-    ...boardDeletes(org, async (request: DeleteBoardRequest) => {
+    ...boardDeletes(queryClient, org, async (request: DeleteBoardRequest) => {
       await deleteRequest(request)
     }),
     onSuccess: (_: unknown, { board }: DeleteBoardRequest) =>

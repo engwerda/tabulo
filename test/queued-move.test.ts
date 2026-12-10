@@ -2091,4 +2091,28 @@ describe("round 14", () => {
     expect(client.views().plans.has(gone)).toBe(false)
     expect((await client.fetchPlan("default")).items.map((item) => item.plan)).toEqual([null])
   })
+
+  it.each(["settings save", "delete"] as const)(
+    "lets go of the cached board and plan of a board someone deleted when a %s finds it gone",
+    async (write) => {
+      // Round 15: a settings save answered 404, and the deleted board's cached Plan page still
+      // offered Add to backlog offline.
+      const { client, ok, boardOver } = await session([
+        repo("mobile", MOBILE, [issue("mobile", 49)]),
+      ])
+      const gone = await boardOver("Short lived", ["mobile"])
+      const { board } = await client.readBoard(gone)
+      await client.readPlan(gone)
+      if (write === "delete") client.deleteBoard(gone)
+      else client.saveSettings(gone, { hidden: [REVIEW] })
+      await ok("/api/boards/delete", { org: "acme", board: gone, version: board.version })
+
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { code: "board_not_found" },
+      })
+      expect(client.views().boards.has(gone)).toBe(false)
+      expect(client.views().plans.has(gone)).toBe(false)
+    },
+  )
 })
