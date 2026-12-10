@@ -322,6 +322,11 @@ const SEEDS = [
   // A board deleted by someone else let go of the only read that showed an issue closed, which
   // showed again where an older read had it until a read showed it in Done.
   15812314,
+  // A read that first lists, on a board whose column a new issue on its way goes to the top of,
+  // issues of the repository the member gained access to.
+  84411544,
+  // Undo of a move of a card that a read showed gone after someone else closed it.
+  58313542,
 ]
 /**
  * Seeds whose member also estimates issues, which they draw for with rolls of their own, so the
@@ -746,14 +751,20 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
    */
   const forgottenWhenMade = new Map<OrgWrite, ReadonlySet<string>>()
   /**
+   * The last event after which no read the pages held had an issue's last change by someone else,
+   * so they showed it as an older read has it, and a write dropped beside it showed nowhere.
+   */
+  const forgottenAt = new Map<string, number>()
+  /**
    * Whether someone else changed `key` without a read of the member's bringing it, or with one the
-   * pages no longer held when the member made `write`, or after the member made `write`, which then
-   * rests on where the member saw the issue.
+   * pages no longer held when the member made `write` or since, or after the member made `write`,
+   * which then rests on where the member saw the issue.
    */
   const changedFor = (write: OrgWrite, key: string) =>
     foreign.has(key) ||
     forgottenWhenMade.get(write)?.has(key) === true ||
-    (changedAt.get(key) ?? -1) >= (madeAt.get(write) ?? event)
+    (changedAt.get(key) ?? -1) >= (madeAt.get(write) ?? event) ||
+    (forgottenAt.get(key) ?? -1) >= (madeAt.get(write) ?? event)
   /**
    * The writes to an end that the server put beside another issue than the page showed there, so
    * a write dropped beside their issue while they waited rests on a place the server did not give.
@@ -957,19 +968,23 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
   const noteMade = (write: OrgWrite, ahead: ReadonlyArray<OrgWrite>) => {
     aheadOf.set(write, ahead)
     madeAt.set(write, event)
+    forgottenWhenMade.set(write, new Set(forgottenNow()))
+  }
+
+  /** The issues whose last change by someone else no read the pages hold has now. */
+  const forgottenNow = () => {
     const held = heldFacts()
-    forgottenWhenMade.set(
-      write,
-      new Set(
-        [...changedFacts]
-          .filter(
-            ([key, facts]) =>
-              (changedAt.get(key) ?? -1) > (cardSavedAt.get(key) ?? -1) &&
-              !held.get(key)?.has(facts),
-          )
-          .map(([key]) => key),
-      ),
-    )
+    return [...changedFacts]
+      .filter(
+        ([key, facts]) =>
+          (changedAt.get(key) ?? -1) > (cardSavedAt.get(key) ?? -1) && !held.get(key)?.has(facts),
+      )
+      .map(([key]) => key)
+  }
+
+  /** Notes the issues the pages hold no read of the last change of after an event. */
+  const noteForgotten = () => {
+    for (const key of forgottenNow()) forgottenAt.set(key, event)
   }
 
   /** Records the writes on their way as `make` makes a write. */
@@ -1091,7 +1106,8 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
    */
   const expectUndone = async (offer: Offer, key: string) => {
     const was = offer.was
-    if (was === undefined || foreign.has(key)) return
+    // Someone else may have moved or closed the card, and a read showed it gone from where it was.
+    if (was === undefined || foreign.has(key) || missing.has(key)) return
     const label = `event ${event}: Undo of ${key} on board ${offer.board}`
     const board = await client.fetchBoard(offer.board)
     const planned = columnCards(board.cards, was.column).filter(
@@ -1830,14 +1846,20 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     /** A read landed or a page opened, which may bring what someone else changed. */
     const brought = () => {
       // A write on its way beside an issue someone else changed shows where the server will put
-      // it once a read brings the change.
-      if (foreign.size > 0) {
+      // it once a read brings the change. So does a write to an end of a list, and every write
+      // after it, once a read lists there issues of the repository the member gained access to,
+      // one of which may be that end now.
+      const shownNow = client.views()
+      const listedBefore = sequences(shownBefore)
+      const joined = [...sequences(shownNow)].some(([name, keys]) =>
+        keys.some((key) => arriving(key) && !listedBefore.get(name)?.includes(key)),
+      )
+      if (foreign.size > 0 || joined) {
         except = new Set(queuedWrites().map(writtenKey))
         return
       }
       // One whose board the read brought settings of that take it no longer, or take it again,
       // shows nowhere, or shows again.
-      const shownNow = client.views()
       except = new Set(
         queuedWrites()
           .filter(
@@ -2019,6 +2041,7 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     }
     const after = client.views()
     expectAgreement(after, `event ${event}`)
+    noteForgotten()
     if (except !== null) {
       const exempt = mayMove(except, factsBefore)
       expectUnchanged(
@@ -2042,6 +2065,7 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     const factsBefore = heldFacts()
     const { except } = await endTurn("step")
     expectAgreement(client.views(), `event ${event}`)
+    noteForgotten()
     if (except !== null) {
       const exempt = mayMove(except, factsBefore)
       expectUnchanged(
