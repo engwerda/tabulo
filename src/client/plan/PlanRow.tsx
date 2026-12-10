@@ -30,7 +30,7 @@ import {
 import { LabelList } from "../ui/LabelChip.tsx"
 import { Popover, touchTarget } from "../ui/primitives.tsx"
 import type { FocusedItems } from "../ui/use-focus-follows.ts"
-import { type BacklogEnd, type PlanListId, planItemRef } from "./plan-view.ts"
+import { type BacklogEnd, type PlanListId, planItemRef, pointsLabel } from "./plan-view.ts"
 
 /**
  * What a row can do besides being dragged. Rows are memoized, so the page passes one object that
@@ -261,9 +261,36 @@ const MetaPart = ({
 )
 
 /**
+ * A planned issue's estimate, in a column of its own at the row's end: its points, or a quiet
+ * dash without one. A New issue has no plan, so it shows none. The row's link names the estimate.
+ */
+const PointsChip = ({ plan }: { plan: PlanItem["plan"] }) =>
+  plan === null ? null : plan.points === null ? (
+    <span
+      aria-hidden="true"
+      title="No estimate"
+      className="inline-flex h-5 min-w-6 shrink-0 items-center justify-center rounded-md border border-zinc-200 border-dashed px-1 text-2xs text-zinc-400 dark:border-zinc-700/80 dark:text-zinc-500"
+    >
+      –
+    </span>
+  ) : (
+    <span
+      aria-hidden="true"
+      title={pointsLabel(plan.points)}
+      className="inline-flex h-5 min-w-6 shrink-0 items-center justify-center rounded-md bg-zinc-100 px-1.5 text-2xs font-semibold text-zinc-700 tabular-nums ring-1 ring-zinc-200/80 ring-inset dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700/70"
+    >
+      {plan.points}
+    </span>
+  )
+
+/** What the row's link says of the issue's estimate after its title, for a screen reader. */
+const pointsWords = (plan: PlanItem["plan"]) =>
+  plan?.points == null ? "" : `, ${pointsLabel(plan.points)}`
+
+/**
  * The row's face, shared by the sortable row and the drag overlay: a glyph, the title, then the
  * quiet line of the reference, the status unless it is Todo, the age, the comments, and the
- * labels, with the assignees and the tools at the end.
+ * labels, with the assignees, the estimate, and the tools at the end.
  */
 const RowFace = ({
   item,
@@ -286,6 +313,7 @@ const RowFace = ({
     <div className="min-w-0">{title}</div>
     <span className="relative z-10 flex items-center gap-2 max-sm:-my-0.5 sm:row-span-2 sm:self-center">
       {item.assignees.length > 0 && <AvatarStack people={item.assignees} size="xs" />}
+      <PointsChip plan={item.plan} />
       {tools}
     </span>
     <div className="col-start-2 col-end-4 mt-0.5 min-w-0 overflow-hidden sm:col-end-3">
@@ -466,14 +494,14 @@ const RowContents = memo(function RowContents({
           className={`block ${titleClass} after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-indigo-500`}
         >
           {item.title}
-          <span className="sr-only">{`, ${item.repo}#${item.number}`}</span>
+          <span className="sr-only">{`, ${item.repo}#${item.number}${pointsWords(item.plan)}`}</span>
         </a>
       }
       tools={
         <>
           {saving && (
             <span
-              title="Saving its place in the plan"
+              title="Saving its plan"
               className="flex items-center gap-1 text-2xs text-zinc-500 dark:text-zinc-400"
             >
               <RefreshIcon className="size-3 animate-spin" />

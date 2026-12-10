@@ -45,6 +45,10 @@ export const pageContainer = "mx-auto w-full max-w-screen-2xl px-4 sm:px-6"
 export const cardClass =
   "rounded-xl border border-zinc-200/80 bg-white shadow-card dark:border-zinc-800 dark:bg-zinc-900"
 
+/** The trigger of a picker in an issue panel's property list, which reads as the value it changes. */
+export const propertyTrigger =
+  "inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition hover:bg-zinc-100 disabled:pointer-events-none pointer-coarse:min-h-11 dark:hover:bg-zinc-800/70"
+
 // 16px text on phones keeps iOS from zooming in when a field takes focus.
 export const inputClass =
   "h-8 pointer-coarse:h-11 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-base sm:text-sm text-zinc-900 shadow-card transition placeholder:text-zinc-500 hover:border-zinc-300 focus:border-indigo-400 focus:outline-none focus:ring-3 focus:ring-indigo-500/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:hover:border-zinc-700 dark:focus:border-indigo-500"
@@ -111,6 +115,8 @@ type PopoverProps = {
   readonly returnFocus?: RefObject<HTMLElement | null>
   /** Keeps the panel shut, as before the choices it lists have loaded. */
   readonly disabled?: boolean
+  /** A key on the trigger before the Popover's own: one it prevents does nothing else. */
+  readonly onTriggerKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void
 }
 
 const MENU_ITEMS = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]'
@@ -205,6 +211,7 @@ export const Popover = ({
   triggerTabIndex,
   returnFocus,
   disabled = false,
+  onTriggerKeyDown,
 }: PopoverProps) => {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const open = controlledOpen ?? uncontrolledOpen
@@ -277,6 +284,8 @@ export const Popover = ({
         disabled={disabled}
         onClick={() => setOpen(!open)}
         onKeyDown={(event) => {
+          onTriggerKeyDown?.(event)
+          if (event.defaultPrevented) return
           if (event.key === "ArrowDown" && !open) {
             event.preventDefault()
             setOpen(true)

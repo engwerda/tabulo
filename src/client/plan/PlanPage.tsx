@@ -2,13 +2,14 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { lazy, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
 import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type PlanItem } from "../../shared/api.ts"
-import { fetchOrgs, fetchPlan, placeIssue, RequestFailed } from "../api.ts"
+import { fetchOrgs, fetchPlan, placeIssue, RequestFailed, setPoints } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
   orgQueue,
   orgViews,
   pendingWrites,
   placeWrites,
+  pointsWrites,
   storeComment,
   storePlan,
   writingBoards,
@@ -26,12 +27,17 @@ import {
 } from "../board/page-parts.tsx"
 import { useOrgViews } from "../board/use-org-views.ts"
 import {
+  estimatedAgain,
+  type IssueEstimate,
   type IssuePlacement,
+  itemEstimate,
+  madeEstimate,
   madePlacement,
   NeighbourNotSaved,
   notSavedBeside,
   placedAgain,
   planPlacement,
+  retryEstimate,
   retryPlacement,
   writtenKey,
 } from "../board/writes.ts"
@@ -63,6 +69,7 @@ import {
   planLists,
   planPreviewMiss,
   planQueryKey,
+  pointsLabel,
 } from "./plan-view.ts"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
 
@@ -79,6 +86,12 @@ const LANDED_MS = 1600
  * board's plan it was made, so the notices outlive the page that showed them.
  */
 const failedNotices = new Map<string, () => void>()
+
+/**
+ * Notices that an estimate failed, by card key. A later estimate of the issue takes its notice back
+ * once the server stores it.
+ */
+const failedEstimates = new Map<string, () => void>()
 
 /** The toast key of an issue: a newer toast about it replaces an older one. */
 const aboutIssue = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
@@ -349,6 +362,71 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     },
   })
 
+  const estimate = useMutation({
+    // In the one queue with the board's moves and the page's placements: an estimate of a New
+    // issue puts it in the backlog, and a placement beside it may follow.
+    ...pointsWrites(org, setPoints),
+    onSuccess: (result, write) => {
+      failedEstimates.get(write.key)?.()
+      failedEstimates.delete(write.key)
+      storePlan(queryClient, org, result)
+      if (!write.fromNew || result.plan?.points == null) return
+      toast({
+        tone: "success",
+        title: (
+          <>
+            Added <IssueRef repo={write.repo} number={write.number} /> to the backlog
+          </>
+        ),
+        detail: `Estimated at ${pointsLabel(result.plan.points)}.`,
+        key: aboutIssue(write),
+      })
+    },
+    // The issue shows its estimate as the plan has it, as the write leaves the queue.
+    onError: (error, write) => {
+      // A later estimate of the same issue decides its points, and tells how that went.
+      if (estimatedAgain(write, pendingWrites(queryClient, org))) return
+      const name = <IssueRef repo={write.repo} number={write.number} />
+      // The server refused it, as for an archived or renamed repository, and would again.
+      const refused = error instanceof RequestFailed && error.status < 500
+      const stays =
+        write.fromNew && write.points !== null ? "It stays New." : "It keeps the estimate it had."
+      failedEstimates.set(
+        write.key,
+        toast({
+          tone: refused ? "warning" : "error",
+          title: <>Could not save the estimate of {name}</>,
+          detail: `${sentence(error.message)} ${stays}`,
+          key: `${aboutIssue(write)}:points`,
+          ...(refused
+            ? {}
+            : { action: { label: "Retry", run: () => sendEstimate(retryEstimate(write)) } }),
+        }),
+      )
+    },
+  })
+
+  /**
+   * Queues an estimate behind the organization's other writes; every board and plan shows it at
+   * once, and a New issue moves to the bottom of the backlog. Retry names its issue, so it goes
+   * whether or not the plan lists it, and the server decides.
+   */
+  const sendEstimate = (made: IssueEstimate) => {
+    if (!navigator.onLine) {
+      offlineNotice(
+        `The estimate of ${made.repo}#${made.number} is saved once you are back online.`,
+      )
+    }
+    estimate.mutate(madeEstimate(made))
+  }
+
+  /** Sets the estimate of an issue the plan shows, from its preview. */
+  const estimateItem = (item: PlanItem, points: number | null) => {
+    sendEstimate(itemEstimate(data?.org ?? org, item, points))
+    // A New issue it plans shows where it went in the backlog.
+    if (item.plan === null && points !== null) setLanded(item.key)
+  }
+
   /** The plan as the page shows it now, with every write of the organization on its way. */
   const shownPlan = () => orgViews(queryClient, org).plans.get(boardId)
 
@@ -430,6 +508,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           columns={data.columns}
           viewerCanArrange={data.viewerCanArrange}
           onAddToBacklog={(item) => placeAt(item, "bottom")}
+          onEstimate={estimateItem}
+          estimating={queued.some(
+            (write) => write._tag === "Points" && write.key === previewed.item.key,
+          )}
           onCommented={(key) => storeComment(queryClient, org, key)}
           {...controls}
         />

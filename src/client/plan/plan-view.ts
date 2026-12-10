@@ -1,10 +1,11 @@
-import type {
-  BacklogPlace,
-  BoardCard,
-  CardPlan,
-  Plan,
-  PlanItem,
-  PlanResult,
+import {
+  type BacklogPlace,
+  type BoardCard,
+  type CardPlan,
+  MAX_POINTS,
+  type Plan,
+  type PlanItem,
+  type PlanResult,
 } from "../../shared/api.ts"
 import {
   compareCardOrder,
@@ -269,3 +270,51 @@ export const planPreviewMiss = (plan: Plan, ref: string): MissNotice | null =>
         title: `${ref} is not in this plan`,
         detail: "It may be closed, a pull request, or in a repository the board does not show.",
       }
+
+/** The estimates a member picks with one press: a planning-poker deck, which ends at `MAX_POINTS`. */
+export const COMMON_POINTS = [0, 1, 2, 3, 5, 8, 13, 20, 40, MAX_POINTS] as const
+
+/** How many common estimates a row of the picker holds. */
+export const POINTS_COLUMNS = 5
+
+/** An estimate in words. */
+export const pointsLabel = (points: number) => (points === 1 ? "1 point" : `${points} points`)
+
+/**
+ * The estimate a member typed: its digits as a whole number from 0 to `MAX_POINTS`, null for none,
+ * which clears it, or undefined for a number out of range. The field takes digits only.
+ */
+export const parsePoints = (typed: string): number | null | undefined => {
+  if (typed === "") return null
+  const points = Number(typed)
+  return /^[0-9]+$/.test(typed) && points <= MAX_POINTS ? points : undefined
+}
+
+/** Where an arrow key moves focus in the picker from a common estimate. */
+export type PointsStep =
+  | { readonly to: "pick"; readonly index: number }
+  /** The typed field above the estimates. */
+  | { readonly to: "field" }
+  /** What follows the estimates, such as Clear estimate. */
+  | { readonly to: "after" }
+
+/**
+ * Where `key` moves focus from the common estimate at `index`, in rows of `POINTS_COLUMNS`: left
+ * and right along the estimates, up and down between rows, up from the first row to the typed
+ * field, and down from the last row to what follows. Undefined for another key, or at an end.
+ */
+export const pointsStep = (index: number, key: string): PointsStep | undefined => {
+  const count = COMMON_POINTS.length
+  const pick = (next: number) =>
+    next >= 0 && next < count ? ({ to: "pick", index: next } as const) : undefined
+  if (key === "ArrowLeft") return pick(index - 1)
+  if (key === "ArrowRight") return pick(index + 1)
+  if (key === "Home") return pick(0)
+  if (key === "End") return pick(count - 1)
+  if (key === "ArrowUp")
+    return index < POINTS_COLUMNS ? { to: "field" } : pick(index - POINTS_COLUMNS)
+  if (key === "ArrowDown") {
+    return index + POINTS_COLUMNS < count ? pick(index + POINTS_COLUMNS) : { to: "after" }
+  }
+  return undefined
+}

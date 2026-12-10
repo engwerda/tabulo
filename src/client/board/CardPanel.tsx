@@ -8,13 +8,10 @@ import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ChevronDownIcon, LockIcon, UserMinusIcon, UserPlusIcon } from "../ui/icons.tsx"
 import { LabelChip, LabelList } from "../ui/LabelChip.tsx"
-import { buttonClass, MenuOption, Popover } from "../ui/primitives.tsx"
+import { buttonClass, MenuOption, Popover, propertyTrigger } from "../ui/primitives.tsx"
 import { SearchField } from "../ui/SearchField.tsx"
 import { ColumnDot, LabelName, RepoIssueRef } from "./BoardCardView.tsx"
 import type { CardUpdate } from "./BoardPage.tsx"
-
-const editTrigger =
-  "inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition hover:bg-zinc-100 disabled:pointer-events-none pointer-coarse:min-h-11 dark:hover:bg-zinc-800/70"
 
 type Choice = {
   readonly value: string
@@ -79,7 +76,7 @@ const Picker = ({
         </span>
       }
       accessibleLabel={`${name}: ${valueText}. Change`}
-      triggerClass={editTrigger}
+      triggerClass={propertyTrigger}
       containerClass="relative min-w-0"
       panelClass="w-64 p-1.5"
       onOpenChange={(open) => {
@@ -315,7 +312,7 @@ export const CardPanel = ({
               <Popover
                 chevron={false}
                 accessibleLabel={`Status: ${column?.title ?? card.column}. Move to another column`}
-                triggerClass={`${editTrigger} font-medium`}
+                triggerClass={`${propertyTrigger} font-medium`}
                 containerClass="relative min-w-0"
                 panelClass="w-56 p-1"
                 focusFirstItem

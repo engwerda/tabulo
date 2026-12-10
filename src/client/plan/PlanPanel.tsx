@@ -10,6 +10,7 @@ import { boardViewHref } from "../scope/views.ts"
 import { BacklogAddIcon } from "../ui/icons.tsx"
 import { LabelList } from "../ui/LabelChip.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
+import { PlanProperties } from "./PlanProperties.tsx"
 import type { PlanPreview } from "./plan-view.ts"
 
 const plain = "block px-1.5 py-1"
@@ -29,6 +30,10 @@ type PlanPanelProps = PreviewControls & {
   readonly viewerCanArrange: boolean
   /** Puts a New issue at the bottom of the backlog. */
   readonly onAddToBacklog: (item: PlanItem) => void
+  /** Sets or clears the issue's estimate; one of a New issue puts it in the backlog. */
+  readonly onEstimate: (item: PlanItem, points: number | null) => void
+  /** Whether an estimate of the issue is on its way. */
+  readonly estimating: boolean
   readonly onCommented: (key: string) => void
 }
 
@@ -125,7 +130,7 @@ const PlanPlace = ({
 
 /**
  * The Plan page's preview of an issue: its description and comments, a comment box, where the
- * plan has it, and what the board shows about it, read-only.
+ * plan has it and its estimate, and what the board shows about it, read-only.
  */
 export const PlanPanel = ({
   preview,
@@ -135,6 +140,8 @@ export const PlanPanel = ({
   columns,
   viewerCanArrange,
   onAddToBacklog,
+  onEstimate,
+  estimating,
   onCommented,
   close,
   restoreFocus,
@@ -172,6 +179,14 @@ export const PlanPanel = ({
               onAddToBacklog={onAddToBacklog}
             />
           </Property>
+          <PlanProperties
+            points={item.plan?.points ?? null}
+            fresh={item.plan === null}
+            // A preview held on an issue the plan no longer lists shows its estimate as it was.
+            editable={viewerCanArrange && item.readOnlyReason === null && listed}
+            estimating={estimating}
+            onEstimate={(points) => onEstimate(item, points)}
+          />
           <Property name="Status">
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 py-1">
               <span className="flex items-center gap-1.5">

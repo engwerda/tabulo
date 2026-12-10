@@ -9,6 +9,7 @@ import {
   sentPlacement,
 } from "../src/client/board/writes.ts"
 import {
+  COMMON_POINTS,
   dropIndex,
   dropNeighbours,
   enteringIndex,
@@ -16,10 +17,13 @@ import {
   findPlanPreview,
   type Placement,
   type PlannedPlace,
+  parsePoints,
   placedPlan,
   placeScope,
   planLists,
   planPreviewMiss,
+  pointsLabel,
+  pointsStep,
   resolvePlace,
   tabStop,
   withBoardCard,
@@ -602,5 +606,48 @@ describe("findPlanPreview and planPreviewMiss", () => {
     expect(
       planPreviewMiss({ ...backlog, failedRepos: [{ repo: "api", message: "down" }] }, "x"),
     ).toBeNull()
+  })
+})
+
+describe("the estimate a member types", () => {
+  it.each([
+    ["", null],
+    ["0", 0],
+    ["5", 5],
+    ["05", 5],
+    ["100", 100],
+    ["101", undefined],
+    ["999", undefined],
+  ])("reads %j as %j", (typed, points) => {
+    expect(parsePoints(typed)).toBe(points)
+  })
+
+  it("says one point and any other number of points", () => {
+    expect([0, 1, 2].map(pointsLabel)).toEqual(["0 points", "1 point", "2 points"])
+  })
+
+  it("offers a planning-poker deck that ends at the most an estimate takes", () => {
+    expect(COMMON_POINTS).toEqual([0, 1, 2, 3, 5, 8, 13, 20, 40, 100])
+    expect(COMMON_POINTS.every((points) => parsePoints(String(points)) === points)).toBe(true)
+  })
+})
+
+describe("arrow keys among the common estimates", () => {
+  // Two rows of five: 0 1 2 3 5 / 8 13 20 40 100.
+  it.each([
+    [0, "ArrowRight", { to: "pick", index: 1 }],
+    [4, "ArrowRight", { to: "pick", index: 5 }],
+    [9, "ArrowRight", undefined],
+    [0, "ArrowLeft", undefined],
+    [5, "ArrowLeft", { to: "pick", index: 4 }],
+    [2, "ArrowDown", { to: "pick", index: 7 }],
+    [7, "ArrowDown", { to: "after" }],
+    [7, "ArrowUp", { to: "pick", index: 2 }],
+    [2, "ArrowUp", { to: "field" }],
+    [6, "Home", { to: "pick", index: 0 }],
+    [3, "End", { to: "pick", index: 9 }],
+    [3, "Enter", undefined],
+  ] as const)("move from %i on %s to %j", (index, key, step) => {
+    expect(pointsStep(index, key)).toEqual(step)
   })
 })
