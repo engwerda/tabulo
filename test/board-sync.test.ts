@@ -7,6 +7,7 @@ import {
   moveWrites,
   orgReads,
   storeBoardCard,
+  storeComment,
   storePlacement,
   syncBoardsWithWrites,
   undoWhenSaved,
@@ -471,6 +472,21 @@ describe("a confirmed card move or new issue", () => {
     expect(numbers("default")).toEqual(["1 Status/Blocked", "5 todo", "9 todo"])
     expect(numbers("hiding")).toEqual(["5 todo", "9 todo"])
     expect(numbers("web")).toEqual([])
+  })
+
+  it("counts a comment on every cached board and plan, which show the newest read of an issue", () => {
+    const queryClient = new QueryClient()
+    const cards = [issue(1, "a1"), issue(2, null)]
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards), { updatedAt: 1 })
+    queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards), { updatedAt: 2 })
+
+    storeComment(queryClient, "acme", "acme/api#1")
+
+    const shown = project(orgReads(queryClient, "acme"), NO_WRITES)
+    const comments = (items: ReadonlyArray<BoardCard> | undefined) =>
+      items?.map((card) => `${card.number}: ${card.comments}`)
+    expect(comments(shown.boards.get("default")?.cards)).toEqual(["1: 1", "2: 0"])
+    expect(comments(shown.plans.get("default")?.items)).toEqual(["1: 1", "2: 0"])
   })
 })
 
