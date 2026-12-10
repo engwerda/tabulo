@@ -49,6 +49,7 @@ import {
   type BoardChanged,
   type BoardLimitReached,
   type BoardNotFound,
+  type BoardReadFailed,
   BoardRequestInvalid,
   type BoardWriteForbidden,
   type ConfigInvalid,
@@ -58,6 +59,7 @@ import {
   type OAuthCallbackInvalid,
   type OAuthGrantRejected,
   type OAuthStateInvalid,
+  type OffBoard,
   type PageBudgetExhausted,
   type PlanChanged,
   type SessionNotFound,
@@ -94,6 +96,7 @@ type AppError =
   | BoardChanged
   | BoardLimitReached
   | BoardNotFound
+  | BoardReadFailed
   | BoardRequestInvalid
   | ConfigInvalid
   | ForgejoError
@@ -101,6 +104,7 @@ type AppError =
   | OAuthCallbackInvalid
   | OAuthGrantRejected
   | OAuthStateInvalid
+  | OffBoard
   | BoardWriteForbidden
   | PageBudgetExhausted
   | PlanChanged
@@ -159,6 +163,16 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
       return c.json({ error: "The plan changed since it was loaded", code: "plan_changed" }, 409)
     case "BoardNotFound":
       return c.json({ error: "There is no such board", code: "board_not_found" }, 404)
+    case "OffBoard":
+      return c.json({ error: `The board no longer shows ${error.what}`, code: "off_board" }, 409)
+    case "BoardReadFailed":
+      return c.json(
+        {
+          error: `Tabulo could not read ${error.repo} to find the end of the list (${error.message}). Nothing changed; try again in a moment`,
+          code: "board_read_failed",
+        },
+        503,
+      )
     case "BoardLimitReached":
       return c.json({ error: `An organization can have at most ${MAX_BOARDS} boards` }, 400)
     case "ForgejoRequestFailed":

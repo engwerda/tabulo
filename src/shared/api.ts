@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Schema } from "effect"
 
 export const Label = Schema.Struct({ id: Schema.Number, name: Schema.String, color: Schema.String })
 
@@ -245,24 +245,33 @@ export const Board = Schema.Struct({
 })
 export type Board = typeof Board.Type
 
+/** Between the planned cards shown directly above and below a drop: card keys, at least one. */
+const Between = Schema.TaggedStruct("Between", {
+  afterKey: Schema.NullOr(Schema.String),
+  beforeKey: Schema.NullOr(Schema.String),
+})
+
+/** The top or the bottom of a list of planned cards, which the server finds when the write comes. */
+const End = Schema.TaggedStruct("End", { end: Schema.Literals(["top", "bottom"]) })
+
+/**
+ * Where a move puts a card in its column on the board it names: between two planned cards, at an
+ * end of the column's planned cards as the server reads the board, or, for Undo, where a rank the
+ * card had sorts among the other plans.
+ */
+export const MovePlace = Schema.Union([Between, End, Schema.TaggedStruct("Rank", { rank: Rank })])
+export type MovePlace = typeof MovePlace.Type
+
 export const MoveCardRequest = Schema.Struct({
   org: Schema.String,
+  /** The board the move was made on, which must read the card's repository and show the column. */
+  board: Schema.String,
   repo: Schema.String,
   number: Schema.Int.check(Schema.isGreaterThan(0)),
   /** The column the client showed the card in; a mismatch with Forgejo answers 409. */
   fromColumn: Schema.String,
   toColumn: Schema.String,
-  /**
-   * The planned cards shown directly above and below the drop, or null. A drop among the cards
-   * without a plan names the column's last planned card as `afterKey` and null as `beforeKey`.
-   */
-  afterKey: Schema.NullOr(Schema.String),
-  beforeKey: Schema.NullOr(Schema.String),
-  /**
-   * With neither neighbour, the rank to put the card back at, as Undo sends the rank it had: it
-   * lands where that rank sorts among the other plans. Null or absent keeps the card's rank.
-   */
-  rank: Schema.NullOr(Rank).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  place: MovePlace,
 })
 export type MoveCardRequest = typeof MoveCardRequest.Type
 
@@ -270,23 +279,25 @@ export const MoveCardResult = Schema.Struct({
   card: BoardCard,
   /** False when Forgejo applied the move but Tabulo could not store the card's plan. */
   orderSaved: Schema.Boolean,
+  /** Where the card was before the move, which Undo puts it back to. */
+  was: Schema.Struct({ column: Schema.String, rank: Schema.NullOr(Schema.String) }),
 })
 export type MoveCardResult = typeof MoveCardResult.Type
 
-/** A new issue created from a board column, in that column. */
+/** A new issue created at the top of a column of the board it names. */
 export const CreateCardRequest = Schema.Struct({
   org: Schema.String,
+  /** The board, which must read the repository and show the column. */
+  board: Schema.String,
   repo: Schema.String,
   title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(255)),
   /** A Todo or Status column key; Done is refused. */
   column: Schema.String,
-  /** The column's first planned card, whether or not a filter hides it; null or absent if none. */
-  beforeKey: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 })
 export type CreateCardRequest = typeof CreateCardRequest.Type
 
 export const CreateCardResult = Schema.Struct({
-  /** The new card, whose plan ranks it first in its column. */
+  /** The new card, whose plan ranks it first in its column on the board. */
   card: BoardCard,
   /** False when Forgejo created the issue but Tabulo could not store the card's plan. */
   orderSaved: Schema.Boolean,
@@ -438,15 +449,19 @@ export const Plan = Schema.Struct({
 })
 export type Plan = typeof Plan.Type
 
+/** Where a placement puts an issue in the backlog of the board it names. */
+export const BacklogPlace = Schema.Union([Between, End])
+export type BacklogPlace = typeof BacklogPlace.Type
+
 export const PlaceIssueRequest = Schema.Struct({
   ...IssueRef,
+  /** The board whose plan the placement was made on, which must read the issue's repository. */
+  board: Schema.String,
   /** The open sprint the client showed the issue in, or null for the backlog and New. */
   fromSprint: Schema.NullOr(PlanId),
   /** The open sprint to put it in, or null for the backlog. */
   toSprint: Schema.NullOr(PlanId),
-  /** Card keys of the issues shown directly above and below the drop, or null. */
-  afterKey: Schema.NullOr(Schema.String),
-  beforeKey: Schema.NullOr(Schema.String),
+  place: BacklogPlace,
 })
 export type PlaceIssueRequest = typeof PlaceIssueRequest.Type
 

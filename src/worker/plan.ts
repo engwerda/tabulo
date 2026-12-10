@@ -2,14 +2,16 @@ import { Effect, Schema } from "effect"
 import type { PlaceIssueRequest, Plan, PlanResult } from "../shared/api.ts"
 import {
   boardRepos,
+  boardTakes,
   cardKey,
   openBoard,
-  parseCardKey,
+  openBoardToWrite,
   parseName,
+  parsePlace,
   plannedCards,
+  plannedEnd,
   readShownIssue,
   refuseArchived,
-  requireMember,
   toCardPlan,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
@@ -59,20 +61,31 @@ export const loadPlan = (
   })
 
 /**
- * The issue a plan write names, read as the user. Refuses, in this order, a non-member before
- * any other read, then a repository Forgejo answers under another full name than `<org>/<repo>`
- * (renamed or transferred, 404 as `loadBoard` treats it), an issue the user cannot read
- * (Forgejo's 404), an issue of another repository than the one read (one renamed into the name
- * between the two reads, 404 alike), a pull request, and an archived repository.
+ * The issue a plan write names, read as the user, and the board whose plan it was made on. Refuses,
+ * in this order, an unknown board and a non-member (`openBoardToWrite`) before any other read, then
+ * a repository Forgejo answers under another full name than `<org>/<repo>` (renamed or
+ * transferred, 404 as `loadBoard` treats it), an issue the user cannot read (Forgejo's 404), an
+ * issue of another repository than the one read (one renamed into the name between the two reads,
+ * 404 alike), a pull request, an archived repository, and a repository the board does not read.
  */
 const planTarget = (
   token: AccessToken,
-  request: { readonly org: string; readonly repo: string; readonly number: number },
+  request: {
+    readonly org: string
+    readonly board: string
+    readonly repo: string
+    readonly number: number
+  },
 ) =>
   Effect.gen(function* () {
     const org = yield* parseName("org", request.org)
     const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
-    yield* requireMember(token, org, `Only members of ${org} can change its plans`)
+    const opened = yield* openBoardToWrite(
+      token,
+      org,
+      request.board,
+      `Only members of ${org} can change its plans`,
+    )
     const forgejo = yield* ForgejoClient
     const [repo, issueRead] = yield* Effect.all(
       [forgejo.repo(token, repoRef), Effect.result(forgejo.issue(token, repoRef, request.number))],
@@ -93,7 +106,10 @@ const planTarget = (
       return yield* new BoardRequestInvalid({ message: "Pull requests have no plan" })
     }
     yield* refuseArchived(repo)
+    yield* boardTakes(opened, repoRef.name)
     return {
+      org,
+      opened,
       key: cardKey(org, repo.name, issue.number),
       issue: { repoId: toRepoId(repo.id), number: issue.number } satisfies PlanIssue,
     }
@@ -111,36 +127,32 @@ const readNeighbour = (token: AccessToken, key: string) =>
 const toSprintId = Schema.decodeUnknownSync(Schema.NullOr(SprintIdNumber))
 
 /**
- * Puts an issue in the backlog directly after `afterKey`, or before `beforeKey` when nothing is
- * above the drop, so issues the user cannot see keep their places. With neither, the issue keeps
- * its rank, or ranks after every other when it had no plan. Every Forgejo read comes before the
+ * Puts an issue in the backlog of the board the request names. Between two issues, it goes
+ * directly after `afterKey`, or before `beforeKey` when nothing is above the drop, so issues the
+ * user cannot see keep their places. At an end, it goes before the first or after the last issue
+ * of the board's backlog as the server reads the board now. Every Forgejo read comes before the
  * one D1 write, whose statement refuses an issue that left `fromSprint`.
  */
 export const placeIssue = (token: AccessToken, login: string, request: PlaceIssueRequest) =>
   Effect.gen(function* () {
     const org = yield* parseName("org", request.org)
-    const afterKey = yield* parseCardKey(org, "afterKey", request.afterKey)
-    const beforeKey = yield* parseCardKey(org, "beforeKey", request.beforeKey)
-    const movedKey = cardKey(org, request.repo, request.number)
-    if (
-      afterKey === movedKey ||
-      beforeKey === movedKey ||
-      (afterKey !== null && afterKey === beforeKey)
-    ) {
-      return yield* new BoardRequestInvalid({
-        message: "afterKey and beforeKey must name two other issues",
-      })
-    }
-
-    const neighbour = (key: string | null) =>
-      key === null ? Effect.succeed(null) : readNeighbour(token, key)
+    const place = yield* parsePlace(org, cardKey(org, request.repo, request.number), request.place)
     const target = yield* planTarget(token, request)
     // No sprint exists until sprints land, so a placement into one names a sprint that is gone.
     if (request.toSprint !== null) return yield* new PlanChanged()
-    const [after, before] = yield* Effect.all([neighbour(afterKey), neighbour(beforeKey)], {
-      concurrency: "unbounded",
-    })
+
+    const neighbour = (key: string | null) =>
+      key === null ? Effect.succeed(null) : readNeighbour(token, key)
+    const between = place._tag === "Between" ? place : { afterKey: null, beforeKey: null }
+    const [after, before] = yield* Effect.all(
+      [neighbour(between.afterKey), neighbour(between.beforeKey)],
+      { concurrency: "unbounded" },
+    )
     if (after === undefined || before === undefined) return yield* new PlanChanged()
+    const end =
+      place._tag === "End"
+        ? yield* plannedEnd(token, org, target.opened, { _tag: "Backlog" }, place.end, target.issue)
+        : null
 
     const store = yield* PlanStore
     const plans = yield* store.plansOf(
@@ -154,8 +166,22 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
         ? ({ key: shown.key, issue: shown.named, rank: plan.rank } satisfies RankedNeighbour)
         : undefined
     }
-    const lower = after === null ? null : inBacklog(after)
-    const upper = before === null ? null : inBacklog(before)
+    const lower =
+      place._tag === "End"
+        ? place.end === "bottom"
+          ? end
+          : null
+        : after === null
+          ? null
+          : inBacklog(after)
+    const upper =
+      place._tag === "End"
+        ? place.end === "top"
+          ? end
+          : null
+        : before === null
+          ? null
+          : inBacklog(before)
     if (lower === undefined || upper === undefined) return yield* new PlanChanged()
     const rank = yield* placementRank(org, target.issue, {
       lower,

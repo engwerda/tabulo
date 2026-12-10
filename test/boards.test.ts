@@ -602,7 +602,19 @@ const moveBody = (
   fromColumn: string,
   toColumn: string,
   afterKey: string | null = null,
-) => ({ org: "acme", repo, number, fromColumn, toColumn, afterKey, beforeKey: null })
+  board = "default",
+) => ({
+  org: "acme",
+  board,
+  repo,
+  number,
+  fromColumn,
+  toColumn,
+  place:
+    afterKey === null
+      ? { _tag: "End", end: "bottom" }
+      : { _tag: "Between", afterKey, beforeKey: null },
+})
 
 describe("GET /api/board", () => {
   it("opens the default board with the organization's repositories that are not archived", async () => {
@@ -811,18 +823,22 @@ describe("GET /api/board", () => {
     expect(shown.cards.find((each) => each.key === "acme/api#1")?.plan).toEqual(card.plan)
   })
 
-  it("moves a card into a hidden column, which leaves it off the board", async () => {
+  it("refuses a move to a column the board hides, and writes nothing", async () => {
     const { forgejo, get, post } = await session()
     await post("/api/boards/update", update("default", 0, { repos: ["api"], hidden: ["done"] }))
     await get("/api/board?org=acme")
+    const before = forgejo.requests.filter((request) => request.method !== "GET").length
 
     const moved = await post("/api/board/move", moveBody("api", 1, "todo", "done"))
 
-    expect(moved.status).toBe(200)
-    expect(forgejo.issue("acme", "api", 1)?.state).toBe("closed")
-    const board = await answer(await get("/api/board?org=acme"))
-    expect(board.cards.map((card) => card.key)).toEqual(["acme/api#2"])
-    expect(await planRows()).toEqual([expect.objectContaining({ number: 1, sprint_id: null })])
+    expect(moved.status).toBe(409)
+    expect(await moved.json()).toEqual({
+      error: "The board no longer shows the Done column",
+      code: "off_board",
+    })
+    expect(forgejo.issue("acme", "api", 1)?.state).toBe("open")
+    expect(forgejo.requests.filter((request) => request.method !== "GET")).toHaveLength(before)
+    expect(await planRows()).toEqual([])
   })
 
   it("skips a stored key without a column and places it once the organization has the label", async () => {
@@ -1038,8 +1054,8 @@ describe("across boards", () => {
     const before = await answer(await get(`/api/board?org=acme&board=${alsoApi.id}`))
 
     const reordered = await post("/api/board/move", {
-      ...moveBody("api", 1, inProgress, inProgress),
-      beforeKey: "acme/api#2",
+      ...moveBody("api", 1, inProgress, inProgress, null, apiOnly.id),
+      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#2" },
     })
 
     expect(reordered.status).toBe(200)

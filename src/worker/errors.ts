@@ -70,6 +70,23 @@ export class BoardChanged extends Schema.TaggedError<BoardChanged>()("BoardChang
  */
 export class PlanChanged extends Schema.TaggedError<PlanChanged>()("PlanChanged", {}) {}
 
+/**
+ * The board a write names no longer takes it: it does not read the issue's repository, or does not
+ * show the column the write goes to. `what` names the repository or "the … column".
+ */
+export class OffBoard extends Schema.TaggedError<OffBoard>()("OffBoard", {
+  what: Schema.String,
+}) {}
+
+/**
+ * A repository of the board failed to list while the server looked for an end of a column or of
+ * the backlog, so it cannot tell where that end is.
+ */
+export class BoardReadFailed extends Schema.TaggedError<BoardReadFailed>()("BoardReadFailed", {
+  repo: Schema.String,
+  message: Schema.String,
+}) {}
+
 export class BoardNotFound extends Schema.TaggedError<BoardNotFound>()("BoardNotFound", {}) {}
 
 export class BoardLimitReached extends Schema.TaggedError<BoardLimitReached>()(

@@ -107,10 +107,10 @@ export const saveDefault = (
 
 export const backlogPlacement = (repo: string, number: number) => ({
   org: "acme",
+  board: "default",
   repo,
   number,
   fromSprint: null,
   toSprint: null,
-  afterKey: null,
-  beforeKey: null,
+  place: { _tag: "End", end: "bottom" },
 })

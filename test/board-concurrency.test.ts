@@ -46,7 +46,12 @@ it("answers 409 without writing when the card left the column the client saw", a
         origin: "https://tabulo.example",
         "content-type": "application/json",
       },
-      body: JSON.stringify({ org: "acme", afterKey: null, beforeKey: null, ...body }),
+      body: JSON.stringify({
+        org: "acme",
+        board: "default",
+        place: { _tag: "End", end: "bottom" },
+        ...body,
+      }),
     })
   await plain("/api/board?org=acme", { headers: { cookie: ada } })
   const planned = await move({ repo: "api", number: 2, fromColumn: "todo", toColumn: "todo" })

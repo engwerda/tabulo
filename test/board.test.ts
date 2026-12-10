@@ -444,10 +444,22 @@ type MoveBody = {
   number: number
   fromColumn?: string
   toColumn: string
+  board?: string
+  /** Between these planned cards; with neither, `end` or `rank` names the place. */
   afterKey?: string | null
   beforeKey?: string | null
-  rank?: string | null
+  /** An end of the column; the bottom when nothing else names the place. */
+  end?: "top" | "bottom"
+  rank?: string
 }
+
+/** The place a move body names, as the request carries it. */
+const placeOf = ({ afterKey = null, beforeKey = null, end, rank }: MoveBody) =>
+  rank !== undefined
+    ? { _tag: "Rank", rank }
+    : afterKey !== null || beforeKey !== null
+      ? { _tag: "Between", afterKey, beforeKey }
+      : { _tag: "End", end: end ?? "bottom" }
 
 const boardSession = async (
   overrides: Parameters<typeof createFakeForgejo>[0] = {},
@@ -467,10 +479,7 @@ const boardSession = async (
     if (issue === undefined || issue.state === "closed") return "done"
     return issue.labels.find((label) => BOARD_COLUMN_LABELS.includes(label.name))?.name ?? "todo"
   }
-  const move = (
-    { afterKey = null, beforeKey = null, fromColumn, ...body }: MoveBody,
-    as = cookie,
-  ) =>
+  const move = (body: MoveBody, as = cookie) =>
     call("/api/board/move", {
       method: "POST",
       headers: {
@@ -480,10 +489,12 @@ const boardSession = async (
       },
       body: JSON.stringify({
         org: "acme",
-        afterKey,
-        beforeKey,
-        fromColumn: fromColumn ?? columnInForgejo(body.repo, body.number),
-        ...body,
+        board: body.board ?? "default",
+        repo: body.repo,
+        number: body.number,
+        fromColumn: body.fromColumn ?? columnInForgejo(body.repo, body.number),
+        toColumn: body.toColumn,
+        place: placeOf(body),
       }),
     })
   const setRepos = defaultBoardRepos(call, "acme")
@@ -875,7 +886,6 @@ describe("POST /api/board/move", () => {
     ["an issue number over ten digits", { toColumn: "todo", afterKey: "acme/api#12345678901" }],
     ["a repository name over 100 characters", { toColumn: "todo", repo: "a".repeat(101) }],
     ["the moved card as its own neighbour", { toColumn: "todo", afterKey: "acme/api#2" }],
-    ["a rank beside a neighbour", { toColumn: "todo", afterKey: "acme/api#1", rank: "a0" }],
     ["an empty rank", { toColumn: "todo", rank: "" }],
     ["a rank with a digit outside base 62", { toColumn: "todo", rank: "a0-V" }],
     ["a rank over 4,096 digits", { toColumn: "todo", rank: "a".repeat(4097) }],
@@ -1116,17 +1126,24 @@ describe("card order", () => {
   })
 
   it("keeps one order for boards of different repositories while their users interleave moves", async () => {
-    const { forgejo, call, cookie, move, board, plan } = await orderSession()
+    const { forgejo, call, cookie, move, board, plan, post } = await orderSession()
     const graceCookie = await signIn(call, forgejo, "grace")
     await board(cookie, "api,web")
+    const created = await post("/api/boards", { org: "acme", name: "Web", repos: ["web"] })
+    const webBoard = ((await created.json()) as { board: { id: string } }).board.id
     await plan([
       ["web", 1],
       ["web", 2],
       ["api", 1],
     ])
     const views = async () => ({
-      ada: columnOrder(await board(cookie, "api,web"), "todo"),
-      grace: columnOrder(await board(graceCookie, "web"), "todo"),
+      ada: columnOrder(await board(cookie), "todo"),
+      grace: columnOrder(
+        (await (
+          await call(`/api/board?org=acme&board=${webBoard}`, { headers: { cookie: graceCookie } })
+        ).json()) as BoardBody,
+        "todo",
+      ),
     })
     const tiedRanks = async () => {
       const ranks = (await planRows()).map((row) => String(row.rank))
@@ -1138,7 +1155,14 @@ describe("card order", () => {
     })
 
     const graceMoves = await move(
-      { repo: "web", number: 3, toColumn: "todo", afterKey: "acme/web#1", beforeKey: "acme/web#2" },
+      {
+        repo: "web",
+        number: 3,
+        toColumn: "todo",
+        board: webBoard,
+        afterKey: "acme/web#1",
+        beforeKey: "acme/web#2",
+      },
       graceCookie,
     )
     expect(graceMoves.status).toBe(200)
@@ -1156,7 +1180,14 @@ describe("card order", () => {
     })
     expect(adaMoves.status).toBe(200)
     const graceAgain = await move(
-      { repo: "web", number: 2, toColumn: "todo", afterKey: "ACME/WEB#1", beforeKey: "acme/web#3" },
+      {
+        repo: "web",
+        number: 2,
+        toColumn: "todo",
+        board: webBoard,
+        afterKey: "ACME/WEB#1",
+        beforeKey: "acme/web#3",
+      },
       graceCookie,
     )
     expect(graceAgain.status).toBe(200)
@@ -1201,7 +1232,7 @@ describe("card order", () => {
     ])
   })
 
-  it("reads each neighbour's issue once and nothing else a move did not read before", async () => {
+  it("reads the board, the card, and each neighbour's issue once, and no listing of the board", async () => {
     const { forgejo, move, plan } = await orderSession()
     await plan([
       ["web", 1],
@@ -1226,10 +1257,13 @@ describe("card order", () => {
         .sort(),
     ).toEqual(
       [
+        "/api/v1/orgs/acme",
+        "/api/v1/orgs/acme/labels",
+        // The unchanged default board is every repository of the organization.
+        "/api/v1/orgs/acme/repos",
         "/api/v1/user/orgs",
         "/api/v1/repos/acme/api",
         "/api/v1/repos/acme/api/issues/2",
-        "/api/v1/orgs/acme/labels",
         "/api/v1/repos/acme/web/issues/1",
         "/api/v1/repos/acme/api/issues/1",
       ].sort(),
@@ -1381,17 +1415,17 @@ describe("POST /api/board/issues", () => {
 
     const inTodo = await post("/api/board/issues", {
       org: "acme",
+      board: "default",
       repo: "api",
       title: "Write the changelog",
       column: "todo",
-      beforeKey: "acme/web#1",
     })
     const inProgressColumn = await post("/api/board/issues", {
       org: "acme",
+      board: "default",
       repo: "web",
       title: "Cache the avatars",
       column: "Status/In Progress",
-      beforeKey: null,
     })
 
     expect([inTodo.status, inProgressColumn.status]).toEqual([200, 200])
@@ -1453,33 +1487,6 @@ describe("POST /api/board/issues", () => {
     expect(columnOrder(view, "Status/In Progress")).toEqual(["acme/web#4", "acme/web#3"])
   })
 
-  it.each([
-    ["without a plan", "acme/web#2"],
-    ["in another column", "acme/api#3"],
-    ["that is no issue", "acme/api#99"],
-  ])(
-    "refuses a new issue before a card %s, as a move beside it, and creates nothing",
-    async (_, beforeKey) => {
-      const { forgejo, move, post, plan } = await orderSession()
-      await plan([["web", 1]])
-      await move({ repo: "api", number: 3, toColumn: "Status/Review" })
-      const before = writes(forgejo).length
-
-      const response = await post("/api/board/issues", {
-        org: "acme",
-        repo: "api",
-        title: "Write the changelog",
-        column: "todo",
-        beforeKey,
-      })
-
-      expect(response.status).toBe(409)
-      expect(await response.json()).toMatchObject({ code: "board_changed" })
-      expect(writes(forgejo)).toHaveLength(before)
-      expect(await planRows()).toHaveLength(2)
-    },
-  )
-
   it("puts the card in Todo when Forgejo drops the status label of a user who cannot write issues", async () => {
     const { forgejo, call, post } = await boardSession()
     const graceCookie = await signIn(call, forgejo, "grace")
@@ -1488,10 +1495,10 @@ describe("POST /api/board/issues", () => {
       "/api/board/issues",
       {
         org: "acme",
+        board: "default",
         repo: "api",
         title: "Found a typo",
         column: "Status/Review",
-        beforeKey: null,
       },
       graceCookie,
     )
@@ -1505,7 +1512,7 @@ describe("POST /api/board/issues", () => {
     expect(await planRows()).toMatchObject([{ number: 7, updated_by: "grace" }])
   })
 
-  it("ranks a new issue after every plan when it lands in another column than beforeKey's", async () => {
+  it("ranks a new issue after every plan when it lands in another column than the one it was made in", async () => {
     const { forgejo, call, move, post } = await boardSession()
     // Review's first planned card, and a plan after it in Todo.
     await move({ repo: "api", number: 2, toColumn: "Status/Review" })
@@ -1516,10 +1523,10 @@ describe("POST /api/board/issues", () => {
       "/api/board/issues",
       {
         org: "acme",
+        board: "default",
         repo: "api",
         title: "Found a typo",
         column: "Status/Review",
-        beforeKey: "acme/api#2",
       },
       graceCookie,
     )
@@ -1533,76 +1540,22 @@ describe("POST /api/board/issues", () => {
   })
 
   it.each([
-    ["a repository the user cannot see", { hiddenFrom: ["grace"] }],
-    ["a repository whose issues the user cannot read", { issuesHiddenFrom: ["grace"] }],
-  ])(
-    "refuses a new issue before a card in %s, as a move beside it, and creates nothing",
-    async (_, access) => {
-      const org = orderOrg()
-      org.repos.push(
-        boardRepo("secret", { ...access, issues: [boardIssue("secret", 1, { title: "Plans" })] }),
-      )
-      const { forgejo, move, board, call, post } = await boardSession({ orgs: [org] })
-      await board(undefined, "api,web,secret")
-      await move({ repo: "secret", number: 1, toColumn: "todo" })
-      await move({ repo: "api", number: 1, toColumn: "todo", afterKey: "acme/secret#1" })
-      const graceCookie = await signIn(call, forgejo, "grace")
-      const before = writes(forgejo).length
-
-      const response = await post(
-        "/api/board/issues",
-        {
-          org: "acme",
-          repo: "web",
-          title: "Cache the avatars",
-          column: "todo",
-          beforeKey: "acme/secret#1",
-        },
-        graceCookie,
-      )
-
-      // The answer is the one for a card in another column, so it does not tell that secret#1 exists.
-      expect(response.status).toBe(409)
-      expect(await response.json()).toMatchObject({ code: "board_changed" })
-      expect(writes(forgejo)).toHaveLength(before)
-      expect(await planRows()).toHaveLength(2)
-    },
-  )
-
-  it("takes a request without beforeKey, as a tab opened before the field sends it", async () => {
-    const { post, plan } = await orderSession()
-    await plan([["web", 1]])
-
-    const response = await post("/api/board/issues", {
-      org: "acme",
-      repo: "api",
-      title: "Write the changelog",
-      column: "todo",
-    })
-
-    expect(response.status).toBe(200)
-    const { card } = (await response.json()) as CardResult
-    const ranks = (await planRows()).map((row) => String(row.rank)).sort()
-    expect(ranks).toEqual([expect.any(String), card.plan?.rank])
-  })
-
-  it.each([
     ["Done", { column: "done" }, 400],
     ["an empty title", { title: "" }, 400],
     ["a title with surrounding spaces", { title: " Padded " }, 400],
     ["a title over 255 characters", { title: "x".repeat(256) }, 400],
     ["an invalid repository name", { repo: ".." }, 400],
-    ["a beforeKey of another organization", { beforeKey: "globex/api#1" }, 400],
+    ["no board, as a tab opened before boards were named sends it", { board: undefined }, 400],
     ["a status column the board no longer has", { column: "Status/Shipped" }, 409],
   ])("answers %s with HTTP %i and creates nothing", async (_, fields, status) => {
     const { forgejo, post } = await boardSession()
 
     const response = await post("/api/board/issues", {
       org: "acme",
+      board: "default",
       repo: "api",
       title: "New issue",
       column: "todo",
-      beforeKey: null,
       ...fields,
     })
 
@@ -1619,7 +1572,7 @@ describe("POST /api/board/issues", () => {
     org.repos.push(boardRepo("old", { archived: true }))
     const { forgejo, call, cookie, post } = await boardSession({ orgs: [org] })
     const outsiderCookie = await signIn(call, forgejo, "linus")
-    const body = { org: "acme", repo: "api", title: "New issue", column: "todo", beforeKey: null }
+    const body = { org: "acme", board: "default", repo: "api", title: "New issue", column: "todo" }
 
     const outsider = await post("/api/board/issues", body, outsiderCookie)
     const archived = await post("/api/board/issues", { ...body, repo: "old" })
@@ -1642,10 +1595,10 @@ describe("POST /api/board/issues", () => {
 
     const response = await post("/api/board/issues", {
       org: "acme",
+      board: "default",
       repo: "api",
       title: "New issue",
       column: "Status/Backlog",
-      beforeKey: null,
     })
 
     expect(response.status).toBe(200)

@@ -1048,6 +1048,12 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     /** The current state of an issue, after any writes. */
     issue: (owner: string, repo: string, number: number) =>
       findRepo(owner, repo)?.issues.find((issue) => issue.number === number),
+    /** The repository as the fake holds it now, which a test changes as an admin would. */
+    repo: (owner: string, name: string) => {
+      const repo = findRepo(owner, name)
+      if (repo === undefined) throw new Error(`no repository ${owner}/${name}`)
+      return repo
+    },
     revokeAccessTokens: () => validAccessTokens.clear(),
     renameRepo: (owner: string, from: string, to: string) => {
       const repo = findRepo(owner, from)
