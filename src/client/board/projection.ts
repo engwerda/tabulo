@@ -21,6 +21,7 @@ import {
   movedCard,
   moveNeighbours,
   plannedEnd,
+  readsRepo,
   showsCard,
   withCard,
   withCardPlan,
@@ -98,43 +99,57 @@ type Settings = {
   readonly allColumns: ReadonlyArray<BoardColumn>
   /** The repositories of these settings that the read could not read. */
   readonly failedRepos: Board["failedRepos"]
+  /** When the server answered with them. */
+  readonly readAt: number
 }
 
 /**
  * `saved` in place of `known`: the columns `known` lays out in the order `saved` stores, and the
  * failed repositories of `known` that `saved` still names.
  */
-const savedAs = (known: Settings, saved: SavedBoard): Settings => {
+const savedAs = (known: Settings, saved: SavedBoard, readAt: number): Settings => {
   const repos = new Set(saved.repos.map((name) => name.toLowerCase()))
   return {
     saved,
     allColumns: columnsInOrder(known.allColumns, saved.columns),
     failedRepos: known.failedRepos.filter((failure) => repos.has(failure.repo.toLowerCase())),
+    readAt,
   }
 }
 
 /**
  * Each board's newest settings, by board id: those with the highest version that a read of the
- * board or its plan, or the answer to a save of them, has. A tie keeps the board's read. Saved
- * settings lay out the columns of the newest read (`savedAs`).
+ * board or its plan, or the answer to a save of them, has, and of those the latest answer, since
+ * the repositories an answer names are those the member could read then. A tie keeps the board's
+ * read. Saved settings lay out the columns of the newest read (`savedAs`).
  */
 const newestSettings = (reads: OrgReads) => {
   const newest = new Map<string, Settings>()
   const take = (id: string, settings: Settings) => {
     const known = newest.get(id)
-    if (known === undefined || settings.saved.version > known.saved.version) {
+    const { version } = settings.saved
+    if (
+      known === undefined ||
+      version > known.saved.version ||
+      (version === known.saved.version && settings.readAt > known.readAt)
+    ) {
       newest.set(id, settings)
     }
   }
-  for (const [id, { data }] of reads.boards) {
-    take(id, { saved: data.board, allColumns: data.allColumns, failedRepos: data.failedRepos })
+  for (const [id, { data, readAt }] of reads.boards) {
+    take(id, {
+      saved: data.board,
+      allColumns: data.allColumns,
+      failedRepos: data.failedRepos,
+      readAt,
+    })
   }
-  for (const [id, { data }] of reads.plans) {
-    take(id, { saved: data.board, allColumns: data.columns, failedRepos: data.failedRepos })
+  for (const [id, { data, readAt }] of reads.plans) {
+    take(id, { saved: data.board, allColumns: data.columns, failedRepos: data.failedRepos, readAt })
   }
-  for (const [id, { data: saved }] of reads.saved) {
+  for (const [id, { data: saved, readAt }] of reads.saved) {
     const read = newest.get(id)
-    if (read !== undefined) take(id, savedAs(read, saved))
+    if (read !== undefined) take(id, savedAs(read, saved, readAt))
   }
   return newest
 }
@@ -142,21 +157,34 @@ const newestSettings = (reads: OrgReads) => {
 /**
  * Whether the read that `write` resolves its place from lists every issue that the board's newest
  * settings show there: the read of the board it was made on, or of that board's plan for a
- * placement, listed under those settings. A read under older settings may leave out the issues of
- * a repository or column they added, and a plan read never lists recently closed issues. Another
- * board's read does not count, since it may predate the change. True when the read is not cached.
+ * placement. A board read lists the open and recently closed issues of each repository it reads,
+ * in each column it shows; a plan read lists the open issues of each repository it reads. Which
+ * repositories a read reads rests on its settings and on what the member could read then. So it
+ * covers the write when it reads every repository that the newest settings read and, for a move or
+ * new issue, shows the column the write goes to. Another board's read does not count, since it may
+ * predate the change. True when the read is not cached.
  */
 export const covers = (reads: OrgReads, write: OrgWrite): boolean => {
-  const read = write._tag === "Place" ? reads.plans.get(write.board) : reads.boards.get(write.board)
   const newest = newestSettings(reads).get(write.board)
+  if (newest === undefined) return true
+  const shown = { board: newest.saved, failedRepos: newest.failedRepos }
+  const readsAll = (read: Board | Plan) =>
+    newest.saved.repos.every((repo) => !readsRepo(shown, repo) || readsRepo(read, repo))
+  if (write._tag === "Place") {
+    const read = reads.plans.get(write.board)
+    return read === undefined || readsAll(read.data)
+  }
+  const read = reads.boards.get(write.board)
+  const column = write._tag === "Move" ? write.cardMove.toColumn : write.request.column
   return (
-    read === undefined || newest === undefined || read.data.board.version >= newest.saved.version
+    read === undefined ||
+    (readsAll(read.data) && read.data.columns.some((each) => each.key === column))
   )
 }
 
-/** `board` with `settings` in place of its own when they are newer, which decide what it shows. */
+/** `board` with `settings` in place of its own when they are others, which decide what it shows. */
 const boardWith = (board: Board, settings: Settings | undefined): Board => {
-  if (settings === undefined || settings.saved.version <= board.board.version) return board
+  if (settings === undefined || settings.saved === board.board) return board
   const hidden = new Set(settings.saved.hidden)
   return {
     ...board,
@@ -167,9 +195,9 @@ const boardWith = (board: Board, settings: Settings | undefined): Board => {
   }
 }
 
-/** `plan` with `settings` in place of its own when they are newer, which decide what it lists. */
+/** `plan` with `settings` in place of its own when they are others, which decide what it lists. */
 const planWith = (plan: Plan, settings: Settings | undefined): Plan =>
-  settings === undefined || settings.saved.version <= plan.board.version
+  settings === undefined || settings.saved === plan.board
     ? plan
     : {
         ...plan,
@@ -326,7 +354,7 @@ const projectSave = (projecting: Projecting, request: UpdateBoardRequest) => {
     hidden: request.hidden,
     version: request.version + 1,
   }
-  const next = savedAs(known, saved)
+  const next = savedAs(known, saved, known.readAt)
   settings.set(request.board, next)
   const board = boards.get(request.board)
   if (board !== undefined) boards.set(request.board, withCards(boardWith(board, next), cards))
@@ -345,10 +373,11 @@ const projectSave = (projecting: Projecting, request: UpdateBoardRequest) => {
  * those settings show, and a write made before them that they no longer take is refused
  * (`refusal`). A save of them on its way shows from where the member made it among the writes
  * (`projectSave`). Each read keeps the settings it was listed under, which say what it lists: a
- * board read lists the open and recently closed issues of its repositories in the columns it
- * shows, a plan read the open issues of its repositories. So a write resolves its place only from a
- * read of the board or plan it was made on that was listed under the newest settings (`covers`),
- * and when its turn comes and that read is older, its board or plan is read first. Each issue shows on every board and plan as the newest read that lists it has it, by
+ * board read lists the open and recently closed issues of the repositories it reads in the columns
+ * it shows, a plan read the open issues of the repositories it reads. So a write resolves its place
+ * only from a read of the board or plan it was made on that lists what the newest settings show
+ * (`covers`), and when its turn comes and that read leaves something out, its board or plan is
+ * read first. Each issue shows on every board and plan as the newest read that lists it has it, by
  * the rules that place an answer (`withCards`, `withBoardCards`): its fields, its plan, its column,
  * and whether a board or plan shows it at all. An issue that a newer read leaves out, though that
  * read would show it as the newest read that lists it has it, shows nowhere until a read lists it:

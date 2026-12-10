@@ -297,9 +297,10 @@ export type BoardReads = {
 
 /**
  * Reads the board `write` was made on, or its plan for a placement, and stores the answer, when
- * the cached read was listed under older settings than the board's newest (`covers`), so the write
- * resolves its place from a listing of every issue those settings show. The read goes past the
- * query cache, as `readBoardsAgain` does. A read that fails fails the write, which sends nothing.
+ * the cached read leaves out a repository or column that the board's newest settings show
+ * (`covers`), so the write resolves its place from a listing of every issue those settings show.
+ * The read goes past the query cache, as `readBoardsAgain` does. A read that fails fails the
+ * write, which sends nothing.
  */
 const readCovering = async (
   queryClient: QueryClient,
@@ -354,8 +355,8 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
  * was made on as the server has it when its turn comes. It is not sent when that board no longer
  * reads its card's repository or shows the column it goes to (`OffBoard`), when an earlier move of
  * the same card was not saved (`MoveSkipped`), or when it was dropped beside an issue whose move or
- * placement made before it was not saved (`NeighbourNotSaved`). When that board was read under
- * older settings than its newest, it is read first (`readCovering`). `send` makes the request; its
+ * placement made before it was not saved (`NeighbourNotSaved`). When that board's read leaves out
+ * what its newest settings show, it is read first (`readCovering`). `send` makes the request; its
  * answer comes back with the request and the Undo the move then offers. A move that Forgejo
  * applied only in part changed the issue in ways the client cannot tell, so every cached board and
  * plan of the organization that a page shows or a write on its way was made on is read again with
@@ -392,8 +393,8 @@ export const moveWrites = (
 /**
  * What every placement of the organization shares: it waits for the writes made before it, the
  * board's moves among them, and its neighbours come from the plan it was made on as the server has
- * it when its turn comes, read first when it was read under older settings than the board's newest
- * (`readCovering`). It is not sent when it was dropped beside an issue whose move or placement
+ * it when its turn comes, read first when its read leaves out what the board's newest settings
+ * show (`readCovering`). It is not sent when it was dropped beside an issue whose move or placement
  * made before it was not saved (`NeighbourNotSaved`), or when it no longer fits that plan
  * (`PlaceSkipped`).
  */
@@ -451,7 +452,7 @@ export const boardDeletes = (
 /**
  * What every new issue of the organization shares: it waits for the writes made before it, and
  * goes first in its column as the board it was made on has it when its turn comes, read first when
- * it was read under older settings than its newest (`readCovering`). It is not sent when that
+ * its read leaves out what its newest settings show (`readCovering`). It is not sent when that
  * board no longer reads its repository or shows its column (`OffBoard`).
  */
 export const createWrites = (

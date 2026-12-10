@@ -113,34 +113,36 @@ major version.
   (`OffBoard`), a move after a failed move of its card (`MoveSkipped`), and a write dropped beside
   an issue whose own earlier write failed or was saved without its place (`NeighbourNotSaved`). A
   write to an end still goes. It names the end of the column on the board it was made on as stored
-  when its turn comes, read under the board's newest settings (`covers`), so after a settings save
-  it is among every issue of the repositories and columns the board shows then. A write dropped
-  beside a new issue on its way sends the number the server gave it, and so does its Retry after a
-  failure (`retryMove`, `retryPlacement`), which the page makes as the write fails, since the queue
-  lets go of that number once no write is pending.
+  when its turn comes, from a read that lists what the board's newest settings show (`covers`), so
+  after a settings save it is among every issue of the repositories and columns the board shows
+  then. A write dropped beside a new issue on its way sends the number the server gave it, and so
+  does its Retry after a failure (`retryMove`, `retryPlacement`), which the page makes as the write
+  fails, since the queue lets go of that number once no write is pending.
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
   the board's newest settings, those of the highest version that a read of the board or its plan, or
-  the server's answer to a save of them, has (`newestSettings`): repositories, columns, hidden
-  columns, and failed repositories. A settings save on its way, a column drag's among them, shows
-  from where the member made it among the writes, by the settings it sends, when it names the
+  the server's answer to a save of them, has, and of those the latest answer, since the repositories
+  an answer names are those the member could read then (`newestSettings`): repositories, columns,
+  hidden columns, and failed repositories. A settings save on its way, a column drag's among them,
+  shows from where the member made it among the writes, by the settings it sends, when it names the
   version the board has so far (`projectSave`). So the composer offers those repositories, and the
   settings dialog starts from them. Each read keeps the settings it was listed under, which say what
-  it lists: a board read the open and recently closed issues of its repositories in the columns it
-  shows, a plan read the open issues of its repositories. A write resolves its place only from a
-  read of the board or plan it was made on that was listed under the board's newest settings
-  (`covers`); when its turn comes and that read is older, `readCovering` in `board-sync.ts` reads
-  the board or plan first. Another board's read never counts, since it may predate the settings
-  change. Each issue shows on every board and plan as the newest read that lists it has it, placed
-  by the rules that place an answer (`withCards`, `withBoardCards`): fields, plan, column, and
-  whether it shows at all. An issue that a newer read would show there but leaves out shows nowhere
-  until a read lists it (`goneIssues`), so no write names it as a neighbour. Then each write, in the
-  order made, names its neighbours on the board or plan it was made on, is ranked once among every
-  plan the client knows, and goes on every board and plan by the functions that place an answer
-  (`withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`). A write that `refusal` refuses does
-  not show. Without writes, `project` is the base that a write resolves its place from and Undo its
-  rank, so they use the reads the boards show. A projected rank is compared only with ranks of the
-  same run. No request, Undo, cache, or held board carries one.
+  it lists: a board read the open and recently closed issues of the repositories it reads in the
+  columns it shows, a plan read the open issues of the repositories it reads. A write resolves its
+  place only from a read of the board or plan it was made on that reads every repository the board's
+  newest settings read, and for a move or new issue shows its column (`covers`); when its turn comes
+  and that read leaves one out, `readCovering` in `board-sync.ts` reads the board or plan first.
+  Another board's read never counts, since it may predate the settings change. Each issue shows on
+  every board and plan as the newest read that lists it has it, placed by the rules that place an
+  answer (`withCards`, `withBoardCards`): fields, plan, column, and whether it shows at all. An
+  issue that a newer read would show there but leaves out shows nowhere until a read lists it
+  (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made, names its
+  neighbours on the board or plan it was made on, is ranked once among every plan the client knows,
+  and goes on every board and plan by the functions that place an answer (`withCard`,
+  `withBoardCard`, `placedPlan`, `withCardPlan`). A write that `refusal` refuses does not show.
+  Without writes, `project` is the base that a write resolves its place from and Undo its rank, so
+  they use the reads the boards show. A projected rank is compared only with ranks of the same run.
+  No request, Undo, cache, or held board carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the

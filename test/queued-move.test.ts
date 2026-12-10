@@ -22,7 +22,12 @@ import {
 import { planLists } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, MoveCardRequest, Plan, SavedBoard } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { createFakeForgejo, type FakeIssue, type FakeRepo } from "./fake-forgejo.ts"
+import {
+  createFakeForgejo,
+  type FakeForgejoFixtures,
+  type FakeIssue,
+  type FakeRepo,
+} from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, inProgress, review } from "./fixtures.ts"
 import { defaultBoardRepos, postJson, refusingD1, signIn, tabulo } from "./harness.ts"
 import { orgClient } from "./org-client.ts"
@@ -51,9 +56,15 @@ const issue = (repo: string, number: number, column = "todo"): FakeIssue =>
 
 const repo = (name: string, id: number, issues: Array<FakeIssue>) => boardRepo(name, { id, issues })
 
-/** A signed-in member of acme, whose default board shows every repository of `repos`. */
-const session = async (repos: Array<FakeRepo>) => {
-  const forgejo = createFakeForgejo({ orgs: [acme(repos)] })
+/**
+ * A signed-in member of acme, whose default board shows every repository of `repos`. `intercept`
+ * answers Forgejo's requests in place of the fake when it returns a response.
+ */
+const session = async (
+  repos: Array<FakeRepo>,
+  intercept: FakeForgejoFixtures["intercept"] = () => undefined,
+) => {
+  const forgejo = createFakeForgejo({ orgs: [acme(repos)], intercept })
   const d1 = refusingD1(env.DB)
   const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock, vars: { DB: d1.db } })
   const cookie = await signIn(call, forgejo)
@@ -1430,7 +1441,7 @@ describe("a board whose settings a newer read has", () => {
   })
 })
 
-describe("a write made on a board whose listing is older than its newest settings", () => {
+describe("a write made on a board whose listing leaves out what its newest settings show", () => {
   it("goes first on a board that a settings save widened, as the server lists the board", async () => {
     // Round 12: web#59 was first in Todo on the default board. A settings save added web to a
     // board over mobile, and while the board's read after the save was loading, the member created
@@ -1546,6 +1557,74 @@ describe("a write made on a board whose listing is older than its newest setting
     expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
     expect(client.sent[1]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/web#5" })
     expect(backlogOf(await client.fetchPlan(narrow))).toEqual(["mobile#45", "web#5", "mobile#46"])
+  })
+
+  it("goes first in a column that a settings save shows, as the server lists the board", async () => {
+    const { client, boardOver, order } = await session([
+      repo("api", API, [issue("api", 85), issue("api", 71, REVIEW)]),
+    ])
+    await order(["acme/api#71", "acme/api#85"])
+    const triage = await boardOver("Triage", ["api"], [REVIEW])
+    await client.readBoard(triage)
+    client.saveSettings(triage, { hidden: [] })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(layout(client.views().boards.get(triage))).toEqual({ todo: ["api#85"], [REVIEW]: [] })
+    client.move(triage, toTop("acme/api#85", REVIEW))
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent[1]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/api#71" })
+    expect(layout(await client.fetchBoard(triage))).toEqual({
+      todo: [],
+      [REVIEW]: ["api#85", "api#71"],
+    })
+  })
+
+  it("goes first in Done once the board reads a repository that only a newer plan read could read", async () => {
+    // Round 13: a board read at version 1 listed only mobile, since the member could not read web
+    // yet. Forgejo then let them, and the Plan page's read at the same version listed both. Moving
+    // mobile#45 to the top of Done sent mobile#51 as its neighbour, behind web#54.
+    let webReadable = true
+    const { client, boardOver, ok } = await session(
+      [
+        repo("mobile", MOBILE, [issue("mobile", 45), issue("mobile", 51, "done")]),
+        repo("web", WEB, [issue("web", 5), issue("web", 54, "done")]),
+      ],
+      (_, path) =>
+        !webReadable && path.startsWith("/api/v1/repos/acme/web")
+          ? Response.json({ message: "Not Found" }, { status: 404 })
+          : undefined,
+    )
+    const board = await boardOver("Delivery", ["mobile", "web"])
+    const rankInDone = (name: string, number: number, beforeKey: string | null) =>
+      ok("/api/board/move", {
+        org: "acme",
+        repo: name,
+        number,
+        fromColumn: "done",
+        toColumn: "done",
+        afterKey: null,
+        beforeKey,
+      })
+    await rankInDone("mobile", 51, null)
+    await rankInDone("web", 54, "acme/mobile#51")
+    webReadable = false
+    const boardRead = await client.readBoard(board)
+    webReadable = true
+    const planRead = await client.readPlan(board)
+    expect(boardRead.board.repos).toEqual(["mobile"])
+    expect(planRead.board.repos).toEqual(["mobile", "web"])
+    expect(planRead.board.version).toBe(boardRead.board.version)
+    // The newer read decides what the board shows.
+    expect(client.views().boards.get(board)?.board.repos).toEqual(["mobile", "web"])
+    client.move(board, toTop("acme/mobile#45", "done"))
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/web#54" })
+    expect(column(await client.fetchBoard(board), "done")).toEqual([
+      "mobile#45",
+      "web#54",
+      "mobile#51",
+    ])
   })
 })
 

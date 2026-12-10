@@ -439,11 +439,14 @@ describe("a board once the server answers a save of its settings", () => {
     cards: [card("1", "todo"), card("2", "done"), card("3", "Status/Review", "mobile")],
     failedRepos: [{ repo: "docs", message: "Forgejo answered 500" }],
   }
-  /** `read` as every view shows it once the server answered a save with `answer`. */
-  const shownAfter = (read: Board, answer: SavedBoard) =>
+  /**
+   * `read` as every view shows it once the server answered a save with `answer`, which came after
+   * the read unless the read came at `readAt`.
+   */
+  const shownAfter = (read: Board, answer: SavedBoard, readAt = 1) =>
     project(
       {
-        boards: new Map([[read.board.id, { data: read, readAt: 1 }]]),
+        boards: new Map([[read.board.id, { data: read, readAt }]]),
         plans: new Map(),
         saved: new Map([[answer.id, { data: answer, readAt: 2 }]]),
       },
@@ -509,8 +512,13 @@ describe("a board once the server answers a save of its settings", () => {
     expect(shown?.cards.map((each) => each.number)).toEqual([1, 3])
   })
 
-  it("shows the board's read where the read is as new as the answer", () => {
-    expect(shownAfter(loaded, saved({ repos: ["web"] }))).toBe(loaded)
+  it("shows the board's read where the read has the answer's version and came after it", () => {
+    expect(shownAfter(loaded, saved({ repos: ["web"] }), 3)).toBe(loaded)
+  })
+
+  it("shows the repositories of an answer with the read's version that came after the read", () => {
+    // What the member can read may have changed between the two.
+    expect(shownAfter(loaded, saved({ repos: ["web"] }))?.board.repos).toEqual(["web"])
   })
 })
 
