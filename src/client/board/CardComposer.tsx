@@ -135,9 +135,13 @@ export const CardComposer = ({
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
-          {/* Escape closes and keeps the title for next time; this button throws it away. */}
+          {/*
+            Escape closes and keeps the title for next time; this button throws it away, but not
+            while the new issue is on its way, whose title a failure leaves here to send again.
+          */}
           <button
             type="button"
+            disabled={sending}
             onClick={() => {
               onTitleChange("")
               onClose()
