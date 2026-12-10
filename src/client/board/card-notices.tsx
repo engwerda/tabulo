@@ -22,11 +22,12 @@ export const movedNotice = (
     readonly orderSaved: boolean
     readonly request: MoveCardRequest
   },
-  { cardMove, undoing }: MoveWrite,
+  { cardMove, origin }: MoveWrite,
   columnTitle: (key: string) => string,
   undo: Action | null,
 ): ToastInput | null => {
   const { card, orderSaved, request } = answer
+  const undoing = origin === "undo"
   if (!orderSaved) {
     return {
       tone: "warning",

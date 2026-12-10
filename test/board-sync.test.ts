@@ -336,7 +336,7 @@ const moveOn = (
 ): MoveWrite => {
   const move = boardMove(board, cardMove)
   if (move === undefined) throw new Error(`no card ${cardMove.key}`)
-  return madeMove(move, { ahead, undoing: false, madeAt: "2026-11-09T12:00:00Z" })
+  return madeMove(move, { ahead, origin: "board", madeAt: "2026-11-09T12:00:00Z" })
 }
 
 /** `board` as it shows with `writes`, moves made on it, on their way. */

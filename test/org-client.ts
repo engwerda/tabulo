@@ -46,6 +46,7 @@ import {
   type CreateWrite,
   type IssueMove,
   type IssuePlacement,
+  type MoveOrigin,
   type MoveWrite,
   madeCreate,
   madeMove,
@@ -359,10 +360,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * `issueMove` queued behind the writes on their way, from the column it names, as the board
    * sends it: Undo and Retry name their own.
    */
-  const send = (issueMove: IssueMove, undoing: boolean): MoveWrite =>
+  const send = (issueMove: IssueMove, origin: MoveOrigin): MoveWrite =>
     enqueue(
       moves,
-      madeMove(issueMove, { ahead: pendingWrites(queryClient, org), undoing, madeAt: MADE_AT }),
+      madeMove(issueMove, { ahead: pendingWrites(queryClient, org), origin, madeAt: MADE_AT }),
     )
 
   /**
@@ -372,7 +373,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const move = (board: string, cardMove: CardMove): MoveWrite => {
     const issueMove = boardMove(shownBoard(board), cardMove)
     if (issueMove === undefined) throw new Error(`board ${board} does not show ${cardMove.key}`)
-    return send(issueMove, false)
+    return send(issueMove, "board")
   }
 
   /**
@@ -398,7 +399,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       queryClient,
       org,
       () => {
-        made = send(issueMove, true)
+        made = send(issueMove, "undo")
       },
       () => {},
     )
@@ -421,7 +422,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const retry = (write: MoveWrite | PlaceWrite): OrgWrite | undefined => {
     if (write._tag === "Move") {
       const again = moveRetries.get(write)
-      if (again !== undefined) return write.undoing ? undo(again) : send(again, false)
+      if (again !== undefined) return write.origin === "undo" ? undo(again) : send(again, "retry")
     } else {
       const again = placeRetries.get(write)
       if (again !== undefined) {

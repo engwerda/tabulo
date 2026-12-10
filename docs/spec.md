@@ -253,10 +253,10 @@ the board.
     write ends, and a notice says it did not move, naming the issue it was placed next to and
     whether that issue's write failed or was saved without its place. A drop to an end of a column
     still goes. A move saved without its place keeps its new column, and a notice says that others
-    may see the card elsewhere in the column. A move of a card made while an earlier move of the
-    same card is on its way starts where the earlier move puts the card; when the earlier move is
-    not saved, the later one is not sent, and one notice says why and offers Retry of the later
-    move. When Forgejo applied a move only in part, the board reads again every board and plan that
+    may see the card elsewhere in the column. A move the member makes on the board while an
+    earlier move of the same card is on its way starts where the earlier move puts the card; when
+    the earlier move is not saved, the later one is not sent, and one notice says why and offers
+    Retry of the later move. When Forgejo applied a move only in part, the board reads again every board and plan that
     a page shows or that a write on its way was made on, before it sends the next write. A move
     placed beside a card that moved since the board read it, by someone else or after the member's
     own earlier write failed, changes nothing: a notice says the board changed before it was saved,
@@ -264,8 +264,9 @@ the board.
     made after it still go. Retry sends a failed move or placement again as the member made it,
     also when the board or plan no longer shows the issue, as after its repository failed to list,
     and the server decides. A move's Retry goes from the column the failed move went from, never
-    the one the board shows now, so the server refuses it when someone moved or closed the card
-    since. A new issue that was not created keeps its title in the composer of the column and
+    the one the board shows now or one that a move of the card on its way takes it to, so the
+    server refuses it when the card moved or closed since, also by the member's own later move.
+    Undo likewise goes from the column its notice names. A new issue that was not created keeps its title in the composer of the column and
     board it was made in, the one place that sends it again; another board's composer does not
     show it. Its notice never offers a Retry of its own: it offers Edit, which takes the member
     back to that board from wherever they went meanwhile and opens the column's composer with the
@@ -386,8 +387,8 @@ issue's column on every board.
 
 `POST /api/board/move` takes `{ org, board, repo, number, fromColumn, toColumn, place }`.
 `board` is the board the move was made on. `fromColumn` is the column the client showed the card
-in, or, for a move made while the member's earlier moves of the card were on their way, the column
-the last of them moves it to. `place` is one of:
+in, or, for a move made on the board while the member's earlier moves of the card were on their
+way, the column the last of them moves it to. Undo and Retry send the column their notice names. `place` is one of:
 
 - `{ _tag: "Between", afterKey, beforeKey }`: the planned cards shown directly above and below the
   drop. Either may be null, not both. Keys are `owner/repo#number`, lowercased, in the request's

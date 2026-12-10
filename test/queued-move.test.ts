@@ -1415,7 +1415,7 @@ describe("Retry of a write whose issue no page shows", () => {
       issueMove({ org: "acme", board: "default" }, card, undoMove(card.key, was)),
     )
 
-    expect(undo).toMatchObject({ _tag: "Move", undoing: true, fromColumn: REVIEW })
+    expect(undo).toMatchObject({ _tag: "Move", origin: "undo", fromColumn: REVIEW })
     expect(await client.step()).toMatchObject(fulfilled)
     expect(column(await client.fetchBoard("default"))).toEqual(["api#1", "api#2", "web#57"])
   })
@@ -1468,6 +1468,29 @@ describe("Retry and Undo of a card someone changed since", () => {
     expect(await where("acme/web#68")).toEqual({ column: "done", state: "closed" })
   })
 
+  it("refuses Retry made while a reorder of the closed card waits, and leaves it closed", async () => {
+    // Round 17: the reorder went Done -> Done and Retry went from Done too, which reopened web#68.
+    const { client, close, where } = await changedSession()
+    const moved = client.move("default", toTop("acme/web#68", REVIEW))
+    expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    await close(68, "todo")
+    await client.readBoard("default")
+    const reorder = client.move("default", toTop("acme/web#68", "done"))
+
+    const retried = client.retry(moved)
+
+    expect(retried).toMatchObject({ _tag: "Move", origin: "retry", fromColumn: "todo" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromColumn: "done", toColumn: "done" })
+    expect(reorder).toMatchObject({ origin: "board" })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "board_changed" },
+    })
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromColumn: "todo", toColumn: REVIEW })
+    expect(await where("acme/web#68")).toEqual({ column: "done", state: "closed" })
+  })
+
   it("refuses Undo of a move whose card someone closed after it, and leaves it closed", async () => {
     const { client, close, where } = await changedSession()
     client.move("default", toTop("acme/web#69", REVIEW))
@@ -1480,7 +1503,7 @@ describe("Retry and Undo of a card someone changed since", () => {
       issueMove({ org: "acme", board: "default" }, card, undoMove(card.key, was)),
     )
 
-    expect(undo).toMatchObject({ _tag: "Move", undoing: true, fromColumn: REVIEW })
+    expect(undo).toMatchObject({ _tag: "Move", origin: "undo", fromColumn: REVIEW })
     expect(await client.step()).toMatchObject({
       status: "rejected",
       reason: { status: 409, code: "board_changed" },

@@ -120,10 +120,11 @@ major version.
   such as a drop's neighbours or the top of a column, the board it was made on, and the writes on
   their way when it was made (`ahead`). `sentMove`, `sentCreate`, and `sentPlacement` build the
   request from the write and the keys new issues got, never from a cache: none takes a board or
-  plan, and an end goes as an end, which the server finds. A move after the member's own earlier
-  move of the card names that move's column. Undo and Retry make their write from what their
-  notice names (`IssueMove`, `IssuePlacement`), never from what the page shows, so they go whether
-  or not the page shows the issue: Undo from the server's answer (`undoMove` of `was`), from the
+  plan, and an end goes as an end, which the server finds. A move the member makes on the board
+  after their own earlier move of the card names that move's column (`MoveOrigin`). Undo and Retry
+  make their write from what their notice names (`IssueMove`, `IssuePlacement`), never from what
+  the page shows or from a move of the card on its way, so they go whether or not the page shows
+  the issue: Undo from the server's answer (`undoMove` of `was`), from the
   column the server put the card in, Retry from the failed write, from the column it went from. So
   the server refuses either once someone moved or closed the card since. Only a move the member
   makes on the board goes from the column the board shows the card in (`seenFrom`). A failed new
@@ -131,8 +132,8 @@ major version.
   composer sends nothing while a new issue from its column of its board is on its way
   (`sendingFrom`), and a created issue clears the title only while the composer still holds it
   (`draftAfterCreate`).
-  `refusal` is the one rule for a write that is not sent: a move after a failed move of its
-  card (`MoveSkipped`), and a write dropped beside an issue whose own earlier write failed or was
+  `refusal` is the one rule for a write that is not sent: a move made on the board after a failed
+  move of its card (`MoveSkipped`), and a write dropped beside an issue whose own earlier write failed or was
   saved without its place (`NeighbourNotSaved`). A write to an end still goes. Every other refusal
   is the server's, which is never sent again. A write dropped beside a new issue on its way sends
   the number the server gave it, and so does its Retry after a failure (`retryMove`,

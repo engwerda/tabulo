@@ -97,6 +97,7 @@ import {
   boardMove,
   type IssueMove,
   issueMove,
+  type MoveOrigin,
   madeMove,
   movedAgain,
   retryMove,
@@ -381,9 +382,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       const { card, was } = answer
       storeBoardCard(queryClient, org, card)
       // Undo puts the card back where the server says it was.
-      const offered = write.undoing
-        ? null
-        : { label: "Undo", run: () => startUndo(issueMove(write, card, undoMove(card.key, was))) }
+      const offered =
+        write.origin === "undo"
+          ? null
+          : { label: "Undo", run: () => startUndo(issueMove(write, card, undoMove(card.key, was))) }
       const notice = movedNotice(answer, write, columnTitle, offered)
       if (notice !== null) toast(notice)
     },
@@ -393,7 +395,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       const again = retryMove(write, error, orgQueue(queryClient, org).created)
       const retry = {
         label: "Retry",
-        run: () => (write.undoing ? startUndo(again) : sendMove(again, false)),
+        run: () => (write.origin === "undo" ? startUndo(again) : sendMove(again, "retry")),
       }
       toast(moveFailedNotice(error, write, columnTitle, retry))
     },
@@ -422,16 +424,17 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     }
     // From the column the member sees the card in, so the server refuses a move made on a held
     // layout that is out of date.
-    sendMove(seenFrom(made, shownBoard.current), false)
+    sendMove(seenFrom(made, shownBoard.current), "board")
   }
 
   /**
    * Sends a move, and offers to put the card back where it was unless the move is an Undo. Undo
-   * and Retry go from the column their notice names, never the one the board shows now, so the
-   * server refuses them when someone moved or closed the card since; they go whether or not the
-   * board shows the card, and the answer lands as any answer does.
+   * and Retry go from the column their notice names, never the one the board shows now or one an
+   * earlier move of the card on its way puts it in, so the server refuses them when the card moved
+   * or closed since; they go whether or not the board shows the card, and the answer lands as any
+   * answer does.
    */
-  const sendMove = (made: IssueMove, undoing: boolean) => {
+  const sendMove = (made: IssueMove, origin: MoveOrigin) => {
     if (!navigator.onLine) {
       offlineNotice(`${made.repo}#${made.number} moves in Forgejo once you are back online.`)
     }
@@ -440,7 +443,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     move.mutate(
       madeMove(made, {
         ahead: pendingWrites(queryClient, org),
-        undoing,
+        origin,
         madeAt: new Date().toISOString(),
       }),
     )
@@ -455,7 +458,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     undoWhenSaved(
       queryClient,
       org,
-      () => sendMove(undo, true),
+      () => sendMove(undo, "undo"),
       (again) => stillSaving({ label: "Undo", run: again }, aboutCard(undo), navigator.onLine),
     )
 

@@ -10,6 +10,7 @@ import {
 import { project } from "../src/client/board/projection.ts"
 import {
   boardMove,
+  type MoveOrigin,
   type MoveSkipped,
   type MoveWrite,
   madeCreate,
@@ -91,11 +92,11 @@ const rankOf = (board: Board | undefined, number: number) => find(board, number)
 const writeOn = (
   board: Board,
   cardMove: CardMove,
-  made: { readonly ahead?: ReadonlyArray<OrgWrite>; readonly undoing?: boolean } = {},
+  made: { readonly ahead?: ReadonlyArray<OrgWrite>; readonly origin?: MoveOrigin } = {},
 ): MoveWrite => {
   const move = boardMove(board, cardMove)
   if (move === undefined) throw new Error(`${board.board.id} does not show ${cardMove.key}`)
-  return madeMove(move, { ahead: made.ahead ?? [], undoing: made.undoing ?? false, madeAt: NOW })
+  return madeMove(move, { ahead: made.ahead ?? [], origin: made.origin ?? "board", madeAt: NOW })
 }
 
 /** `board` as it shows with `writes`, made on it, on their way. */
@@ -182,7 +183,7 @@ describe("Undo after a move", () => {
     expect(rankOf(top, 3) < rankOf(top, 1)).toBe(true)
     // The move's answer says #3 was in Review at its rank, which Undo puts it back to.
     const was = { column: "Status/Review", rank: rankOf(loaded, 3) }
-    const undone = shownWith(top, [writeOn(top, undoMove("acme/api#3", was), { undoing: true })])
+    const undone = shownWith(top, [writeOn(top, undoMove("acme/api#3", was), { origin: "undo" })])
     expect(find(undone, 3)).toMatchObject({ column: "Status/Review" })
     expect(
       [...(undone?.cards ?? [])]
@@ -196,7 +197,7 @@ describe("Undo after a move", () => {
     // 409 when one holds the rank itself: no rank is left between them.
     const tied = replaceCard(loaded, "acme/api#1", (each) => ({ ...each, plan: planned("a2") }))
     const was = { column: "Status/Review", rank: rankOf(loaded, 3) }
-    const undo = writeOn(tied, undoMove("acme/api#3", was), { undoing: true })
+    const undo = writeOn(tied, undoMove("acme/api#3", was), { origin: "undo" })
     expect(shownWith(tied, [undo])).toBe(tied)
   })
 })
@@ -320,6 +321,32 @@ describe("a move made on top of the member's earlier moves of the card", () => {
     expect(movedAgain(toDone, [toDone, other])).toBe(false)
     expect(movedAgain(back, [toReview, toDone, back])).toBe(false)
   })
+})
+
+describe("Undo and Retry made while a move of their card waits", () => {
+  // Round 17: Retry of a failed Todo -> Blocked went from Done, where a reorder made after someone
+  // closed the issue was taking it, and reopened the issue.
+  const reorder = writeOn(loaded, toTop(1, "Status/Review"))
+
+  it.each(["undo", "retry"] as const)("%s goes from the column its notice names", (origin) => {
+    const again = writeOn(loaded, toTop(1, "done"), { ahead: [reorder], origin })
+
+    expect(sentMove(again, new Map()).fromColumn).toBe("todo")
+    expect(
+      sentMove(writeOn(loaded, toTop(1, "done"), { ahead: [reorder] }), new Map()),
+    ).toMatchObject({ fromColumn: "Status/Review" })
+  })
+
+  it.each(["undo", "retry"] as const)(
+    "%s goes, with a notice of its own, when that move fails",
+    (origin) => {
+      const again = writeOn(loaded, toTop(1, "done"), { ahead: [reorder], origin })
+      const failed = new Map([[reorder as OrgWrite, new Error("Forgejo answered 500")]])
+
+      expect(refusal(again, { ...NO_WRITES, failed })).toBeUndefined()
+      expect(movedAgain(reorder, [reorder, again])).toBe(false)
+    },
+  )
 })
 
 describe("the board with its moves on their way", () => {

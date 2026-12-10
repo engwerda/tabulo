@@ -706,6 +706,18 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     ).length
 
   /**
+   * Whether `key` is the issue of a write, on its way when `write` was made, that ended without
+   * being saved or was saved without its place, so `write` saw it where it is not. A drop that
+   * names it is not sent, but Retry shows where it lands among issues it does not name.
+   */
+  const notSavedAhead = (write: OrgWrite, key: string) =>
+    (aheadOf.get(write) ?? []).some(
+      (earlier) =>
+        (rejected.has(earlier) || unplaced.has(earlier)) &&
+        (saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) === key,
+    )
+
+  /**
    * Whether `key` is the issue of a write to an end, on its way when `write` was made, that the
    * server put beside another issue than the page showed, so `write` saw it where it is not.
    */
@@ -778,14 +790,17 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   }
 
   /**
-   * Why the spec says `write` is not sent: a move after an earlier move of its card, made before
-   * it, was not saved; a write dropped beside an issue whose own write, made before it, was not
-   * saved or was saved without its place. Undefined when it is sent.
+   * Why the spec says `write` is not sent: a move made on the board after an earlier move of its
+   * card, made before it, was not saved, since Undo and Retry go from the column their notice
+   * names; a write dropped beside an issue whose own write, made before it, was not saved or was
+   * saved without its place. Undefined when it is sent.
    */
   const notSent = (write: OrgWrite) => {
     const ahead = aheadOf.get(write) ?? []
     if (
       write._tag === "Move" &&
+      !retryOf.has(write) &&
+      !undoOf.has(write) &&
       ahead.some(
         (earlier) =>
           earlier._tag === "Move" &&
@@ -825,6 +840,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         neighbour === null ||
         changedFor(write, neighbour) ||
         landedElsewhere(write, neighbour) ||
+        notSavedAhead(write, neighbour) ||
         !order.includes(neighbour)
       ) {
         continue
@@ -999,7 +1015,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     const label = `event ${event}: ${write._tag} of ${writtenKey(write)}`
     const refusal = notSent(write)
     const was =
-      write._tag === "Move" && !write.undoing
+      write._tag === "Move" && write.origin !== "undo"
         ? await serverPlace(write.board, write.cardMove.key)
         : undefined
     const sentBefore = client.sent.length
@@ -1184,7 +1200,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     }
     if (
       write._tag === "Move" &&
-      !write.undoing &&
+      write.origin !== "undo" &&
       value.card !== undefined &&
       value.was !== undefined &&
       value.request?.fromColumn !== value.request?.toColumn

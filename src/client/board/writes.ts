@@ -70,6 +70,12 @@ export const undoMove = (key: string, was: MoveCardResult["was"]): CardMove => (
 })
 
 /**
+ * How a move was made: by the member on the board, or by Undo or Retry on a notice, which go from
+ * the column their notice names. Retry of an Undo is an Undo.
+ */
+export type MoveOrigin = "board" | "undo" | "retry"
+
+/**
  * A card move on its way to the server, as the member made it on `board`: the card, the column the
  * member saw it in, and where they put it. What it sends comes from it and the writes made before
  * it, never from a cache (`sentMove`), so the server finds an end of a column on the board as it
@@ -87,8 +93,8 @@ export type MoveWrite = {
   readonly cardMove: CardMove
   /** When it was made, which a move to Done shows as the card's close until the server answers. */
   readonly madeAt: string
-  /** Whether it is an Undo, which offers no Undo of its own. */
-  readonly undoing: boolean
+  /** How it was made. An Undo offers no Undo of its own. */
+  readonly origin: MoveOrigin
   /**
    * The organization's writes that were on their way when it was made, in the order they were
    * made. Where the board showed the card and its neighbours rests on them.
@@ -149,23 +155,29 @@ export const madeMove = (
   move: IssueMove,
   made: {
     readonly ahead: ReadonlyArray<OrgWrite>
-    readonly undoing: boolean
+    readonly origin: MoveOrigin
     readonly madeAt: string
   },
 ): MoveWrite => ({
   _tag: "Move",
   ...move,
   madeAt: made.madeAt,
-  undoing: made.undoing,
+  origin: made.origin,
   ahead: made.ahead,
 })
 
-/** The member's moves of the same card that were on their way when `write` was made. */
+/**
+ * The member's moves of the same card that were on their way when `write` was made on the board,
+ * which showed the card where they put it. Undo and Retry rest on none: they go from the column
+ * their notice names, whatever moves of the card wait before them.
+ */
 const earlierMoves = (write: MoveWrite) =>
-  write.ahead.filter(
-    (earlier): earlier is MoveWrite =>
-      earlier._tag === "Move" && earlier.cardMove.key === write.cardMove.key,
-  )
+  write.origin !== "board"
+    ? []
+    : write.ahead.filter(
+        (earlier): earlier is MoveWrite =>
+          earlier._tag === "Move" && earlier.cardMove.key === write.cardMove.key,
+      )
 
 /**
  * Whether a later move of the same card, made on top of `write`, is among `pending`. It is not
@@ -184,8 +196,8 @@ const savedMove = (write: MoveWrite, created: ReadonlyMap<string, string>): Move
 /**
  * What a move sends when its turn comes: the member's move, naming the keys new issues got
  * (`created`), from the column the member's last earlier move of the card put it in, or else the
- * column the member saw it in. An end of a column goes as an end, which the server finds on the
- * board as it is then.
+ * column it names: the one the member saw the card in, or for Undo and Retry the one their notice
+ * names. An end of a column goes as an end, which the server finds on the board as it is then.
  */
 export const sentMove = (
   write: MoveWrite,
@@ -426,8 +438,9 @@ const unsavedNeighbour = (
 
 /**
  * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
- * made before it ended. A move is not sent after an earlier move of its card failed, since the
- * board showed the card where that move put it (`MoveSkipped`). A move or placement is not sent
+ * made before it ended. A move made on the board is not sent after an earlier move of its card
+ * failed, since the board showed the card where that move put it (`MoveSkipped`); Undo and Retry
+ * rest on no earlier move. A move or placement is not sent
  * when it was dropped beside an issue whose own write, made before it, failed or was saved without
  * its place, since the page showed that issue where it is not (`NeighbourNotSaved`). The
  * projection leaves out what this refuses, so a refused write shows where it stays as soon as the
