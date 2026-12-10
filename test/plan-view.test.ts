@@ -681,11 +681,18 @@ describe("the estimate a member types", () => {
   })
 
   it("tells a screen reader how an estimate went, naming the points only once they are saved", () => {
-    expect(estimateSaid(8, "saving")).toBe("Saving the estimate")
-    expect(estimateSaid(8, "saved")).toBe("8 points saved")
-    expect(estimateSaid(1, "saved")).toBe("1 point saved")
-    expect(estimateSaid(null, "saved")).toBe("Estimate cleared")
-    expect(estimateSaid(8, "failed")).toBe("Estimate not saved")
+    expect(estimateSaid({ points: 8, outcome: "saving" }, 8)).toBe("Saving the estimate")
+    expect(estimateSaid({ points: 8, outcome: "saved" }, 8)).toBe("8 points saved")
+    expect(estimateSaid({ points: 1, outcome: "saved" }, 1)).toBe("1 point saved")
+    expect(estimateSaid({ points: null, outcome: "saved" }, null)).toBe("Estimate cleared")
+    expect(estimateSaid({ points: 8, outcome: "failed" }, 5)).toBe("Estimate not saved")
+    expect(estimateSaid(undefined, 5)).toBe("")
+  })
+
+  it("says nothing of a saved estimate once the issue shows another, as someone else saved", () => {
+    expect(estimateSaid({ points: 20, outcome: "saved" }, 5)).toBe("")
+    expect(estimateSaid({ points: null, outcome: "saved" }, 5)).toBe("")
+    expect(estimateSaid({ points: 20, outcome: "saved" }, null)).toBe("")
   })
 
   it("offers a planning-poker deck that ends at the most an estimate takes", () => {

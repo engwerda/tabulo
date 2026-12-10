@@ -288,19 +288,25 @@ export const pointsLabel = (points: number) => (points === 1 ? "1 point" : `${po
 /** How far an estimate got: on its way, saved by the server, or not saved. */
 export type EstimateOutcome = "saving" | "saved" | "failed"
 
+/** How the latest estimate of an issue went: the points it sets, and how far it got. */
+export type EstimateNews = { readonly points: number | null; readonly outcome: EstimateOutcome }
+
 /**
- * What an issue's preview says to a screen reader about the latest estimate of the issue, whether
- * the picker or a notice's Retry sent it: that it is saving, the points once saved, or that it was
- * not saved.
+ * What an issue's preview says to a screen reader about the latest estimate of the issue (`news`),
+ * whether the picker or a notice's Retry sent it, while the preview shows the issue's estimate as
+ * `shown`: that it is saving, the points once saved, or that it was not saved. A saved estimate
+ * goes unsaid once the issue shows another, as after someone else changed it.
  */
-export const estimateSaid = (points: number | null, outcome: EstimateOutcome) =>
-  outcome === "saving"
-    ? "Saving the estimate"
-    : outcome === "failed"
-      ? "Estimate not saved"
-      : points === null
-        ? "Estimate cleared"
-        : `${pointsLabel(points)} saved`
+export const estimateSaid = (news: EstimateNews | undefined, shown: number | null) =>
+  news === undefined || (news.outcome === "saved" && news.points !== shown)
+    ? ""
+    : news.outcome === "saving"
+      ? "Saving the estimate"
+      : news.outcome === "failed"
+        ? "Estimate not saved"
+        : news.points === null
+          ? "Estimate cleared"
+          : `${pointsLabel(news.points)} saved`
 
 /**
  * The estimate a member typed, as typed: a whole number from 0 to `MAX_POINTS`, null for nothing,

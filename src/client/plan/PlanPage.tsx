@@ -68,6 +68,7 @@ import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections, SECTION_IDS } from "./PlanSections.tsx"
 import {
   type BacklogEnd,
+  type EstimateNews,
   type EstimateOutcome,
   estimateSaid,
   findPlanPreview,
@@ -114,11 +115,11 @@ const failedEstimates = new Map<string, FailedEstimate>()
  * (`estimateSaid`). A notice's Retry outlives the page that showed the notice, so the news does
  * too, and whichever Plan page shows the issue's preview says how the estimate went.
  */
-let estimateNews: ReadonlyMap<string, string> = new Map()
+let estimateNews: ReadonlyMap<string, EstimateNews> = new Map()
 const estimateListeners = new Set<() => void>()
 
 const tellEstimate = (write: Pick<PointsWrite, "key" | "points">, outcome: EstimateOutcome) => {
-  estimateNews = new Map(estimateNews).set(write.key, estimateSaid(write.points, outcome))
+  estimateNews = new Map(estimateNews).set(write.key, { points: write.points, outcome })
   for (const listener of estimateListeners) listener()
 }
 
@@ -603,7 +604,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           estimating={queued.some(
             (write) => write._tag === "Points" && write.key === previewed.item.key,
           )}
-          estimateSaid={news.get(previewed.item.key) ?? ""}
+          estimateSaid={estimateSaid(
+            news.get(previewed.item.key),
+            previewed.item.plan?.points ?? null,
+          )}
           onCommented={(key) => storeComment(queryClient, org, key)}
           {...controls}
         />
