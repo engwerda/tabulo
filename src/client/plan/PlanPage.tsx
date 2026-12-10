@@ -304,6 +304,20 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         })
         return
       }
+      // Someone closed the issue after the plan listed it, and a plan places only open issues.
+      if (error instanceof RequestFailed && error.code === "issue_closed") {
+        placeFailed(shown, {
+          tone: "warning",
+          title: (
+            <>
+              <IssueRef repo={shown.repo} number={shown.number} /> is closed
+            </>
+          ),
+          detail: `It was closed after the plan listed it, so it ${shown.plan === null ? "was not added to the backlog" : "did not move"}.`,
+          key: aboutIssue(shown),
+        })
+        return
+      }
       // The same placement would answer 409 again, as with two neighbours that share a rank, so
       // the plan reloads and the member places the issue anew.
       if (error instanceof RequestFailed && error.code === "plan_changed") {

@@ -233,6 +233,54 @@ describe("POST /api/plan/place", () => {
     expect(await storedRows()).toEqual(before)
   })
 
+  it.each([
+    ["a New issue", "web", 9, { afterKey: "acme/api#1", beforeKey: "acme/api#2" }],
+    ["a backlog issue moved within the backlog", "api", 1, { afterKey: "acme/api#2" }],
+    ["an issue placed at an end", "web", 9, { end: "top" as const }],
+  ])(
+    "answers issue_closed and changes nothing for %s someone closed since",
+    async (_, repo, number, fields) => {
+      // Round 16: Retry of a failed placement put an issue someone had closed meanwhile in the plan.
+      const { place, placed, forgejo } = await placing()
+      await placed(await place("api", 1))
+      await placed(await place("api", 2))
+      Object.assign(
+        forgejo.repo("acme", repo).issues.find((each) => each.number === number) ?? {},
+        {
+          state: "closed",
+          closed_at: "2026-11-08T00:00:00Z",
+        },
+      )
+      const before = await storedRows()
+
+      const response = await place(repo, number, fields)
+
+      expect(response.status).toBe(409)
+      expect(await response.json()).toEqual({
+        error: `${repo}#${number} is closed`,
+        code: "issue_closed",
+      })
+      expect(await storedRows()).toEqual(before)
+    },
+  )
+
+  it("answers a closed neighbour as one not in the backlog, as before", async () => {
+    const { place, placed, forgejo } = await placing()
+    await placed(await place("api", 1))
+    await placed(await place("api", 2))
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, {
+      state: "closed",
+      closed_at: "2026-11-08T00:00:00Z",
+    })
+    const before = await storedRows()
+
+    const response = await place("web", 9, { afterKey: "acme/api#1", beforeKey: "acme/api#2" })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "plan_changed" })
+    expect(await storedRows()).toEqual(before)
+  })
+
   it("answers an afterKey the user cannot read as one not in the backlog", async () => {
     const { place, placed, cookies } = await placing()
     await placed(await place("secret", 4))

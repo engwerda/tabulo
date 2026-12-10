@@ -71,6 +71,14 @@ export class BoardChanged extends Schema.TaggedError<BoardChanged>()("BoardChang
 export class PlanChanged extends Schema.TaggedError<PlanChanged>()("PlanChanged", {}) {}
 
 /**
+ * A placement names an issue that is closed, as after someone closed it since the page listed it:
+ * a plan places only open issues. `issue` names it as `repo#number`.
+ */
+export class IssueClosed extends Schema.TaggedError<IssueClosed>()("IssueClosed", {
+  issue: Schema.String,
+}) {}
+
+/**
  * The board a write names no longer takes it: it does not read the issue's repository, or does not
  * show the column the write goes to. `what` names the repository or "the … column".
  */

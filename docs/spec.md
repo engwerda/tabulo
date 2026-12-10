@@ -549,7 +549,9 @@ on as the writes before it left it, so a placement can name an issue that an ear
 the backlog, and an issue's last move lands last. A placement at an end of a list goes to that end
 of the plan as the server lists it by the board's newest settings, also before the page shows the
 issues of a repository that a settings save added, or that the member could not read when the plan
-was read: the plan is read first. When the server refuses a placement, its issue goes back. A later
+was read: the plan is read first. When the server refuses a placement, its issue goes back. A
+placement of an issue that someone closed after the page listed it changes nothing, Retry's
+included, and the page says the issue is closed. A later
 placement at an end of the backlog still goes to that end; a later drop beside an issue whose own
 placement, board move, or creation failed, or whose move was saved without its place, is not sent,
 and the page says the issue did not move, naming the issue it was placed next to. After a 409 the
@@ -613,7 +615,10 @@ into an empty list sends the bottom. The server makes every check before it writ
 2. Answers 409 with the code `off_board` when the board does not read the issue's repository, or
    when Forgejo answers the repository under another full name, because it was renamed or
    transferred, as the board leaves it out until a member saves the new name.
-3. Answers 409 with the code `plan_changed` and changes nothing when the issue is no longer
+3. Answers 409 with the code `issue_closed` and changes nothing when the issue is closed, as after
+   someone closed it since the page listed it: a plan places only open issues. The rule is the
+   placed issue's; a neighbour answers as step 4 says.
+4. Answers 409 with the code `plan_changed` and changes nothing when the issue is no longer
    where `fromSprint` says, when `afterKey` or `beforeKey` names an issue that is not in the
    target list or that the user cannot read, when `beforeKey` sorts before `afterKey`, or when
    `toSprint` is not null, because no sprint exists yet. It answers the same when another plan
@@ -621,10 +626,10 @@ into an empty list sends the bottom. The server makes every check before it writ
    placing either tied issue elsewhere ends the tie. A neighbour the user cannot read answers as
    one that is not in the list, so the answer does not tell which issues the user cannot read
    exist.
-4. For an end, reads the board's repositories as `GET /api/plan` does and takes the first or last
+5. For an end, reads the board's repositories as `GET /api/plan` does and takes the first or last
    issue of its backlog, leaving out the placed issue, and answers 503 with the code
    `board_read_failed` when a repository's listing fails or needs more than 100 pages.
-5. Stores the plan with the rank the **Order** rule gives. An end of an empty backlog keeps a
+6. Stores the plan with the rank the **Order** rule gives. An end of an empty backlog keeps a
    planned issue's rank, or ranks one without a plan after every other.
 
 ### Insights

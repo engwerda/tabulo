@@ -813,7 +813,8 @@ export const setPoints: (token: AccessToken, login: string, request: SetPointsRe
   open sprints; `unlisted` is each open sprint's issues minus its listed ones.
 - **`placeIssue`.** `planTarget` opens the board the request names (`openBoardToWrite`: 404,
   403), reads the moved issue, and answers 409 `off_board` when the board does not read its
-  repository. The neighbours of a `Between` are read as the user, as `moveCard` reads them (a
+  repository. A closed issue answers 409 `issue_closed`: only open issues are placed, though a
+  neighbour may be closed where the target list holds closed issues, as a sprint's does. The neighbours of a `Between` are read as the user, as `moveCard` reads them (a
   neighbour that answers 403 or 404 counts as not in the list). Their `repository.id` gives their
   `PlanIssue`. One `plansOf` for the three; 409 unless each neighbour has a plan whose `sprint` is
   `to` (null for the backlog, which `plansOf` also answers for a closed sprint) and `beforeKey`

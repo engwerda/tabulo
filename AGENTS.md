@@ -67,11 +67,11 @@ major version.
   and its constant together, and run `docs/planning/sql/run-checks.sh`.
 - Plan reads and writes live in `src/worker/plan.ts`. `planTarget` is the one check every plan
   write makes before it writes: the board it names and membership, the issue read as the user,
-  its repository's current name, and that the board reads that repository. Every Forgejo read
-  comes before the one D1 write. `placementRank` in
-  `src/worker/plan-store.ts` is the one rule that ranks a drop, for plan placements and board
-  moves alike, and `readShownIssue` in `src/worker/board.ts` is the one read of a drop's
-  neighbour.
+  its repository's current name, and that the board reads that repository. A placement also
+  refuses a closed issue (`issue_closed`); a neighbour counts by whether its list holds it. Every
+  Forgejo read comes before the one D1 write. `placementRank` in `src/worker/plan-store.ts` is the
+  one rule that ranks a drop, for plan placements and board moves alike, and `readShownIssue` in
+  `src/worker/board.ts` is the one read of a drop's neighbour.
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
   `readBoardRepos` in `src/worker/board-read.ts` makes a board's per-repository reads, so every
   reader of a board treats renamed, unreadable, and failed repositories alike. A listing cut

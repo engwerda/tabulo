@@ -14,7 +14,13 @@ import {
 import { readBoardRepos } from "./board-read.ts"
 import type { BoardId } from "./board-store.ts"
 import { boardTakes, openBoardToWrite, plannedEnd } from "./board-write.ts"
-import { BoardRequestInvalid, ForgejoNotFound, OffBoard, PlanChanged } from "./errors.ts"
+import {
+  BoardRequestInvalid,
+  ForgejoNotFound,
+  IssueClosed,
+  OffBoard,
+  PlanChanged,
+} from "./errors.ts"
 import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
 import {
   type PlanIssue,
@@ -113,6 +119,7 @@ const planTarget = (
       opened,
       key: cardKey(org, repo.name, issue.number),
       issue: { repoId: toRepoId(repo.id), number: issue.number } satisfies PlanIssue,
+      open: issue.state === "open",
     }
   })
 
@@ -128,7 +135,7 @@ const readNeighbour = (token: AccessToken, key: string) =>
 const toSprintId = Schema.decodeUnknownSync(Schema.NullOr(SprintIdNumber))
 
 /**
- * Puts an issue in the backlog of the board the request names. Between two issues, it goes
+ * Puts an open issue in the backlog of the board the request names. Between two issues, it goes
  * directly after `afterKey`, or before `beforeKey` when nothing is above the drop, so issues the
  * user cannot see keep their places. At an end, it goes before the first or after the last issue
  * of the board's backlog as the server reads the board now. Every Forgejo read comes before the
@@ -139,6 +146,8 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
     const org = yield* parseName("org", request.org)
     const place = yield* parsePlace(org, cardKey(org, request.repo, request.number), request.place)
     const target = yield* planTarget(token, request)
+    // The page listed the issue open, and someone closed it since: a plan places open issues.
+    if (!target.open) return yield* new IssueClosed({ issue: `${request.repo}#${request.number}` })
     // No sprint exists until sprints land, so a placement into one names a sprint that is gone.
     if (request.toSprint !== null) return yield* new PlanChanged()
 

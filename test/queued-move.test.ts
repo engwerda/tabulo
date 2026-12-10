@@ -1488,6 +1488,32 @@ describe("Retry and Undo of a card someone changed since", () => {
     expect(await where("acme/web#69")).toEqual({ column: "done", state: "closed" })
   })
 
+  it("refuses Retry of a placement whose issue someone closed after it failed", async () => {
+    // Round 16: Retry put web#68, closed meanwhile, in the plan and said it was added.
+    const { client, close } = await changedSession()
+    const plans = await client.readPlan("default")
+    expect(plans.items.find((item) => item.key === "acme/web#68")?.plan).not.toBeNull()
+    const placed = client.place("default", {
+      key: "acme/web#68",
+      target: { _tag: "End", end: "bottom" },
+    })
+    expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    await close(68, "todo")
+    await client.readPlan("default")
+
+    expect(client.retry(placed)).toMatchObject({ _tag: "Place" })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "issue_closed", message: "web#68 is closed" },
+    })
+    const plan = await client.fetchPlan("default")
+    expect(plan.items.some((item) => item.key === "acme/web#68")).toBe(false)
+    const card = (await client.fetchBoard("default")).cards.find(
+      (each) => each.key === "acme/web#68",
+    )
+    expect(card).toMatchObject({ column: "done", state: "closed" })
+  })
+
   it("sends Retry of a move whose card the board still shows, and the server moves it", async () => {
     const { client, where } = await changedSession()
     const moved = client.move("default", toTop("acme/web#68", REVIEW))
