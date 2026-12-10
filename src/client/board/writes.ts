@@ -52,8 +52,8 @@ export type OrgQueue = {
  * issue by it: beside a neighbour, at the rank an Undo names, or after every plan for an issue
  * without one. One to an end of a list where no other issue is planned keeps the issue's rank, so
  * the write before it that gave that rank stays the one that ranked it. A plan lists only open
- * issues, so the move that took the issue out of a closed column is its column's. None when a read
- * put it there.
+ * issues, and the move that took the issue out of a closed column, which put it on the plans, set
+ * its column too. None when a read put it there.
  */
 export type PlacedBy = {
   readonly column?: OrgWrite
