@@ -461,4 +461,45 @@ describe("two reads that disagree on a card's plan", () => {
     expect(todo(project(reads(3), NO_WRITES))).toEqual([1, 2])
     expect(project(reads(3), NO_WRITES).boards.get(loaded.board.id)).toBe(loaded)
   })
+
+  it("show a move on its way with the card as the newer read has it", () => {
+    // The plan was read after someone retitled api#1 and labelled it; the board was read before.
+    const later = replaceCard(loaded, "acme/api#1", (each) => ({
+      ...each,
+      title: "Retitled",
+      labels: [{ id: 3, name: "Kind/Bug", color: "#ee0701" }],
+    }))
+    const plan: Plan = {
+      org: "acme",
+      board: { ...loaded.board, id: "default" },
+      viewerCanArrange: true,
+      columns: loaded.allColumns,
+      sprints: [],
+      items: later.cards.filter((each) => each.state === "open"),
+      unlisted: {},
+      failedRepos: [],
+    }
+    const reads = {
+      boards: new Map([[loaded.board.id, { data: loaded, readAt: 1 }]]),
+      plans: new Map([["default", { data: plan, readAt: 2 }]]),
+    }
+    const write = writeOn(loaded, {
+      key: "acme/api#1",
+      toColumn: "Status/Review",
+      target: { _tag: "End", end: "top" },
+    })
+
+    const views = project(reads, { ...NO_WRITES, pending: [write] })
+    const moved = [
+      find(views.boards.get(loaded.board.id), 1),
+      views.plans.get("default")?.items.find((each) => each.number === 1),
+    ]
+    for (const each of moved) {
+      expect(each).toMatchObject({
+        title: "Retitled",
+        labels: [{ name: "Kind/Bug" }],
+        column: "Status/Review",
+      })
+    }
+  })
 })

@@ -35,18 +35,18 @@ const samePlan = (a: CardPlan | null, b: CardPlan | null) =>
     a.epic?.id === b.epic?.id &&
     a.epic?.title === b.epic?.title)
 
-/** Each issue's plan as the newest read of it has it; a tie keeps the read met first. */
-const newestPlans = (reads: OrgReads) => {
-  const newest = new Map<string, { readonly plan: CardPlan | null; readonly readAt: number }>()
+/** Each issue as the newest read of it has it; a tie keeps the read met first. */
+const newestCards = (reads: OrgReads) => {
+  const newest = new Map<string, { readonly card: BoardCard; readonly readAt: number }>()
   const take = (cards: ReadonlyArray<BoardCard>, readAt: number) => {
-    for (const { key, plan } of cards) {
-      const known = newest.get(key)
-      if (known === undefined || readAt > known.readAt) newest.set(key, { plan, readAt })
+    for (const card of cards) {
+      const known = newest.get(card.key)
+      if (known === undefined || readAt > known.readAt) newest.set(card.key, { card, readAt })
     }
   }
   for (const { data, readAt } of reads.boards.values()) take(data.cards, readAt)
   for (const { data, readAt } of reads.plans.values()) take(data.items, readAt)
-  return new Map([...newest].map(([key, { plan }]) => [key, plan] as const))
+  return new Map([...newest].map(([key, { card }]) => [key, card] as const))
 }
 
 /** `cards` with the plans of `plans` where they differ; `cards` itself when none does. */
@@ -83,6 +83,8 @@ const projectedRank = (
 }
 
 type Projecting = {
+  /** Each issue as the newest read of it has it, whose fields a projected card takes. */
+  readonly newest: ReadonlyMap<string, BoardCard>
   readonly plans: Map<string, CardPlan | null>
   readonly boards: Map<string, Board>
   readonly lists: Map<string, Plan>
@@ -90,17 +92,18 @@ type Projecting = {
 
 /**
  * A move, with its neighbours as the board it was made on shows them so far, ranked among every
- * plan, and its card, as that board has it, placed on every board and plan as the server's answer
- * will be (`withCard`, `withBoardCard`).
+ * plan, and its card placed on every board and plan as the server's answer will be (`withCard`,
+ * `withBoardCard`): its column and plan from the move, the rest as the newest read of it has it.
  */
-const projectMove = ({ plans, boards, lists }: Projecting, write: MoveWrite) => {
+const projectMove = ({ newest, plans, boards, lists }: Projecting, write: MoveWrite) => {
   const madeOn = boards.get(write.board)
   const card = madeOn?.cards.find((each) => each.key === write.cardMove.key)
   if (madeOn === undefined || card === undefined) return
   const place = moveNeighbours(madeOn.cards, write.cardMove)
   const rank = place === undefined ? undefined : projectedRank(plans, card.key, place)
   if (rank === undefined) return
-  const landed = movedCard(card, write.cardMove.toColumn, rank, write.madeAt)
+  const fields = { ...(newest.get(card.key) ?? card), plan: plans.get(card.key) ?? null }
+  const landed = movedCard(fields, write.cardMove.toColumn, rank, write.madeAt)
   plans.set(card.key, landed.plan)
   for (const [id, board] of boards) boards.set(id, withCard(board, landed))
   for (const [id, plan] of lists) lists.set(id, withBoardCard(plan, landed))
@@ -158,7 +161,8 @@ const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrit
  * writes, and with reads that agree, each board and plan is the one read.
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
-  const plans = newestPlans(reads)
+  const newest = newestCards(reads)
+  const plans = new Map([...newest].map(([key, card]) => [key, card.plan] as const))
   const normalize = <A extends Board | Plan>(views: ReadonlyMap<string, Read<A>>) =>
     new Map(
       [...views].map(([id, { data }]): [string, A] => {
@@ -171,6 +175,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       }),
     )
   const projecting = {
+    newest,
     plans,
     boards: normalize(reads.boards),
     lists: normalize(reads.plans),
