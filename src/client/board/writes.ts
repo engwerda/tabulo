@@ -47,8 +47,12 @@ export type OrgQueue = {
 
 /**
  * The writes on their way that put an issue where the pages show it (`project`): the last that set
- * its column, a move or new issue, and the last that set its rank, which also a placement does, and
- * an estimate that gave the issue its plan. Neither when a read put it there.
+ * its column, a move or new issue, and the last that gave it its rank, which also a placement does,
+ * and an estimate that gave the issue its plan. A write gives a rank when the server ranks the
+ * issue by it: beside a neighbour, at the rank an Undo names, or after every plan for an issue
+ * without one. One to an end of a list where no other issue is planned keeps the issue's rank, so
+ * the write before it that gave that rank stays the one that ranked it. Neither when a read put it
+ * there.
  */
 export type PlacedBy = { readonly column?: OrgWrite; readonly rank?: OrgWrite }
 

@@ -254,7 +254,11 @@ the board.
     its place in the order. When the server does not save one of those, or saves such a move without
     its place in the order, the drop is not sent, since the issue may not be where the board showed
     it. A placement or an estimate rests a drop on the issue's place only, since it does not set the
-    column, and an estimate of a planned issue leaves its place to the writes before it. A write of
+    column, and an estimate of a planned issue leaves its place to the writes before it. A write to
+    an end counts as its issue's place only when the page showed another planned issue at that end,
+    since the server otherwise keeps the issue's rank; where it puts the issue depends on the writes
+    ahead of it, which a drop beside it does not follow, so the drop lands directly beside the issue
+    wherever the server has it. A write of
     the issue that failed before the member made the drop counts for nothing, since the board then
     showed the issue where the writes after it put it. The dropped card shows where it stays once
     the write it rests on ends, and a notice says it did not move, naming the issue it was placed
@@ -601,7 +605,8 @@ issue is closed. A drag to the top or bottom of the backlog, beside an issue on 
 to that end, as Move to top or bottom does, since the page hides no issue beyond it, and a later
 placement at an end still goes to that end. A drop beside an issue rests on the member's write on
 its way that put the issue at its place in the backlog when the member made the drop, as on the
-board: its last placement, board move, new issue, or estimate of it while New. When the server does
+board: its last placement, board move, new issue, or estimate of it while New that gave it a rank,
+since one to an end where no other issue is planned keeps the rank it had. When the server does
 not save that write, or saves such a move without its place, the drop is not sent, and the page says
 the issue did not move, naming the issue it was placed next to. A failed estimate says so and that
 the issue keeps the estimate it had, or stays New; it offers Retry, which sends the same estimate

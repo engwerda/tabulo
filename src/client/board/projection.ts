@@ -241,6 +241,21 @@ type Projecting = {
   readonly placedBy: Map<string, PlacedBy>
 }
 
+/** What an estimate names: no neighbour and no rank. */
+const NOWHERE: MovePlacement = { after: null, before: null, at: null }
+
+/**
+ * Whether the server gives `key` a rank by a write that names `place`, as `placementRank` does:
+ * beside a neighbour, at the rank it names, or after every plan for an issue without one. Without
+ * either, as at an end of a list where no other issue is planned, the issue keeps the rank it has,
+ * which the write that gave it that rank decided.
+ */
+const givesRank = (
+  plans: ReadonlyMap<string, CardPlan | null>,
+  key: string,
+  place: MovePlacement,
+) => place.after !== null || place.before !== null || place.at !== null || plans.get(key) == null
+
 /** The plan of `key` with its rank, as the projection has it so far; undefined without one. */
 const rankedIn = (plans: ReadonlyMap<string, CardPlan | null>, key: string | null) => {
   if (key === null) return null
@@ -250,16 +265,19 @@ const rankedIn = (plans: ReadonlyMap<string, CardPlan | null>, key: string | nul
 
 /**
  * Puts `card` on every board and plan as the server's answer to `write`, a move or new issue, will
- * (`withCard`, `withBoardCard`): in its column, at its rank.
+ * (`withCard`, `withBoardCard`): in its column, at its rank, which `write` gave it when `ranks`, and
+ * an earlier write or a read otherwise.
  */
 const placeCard = (
   { plans, cards, boards, lists, placedBy }: Projecting,
   card: BoardCard,
   write: OrgWrite,
+  ranks: boolean,
 ) => {
+  const rank = ranks ? write : placedBy.get(card.key)?.rank
   plans.set(card.key, card.plan)
   cards.set(card.key, card)
-  placedBy.set(card.key, { column: write, rank: write })
+  placedBy.set(card.key, rank === undefined ? { column: write } : { column: write, rank })
   for (const [id, board] of boards) boards.set(id, withCard(board, card))
   for (const [id, plan] of lists) lists.set(id, withBoardCard(plan, card))
 }
@@ -290,9 +308,10 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) =
   if (write.origin !== "board" && write.fromColumn !== card.column) return
   const place = moveNeighbours(madeOn.cards, write.cardMove)
   const rank = place === undefined ? undefined : projectedRank(plans, card.key, place)
-  if (rank === undefined) return
+  if (place === undefined || rank === undefined) return
   const fields = { ...card, plan: plans.get(card.key) ?? null }
-  placeCard(projecting, movedCard(fields, write.cardMove.toColumn, rank, write.madeAt), made)
+  const moved = movedCard(fields, write.cardMove.toColumn, rank, write.madeAt)
+  placeCard(projecting, moved, made, givesRank(plans, card.key, place))
 }
 
 /**
@@ -336,12 +355,12 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
     plan: { rank, sprint: null, points: null, epic: null },
     readOnlyReason: null,
   }
-  placeCard(projecting, card, write)
+  placeCard(projecting, card, write, true)
 }
 
 /**
  * Puts the plan of `card` on every plan and board as the server's answer will (`placedPlan`,
- * `withCardPlan`), which `ranked`, when given, ranked.
+ * `withCardPlan`), which `ranked`, when given, ranked, and an earlier write or a read otherwise.
  */
 const placePlan = (
   { plans, cards, boards, lists, placedBy }: Projecting,
@@ -369,10 +388,9 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWr
   if (place === undefined || item === undefined) return
   const after = rankedIn(plans, place.afterKey)
   const before = rankedIn(plans, place.beforeKey)
-  const rank =
-    after === undefined || before === undefined
-      ? undefined
-      : projectedRank(plans, item.key, { after, before, at: null })
+  if (after === undefined || before === undefined) return
+  const named = { after, before, at: null }
+  const rank = projectedRank(plans, item.key, named)
   if (rank === undefined) return
   const plan = {
     rank,
@@ -380,7 +398,8 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWr
     points: item.plan?.points ?? null,
     epic: item.plan?.epic ?? null,
   }
-  placePlan(projecting, cards.get(item.key) ?? item, plan, made)
+  const ranks = givesRank(plans, item.key, named)
+  placePlan(projecting, cards.get(item.key) ?? item, plan, ranks ? made : undefined)
 }
 
 /**
@@ -396,7 +415,7 @@ const projectPoints = (projecting: Projecting, write: PointsWrite) => {
   if (card === undefined) return
   const plan = plans.get(card.key) ?? null
   if (plan === null && write.points === null) return
-  const rank = plan?.rank ?? projectedRank(plans, card.key, { after: null, before: null, at: null })
+  const rank = projectedRank(plans, card.key, NOWHERE)
   if (rank === undefined) return
   const points = {
     rank,
@@ -404,7 +423,7 @@ const projectPoints = (projecting: Projecting, write: PointsWrite) => {
     points: write.points,
     epic: plan?.epic ?? null,
   }
-  placePlan(projecting, card, points, plan === null ? write : undefined)
+  placePlan(projecting, card, points, givesRank(plans, card.key, NOWHERE) ? write : undefined)
 }
 
 /**

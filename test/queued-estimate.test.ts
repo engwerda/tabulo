@@ -273,6 +273,32 @@ describe("a failed estimate", () => {
     expect(pointsOf(plan)).toMatchObject({ "api#2": null })
   })
 
+  it("refuses a drop beside an issue that a placement on its way planned, whatever its estimate did", async () => {
+    const client = await session([1])
+    // Offline, the New api#2 goes to the top of the backlog; its estimate then keeps that place,
+    // and api#3 goes directly below it.
+    const placed = client.place("default", {
+      key: "acme/api#2",
+      target: { _tag: "End", end: "top" },
+    })
+    client.estimate("default", "acme/api#2", 5)
+    client.place("default", {
+      key: "acme/api#3",
+      target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#1" },
+    })
+    expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
+      "api#2",
+      "api#3",
+      "api#1",
+    ])
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    // The estimate found api#2 New and planned it last, below api#1.
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { neighbour: placed } })
+    expect(listsOf(await client.fetchPlan("default")).backlog).toEqual(["api#1", "api#2"])
+  })
+
   it("lets a drop go beside the issue once a later placement of it between two issues was saved", async () => {
     const client = await session([1, 2])
     client.estimate("default", "acme/api#3", 8)
