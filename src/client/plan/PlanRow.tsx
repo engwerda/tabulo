@@ -618,9 +618,11 @@ export const SortableRow = memo(function SortableRow({
  */
 export const NewIssueRow = memo(function NewIssueRow({
   item,
+  column,
   showRepo,
 }: {
   readonly item: PlanItem
+  readonly column: BoardColumn | undefined
   readonly showRepo: boolean
 }) {
   const sortable = useSortable({ id: item.key, disabled: { draggable: true, droppable: false } })
@@ -640,9 +642,23 @@ export const NewIssueRow = memo(function NewIssueRow({
       </span>
       <p className={`${titleClass} opacity-70`}>{item.title}</p>
       <span />
-      <p className="col-start-2 col-end-4 mt-0.5 text-xs leading-5 text-zinc-500 sm:col-end-3 dark:text-zinc-400">
-        {showRepo ? `${item.repo} · ` : ""}New issue · Saving
-      </p>
+      <div className="col-start-2 col-end-4 mt-0.5 min-w-0 overflow-hidden sm:col-end-3">
+        <div className="-ml-3 flex flex-wrap items-center gap-y-1 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+          {showRepo && (
+            <MetaPart className="font-medium text-zinc-600 dark:text-zinc-300">
+              {item.repo}
+            </MetaPart>
+          )}
+          <MetaPart>New issue</MetaPart>
+          {column?._tag !== "Todo" && (
+            <MetaPart>
+              {column !== undefined && <ColumnDot column={column} />}
+              <span className="truncate">{column?.title ?? item.column}</span>
+            </MetaPart>
+          )}
+          <MetaPart>Saving</MetaPart>
+        </div>
+      </div>
     </li>
   )
 })

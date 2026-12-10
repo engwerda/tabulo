@@ -422,7 +422,12 @@ export const PlanSections = ({
 
   const row = (item: PlanItem, list: PlanListId, index: number, count: number) =>
     isNewIssue(item.key) ? (
-      <NewIssueRow key={item.key} item={item} showRepo={showRepo} />
+      <NewIssueRow
+        key={item.key}
+        item={item}
+        column={columns.get(item.column)}
+        showRepo={showRepo}
+      />
     ) : (
       <SortableRow
         key={item.key}
