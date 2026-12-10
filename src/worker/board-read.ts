@@ -11,9 +11,8 @@ export type RepoIssues =
   | {
       readonly _tag: "Loaded"
       readonly repo: ForgejoRepo
-      /** The open issues, then the closed issues updated since `closedSince`. */
+      /** Every open issue, then every closed issue updated since `closedSince`. */
       readonly issues: ReadonlyArray<ForgejoRepoIssue>
-      readonly complete: boolean
     }
   | { readonly _tag: "Failed"; readonly name: string; readonly message: string }
   | { readonly _tag: "Unreadable" }
@@ -29,6 +28,9 @@ type RepoRead =
   | { readonly _tag: "AccessUnknown"; readonly name: string; readonly message: string }
 
 const NO_ISSUES: Listing<ForgejoRepoIssue> = { items: [], complete: true }
+
+const TOO_MANY_OPEN = "Too many open issues for Tabulo to read in one request"
+const TOO_MANY_CLOSED = "Too many recently closed issues for Tabulo to read in one request"
 
 const isIssueOf = (repo: ForgejoRepo, issue: ForgejoRepoIssue) =>
   issue.repository.id === repo.id &&
@@ -83,12 +85,16 @@ export const readBoardRepos = (
             if (issues.some((issue) => !isIssueOf(forgejoRepo, issue))) {
               return Effect.succeed({ _tag: "Unreadable" })
             }
-            return Effect.succeed({
-              _tag: "Loaded",
-              repo: forgejoRepo,
-              issues,
-              complete: openIssues.complete && closedIssues.complete,
-            })
+            // Part of a repository's issues would show its others as moved or closed on every
+            // page, so a repository whose listing needs more than 100 pages fails on its own.
+            if (!openIssues.complete || !closedIssues.complete) {
+              return Effect.succeed({
+                _tag: "ListingFailed",
+                repo: forgejoRepo,
+                message: openIssues.complete ? TOO_MANY_CLOSED : TOO_MANY_OPEN,
+              })
+            }
+            return Effect.succeed({ _tag: "Loaded", repo: forgejoRepo, issues })
           }
           const failure = reads.failure
           // A 404 or 403 on the repository's own read means the user cannot read it. A listing

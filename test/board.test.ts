@@ -340,6 +340,40 @@ describe("GET /api/board", () => {
     expect(board.cards.map((card) => card.key)).toEqual(["acme/web#9"])
   })
 
+  it.each([
+    ["open issues", { state: "open" }, "Too many open issues for Tabulo to read in one request"],
+    [
+      "recently closed issues",
+      { state: "closed", closed_at: "2026-11-05T00:00:00Z", updated_at: "2026-11-05T00:00:00Z" },
+      "Too many recently closed issues for Tabulo to read in one request",
+    ],
+  ] as const)(
+    "names a repository with too many %s as failed and shows none of its cards",
+    async (_, fields, message) => {
+      // At two issues a page, 201 issues need more than the 100 pages one listing may take. Part of
+      // them would show the others as moved or closed on every page of the member's.
+      const org = boardOrg()
+      org.repos.push(
+        boardRepo("huge", {
+          issues: Array.from({ length: 201 }, (_, index) =>
+            boardIssue("huge", index + 1, { ...fields }),
+          ),
+        }),
+      )
+      const forgejo = createFakeForgejo({ orgs: [org], maxPageSize: 2 })
+      const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+      const cookie = await signIn(call, forgejo)
+      await defaultBoardRepos(call, "acme")(cookie, ["huge", "web"])
+
+      const response = await call("/api/board?org=acme", { headers: { cookie } })
+
+      expect(response.status).toBe(200)
+      const board = (await response.json()) as BoardBody
+      expect(board.failedRepos).toEqual([{ repo: "huge", message }])
+      expect(board.cards.map((card) => card.key)).toEqual(["acme/web#9"])
+    },
+  )
+
   it("finds the organization whatever the case of its name", async () => {
     const forgejo = createFakeForgejo({ orgs: [boardOrg()] })
     const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })

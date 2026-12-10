@@ -331,7 +331,10 @@ the Done window. A repository the user cannot read is left out, unnamed, and so 
 issue listings list an issue of another repository than its own read answered, and two whose
 own reads answered the same repository, because a rename between the reads moved a name. Another
 repository that fails to load is listed in `failedRepos` with a message, and the other
-repositories still show. When the repository's own read fails, the user can read it only if the
+repositories still show. So is a repository whose open issues, or issues closed since the start
+of the Done window, need more than 100 pages, with the message "Too many open issues for Tabulo
+to read in one request" or "Too many recently closed issues for Tabulo to read in one request",
+and none of its issues is a card, because part of them would show the others as moved or closed. When the repository's own read fails, the user can read it only if the
 organization's repository listing shows it. If that listing fails too, the board answers with
 the listing's error instead of guessing. The columns depend on every label, so when the labels
 need more than 100 pages, the board and `POST /api/board/move` answer HTTP 503 with
@@ -532,10 +535,9 @@ holds every column in the board's order, hidden ones included. No sprint or epic
 
 `GET /api/plan` answers 404 when Forgejo does not show the organization to the user, and 404
 with the code `board_not_found` when the organization has no such board. It reads the board's
-repositories as `GET /api/board` does and answers `board` and `failedRepos` the same way. A
-repository whose open issues need more than 100 pages is in `failedRepos` with the message "Too
-many open issues for Tabulo to read in one request", and none of its issues is an item, because
-part of them would show its other planned issues as missing. It writes nothing.
+open issues as `GET /api/board` does and answers `board` and `failedRepos` the same way, so a
+repository whose open issues need more than 100 pages is in `failedRepos` and none of its
+issues is an item. It writes nothing.
 
 `POST /api/plan/place` takes `{ org, repo, number, fromSprint, toSprint, afterKey, beforeKey }`.
 `fromSprint` is the planned or active sprint the client showed the issue in, or null for the

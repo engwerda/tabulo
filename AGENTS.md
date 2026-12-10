@@ -72,7 +72,9 @@ major version.
   neighbour.
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
   `readBoardRepos` in `src/worker/board-read.ts` makes a board's per-repository reads, so every
-  reader of a board treats renamed, unreadable, and failed repositories alike.
+  reader of a board treats renamed, unreadable, and failed repositories alike. A listing cut
+  short by the page budget fails its repository, since the client takes a read to list every
+  issue it would show (`goneIssues`).
 - Board writes live in `src/worker/board.ts`. `moveCard` and `createCard` check organization
   membership before any Forgejo write; the card edits (`setAssignee`, `setLabel`,
   `setMilestone`, `addComment`) refuse archived repositories and let Forgejo decide the rest.

@@ -12,7 +12,7 @@ import {
   requireMember,
   toCardPlan,
 } from "./board.ts"
-import { type RepoIssues, readBoardRepos } from "./board-read.ts"
+import { readBoardRepos } from "./board-read.ts"
 import type { BoardId } from "./board-store.ts"
 import { BoardRequestInvalid, ForgejoNotFound, PlanChanged } from "./errors.ts"
 import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
@@ -26,8 +26,6 @@ import {
   toRepoId,
 } from "./plan-store.ts"
 
-const TOO_MANY_ISSUES = "Too many open issues for Tabulo to read in one request"
-
 /**
  * The board's plan: every open issue of its repositories that the user can read, whatever
  * columns the board hides, with its plan or null. Reads the board as `loadBoard` does and writes
@@ -39,14 +37,7 @@ export const loadPlan = (
 ) =>
   Effect.gen(function* () {
     const { board, layout, viewerCanArrange, listed } = yield* openBoard(token, query)
-    // Part of a repository's issues would show its other planned issues as missing, so a
-    // repository whose listing needs more than 100 pages fails on its own.
-    const results = (yield* readBoardRepos(token, query.org, board.repos, null, listed)).map(
-      (result): RepoIssues =>
-        result._tag === "Loaded" && !result.complete
-          ? { _tag: "Failed", name: result.repo.name, message: TOO_MANY_ISSUES }
-          : result,
-    )
+    const results = yield* readBoardRepos(token, query.org, board.repos, null, listed)
     const items = yield* plannedCards(
       layout,
       query.org,
