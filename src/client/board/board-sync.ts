@@ -10,6 +10,7 @@ import type {
   BoardCard,
   CreateCardRequest,
   CreateCardResult,
+  CreateSprintRequest,
   DeleteBoardRequest,
   MoveCardRequest,
   MoveCardResult,
@@ -18,17 +19,23 @@ import type {
   PlanResult,
   SavedBoard,
   SetPointsRequest,
+  Sprint,
+  SprintVersionRequest,
   UpdateBoardRequest,
+  UpdateSprintRequest,
 } from "../../shared/api.ts"
 import { isNotFound, RequestFailed } from "../api.ts"
 import {
+  compareSprints,
   everyPlanQueryKey,
   placedPlan,
   placeMutationKey,
   placeScope,
   planQueryKey,
   replaceItem,
+  sprintMutationKey,
   withBoardCard,
+  withBoardCards,
 } from "../plan/plan-view.ts"
 import {
   boardQueryKey,
@@ -60,6 +67,8 @@ import {
   type PointsWrite,
   refusal,
   type SettingsSave,
+  type SprintSave,
+  type SprintWrite,
   sentCreate,
   sentEstimate,
   sentMove,
@@ -202,6 +211,50 @@ export const storePlan = (queryClient: QueryClient, org: string, result: PlanRes
 }
 
 /**
+ * Shows a sprint as the server answered a write of it on every cached plan of its board: added,
+ * or in place of the sprint with its id, in the order the server answers sprints in.
+ */
+export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprint) => {
+  editEveryCached<Plan>(queryClient, { queryKey: planQueryKey(org, sprint.board) }, (plan) => ({
+    ...plan,
+    sprints: [...plan.sprints.filter((known) => known.id !== sprint.id), sprint].sort(
+      compareSprints,
+    ),
+    unlisted: { [sprint.id]: 0, ...plan.unlisted },
+  }))
+  readAgainInFlight(queryClient, org)
+}
+
+/**
+ * Takes a sprint the server deleted off every cached plan of the organization, and returns its
+ * issues to the backlog on every cached plan and board at their ranks, as the server did; a plan
+ * lists its closed ones no more.
+ */
+export const storeSprintDeleted = (queryClient: QueryClient, org: string, sprint: number) => {
+  const returned = (card: BoardCard): BoardCard =>
+    card.plan?.sprint === sprint ? { ...card, plan: { ...card.plan, sprint: null } } : card
+  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
+    const { [sprint]: _, ...unlisted } = plan.unlisted
+    const without = {
+      ...plan,
+      sprints: plan.sprints.filter((known) => known.id !== sprint),
+      unlisted,
+    }
+    const cards = new Map(
+      plan.items.flatMap((item) =>
+        item.plan?.sprint === sprint ? [[item.key, returned(item)]] : [],
+      ),
+    )
+    return withBoardCards(without, cards)
+  })
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => {
+    const cards = board.cards.map(returned)
+    return cards.every((card, index) => card === board.cards[index]) ? board : { ...board, cards }
+  })
+  readAgainInFlight(queryClient, org)
+}
+
+/**
  * Starts again every read of the organization's boards and plans in flight. Its answer may predate
  * a write the server has just stored, and it would land as the newest read and show the write's
  * issue where it was before. A read that no page shows is let go, and the last write's end reads
@@ -258,10 +311,12 @@ const isOrgWrite = (variables: unknown): variables is OrgWrite => {
 export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const pending: Array<OrgWrite> = []
   const saving: Array<SettingsSave> = []
+  const sprinting: Array<SprintSave> = []
   const failed = new Map<OrgWrite, Error>()
   const unplaced: Array<OrgWrite> = []
   const created = new Map<string, string>()
   const settings = hashKey(settingsMutationKey(org))
+  const sprints = hashKey(sprintMutationKey(org))
   for (const { options, state } of queryClient
     .getMutationCache()
     .findAll({ mutationKey: boardWriteKey(org) })) {
@@ -269,6 +324,9 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     const key = options.mutationKey
     if (status === "pending" && key !== undefined && hashKey(key) === settings) {
       saving.push({ request: write as UpdateBoardRequest, after: pending.length })
+    }
+    if (status === "pending" && key !== undefined && hashKey(key) === sprints) {
+      sprinting.push({ write: write as SprintWrite, after: pending.length })
     }
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
@@ -279,7 +337,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     if (write._tag === "Create" && answer.card !== undefined)
       created.set(write.key, answer.card.key)
   }
-  return { pending, saving, failed, unplaced, created }
+  return { pending, saving, sprinting, failed, unplaced, created }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -486,6 +544,43 @@ export const settingsWrites = (
   mutationKey: settingsMutationKey(org),
   scope: placeScope(org),
   mutationFn: (request: UpdateBoardRequest) => sendTo(queryClient, request, () => send(request)),
+})
+
+/** How a sprint write reaches the server, by what it does. */
+export type SprintSends = {
+  readonly create: (request: CreateSprintRequest) => Promise<Sprint>
+  readonly update: (request: UpdateSprintRequest) => Promise<Sprint>
+  readonly start: (request: SprintVersionRequest) => Promise<Sprint>
+  readonly delete: (request: SprintVersionRequest) => Promise<void>
+}
+
+/** What a sprint write sends: what the member made, never read from a cache. */
+const sendSprint = (write: SprintWrite, sends: SprintSends): Promise<Sprint | null> => {
+  const { org, sprint } = write
+  switch (write._tag) {
+    case "SprintCreate":
+      return sends.create({ org, board: write.board, ...write.fields })
+    case "SprintUpdate":
+      return sends.update({ org, sprint, version: write.version, ...write.fields })
+    case "SprintStart":
+      return sends.start({ org, sprint, version: write.version })
+    case "SprintDelete":
+      return sends.delete({ org, sprint, version: write.version }).then(() => null)
+  }
+}
+
+/**
+ * What every sprint write shares: it goes in the organization's one queue with its moves, new
+ * issues, placements, and estimates, so a placement the member makes after it reaches the server
+ * once the sprint is saved, or failed. While it waits, the plan of its board shows it (`project`).
+ * Its answer, the sprint as stored or null for a delete, is stored (`storeSprint`,
+ * `storeSprintDeleted`, in the page's `onSuccess`) before the next write starts. A refusal is shown
+ * and never sent again, and a board that is gone has its cached reads dropped (`dropBoardReads`).
+ */
+export const sprintWrites = (queryClient: QueryClient, org: string, sends: SprintSends) => ({
+  mutationKey: sprintMutationKey(org),
+  scope: placeScope(org),
+  mutationFn: (write: SprintWrite) => sendTo(queryClient, write, () => sendSprint(write, sends)),
 })
 
 /**

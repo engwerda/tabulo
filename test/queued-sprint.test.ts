@@ -1,0 +1,282 @@
+import { env } from "cloudflare:workers"
+import { beforeEach, describe, expect, it } from "vitest"
+import { type PlacementSkipped, retryPlacement } from "../src/client/board/writes.ts"
+import { planLists, sprintLists } from "../src/client/plan/plan-view.ts"
+import type { Plan, PlanResult, Sprint } from "../src/shared/api.ts"
+import { createFakeClock } from "./fake-clock.ts"
+import { createFakeForgejo } from "./fake-forgejo.ts"
+import { acme, boardIssue, boardRepo } from "./fixtures.ts"
+import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
+import { orgClient } from "./org-client.ts"
+
+beforeEach(async () => {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sessions"),
+    env.DB.prepare("DELETE FROM oauth_states"),
+    env.DB.prepare("DELETE FROM issue_plans"),
+    env.DB.prepare("DELETE FROM sprints"),
+    env.DB.prepare("DELETE FROM boards"),
+  ])
+})
+
+const API = 11
+const FIELDS = { name: "Sprint 1", startsOn: "2026-11-09", endsOn: "2026-11-20" }
+
+/**
+ * A member of acme whose default board shows api#1 to api#4, the first three in the backlog in
+ * that order, api#4 New, with one planned sprint, `sprint`, which holds none of them, and the
+ * client's reads of the board and its plan.
+ */
+const setUp = async () => {
+  const forgejo = createFakeForgejo({
+    orgs: [
+      acme([boardRepo("api", { id: API, issues: [1, 2, 3, 4].map((n) => boardIssue("api", n)) })]),
+    ],
+  })
+  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+  const cookie = await signIn(call, forgejo)
+  await defaultBoardRepos(call, "acme")(cookie, ["api"])
+  const ok = async <A>(path: string, body: unknown) => {
+    const response = await postJson(call, cookie, path, body)
+    expect(response.status, path).toBe(200)
+    return (await response.json()) as A
+  }
+  for (const number of [1, 2, 3]) {
+    await ok<PlanResult>("/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number,
+      fromSprint: null,
+      toSprint: null,
+      place: { _tag: "End", end: "bottom" },
+    })
+  }
+  const { sprint } = await ok<{ sprint: Sprint }>("/api/sprints", {
+    org: "acme",
+    board: "default",
+    ...FIELDS,
+  })
+  const client = orgClient(call, cookie)
+  await client.readBoard("default")
+  await client.readPlan("default")
+  return { client, sprint, ok }
+}
+
+const short = (key: string) => key.replace("acme/", "")
+
+/** The plan's sprints with their issues, then its backlog, in order. */
+const listsOf = (plan: Plan | undefined) => {
+  if (plan === undefined) return undefined
+  const lists = planLists(plan)
+  return {
+    sprints: sprintLists(lists).map((each) => [
+      each.sprint.name,
+      each.items.map((item) => short(item.key)),
+    ]),
+    backlog: lists.backlog.map((item) => short(item.key)),
+  }
+}
+
+describe("a placement into a sprint on its way", () => {
+  it("shows in the sprint at once, and the server puts it there", async () => {
+    const { client, sprint } = await setUp()
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: sprint.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    expect(listsOf(client.views().plans.get("default"))).toEqual({
+      sprints: [["Sprint 1", ["api#2"]]],
+      backlog: ["api#1", "api#3"],
+    })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.map(({ body }) => body)).toEqual([
+      {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number: 2,
+        fromSprint: null,
+        toSprint: sprint.id,
+        place: { _tag: "End", end: "bottom" },
+      },
+    ])
+    expect(listsOf(await client.fetchPlan("default"))).toEqual({
+      sprints: [["Sprint 1", ["api#2"]]],
+      backlog: ["api#1", "api#3"],
+    })
+  })
+})
+
+describe("a placement made after the member's placement of its issue into another list", () => {
+  it("names that list, and is not sent once that placement fails; its Retry goes from where the issue is", async () => {
+    const { client, sprint } = await setUp()
+    // Offline, api#2 goes into the sprint, and then back to the top of the backlog.
+    const into = client.place("default", {
+      key: "acme/api#2",
+      toSprint: sprint.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    const back = client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
+    expect(listsOf(client.views().plans.get("default"))).toEqual({
+      sprints: [["Sprint 1", []]],
+      backlog: ["api#2", "api#1", "api#3"],
+    })
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({ status: "rejected", reason: { after: into } })
+    expect(client.sent).toEqual([])
+    // The page shows api#2 where the server has it, in the backlog.
+    expect(listsOf(client.views().plans.get("default"))).toEqual({
+      sprints: [["Sprint 1", []]],
+      backlog: ["api#1", "api#2", "api#3"],
+    })
+
+    // Its Retry goes from the backlog, where the failed placement found the issue.
+    const reason = (skipped as { reason: PlacementSkipped }).reason
+    expect(retryPlacement(back, reason, new Map()).shown.plan?.sprint).toBeNull()
+    client.retry(back)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.map(({ body }) => body)).toMatchObject([
+      { number: 2, fromSprint: null, toSprint: null, place: { _tag: "End", end: "top" } },
+    ])
+    expect(listsOf(await client.fetchPlan("default"))?.backlog).toEqual(["api#2", "api#1", "api#3"])
+  })
+
+  it("is sent once the placement into the sprint was saved", async () => {
+    const { client, sprint } = await setUp()
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: sprint.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.map(({ body }) => body)).toMatchObject([
+      { number: 2, fromSprint: null, toSprint: sprint.id },
+      { number: 2, fromSprint: sprint.id, toSprint: null },
+    ])
+    expect(listsOf(await client.fetchPlan("default"))?.backlog).toEqual(["api#2", "api#1", "api#3"])
+  })
+})
+
+describe("a drop beside an issue that a placement took into an empty sprint", () => {
+  it("is not sent once that placement fails, though it gave no rank", async () => {
+    const { client, sprint } = await setUp()
+    // Into the empty sprint, api#1 keeps its rank; then the New api#4 goes directly below it.
+    const into = client.place("default", {
+      key: "acme/api#1",
+      toSprint: sprint.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    client.place("default", {
+      key: "acme/api#4",
+      toSprint: sprint.id,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: null },
+    })
+    expect(listsOf(client.views().plans.get("default"))?.sprints).toEqual([
+      ["Sprint 1", ["api#1", "api#4"]],
+    ])
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: into },
+    })
+    expect(client.sent).toEqual([])
+  })
+})
+
+describe("a sprint on its way", () => {
+  it("shows at once under an id of its own, and as the server answers it once saved", async () => {
+    const { client } = await setUp()
+    client.addSprint("default", { name: "Sprint 2", startsOn: "2026-11-23", endsOn: "2026-12-04" })
+    const shown = client.views().plans.get("default")?.sprints ?? []
+    expect(shown.map((each) => [each.name, each.id < 0, each.state])).toEqual([
+      ["Sprint 1", false, "planned"],
+      ["Sprint 2", true, "planned"],
+    ])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    const saved = client.views().plans.get("default")?.sprints ?? []
+    expect(saved.map((each) => [each.name, each.id > 0, each.version])).toEqual([
+      ["Sprint 1", true, 1],
+      ["Sprint 2", true, 1],
+    ])
+  })
+
+  it("shows a deletion's issues in the backlog, and back in the sprint once it fails", async () => {
+    const { client, sprint, ok } = await setUp()
+    await ok("/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number: 2,
+      fromSprint: null,
+      toSprint: sprint.id,
+      place: { _tag: "End", end: "bottom" },
+    })
+    await client.readPlan("default")
+    client.changeSprint("default", sprint.id, "SprintDelete")
+    // Made while the deletion is on its way, from the backlog where the page shows api#2.
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
+    expect(listsOf(client.views().plans.get("default"))).toEqual({
+      sprints: [],
+      backlog: ["api#2", "api#1", "api#3"],
+    })
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    // The server still has api#2 in the sprint, so it refuses the placement, and the page shows
+    // the sprint as it is.
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "plan_changed" },
+    })
+    expect(listsOf(client.views().plans.get("default"))).toEqual({
+      sprints: [["Sprint 1", ["api#2"]]],
+      backlog: ["api#1", "api#3"],
+    })
+  })
+
+  it("leaves a start the server refuses for another active sprint unsent again, as it was", async () => {
+    const { client, sprint, ok } = await setUp()
+    const { sprint: other } = await ok<{ sprint: Sprint }>("/api/sprints", {
+      org: "acme",
+      board: "default",
+      name: "Sprint 2",
+      startsOn: "2026-11-23",
+      endsOn: "2026-12-04",
+    })
+    await client.readPlan("default")
+    client.changeSprint("default", sprint.id, "SprintStart")
+    // Someone else starts the other sprint first.
+    await ok("/api/sprints/start", { org: "acme", sprint: other.id, version: 1 })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "plan_changed" },
+    })
+    const states = (await client.fetchPlan("default")).sprints.map((each) => [
+      each.name,
+      each.state,
+    ])
+    expect(states).toEqual([
+      ["Sprint 2", "active"],
+      ["Sprint 1", "planned"],
+    ])
+    expect(client.queued()).toEqual([])
+  })
+})

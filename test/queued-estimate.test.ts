@@ -65,7 +65,7 @@ const short = (key: string) => key.replace("acme/", "")
 
 /** The plan's backlog and New, in order. */
 const listsOf = (plan: Plan | undefined) => {
-  const lists = planLists(plan ?? { items: [] })
+  const lists = planLists(plan ?? { items: [], sprints: [], unlisted: {} })
   return {
     backlog: lists.backlog.map((item) => short(item.key)),
     fresh: lists.fresh.map((item) => short(item.key)),
@@ -183,6 +183,7 @@ describe("an estimate on its way", () => {
     client.estimate("default", "acme/api#3", 8)
     client.place("default", {
       key: "acme/api#2",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#3" },
     })
     const seen = listsOf(client.views().plans.get("default"))
@@ -233,6 +234,7 @@ describe("a failed estimate", () => {
     const estimate = client.estimate("default", "acme/api#3", 8)
     client.place("default", {
       key: "acme/api#2",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: null },
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -262,6 +264,7 @@ describe("a failed estimate", () => {
     client.estimate("default", "acme/api#2", 5)
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: null },
     })
 
@@ -279,11 +282,13 @@ describe("a failed estimate", () => {
     // and api#3 goes directly below it.
     const placed = client.place("default", {
       key: "acme/api#2",
+      toSprint: null,
       target: { _tag: "End", end: "top" },
     })
     client.estimate("default", "acme/api#2", 5)
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#1" },
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -304,10 +309,12 @@ describe("a failed estimate", () => {
     client.estimate("default", "acme/api#3", 8)
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
     })
     client.place("default", {
       key: "acme/api#4",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#2" },
     })
     const seen = listsOf(client.views().plans.get("default"))
@@ -325,9 +332,14 @@ describe("a failed estimate", () => {
   it("lets a drop go beside the issue that a later placement put at an end, where the page showed it", async () => {
     const client = await session([1])
     client.estimate("default", "acme/api#3", 8)
-    client.place("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } })
+    client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
     client.place("default", {
       key: "acme/api#2",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#1" },
     })
     const seen = listsOf(client.views().plans.get("default"))
@@ -348,6 +360,7 @@ describe("a failed estimate", () => {
     expect(client.estimate("default", "acme/api#3", 5)).toMatchObject({ fromNew: false })
     client.place("default", {
       key: "acme/api#2",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: null },
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -376,6 +389,7 @@ describe("a failed estimate", () => {
     expect(client.estimate("default", "acme/api#1", 8)).toMatchObject({ fromNew: false })
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: null, beforeKey: "acme/api#1" },
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -413,6 +427,7 @@ describe("a failed estimate", () => {
     expect(second).toMatchObject({ fromNew: false })
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: null, beforeKey: "acme/api#1" },
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -447,9 +462,10 @@ describe("a failed estimate", () => {
     expect(await client.fail()).toMatchObject({ status: "rejected" })
     // The member drops api#3 above api#1, the first issue of the backlog, as the page names it.
     const shown = client.views().plans.get("default")
-    const backlog = planLists(shown ?? { items: [] }).backlog
+    const backlog = planLists(shown ?? { items: [], sprints: [], unlisted: {} }).backlog
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: dropPlace(dropNeighbours(backlog, "acme/api#3", 0)),
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -473,7 +489,11 @@ describe("a failed estimate", () => {
     const client = await session([1])
     const estimate = client.estimate("default", "acme/api#3", 5)
     expect(await client.fail()).toMatchObject({ status: "rejected" })
-    client.place("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } })
+    client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
     expect(await client.step()).toMatchObject(fulfilled)
 
     // The issue is planned now, so the estimate's notice says nothing of the backlog.
@@ -489,7 +509,11 @@ describe("a failed estimate", () => {
     const client = await session([1])
     const estimate = client.estimate("default", "acme/api#3", 5)
     expect(await client.fail()).toMatchObject({ status: "rejected" })
-    client.place("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } })
+    client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
 
     // The placement on its way shows the issue planned, but may fail, so Retry waits.
     expect(client.retry(estimate)).toBeUndefined()

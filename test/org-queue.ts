@@ -4,6 +4,7 @@ import type { OrgQueue } from "../src/client/board/writes.ts"
 export const NO_WRITES: OrgQueue = {
   pending: [],
   saving: [],
+  sprinting: [],
   failed: new Map(),
   unplaced: [],
   created: new Map(),

@@ -5,10 +5,12 @@ import type {
   CardPlan,
   Plan,
   SavedBoard,
+  Sprint,
   UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { optimisticRank, rankOrder } from "../../shared/card-order.ts"
 import {
+  compareSprints,
   listsCard,
   placedPlan,
   resolvePlace,
@@ -36,6 +38,7 @@ import {
   type PlaceWrite,
   type PointsWrite,
   refusal,
+  type SprintWrite,
   withSavedKeys,
 } from "./writes.ts"
 
@@ -279,6 +282,7 @@ const placeCard = (
   plans.set(card.key, card.plan)
   cards.set(card.key, card)
   placedBy.set(card.key, {
+    ...before,
     column: write,
     ...(rank === undefined ? {} : { rank }),
   })
@@ -364,15 +368,16 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
 
 /**
  * Puts the plan of `card` on every plan and board as the server's answer will (`placedPlan`,
- * `withCardPlan`), which `ranked`, when given, ranked, and an earlier write or a read otherwise.
+ * `withCardPlan`), which `by.rank`, when given, ranked, and `by.list` took to its list, and an
+ * earlier write or a read otherwise.
  */
 const placePlan = (
   { plans, cards, boards, lists, placedBy }: Projecting,
   card: BoardCard,
   plan: CardPlan | null,
-  ranked?: OrgWrite,
+  by: Pick<PlacedBy, "rank" | "list">,
 ) => {
-  if (ranked !== undefined) placedBy.set(card.key, { ...placedBy.get(card.key), rank: ranked })
+  placedBy.set(card.key, { ...placedBy.get(card.key), ...by })
   plans.set(card.key, plan)
   cards.set(card.key, { ...card, plan })
   for (const [id, list] of lists) lists.set(id, placedPlan(list, { key: card.key, plan }))
@@ -382,7 +387,9 @@ const placePlan = (
 /**
  * A placement, with its neighbours as the plan it was made on shows them so far, ranked among
  * every plan, and its plan placed on every plan and board as the server's answer will be
- * (`placePlan`). `made` is the placement as the member made it, which ranked the issue there.
+ * (`placePlan`). `made` is the placement as the member made it, which ranked the issue there and
+ * took it to its list. It names the list the member saw the issue in, so one from another list
+ * than the issue is in so far shows nowhere: the server refuses it.
  */
 const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWrite) => {
   const { plans, cards, lists } = projecting
@@ -390,6 +397,8 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWr
   const place = madeOn === undefined ? undefined : resolvePlace(madeOn, write.placement)
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
   if (place === undefined || item === undefined) return
+  const from = item.plan?.sprint ?? null
+  if (from !== (write.shown.plan?.sprint ?? null)) return
   const after = rankedIn(plans, place.afterKey)
   const before = rankedIn(plans, place.beforeKey)
   if (after === undefined || before === undefined) return
@@ -398,12 +407,14 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWr
   if (rank === undefined) return
   const plan = {
     rank,
-    sprint: null,
+    sprint: write.placement.toSprint,
     points: item.plan?.points ?? null,
     epic: item.plan?.epic ?? null,
   }
-  const ranks = givesRank(plans, item.key, named)
-  placePlan(projecting, cards.get(item.key) ?? item, plan, ranks ? made : undefined)
+  placePlan(projecting, cards.get(item.key) ?? item, plan, {
+    ...(givesRank(plans, item.key, named) ? { rank: made } : {}),
+    ...(from !== write.placement.toSprint ? { list: made } : {}),
+  })
 }
 
 /**
@@ -427,7 +438,7 @@ const projectPoints = (projecting: Projecting, write: PointsWrite) => {
     points: write.points,
     epic: plan?.epic ?? null,
   }
-  placePlan(projecting, card, points, givesRank(plans, card.key, NOWHERE) ? write : undefined)
+  placePlan(projecting, card, points, givesRank(plans, card.key, NOWHERE) ? { rank: write } : {})
 }
 
 /**
@@ -457,6 +468,72 @@ const projectSave = (projecting: Projecting, request: UpdateBoardRequest) => {
   if (plan !== undefined) lists.set(request.board, withBoardCards(planWith(plan, next), cards))
 }
 
+/** `plan` with `sprints` in place of its own, in the order the server answers them. */
+const withSprints = (plan: Plan, sprints: ReadonlyArray<Sprint>): Plan => ({
+  ...plan,
+  sprints: [...sprints].sort(compareSprints),
+})
+
+/**
+ * A write of a sprint, where the member made it among the writes, on the plan of its board as the
+ * server's answer will be: a new sprint, planned at version 1 under its id below 0; a rename or
+ * redate; a start, unless the plan shows another active sprint; or a delete, which returns the
+ * sprint's issues to the backlog on every plan and board, at their ranks, so a plan lists its
+ * closed ones no more. A change that names another version than the sprint's so far, or a sprint
+ * that is not there, changes nothing, as the server refuses it.
+ */
+const projectSprint = (projecting: Projecting, write: SprintWrite) => {
+  const { lists, cards, plans } = projecting
+  const plan = lists.get(write.board)
+  if (plan === undefined) return
+  if (write._tag === "SprintCreate") {
+    const sprint: Sprint = {
+      id: write.sprint,
+      board: write.board,
+      ...write.fields,
+      state: "planned",
+      version: 1,
+    }
+    lists.set(write.board, {
+      ...withSprints(plan, [...plan.sprints, sprint]),
+      unlisted: { ...plan.unlisted, [sprint.id]: 0 },
+    })
+    return
+  }
+  const known = plan.sprints.find(
+    (sprint) =>
+      sprint.id === write.sprint && sprint.version === write.version && sprint.state !== "closed",
+  )
+  if (known === undefined) return
+  const others = plan.sprints.filter((sprint) => sprint !== known)
+  if (write._tag === "SprintUpdate") {
+    const changed = { ...known, ...write.fields, version: known.version + 1 }
+    lists.set(write.board, withSprints(plan, [...others, changed]))
+    return
+  }
+  if (write._tag === "SprintStart") {
+    if (known.state !== "planned" || others.some((sprint) => sprint.state === "active")) return
+    const started = { ...known, state: "active" as const, version: known.version + 1 }
+    lists.set(write.board, withSprints(plan, [...others, started]))
+    return
+  }
+  const { [known.id]: _, ...unlisted } = plan.unlisted
+  lists.set(write.board, { ...withSprints(plan, others), unlisted })
+  for (const [key, itemPlan] of plans) {
+    if (itemPlan?.sprint !== known.id) continue
+    const backlog = { ...itemPlan, sprint: null }
+    const card = cards.get(key)
+    plans.set(key, backlog)
+    if (card === undefined) continue
+    const returned = { ...card, plan: backlog }
+    cards.set(key, returned)
+    for (const [id, list] of lists) lists.set(id, withBoardCard(list, returned))
+    for (const [id, board] of projecting.boards) {
+      projecting.boards.set(id, withCardPlan(board, key, backlog))
+    }
+  }
+}
+
 /**
  * Every cached board and plan of the organization as it shows: `reads` with `queue`'s writes on
  * their way, in the order the member made them. What a write sends never comes from here
@@ -482,7 +559,12 @@ const projectSave = (projecting: Projecting, request: UpdateBoardRequest) => {
  * new issue shows under a key of its own, first in its column, until the server answers with its
  * number, and a write dropped beside it names the number once the server has answered. An estimate
  * names no neighbour: it sets the points of the issue's plan, and gives an issue without one a plan
- * in the backlog after every plan the client knows (`projectPoints`). A projected rank is only ever
+ * in the backlog after every plan the client knows (`projectPoints`). A placement puts its issue in
+ * the list it names, a sprint's or the backlog, and shows nowhere once the issue is in another list
+ * than the one it names as where the member saw it. A write of a sprint shows from where the member
+ * made it among the writes (`projectSprint`): a new sprint under an id of its own, a change at the
+ * version it names, and a deletion that puts the sprint's issues back in the backlog at their
+ * ranks. A projected rank is only ever
  * compared with ranks of the same projection, and never leaves it: no request, Undo, cache, or held
  * board carries one. A write whose board or plan is not cached, that will not be sent (`refusal`),
  * or that the server will refuse, leaves its issue where it is until the server answers. Without
@@ -512,11 +594,16 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const plans = new Map([...newest].map(([key, { data }]) => [key, data.plan] as const))
   const projecting = { plans, cards: new Map(shown), settings, boards, lists, placedBy: new Map() }
   const saves = [...queue.saving]
-  /** Shows the saves the member made before the first `count` writes. */
+  const sprints = [...queue.sprinting]
+  /** Shows the saves and sprint writes the member made before the first `count` writes. */
   const saveBefore = (count: number) => {
     while (saves[0] !== undefined && saves[0].after <= count) {
       projectSave(projecting, saves[0].request)
       saves.shift()
+    }
+    while (sprints[0] !== undefined && sprints[0].after <= count) {
+      projectSprint(projecting, sprints[0].write)
+      sprints.shift()
     }
   }
   for (const [index, made] of queue.pending.entries()) {

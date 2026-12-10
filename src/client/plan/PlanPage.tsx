@@ -77,6 +77,7 @@ import {
   planLists,
   planPreviewMiss,
   planQueryKey,
+  planSectionId,
   pointsLabel,
   uncontradicted,
 } from "./plan-view.ts"
@@ -347,7 +348,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
       const { shown } = write
-      const again = retryPlacement(write, orgQueue(queryClient, org).created)
+      const again = retryPlacement(write, error, orgQueue(queryClient, org).created)
       if (error instanceof NeighbourNotSaved) {
         didNotMove(shown, error)
         return
@@ -575,7 +576,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     const { fresh } = planLists(shown)
     const hadFocus = rowOf(item.key)?.contains(document.activeElement) === true
     const freshIndex = fresh.findIndex((other) => other.key === item.key)
-    if (!startPlace({ key: item.key, target: { _tag: "End", end } })) return
+    if (!startPlace({ key: item.key, toSprint: null, target: { _tag: "End", end } })) return
     setLanded(item.key)
     if (freshIndex !== -1) {
       // Before the row leaves New, so focus never drops to the page.
@@ -597,7 +598,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       data === undefined || lists === undefined ? undefined : findPlanPreview(data.org, lists, ref),
     fresh: plan.isFetchedAfterMount && plan.isSuccess,
     missing: (ref) => (data === undefined ? null : planPreviewMiss(data, ref)),
-    homeSection: (previewed) => SECTION_IDS[previewed.list],
+    homeSection: (previewed) => planSectionId(previewed.list),
     render: (previewed, controls) =>
       data !== undefined &&
       lists !== undefined && (

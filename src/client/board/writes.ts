@@ -10,6 +10,7 @@ import type {
   Plan,
   PlanItem,
   SetPointsRequest,
+  Sprint,
   UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { type Placement, resolvePlace } from "../plan/plan-view.ts"
@@ -28,6 +29,9 @@ export type OrgWrite = MoveWrite | CreateWrite | PlaceWrite | PointsWrite
 /** A save of a board's settings on its way, which the member made after the first `after` writes. */
 export type SettingsSave = { readonly request: UpdateBoardRequest; readonly after: number }
 
+/** A write of a sprint on its way, which the member made after the first `after` writes. */
+export type SprintSave = { readonly write: SprintWrite; readonly after: number }
+
 /** The organization's writes as the client holds them. */
 export type OrgQueue = {
   /** The writes on their way, in the order the member made them. */
@@ -37,6 +41,11 @@ export type OrgQueue = {
    * writes of `pending` that the member made before it.
    */
   readonly saving: ReadonlyArray<SettingsSave>
+  /**
+   * The writes of sprints on their way, in the order the member made them, each after the writes
+   * of `pending` that the member made before it.
+   */
+  readonly sprinting: ReadonlyArray<SprintSave>
   /** The writes that ended without being saved, with why. */
   readonly failed: ReadonlyMap<OrgWrite, Error>
   /** The moves and new issues that were saved without their place in the order. */
@@ -58,6 +67,11 @@ export type OrgQueue = {
 export type PlacedBy = {
   readonly column?: OrgWrite
   readonly rank?: OrgWrite
+  /**
+   * The last placement that took the issue to another of its plan's lists, a sprint or the
+   * backlog, than the one it was in.
+   */
+  readonly list?: OrgWrite
 }
 
 /**
@@ -74,20 +88,22 @@ export const NOTHING_AHEAD: Ahead = { writes: [], placedBy: new Map() }
 
 /**
  * The writes among `ahead` that put the issues a drop names (`target`) where the page showed them,
- * in the order made: what of each the drop rests on, `parts`. An end names no issue, since the
- * server finds it when the write comes, and neither does a rank.
+ * in the order made: what of each the drop rests on, `parts`, with `also`. An end names no issue,
+ * since the server finds it when the write comes, and neither does a rank.
  */
 const restsOn = (
   ahead: Ahead,
   target: MovePlace | BacklogPlace,
   parts: ReadonlyArray<keyof PlacedBy>,
+  also?: OrgWrite,
 ): ReadonlyArray<OrgWrite> => {
-  if (target._tag !== "Between") return []
-  const placers = new Set(
-    [target.afterKey, target.beforeKey].flatMap((key) =>
+  const named = target._tag === "Between" ? [target.afterKey, target.beforeKey] : []
+  const placers = new Set([
+    also,
+    ...named.flatMap((key) =>
       key === null ? [] : parts.map((part) => ahead.placedBy.get(key)?.[part]),
     ),
-  )
+  ])
   return ahead.writes.filter((write) => placers.has(write))
 }
 
@@ -348,8 +364,8 @@ export type PlaceWrite = {
   readonly shown: PlanItem
   /**
    * The organization's writes on their way when the member made it that put the issues it was
-   * placed beside on the plan, by opening them, and at the rank the page showed them (`PlacedBy`),
-   * in the order made.
+   * placed beside on the plan, by opening them, in the list and at the rank the page showed them,
+   * and that put its own issue in the list the page showed it in (`PlacedBy`), in the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
 }
@@ -389,8 +405,20 @@ export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement 
 export const madePlacement = (placement: IssuePlacement, ahead: Ahead): PlaceWrite => ({
   _tag: "Place",
   ...placement,
-  rests: restsOn(ahead, placement.placement.target, ["column", "rank"]),
+  rests: restsOn(
+    ahead,
+    placement.placement.target,
+    ["column", "rank", "list"],
+    ahead.placedBy.get(placement.placement.key)?.list,
+  ),
 })
+
+/** The member's earlier placement of the same issue that `write` rests on: the one that put it in its list. */
+const earlierPlacement = (write: PlaceWrite) =>
+  write.rests.find(
+    (earlier): earlier is PlaceWrite =>
+      earlier._tag === "Place" && earlier.placement.key === write.placement.key,
+  )
 
 /** `write` naming the keys new issues got, where it was dropped beside one before it had one. */
 const savedPlacement = (write: PlaceWrite, created: ReadonlyMap<string, string>): PlaceWrite => {
@@ -415,7 +443,7 @@ export const sentPlacement = (
     repo: shown.repo,
     number: shown.number,
     fromSprint: shown.plan?.sprint ?? null,
-    toSprint: null,
+    toSprint: placement.toSprint,
     place: placement.target,
   }
 }
@@ -436,14 +464,69 @@ export const retryMove = (
   return { org, board, repo, number, fromColumn: from, cardMove }
 }
 
-/** What Retry of a failed placement makes again, as `retryMove` does for a move. */
+/**
+ * What Retry of a failed placement makes again, as `retryMove` does for a move: one that was not
+ * sent after an earlier placement of its issue failed goes from the list that placement found the
+ * issue in.
+ */
 export const retryPlacement = (
   write: PlaceWrite,
+  error: Error,
   created: ReadonlyMap<string, string>,
 ): IssuePlacement => {
   const { org, board, shown, placement } = savedPlacement(write, created)
-  return { org, board, shown, placement }
+  const from = error instanceof PlacementSkipped ? error.after.shown.plan : shown.plan
+  return { org, board, shown: { ...shown, plan: from }, placement }
 }
+
+/** A sprint's name and days. */
+export type SprintFields = Pick<Sprint, "name" | "startsOn" | "endsOn">
+
+/**
+ * A write of a sprint on its way to the server: an add, a rename or redate, a start, or a delete.
+ * Each names the board of the sprint, whose plan shows it, and a change names the version the
+ * member saw, which the server compares: the page makes no write of a sprint while another of it
+ * is on its way (`sprintSaving`), so the version is the one the server last answered. A new sprint
+ * shows under an id below 0 (`isNewSprint`) until the server gives it one, and takes no write
+ * until then. The server answers a stale version, a second active sprint of a board, or a sprint
+ * that is gone with 409, which the page shows and never sends again.
+ */
+export type SprintWrite =
+  | {
+      readonly _tag: "SprintCreate"
+      readonly org: string
+      readonly board: string
+      /** The id below 0 it shows under until the server answers. */
+      readonly sprint: number
+      readonly fields: SprintFields
+    }
+  | {
+      readonly _tag: "SprintUpdate"
+      readonly org: string
+      readonly board: string
+      readonly sprint: number
+      readonly version: number
+      readonly fields: SprintFields
+    }
+  | {
+      readonly _tag: "SprintStart" | "SprintDelete"
+      readonly org: string
+      readonly board: string
+      readonly sprint: number
+      readonly version: number
+    }
+
+let lastNewSprint = 0
+
+/** The sprint a member adds to `board`, under an id of its own until the server answers. */
+export const madeSprint = (org: string, board: string, fields: SprintFields): SprintWrite => {
+  lastNewSprint -= 1
+  return { _tag: "SprintCreate", org, board, sprint: lastNewSprint, fields }
+}
+
+/** Whether a write of the sprint `id` is on its way, so the page offers no other until it ends. */
+export const sprintSaving = (sprinting: ReadonlyArray<SprintSave>, id: number) =>
+  sprinting.some(({ write }) => write.sprint === id)
 
 /**
  * An estimate on its way to the server, as the member set it in an issue's preview. It names no
@@ -584,11 +667,13 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
  * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
  * made before it ended. A move made on the board is not sent after an earlier move of its card
  * failed, since the board showed the card where that move put it (`MoveSkipped`); Undo and Retry
- * rest on no earlier move. A move or placement dropped beside an issue is not sent when a write
+ * rest on no earlier move. A placement is not sent after the member's earlier placement of its
+ * issue into another list failed, since it names that list as where the issue is
+ * (`PlacementSkipped`). A move or placement dropped beside an issue is not sent when a write
  * that put the issue where the page showed it as the member made the drop (`rests`) failed or was
  * saved without its place, since the issue may not be there (`NeighbourNotSaved`): the last move
- * or new issue that put it in its column, and the last write that ranked it there, on a board and a
- * plan alike. When an earlier write of the issue failed before the drop, the page
+ * or new issue that put it in its column, the last write that ranked it there, and on a plan the
+ * last placement that took it to its list. When an earlier write of the issue failed before the drop, the page
  * showed the issue where the writes after it put it, so the drop rests on those. A write to an end,
  * a new issue, and an estimate name no neighbour, so they always go. The projection leaves out what
  * this refuses, so a refused write shows where it stays as soon as the write it rests on ends.
@@ -599,6 +684,11 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
     const after = earlierMoves(write).find((earlier) => failed.has(earlier))
     const reason = after === undefined ? undefined : failed.get(after)
     if (after !== undefined && reason !== undefined) return new MoveSkipped(after, reason)
+  }
+  if (write._tag === "Place") {
+    const after = earlierPlacement(write)
+    const reason = after === undefined ? undefined : failed.get(after)
+    if (after !== undefined && reason !== undefined) return new PlacementSkipped(after, reason)
   }
   const neighbour = write.rests.findLast(
     (earlier) => failed.has(earlier) || unplaced.includes(earlier),
@@ -621,6 +711,24 @@ export class NeighbourNotSaved extends Error {
     super("A neighbour's move was not saved")
     this.neighbour = neighbour
     this.outcome = outcome
+  }
+}
+
+/**
+ * A placement that was not sent because the member's earlier placement of the same issue into
+ * another list, which the plan showed it after, was not saved. One skipped in turn names the
+ * placement that failed first.
+ */
+export class PlacementSkipped extends Error {
+  /** The earlier placement that failed. */
+  readonly after: PlaceWrite
+  /** Why the server did not save it. */
+  readonly reason: Error
+
+  constructor(after: PlaceWrite, reason: Error) {
+    super("An earlier placement of the issue was not saved")
+    this.after = reason instanceof PlacementSkipped ? reason.after : after
+    this.reason = reason instanceof PlacementSkipped ? reason.reason : reason
   }
 }
 

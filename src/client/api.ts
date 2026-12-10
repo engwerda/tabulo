@@ -11,6 +11,7 @@ import {
   type CreateBoardRequest,
   type CreateCardRequest,
   CreateCardResult,
+  type CreateSprintRequest,
   Dashboard,
   DEFAULT_BOARD_ID,
   type DeleteBoardRequest,
@@ -34,7 +35,11 @@ import {
   type SetLabelRequest,
   type SetMilestoneRequest,
   type SetPointsRequest,
+  type Sprint,
+  SprintResult,
+  type SprintVersionRequest,
   type UpdateBoardRequest,
+  type UpdateSprintRequest,
   User,
 } from "../shared/api.ts"
 
@@ -76,6 +81,7 @@ const decodeCardDetail = Schema.decodeUnknownPromise(CardDetail)
 const decodeCardPullRequests = Schema.decodeUnknownPromise(CardPullRequests)
 const decodePlan = Schema.decodeUnknownPromise(Plan)
 const decodePlanResult = Schema.decodeUnknownPromise(PlanResult)
+const decodeSprintResult = Schema.decodeUnknownPromise(SprintResult)
 
 const requestJson = async (path: string, init?: RequestInit): Promise<unknown> => {
   const response = await fetch(path, {
@@ -197,6 +203,19 @@ export const placeIssue = async (request: PlaceIssueRequest): Promise<PlanResult
 
 export const setPoints = async (request: SetPointsRequest): Promise<PlanResult> =>
   decodePlanResult(await postJson("/api/plan/points", request))
+
+export const createSprint = async (request: CreateSprintRequest): Promise<Sprint> =>
+  (await decodeSprintResult(await postJson("/api/sprints", request))).sprint
+
+export const updateSprint = async (request: UpdateSprintRequest): Promise<Sprint> =>
+  (await decodeSprintResult(await postJson("/api/sprints/update", request))).sprint
+
+export const startSprint = async (request: SprintVersionRequest): Promise<Sprint> =>
+  (await decodeSprintResult(await postJson("/api/sprints/start", request))).sprint
+
+export const deleteSprint = async (request: SprintVersionRequest): Promise<void> => {
+  await postJson("/api/sprints/delete", request)
+}
 
 export const fetchEpics = async (org: string, repos: ReadonlyArray<string>): Promise<Epics> =>
   decodeEpics(

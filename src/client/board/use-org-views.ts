@@ -32,6 +32,11 @@ const sameQueue = (a: OrgQueue, b: OrgQueue) =>
     (save, index) =>
       save.request === b.saving[index]?.request && save.after === b.saving[index]?.after,
   ) &&
+  a.sprinting.length === b.sprinting.length &&
+  a.sprinting.every(
+    (save, index) =>
+      save.write === b.sprinting[index]?.write && save.after === b.sprinting[index]?.after,
+  ) &&
   sameItems([...a.failed].flat(), [...b.failed].flat()) &&
   sameItems(a.unplaced, b.unplaced) &&
   sameItems([...a.created].flat(), [...b.created].flat())

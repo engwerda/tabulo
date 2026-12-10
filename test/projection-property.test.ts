@@ -19,12 +19,22 @@ import {
   type MoveWrite,
   NeighbourNotSaved,
   type OrgWrite,
+  PlacementSkipped,
   type PlaceWrite,
   type PointsWrite,
+  type SprintWrite,
+  sprintSaving,
   undoMove,
   writtenKey,
 } from "../src/client/board/writes.ts"
-import { dropPlace, planLists, planQueryKey } from "../src/client/plan/plan-view.ts"
+import {
+  dropPlace,
+  isNewSprint,
+  planLists,
+  planQueryKey,
+  sprintLists,
+  takesPlacement,
+} from "../src/client/plan/plan-view.ts"
 import type {
   Board,
   BoardCard,
@@ -34,6 +44,7 @@ import type {
   Plan,
   PlanResult,
   SavedBoard,
+  Sprint,
   UpdateBoardRequest,
 } from "../src/shared/api.ts"
 import { compareCardOrder, compareRanks } from "../src/shared/card-order.ts"
@@ -51,7 +62,8 @@ import {
 
 // Random boards over random repositories and hidden columns, and a member who makes every kind of
 // write the pages make on them (drops, filtered drops, moves to a column's top, Plan placements,
-// estimates, new issues, Undo, Retry, settings saves, board deletes) while the writes wait, reads land, pages
+// estimates, new issues, Undo, Retry, settings saves, board deletes, and the sprint writes and
+// placements into sprints of the Plan page) while the writes wait, reads land, pages
 // close, time passes, and someone else re-ranks, moves, and closes issues, changes and deletes
 // boards, a repository's listing fails, and the member gains access to a repository. The writes go
 // one at a time, saved, failed at the request, refused by the server, or with their place refused.
@@ -71,6 +83,7 @@ const startRun = async () => {
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM oauth_states"),
     env.DB.prepare("DELETE FROM issue_plans"),
+    env.DB.prepare("DELETE FROM sprints"),
     env.DB.prepare("DELETE FROM boards"),
   ])
   // Each read's answer time says which read is newest, so no two may share one.
@@ -150,6 +163,12 @@ const sequences = (views: OrgViews) => {
       `plan ${id} new`,
       lists.fresh.map((item) => item.key),
     )
+    for (const list of sprintLists(lists)) {
+      shown.set(
+        `plan ${id} sprint ${list.sprint.id}`,
+        list.items.map((item) => item.key),
+      )
+    }
   }
   return shown
 }
@@ -177,10 +196,7 @@ const expectUnchanged = (
   // A board whose settings changed lists by other settings once a read or save brings them.
   const changed = (name: string) =>
     [...settingsChanged].some(
-      (id) =>
-        name.startsWith(`board ${id} `) ||
-        name === `plan ${id} backlog` ||
-        name === `plan ${id} new`,
+      (id) => name.startsWith(`board ${id} `) || name.startsWith(`plan ${id} `),
     )
   for (const [name, keys] of before) {
     const now = after.get(name)
@@ -237,7 +253,34 @@ const planLayout = (plan: Plan, except: ReadonlySet<string>) => {
     items
       .filter((item) => !except.has(item.key))
       .map((item) => `${item.key} ${item.plan?.rank ?? "-"} ${item.plan?.points ?? "-"}`)
-  return { backlog: keys(lists.backlog), fresh: keys(lists.fresh) }
+  return {
+    backlog: keys(lists.backlog),
+    fresh: keys(lists.fresh),
+    sprints: sprintLists(lists).map((list) => [
+      `${list.sprint.name} ${list.sprint.state} ${list.sprint.endsOn}`,
+      keys(list.items),
+    ]),
+  }
+}
+
+/** The keys of a plan's list in order: a sprint's, or the backlog's for null. */
+const planList = (plan: Plan, sprint: number | null): ReadonlyArray<string> => {
+  const lists = planLists(plan)
+  const items =
+    sprint === null
+      ? lists.backlog
+      : (sprintLists(lists).find((list) => list.sprint.id === sprint)?.items ?? [])
+  return items.map((item) => item.key)
+}
+
+/** The list of a plan that holds `key`: a sprint's or the backlog, as its issues in order. */
+const listHolding = (plan: Plan, key: string): ReadonlyArray<BoardCard> => {
+  const lists = planLists(plan)
+  return (
+    [...sprintLists(lists).map((list) => list.items), lists.backlog].find((items) =>
+      items.some((item) => item.key === key),
+    ) ?? []
+  )
 }
 
 /**
@@ -269,7 +312,7 @@ const seenAround = (
   } else {
     const plan = views.plans.get(view.board)
     if (plan === undefined) return undefined
-    shown = planLists(plan).backlog
+    shown = listHolding(plan, key)
   }
   const index = shown.findIndex((each) => each.key === key)
   if (index === -1) return undefined
@@ -284,10 +327,13 @@ const seenAround = (
   }
 }
 
-/** The planned issues of `key`'s column on a board, or the backlog of a plan, as the server has them. */
+/**
+ * The planned issues of `key`'s column on a board, or of its list on a plan, as the server has
+ * them.
+ */
 const savedOrder = async (client: OrgClient, view: ViewId, key: string) => {
   if (view.kind === "plan") {
-    return planLists(await client.fetchPlan(view.board)).backlog.map((item) => item.key)
+    return listHolding(await client.fetchPlan(view.board), key).map((item) => item.key)
   }
   const board = await client.fetchBoard(view.board)
   const column = board.cards.find((card) => card.key === key)?.column
@@ -325,7 +371,7 @@ const besideEnd = (
   if (write._tag === "Place") {
     const plan = views.plans.get(write.board)
     if (plan === undefined) return undefined
-    keys = planLists(plan).backlog.map((item) => item.key)
+    keys = planList(plan, write.placement.toSprint)
   } else {
     const board = views.boards.get(write.board)
     if (board === undefined) return undefined
@@ -453,11 +499,18 @@ const ENDS_SEEDS = [
 ]
 
 /**
+ * Seeds whose boards start with sprints, one of them often active, and whose member also places
+ * issues into and out of sprints, adds, renames, redates, starts, and deletes sprints on the Plan
+ * page, with rolls of their own above the lone ends'.
+ */
+const SPRINT_SEEDS = Array.from({ length: 8 }, (_, index) => index * 104729 + 31)
+
+/**
  * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
  * estimates, then writing an issue again, then moving it to a lone end. Each adds rolls of its own
  * at the top, so the seeds of a narrower range keep their events.
  */
-const ROLLS = { moves: 112, estimates: 128, again: 144, ends: 152 } as const
+const ROLLS = { moves: 112, estimates: 128, again: 144, ends: 152, sprints: 200 } as const
 type Rolls = keyof typeof ROLLS
 
 /** The rolls that make an event of a kind happen, for the events that follow another. */
@@ -519,6 +572,12 @@ type EventKind =
   | "read failed"
   | "end checked"
   | "corrupted"
+  | "sprint place"
+  | "sprint add"
+  | "sprint change"
+  | "sprint delete"
+  | "sprint saved"
+  | "sprint refused"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -530,7 +589,9 @@ const count = (kind: EventKind) => {
 }
 
 const skipped = (reason: unknown) =>
-  reason instanceof NeighbourNotSaved || reason instanceof MoveSkipped
+  reason instanceof NeighbourNotSaved ||
+  reason instanceof MoveSkipped ||
+  reason instanceof PlacementSkipped
 
 /** The key of the issue an ended write made, when it made one: a move's answer says where it was. */
 const createdKey = (settled: Settled) => {
@@ -795,6 +856,50 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       place: { _tag: "End", end: "bottom" },
     })
   }
+  /** The name of each sprint by its id, which differs from run to run of a seed. */
+  const sprintNames = new Map<number, string>()
+  let sprintCount = 0
+  /** Notes the name of every sprint the pages show. */
+  const noteSprints = () => {
+    for (const plan of client.views().plans.values()) {
+      for (const sprint of plan.sprints) {
+        if (!isNewSprint(sprint.id)) sprintNames.set(sprint.id, sprint.name)
+      }
+    }
+  }
+  if (rolls === "sprints") {
+    // The default board and the first other one start with sprints, the first often active, each
+    // with some of the board's planned issues.
+    for (const board of boards.slice(0, 2)) {
+      for (let index = 0; index < 1 + random(2); index += 1) {
+        sprintCount += 1
+        const name = `Sprint ${sprintCount}`
+        const { sprint } = (await ok("/api/sprints", {
+          org: "acme",
+          board,
+          name,
+          startsOn: "2026-12-01",
+          endsOn: "2026-12-14",
+        })) as unknown as { sprint: Sprint }
+        sprintNames.set(sprint.id, name)
+        if (index === 0 && random(2) === 0) {
+          await ok("/api/sprints/start", { org: "acme", sprint: sprint.id, version: 1 })
+        }
+        const { backlog } = planLists(await client.fetchPlan(board))
+        for (const item of backlog.filter(() => random(3) === 0)) {
+          await ok("/api/plan/place", {
+            org: "acme",
+            board,
+            repo: item.repo,
+            number: item.number,
+            fromSprint: null,
+            toSprint: sprint.id,
+            place: { _tag: "End", end: "bottom" },
+          })
+        }
+      }
+    }
+  }
   // Often the member cannot read one repository yet.
   if (random(2) === 0) blocked = pick(random, REPOS.slice(1)) ?? null
   const views: ReadonlyArray<ViewId> = boards.flatMap((board) => [
@@ -901,6 +1006,14 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /** The writes that ended without being saved, and those saved without their place. */
   const rejected = new Set<OrgWrite>()
   const unplaced = new Set<OrgWrite>()
+  /**
+   * The event at which the pages learned that each rejected write would not be saved: its own turn,
+   * or for one not sent, the turn of the write it was not sent for.
+   */
+  const refusedAt = new Map<OrgWrite, number>()
+  /** The sprint deletions on their way when each write was made, and those that were not saved. */
+  const sprintDeletesAhead = new Map<OrgWrite, ReadonlyArray<SprintWrite>>()
+  const sprintDeletesRejected = new Set<SprintWrite>()
   type Offer = {
     readonly board: string
     readonly undo: IssueMove
@@ -1084,7 +1197,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /** The writes that wait for their turn, without the settings saves and board deletions. */
-  const queuedWrites = () => client.queued().filter((each): each is OrgWrite => "_tag" in each)
+  const isSprintWrite = (each: object): each is SprintWrite =>
+    "_tag" in each && String(each._tag).startsWith("Sprint")
+  const queuedWrites = () =>
+    client.queued().filter((each): each is OrgWrite => "_tag" in each && !isSprintWrite(each))
 
   /**
    * Records that the member made `write` now, while `ahead` were on their way, and the changes of
@@ -1093,6 +1209,12 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    */
   const noteMade = (write: OrgWrite, ahead: ReadonlyArray<OrgWrite>) => {
     aheadOf.set(write, ahead)
+    sprintDeletesAhead.set(
+      write,
+      client
+        .queued()
+        .filter((each): each is SprintWrite => isSprintWrite(each) && each._tag === "SprintDelete"),
+    )
     madeAt.set(write, event)
     forgottenWhenMade.set(write, new Set(forgottenNow()))
     endsWhenMade.set(write, endsRanked(ahead))
@@ -1200,6 +1322,26 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         earlier.cardMove.key === write.cardMove.key &&
         rejected.has(earlier),
     )
+
+  /**
+   * Whether the spec says `write` is not sent because the member's earlier placement of its issue,
+   * on its way when it was made, took the issue to the list `write` names as where it is and was
+   * not saved. One the pages already knew would not be saved showed nowhere.
+   */
+  const skipsPlacement = (write: OrgWrite) => {
+    if (write._tag !== "Place") return false
+    const from = write.shown.plan?.sprint ?? null
+    const made = madeAt.get(write) ?? event
+    const earlier = (aheadOf.get(write) ?? []).findLast(
+      (each): each is PlaceWrite =>
+        each._tag === "Place" &&
+        each.placement.key === write.placement.key &&
+        each.placement.toSprint === from &&
+        (each.shown.plan?.sprint ?? null) !== from &&
+        (refusedAt.get(each) ?? made) >= made,
+    )
+    return earlier !== undefined && rejected.has(earlier)
+  }
 
   /**
    * Checks a write the client did not send for a neighbour's sake: it was dropped beside an issue
@@ -1354,7 +1496,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const label = `event ${event}: ${key} at the ${end} on ${write.board}`
     let keys: ReadonlyArray<string>
     if (write._tag === "Place") {
-      keys = planLists(await client.fetchPlan(write.board)).backlog.map((item) => item.key)
+      keys = planList(await client.fetchPlan(write.board), write.placement.toSprint)
     } else {
       const board = await client.fetchBoard(write.board)
       const column = board.cards.find((card) => card.key === key)?.column ?? ""
@@ -1380,7 +1522,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     if (write._tag === "Place") {
       const plan = views.plans.get(write.board)
       if (plan === undefined) return undefined
-      keys = planLists(plan).backlog.map((item) => item.key)
+      keys = planList(plan, write.placement.toSprint)
     } else {
       const board = views.boards.get(write.board)
       const column = board?.cards.find((card) => card.key === key)?.column
@@ -1425,6 +1567,28 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     }
   }
 
+  /**
+   * The turn of a sprint write. Only a delete moves issues, back to the backlog; a write the server
+   * refuses changes nothing.
+   */
+  const sprintTurn = async (write: SprintWrite, how: "step" | "fail" | "refuse") => {
+    const settled = how === "fail" ? await client.fail() : await client.step()
+    const outcome =
+      settled.status === "fulfilled"
+        ? "saved"
+        : ((settled.reason as RequestFailed).code ?? "failed")
+    ended.push(`${write._tag} ${outcome}`)
+    count(settled.status === "fulfilled" ? "sprint saved" : "sprint refused")
+    if (settled.status === "rejected" && write._tag === "SprintDelete") {
+      sprintDeletesRejected.add(write)
+    }
+    noteSprints()
+    return {
+      settled,
+      except: write._tag === "SprintDelete" ? null : new Set<string>(),
+    }
+  }
+
   /** The turn of a settings save or a board deletion, which changes what the board shows. */
   const settingsTurn = async (
     request: UpdateBoardRequest | DeleteBoardRequest,
@@ -1452,12 +1616,15 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       | OrgWrite
       | UpdateBoardRequest
       | DeleteBoardRequest
+      | SprintWrite
       | undefined
     if (next === undefined) return { settled: undefined, except: null }
     if (!("_tag" in next)) return settingsTurn(next, how)
+    if (isSprintWrite(next)) return sprintTurn(next, how)
     const write = next
     const label = `event ${event}: ${write._tag} of ${writtenKey(write)}`
     const afterFailedMove = skipsMove(write)
+    const afterFailedPlacement = skipsPlacement(write)
     const was =
       write._tag === "Move" && write.origin !== "undo"
         ? await serverPlace(write.board, write.cardMove.key)
@@ -1503,10 +1670,18 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     )
     const reason = settled.status === "rejected" ? settled.reason : undefined
     expect(reason instanceof MoveSkipped, `${label}: skipped`).toBe(afterFailedMove)
+    expect(reason instanceof PlacementSkipped, `${label}: skipped`).toBe(afterFailedPlacement)
     if (reason instanceof NeighbourNotSaved) expectRefusedBeside(write, reason, label)
     const created = createdKey(settled)
     if (settled.status === "rejected") {
       rejected.add(write)
+      const cause =
+        settled.reason instanceof MoveSkipped || settled.reason instanceof PlacementSkipped
+          ? settled.reason.after
+          : settled.reason instanceof NeighbourNotSaved
+            ? settled.reason.neighbour
+            : write
+      refusedAt.set(write, refusedAt.get(cause) ?? event)
       if (skipped(settled.reason)) {
         count("skipped")
         return { settled, except: null }
@@ -1573,7 +1748,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         // end of a list where the server found another issue than the page showed, or one whose
         // own write the page showed by settings that changed after it was made. A Retry names the
         // neighbours of the drop it sends again, which may have moved since, and an Undo the
-        // column the move it takes back left the card in.
+        // column the move it takes back left the card in. A placement made while the member's
+        // deletion of a sprint was on its way showed the sprint's issues in the backlog, where
+        // they stay when the server refuses the deletion.
         count("conflict")
         expect(failure.status, refused).toBe(409)
         const named = namedIssues(request)
@@ -1581,6 +1758,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
           named.some((key) => placeUnknown(write, key)) ||
             movedSinceDrop(write, named) ||
             movedSinceUndone(write) ||
+            (sprintDeletesAhead.get(write) ?? []).some((each) => sprintDeletesRejected.has(each)) ||
             (aheadOf.get(write) ?? []).some(
               (earlier) =>
                 named.includes(saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) &&
@@ -1820,6 +1998,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         client.place(board, {
           key: item.key,
           // A drop names its neighbours as the Plan page does, or the end it was dropped at.
+          toSprint: null,
           target:
             choice < 2
               ? { _tag: "End", end: choice === 0 ? "top" : "bottom" }
@@ -1835,6 +2014,89 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       // The page says the issue did not move, and sends nothing.
       return undefined
     }
+  }
+
+  /**
+   * The member drops an open issue of the plan of `board` into one of its sprints, or one of a
+   * sprint's into another list: beside the issues the list shows, closed ones too, or at an end.
+   */
+  const sprintPlaceOn = (board: string) => {
+    const plan = client.views().plans.get(board)
+    if (plan === undefined) return undefined
+    const lists = planLists(plan)
+    const sprints = sprintLists(lists)
+      .filter((list) => takesPlacement(plan, list.sprint.id))
+      .map((list) => ({ sprint: list.sprint.id as number | null, items: list.items }))
+    const inSprints = sprints.flatMap((list) => list.items)
+    const item = pick(
+      random,
+      movable([...lists.backlog, ...lists.fresh, ...inSprints]).filter(
+        (each) => each.state === "open",
+      ),
+    )
+    if (item === undefined) return undefined
+    const targets =
+      item.plan?.sprint == null ? sprints : [...sprints, { sprint: null, items: lists.backlog }]
+    const target = pick(random, targets)
+    if (target === undefined) return undefined
+    const choice = random(4)
+    const others = target.items.filter((each) => each.key !== item.key)
+    const at = dropAt(others)
+    try {
+      const write = made(() =>
+        client.place(board, {
+          key: item.key,
+          toSprint: target.sprint,
+          target:
+            choice < 2
+              ? { _tag: "End", end: choice === 0 ? "top" : "bottom" }
+              : dropPlace({
+                  afterKey: others[at - 1]?.key ?? null,
+                  beforeKey: others[at]?.key ?? null,
+                }),
+        }),
+      )
+      madeOn(write, { kind: "plan", board }, item.key)
+      return item.key
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * The member adds a sprint to the plan of `board`, or changes one the server has saved and no
+   * write of which is on its way: redates or starts it, or deletes it. Answers what it did.
+   */
+  const sprintWriteOn = (board: string, roll: number) => {
+    const plan = client.views().plans.get(board)
+    if (plan === undefined || deleted.has(board)) return undefined
+    const { sprinting } = orgQueue(client.queryClient, "acme")
+    const free = plan.sprints.filter(
+      (sprint) => !isNewSprint(sprint.id) && !sprintSaving(sprinting, sprint.id),
+    )
+    const sprint = pick(random, free)
+    if (roll < 189 || sprint === undefined) {
+      if (plan.sprints.length >= 4) return undefined
+      sprintCount += 1
+      client.addSprint(board, {
+        name: `Sprint ${sprintCount}`,
+        startsOn: "2026-12-01",
+        endsOn: "2026-12-14",
+      })
+      return "sprint add" as const
+    }
+    if (roll < 195) {
+      client.changeSprint(
+        board,
+        sprint.id,
+        sprint.state === "planned" && random(2) === 0
+          ? "SprintStart"
+          : { name: sprint.name, startsOn: sprint.startsOn, endsOn: `2026-12-${20 + random(9)}` },
+      )
+      return "sprint change" as const
+    }
+    client.changeSprint(board, sprint.id, "SprintDelete")
+    return "sprint delete" as const
   }
 
   /**
@@ -2227,20 +2489,25 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       // place refused, since what the later write does then rests on it.
       const next = client.queued()[0]
       if (next !== undefined) {
-        const write = "_tag" in next ? next : undefined
+        const write = "_tag" in next && !isSprintWrite(next) ? next : undefined
         const rested = write !== undefined && restsOn(write)
         // One dropped beside a new issue often fails too: its Retry names the number it got.
         const besideNew =
           write !== undefined && besideOf(write).some((key) => key !== null && isNewIssue(key))
+        // A sprint's write fails now and then, as a sprint deletion that writes made after it
+        // showed the sprint's issues out of.
+        const sprint = "_tag" in next && isSprintWrite(next)
         const how = rested
           ? (["step", "fail", "refuse"] as const)[random(3)]
-          : besideNew && random(2) === 0
-            ? "fail"
-            : roll < 64
-              ? "step"
-              : roll < 69
-                ? "fail"
-                : "refuse"
+          : sprint
+            ? (["step", "step", "fail"] as const)[random(3)]
+            : besideNew && random(2) === 0
+              ? "fail"
+              : roll < 64
+                ? "step"
+                : roll < 69
+                  ? "fail"
+                  : "refuse"
         except = (await endTurn(how ?? "step")).except
         // The member then waits, offline, longer than TanStack Query keeps a write that ended.
         if (rested && random(3) !== 0) followUps.push(ROLL.gap)
@@ -2310,6 +2577,20 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       }
     } else if (roll < 109) {
       if (await deleteOne(board)) except = null
+    } else if (roll >= ROLLS.ends) {
+      // The member plans sprints on the Plan page: places an issue into or out of a sprint, or
+      // adds, changes, or deletes a sprint. Only a delete moves issues: back to the backlog.
+      if (roll < 184) {
+        // On the plan of a board with sprints, mostly the default board's.
+        const withSprints = client.views().plans.get(board)?.sprints.length ?? 0
+        moved(sprintPlaceOn(withSprints > 0 ? board : "default"), "sprint place")
+      } else {
+        const kind = sprintWriteOn(board, roll)
+        if (kind !== undefined) {
+          count(kind)
+          if (kind === "sprint delete") except = null
+        }
+      }
     } else if (roll >= ROLLS.again) {
       // The member moves the issue they wrote last to a lone end, and then places another beside
       // it on the Plan page, which rests on the write that gave it its rank.
@@ -2355,6 +2636,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       count("access")
     }
     const after = client.views()
+    noteSprints()
     expectAgreement(after, `event ${event}`)
     noteForgotten()
     if (except !== null) {
@@ -2481,12 +2763,15 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     expect(held.has(view.board), `${view.kind} ${view.board} after its deletion`).toBe(false)
   }
 
-  /** `text` with the ids of the boards a run made named alike in every run. */
+  /** `text` with the ids of the boards and sprints a run made named alike in every run. */
   const named = (text: string) =>
-    boards.reduce(
-      (out, id, index) => (index === 0 ? out : out.replaceAll(id, `board-${index}`)),
-      text,
-    )
+    boards
+      .reduce((out, id, index) => (index === 0 ? out : out.replaceAll(id, `board-${index}`)), text)
+      .replace(
+        /"(toSprint|fromSprint|sprint)":(\d+)/g,
+        (whole, field: string, id: string) =>
+          `"${field}":${JSON.stringify(sprintNames.get(Number(id)) ?? whole)}`,
+      )
   const server: Array<string> = []
   for (const id of boards.filter((each) => !deleted.has(each))) {
     server.push(named(JSON.stringify(boardLayout(await client.fetchBoard(id), new Set()))))
@@ -2527,6 +2812,7 @@ describe("the projection of an organization's writes on their way", () => {
       ...ESTIMATE_SEEDS.map((seed) => ({ seed, rolls: "estimates" as const })),
       ...AGAIN_SEEDS.map((seed) => ({ seed, rolls: "again" as const })),
       ...ENDS_SEEDS.map((seed) => ({ seed, rolls: "ends" as const })),
+      ...SPRINT_SEEDS.map((seed) => ({ seed, rolls: "sprints" as const })),
     ]
     for (const { seed, rolls } of runs) {
       try {
@@ -2570,10 +2856,22 @@ describe("the projection of an organization's writes on their way", () => {
     },
   )
 
+  it.each(SPRINT_SEEDS)(
+    "matches the server at every step when sprints are planned, whatever the caches hold (seed %i)",
+    (seed) => {
+      const outcome = outcomes.get(runName(seed, "sprints"))
+      if (outcome !== undefined) throw outcome
+    },
+  )
+
   it("covers different boards and every kind of event across its seeds", () => {
-    const shapes = [...SEEDS, ...ESTIMATE_SEEDS, ...AGAIN_SEEDS, ...ENDS_SEEDS].flatMap((seed) =>
-      boardShapes(randomFrom(seed)),
-    )
+    const shapes = [
+      ...SEEDS,
+      ...ESTIMATE_SEEDS,
+      ...AGAIN_SEEDS,
+      ...ENDS_SEEDS,
+      ...SPRINT_SEEDS,
+    ].flatMap((seed) => boardShapes(randomFrom(seed)))
     expect(new Set(shapes.map((shape) => shape.repos.join())).size).toBeGreaterThanOrEqual(8)
     expect(new Set(shapes.map((shape) => shape.hidden.join())).size).toBeGreaterThanOrEqual(6)
     const kinds: ReadonlyArray<EventKind> = [
@@ -2613,6 +2911,12 @@ describe("the projection of an organization's writes on their way", () => {
       "read failed",
       "end checked",
       "corrupted",
+      "sprint place",
+      "sprint add",
+      "sprint change",
+      "sprint delete",
+      "sprint saved",
+      "sprint refused",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   })

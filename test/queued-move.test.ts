@@ -300,6 +300,7 @@ describe("a move on its way on another board", () => {
     // On the plan, api#61 goes between web#60 and mobile#54.
     client.place("default", {
       key: "acme/api#61",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/web#60", beforeKey: "acme/mobile#54" },
     })
     const seen = plan()
@@ -462,7 +463,11 @@ describe("a write on its way on the other page", () => {
     const todo = () => column(client.views().boards.get("default"))
 
     // Offline, on the Plan page, api#71 goes to the top of the backlog.
-    client.place("default", { key: "acme/api#71", target: { _tag: "End", end: "top" } })
+    client.place("default", {
+      key: "acme/api#71",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
     expect(todo()).toEqual(["api#71", "api#70", "web#57", "mobile#53", "web#67"])
     // On the board, web#67 goes directly below api#70.
     client.drop("default", {
@@ -506,6 +511,7 @@ describe("a write on its way on the other page", () => {
     // On the Plan page, mobile#54 goes directly below mobile#55.
     client.place("default", {
       key: "acme/mobile#54",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/mobile#55", beforeKey: "acme/api#70" },
     })
     const seen = plan()
@@ -571,6 +577,7 @@ describe("a write dropped beside an issue whose own write failed", () => {
     // Offline, on the Plan page, api#4 goes to the top; then, on the board, api#3 directly below.
     const placed = client.place("default", {
       key: "acme/api#4",
+      toSprint: null,
       target: { _tag: "End", end: "top" },
     })
     client.drop("default", {
@@ -588,6 +595,7 @@ describe("a write dropped beside an issue whose own write failed", () => {
     })
     client.place("default", {
       key: "acme/api#1",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#4" },
     })
 
@@ -605,6 +613,7 @@ describe("a write dropped beside an issue whose own write failed", () => {
     const moved = client.move("default", toTop("acme/api#1", REVIEW))
     client.place("default", {
       key: "acme/api#1",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#4" },
     })
     client.drop("default", {
@@ -637,7 +646,11 @@ describe("a write dropped beside an issue whose own write failed", () => {
     const { client } = await setUp()
     // Offline, on the Plan page, api#4 goes to the top; then, on the board, between api#1 and
     // api#2; then api#3 directly below it.
-    client.place("default", { key: "acme/api#4", target: { _tag: "End", end: "top" } })
+    client.place("default", {
+      key: "acme/api#4",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
     client.drop("default", {
       key: "acme/api#4",
       toColumn: "todo",
@@ -679,11 +692,13 @@ describe("a write dropped beside an issue whose write kept the rank an earlier w
     // empty Review, which keeps its rank; then, on the Plan page, the New api#4 directly below it.
     const placed = client.place("default", {
       key: "acme/api#1",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
     })
     client.move("default", toTop("acme/api#1", REVIEW))
     client.place("default", {
       key: "acme/api#4",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#3" },
     })
     expect(backlogOf(client.views().plans.get("default"))).toEqual([
@@ -724,11 +739,13 @@ describe("a write dropped beside an issue whose write kept the rank an earlier w
     // rank; then, on the default plan, the New api#4 directly below it.
     const placed = client.place("default", {
       key: "acme/web#1",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
     })
-    client.place(narrow, { key: "acme/web#1", target: { _tag: "End", end: "top" } })
+    client.place(narrow, { key: "acme/web#1", toSprint: null, target: { _tag: "End", end: "top" } })
     client.place("default", {
       key: "acme/api#4",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/web#1", beforeKey: "acme/api#3" },
     })
     expect(backlogOf(client.views().plans.get("default"))).toEqual([
@@ -760,11 +777,13 @@ describe("a write dropped beside an issue whose write kept the rank an earlier w
     // As above, but Review holds the planned api#5, so the move ranks api#1 directly above it.
     client.place("default", {
       key: "acme/api#1",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
     })
     client.move("default", toTop("acme/api#1", REVIEW))
     client.place("default", {
       key: "acme/api#4",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#5" },
     })
     const seen = backlogOf(client.views().plans.get("default"))
@@ -787,13 +806,19 @@ describe("a write dropped beside an issue whose write kept the rank an earlier w
     await order(["acme/api#1", "acme/api#2", "acme/api#3", "acme/api#4"])
     await client.readPlan("default")
     // Offline, api#4 goes to the top of the backlog, api#3 directly below it, api#2 below that.
-    const top = client.place("default", { key: "acme/api#4", target: { _tag: "End", end: "top" } })
+    const top = client.place("default", {
+      key: "acme/api#4",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
     const second = client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#1" },
     })
     client.place("default", {
       key: "acme/api#2",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#1" },
     })
     expect(backlogOf(client.views().plans.get("default"))).toEqual([
@@ -834,6 +859,7 @@ describe("a write dropped beside an issue whose write kept the rank an earlier w
     const opened = client.move("default", toTop("acme/api#3", REVIEW))
     client.place("default", {
       key: "acme/api#4",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
     })
     expect(backlogOf(client.views().plans.get("default"))).toEqual([
@@ -871,6 +897,7 @@ describe("a write dropped beside an issue whose write kept the rank an earlier w
     client.move("default", toTop("acme/api#2", REVIEW))
     client.place("default", {
       key: "acme/api#6",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#5" },
     })
     expect(backlogOf(client.views().plans.get("default"))).toEqual([
@@ -1152,7 +1179,11 @@ describe("a write sent after two reads disagree", () => {
 
   it("places an issue first in the backlog as the plan showed it", async () => {
     const client = await disagreeing("plan")
-    client.place("default", { key: "acme/api#72", target: { _tag: "End", end: "top" } })
+    client.place("default", {
+      key: "acme/api#72",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
 
     expect(await client.settle()).toMatchObject([fulfilled])
     expect(client.sent[0]?.body).toMatchObject({ place: { _tag: "End", end: "top" } })
@@ -1343,7 +1374,11 @@ describe("the ranks a projection gives", () => {
         afterKey: "acme/api#1",
         beforeKey: "acme/web#57",
       }),
-      client.place("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } }),
+      client.place("default", {
+        key: "acme/api#3",
+        toSprint: null,
+        target: { _tag: "End", end: "top" },
+      }),
       client.drop(api, {
         key: "acme/api#2",
         toColumn: "todo",
@@ -1684,6 +1719,7 @@ describe("Retry of a write whose issue no page shows", () => {
     outage(true)
     const placed = client.place("default", {
       key: "acme/web#57",
+      toSprint: null,
       target: { _tag: "End", end: "top" },
     })
     expect(await client.step()).toMatchObject({
@@ -1816,6 +1852,7 @@ describe("Retry and Undo of a card someone changed since", () => {
     expect(plans.items.find((item) => item.key === "acme/web#68")?.plan).not.toBeNull()
     const placed = client.place("default", {
       key: "acme/web#68",
+      toSprint: null,
       target: { _tag: "End", end: "bottom" },
     })
     expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
@@ -1898,6 +1935,7 @@ describe("Retry of a write dropped beside a new issue", () => {
     const created = client.create("default", { repo: "api", title: "New", column: "todo" })
     const placed = client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: created.key, beforeKey: "acme/api#1" },
     })
     expect(await client.step()).toMatchObject(fulfilled)
@@ -1989,7 +2027,7 @@ describe("a board whose settings a newer read has", () => {
     await order(["acme/api#85", "acme/api#86", "acme/web#5"])
     const scope = await boardOver("Delivery scope", ["api"])
     const { board } = await client.readPlan(scope)
-    client.place(scope, { key: "acme/api#86", target: { _tag: "End", end: "top" } })
+    client.place(scope, { key: "acme/api#86", toSprint: null, target: { _tag: "End", end: "top" } })
     await ok("/api/boards/update", {
       org: "acme",
       board: scope,
@@ -2228,7 +2266,11 @@ describe("a write made on a board whose listing leaves out what its newest setti
     await client.readBoard(narrow)
     await client.readPlan(narrow)
     client.saveSettings(narrow, { repos: ["mobile", "web"] })
-    client.place(narrow, { key: "acme/mobile#45", target: { _tag: "End", end: "top" } })
+    client.place(narrow, {
+      key: "acme/mobile#45",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
 
     expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
     expect(client.sent[1]?.body).toMatchObject({ place: { _tag: "End", end: "top" } })
@@ -2621,7 +2663,11 @@ describe("round 14", () => {
     const gone = await boardOver("Short lived", ["mobile"])
     const { board } = await client.readPlan(gone)
     await client.readPlan("default")
-    client.place(gone, { key: "acme/mobile#49", target: { _tag: "End", end: "bottom" } })
+    client.place(gone, {
+      key: "acme/mobile#49",
+      toSprint: null,
+      target: { _tag: "End", end: "bottom" },
+    })
     await ok("/api/boards/delete", { org: "acme", board: gone, version: board.version })
 
     expect(await client.step()).toMatchObject({

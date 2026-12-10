@@ -29,10 +29,14 @@ import {
   pendingWrites,
   placeWrites,
   pointsWrites,
+  type SprintSends,
   settingsWrites,
+  sprintWrites,
   storeBoardCard,
   storePlan,
   storeSavedBoard,
+  storeSprint,
+  storeSprintDeleted,
   syncBoardsWithWrites,
   undoWhenSaved,
   writesAhead,
@@ -57,6 +61,7 @@ import {
   madeEstimate,
   madeMove,
   madePlacement,
+  madeSprint,
   type OrgWrite,
   type PlaceWrite,
   type PointsWrite,
@@ -64,6 +69,8 @@ import {
   retryEstimate,
   retryMove,
   retryPlacement,
+  type SprintFields,
+  type SprintWrite,
   writtenKey,
 } from "../src/client/board/writes.ts"
 import { type Placement, planQueryKey } from "../src/client/plan/plan-view.ts"
@@ -77,6 +84,8 @@ import {
   PlanResult,
   type SavedBoard,
   SavedBoardResult,
+  type Sprint,
+  SprintResult,
   type UpdateBoardRequest,
 } from "../src/shared/api.ts"
 import { type Call, postJson } from "./harness.ts"
@@ -135,7 +144,7 @@ const deferred = () => {
 export type ViewId = { readonly kind: "board" | "plan"; readonly board: string }
 
 /** A write that waits for its turn in the organization's queue. */
-export type QueuedWrite = OrgWrite | UpdateBoardRequest | DeleteBoardRequest
+export type QueuedWrite = OrgWrite | UpdateBoardRequest | DeleteBoardRequest | SprintWrite
 
 /** What a test does around a write's turn. */
 export type TurnHooks = {
@@ -338,8 +347,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const placements = {
     ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult)),
     onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
-    onError: (_: Error, write: PlaceWrite) =>
-      placeRetries.set(write, retryPlacement(write, orgQueue(queryClient, org).created)),
+    onError: (error: Error, write: PlaceWrite) =>
+      placeRetries.set(write, retryPlacement(write, error, orgQueue(queryClient, org).created)),
   }
   const estimates = {
     ...pointsWrites(org, sending("/api/plan/points", PlanResult)),
@@ -359,6 +368,21 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const settings = {
     ...settingsWrites(queryClient, org, async (request) => (await saveRequest(request)).board),
     onSuccess: (saved: SavedBoard) => storeSavedBoard(queryClient, org, saved),
+  }
+  const sprintSends: SprintSends = {
+    create: async (request) => (await sending("/api/sprints", SprintResult)(request)).sprint,
+    update: async (request) => (await sending("/api/sprints/update", SprintResult)(request)).sprint,
+    start: async (request) => (await sending("/api/sprints/start", SprintResult)(request)).sprint,
+    delete: async (request) => {
+      await sending("/api/sprints/delete", Schema.Unknown)(request)
+    },
+  }
+  const sprints = {
+    ...sprintWrites(queryClient, org, sprintSends),
+    onSuccess: (sprint: Sprint | null, write: SprintWrite) =>
+      sprint === null
+        ? storeSprintDeleted(queryClient, org, write.sprint)
+        : storeSprint(queryClient, org, sprint),
   }
   const deleteRequest = sending("/api/boards/delete", Schema.Unknown)
   const deletes = {
@@ -508,6 +532,32 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const deleteBoard = (board: string): DeleteBoardRequest =>
     enqueue(deletes, { org, board, version: shownBoard(board).board.version })
 
+  /** A sprint the member adds to `board` with the dialog. */
+  const addSprint = (board: string, fields: SprintFields): SprintWrite =>
+    enqueue(sprints, madeSprint(org, board, fields))
+
+  /**
+   * A change of the sprint `id` as the plan of `board` shows it now, at the version it shows: a
+   * rename or redate with `fields`, otherwise a start or a delete.
+   */
+  const changeSprint = (
+    board: string,
+    id: number,
+    change: "SprintStart" | "SprintDelete" | SprintFields,
+  ): SprintWrite => {
+    const shown = views()
+      .plans.get(board)
+      ?.sprints.find((sprint) => sprint.id === id)
+    if (shown === undefined) throw new Error(`the plan of ${board} does not show sprint ${id}`)
+    const named = { org, board, sprint: id, version: shown.version }
+    return enqueue(
+      sprints,
+      typeof change === "string"
+        ? { ...named, _tag: change }
+        : { ...named, _tag: "SprintUpdate", fields: change },
+    )
+  }
+
   /** A new issue made with the composer of a column on `board` as it shows now. */
   const create = (
     board: string,
@@ -590,6 +640,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     saveSettings,
     arrangeColumns,
     deleteBoard,
+    addSprint,
+    changeSprint,
     step,
     fail,
     online,

@@ -56,7 +56,7 @@ const listDropId = (list: PlanListId) => `list:${list}`
 const BACKLOG = listDropId("backlog")
 
 /** The ids `previewSection` gives the lists, which focus returns to after a preview. */
-export const SECTION_IDS: Record<PlanListId, string> = { backlog: "backlog", fresh: "new" }
+export const SECTION_IDS: Record<"backlog" | "fresh", string> = { backlog: "backlog", fresh: "new" }
 
 /** How far around the backlog a pointer still counts as over it, in pixels. */
 const NEAR_BACKLOG = 16
@@ -93,7 +93,7 @@ const Section = ({
   className = "",
   children,
 }: {
-  list: PlanListId
+  list: "backlog" | "fresh"
   title: string
   description: string
   icon: ReactNode
@@ -414,7 +414,7 @@ export const PlanSections = ({
         return
       }
     }
-    onPlace({ key, target: dropPlace(neighbours) })
+    onPlace({ key, toSprint: null, target: dropPlace(neighbours) })
     // A row dropped into a long backlog stays in sight.
     requestAnimationFrame(() =>
       rowOf(key)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
