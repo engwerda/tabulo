@@ -20,7 +20,7 @@ import {
   undoMove,
   writtenKey,
 } from "../src/client/board/writes.ts"
-import { planLists } from "../src/client/plan/plan-view.ts"
+import { dropPlace, planLists } from "../src/client/plan/plan-view.ts"
 import type {
   Board,
   BoardCard,
@@ -151,7 +151,8 @@ type Sequences = ReturnType<typeof sequences>
 /**
  * That every column and list shows the same keys in the same order as before, leaving out
  * `except` and keys that no list showed before, with each new issue that `saved` names under the
- * key the server gave it.
+ * key the server gave it. An issue that `arriving` passes, of a repository the member gained
+ * access to, may join a list that did not show it, once a read of that list brings it.
  */
 const expectUnchanged = (
   before: Sequences,
@@ -160,6 +161,7 @@ const expectUnchanged = (
   saved: ReadonlyMap<string, string>,
   step: string,
   settingsChanged: ReadonlySet<string>,
+  arriving: (key: string) => boolean,
 ) => {
   const known = new Set([...before.values()].flat().map((key) => saved.get(key) ?? key))
   const kept = (keys: ReadonlyArray<string>) =>
@@ -175,7 +177,12 @@ const expectUnchanged = (
   for (const [name, keys] of before) {
     const now = after.get(name)
     if (now !== undefined && !changed(name)) {
-      expect(kept(now), `${step}: ${name}`).toEqual(kept(keys))
+      const was = kept(keys)
+      const joined = (key: string) => arriving(key) && !was.includes(key)
+      expect(
+        kept(now).filter((key) => !joined(key)),
+        `${step}: ${name}`,
+      ).toEqual(was)
     }
   }
 }
@@ -485,6 +492,8 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   let failingListing: string | null = null
   /** The repository the member gained access to, whose issues show once a page reads them. */
   let gained: string | null = null
+  /** Whether `key` is an issue of the repository the member gained access to. */
+  const arriving = (key: string) => gained !== null && key.startsWith(`acme/${gained}#`)
   const under = (path: string, repo: string | null) =>
     repo !== null &&
     (path === `/api/v1/repos/acme/${repo}` || path.startsWith(`/api/v1/repos/acme/${repo}/`))
@@ -617,6 +626,15 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
    */
   const changedFor = (write: OrgWrite, key: string) =>
     foreign.has(key) || (changedAt.get(key) ?? -1) >= (madeAt.get(write) ?? event)
+  /**
+   * The writes to an end that the server put beside another issue than the page showed there, so
+   * a write dropped beside their issue while they waited rests on a place the server did not give.
+   */
+  const endedElsewhere = new Set<OrgWrite>()
+  /** The failed write each Retry sends again, with the neighbours the member saw then. */
+  const retryOf = new Map<OrgWrite, OrgWrite>()
+  /** The last event at which a write of the member's saved each issue. */
+  const savedAt = new Map<string, number>()
   /** The writes that ended without being saved, and those saved without their place. */
   const rejected = new Set<OrgWrite>()
   const unplaced = new Set<OrgWrite>()
@@ -645,6 +663,30 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     forgejo.requests.filter(
       (request) => request.method !== "GET" && request.path.startsWith("/api/v1/"),
     ).length
+
+  /**
+   * Whether `key` is the issue of a write to an end, on its way when `write` was made, that the
+   * server put beside another issue than the page showed, so `write` saw it where it is not.
+   */
+  const landedElsewhere = (write: OrgWrite, key: string) =>
+    (aheadOf.get(write) ?? []).some(
+      (earlier) =>
+        endedElsewhere.has(earlier) &&
+        (saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) === key,
+    )
+
+  /**
+   * Whether `write` is a Retry and an issue among `named` moved after the member made the drop it
+   * sends again, by a write of the member's or of someone else's.
+   */
+  const movedSinceDrop = (write: OrgWrite, named: ReadonlyArray<string>) => {
+    const origin = retryOf.get(write)
+    if (origin === undefined) return false
+    const since = madeAt.get(origin) ?? event
+    return named.some(
+      (key) => (savedAt.get(key) ?? -1) >= since || (changedAt.get(key) ?? -1) >= since,
+    )
+  }
 
   /** The writes that wait for their turn, without the settings saves and board deletions. */
   const queuedWrites = () => client.queued().filter((each): each is OrgWrite => "_tag" in each)
@@ -726,7 +768,12 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       [where.below, 1],
     ] as const) {
       const neighbour = seen === null ? null : (saved.get(seen) ?? seen)
-      if (neighbour === null || changedFor(write, neighbour) || !order.includes(neighbour)) {
+      if (
+        neighbour === null ||
+        changedFor(write, neighbour) ||
+        landedElsewhere(write, neighbour) ||
+        !order.includes(neighbour)
+      ) {
         continue
       }
       expect(Math.sign(order.indexOf(neighbour) - at), `${label}, ${neighbour}`).toBe(side)
@@ -838,11 +885,17 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   }
 
   /**
-   * Whether the server put a write to an end beside another issue than the page showed there: the
-   * board holds issues the page has not read, as after someone else changed it or the member
-   * gained access to a repository. The server finds the end on the board as it is.
+   * The issue next to a saved write to an end as the page showed it (`shown`) and as a fresh read
+   * has it. They differ when the board holds issues the page has not read, as after someone else
+   * changed it or the member gained access to a repository: the server finds the end on the board
+   * as it is.
    */
-  const endMoved = async (write: OrgWrite, shown: OrgViews, key: string, end: "top" | "bottom") => {
+  const endNeighbours = async (
+    write: OrgWrite,
+    shown: OrgViews,
+    key: string,
+    end: "top" | "bottom",
+  ) => {
     const fresh =
       write._tag === "Place"
         ? {
@@ -853,9 +906,10 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
             boards: new Map([[write.board, await client.fetchBoard(write.board)]]),
             plans: new Map<string, Plan>(),
           }
-    return (
-      endNeighbour(shown, write, writtenKey(write), end) !== endNeighbour(fresh, write, key, end)
-    )
+    return {
+      shown: endNeighbour(shown, write, writtenKey(write), end),
+      fresh: endNeighbour(fresh, write, key, end),
+    }
   }
 
   /** The turn of a settings save or a board deletion, which changes what the board shows. */
@@ -947,10 +1001,21 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         // The server answers a placement whose plan it did not store 409, and a move 200.
         count("place refused")
       } else if (failure.code === "off_board") {
-        // A settings save changed the board after the member made the write.
+        // The board as the server has it when the write comes no longer takes it, whenever a
+        // settings save, the member's or someone else's, changed it: it does not read the
+        // repository, or it hides the column. The refusal changed nothing, so the board as the
+        // server has it now is the board it had then.
         count("off board")
-        expect(settingsAt.get(write.board) ?? -1, refused).toBeGreaterThanOrEqual(
-          madeAt.get(write) ?? event,
+        const named = request as { readonly repo: string; readonly toColumn?: string }
+        const column = named.toColumn ?? (request as { readonly column?: string }).column
+        const { board, allColumns } = await client.fetchBoard(write.board)
+        const reads = board.repos.some((name) => name.toLowerCase() === named.repo.toLowerCase())
+        const hidden = allColumns.find(
+          (each) => each.key === column && board.hidden.includes(each.key),
+        )
+        expect(!reads || hidden !== undefined, refused).toBe(true)
+        expect(failure.message, refused).toBe(
+          `The board no longer shows ${reads ? `the ${hidden?.title} column` : named.repo}`,
         )
       } else if (failure.code === "board_not_found") {
         count("board gone")
@@ -962,12 +1027,16 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       } else {
         // A request names what the member saw, so the server refuses one only when it names an
         // issue that someone else changed and no read of the member's brought, or one whose own
-        // write the page showed by settings that changed after it was made.
+        // write the page showed by settings that changed after it was made, or at an end of a
+        // list where the server found another issue than the page showed. A Retry names the
+        // neighbours of the drop it sends again, which may have moved since.
         count("conflict")
         expect(failure.status, refused).toBe(409)
         const named = namedIssues(request)
         expect(
           named.some((key) => changedFor(write, key)) ||
+            movedSinceDrop(write, named) ||
+            named.some((key) => landedElsewhere(write, key)) ||
             (aheadOf.get(write) ?? []).some(
               (earlier) =>
                 named.includes(saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) &&
@@ -984,13 +1053,23 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       return { settled, except: null }
     }
     count("saved")
+    savedAt.set(created ?? writtenKey(write), event)
     if (write._tag === "Create" && created !== undefined) saved.set(write.key, created)
     const request = client.sent.slice(sentBefore).at(-1)?.body
     const place = (request as { readonly place?: MovePlace } | undefined)?.place
     const end = write._tag === "Create" ? "top" : place?._tag === "End" ? place.end : null
+    const neighbours =
+      end === null ? null : await endNeighbours(write, shown, created ?? writtenKey(write), end)
+    // The server put it beside another issue than the page showed, or beside one that someone
+    // else changed, whose rank the page did not know.
+    const elsewhere =
+      neighbours !== null &&
+      (neighbours.shown !== neighbours.fresh ||
+        [neighbours.shown, neighbours.fresh].some((key) => key != null && changedFor(write, key)))
+    if (elsewhere) endedElsewhere.add(write)
     const besideChanged =
       namedIssues(request).some((key) => changedFor(write, key)) ||
-      (end !== null && (await endMoved(write, shown, created ?? writtenKey(write), end))) ||
+      elsewhere ||
       crossesChanged(
         shown,
         client.views(),
@@ -1111,14 +1190,14 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       const write = made(() =>
         client.place(board, {
           key: item.key,
+          // A drop names its neighbours as the Plan page does, the bottom in an empty backlog.
           target:
             choice < 2
               ? { _tag: "End", end: choice === 0 ? "top" : "bottom" }
-              : {
-                  _tag: "Between",
+              : dropPlace({
                   afterKey: others[at - 1]?.key ?? null,
                   beforeKey: others[at]?.key ?? null,
-                },
+                }),
         }),
       )
       madeOn(write, { kind: "plan", board }, item.key)
@@ -1263,11 +1342,16 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     return key
   }
 
-  /** New repositories or hidden columns for a board, at random. */
-  const newSettings = (): { readonly repos?: Array<string>; readonly hidden?: Array<string> } => {
+  /**
+   * New repositories or hidden columns for a board, at random, among `repos`: the member's
+   * settings dialog offers only the repositories they can read.
+   */
+  const newSettings = (
+    repos: ReadonlyArray<string> = REPOS,
+  ): { readonly repos?: Array<string>; readonly hidden?: Array<string> } => {
     if (random(2) === 0) {
-      const repos = REPOS.filter(() => random(2) === 0)
-      return { repos: repos.length === 0 ? [pick(random, REPOS) ?? "web"] : repos }
+      const chosen = repos.filter(() => random(2) === 0)
+      return { repos: chosen.length === 0 ? [pick(random, repos) ?? "web"] : chosen }
     }
     return { hidden: COLUMNS.filter(() => random(4) === 0).slice(0, 2) }
   }
@@ -1277,7 +1361,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
 
   const settingsOn = (board: string) => {
     if (!changeable(board) || client.views().boards.get(board) === undefined) return false
-    client.saveSettings(board, newSettings())
+    client.saveSettings(board, newSettings(REPOS.filter((repo) => repo !== blocked)))
     settingsChanged.add(board)
     return true
   }
@@ -1397,6 +1481,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         const key = writtenKey(write)
         const view = write._tag === "Move" ? "board" : "plan"
         const retried = made(() => client.retry(write))
+        if (retried !== undefined) retryOf.set(retried, retryOf.get(write) ?? write)
         if (retried === undefined) {
           // Retry of an Undo waits, as Undo does, and its notice offers it again.
           failedWrites.push(write)
@@ -1503,7 +1588,15 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     expectAgreement(after, `event ${event}`)
     if (except !== null) {
       const exempt = new Set([...except, ...foreign])
-      expectUnchanged(before, sequences(after), exempt, saved, `event ${event}`, settingsChanged)
+      expectUnchanged(
+        before,
+        sequences(after),
+        exempt,
+        saved,
+        `event ${event}`,
+        settingsChanged,
+        arriving,
+      )
     }
   }
 
@@ -1524,6 +1617,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
         saved,
         `event ${event}`,
         settingsChanged,
+        arriving,
       )
     }
   }
