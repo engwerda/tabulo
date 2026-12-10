@@ -418,11 +418,22 @@ const AGAIN_SEEDS = [
 ]
 
 /**
- * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
- * estimates, then writing an issue again. Each adds rolls of its own at the top, so the seeds of a
- * narrower range keep their events.
+ * Seeds whose member also moves the issue they wrote last, often while that write waits, to the top
+ * of a column where the board shows no other planned card, which keeps its rank, and then places
+ * another beside it on the Plan page, so a drop rests on the write before the move.
  */
-const ROLLS = { moves: 112, estimates: 128, again: 144 } as const
+const ENDS_SEEDS = [
+  // A drop beside an issue whose move to a lone end kept the rank its failed write had given it:
+  // sent, it would land across an issue the page showed above it, or answer 409.
+  86843581, 60120033,
+]
+
+/**
+ * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
+ * estimates, then writing an issue again, then moving it to a lone end. Each adds rolls of its own
+ * at the top, so the seeds of a narrower range keep their events.
+ */
+const ROLLS = { moves: 112, estimates: 128, again: 144, ends: 152 } as const
 type Rolls = keyof typeof ROLLS
 
 /** The rolls that make an event of a kind happen, for the events that follow another. */
@@ -438,6 +449,7 @@ const ROLL = {
   land: 85,
   gap: 90,
   again: 136,
+  alone: 148,
 } as const
 const EVENTS = 56
 /** Longer than TanStack Query keeps a write that ended, or a read, once no page observes it. */
@@ -450,6 +462,7 @@ type EventKind =
   | "place"
   | "estimate"
   | "again"
+  | "lone end"
   | "create"
   | "undo"
   | "undo waited"
@@ -1698,6 +1711,25 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return card.key
   }
 
+  /**
+   * A move on `board` of `key` to the top of a column where the board shows no other planned card,
+   * which keeps its rank, as the server keeps it.
+   */
+  const toLoneEnd = (board: string, key: string) => {
+    const shown = client.views().boards.get(board)
+    if (shown?.cards.some((each) => each.key === key) !== true) return undefined
+    const lone = shown.columns.filter((column) =>
+      columnCards(shown.cards, column.key).every((each) => each.plan === null || each.key === key),
+    )
+    const column = pick(random, lone)?.key
+    if (column === undefined) return undefined
+    const write = made(() =>
+      client.move(board, { key, toColumn: column, target: { _tag: "End", end: "top" } }),
+    )
+    madeOn(write, { kind: "board", board }, key)
+    return key
+  }
+
   /** A placement on the plan of `board` of `again`, the issue written last, or of any issue. */
   const placeOn = (board: string, again?: string) => {
     const plan = client.views().plans.get(board)
@@ -1988,6 +2020,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       if (rolls === "again" && placing && random(2) === 0) {
         followUps.push(ROLL.again)
         followBoard = board
+      } else if (rolls === "ends" && placing && random(2) === 0) {
+        followUps.push(ROLL.alone)
+        followBoard = board
       }
     }
     /** A read landed or a page opened, which may bring what someone else changed. */
@@ -2175,6 +2210,16 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       }
     } else if (roll < 109) {
       if (await deleteOne(board)) except = null
+    } else if (roll >= ROLLS.again) {
+      // The member moves the issue they wrote last to a lone end, and then places another beside
+      // it on the Plan page, which rests on the write that gave it its rank.
+      const key =
+        lastWritten === null || isNewIssue(lastWritten) ? undefined : toLoneEnd(board, lastWritten)
+      moved(key, "lone end")
+      if (key !== undefined) {
+        followUps.push(ROLL.place)
+        followBoard = board
+      }
     } else if (roll >= ROLLS.estimates) {
       // The member writes the issue they wrote last again, on the board or the Plan page, and then
       // drops another beside it, on the board or the Plan page, which rests on the later write.
@@ -2381,6 +2426,7 @@ describe("the projection of an organization's writes on their way", () => {
       ...SEEDS.map((seed) => ({ seed, rolls: "moves" as const })),
       ...ESTIMATE_SEEDS.map((seed) => ({ seed, rolls: "estimates" as const })),
       ...AGAIN_SEEDS.map((seed) => ({ seed, rolls: "again" as const })),
+      ...ENDS_SEEDS.map((seed) => ({ seed, rolls: "ends" as const })),
     ]
     for (const { seed, rolls } of runs) {
       try {
@@ -2416,8 +2462,16 @@ describe("the projection of an organization's writes on their way", () => {
     },
   )
 
+  it.each(ENDS_SEEDS)(
+    "matches the server at every step when issues are moved to a lone end, whatever the caches hold (seed %i)",
+    (seed) => {
+      const outcome = outcomes.get(runName(seed, "ends"))
+      if (outcome !== undefined) throw outcome
+    },
+  )
+
   it("covers different boards and every kind of event across its seeds", () => {
-    const shapes = [...SEEDS, ...ESTIMATE_SEEDS, ...AGAIN_SEEDS].flatMap((seed) =>
+    const shapes = [...SEEDS, ...ESTIMATE_SEEDS, ...AGAIN_SEEDS, ...ENDS_SEEDS].flatMap((seed) =>
       boardShapes(randomFrom(seed)),
     )
     expect(new Set(shapes.map((shape) => shape.repos.join())).size).toBeGreaterThanOrEqual(8)
@@ -2429,6 +2483,7 @@ describe("the projection of an organization's writes on their way", () => {
       "place",
       "estimate",
       "again",
+      "lone end",
       "create",
       "undo",
       "undo waited",
