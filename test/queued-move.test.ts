@@ -14,7 +14,12 @@ import {
   unloadedColumns,
 } from "../src/client/board/board-view.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
-import { NeighbourNotSaved, notSavedBeside, undoMove } from "../src/client/board/writes.ts"
+import {
+  issueMove,
+  NeighbourNotSaved,
+  notSavedBeside,
+  undoMove,
+} from "../src/client/board/writes.ts"
 import { planLists } from "../src/client/plan/plan-view.ts"
 import type {
   Board,
@@ -606,7 +611,11 @@ describe("Undo of a move", () => {
     all.client.move(api, toTop("acme/api#3", "todo"))
     const moved = await all.client.step()
     const { card, was } = (moved as { value: MoveCardResult }).value
-    return { ...all, api, undo: undoMove(card.key, was) }
+    return {
+      ...all,
+      api,
+      undo: issueMove({ org: "acme", board: api }, card, undoMove(card.key, was)),
+    }
   }
   /** Every planned card of a board, in the one order. */
   const planOrder = (board: Board | undefined) =>
@@ -616,9 +625,9 @@ describe("Undo of a move", () => {
       .map((card) => short(card.key))
 
   it("shows the card where the server puts it when nothing else is on its way", async () => {
-    const { client, api, undo } = await setUp()
-    expect(undo.target).toMatchObject({ _tag: "Rank" })
-    client.move(api, undo, true)
+    const { client, undo } = await setUp()
+    expect(undo.cardMove.target).toMatchObject({ _tag: "Rank" })
+    expect(client.undo(undo)).toBeDefined()
     const pending = client.views().boards.get("default")
     expect(layout(pending)).toEqual({ todo: ["api#1", "web#57", "api#2"], [REVIEW]: ["api#3"] })
     expect(planOrder(pending)).toEqual(["api#1", "web#57", "api#2", "api#3"])
@@ -631,13 +640,14 @@ describe("Undo of a move", () => {
 
   it("leaves the card, as the server refuses it, when another plan holds the rank it names", async () => {
     const { client, api, undo, seed } = await setUp()
-    if (undo.target._tag !== "Rank") throw new Error("Undo names no rank")
-    await seed(WEB, 57, undo.target.rank)
+    const { target } = undo.cardMove
+    if (target._tag !== "Rank") throw new Error("Undo names no rank")
+    await seed(WEB, 57, target.rank)
     await client.readBoard("default")
     await client.readBoard(api)
     const before = layout(client.views().boards.get("default"))
 
-    client.move(api, undo, true)
+    expect(client.undo(undo)).toBeDefined()
     expect(layout(client.views().boards.get("default"))).toEqual(before)
     expect(await client.step()).toMatchObject({
       status: "rejected",
@@ -820,7 +830,9 @@ describe("a write sent after two reads disagree", () => {
     const [moved] = await client.settle()
     const { card, was } = (moved as { value: MoveCardResult }).value
 
-    expect(client.undo("default", undoMove(card.key, was))).toBe("made")
+    expect(
+      client.undo(issueMove({ org: "acme", board: "default" }, card, undoMove(card.key, was))),
+    ).toBeDefined()
     expect(column(client.views().boards.get("default"))).toEqual(["api#70", "api#66", "api#72"])
     await client.settle()
     expect(column(await client.fetchBoard("default"))).toEqual(["api#70", "api#66", "api#72"])
@@ -1280,6 +1292,95 @@ describe("a write that waits longer than TanStack Query keeps one that ended", (
     expect(writes()).toHaveLength(2)
     await client.step()
     expect(writes()).toEqual([])
+  })
+})
+
+describe("Retry of a write whose issue no page shows", () => {
+  /** A session whose web repository's issue listing answers 503 while `down` says so. */
+  const outageSession = async () => {
+    let down = false
+    const all = await session(
+      [repo("api", API, [issue("api", 1), issue("api", 2)]), repo("web", WEB, [issue("web", 57)])],
+      (method, path) =>
+        down && method === "GET" && path === "/api/v1/repos/acme/web/issues"
+          ? new Response(JSON.stringify({ message: "listing outage" }), { status: 503 })
+          : undefined,
+    )
+    await all.order(["acme/api#1", "acme/api#2"])
+    return {
+      ...all,
+      outage: (on: boolean) => {
+        down = on
+      },
+    }
+  }
+
+  it("sends the failed move again, and the server moves the card", async () => {
+    // Round 15: the read after a 503 left the card out, and Retry sent nothing.
+    const { client, outage } = await outageSession()
+    await client.readBoard("default")
+    outage(true)
+    const moved = client.move("default", toTop("acme/web#57", REVIEW))
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "board_read_failed" },
+    })
+    const read = await client.readBoard("default")
+    expect(read.cards.some((card) => card.key === "acme/web#57")).toBe(false)
+    outage(false)
+
+    const retried = client.retry(moved)
+
+    expect(retried).toMatchObject({ _tag: "Move", fromColumn: "todo" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      repo: "web",
+      number: 57,
+      fromColumn: "todo",
+      toColumn: REVIEW,
+      place: { _tag: "End", end: "top" },
+    })
+    expect(column(await client.fetchBoard("default"), REVIEW)).toEqual(["web#57"])
+  })
+
+  it("sends the failed placement again, and the server places the issue", async () => {
+    const { client, outage } = await outageSession()
+    await client.readPlan("default")
+    outage(true)
+    const placed = client.place("default", {
+      key: "acme/web#57",
+      target: { _tag: "End", end: "top" },
+    })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "board_read_failed" },
+    })
+    const read = await client.readPlan("default")
+    expect(read.items.some((item) => item.key === "acme/web#57")).toBe(false)
+    outage(false)
+
+    expect(client.retry(placed)).toMatchObject({ _tag: "Place" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(["web#57", "api#1", "api#2"])
+  })
+
+  it("sends Undo of a move whose card the board no longer shows", async () => {
+    const { client, outage } = await outageSession()
+    await client.readBoard("default")
+    client.move("default", toTop("acme/web#57", REVIEW))
+    const moved = await client.step()
+    const { card, was } = (moved as { value: MoveCardResult }).value
+    outage(true)
+    expect((await client.readBoard("default")).failedRepos).toMatchObject([{ repo: "web" }])
+    outage(false)
+
+    const undo = client.undo(
+      issueMove({ org: "acme", board: "default" }, card, undoMove(card.key, was)),
+    )
+
+    expect(undo).toMatchObject({ _tag: "Move", undoing: true, fromColumn: REVIEW })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#1", "api#2", "web#57"])
   })
 })
 

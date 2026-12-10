@@ -26,10 +26,12 @@ import {
 } from "../board/page-parts.tsx"
 import { useOrgViews } from "../board/use-org-views.ts"
 import {
+  type IssuePlacement,
   madePlacement,
   NeighbourNotSaved,
   notSavedBeside,
   placedAgain,
+  planPlacement,
   retryPlacement,
   writtenKey,
 } from "../board/writes.ts"
@@ -280,7 +282,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
       const { shown } = write
-      const placement = retryPlacement(write, orgQueue(queryClient, org).created)
+      const again = retryPlacement(write, orgQueue(queryClient, org).created)
       if (error instanceof NeighbourNotSaved) {
         didNotMove(shown, error)
         return
@@ -327,7 +329,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           ),
         detail: error.message,
         key: aboutIssue(shown),
-        action: { label: "Retry", run: () => startPlace(placement) },
+        action: { label: "Retry", run: () => sendPlacement(again) },
       })
     },
   })
@@ -336,25 +338,32 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const shownPlan = () => orgViews(queryClient, org).plans.get(boardId)
 
   /**
-   * Shows the placement at once and queues it behind the organization's other placements; a
-   * refusal puts the issue back. False when it did not start.
+   * A placement of an issue the plan shows, from a drop, its row's menu, or its preview. False when
+   * it did not start, as when the issues around the place changed, which a notice says.
    */
   const startPlace = (placement: Placement) => {
     const shown = shownPlan()
-    const item = shown?.items.find((each) => each.key === placement.key)
-    if (shown === undefined || item === undefined) return false
-    const write = madePlacement(shown, placement, pendingWrites(queryClient, org))
-    if (write === undefined) {
-      didNotMove(item)
+    const made = shown === undefined ? undefined : planPlacement(shown, placement)
+    if (made === undefined) {
+      const item = shown?.items.find((each) => each.key === placement.key)
+      if (item !== undefined) didNotMove(item)
       return false
     }
-    if (!navigator.onLine) {
-      offlineNotice(
-        `${item.repo}#${item.number} takes its place in the plan once you are back online.`,
-      )
-    }
-    place.mutate(write)
+    sendPlacement(made)
     return true
+  }
+
+  /**
+   * Queues a placement behind the organization's other writes; the plan shows it at once where it
+   * can, and a refusal puts the issue back. Retry names its issue, so it goes whether or not the
+   * plan lists it, and the server decides.
+   */
+  const sendPlacement = (made: IssuePlacement) => {
+    const { repo, number } = made.shown
+    if (!navigator.onLine) {
+      offlineNotice(`${repo}#${number} takes its place in the plan once you are back online.`)
+    }
+    place.mutate(madePlacement(made, pendingWrites(queryClient, org)))
   }
 
   /**

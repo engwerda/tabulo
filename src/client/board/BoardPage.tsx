@@ -96,7 +96,18 @@ import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
 import { useColumnsInUse, useHeldBoard } from "./use-held-board.ts"
 import { useOrgViews } from "./use-org-views.ts"
-import { madeCreate, madeMove, movedAgain, retryMove, undoMove, writtenKey } from "./writes.ts"
+import {
+  boardMove,
+  type IssueMove,
+  issueMove,
+  madeCreate,
+  madeMove,
+  movedAgain,
+  retryMove,
+  seenFrom,
+  undoMove,
+  writtenKey,
+} from "./writes.ts"
 
 const REFRESH_MS = 60_000
 const WAITING = "Changes waiting"
@@ -378,27 +389,27 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       // Undo puts the card back where the server says it was.
       const offered = write.undoing
         ? null
-        : { label: "Undo", run: () => startUndo(undoMove(card.key, was), card) }
+        : { label: "Undo", run: () => startUndo(issueMove(write, card, undoMove(card.key, was))) }
       const notice = movedNotice(answer, write, columnTitle, offered)
       if (notice !== null) toast(notice)
     },
     onError: (error, write) => {
       // A later move of the card, made on top of this one, is not sent now; its notice tells.
       if (movedAgain(write, pendingWrites(queryClient, org))) return
-      const cardMove = retryMove(write, orgQueue(queryClient, org).created)
+      const again = retryMove(write, error, orgQueue(queryClient, org).created)
       const retry = {
         label: "Retry",
-        run: () => (write.undoing ? startUndo(cardMove, write) : startMove(cardMove)),
+        run: () => (write.undoing ? startUndo(again) : sendMove(again, false)),
       }
       toast(moveFailedNotice(error, write, columnTitle, retry))
     },
   })
 
-  /** Moves a card and offers to put it back where it was, unless the move is an Undo. */
-  const startMove = (cardMove: CardMove, undoing = false) => {
+  /** Moves a card the board shows, from a drag, its menu, or its panel. */
+  const startMove = (cardMove: CardMove) => {
     const current = boardNow()
-    const card = current?.cards.find((candidate) => candidate.key === cardMove.key)
-    if (current === undefined || card === undefined) {
+    const made = current === undefined ? undefined : boardMove(current, cardMove)
+    if (made === undefined) {
       const gone = shownBoard.current?.cards.find((candidate) => candidate.key === cardMove.key)
       if (gone !== undefined) {
         land()
@@ -415,36 +426,41 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       }
       return
     }
-    // The column as the person sees it, so the server refuses a move made on a held layout that
-    // is out of date.
-    const fromColumn =
-      shownBoard.current?.cards.find((candidate) => candidate.key === card.key)?.column ??
-      card.column
-    if (!navigator.onLine) {
-      offlineNotice(`${card.repo}#${card.number} moves in Forgejo once you are back online.`)
-    }
-    const write = madeMove(current, cardMove, {
-      ahead: pendingWrites(queryClient, org),
-      undoing,
-      madeAt: new Date().toISOString(),
-      shownColumn: fromColumn,
-    })
-    // The queued move shows in the same render that ends the drag, so the dropped card's overlay
-    // settles into its new place rather than flying back to the old one.
-    if (write !== undefined) move.mutate(write)
+    sendMove(made, false)
   }
 
   /**
-   * Undo, or its Retry, of a move of the card `about` names. It goes only once no write of the
-   * organization is pending, since the board can show where the rank it names lands only among
-   * ranks the server has stored; until then the notice says so and offers it again.
+   * Sends a move, and offers to put the card back where it was unless the move is an Undo. It
+   * goes from the column the member sees the card in, so the server refuses a move made on a held
+   * layout that is out of date (`seenFrom`). Undo and Retry name their issue, so they go whether
+   * or not the board shows the card, and the server decides; the answer lands as any answer does.
    */
-  const startUndo = (undo: CardMove, about: { readonly repo: string; readonly number: number }) =>
+  const sendMove = (made: IssueMove, undoing: boolean) => {
+    if (!navigator.onLine) {
+      offlineNotice(`${made.repo}#${made.number} moves in Forgejo once you are back online.`)
+    }
+    // The queued move shows in the same render that ends the drag, so the dropped card's overlay
+    // settles into its new place rather than flying back to the old one.
+    move.mutate(
+      madeMove(seenFrom(made, [shownBoard.current, boardNow()]), {
+        ahead: pendingWrites(queryClient, org),
+        undoing,
+        madeAt: new Date().toISOString(),
+      }),
+    )
+  }
+
+  /**
+   * Undo, or its Retry, of a move. It goes only once no write of the organization is pending,
+   * since the board can show where the rank it names lands only among ranks the server has
+   * stored; until then the notice says so and offers it again.
+   */
+  const startUndo = (undo: IssueMove) =>
     undoWhenSaved(
       queryClient,
       org,
-      () => startMove(undo, true),
-      (again) => stillSaving({ label: "Undo", run: again }, aboutCard(about), navigator.onLine),
+      () => sendMove(undo, true),
+      (again) => stillSaving({ label: "Undo", run: again }, aboutCard(undo), navigator.onLine),
     )
 
   /**

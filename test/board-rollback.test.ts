@@ -9,6 +9,7 @@ import {
 } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
+  boardMove,
   type MoveSkipped,
   type MoveWrite,
   madeCreate,
@@ -92,13 +93,9 @@ const writeOn = (
   cardMove: CardMove,
   made: { readonly ahead?: ReadonlyArray<OrgWrite>; readonly undoing?: boolean } = {},
 ): MoveWrite => {
-  const write = madeMove(board, cardMove, {
-    ahead: made.ahead ?? [],
-    undoing: made.undoing ?? false,
-    madeAt: NOW,
-  })
-  if (write === undefined) throw new Error(`${board.board.id} does not show ${cardMove.key}`)
-  return write
+  const move = boardMove(board, cardMove)
+  if (move === undefined) throw new Error(`${board.board.id} does not show ${cardMove.key}`)
+  return madeMove(move, { ahead: made.ahead ?? [], undoing: made.undoing ?? false, madeAt: NOW })
 }
 
 /** `board` as it shows with `writes`, made on it, on their way. */

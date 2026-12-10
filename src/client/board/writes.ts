@@ -1,5 +1,6 @@
 import type {
   Board,
+  BoardCard,
   CreateCardRequest,
   MoveCardRequest,
   MoveCardResult,
@@ -104,37 +105,68 @@ export type MoveWrite = {
 }
 
 /**
- * The move a member makes on `board`, which shows the writes on their way, of which `ahead` lists
- * the organization's. `shownColumn` is the column the member sees the card in, which a held board
- * may keep from before someone else moved it, so the server refuses a move made on a layout that
- * is out of date. Undefined when the board does not show the card, or shows a new issue that has
- * no number yet.
+ * What a move names: the board it is made on, the issue, the column the member saw the card in,
+ * and where it goes. Undo and Retry make theirs from what their notice names, never from what the
+ * board shows, so they go whether or not the board shows the card, and the server decides.
  */
-export const madeMove = (
-  board: Board,
+export type IssueMove = Pick<
+  MoveWrite,
+  "org" | "board" | "repo" | "number" | "fromColumn" | "cardMove"
+>
+
+/** The move `cardMove` of `card` on the board `on`, from the column `card` is in. */
+export const issueMove = (
+  on: { readonly org: string; readonly board: string },
+  card: Pick<BoardCard, "repo" | "number" | "column">,
   cardMove: CardMove,
+): IssueMove => ({
+  org: on.org,
+  board: on.board,
+  repo: card.repo,
+  number: card.number,
+  fromColumn: card.column,
+  cardMove,
+})
+
+/**
+ * The move a member makes of a card `board` shows, which shows the writes on their way. Undefined
+ * when the board does not show the card, or shows a new issue that has no number yet.
+ */
+export const boardMove = (board: Board, cardMove: CardMove): IssueMove | undefined => {
+  const card = board.cards.find((each) => each.key === cardMove.key)
+  if (card === undefined || isNewIssue(card.key)) return undefined
+  return issueMove({ org: board.org, board: board.board.id }, card, cardMove)
+}
+
+/**
+ * `move` from the column the first of `boards` that shows the card has it in: the board as the
+ * member sees it, which a hold may keep from before someone else moved the card, so the server
+ * refuses a move made on a layout that is out of date. `move` itself when none shows the card, as
+ * for Undo or Retry of an issue whose repository failed to list.
+ */
+export const seenFrom = (move: IssueMove, boards: ReadonlyArray<Board | undefined>): IssueMove => {
+  for (const board of boards) {
+    const card = board?.cards.find((each) => each.key === move.cardMove.key)
+    if (card !== undefined) return { ...move, fromColumn: card.column }
+  }
+  return move
+}
+
+/** The move a member makes while the organization's writes `ahead` are on their way. */
+export const madeMove = (
+  move: IssueMove,
   made: {
     readonly ahead: ReadonlyArray<OrgWrite>
     readonly undoing: boolean
     readonly madeAt: string
-    readonly shownColumn?: string | undefined
   },
-): MoveWrite | undefined => {
-  const card = board.cards.find((each) => each.key === cardMove.key)
-  if (card === undefined || isNewIssue(card.key)) return undefined
-  return {
-    _tag: "Move",
-    org: board.org,
-    board: board.board.id,
-    repo: card.repo,
-    number: card.number,
-    fromColumn: made.shownColumn ?? card.column,
-    cardMove,
-    madeAt: made.madeAt,
-    undoing: made.undoing,
-    ahead: made.ahead,
-  }
-}
+): MoveWrite => ({
+  _tag: "Move",
+  ...move,
+  madeAt: made.madeAt,
+  undoing: made.undoing,
+  ahead: made.ahead,
+})
 
 /** The member's moves of the same card that were on their way when `write` was made. */
 const earlierMoves = (write: MoveWrite) =>
@@ -256,21 +288,30 @@ export const placedAgain = (write: PlaceWrite, pending: ReadonlyArray<OrgWrite>)
   )
 
 /**
- * The placement a member makes on `plan`, which shows the writes on their way, of which `ahead`
- * lists the organization's. Undefined when the plan does not list the issue, the issue is new and
- * has no number yet, or the placement does not fit the plan as the member sees it.
+ * What a placement names: the board whose plan it is made on, the issue as the member saw it, and
+ * where it goes. Retry makes its own from the failed placement, never from what the plan shows,
+ * so it goes whether or not the plan lists the issue, and the server decides.
  */
-export const madePlacement = (
-  plan: Plan,
-  placement: Placement,
-  ahead: ReadonlyArray<OrgWrite>,
-): PlaceWrite | undefined => {
+export type IssuePlacement = Pick<PlaceWrite, "org" | "board" | "shown" | "placement">
+
+/**
+ * The placement a member makes on `plan`, which shows the writes on their way. Undefined when the
+ * plan does not list the issue, the issue is new and has no number yet, or the placement does not
+ * fit the plan as the member sees it.
+ */
+export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement | undefined => {
   const shown = plan.items.find((item) => item.key === placement.key)
   if (shown === undefined || isNewIssue(shown.key) || resolvePlace(plan, placement) === undefined) {
     return undefined
   }
-  return { _tag: "Place", org: plan.org, board: plan.board.id, placement, shown, ahead }
+  return { org: plan.org, board: plan.board.id, shown, placement }
 }
+
+/** The placement a member makes while the organization's writes `ahead` are on their way. */
+export const madePlacement = (
+  placement: IssuePlacement,
+  ahead: ReadonlyArray<OrgWrite>,
+): PlaceWrite => ({ _tag: "Place", ...placement, ahead })
 
 /** `write` naming the keys new issues got, where it was dropped beside one before it had one. */
 const savedPlacement = (write: PlaceWrite, created: ReadonlyMap<string, string>): PlaceWrite => {
@@ -302,17 +343,28 @@ export const sentPlacement = (
 
 /**
  * What Retry of a failed move makes again: the member's move, beside the issues it was sent beside,
- * a new issue under the key the server gave it (`created`). Made as the move fails, since the queue
- * lets go of those keys once no write is pending.
+ * a new issue under the key the server gave it (`created`), from the column it went from. A move
+ * that was not sent after an earlier move of its card failed goes from where that move found the
+ * card. Made as the move fails, since the queue lets go of those keys once no write is pending.
  */
-export const retryMove = (write: MoveWrite, created: ReadonlyMap<string, string>): CardMove =>
-  savedMove(write, created).cardMove
+export const retryMove = (
+  write: MoveWrite,
+  error: Error,
+  created: ReadonlyMap<string, string>,
+): IssueMove => {
+  const { org, board, repo, number, cardMove } = savedMove(write, created)
+  const from = sentMove(error instanceof MoveSkipped ? error.after : write, created).fromColumn
+  return { org, board, repo, number, fromColumn: from, cardMove }
+}
 
 /** What Retry of a failed placement makes again, as `retryMove` does for a move. */
 export const retryPlacement = (
   write: PlaceWrite,
   created: ReadonlyMap<string, string>,
-): Placement => savedPlacement(write, created).placement
+): IssuePlacement => {
+  const { org, board, shown, placement } = savedPlacement(write, created)
+  return { org, board, shown, placement }
+}
 
 /**
  * `write` as it shows once the new issues it was dropped beside have their keys: the projection

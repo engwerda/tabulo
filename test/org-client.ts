@@ -42,15 +42,20 @@ import {
   cardLanding,
 } from "../src/client/board/board-view.ts"
 import {
+  boardMove,
   type CreateWrite,
+  type IssueMove,
+  type IssuePlacement,
   type MoveWrite,
   madeCreate,
   madeMove,
   madePlacement,
   type OrgWrite,
   type PlaceWrite,
+  planPlacement,
   retryMove,
   retryPlacement,
+  seenFrom,
   writtenKey,
 } from "../src/client/board/writes.ts"
 import { type Placement, planQueryKey } from "../src/client/plan/plan-view.ts"
@@ -308,14 +313,14 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
 
   // What each failed move's or placement's Retry makes again, as its page's notice offers it.
-  const moveRetries = new Map<MoveWrite, CardMove>()
-  const placeRetries = new Map<PlaceWrite, Placement>()
+  const moveRetries = new Map<MoveWrite, IssueMove>()
+  const placeRetries = new Map<PlaceWrite, IssuePlacement>()
   const reads = { board: fetchBoard, plan: fetchPlan }
   const moves = {
     ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), reads),
     onSuccess: ({ card }: MoveCardResult) => storeBoardCard(queryClient, org, card),
-    onError: (_: Error, write: MoveWrite) =>
-      moveRetries.set(write, retryMove(write, orgQueue(queryClient, org).created)),
+    onError: (error: Error, write: MoveWrite) =>
+      moveRetries.set(write, retryMove(write, error, orgQueue(queryClient, org).created)),
   }
   const placements = {
     ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult)),
@@ -348,15 +353,25 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     return shown
   }
 
+  /**
+   * `issueMove` queued behind the writes on their way, from the column its board shows the card
+   * in, or the one it names when the board does not show the card, as the board sends it.
+   */
+  const send = (issueMove: IssueMove, undoing: boolean): MoveWrite =>
+    enqueue(
+      moves,
+      madeMove(seenFrom(issueMove, [views().boards.get(issueMove.board)]), {
+        ahead: pendingWrites(queryClient, org),
+        undoing,
+        madeAt: MADE_AT,
+      }),
+    )
+
   /** A move made on `board` as it shows now, queued behind the writes on their way. */
-  const move = (board: string, cardMove: CardMove, undoing = false): MoveWrite => {
-    const write = madeMove(shownBoard(board), cardMove, {
-      ahead: pendingWrites(queryClient, org),
-      undoing,
-      madeAt: MADE_AT,
-    })
-    if (write === undefined) throw new Error(`board ${board} does not show ${cardMove.key}`)
-    return enqueue(moves, write)
+  const move = (board: string, cardMove: CardMove): MoveWrite => {
+    const issueMove = boardMove(shownBoard(board), cardMove)
+    if (issueMove === undefined) throw new Error(`board ${board} does not show ${cardMove.key}`)
+    return send(issueMove, false)
   }
 
   /**
@@ -373,46 +388,44 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
 
   /**
-   * Undo of a move, as the board starts it: once no write of the organization is pending, on
-   * `board` if it is cached and shows the card. Says whether it was made, waited, or found the card gone.
+   * Undo of a move, or its Retry, as the board starts it: once no write of the organization is
+   * pending, whether or not its board shows the card. Answers the Undo, or undefined when it waits.
    */
-  const undo = (board: string, cardMove: CardMove): "made" | "waited" | "gone" => {
-    let outcome: "made" | "waited" | "gone" = "waited"
+  const undo = (issueMove: IssueMove): MoveWrite | undefined => {
+    let made: MoveWrite | undefined
     undoWhenSaved(
       queryClient,
       org,
       () => {
-        const shown =
-          views()
-            .boards.get(board)
-            ?.cards.some((card) => card.key === cardMove.key) === true
-        if (shown) move(board, cardMove, true)
-        outcome = shown ? "made" : "gone"
+        made = send(issueMove, true)
       },
-      () => {
-        outcome = "waited"
-      },
+      () => {},
     )
-    return outcome
+    return made
   }
 
   /** A placement made on the plan of `board` as it shows now. */
   const place = (board: string, placement: Placement): PlaceWrite => {
     const shown = views().plans.get(board)
     if (shown === undefined) throw new Error(`the plan of ${board} is not cached`)
-    const write = madePlacement(shown, placement, pendingWrites(queryClient, org))
-    if (write === undefined) throw new Error(`the placement of ${placement.key} does not fit`)
-    return enqueue(placements, write)
+    const made = planPlacement(shown, placement)
+    if (made === undefined) throw new Error(`the placement of ${placement.key} does not fit`)
+    return enqueue(placements, madePlacement(made, pendingWrites(queryClient, org)))
   }
 
-  /** Retry of a move or placement that failed, made as its notice makes it, where it was made. */
-  const retry = (write: MoveWrite | PlaceWrite): OrgWrite => {
+  /**
+   * Retry of a move or placement that failed, made as its notice makes it, whether or not its
+   * board or plan shows the issue. Retry of an Undo waits as Undo does, and answers undefined.
+   */
+  const retry = (write: MoveWrite | PlaceWrite): OrgWrite | undefined => {
     if (write._tag === "Move") {
       const again = moveRetries.get(write)
-      if (again !== undefined) return move(write.board, again)
+      if (again !== undefined) return write.undoing ? undo(again) : send(again, false)
     } else {
       const again = placeRetries.get(write)
-      if (again !== undefined) return place(write.board, again)
+      if (again !== undefined) {
+        return enqueue(placements, madePlacement(again, pendingWrites(queryClient, org)))
+      }
     }
     throw new Error(`no Retry of ${writtenKey(write)} was offered`)
   }

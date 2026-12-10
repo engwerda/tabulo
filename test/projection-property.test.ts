@@ -3,7 +3,6 @@ import type { QueryClient } from "@tanstack/react-query"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import {
-  type CardMove,
   columnCards,
   everyBoardQueryKey,
   isNewIssue,
@@ -11,6 +10,8 @@ import {
 } from "../src/client/board/board-view.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
 import {
+  type IssueMove,
+  issueMove,
   MoveSkipped,
   type MoveWrite,
   NeighbourNotSaved,
@@ -621,7 +622,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
   const unplaced = new Set<OrgWrite>()
   type Offer = {
     readonly board: string
-    readonly undo: CardMove
+    readonly undo: IssueMove
     /** Where the server had the card before the move, unless someone else had changed it. */
     readonly was: Was | undefined
   }
@@ -1018,7 +1019,8 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       value.was !== undefined &&
       value.request?.fromColumn !== value.request?.toColumn
     ) {
-      offered.push({ board: write.board, undo: undoMove(value.card.key, value.was), was })
+      const undo = issueMove(write, value.card, undoMove(value.card.key, value.was))
+      offered.push({ board: write.board, undo, was })
       // Often the member clicks Undo on its notice, and the Undo goes.
       if (random(2) === 0) followUps.push(ROLL.undo, ROLL.step)
     }
@@ -1353,19 +1355,18 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       const offer = offered.splice(random(offered.length), 1)[0]
       if (offer === undefined) return
       const queued = client.queued().length
-      const outcome = client.undo(offer.board, offer.undo)
-      if (outcome === "waited") {
+      const write = client.undo(offer.undo)
+      if (write === undefined) {
         count("undo waited")
         expect(client.queued(), `event ${event}: Undo waits`).toHaveLength(queued)
         offered.push(offer)
-      } else if (outcome === "made") {
+      } else {
         count("undo")
-        const write = client.queued().at(-1) as OrgWrite
         aheadOf.set(write, [])
         madeAt.set(write, event)
         undoOf.set(write, offer)
-        madeOn(write, { kind: "board", board: offer.board }, offer.undo.key)
-        except = new Set([offer.undo.key])
+        madeOn(write, { kind: "board", board: offer.board }, offer.undo.cardMove.key)
+        except = new Set([offer.undo.cardMove.key])
       }
     }
     if (forced === undefined && offered.length > 0 && !writing && random(3) === 0) undoOne()
@@ -1389,24 +1390,19 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     } else if (roll < 41) {
       undoOne()
     } else if (roll < 44) {
-      // The member clicks Retry on the notice of a move or placement that failed.
+      // The member clicks Retry on the notice of a move or placement that failed. It goes whether
+      // or not its board or plan shows the issue, as after its repository failed to list.
       const write = failedWrites.splice(random(failedWrites.length), 1)[0]
       if (write !== undefined) {
         const key = writtenKey(write)
         const view = write._tag === "Move" ? "board" : "plan"
-        const shown =
-          view === "board"
-            ? client.views().boards.get(write.board)?.cards
-            : client.views().plans.get(write.board)?.items
-        if (shown?.some((card) => card.key === key)) {
-          try {
-            const retried = made(() => client.retry(write))
-            madeOn(retried, { kind: view, board: write.board }, key)
-            moved(key, "retry")
-          } catch (error) {
-            // A placement that no longer fits the plan is not made, and the page says so.
-            if (write._tag === "Move") throw error
-          }
+        const retried = made(() => client.retry(write))
+        if (retried === undefined) {
+          // Retry of an Undo waits, as Undo does, and its notice offers it again.
+          failedWrites.push(write)
+        } else {
+          madeOn(retried, { kind: view, board: write.board }, key)
+          moved(key, "retry")
         }
       }
     } else if (roll < 74) {
@@ -1532,6 +1528,32 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     }
   }
 
+  /**
+   * The issues someone else changed whose column and rank as the server has them now only cached
+   * reads of deleted boards hold.
+   */
+  const forgottenChanges = async () => {
+    const now = new Map<string, string>()
+    for (const id of boards.filter((each) => !deleted.has(each))) {
+      const read = [...(await client.fetchBoard(id)).cards, ...(await client.fetchPlan(id)).items]
+      for (const card of read) now.set(card.key, `${card.column} ${card.plan?.rank ?? "-"}`)
+    }
+    const holding = (key: string) =>
+      client.queryClient
+        .getQueryCache()
+        .findAll({ queryKey: everyBoardQueryKey("acme") })
+        .flatMap(({ queryKey, state }) => {
+          const data = state.data as { cards?: Array<BoardCard>; items?: Array<BoardCard> }
+          const card = (data?.cards ?? data?.items)?.find((each) => each.key === key)
+          const facts = card === undefined ? null : `${card.column} ${card.plan?.rank ?? "-"}`
+          return facts !== null && facts === now.get(key) ? [String(queryKey.at(-1))] : []
+        })
+    return [...changedAt.keys()].filter((key) => {
+      const boardsHolding = holding(key)
+      return boardsHolding.length > 0 && boardsHolding.every((board) => deleted.has(board))
+    })
+  }
+
   // Once the last write ends, every board and plan holds what the server has, but for issues
   // someone else changed that no read has shown yet; and once the reads land, those too.
   const expectSaved = async (
@@ -1561,9 +1583,15 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
           ...(await client.fetchBoard("default")).cards,
           ...(await client.fetchPlan("default")).items,
         ].flatMap((card) => (card.repo === gained ? [card.key] : []))
+  // A change of someone else's that only reads of a board deleted since had brought shows nowhere
+  // until a page reads again: the pages drop a gone board's reads, and the others show the issue
+  // as their older reads have it.
+  const forgotten = await forgottenChanges()
   // A board whose settings someone else changed shows them once a page reads it.
-  await expectSaved(new Set([...foreign, ...missing, ...unread]), "after the last write", (view) =>
-    settingsChanged.has(view.board),
+  await expectSaved(
+    new Set([...foreign, ...missing, ...unread, ...forgotten]),
+    "after the last write",
+    (view) => settingsChanged.has(view.board),
   )
   // The reads in flight land, and every page reads again within seconds. A page's first read is
   // not started again, so it may have answered before someone else's change.
