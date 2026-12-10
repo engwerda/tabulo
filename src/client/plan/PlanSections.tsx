@@ -283,12 +283,6 @@ export const PlanSections = ({
       setLastFocused((last) => ({ ...last, [list]: key }))
     }
   }
-  const stopOf = (list: PlanListId) =>
-    tabStop(
-      shownKeys(list).filter((key) => !isNewIssue(key)),
-      lastFocused[list] ?? null,
-    )
-
   const describe = (id: UniqueIdentifier) => {
     const item = itemsByKey.get(String(id))
     return item === undefined ? "the issue" : `${item.repo}#${item.number} ${item.title}`
@@ -431,7 +425,13 @@ export const PlanSections = ({
     )
   }
 
-  const row = (item: PlanItem, list: PlanListId, index: number, count: number) =>
+  const row = (
+    item: PlanItem,
+    list: PlanListId,
+    index: number,
+    count: number,
+    stop: string | undefined,
+  ) =>
     isNewIssue(item.key) ? (
       <NewIssueRow
         key={item.key}
@@ -454,7 +454,7 @@ export const PlanSections = ({
         selected={selectedKey === item.key}
         saving={saving.has(item.key)}
         landed={landed === item.key}
-        tabbable={stopOf(list) === item.key}
+        tabbable={stop === item.key}
         actions={actions}
       />
     )
@@ -463,6 +463,11 @@ export const PlanSections = ({
   const listRows = (list: PlanListId, empty: ReactNode, className = "") => {
     const keys = shownKeys(list)
     const rows = keys.flatMap((key) => itemsByKey.get(key) ?? [])
+    // The row Tab enters the list on: the one focused last, or the first.
+    const stop = tabStop(
+      keys.filter((key) => !isNewIssue(key)),
+      lastFocused[list] ?? null,
+    )
     return (
       <SortableContext items={[...keys]} strategy={verticalListSortingStrategy}>
         <ul
@@ -477,7 +482,7 @@ export const PlanSections = ({
         >
           {rows.length === 0
             ? empty
-            : rows.map((item, index) => row(item, list, index, rows.length))}
+            : rows.map((item, index) => row(item, list, index, rows.length, stop))}
         </ul>
       </SortableContext>
     )

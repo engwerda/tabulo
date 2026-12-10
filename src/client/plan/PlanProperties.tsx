@@ -292,10 +292,13 @@ const PointsPicker = ({ points, fresh, estimating, said, onEstimate }: PointsPic
  */
 const SprintPicker = ({
   sprint,
+  fresh,
   sprints,
   onSprint,
 }: {
   sprint: number | null
+  /** The issue is New, so None puts it in the backlog, and no choice is the one it has. */
+  fresh: boolean
   sprints: ReadonlyArray<Sprint>
   onSprint: (sprint: number | null) => void
 }) => {
@@ -324,10 +327,10 @@ const SprintPicker = ({
           {[null, ...choices].map((choice) => (
             <MenuOption
               key={choice?.id ?? "none"}
-              selected={(choice?.id ?? null) === sprint}
+              selected={!fresh && (choice?.id ?? null) === sprint}
               onSelect={() => {
                 close()
-                if ((choice?.id ?? null) !== sprint) onSprint(choice?.id ?? null)
+                if (fresh || (choice?.id ?? null) !== sprint) onSprint(choice?.id ?? null)
               }}
             >
               {choice === null ? (
@@ -399,7 +402,7 @@ export const PlanProperties = ({
     {(sprint !== null || sprints.length > 0) && (
       <Property name="Sprint">
         {movable ? (
-          <SprintPicker sprint={sprint} sprints={sprints} onSprint={onSprint} />
+          <SprintPicker sprint={sprint} fresh={fresh} sprints={sprints} onSprint={onSprint} />
         ) : (
           <span className="block px-1.5 py-1">
             <SprintValue sprint={sprints.find((each) => each.id === sprint)} />

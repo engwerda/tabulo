@@ -16,7 +16,10 @@ export const PLAN_SHORTCUTS: ReadonlyArray<ShortcutSection> = [
       { keys: ["↵"], label: "Open the issue's preview" },
       { keys: ["."], label: "Open the issue's menu" },
       { keys: ["Space"], label: "Pick the issue up, then drop it" },
-      { keys: ["←", "↑", "↓", "→"], label: "Move a picked-up issue into or within the backlog" },
+      {
+        keys: ["←", "↑", "↓", "→"],
+        label: "Move a picked-up issue within its list, or between the sprints and the backlog",
+      },
       { keys: ["Esc"], label: "Cancel a move" },
     ],
   },
