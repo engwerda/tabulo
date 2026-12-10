@@ -15,6 +15,7 @@ import {
   type RankedKey,
   rankOrder,
 } from "../../shared/card-order.ts"
+import { listedSince } from "../../shared/closed-window.ts"
 import { boardWriteKey, everyBoardQueryKey, readsRepo, withAnswers } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
@@ -326,13 +327,14 @@ export const placedPlan = (plan: Plan, result: PlanResult): Plan =>
 /**
  * Whether the plan lists `card` as a board move or new issue answers it: the plan lists the open
  * issues of its board's repositories whose read did not fail, and the closed ones of its planned
- * and active sprints. A board shows a closed card only within its Done window, which is the
- * window the plan lists a sprint's closed issues in, so an answer never names one closed before.
+ * and active sprints closed within the window of its read (`listedSince`).
  */
 export const listsCard = (plan: Plan, card: BoardCard) =>
   readsRepo(plan, card.repo) &&
   (card.state !== "closed" ||
-    (card.plan?.sprint != null && plan.sprints.some((sprint) => sprint.id === card.plan?.sprint)))
+    (card.plan?.sprint != null &&
+      plan.sprints.some((sprint) => sprint.id === card.plan?.sprint) &&
+      listedSince(card, plan.closedSince)))
 
 /**
  * The plan with each of `cards`, by key, as a board move or new issue answered it, or for a move

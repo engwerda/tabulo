@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
+import { planLists, sprintProgress } from "../src/client/plan/plan-view.ts"
 import type { Plan, Sprint } from "../src/shared/api.ts"
 import { acme, boardRepo } from "./fixtures.ts"
 import {
@@ -429,6 +430,68 @@ describe("GET /api/plan with sprints", () => {
     // An issue closed without a sprint stays off the plan, as before.
     expect(answer.items.map((item) => item.key)).not.toContain("acme/api#3")
     expect(answer.unlisted).toEqual({ [sprint.id]: 1 })
+  })
+
+  it("lists the active sprint's issues closed since its first day, before the Done window", async () => {
+    const { get, post, forgejo } = await session()
+    // Today is 2026-11-07: the sprint started 20 days ago, and the Done window holds 14 days.
+    const sprint = await addSprint(post, { startsOn: "2026-10-18", endsOn: "2026-11-13" })
+    await sprintOf(await post("/api/sprints/start", { org: "acme", sprint: sprint.id, version: 1 }))
+    await placeInto(post, "api", 1, sprint.id)
+    for (const number of [1, 2]) {
+      Object.assign(forgejo.issue("acme", "api", number) ?? {}, {
+        state: "closed",
+        closed_at: "2026-10-20T09:00:00Z",
+        updated_at: "2026-10-20T09:00:00Z",
+      })
+    }
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    expect(answer.items.find((item) => item.key === "acme/api#1")).toMatchObject({
+      state: "closed",
+      plan: { sprint: sprint.id },
+    })
+    expect(sprintProgress(planLists(answer).active?.items ?? []).issues).toEqual({
+      done: 1,
+      total: 1,
+    })
+    // An issue closed outside a sprint stays off the plan, however recently.
+    expect(answer.items.map((item) => item.key)).not.toContain("acme/api#2")
+    expect(answer.unlisted).toEqual({ [sprint.id]: 0 })
+  })
+
+  it("reads closed issues back at most 90 days for a sprint that started before", async () => {
+    const { get, post, forgejo } = await session()
+    const sprint = await addSprint(post, { startsOn: "2026-01-05", endsOn: "2026-12-18" })
+    await sprintOf(await post("/api/sprints/start", { org: "acme", sprint: sprint.id, version: 1 }))
+    await placeInto(post, "api", 1, sprint.id)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, {
+      state: "closed",
+      closed_at: "2026-08-01T09:00:00Z",
+      updated_at: "2026-08-01T09:00:00Z",
+    })
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    const since = forgejo.requests
+      .filter(({ query }) => query.get("state") === "closed")
+      .map(({ query }) => query.get("since"))
+    expect(new Set(since)).toEqual(new Set(["2026-08-09T09:00:00.000Z"]))
+    expect(answer.items.map((item) => item.key)).not.toContain("acme/api#1")
+    expect(answer.unlisted).toEqual({ [sprint.id]: 1 })
+  })
+
+  it("reads closed issues back to the Done window while no sprint of the board is active", async () => {
+    const { get, post, forgejo } = await session()
+    await addSprint(post, { startsOn: "2026-10-18", endsOn: "2026-11-13" })
+
+    await plan(await get("/api/plan?org=acme"))
+
+    const since = forgejo.requests
+      .filter(({ query }) => query.get("state") === "closed")
+      .map(({ query }) => query.get("since"))
+    expect(new Set(since)).toEqual(new Set(["2026-10-24T09:00:00.000Z"]))
   })
 
   it("reads closed issues only for a board with a sprint", async () => {

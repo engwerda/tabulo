@@ -424,7 +424,7 @@ describe("a board once the server answers a save of its settings", () => {
     comments: 0,
     createdAt: "2026-11-01T00:00:00Z",
     updatedAt: "2026-11-01T00:00:00Z",
-    closedAt: null,
+    closedAt: column === "done" ? "2026-11-01T00:00:00Z" : null,
     column,
     plan: null,
     readOnlyReason: null,
@@ -438,6 +438,7 @@ describe("a board once the server answers a save of its settings", () => {
     allColumns: [TODO, PROGRESS, REVIEW, DONE],
     cards: [card("1", "todo"), card("2", "done"), card("3", "Status/Review", "mobile")],
     failedRepos: [{ repo: "docs", message: "Forgejo answered 500" }],
+    closedSince: "2026-10-24T09:00:00.000Z",
   }
   /**
    * `read` as every view shows it once the server answered a save with `answer`, which came after
@@ -531,6 +532,7 @@ describe("withColumnOrder", () => {
     allColumns: [TODO, PROGRESS, REVIEW, DONE],
     cards: [],
     failedRepos: [],
+    closedSince: "2026-10-24T09:00:00.000Z",
   }
 
   it("orders every column and keeps showing the same ones", () => {

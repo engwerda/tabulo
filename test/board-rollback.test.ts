@@ -79,6 +79,7 @@ const loaded: Board = {
     card(4, "done", "a3"),
   ],
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 }
 
 const find = (board: Board | undefined, number: number) => {
@@ -453,6 +454,7 @@ describe("a card the server answers, or a move on its way places", () => {
       items: [],
       unlisted: {},
       failedRepos: failed.failedRepos,
+      closedSince: "2026-10-24T09:00:00.000Z",
     }
     expect(withBoardCard(plan, web)).toBe(plan)
     expect(withBoardCard({ ...plan, failedRepos: [] }, web).items).toEqual([web])
@@ -472,6 +474,7 @@ describe("two reads that disagree on a card's plan", () => {
       items: later.cards.filter((each) => each.state === "open"),
       unlisted: {},
       failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
     }
     const reads = (boardReadAt: number) => ({
       boards: new Map([[loaded.board.id, { data: loaded, readAt: boardReadAt }]]),
@@ -504,6 +507,7 @@ describe("two reads that disagree on a card's plan", () => {
       items: later.cards.filter((each) => each.state === "open"),
       unlisted: {},
       failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
     }
     const reads = {
       boards: new Map([[loaded.board.id, { data: loaded, readAt: 1 }]]),

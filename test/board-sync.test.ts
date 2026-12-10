@@ -259,6 +259,7 @@ const boardOf = (cards: ReadonlyArray<BoardCard>): Board => ({
   allColumns: [TODO, BLOCKED],
   cards,
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 })
 
 const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
@@ -270,6 +271,7 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   items,
   unlisted: {},
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 })
 
 const rankIn = (cards: ReadonlyArray<BoardCard> | undefined, number: number) =>

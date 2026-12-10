@@ -68,6 +68,7 @@ const held: Board = {
     card(4, "done", "a0"),
   ],
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 }
 
 const change = (board: Board, number: number, fields: Partial<BoardCard>): Board => ({
@@ -174,6 +175,7 @@ describe("heldBoard while someone uses the board", () => {
       board: { ...held.board, name: "Design team", version: 5 },
       viewerCanArrange: false,
       failedRepos: [{ repo: "web", message: "Forgejo answered 500" }],
+      closedSince: "2026-10-24T09:00:00.000Z",
     }
     const shown = heldBoard(held, live, anyCard)
     expect(shown.board).toEqual({ ...held.board, name: "Design team", version: 5 })

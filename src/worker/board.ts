@@ -22,6 +22,7 @@ import type {
 } from "../shared/api.ts"
 import { MAX_REPOS } from "../shared/api.ts"
 import { compareCardOrder } from "../shared/card-order.ts"
+import { listedSince } from "../shared/closed-window.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -176,9 +177,26 @@ export const doneWindowStart = Effect.gen(function* () {
   return (yield* Clock.currentTimeMillis) - settings.doneDays * DAY_MS
 })
 
-/** Whether a board shows the issue: open, or closed since `windowStart`. */
+/** How many days back at most a plan lists its sprints' closed issues. */
+const MAX_SPRINT_WINDOW_DAYS = 90
+
+/**
+ * Since when a board's plan lists the closed issues of its planned and active sprints, in epoch
+ * milliseconds, given the board's active sprint: the earlier of the Done window's start and the
+ * active sprint's first day (UTC), so the sprint's finished work stays in it, though never more
+ * than 90 days back, so a sprint with a wrong year does not list a year of closed issues.
+ */
+export const sprintWindowStart = (active: { readonly startsOn: string } | undefined) =>
+  Effect.gen(function* () {
+    const done = yield* doneWindowStart
+    if (active === undefined) return done
+    const oldest = (yield* Clock.currentTimeMillis) - MAX_SPRINT_WINDOW_DAYS * DAY_MS
+    return Math.min(done, Math.max(Date.parse(`${active.startsOn}T00:00:00Z`), oldest))
+  })
+
+/** Whether a board shows the issue: open, or closed since `windowStart` (`listedSince`). */
 export const shownSince = (windowStart: number) => (issue: ForgejoRepoIssue) =>
-  issue.state === "open" || (issue.closed_at !== null && Date.parse(issue.closed_at) >= windowStart)
+  listedSince({ state: issue.state, closedAt: issue.closed_at }, windowStart)
 
 /** The issue as a plan names it: its repository's Forgejo id, which a rename keeps, and its number. */
 export const planIssueOf = (issue: ForgejoRepoIssue): PlanIssue => ({
@@ -547,6 +565,7 @@ export const loadBoard = (
       allColumns: layout.columns,
       cards: cards.sort(compareCardOrder),
       failedRepos,
+      closedSince: updatedSince,
     } satisfies Board
   })
 

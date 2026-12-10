@@ -89,14 +89,19 @@ export const boardTakes = (opened: OpenedBoard, repo: string, column?: BoardColu
 export type PlannedList =
   | { readonly _tag: "Column"; readonly column: string }
   | { readonly _tag: "Backlog" }
-  | { readonly _tag: "Sprint"; readonly sprint: SprintId }
+  | {
+      readonly _tag: "Sprint"
+      readonly sprint: SprintId
+      /** Since when the sprint's board lists its closed issues (`sprintWindowStart`). */
+      readonly closedSince: number
+    }
 
 /**
  * The planned issue at `end` of `list` on the board, as the user reads the board now, leaving out
  * `moved`: in a column, the issues the board shows there, those closed within the Done window in
  * Done, whatever their sprint; in the backlog, the open issues whose plan is in no sprint; in a
- * sprint, its open issues and those closed within the Done window, as the board's plan lists
- * them. Null when the list has no planned issue. A repository of the board whose listing fails or
+ * sprint, its open issues and those closed since the list's `closedSince`, as the board's plan
+ * lists them. Null when the list has no planned issue. A repository of the board whose listing fails or
  * is cut short answers BoardReadFailed, since the end may be among its issues; repositories the
  * user cannot read do not count.
  */
@@ -109,7 +114,7 @@ export const plannedEnd = (
   moved: PlanIssue | null,
 ) =>
   Effect.gen(function* () {
-    const windowStart = yield* doneWindowStart
+    const windowStart = list._tag === "Sprint" ? list.closedSince : yield* doneWindowStart
     const withClosed =
       (list._tag === "Column" && list.column === DONE.key) || list._tag === "Sprint"
     const results = yield* readBoardRepos(

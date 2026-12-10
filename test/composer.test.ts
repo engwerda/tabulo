@@ -47,6 +47,7 @@ const boardShowing = (
   allColumns: [TODO, BLOCKED, DONE],
   cards: [],
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 })
 
 const failedCreate = madeCreate(

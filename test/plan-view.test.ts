@@ -49,7 +49,7 @@ import {
   uncontradicted,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
-import type { CardPlan, Plan, PlanItem, Sprint } from "../src/shared/api.ts"
+import type { Board, CardPlan, Plan, PlanItem, Sprint } from "../src/shared/api.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const planned = (rank: string, rest: Partial<CardPlan> = {}): CardPlan => ({
@@ -101,6 +101,7 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   items,
   unlisted: {},
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 })
 
 const keys = (items: ReadonlyArray<{ readonly key: string }>) => items.map((each) => each.key)
@@ -930,6 +931,41 @@ describe("sprints on the Plan page", () => {
     expect(renamed.sprints.find((each) => each.id === 2)).toMatchObject({ ...fields, version: 2 })
     expect(stale).toEqual(sprinted)
     expect(started).toEqual(sprinted)
+  })
+
+  it("shows an issue the active sprint closed before the board's Done window only on the plan", () => {
+    // The plan lists closed sprint issues back to the active sprint's first day, the board only
+    // those of its Done window, so a newer board read that leaves #7 out does not mean it went.
+    const early = { ...closed(7, planned("a0", { sprint: 1 })), closedAt: "2026-10-20T09:00:00Z" }
+    const read: Plan = {
+      ...sprinted,
+      items: sprinted.items.map((each) => (each.number === 7 ? early : each)),
+      closedSince: "2026-10-18T00:00:00.000Z",
+    }
+    const board: Board = {
+      org: "acme",
+      board: read.board,
+      viewerCanArrange: true,
+      columns: read.columns,
+      allColumns: read.columns,
+      cards: read.items.filter((each) => each.number !== 7 && each.number !== 4),
+      failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
+    }
+
+    const views = project(
+      {
+        boards: new Map([["default", { data: board, readAt: 2 }]]),
+        plans: new Map([["default", { data: read, readAt: 1 }]]),
+        saved: new Map(),
+      },
+      NO_WRITES,
+    )
+
+    expect(numbers(planLists(views.plans.get("default") as Plan).active?.items ?? [])).toEqual([
+      7, 1,
+    ])
+    expect(views.boards.get("default")?.cards.map((each) => each.number)).not.toContain(7)
   })
 
   it("returns a deleted sprint's issues to the backlog at their ranks and drops its closed ones", () => {

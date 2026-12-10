@@ -11,7 +11,6 @@ import {
   BoardConfig,
   boardRepos,
   cardKey,
-  doneWindowStart,
   type OpenedBoard,
   openBoard,
   parseName,
@@ -21,6 +20,7 @@ import {
   refuseArchived,
   requireMember,
   shownSince,
+  sprintWindowStart,
   toCardPlan,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
@@ -62,8 +62,8 @@ const toSprint = ({ id, board, name, startsOn, endsOn, state, version }: SprintR
 
 /**
  * The board's plan: every open issue of its repositories that the user can read, whatever
- * columns the board hides, and the closed issues of its planned and active sprints that its Done
- * column would show, each with its plan or null. The board's open sprints, and how many issues of
+ * columns the board hides, and the closed issues of its planned and active sprints closed since
+ * `sprintWindowStart`, each with its plan or null. The board's open sprints, and how many issues of
  * each the answer leaves out (`unlisted`), which it never names. Reads the board as `loadBoard`
  * does and writes nothing.
  */
@@ -81,7 +81,9 @@ export const loadPlan = (
       { concurrency: "unbounded" },
     )
     // Closed issues show only in a sprint, so a board without one reads only open issues.
-    const windowStart = yield* doneWindowStart
+    const windowStart = yield* sprintWindowStart(
+      sprints.find((sprint) => sprint.state === "active"),
+    )
     const closedSince = sprints.length === 0 ? null : new Date(windowStart).toISOString()
     const results = yield* readBoardRepos(token, query.org, board.repos, closedSince, listed)
     const shown = shownSince(windowStart)
@@ -126,6 +128,7 @@ export const loadPlan = (
       sprints: sprints.map(toSprint),
       items,
       unlisted,
+      closedSince: new Date(windowStart).toISOString(),
     } satisfies Plan
   })
 
@@ -205,18 +208,13 @@ const planTarget = (
 
 /**
  * The issue a neighbour key names, as `readShownIssue` reads it, or undefined when the target list
- * cannot hold it: the backlog holds only open issues, and a sprint also those closed since
- * `windowStart`, which the plan lists in it as the board's Done column shows them.
+ * cannot hold it: the backlog, `closedSince` null, holds only open issues, and a sprint also those
+ * closed since its board's `sprintWindowStart`, as the plan lists them.
  */
-const readNeighbour = (
-  token: AccessToken,
-  key: string,
-  target: { readonly sprint: SprintId | null; readonly windowStart: number },
-) =>
+const readNeighbour = (token: AccessToken, key: string, closedSince: number | null) =>
   Effect.map(readShownIssue(token, key), (shown) =>
     shown !== undefined &&
-    (shown.issue.state === "open" ||
-      (target.sprint !== null && shownSince(target.windowStart)(shown.issue)))
+    (shown.issue.state === "open" || (closedSince !== null && shownSince(closedSince)(shown.issue)))
       ? shown
       : undefined,
   )
@@ -235,6 +233,15 @@ const openSprint = (org: string, id: SprintId) =>
         ? Effect.fail(new PlanChanged())
         : Effect.succeed(sprint),
   )
+
+/** Since when the plan of `sprint`'s board lists its sprints' closed issues (`sprintWindowStart`). */
+const sprintListedSince = (org: string, sprint: SprintRecord) =>
+  sprint.state === "active"
+    ? sprintWindowStart(sprint)
+    : Effect.flatMap(
+        PlanStore.use((store) => store.openSprints(org, sprint.board)),
+        (open) => sprintWindowStart(open.find((each) => each.state === "active")),
+      )
 
 /**
  * Refuses a placement into `sprint` of an issue of `repo` when the sprint's board does not list
@@ -286,10 +293,13 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
     if (!target.open) return yield* new IssueClosed({ issue: `${request.repo}#${request.number}` })
     const to = toSprintId(request.toSprint)
     const sprint = to === null ? null : yield* openSprint(org, to)
-    const windowStart = yield* doneWindowStart
+    const into =
+      sprint === null ? null : { sprint, closedSince: yield* sprintListedSince(org, sprint) }
 
     const neighbour = (key: string | null) =>
-      key === null ? Effect.succeed(null) : readNeighbour(token, key, { sprint: to, windowStart })
+      key === null
+        ? Effect.succeed(null)
+        : readNeighbour(token, key, into === null ? null : into.closedSince)
     const between = place._tag === "Between" ? place : { afterKey: null, beforeKey: null }
     const [after, before] = yield* Effect.all(
       [neighbour(between.afterKey), neighbour(between.beforeKey)],
@@ -303,7 +313,9 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
             token,
             org,
             target.opened,
-            to === null ? { _tag: "Backlog" } : { _tag: "Sprint", sprint: to },
+            into === null
+              ? { _tag: "Backlog" }
+              : { _tag: "Sprint", sprint: into.sprint.id, closedSince: into.closedSince },
             place.end,
             target.issue,
           )

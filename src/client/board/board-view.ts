@@ -5,6 +5,7 @@ import {
   type RankedKey,
   rankOrder,
 } from "../../shared/card-order.ts"
+import { listedSince } from "../../shared/closed-window.ts"
 
 // Organization names compare without regard to case, and the board's own `org` is lowercased
 // while the address keeps the case it was typed in.
@@ -614,10 +615,13 @@ export const composerRepo = (
 
 /**
  * Whether the board shows `card` where a move or new issue puts it: in its column when the board
- * shows that column and the card's repository, whose read did not fail.
+ * shows that column and the card's repository, whose read did not fail, and a closed card only
+ * when it closed within the Done window of the board's read (`listedSince`).
  */
 export const showsCard = (board: Board, card: BoardCard) =>
-  board.columns.some((column) => column.key === card.column) && readsRepo(board, card.repo)
+  board.columns.some((column) => column.key === card.column) &&
+  readsRepo(board, card.repo) &&
+  listedSince(card, board.closedSince)
 
 /**
  * `listed` with each of `answers`, by key, where `shows` puts it, whether or not `listed` had it

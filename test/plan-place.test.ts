@@ -557,6 +557,38 @@ describe("POST /api/plan/place into a sprint", () => {
     expect(await storedRows()).toEqual(before)
   })
 
+  it("takes a neighbour and an end of the active sprint closed since its first day", async () => {
+    const { post, place, placed, sprint, list, within, closeIssue } = await sprinting()
+    // Today is 2026-11-07: the sprint started 20 days ago, before the 14 days of the Done window.
+    const redated = await post("/api/sprints/update", {
+      org: "acme",
+      sprint: sprint.id,
+      version: 1,
+      name: sprint.name,
+      startsOn: "2026-10-18",
+      endsOn: "2026-11-13",
+    })
+    expect(redated.status).toBe(200)
+    const started = await post("/api/sprints/start", { org: "acme", sprint: sprint.id, version: 2 })
+    expect(started.status).toBe(200)
+    await placed(await place("api", 1, { toSprint: sprint.id }))
+    await placed(await place("api", 2, { toSprint: sprint.id }))
+    closeIssue("api", 1, "2026-10-20T09:00:00Z")
+    closeIssue("api", 2, "2026-10-20T09:00:00Z")
+
+    await placed(await place("web", 9, { toSprint: sprint.id, afterKey: "acme/api#1" }))
+    expect(await list(sprint.id)).toEqual(["acme/api#1", "acme/web#9", "acme/api#2"])
+
+    await placed(await place("web", 9, { ...within, end: "bottom" }))
+    expect(await list(sprint.id)).toEqual(["acme/api#1", "acme/api#2", "acme/web#9"])
+
+    closeIssue("api", 1, "2026-10-17T09:00:00Z")
+    const before = await storedRows()
+    const stale = await place("web", 9, { ...within, afterKey: "acme/api#1" })
+    expect(stale.status).toBe(409)
+    expect(await storedRows()).toEqual(before)
+  })
+
   it("keeps an issue's sprint when its points are set or its card moves on the board", async () => {
     const { post, place, placed, sprint } = await sprinting()
     await placed(await place("api", 1, { toSprint: sprint.id }))

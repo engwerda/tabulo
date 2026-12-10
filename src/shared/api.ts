@@ -242,6 +242,8 @@ export const Board = Schema.Struct({
   /** The cards of the shown columns. */
   cards: Schema.Array(BoardCard),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
+  /** When the Done window of the read starts, as an ISO time: Done lists issues closed since. */
+  closedSince: Schema.String,
 })
 export type Board = typeof Board.Type
 
@@ -493,12 +495,17 @@ export const Plan = Schema.Struct({
   sprints: Schema.Array(Sprint),
   /**
    * The open issues of the board's repositories that the user can read, and the closed ones of
-   * its planned and active sprints that its Done column would show.
+   * its planned and active sprints closed since `closedSince`.
    */
   items: Schema.Array(PlanItem),
   /** By sprint id: issues of each open sprint that `items` leaves out, never named. */
   unlisted: Schema.Record(Schema.String, Schema.Number),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
+  /**
+   * When the read's window of closed sprint issues starts, as an ISO time: the earlier of the Done
+   * window's start and the active sprint's first day, and at most 90 days back.
+   */
+  closedSince: Schema.String,
 })
 export type Plan = typeof Plan.Type
 

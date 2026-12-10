@@ -71,7 +71,7 @@ major version.
   archived repository's issue. A placement first opens the board it names (`planTarget`: the board
   and membership before any other read, then that the board reads the repository) and refuses a
   closed issue (`issue_closed`); a neighbour counts by whether its list holds it, and a sprint's list
-  also holds its issues closed within the Done window (`readNeighbour`), as `loadPlan` lists them. A
+  also holds its issues closed within the plan's window (`readNeighbour`), as `loadPlan` lists them. A
   sprint takes only issues of its own board's repositories, which may be another board than the one
   the placement names (`sprintTakes`). An estimate names no board, so `setPoints` checks membership
   (`requireMember`) before `readPlanIssue`. Every Forgejo read comes before the one D1 write.
@@ -95,7 +95,8 @@ major version.
   renamed since, by its own read or the issue's (`answersAs`), or a column it hides (409
   `column_hidden`). A new issue Forgejo creates under the new name gets no plan. `plannedEnd` is the
   one rule that finds an end: the first or last planned issue of a column, the backlog, or a sprint
-  that the board shows as the user reads it now, in Done and in a sprint within the Done window; a
+  that the board shows as the user reads it now, in Done within the Done window and in a sprint
+  within the plan's window; a
   failed or cut-short listing answers 503 `board_read_failed`. `moveCard` makes every check, the identity of the issue's
   repository and the neighbours' plans included, before its first Forgejo write, reuses each
   neighbour's issue read for its column and repository id, stores the plan only after the Forgejo
@@ -106,6 +107,12 @@ major version.
 - `src/shared/card-order.ts` owns the order rules that the server and the client share.
   `compareCardOrder` sorts a board column and a plan's lists. `rankBetween` and `rankSuffix` build
   a rank. `optimisticRank` ranks a drop on the client as `placementRank` ranks it on the server.
+- `sprintWindowStart` in `src/worker/board.ts` is the one rule for how far back a plan lists its
+  sprints' closed issues: the earlier of the Done window's start and the active sprint's first day,
+  at most 90 days back. `loadPlan`, `readNeighbour`, and a sprint's end in `plannedEnd` use it. A
+  board read names its Done window and a plan read its own (`closedSince`), and `listedSince` in
+  `src/shared/closed-window.ts` decides by them whether a read lists a closed issue, on the server
+  and the client (`showsCard`, `listsCard`) alike.
 - `src/client/board/board-view.ts` owns the board's pure view logic: column order, filters, and
   where a dropped card lands. `columnLandings` is the one rule for a drop. The drag's gap, its
   announcements, its keyboard moves, and the drop all follow it, and a drop that leaves the card

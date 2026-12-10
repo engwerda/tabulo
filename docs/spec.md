@@ -347,7 +347,7 @@ the board.
 | `POST /api/boards` | Adds a board and answers with `{ board }`. |
 | `POST /api/boards/update` | Changes a board and answers with `{ board }`. |
 | `POST /api/boards/delete` | Deletes a board and answers with `{}`. |
-| `GET /api/board?org=&board=` | The board, `columns` (the shown columns), `allColumns` (every column in the board's order), cards, `viewerCanArrange`, and `failedRepos`. `board` is a board id and defaults to `default`. |
+| `GET /api/board?org=&board=` | The board, `columns` (the shown columns), `allColumns` (every column in the board's order), cards, `viewerCanArrange`, `failedRepos`, and `closedSince` (the start of the Done window, as an ISO time). `board` is a board id and defaults to `default`. |
 | `POST /api/board/move` | Moves one card and answers with `{ card, orderSaved, was }`. |
 | `POST /api/board/issues` | Creates an issue in a column and answers with `{ card, orderSaved }`. |
 | `POST /api/board/assignees` | Adds or removes one assignee and answers with `{ card }`. |
@@ -570,7 +570,9 @@ is in flight it shows nothing. It writes the reference as `#12` in the card's re
 
 A board's plan is its New issues, its backlog, and its sprints. The Plan page lists the open issues
 of the board's repositories, whatever columns the board hides, and the issues of its planned and
-active sprints that closed within the Done window, as its Done column shows them. The board's
+active sprints that closed within the plan's window: since the earlier of the Done window's start
+and the active sprint's first day (UTC), so the sprint's finished work stays in it, and never more
+than 90 days back, so a sprint with a wrong year does not list a year of closed issues. The board's
 sprints, the active one first and then the planned ones by first day, sit above the backlog in plan
 order, beside New on a wide screen and above it on a narrow one. An issue in another board's sprint
 is in none of the lists, and a line below the backlog says how many there are. A member drags an
@@ -657,7 +659,7 @@ confirmation, focused on Keep it, that says how many issues go back to the backl
 that this cannot be undone. A new sprint shows at once, marked Saving, and takes no issues until the
 server answers; a change, start, or deletion of a sprint shows at once too, and the sprint offers no
 other change while it is on its way. A sprint whose issues the plan leaves out, as when they closed
-before the Done window or their repository is not on the board, says how many. A sprint write goes
+before the plan's window or their repository is not on the board, says how many. A sprint write goes
 in turn with the organization's other writes. When the server refuses one, as after someone deleted
 or changed the sprint, or started another sprint of the board, a notice says what happened and the
 plan shows the sprint as it is now; the page never sends the write again by itself. A placement
@@ -687,7 +689,7 @@ notice names both lists and offers Retry from where the issue is.
   Starting a sprint changes no dates. Days left count from the browser's date. Deleting a
   planned or active sprint returns its issues to the backlog with their ranks. A closed issue
   stays in its sprint: it counts toward the 200 and keeps its place, and the plan lists it in the
-  sprint while it closed within the Done window, as the board's Done column shows it.
+  sprint while it closed within the plan's window (**Plan**).
 - **Estimates.** An estimate is a whole number of points from 0 to 100, or none. A sprint's
   progress counts its listed issues and their points, done and in all.
 - **Who plans.** Anyone who can see the organization in Forgejo can read its plans. Only its
@@ -700,7 +702,7 @@ notice names both lists and offers Retry from where the issue is.
 
 | Endpoint | Result |
 |---|---|
-| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `unlisted`, and `failedRepos`. |
+| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `unlisted`, `failedRepos`, and `closedSince`. |
 | `POST /api/sprints` | Adds a planned sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/update` | Renames or redates a sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/start` | Starts a planned sprint and answers with `{ sprint }`. |
@@ -715,14 +717,15 @@ every `epic` is null. An item is a board card: its `plan`, or null for a New iss
 holds every column in the board's order, hidden ones included. `sprints` holds the board's active
 sprint first, then its planned sprints by first day. `items` holds the open issues of the board's
 repositories that the user can read, and those of the board's planned and active sprints that
-closed within the Done window. An item in another board's sprint names that sprint, which
-`sprints` does not hold. `unlisted` counts, by sprint id, the issues of each of the board's planned
-or active sprints that `items` leaves out: closed before the Done window, in a repository the board
-does not list or that failed to load, or in one the user cannot read. It names none of them.
+closed since `closedSince`, the start of the plan's window as an ISO time. An item in another
+board's sprint names that sprint, which `sprints` does not hold. `unlisted` counts, by sprint id,
+the issues of each of the board's planned or active sprints that `items` leaves out: closed before
+`closedSince`, in a repository the board does not list or that failed to load, or in one the user
+cannot read. It names none of them.
 
 `GET /api/plan` answers 404 when Forgejo does not show the organization to the user, and 404
 with the code `board_not_found` when the organization has no such board. It reads the board's
-open issues as `GET /api/board` does, and the issues closed within the Done window while the board
+open issues as `GET /api/board` does, and the issues closed since `closedSince` while the board
 has a planned or active sprint, and answers `board` and `failedRepos` the same way, so a
 repository whose issues need more than 100 pages is in `failedRepos` and none of its issues is an
 item. It writes nothing.
@@ -775,9 +778,9 @@ writes:
    where `fromSprint` says, when `toSprint` is closed or gone, when `afterKey` or `beforeKey`
    names an issue that is not in the target list or that the user cannot read, or when
    `beforeKey` sorts before `afterKey`. A neighbour in the backlog is open; one in a sprint is
-   open or closed within the Done window, as the plan lists the sprint, so a drop beside a
-   finished issue of a sprint places the issue there, and one beside an issue that closed
-   earlier answers 409. It answers the same when another plan has the rank of the neighbour the
+   open or closed within the plan's window of the sprint's board, as the plan lists the sprint, so
+   a drop beside a finished issue of a sprint places the issue there, and one beside an issue that
+   closed earlier answers 409. An end of a sprint counts the same issues. It answers the same when another plan has the rank of the neighbour the
    drop starts from, because no rank fits between equal ranks; placing either tied issue
    elsewhere ends the tie. A neighbour the user cannot read answers as one that is not in the
    list, so the answer does not tell which issues the user cannot read exist.
