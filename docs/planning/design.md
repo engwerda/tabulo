@@ -765,21 +765,33 @@ export const readBoardRepos: (
 // src/worker/plan.ts
 
 /**
- * The issue a plan write names, read as the user. It checks membership first, then reads the
- * repository and the issue. It answers 404 when the repository's full name is not
- * `<org>/<repo>` (renamed or transferred, as `loadBoard` treats it), before it passes on a failed
- * issue read, and then 404 when the issue's repository id or full name differs from the
- * repository read. Only then does it refuse a pull request and an archived repository. Forgejo answers 404 for an issue the user cannot
- * read. Reuses `requireMember` and `refuseArchived` from board.ts; every later plan write calls
- * it, so the order holds for all of them.
+ * The issue a plan write names, read as the user, and the board whose plan it was made on. It opens
+ * that board first (`openBoardToWrite`: 404 `board_not_found` for an unknown board, 403 for a
+ * non-member), then reads the repository and the issue. It answers 409 `off_board` when the
+ * repository's full name is not `<org>/<repo>` (renamed or transferred, which the board no longer
+ * shows under that name), before it passes on a failed issue read, and then 404 when the issue's
+ * repository id or full name differs from the repository read. Only then does it refuse a pull
+ * request, an archived repository, and a repository the board does not read (409 `off_board`,
+ * `boardTakes`). Forgejo answers 404 for an issue the user cannot read. Every plan write calls it,
+ * so the order holds for all of them.
  */
 const planTarget: (
   token: AccessToken,
-  request: { readonly org: string; readonly repo: string; readonly number: number },
+  request: {
+    readonly org: string
+    readonly board: string
+    readonly repo: string
+    readonly number: number
+  },
 ) => Effect.Effect<
-  { readonly org: string; readonly repo: ForgejoRepo; readonly issue: PlanIssue },
-  BoardRequestInvalid | BoardWriteForbidden | ForgejoError,
-  ForgejoClient
+  {
+    readonly org: string
+    readonly opened: OpenedBoard
+    readonly key: string
+    readonly issue: PlanIssue
+  },
+  BoardNotFound | BoardRequestInvalid | BoardWriteForbidden | OffBoard | ForgejoError,
+  BoardConfig | BoardStore | ForgejoClient
 >
 
 export const loadPlan: (
@@ -1469,10 +1481,13 @@ the plan rank, so the board and the Plan page show one order. Deletes the `card_
 `CardRanks`. Every board read today reads every rank row of the organization, about 4.8 million
 rows a day at 1,000 ranks and ten people, close to the 5 million a day that D1 allows on Workers
 Free (inferred, not measured), and writes ranks for cards that have none. Afterwards a board read
-reads one row per card plus one per planned card (section 3.6) and writes nothing. A move needs
-no new Forgejo request: `moveCard` already reads each neighbour's issue (`canRead` in
-`src/worker/board.ts`) and discards it, so it keeps that answer for the neighbour's column and
-repository id (section 3.5).
+reads one row per card plus one per planned card (section 3.6) and writes nothing. A move between
+two cards needs no new Forgejo request: `moveCard` reads each neighbour's issue
+(`readShownIssue` in `src/worker/board.ts`) and keeps that answer for the neighbour's column and
+repository id (section 3.5). A move to an end of a column, a new issue, and a placement at an end
+of the backlog read the board's repositories to find that end on the server, about the cost of a
+board read. A write that names a repository Forgejo answers under another name, renamed or
+transferred, answers 409 `off_board` alike for a move, a new issue, and a placement.
 Existing card order is not migrated: `card_ranks` names issues by repository name, and the spec
 treats card order as a saved view. The pull request and the README say the order starts over
 once. The `card_ranks` table stays, unread, until #29 drops it: a migration runs before the new

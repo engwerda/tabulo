@@ -200,10 +200,10 @@ the board.
     column at that rank, so it also gets back its place among the plans of other columns and the
     backlog. Nothing takes an issue out of the plan, so Undo of a move that gave a card its plan
     puts it at the bottom of its column's planned cards, and the notice says it stays in the plan.
-    Undo, and Retry
-    of an Undo, start only once none of the member's writes of the organization is on its way.
-    Until then a notice offers Undo again: it says the board is still being saved, or, offline,
-    that Undo works once the member is back online and the board is saved.
+    Undo, and Retry of an Undo, start only once none of the member's writes of the organization is
+    on its way. Until then a notice offers Undo again: it says the board is still being saved, or,
+    offline, that Undo works once the member is back online and the board is saved. Undo goes
+    whether or not the board still shows the card, and the server decides.
   - **Writes on their way.** The board sends a member's moves and new issues one at a time with
     their Plan page placements, saves of board settings, and deletions of boards, in the order the
     member made them. Until the server answers, every board and plan of the organization that the
@@ -222,9 +222,11 @@ the board.
     has read, on the board or on the Plan page: its repositories, its columns, and those it hides.
     Of two reads of the same settings, the later one says which repositories the member can read.
     While the member's save of the settings is on its way, the board and its plan show by the
-    settings it sends. The new-issue composer offers those repositories. A column whose cards the
-    board's own read did not list, as while a save that adds a repository waits, says that its
-    cards have not loaded yet rather than that it has none. A move, new issue, or placement names
+    settings it sends. The new-issue composer offers those repositories; when the one the member
+    chose leaves the board, it asks for another rather than pick one. A column whose cards the
+    board's own read did not list, as while a save that adds a repository waits or after a
+    repository failed to list, says that its cards have not loaded yet rather than that it has
+    none. A move, new issue, or placement names
     the board it was made on, and the server checks it against the board's settings when it comes:
     one made after a settings save comes once the save is answered. One in a repository the board
     no longer reads, or to a column it no longer shows, changes nothing, and a notice says what the
@@ -256,7 +258,11 @@ the board.
     placed beside a card that moved since the board read it, by someone else or after the member's
     own earlier write failed, changes nothing: a notice says the board changed before it was saved,
     and the board reads itself again. A write the server refuses is not sent again, and the writes
-    made after it still go.
+    made after it still go. Retry sends a failed move or placement again as the member made it,
+    also when the board or plan no longer shows the issue, as after its repository failed to list,
+    and the server decides. A new issue that was not created keeps its title in its column's
+    composer, the one place that sends it again: its notice offers Edit, which opens the composer,
+    never a Retry of its own, and sending from the composer takes the notice away.
   - **Privacy.** Ranks span repositories that different users can read, so the ranks a user sees
     can show that cards they cannot read lie between two of theirs, though never which issues
     those are.

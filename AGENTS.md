@@ -96,10 +96,13 @@ major version.
   where a dropped card lands. `columnLandings` is the one rule for a drop. The drag's gap, its
   announcements, its keyboard moves, and the drop all follow it, and a drop that leaves the card
   in place sends nothing. It reads the board once for every drop of a card in a column, and a
-  drag keeps one (`dragLandings`). `movePlace` names an end of a column when a move is sent: the
-  top for the card menu, new issues, and a drop directly above the column's first planned card
-  with nothing filtered above it; the bottom for a drop among the cards without a plan and for
-  Undo of a card without one. `withCards` is the one rule that places cards on a board, for an
+  drag keeps one (`dragLandings`). A drop names an end of a column, which the server finds, when
+  it has no planned neighbour to name (`plannedMove`): the bottom among the cards without a plan,
+  and the top at the top of a column with no planned card below the drop or directly above its
+  first planned card with nothing filtered above it. The card menu and new issues go to the top,
+  and Undo of a card without a plan to the bottom. `composerRepo` decides where a new issue goes:
+  the repository the member chose on the page while the board takes it, and none once it leaves,
+  so the composer asks. `withCards` is the one rule that places cards on a board, for an
   answer, a projected write, and the newest read of an issue alike: in its column on a board that
   shows the column and reads its repository (`showsCard`), and off any other. `heldBoard` and
   `nextHold` keep the layout still while the member uses the board, and hold nothing while a
@@ -116,8 +119,14 @@ major version.
   their way when it was made (`ahead`). `sentMove`, `sentCreate`, and `sentPlacement` build the
   request from the write and the keys new issues got, never from a cache: none takes a board or
   plan, and an end goes as an end, which the server finds. A move after the member's own earlier
-  move of the card names that move's column. Undo comes from the server's answer (`undoMove` of
-  `was`). `refusal` is the one rule for a write that is not sent: a move after a failed move of its
+  move of the card names that move's column. Undo and Retry make their write from what their
+  notice names (`IssueMove`, `IssuePlacement`), never from what the page shows, so they go whether
+  or not the page shows the issue: Undo from the server's answer (`undoMove` of `was`), Retry from
+  the failed write. The board sends the column it shows the card in (`seenFrom`). A failed new
+  issue goes again only from its composer, which keeps its title: its notice offers no Retry, the
+  composer sends nothing while a new issue from its column is on its way (`sendingFrom`), and a
+  created issue clears the title only while the composer still holds it (`draftAfterCreate`).
+  `refusal` is the one rule for a write that is not sent: a move after a failed move of its
   card (`MoveSkipped`), and a write dropped beside an issue whose own earlier write failed or was
   saved without its place (`NeighbourNotSaved`). A write to an end still goes. Every other refusal
   is the server's, which is never sent again. A write dropped beside a new issue on its way sends
@@ -135,15 +144,15 @@ major version.
   settings dialog starts from them. Each read keeps the settings it was listed under, which say what
   it lists: a board read the open and recently closed issues of the repositories it reads in the
   columns it shows, a plan read the open issues of the repositories it reads. A column whose cards
-  the board's own read did not list says they have not loaded yet (`unloadedColumns`). Nothing a
-  write sends comes from the projection: a display rule that is wrong shows a wrong picture until
-  the next read, or the write earns a refusal. Each issue shows on
-  every board and plan as the newest read that lists it has it, placed by the rules that place an
-  answer (`withCards`, `withBoardCards`): fields, plan, column, and whether it shows at all. An
-  issue that a newer read would show there but leaves out shows nowhere until a read lists it
-  (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made, names its
-  neighbours on the board or plan it was made on, is ranked once among every plan the client knows,
-  and goes on every board and plan by the functions that place an answer (`withCard`,
+  the board's own read did not list, as one whose repository failed to list, says they have not
+  loaded yet (`unloadedColumns`). Nothing a write sends comes from the projection: a display rule
+  that is wrong shows a wrong picture until the next read, or the write earns a refusal. Each issue
+  shows on every board and plan as the newest read that lists it has it, placed by the rules that
+  place an answer (`withCards`, `withBoardCards`): fields, plan, column, and whether it shows at
+  all. An issue that a newer read would show there but leaves out shows nowhere until a read lists
+  it (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made, names
+  its neighbours on the board or plan it was made on, is ranked once among every plan the client
+  knows, and goes on every board and plan by the functions that place an answer (`withCard`,
   `withBoardCard`, `placedPlan`, `withCardPlan`). A write that `refusal` refuses does not show, and
   neither does a move or new issue to a column or repository its board no longer takes, which the
   server refuses. A projected rank is compared only with ranks of the same run. No request, Undo,
@@ -152,8 +161,8 @@ major version.
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the
   newest facts of an issue or the newest settings of a board, which every board and plan shows. A
-  board that is gone, deleted or answered 404 to a write, has its cached reads dropped
-  (`dropBoardReads`). An organization has at most `MAX_BOARDS` boards. A write that
+  board that is gone, deleted or answered 404 to a write, settings save, or delete, has its cached
+  reads dropped (`dropBoardReads`). An organization has at most `MAX_BOARDS` boards. A write that
   changes what boards show (a card move, new issue, card edit, comment, board settings, board
   delete, or placement) runs under `boardWriteKey(org)`. When one starts, `syncBoardsWithWrites`
   stops the organization's reads in flight. When the last one ends, it stops the reads that started
@@ -166,11 +175,12 @@ major version.
   count (`storeComment`) too, in `onSuccess`, before the next write starts, since every board and
   plan shows an issue as its newest read has it. Moves, new issues, and placements start again the
   reads in flight, whose answers predate the write. `editCached` keeps a cache's `dataUpdatedAt`, so
-  the newest read stays known. A settings save, a column drag's among them, stores the server's
-  answer apart from the board's read (`storeSavedBoard`, `savedBoardQueryKey`) in `onSuccess`,
-  before the next write starts, so the read keeps the settings it was listed under, and a write made
-  after the save reaches the server once the save is stored, or failed. No settings save edits a
-  cache while it is on its way; `project` shows it.
+  the newest read stays known, and the stores leave a board or plan that answered 404 alone, which
+  would otherwise count as current again. A settings save, a column drag's among them, stores the
+  server's answer apart from the board's read (`storeSavedBoard`, `savedBoardQueryKey`) in
+  `onSuccess`, before the next write starts, so the read keeps the settings it was listed under, and
+  a write made after the save reaches the server once the save is stored, or failed. No settings
+  save edits a cache while it is on its way; `project` shows it.
 - `moveWrites`, `createWrites`, `placeWrites`, `settingsWrites`, and `boardDeletes` in
   `board-sync.ts` share one mutation scope per organization (`placeScope`, whatever the spelling of
   its name), so the writes reach the server one at a time in the order made. `orgQueue` reads from
@@ -197,7 +207,7 @@ major version.
   `landingSlot`, not at the pointer. The dividers are sortable items that collisions and keyboard
   moves skip. A new issue on its way is a card that nothing opens or drags.
 - `src/client/plan/plan-view.ts` owns the Plan page's pure logic: its lists (`planLists`), a
-  drop's place and neighbours (`dropIndex`, `dropNeighbours`, `resolvePlace`, `placeRequest`), and
+  drop's place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`), and
   what `?item=` names (`findPlanPreview`). The worker tsconfig includes the client's pure modules
   so tests can import them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
