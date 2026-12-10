@@ -1,4 +1,5 @@
 import { Clock, Context, Effect, Schema } from "effect"
+import type { MovePlace } from "../shared/api.ts"
 import { compareRanks, type RankedKey, rankBetween, rankSuffix } from "../shared/card-order.ts"
 import { PlanChanged } from "./errors.ts"
 
@@ -246,6 +247,24 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
 
 /** A neighbour of a drop with a plan: its card key, its issue, and its rank. */
 export type RankedNeighbour = RankedIssue & RankedKey
+
+/**
+ * The neighbours `place` names for `placementRank`: at an end, `end`, the planned issue the server
+ * found there, on its side; between two issues, the ones the drop names, each as `ranked` finds
+ * it, which is undefined for one that is no longer where the drop saw it. A rank names none.
+ */
+export const placeBounds = <N>(
+  place: MovePlace,
+  end: RankedNeighbour | null,
+  around: { readonly after: N | null; readonly before: N | null },
+  ranked: (neighbour: N) => RankedNeighbour | undefined,
+) => {
+  if (place._tag === "End") {
+    return place.end === "top" ? { lower: null, upper: end } : { lower: end, upper: null }
+  }
+  const bound = (neighbour: N | null) => (neighbour === null ? null : ranked(neighbour))
+  return { lower: bound(around.after), upper: bound(around.before) }
+}
 
 /**
  * The rank the Order rule gives `moved` when it is dropped between `lower` and `upper`, the

@@ -70,6 +70,7 @@ import {
 import {
   type PlanIssue,
   PlanStore,
+  placeBounds,
   placementRank,
   planKey,
   type RankedNeighbour,
@@ -847,22 +848,9 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       [named, after?.named, before?.named].filter((each) => each !== undefined),
     )
     const current = plans.get(planKey(named))
-    const lower =
-      place._tag === "End"
-        ? place.end === "bottom"
-          ? end
-          : null
-        : after === null
-          ? null
-          : rankedIn(plans, after)
-    const upper =
-      place._tag === "End"
-        ? place.end === "top"
-          ? end
-          : null
-        : before === null
-          ? null
-          : rankedIn(plans, before)
+    const { lower, upper } = placeBounds(place, end, { after, before }, (shown) =>
+      rankedIn(plans, shown),
+    )
     if (lower === undefined || upper === undefined) return yield* new BoardChanged()
     const rank = yield* placementRank(org, named, {
       lower,

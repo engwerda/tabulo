@@ -21,6 +21,7 @@ import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
 import {
   type PlanIssue,
   PlanStore,
+  placeBounds,
   placementRank,
   planKey,
   type RankedNeighbour,
@@ -166,22 +167,7 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
         ? ({ key: shown.key, issue: shown.named, rank: plan.rank } satisfies RankedNeighbour)
         : undefined
     }
-    const lower =
-      place._tag === "End"
-        ? place.end === "bottom"
-          ? end
-          : null
-        : after === null
-          ? null
-          : inBacklog(after)
-    const upper =
-      place._tag === "End"
-        ? place.end === "top"
-          ? end
-          : null
-        : before === null
-          ? null
-          : inBacklog(before)
+    const { lower, upper } = placeBounds(place, end, { after, before }, inBacklog)
     if (lower === undefined || upper === undefined) return yield* new PlanChanged()
     const rank = yield* placementRank(org, target.issue, {
       lower,
