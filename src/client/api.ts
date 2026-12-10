@@ -33,6 +33,7 @@ import {
   type SetAssigneeRequest,
   type SetLabelRequest,
   type SetMilestoneRequest,
+  type SetPointsRequest,
   type UpdateBoardRequest,
   User,
 } from "../shared/api.ts"
@@ -193,6 +194,9 @@ export const fetchPlan = async (org: string, board = DEFAULT_BOARD_ID): Promise<
 
 export const placeIssue = async (request: PlaceIssueRequest): Promise<PlanResult> =>
   decodePlanResult(await postJson("/api/plan/place", request))
+
+export const setPoints = async (request: SetPointsRequest): Promise<PlanResult> =>
+  decodePlanResult(await postJson("/api/plan/points", request))
 
 export const fetchEpics = async (org: string, repos: ReadonlyArray<string>): Promise<Epics> =>
   decodeEpics(

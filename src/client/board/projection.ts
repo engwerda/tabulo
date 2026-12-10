@@ -32,6 +32,7 @@ import {
   type MoveWrite,
   type OrgQueue,
   type PlaceWrite,
+  type PointsWrite,
   refusal,
   withSavedKeys,
 } from "./writes.ts"
@@ -308,12 +309,25 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
   })
 }
 
+/** Puts the plan of `key` on every plan and board as the server's answer will (`placedPlan`, `withCardPlan`). */
+const placePlan = (
+  { plans, cards, boards, lists }: Projecting,
+  card: BoardCard,
+  plan: CardPlan | null,
+) => {
+  plans.set(card.key, plan)
+  cards.set(card.key, { ...card, plan })
+  for (const [id, list] of lists) lists.set(id, placedPlan(list, { key: card.key, plan }))
+  for (const [id, board] of boards) boards.set(id, withCardPlan(board, card.key, plan))
+}
+
 /**
  * A placement, with its neighbours as the plan it was made on shows them so far, ranked among
  * every plan, and its plan placed on every plan and board as the server's answer will be
- * (`placedPlan`, `withCardPlan`).
+ * (`placePlan`).
  */
-const projectPlacement = ({ plans, cards, boards, lists }: Projecting, write: PlaceWrite) => {
+const projectPlacement = (projecting: Projecting, write: PlaceWrite) => {
+  const { plans, cards, lists } = projecting
   const madeOn = lists.get(write.board)
   const place = madeOn === undefined ? undefined : resolvePlace(madeOn, write.placement)
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
@@ -331,10 +345,30 @@ const projectPlacement = ({ plans, cards, boards, lists }: Projecting, write: Pl
     points: item.plan?.points ?? null,
     epic: item.plan?.epic ?? null,
   }
-  plans.set(item.key, plan)
-  cards.set(item.key, { ...(cards.get(item.key) ?? item), plan })
-  for (const [id, list] of lists) lists.set(id, placedPlan(list, { key: item.key, plan }))
-  for (const [id, board] of boards) boards.set(id, withCardPlan(board, item.key, plan))
+  placePlan(projecting, cards.get(item.key) ?? item, plan)
+}
+
+/**
+ * An estimate, on every plan and board as the server's answer will be: the issue's plan as the
+ * writes before it leave it, with the estimate's points, or for an issue without a plan, a plan in
+ * the backlog ranked after every plan the client knows, as the server ranks it after every plan of
+ * the organization. Clearing the estimate of an issue without a plan changes nothing, and an issue
+ * that shows nowhere shows nowhere still.
+ */
+const projectPoints = (projecting: Projecting, write: PointsWrite) => {
+  const { plans, cards } = projecting
+  const card = cards.get(write.key)
+  if (card === undefined) return
+  const plan = plans.get(card.key) ?? null
+  if (plan === null && write.points === null) return
+  const rank = plan?.rank ?? projectedRank(plans, card.key, { after: null, before: null, at: null })
+  if (rank === undefined) return
+  placePlan(projecting, card, {
+    rank,
+    sprint: plan?.sprint ?? null,
+    points: write.points,
+    epic: plan?.epic ?? null,
+  })
 }
 
 /**
@@ -367,7 +401,7 @@ const projectSave = (projecting: Projecting, request: UpdateBoardRequest) => {
 /**
  * Every cached board and plan of the organization as it shows: `reads` with `queue`'s writes on
  * their way, in the order the member made them. What a write sends never comes from here
- * (`sentMove`, `sentCreate`, `sentPlacement`): a projection that is wrong shows a wrong picture
+ * (`sentMove`, `sentCreate`, `sentPlacement`, `sentEstimate`): a projection that is wrong shows a wrong picture
  * until the next read, or the write earns a refusal, and nothing is saved from it.
  *
  * One projection serves every board and plan, so they agree on the issues they share. A board and
@@ -387,7 +421,9 @@ const projectSave = (projecting: Projecting, request: UpdateBoardRequest) => {
  * it, so the plans the client cannot see never change the order it shows. Its card or plan then
  * goes on every board and plan as the server's answer will, and off those that do not show it. A
  * new issue shows under a key of its own, first in its column, until the server answers with its
- * number, and a write dropped beside it names the number once the server has answered. A projected
+ * number, and a write dropped beside it names the number once the server has answered. An estimate
+ * names no neighbour: it sets the points of the issue's plan, and gives an issue without one a plan
+ * in the backlog after every plan the client knows (`projectPoints`). A projected
  * rank is only ever compared with ranks of the same projection, and never leaves it: no request,
  * Undo, cache, or held board carries one. A write whose board or plan is not cached, that will not
  * be sent (`refusal`), or that the server will refuse, leaves its issue where it is until the
@@ -428,7 +464,8 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     const write = withSavedKeys(made, queue.created)
     if (write._tag === "Move") projectMove(projecting, write)
     else if (write._tag === "Create") projectCreate(projecting, write)
-    else projectPlacement(projecting, write)
+    else if (write._tag === "Place") projectPlacement(projecting, write)
+    else projectPoints(projecting, write)
   }
   saveBefore(queue.pending.length)
   return { boards: projecting.boards, plans: projecting.lists }

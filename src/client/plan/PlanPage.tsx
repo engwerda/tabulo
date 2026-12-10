@@ -10,7 +10,7 @@ import {
   pendingWrites,
   placeWrites,
   storeComment,
-  storePlacement,
+  storePlan,
   writingBoards,
 } from "../board/board-sync.ts"
 import { boardWriteKey } from "../board/board-view.ts"
@@ -264,7 +264,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       failedNotices.get(placement.key)?.()
       failedNotices.delete(placement.key)
       // Every plan and board of the organization shares the one order.
-      storePlacement(queryClient, org, result)
+      storePlan(queryClient, org, result)
       if (shown.plan !== null) return
       toast({
         tone: "success",

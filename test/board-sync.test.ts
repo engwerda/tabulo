@@ -9,7 +9,7 @@ import {
   orgReads,
   storeBoardCard,
   storeComment,
-  storePlacement,
+  storePlan,
   syncBoardsWithWrites,
   undoWhenSaved,
 } from "../src/client/board/board-sync.ts"
@@ -31,7 +31,9 @@ import {
   madeMove,
   type OrgWrite,
   type PlaceWrite,
+  type PointsWrite,
   sentCreate,
+  sentEstimate,
   sentMove,
   sentPlacement,
 } from "../src/client/board/writes.ts"
@@ -314,7 +316,7 @@ describe("a confirmed write of the one order", () => {
     queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards))
     queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards))
 
-    storePlacement(queryClient, "Acme", {
+    storePlan(queryClient, "Acme", {
       key: "acme/api#2",
       plan: { rank: "a0V", sprint: null, points: null, epic: null },
     })
@@ -699,7 +701,7 @@ describe("a confirmed write", () => {
     queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards), { updatedAt: 20 })
 
     storeBoardCard(queryClient, "acme", issue(1, "a3"))
-    storePlacement(queryClient, "acme", {
+    storePlan(queryClient, "acme", {
       key: "acme/api#2",
       plan: { rank: "a0", sprint: null, points: null, epic: null },
     })
@@ -719,5 +721,6 @@ describe("what a write sends", () => {
     expectTypeOf(sentPlacement).parameters.toEqualTypeOf<
       [PlaceWrite, ReadonlyMap<string, string>]
     >()
+    expectTypeOf(sentEstimate).parameters.toEqualTypeOf<[PointsWrite]>()
   })
 })

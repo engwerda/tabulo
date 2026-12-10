@@ -1,0 +1,244 @@
+import { env } from "cloudflare:workers"
+import { beforeEach, describe, expect, it } from "vitest"
+import { columnCards } from "../src/client/board/board-view.ts"
+import { estimatedAgain, NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
+import { planLists, planQueryKey } from "../src/client/plan/plan-view.ts"
+import type { Board, Plan } from "../src/shared/api.ts"
+import { createFakeClock } from "./fake-clock.ts"
+import { createFakeForgejo } from "./fake-forgejo.ts"
+import { acme, boardIssue, boardRepo, review } from "./fixtures.ts"
+import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
+import { orgClient } from "./org-client.ts"
+
+// An estimate set in the Plan page's preview goes in the organization's one queue with the board's
+// moves and the Plan page's placements, shows at once on every board and plan through the
+// projection, and sends only what the member set.
+
+beforeEach(async () => {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sessions"),
+    env.DB.prepare("DELETE FROM oauth_states"),
+    env.DB.prepare("DELETE FROM issue_plans"),
+    env.DB.prepare("DELETE FROM boards"),
+  ])
+})
+
+/**
+ * A member of acme whose default board shows acme/api, with issues 1 to 4 in Todo. `planned`
+ * get plans in this order, one directly after another; the rest are New.
+ */
+const session = async (planned: ReadonlyArray<number>) => {
+  const forgejo = createFakeForgejo({
+    orgs: [acme([boardRepo("api", { issues: [1, 2, 3, 4].map((n) => boardIssue("api", n)) })])],
+  })
+  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+  const cookie = await signIn(call, forgejo)
+  await defaultBoardRepos(call, "acme")(cookie, ["api"])
+  for (const number of planned) {
+    const response = await postJson(call, cookie, "/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number,
+      fromSprint: null,
+      toSprint: null,
+      place: { _tag: "End", end: "bottom" },
+    })
+    expect(response.status).toBe(200)
+  }
+  const client = orgClient(call, cookie)
+  await client.readBoard("default")
+  await client.readPlan("default")
+  return client
+}
+
+const short = (key: string) => key.replace("acme/", "")
+
+/** The plan's backlog and New, in order. */
+const listsOf = (plan: Plan | undefined) => {
+  const lists = planLists(plan ?? { items: [] })
+  return {
+    backlog: lists.backlog.map((item) => short(item.key)),
+    fresh: lists.fresh.map((item) => short(item.key)),
+  }
+}
+
+/** The board's planned cards in `column`, in order. */
+const plannedIn = (board: Board | undefined, column = "todo") =>
+  columnCards(board?.cards ?? [], column)
+    .filter((card) => card.plan !== null)
+    .map((card) => short(card.key))
+
+/** The points of each issue `plan` lists, by short key. */
+const pointsOf = (plan: Plan | undefined) =>
+  Object.fromEntries(
+    (plan?.items ?? []).map((item) => [short(item.key), item.plan?.points ?? null]),
+  )
+
+const fulfilled = { status: "fulfilled" }
+
+describe("an estimate on its way", () => {
+  it("shows a New issue last in the backlog and in its column at once, where the server puts it", async () => {
+    const client = await session([1, 2])
+
+    client.estimate("default", "acme/api#3", 5)
+
+    const shown = client.views()
+    expect(listsOf(shown.plans.get("default"))).toEqual({
+      backlog: ["api#1", "api#2", "api#3"],
+      fresh: ["api#4"],
+    })
+    expect(plannedIn(shown.boards.get("default"))).toEqual(["api#1", "api#2", "api#3"])
+    expect(pointsOf(shown.plans.get("default"))).toMatchObject({ "api#3": 5 })
+    expect(await client.settle()).toMatchObject([fulfilled])
+    expect(client.sent).toEqual([
+      { path: "/api/plan/points", body: { org: "acme", repo: "api", number: 3, points: 5 } },
+    ])
+    const plan = await client.fetchPlan("default")
+    expect(listsOf(plan)).toEqual(listsOf(shown.plans.get("default")))
+    expect(pointsOf(plan)).toMatchObject({ "api#3": 5 })
+    expect(plannedIn(await client.fetchBoard("default"))).toEqual(["api#1", "api#2", "api#3"])
+  })
+
+  it("keeps a planned issue's place, and the card keeps its points through a move on the board", async () => {
+    const client = await session([1, 2, 3])
+
+    client.estimate("default", "acme/api#2", 3)
+    expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
+      "api#1",
+      "api#2",
+      "api#3",
+    ])
+    client.move("default", {
+      key: "acme/api#2",
+      toColumn: review.name,
+      target: { _tag: "End", end: "top" },
+    })
+
+    const moved = client
+      .views()
+      .boards.get("default")
+      ?.cards.find((c) => c.key === "acme/api#2")
+    expect(moved).toMatchObject({ column: review.name, plan: { points: 3 } })
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    const board = await client.fetchBoard("default")
+    expect(board.cards.find((card) => card.key === "acme/api#2")).toMatchObject({
+      column: review.name,
+      plan: { points: 3 },
+    })
+    expect(pointsOf(await client.fetchPlan("default"))).toMatchObject({ "api#2": 3 })
+    expect(pointsOf(client.views().plans.get("default"))).toMatchObject({ "api#2": 3 })
+  })
+
+  it("goes before a placement made beside the issue it planned, which saves what the member saw", async () => {
+    const client = await session([1])
+
+    client.estimate("default", "acme/api#3", 8)
+    client.place("default", {
+      key: "acme/api#2",
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#3" },
+    })
+    const seen = listsOf(client.views().plans.get("default"))
+    expect(seen).toEqual({ backlog: ["api#1", "api#2", "api#3"], fresh: ["api#4"] })
+
+    // The estimate's answer is stored before the placement queued behind it goes.
+    expect(await client.step()).toMatchObject(fulfilled)
+    const read = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+    expect(pointsOf(read)).toMatchObject({ "api#3": 8 })
+    expect(client.queued()).toHaveLength(1)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(listsOf(await client.fetchPlan("default"))).toEqual(seen)
+  })
+
+  it("shows nothing for a cleared estimate of a New issue, which the server leaves New", async () => {
+    const client = await session([1])
+
+    client.estimate("default", "acme/api#3", null)
+
+    expect(listsOf(client.views().plans.get("default"))).toEqual({
+      backlog: ["api#1"],
+      fresh: ["api#2", "api#3", "api#4"],
+    })
+    expect(await client.settle()).toMatchObject([
+      { status: "fulfilled", value: { key: "acme/api#3", plan: null } },
+    ])
+    expect(listsOf(await client.fetchPlan("default")).fresh).toEqual(["api#2", "api#3", "api#4"])
+  })
+
+  it("lets a later estimate of the same issue decide its points, also once the first fails", async () => {
+    const client = await session([1])
+    const first = client.estimate("default", "acme/api#1", 3)
+    client.estimate("default", "acme/api#1", 8)
+    expect(pointsOf(client.views().plans.get("default"))).toMatchObject({ "api#1": 8 })
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    // Its notice says nothing: the later estimate, on its way, decides.
+    expect(estimatedAgain(first, client.waiting())).toBe(true)
+    expect(await client.step()).toMatchObject(fulfilled)
+
+    expect(pointsOf(await client.fetchPlan("default"))).toMatchObject({ "api#1": 8 })
+  })
+})
+
+describe("a failed estimate", () => {
+  it("refuses a drop beside the New issue it planned, whose notice names the estimate", async () => {
+    const client = await session([1])
+    const estimate = client.estimate("default", "acme/api#3", 8)
+    client.place("default", {
+      key: "acme/api#2",
+      target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: null },
+    })
+    expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
+      "api#1",
+      "api#3",
+      "api#2",
+    ])
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    const skipped = await client.step()
+
+    expect(skipped).toMatchObject({ status: "rejected", reason: expect.any(NeighbourNotSaved) })
+    const { reason } = skipped as { reason: NeighbourNotSaved }
+    expect(reason.neighbour).toBe(estimate)
+    expect(notSavedBeside(reason)).toBe(
+      "It was placed next to api#3, whose estimate could not be saved.",
+    )
+    expect(client.sent).toEqual([])
+    expect(listsOf(client.views().plans.get("default"))).toEqual({
+      backlog: ["api#1"],
+      fresh: ["api#2", "api#3", "api#4"],
+    })
+  })
+
+  it("leaves a drop beside a planned issue alone, since the estimate did not place it", async () => {
+    const client = await session([1, 2])
+    client.estimate("default", "acme/api#2", 5)
+    client.place("default", {
+      key: "acme/api#3",
+      target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: null },
+    })
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+
+    const plan = await client.fetchPlan("default")
+    expect(listsOf(plan).backlog).toEqual(["api#1", "api#2", "api#3"])
+    expect(pointsOf(plan)).toMatchObject({ "api#2": null })
+  })
+
+  it("goes again with Retry from what it named, and the server plans the issue", async () => {
+    const client = await session([1])
+    const estimate = client.estimate("default", "acme/api#3", 5)
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(listsOf(client.views().plans.get("default")).backlog).toEqual(["api#1"])
+
+    expect(client.retry(estimate)).toMatchObject({ _tag: "Points", points: 5, fromNew: true })
+    expect(listsOf(client.views().plans.get("default")).backlog).toEqual(["api#1", "api#3"])
+    expect(await client.step()).toMatchObject(fulfilled)
+
+    expect(client.sent.map(({ body }) => body)).toEqual([
+      { org: "acme", repo: "api", number: 3, points: 5 },
+    ])
+    expect(listsOf(await client.fetchPlan("default")).backlog).toEqual(["api#1", "api#3"])
+  })
+})

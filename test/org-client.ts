@@ -28,9 +28,10 @@ import {
   orgViews,
   pendingWrites,
   placeWrites,
+  pointsWrites,
   settingsWrites,
   storeBoardCard,
-  storePlacement,
+  storePlan,
   storeSavedBoard,
   syncBoardsWithWrites,
   undoWhenSaved,
@@ -44,16 +45,21 @@ import {
 import {
   boardMove,
   type CreateWrite,
+  type IssueEstimate,
   type IssueMove,
   type IssuePlacement,
+  itemEstimate,
   type MoveOrigin,
   type MoveWrite,
   madeCreate,
+  madeEstimate,
   madeMove,
   madePlacement,
   type OrgWrite,
   type PlaceWrite,
+  type PointsWrite,
   planPlacement,
+  retryEstimate,
   retryMove,
   retryPlacement,
   writtenKey,
@@ -318,6 +324,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   // What each failed move's or placement's Retry makes again, as its page's notice offers it.
   const moveRetries = new Map<MoveWrite, IssueMove>()
   const placeRetries = new Map<PlaceWrite, IssuePlacement>()
+  const estimateRetries = new Map<PointsWrite, IssueEstimate>()
   const reads = { board: fetchBoard, plan: fetchPlan }
   const moves = {
     ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), reads),
@@ -327,9 +334,14 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   const placements = {
     ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult)),
-    onSuccess: (result: PlanResult) => storePlacement(queryClient, org, result),
+    onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
     onError: (_: Error, write: PlaceWrite) =>
       placeRetries.set(write, retryPlacement(write, orgQueue(queryClient, org).created)),
+  }
+  const estimates = {
+    ...pointsWrites(org, sending("/api/plan/points", PlanResult)),
+    onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
+    onError: (_: Error, write: PointsWrite) => estimateRetries.set(write, retryEstimate(write)),
   }
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
@@ -416,18 +428,34 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
 
   /**
-   * Retry of a move or placement that failed, made as its notice makes it, whether or not its
-   * board or plan shows the issue. Retry of an Undo waits as Undo does, and answers undefined.
+   * An estimate of `points` for the issue `key`, set in its preview on the plan of `board` as it
+   * shows now, and queued behind the writes on their way.
    */
-  const retry = (write: MoveWrite | PlaceWrite): OrgWrite | undefined => {
+  const estimate = (board: string, key: string, points: number | null): PointsWrite => {
+    const item = views()
+      .plans.get(board)
+      ?.items.find((each) => each.key === key)
+    if (item === undefined) throw new Error(`the plan of ${board} does not list ${key}`)
+    return enqueue(estimates, madeEstimate(itemEstimate(org, item, points)))
+  }
+
+  /**
+   * Retry of a move, placement, or estimate that failed, made as its notice makes it, whether or
+   * not its board or plan shows the issue. Retry of an Undo waits as Undo does, and answers
+   * undefined.
+   */
+  const retry = (write: MoveWrite | PlaceWrite | PointsWrite): OrgWrite | undefined => {
     if (write._tag === "Move") {
       const again = moveRetries.get(write)
       if (again !== undefined) return write.origin === "undo" ? undo(again) : send(again, "retry")
-    } else {
+    } else if (write._tag === "Place") {
       const again = placeRetries.get(write)
       if (again !== undefined) {
         return enqueue(placements, madePlacement(again, pendingWrites(queryClient, org)))
       }
+    } else {
+      const again = estimateRetries.get(write)
+      if (again !== undefined) return enqueue(estimates, madeEstimate(again))
     }
     throw new Error(`no Retry of ${writtenKey(write)} was offered`)
   }
@@ -533,6 +561,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     undo,
     retry,
     place,
+    estimate,
     create,
     saveSettings,
     arrangeColumns,
