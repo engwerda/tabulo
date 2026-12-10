@@ -297,6 +297,10 @@ const SEEDS = [
   4406554,
   4454068,
   4558797,
+  // A saved card stays on a read whose own settings show it, though the board's newest settings
+  // hide it, so no page takes it for one someone moved since.
+  6355028,
+  6637539,
 ]
 /** The rolls that make an event of a kind happen, for the events that follow another. */
 const ROLL = {
