@@ -153,6 +153,49 @@ describe("a placement made after the member's placement of its issue into anothe
     expect(listsOf(await client.fetchPlan("default"))?.backlog).toEqual(["api#2", "api#1", "api#3"])
   })
 
+  it("shows nowhere once a placement it rests on will not be sent, so a Retry of the failed one goes", async () => {
+    const { client, sprint, ok } = await setUp()
+    const { sprint: second } = await ok<{ sprint: Sprint }>("/api/sprints", {
+      org: "acme",
+      board: "default",
+      ...FIELDS,
+      name: "Sprint 2",
+    })
+    await client.readPlan("default")
+    const place = (toSprint: number | null) =>
+      client.place("default", {
+        key: "acme/api#2",
+        toSprint,
+        target: { _tag: "End", end: toSprint === null ? "top" : "bottom" },
+      })
+    // Offline, api#2 goes into the sprint, back to the backlog, and into the second sprint.
+    const into = place(sprint.id)
+    place(null)
+    place(second.id)
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    // The move back rests on the failed placement, and the move into the second sprint on the move
+    // back, so neither goes, and the page shows api#2 where the server has it.
+    expect(listsOf(client.views().plans.get("default"))).toEqual({
+      sprints: [
+        ["Sprint 1", []],
+        ["Sprint 2", []],
+      ],
+      backlog: ["api#1", "api#2", "api#3"],
+    })
+    client.retry(into)
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { after: into } })
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { after: into } })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(listsOf(await client.fetchPlan("default"))).toEqual({
+      sprints: [
+        ["Sprint 1", ["api#2"]],
+        ["Sprint 2", []],
+      ],
+      backlog: ["api#1", "api#3"],
+    })
+  })
+
   it("is sent once the placement into the sprint was saved", async () => {
     const { client, sprint } = await setUp()
     client.place("default", {

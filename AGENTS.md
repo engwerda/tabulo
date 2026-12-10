@@ -204,9 +204,10 @@ major version.
   as the member made it, put each issue in its column and which ranked it there (`placedBy`), which
   a drop rests on (`rests`): a write ranks its issue only where the server does (`givesRank`), so
   one to an end of a list where no other issue is planned leaves the rank to the write before it. A
-  write that `refusal` refuses does not show, and neither does a move or new issue to a column or
-  repository its board no longer takes, which the server refuses, nor an Undo or Retry from another
-  column than the one the card is in so far. A move from a column its board hides since still shows,
+  write that `refusal` refuses does not show, nor one that rests on such a write, which has failed
+  by its turn, and neither does a move or new issue to a column or repository its board no longer
+  takes, which the server refuses, nor an Undo or Retry from another column than the one the card
+  is in so far. A move from a column its board hides since still shows,
   found among every issue that shows, since the server takes it. A projected rank is compared only
   with ranks of the same run. No request, Undo, cache, or held board carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its

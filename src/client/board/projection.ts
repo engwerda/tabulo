@@ -632,9 +632,16 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       else projectSprint(projecting, change.write)
     }
   }
+  // A write refused at its turn has failed by the turns of the writes after it, so a write that
+  // rests on it is refused too, and shows nowhere either.
+  const failed = new Map(queue.failed)
   for (const [index, made] of queue.pending.entries()) {
     changeBefore(index)
-    if (refusal(made, queue) !== undefined) continue
+    const refused = refusal(made, { ...queue, failed })
+    if (refused !== undefined) {
+      failed.set(made, refused)
+      continue
+    }
     const write = withSavedKeys(made, queue.created)
     // A drop rests on the write as the member made it, not on the copy that names saved keys.
     if (write._tag === "Move") projectMove(projecting, write, made)

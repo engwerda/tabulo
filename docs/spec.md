@@ -674,10 +674,12 @@ a notice says what happened and the plan shows the sprint as it is now; the page
 write again. One that failed on its way, offline or on a server error, says so and offers Retry,
 which sends it again behind the writes made since; a new sprint goes again under a new id. A
 notice names the sprint as the page showed it when the member made the write, so a deleted sprint
-keeps its name. A placement
-made after the member's earlier placement of the same issue into another list is not sent when the
-server did not save the earlier one, since the issue is not in the list the page showed it in; one
-notice names both lists and offers Retry from where the issue is.
+keeps its name. A placement made after the member's earlier placement of the same issue into
+another list is not sent when the server did not save the earlier one, since the issue is not in
+the list the page showed it in; one notice names both lists and offers Retry from where the issue
+is. Once a write fails, the page no longer shows the writes that will not be sent for its sake, nor
+those that will not be sent for theirs, so a Retry or a drop made then goes from where the server
+has the issue.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.
