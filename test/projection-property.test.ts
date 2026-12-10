@@ -1483,7 +1483,7 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
       const write = made(() =>
         client.place(board, {
           key: item.key,
-          // A drop names its neighbours as the Plan page does, the bottom in an empty backlog.
+          // A drop names its neighbours as the Plan page does, or the end it was dropped at.
           target:
             choice < 2
               ? { _tag: "End", end: choice === 0 ? "top" : "bottom" }

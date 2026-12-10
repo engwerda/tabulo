@@ -130,16 +130,21 @@ export type BacklogEnd = "top" | "bottom"
 export type Placement = { readonly key: string; readonly target: BacklogPlace }
 
 /**
- * Where a drop with `neighbours` puts an issue: between them, or at the bottom of the backlog
- * when it has none, as in an empty backlog.
+ * Where a drop with `neighbours` puts an issue: between them, or at the end of the backlog it was
+ * dropped at, the top with nothing above it and the bottom with nothing below it, as in an empty
+ * backlog. The server finds an end when the placement comes, so it rests on no issue's place, and
+ * the page hides no issue that could sit above or below it there.
  */
-export const dropPlace = (neighbours: {
+export const dropPlace = ({
+  afterKey,
+  beforeKey,
+}: {
   readonly afterKey: string | null
   readonly beforeKey: string | null
 }): BacklogPlace =>
-  neighbours.afterKey === null && neighbours.beforeKey === null
-    ? { _tag: "End", end: "bottom" }
-    : { _tag: "Between", ...neighbours }
+  afterKey !== null && beforeKey !== null
+    ? { _tag: "Between", afterKey, beforeKey }
+    : { _tag: "End", end: afterKey === null && beforeKey !== null ? "top" : "bottom" }
 
 /** The plan with `change` made to the item `key`; the plan itself when it does not list it. */
 export const replaceItem = (plan: Plan, key: string, change: (item: PlanItem) => PlanItem): Plan =>

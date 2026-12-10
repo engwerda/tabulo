@@ -13,6 +13,7 @@ import {
   COMMON_POINTS,
   dropIndex,
   dropNeighbours,
+  dropPlace,
   enteringIndex,
   enteringRow,
   estimateSaid,
@@ -219,6 +220,25 @@ describe("dropIndex and dropNeighbours", () => {
     expect(dropIndex(keys(list), "acme/api#3", null)).toBe(2)
     expect(dropIndex(keys(list), "acme/api#9", null)).toBe(4)
     expect(dropIndex(keys(list), "acme/api#9", "acme/api#2")).toBe(1)
+  })
+})
+
+describe("dropPlace", () => {
+  const list = [item(1, null), item(2, null), item(3, null)]
+  const placeAt = (index: number) => dropPlace(dropNeighbours(list, "acme/api#9", index))
+
+  it("names the issues around a drop between two of them", () => {
+    expect(placeAt(1)).toEqual({
+      _tag: "Between",
+      afterKey: "acme/api#1",
+      beforeKey: "acme/api#2",
+    })
+  })
+
+  it("sends a drop at the top or the bottom of the backlog as that end, which the server finds", () => {
+    expect(placeAt(0)).toEqual({ _tag: "End", end: "top" })
+    expect(placeAt(3)).toEqual({ _tag: "End", end: "bottom" })
+    expect(dropPlace(dropNeighbours([], "acme/api#9", 0))).toEqual({ _tag: "End", end: "bottom" })
   })
 })
 

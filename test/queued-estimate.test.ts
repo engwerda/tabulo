@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { columnCards } from "../src/client/board/board-view.ts"
 import { estimatedAgain, NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
-import { planLists, planQueryKey } from "../src/client/plan/plan-view.ts"
+import { dropNeighbours, dropPlace, planLists, planQueryKey } from "../src/client/plan/plan-view.ts"
 import type { Board, Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
@@ -362,6 +362,37 @@ describe("a failed estimate", () => {
     expect(listsOf(await client.fetchPlan("default"))).toEqual({
       backlog: ["api#2", "api#1"],
       fresh: ["api#3", "api#4"],
+    })
+  })
+
+  it("sends a drop at the top of the backlog as the top, whatever the estimates ahead of it did", async () => {
+    const client = await session([])
+    client.estimate("default", "acme/api#1", 3)
+    client.estimate("default", "acme/api#1", 5)
+    client.estimate("default", "acme/api#2", 5)
+    client.estimate("default", "acme/api#1", 8)
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    // The member drops api#3 above api#1, the first issue of the backlog, as the page names it.
+    const shown = client.views().plans.get("default")
+    const backlog = planLists(shown ?? { items: [] }).backlog
+    client.place("default", {
+      key: "acme/api#3",
+      target: dropPlace(dropNeighbours(backlog, "acme/api#3", 0)),
+    })
+    expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
+      "api#3",
+      "api#1",
+      "api#2",
+    ])
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled, fulfilled])
+
+    expect(client.sent.at(-1)?.body).toMatchObject({ place: { _tag: "End", end: "top" } })
+    // It lands at the top, where the page showed it, never between the other two.
+    expect(listsOf(await client.fetchPlan("default"))).toEqual({
+      backlog: ["api#3", "api#2", "api#1"],
+      fresh: ["api#4"],
     })
   })
 
