@@ -354,6 +354,21 @@ describe("a failed estimate", () => {
     expect(pointsOf(plan)).toMatchObject({ "api#3": 5 })
   })
 
+  it("waits with Retry until no write is pending, so it reads whether the issue is New after them", async () => {
+    const client = await session([1])
+    const estimate = client.estimate("default", "acme/api#3", 5)
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    client.place("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } })
+
+    // The placement on its way shows the issue planned, but may fail, so Retry waits.
+    expect(client.retry(estimate)).toBeUndefined()
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(client.retry(estimate)).toMatchObject({ _tag: "Points", points: 5, fromNew: true })
+    expect(await client.step()).toMatchObject(fulfilled)
+
+    expect(listsOf(await client.fetchPlan("default")).backlog).toEqual(["api#1", "api#3"])
+  })
+
   it("goes again with Retry from what it named, and the server plans the issue", async () => {
     const client = await session([1])
     const estimate = client.estimate("default", "acme/api#3", 5)

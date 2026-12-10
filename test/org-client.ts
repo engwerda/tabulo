@@ -441,8 +441,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
 
   /**
    * Retry of a move, placement, or estimate that failed, made as its notice makes it, whether or
-   * not its board or plan shows the issue. Retry of an Undo waits as Undo does, and answers
-   * undefined.
+   * not its board or plan shows the issue. Retry of an Undo or of an estimate waits as Undo does,
+   * until no write of the organization is pending, and answers undefined meanwhile.
    */
   const retry = (write: MoveWrite | PlaceWrite | PointsWrite): OrgWrite | undefined => {
     if (write._tag === "Move") {
@@ -454,9 +454,18 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
         return enqueue(placements, madePlacement(again, pendingWrites(queryClient, org)))
       }
     } else if (estimateRetries.has(write)) {
-      // Made as the notice makes it when pressed: by how the pages show the issue then.
-      const again = retryEstimate(write, shownIssue(views(), write.key))
-      return enqueue(estimates, madeEstimate(again))
+      // Made as the notice makes it once it goes: by how the pages show the issue then.
+      let made: PointsWrite | undefined
+      undoWhenSaved(
+        queryClient,
+        org,
+        () => {
+          const again = retryEstimate(write, shownIssue(views(), write.key))
+          made = enqueue(estimates, madeEstimate(again))
+        },
+        () => {},
+      )
+      return made
     }
     throw new Error(`no Retry of ${writtenKey(write)} was offered`)
   }

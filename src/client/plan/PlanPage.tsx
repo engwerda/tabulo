@@ -12,6 +12,7 @@ import {
   pointsWrites,
   storeComment,
   storePlan,
+  undoWhenSaved,
   writingBoards,
 } from "../board/board-sync.ts"
 import { boardWriteKey } from "../board/board-view.ts"
@@ -415,13 +416,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           ...(refused
             ? {}
             : {
-                action: {
-                  label: "Retry",
-                  run: () => {
-                    const shown = shownIssue(orgViews(queryClient, org), write.key)
-                    sendEstimate(retryEstimate(write, shown))
-                  },
-                },
+                action: { label: "Retry", run: () => retryWhenSaved(write) },
               }),
         }),
       )
@@ -443,6 +438,30 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     tellEstimate(made, "saving")
     estimate.mutate(madeEstimate(made))
   }
+
+  /**
+   * Retry of a failed estimate. It goes only once no write of the organization is pending, so
+   * whether it puts the issue in the backlog comes from how the pages show the issue once the
+   * writes before it ended (`retryEstimate`); until then a notice says so and offers it again.
+   */
+  const retryWhenSaved = (write: PointsWrite) =>
+    undoWhenSaved(
+      queryClient,
+      org,
+      () => sendEstimate(retryEstimate(write, shownIssue(orgViews(queryClient, org), write.key))),
+      (again) => {
+        const online = navigator.onLine
+        toast({
+          tone: "info",
+          title: online ? "The plan is still being saved" : "You are offline",
+          detail: online
+            ? "Try again once it is saved."
+            : "Retry works once you are back online and the plan is saved.",
+          key: `${aboutIssue(write)}:points`,
+          action: { label: "Retry", run: again },
+        })
+      },
+    )
 
   /** Sets the estimate of an issue the plan shows, from its preview. */
   const estimateItem = (item: PlanItem, points: number | null) => {

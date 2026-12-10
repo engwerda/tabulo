@@ -1819,7 +1819,7 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
         const retried = made(() => client.retry(write))
         if (retried !== undefined) retryOf.set(retried, retryOf.get(write) ?? write)
         if (retried === undefined) {
-          // Retry of an Undo waits, as Undo does, and its notice offers it again.
+          // Retry of an Undo or an estimate waits, as Undo does, and its notice offers it again.
           failedWrites.push(write)
         } else {
           // An estimate's Retry names no board or plan the member saw it on.
