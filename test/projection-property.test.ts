@@ -29,10 +29,10 @@ import { type OrgClient, orgClient, type Settled, type ViewId } from "./org-clie
 // Random boards over random repositories and hidden columns, and a member who makes every kind of
 // write the pages make on them (drops, filtered drops, moves to a column's top, Plan placements,
 // new issues, Undo, Retry) while the writes wait, reads land, pages close, time passes, and
-// someone else re-ranks, moves, and closes issues. The writes go one at a time, saved, failed at the request,
-// or with their place refused. Every step is checked against the server: what every board and
-// plan shows, which writes are sent, what the server answers them, where each saved write and
-// Undo lands, and what each board and plan holds once the writes are done.
+// someone else re-ranks, moves, and closes issues. The writes go one at a time, saved, failed at
+// the request, or with their place refused. Every step is checked against the server: what every
+// board and plan shows, which writes are sent, what the server answers them, where each saved
+// write and Undo lands, and what each board and plan holds once the writes are done.
 
 /** Starts a run on an empty database, with each read answered at a time of its own. */
 const startRun = async () => {
@@ -1065,21 +1065,22 @@ const run = async (seed: number) => {
     } else if (roll < 44) {
       // The member clicks Retry on the notice of a move or placement that failed.
       const write = failedWrites.splice(random(failedWrites.length), 1)[0]
-      const key = write === undefined ? undefined : writtenKey(write)
-      const view = write?._tag === "Move" ? "board" : "plan"
-      const shown =
-        write === undefined
-          ? undefined
-          : view === "board"
+      if (write !== undefined) {
+        const key = writtenKey(write)
+        const view = write._tag === "Move" ? "board" : "plan"
+        const shown =
+          view === "board"
             ? client.views().boards.get(write.board)?.cards
             : client.views().plans.get(write.board)?.items
-      if (write !== undefined && shown?.some((card) => card.key === key)) {
-        try {
-          const retried = made(() => client.retry(write))
-          madeOn(retried, { kind: view, board: write.board }, writtenKey(write))
-          moved(writtenKey(write), "retry")
-        } catch {
-          // A placement that no longer fits the plan is not made, and the page says so.
+        if (shown?.some((card) => card.key === key)) {
+          try {
+            const retried = made(() => client.retry(write))
+            madeOn(retried, { kind: view, board: write.board }, key)
+            moved(key, "retry")
+          } catch (error) {
+            // A placement that no longer fits the plan is not made, and the page says so.
+            if (write._tag === "Move") throw error
+          }
         }
       }
     } else if (roll < 74) {
