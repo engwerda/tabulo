@@ -270,7 +270,8 @@ the board.
     board it was made in, the one place that sends it again; another board's composer does not
     show it. Its notice never offers a Retry of its own: it offers Edit, which takes the member
     back to that board from wherever they went meanwhile and opens the column's composer with the
-    title, focused. When that board no longer shows the column, or is gone, the notice says so and
+    title, focused, and the repository the issue went to, whatever the member chose in another
+    composer since. When the board no longer takes that repository, the composer asks for one. When that board no longer shows the column, or is gone, the notice says so and
     offers no Edit. Sending from the composer takes the notice away. While a new issue from a
     composer is on its way, the composer cannot discard the title; Escape closes it and keeps it.
   - **Privacy.** Ranks span repositories that different users can read, so the ranks a user sees

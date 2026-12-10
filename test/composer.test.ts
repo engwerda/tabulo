@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
+import { composerRepo } from "../src/client/board/board-view.ts"
 import {
   type AfterCreateFailure,
   afterCreateFailure,
   askComposer,
   composerTitles,
   createFailedNotice,
+  editOnBoard,
   showingBoard,
   takeComposerRequest,
 } from "../src/client/board/composer.ts"
@@ -21,13 +23,16 @@ const BLOCKED: BoardColumn = {
 }
 const DONE: BoardColumn = { _tag: "Done", key: "done", title: "Done" }
 
-/** A board of acme that shows `columns` of Todo, Blocked, and Done. */
-const boardShowing = (columns: ReadonlyArray<BoardColumn>): Board => ({
+/** A board of acme over `repos` that shows `columns` of Todo, Blocked, and Done. */
+const boardShowing = (
+  columns: ReadonlyArray<BoardColumn>,
+  repos: ReadonlyArray<string> = ["web"],
+): Board => ({
   org: "acme",
   board: {
     id: "k3x9q2m7",
     name: "Design",
-    repos: ["web"],
+    repos: [...repos],
     unreadableRepos: 0,
     columns: ["todo", "Status/Blocked", "done"],
     hidden: [TODO, BLOCKED, DONE].filter((each) => !columns.includes(each)).map((each) => each.key),
@@ -75,7 +80,7 @@ describe("the titles typed in composers", () => {
 
 describe("an Edit that asks for a composer", () => {
   it("opens it where a page shows the board, and otherwise waits for the board to show", () => {
-    const at = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked" }
+    const at = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: "web" }
 
     // On the Plan page or another board: the member goes to the board, which takes the request.
     expect(askComposer(at)).toBe(false)
@@ -90,6 +95,41 @@ describe("an Edit that asks for a composer", () => {
     leave()
     expect(askComposer(at)).toBe(false)
     takeComposerRequest(at)
+  })
+
+  it("restores the draft with the repository its new issue went to, or asks for one once it left", () => {
+    // Round 17: the draft took the repository remembered from another board's composer, or the
+    // only one left on the board, and Add created the issue where the member never sent it.
+    const asked = { org: "acme", board: "k3x9q2m7", column: "todo", repo: "web" }
+    const page = (repos: ReadonlyArray<string>) => ({
+      board: boardShowing([TODO, BLOCKED, DONE], repos),
+      canCreate: true,
+      filteredOut: false,
+    })
+
+    const opened = editOnBoard(asked, page(["api", "web"]))
+    expect(opened).toEqual({ _tag: "Open", column: "todo", repo: "web" })
+    // The member chose api in another board's composer since, which the composers remember.
+    expect(composerRepo(["api", "web"], asked.repo, "api")).toBe("web")
+
+    // A settings save took web off the board: the composer asks, and Add waits for a choice.
+    expect(editOnBoard(asked, page(["api"]))).toEqual(opened)
+    expect(composerRepo(["api"], asked.repo, "web")).toBeUndefined()
+  })
+
+  it("says why it cannot open the composer on the board as the page shows it", () => {
+    const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: "web" }
+    const page = { board: boardShowing([TODO, BLOCKED, DONE]), canCreate: true, filteredOut: false }
+
+    expect(editOnBoard(asked, { ...page, board: boardShowing([TODO, DONE]) })).toEqual({
+      _tag: "ColumnHidden",
+      title: "Blocked",
+    })
+    expect(editOnBoard(asked, { ...page, canCreate: false })).toEqual({ _tag: "TakesNoIssues" })
+    expect(editOnBoard(asked, { ...page, filteredOut: true })).toEqual({
+      _tag: "FilteredOut",
+      title: "Blocked",
+    })
   })
 })
 

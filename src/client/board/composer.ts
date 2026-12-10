@@ -21,6 +21,10 @@ const boardKey = ({ org, board }: Pick<ComposerAt, "org" | "board">) =>
 
 const keyOf = (at: ComposerAt) => titleDraftKey(at.org, at.board, at.column)
 
+/** The title of the column `key` of `board`, hidden or not. */
+export const columnTitle = (board: Board, key: string) =>
+  board.allColumns.find((column) => column.key === key)?.title ?? key
+
 /** Notifies a page that shows what changed. */
 const signal = () => {
   const listeners = new Set<() => void>()
@@ -79,8 +83,14 @@ export const keepCreateFailure = (at: ComposerAt, dismiss: () => void) => {
   failures.set(keyOf(at), dismiss)
 }
 
+/**
+ * What a failed new issue's Edit asks its board for: the composer it was made in, with the
+ * repository it went to, which the draft keeps whatever the member chose in another composer.
+ */
+export type ComposerRequest = ComposerAt & { readonly repo: string }
+
 const requestsChanged = signal()
-let request: ComposerAt | null = null
+let request: ComposerRequest | null = null
 /** How many pages show each board now. */
 const shown = new Map<string, number>()
 
@@ -99,14 +109,14 @@ export const showingBoard = (on: Pick<ComposerAt, "org" | "board">) => {
 }
 
 /**
- * Asks the board of `at` to open the composer at `at`, as a failed new issue's Edit does. Answers
+ * Asks the board of `asked` to open its composer, as a failed new issue's Edit does. Answers
  * whether a page shows that board now; otherwise the member goes there, and the board opens the
  * composer once it shows.
  */
-export const askComposer = (at: ComposerAt) => {
-  request = at
+export const askComposer = (asked: ComposerRequest) => {
+  request = asked
   requestsChanged.notify()
-  return shown.has(boardKey(at))
+  return shown.has(boardKey(asked))
 }
 
 /** The composer an Edit asked for, for `useSyncExternalStore`. */
@@ -119,11 +129,38 @@ export const composerRequests = {
  * Takes the composer an Edit asked for on the board `on`, so it opens once: null when none was
  * asked for there.
  */
-export const takeComposerRequest = (on: Pick<ComposerAt, "org" | "board">) => {
+export const takeComposerRequest = (
+  on: Pick<ComposerAt, "org" | "board">,
+): ComposerRequest | null => {
   if (request === null || boardKey(request) !== boardKey(on)) return null
   const taken = request
   request = null
   return taken
+}
+
+/**
+ * What an Edit does on the page that shows the board it asked for, as the page shows `board`: it
+ * opens the composer of the new issue's column with the repository the new issue went to, which
+ * the composer asks the member to replace once the board no longer takes it (`composerRepo`); or
+ * it says why it cannot open there.
+ */
+export type EditOnBoard =
+  | { readonly _tag: "Open"; readonly column: string; readonly repo: string }
+  | { readonly _tag: "ColumnHidden"; readonly title: string }
+  | { readonly _tag: "TakesNoIssues" }
+  | { readonly _tag: "FilteredOut"; readonly title: string }
+
+export const editOnBoard = (
+  asked: ComposerRequest,
+  page: { readonly board: Board; readonly canCreate: boolean; readonly filteredOut: boolean },
+): EditOnBoard => {
+  const title = columnTitle(page.board, asked.column)
+  if (!page.board.columns.some((column) => column.key === asked.column)) {
+    return { _tag: "ColumnHidden", title }
+  }
+  if (!page.canCreate) return { _tag: "TakesNoIssues" }
+  if (page.filteredOut) return { _tag: "FilteredOut", title }
+  return { _tag: "Open", column: asked.column, repo: asked.repo }
 }
 
 // Not `window.localStorage`: the tests run in a worker, which has no window.
@@ -169,8 +206,7 @@ export const afterCreateFailure = (
 ): AfterCreateFailure => {
   if (board === undefined) return { _tag: "BoardGone" }
   if (board.columns.some((each) => each.key === column)) return { _tag: "Edit", run: edit }
-  const title = board.allColumns.find((each) => each.key === column)?.title ?? column
-  return { _tag: "ColumnGone", column: title }
+  return { _tag: "ColumnGone", column: columnTitle(board, column) }
 }
 
 /** A notice about a new issue that was not created, as the toast shows it. */

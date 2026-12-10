@@ -201,8 +201,10 @@ major version.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
   the titles typed, by board and column (`composerTitles`), the notices of new issues that failed
   (`createFailedNotice`, `keepCreateFailure`), and Edit, which takes the member back to the board a
-  failed new issue was made on and opens that column's composer with its title (`askComposer`,
-  `takeComposerRequest`), or says why it cannot (`afterCreateFailure`). `useComposer` in
+  failed new issue was made on and opens that column's composer with its title and the repository
+  it went to (`ComposerRequest`, `askComposer`, `takeComposerRequest`, `editOnBoard`), or says why
+  it cannot (`afterCreateFailure`). The composer then asks for a repository when the board no
+  longer takes that one, whatever another composer remembers. `useComposer` in
   `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open column, the chosen
   and remembered repository, and the create mutation.
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their

@@ -14,10 +14,12 @@ import {
   afterCreateFailure,
   askComposer,
   type ComposerAt,
+  columnTitle,
   composerRequests,
   composerTitles,
   createFailedNotice,
   dismissCreateFailure,
+  editOnBoard,
   keepCreateFailure,
   rememberedComposerRepo,
   showingBoard,
@@ -42,9 +44,6 @@ export type ComposerPage = {
   /** Expands `column` when it is collapsed. */
   readonly expand: (column: string) => void
 }
-
-const columnTitle = (board: Board, key: string) =>
-  board.allColumns.find((column) => column.key === key)?.title ?? key
 
 const focusTitle = () =>
   requestAnimationFrame(() =>
@@ -108,7 +107,9 @@ export const useComposer = (org: string, board: string) => {
     onError: (error, write) => {
       const where = { org, board: write.board, column: write.column }
       const edit = () => {
-        if (!askComposer(where)) navigate(boardViewHref("board", org, write.board))
+        if (!askComposer({ ...where, repo: write.repo })) {
+          navigate(boardViewHref("board", org, write.board))
+        }
       }
       const made = orgViews(queryClient, org).boards.get(write.board)
       const after = afterCreateFailure(made, write.column, edit)
@@ -116,43 +117,43 @@ export const useComposer = (org: string, board: string) => {
     },
   })
 
-  // An Edit asked for a composer of this board: the page takes it, and opens the composer once it
-  // shows the board.
+  // An Edit asked for a composer of this board: the page takes it once it shows the board, which it
+  // passes as it renders (`view`), so this runs after every render.
   useEffect(() => showingBoard({ org, board }), [org, board])
   const requested = useSyncExternalStore(composerRequests.subscribe, composerRequests.current)
-  const asked = useRef<ComposerAt | null>(null)
   useEffect(() => {
-    if (requested === null) return
-    const taken = takeComposerRequest({ org, board })
-    if (taken !== null) asked.current = taken
-  }, [requested, org, board])
-  useEffect(() => {
-    const wanted = asked.current
     const shown = page.current
-    if (wanted === null || shown === undefined) return
-    asked.current = null
-    const title = columnTitle(shown.board, wanted.column)
-    if (!shown.board.columns.some((column) => column.key === wanted.column)) {
-      toast({
-        tone: "warning",
-        title: `The board no longer shows the ${title} column`,
-        detail: "The title you typed stays with that column.",
-      })
-    } else if (!shown.canCreate) {
-      toast({
-        tone: "warning",
-        title: "The board takes no new issues now",
-        detail: "Its repositories are archived or did not load.",
-      })
-    } else if (shown.filteredOut) {
-      toast({
-        tone: "info",
-        title: "No card matches the filters",
-        detail: `Clear the filters to show the ${title} column and its composer.`,
-      })
-    } else {
-      open(wanted.column)
-      focusTitle()
+    if (requested === null || shown === undefined) return
+    const asked = takeComposerRequest({ org, board })
+    if (asked === null) return
+    const edit = editOnBoard(asked, shown)
+    switch (edit._tag) {
+      case "Open":
+        // The draft goes where it went before, or asks for a repository once that one left.
+        setChosenRepo(edit.repo)
+        open(edit.column)
+        focusTitle()
+        return
+      case "ColumnHidden":
+        toast({
+          tone: "warning",
+          title: `The board no longer shows the ${edit.title} column`,
+          detail: "The title you typed stays with that column.",
+        })
+        return
+      case "TakesNoIssues":
+        toast({
+          tone: "warning",
+          title: "The board takes no new issues now",
+          detail: "Its repositories are archived or did not load.",
+        })
+        return
+      case "FilteredOut":
+        toast({
+          tone: "info",
+          title: "No card matches the filters",
+          detail: `Clear the filters to show the ${edit.title} column and its composer.`,
+        })
     }
   })
 
