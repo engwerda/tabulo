@@ -436,6 +436,9 @@ const AGAIN_SEEDS = [
   // A Retry made while earlier writes of its card wait, which the page shows nowhere, so it is
   // judged by the neighbours it names.
   33356751,
+  // An Undo to a rank, saved across an issue someone else moved unread, while a later move of its
+  // card waits, beside which drops wait too.
+  98299571,
 ]
 
 /**
@@ -1640,7 +1643,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       elsewhere ||
       crossesChanged(
         ranked,
-        client.views(),
+        // Where the server put it, which the reads hold once it answered: later writes on their
+        // way may move the issue again.
+        project(orgReads(client.queryClient, "acme"), {
+          ...orgQueue(client.queryClient, "acme"),
+          pending: [],
+          saving: [],
+        }),
         known,
         writtenKey(write),
         created ?? writtenKey(write),
