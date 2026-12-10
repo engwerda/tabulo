@@ -838,14 +838,48 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
     )
 
   /**
+   * Whether `key` is the issue of a write to an end, on its way when `write` was made, whose rank
+   * the page `write` was made on could not know: the server ranks it beside the end of its own list
+   * as it has it, a column of its board or the backlog of its plan, and a write made before it,
+   * still on its way then, ended without being saved or was saved without its place, so that end
+   * was another issue than the page showed. The end of its own list holds it alike; every other
+   * list, as a plan for a new issue or a move to a column's top, shows it among other lists' issues
+   * by that rank.
+   */
+  const endUnknown = (write: OrgWrite, key: string) => {
+    const view = seenAt.get(write)?.view
+    const ahead = aheadOf.get(write) ?? []
+    return ahead.some((end) => {
+      if (end._tag === "Points" || (saved.get(writtenKey(end)) ?? writtenKey(end)) !== key) {
+        return false
+      }
+      // A new issue goes to the top of its column.
+      const target =
+        end._tag === "Move"
+          ? end.cardMove.target
+          : end._tag === "Place"
+            ? end.placement.target
+            : null
+      if (target !== null && target._tag !== "End") return false
+      const own = end._tag === "Place" ? "plan" : "board"
+      if (view?.kind === own && view.board === end.board) return false
+      return (aheadOf.get(end) ?? []).some(
+        (earlier) => ahead.includes(earlier) && (rejected.has(earlier) || unplaced.has(earlier)),
+      )
+    })
+  }
+
+  /**
    * Whether the page may have shown `key` where the server has it not, for a reason the client
    * cannot know when it sends `write`: someone else changed it, its write to an end landed beside
-   * another issue than the page showed, or a write of it on its way when `write` was made was
-   * dropped beside an issue whose place the client could not know either.
+   * another issue than the page showed (`landedElsewhere`, `endUnknown`), or a write of it on its
+   * way when `write` was made was dropped beside an issue whose place the client could not know
+   * either.
    */
   const placeUnknown = (write: OrgWrite, key: string): boolean =>
     changedFor(write, key) ||
     landedElsewhere(write, key) ||
+    endUnknown(write, key) ||
     (aheadOf.get(write) ?? []).some(
       (earlier) =>
         (saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) === key &&
@@ -1300,7 +1334,7 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
           named.some((key) => changedFor(write, key)) ||
             movedSinceDrop(write, named) ||
             movedSinceUndone(write) ||
-            named.some((key) => landedElsewhere(write, key)) ||
+            named.some((key) => landedElsewhere(write, key) || endUnknown(write, key)) ||
             (aheadOf.get(write) ?? []).some(
               (earlier) =>
                 named.includes(saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) &&
