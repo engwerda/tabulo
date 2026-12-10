@@ -524,6 +524,10 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
     const backlog = { ...itemPlan, sprint: null }
     const card = cards.get(key)
     plans.set(key, backlog)
+    // The deletion puts the issue in the backlog whether or not the placement that took it to the
+    // sprint is saved, so its list rests on that placement no more; its rank still does.
+    const { list: _list, ...placed } = projecting.placedBy.get(key) ?? {}
+    projecting.placedBy.set(key, placed)
     if (card === undefined) continue
     const returned = { ...card, plan: backlog }
     cards.set(key, returned)

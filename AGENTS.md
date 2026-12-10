@@ -200,7 +200,7 @@ major version.
   the list it was made from, as the server refuses it otherwise. A sprint write shows on its board's
   plans where the member made it among the writes (`projectSprint`): a new sprint under an id below 0
   until the server gives it one, and a delete returns the sprint's issues to the backlog on every
-  board and plan. The views also say which write on its way,
+  board and plan, where their list rests on no placement any more (`placedBy.list`). The views also say which write on its way,
   as the member made it, put each issue in its column and which ranked it there (`placedBy`), which
   a drop rests on (`rests`): a write ranks its issue only where the server does (`givesRank`), so
   one to an end of a list where no other issue is planned leaves the rank to the write before it. A

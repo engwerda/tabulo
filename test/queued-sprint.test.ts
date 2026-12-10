@@ -252,6 +252,62 @@ describe("a sprint on its way", () => {
     })
   })
 
+  it("sends a placement made after a deletion returned its issue, once the placement into it failed", async () => {
+    const { client, sprint, ok } = await setUp()
+    const { sprint: second } = await ok<{ sprint: Sprint }>("/api/sprints", {
+      org: "acme",
+      board: "default",
+      ...FIELDS,
+      name: "Sprint 2",
+    })
+    await client.readPlan("default")
+    const moveTo = (toSprint: number) =>
+      client.place("default", {
+        key: "acme/api#2",
+        toSprint,
+        target: { _tag: "End", end: "bottom" },
+      })
+    moveTo(sprint.id)
+    client.changeSprint("default", sprint.id, "SprintDelete")
+    // Made from the backlog, where the deletion shows api#2 whether or not the first move is saved.
+    moveTo(second.id)
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(listsOf(await client.fetchPlan("default"))).toEqual({
+      sprints: [["Sprint 2", ["api#2"]]],
+      backlog: ["api#1", "api#3"],
+    })
+  })
+
+  it("sends a move within the backlog made after a deletion returned its issue there", async () => {
+    const { client, sprint } = await setUp()
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: sprint.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    client.changeSprint("default", sprint.id, "SprintDelete")
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
+    expect(listsOf(client.views().plans.get("default"))).toEqual({
+      sprints: [],
+      backlog: ["api#2", "api#1", "api#3"],
+    })
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(listsOf(await client.fetchPlan("default"))).toEqual({
+      sprints: [],
+      backlog: ["api#2", "api#1", "api#3"],
+    })
+  })
+
   it("leaves a start the server refuses for another active sprint unsent again, as it was", async () => {
     const { client, sprint, ok } = await setUp()
     const { sprint: other } = await ok<{ sprint: Sprint }>("/api/sprints", {
