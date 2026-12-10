@@ -292,7 +292,9 @@ const SEEDS = [
   // someone closed while a later write on its way moved it.
   2608541,
   2738809,
-  // Round 17: a card from a repository the member gained access to, moved to Done.
+  // Round 17: a move from a column its board hid since; a card from a repository the member gained
+  // access to, moved to Done.
+  4454068,
   4558797,
 ]
 /** The rolls that make an event of a kind happen, for the events that follow another. */

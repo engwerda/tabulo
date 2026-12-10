@@ -21,6 +21,7 @@ import {
   movedCard,
   moveNeighbours,
   plannedEnd,
+  readsRepo,
   showsCard,
   withCard,
   withCardPlan,
@@ -244,13 +245,15 @@ const showsColumn = (board: Board, column: string) =>
 /**
  * A move, with its neighbours as the board it was made on shows them so far, ranked among every
  * plan, and its card placed on every board and plan: its column and plan from the move, the rest
- * as the newest read of it has it.
+ * as the newest read of it has it. The server checks only that the board reads the card's
+ * repository and shows the column it goes to, so a move from a column the board hides since it
+ * was made goes too.
  */
 const projectMove = (projecting: Projecting, write: MoveWrite) => {
-  const { plans, boards } = projecting
+  const { plans, boards, cards } = projecting
   const madeOn = boards.get(write.board)
-  const card = madeOn?.cards.find((each) => each.key === write.cardMove.key)
-  if (madeOn === undefined || card === undefined) return
+  const card = cards.get(write.cardMove.key)
+  if (madeOn === undefined || card === undefined || !readsRepo(madeOn, card.repo)) return
   if (!showsColumn(madeOn, write.cardMove.toColumn)) return
   const place = moveNeighbours(madeOn.cards, write.cardMove)
   const rank = place === undefined ? undefined : projectedRank(plans, card.key, place)

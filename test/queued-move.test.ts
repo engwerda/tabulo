@@ -1738,6 +1738,37 @@ describe("a board whose settings a newer read has", () => {
     expect(layout(await client.fetchBoard("default"))).toEqual({ todo: ["api#85"], [REVIEW]: [] })
   })
 
+  it("shows a move from a column they hide where the server puts it, since it takes the move", async () => {
+    // Round 17: the move left every page, though the server checks only the column it goes to.
+    const { client, ok, boardOver } = await session([
+      repo("api", API, [issue("api", 85, REVIEW), issue("api", 86)]),
+    ])
+    const scope = await boardOver("Delivery scope", ["api"])
+    const { board } = await client.readBoard(scope)
+    await client.readBoard("default")
+    client.move(scope, toTop("acme/api#85", "todo"))
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: scope,
+      version: board.version,
+      name: board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [REVIEW],
+      dropUnreadable: false,
+    })
+    await client.readBoard(scope)
+
+    const shown = client.views()
+    expect(layout(shown.boards.get(scope))).toEqual({ todo: ["api#85", "api#86"] })
+    expect(layout(shown.boards.get("default"))).toEqual({
+      todo: ["api#85", "api#86"],
+      [REVIEW]: [],
+    })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(layout(await client.fetchBoard(scope))).toEqual(layout(shown.boards.get(scope)))
+  })
+
   it("keeps a saved move of a card from a repository only they read", async () => {
     // Round 17: the board's read, listed before the member could read web, left out web#5 once its
     // move to Done was saved, and the closed issue showed on no page until the board read again.
