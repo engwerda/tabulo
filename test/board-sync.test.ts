@@ -4,6 +4,7 @@ import { RequestFailed } from "../src/client/api.ts"
 import {
   type BoardReads,
   createWrites,
+  keepBoardReads,
   moveWrites,
   orgReads,
   storeBoardCard,
@@ -148,6 +149,7 @@ describe("board writes", () => {
   it("leave every board and plan in the cache once no page shows it, before and after them", async () => {
     // A query that no page shows leaves the cache at once, as the board list does.
     const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } })
+    keepBoardReads(queryClient)
     syncBoardsWithWrites(queryClient)
     const keys = [
       boardQueryKey("acme", "default"),

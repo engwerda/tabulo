@@ -53,18 +53,22 @@ export const writingBoards = (queryClient: QueryClient, org: string) =>
 
 /**
  * Keeps every board and plan read in the cache for the session, also once no page shows it: each
- * may hold the newest facts of an issue, which every board and plan shows and every write resolves
- * its place from (`project`). An organization has at most `MAX_BOARDS` boards, each with a board
- * and a plan. Makes every mutation keyed under `boardWriteKey(org)` a board write. When one
- * starts, it stops the organization's board reads in flight, whose answers predate it. When the
- * organization's last pending write ends, it stops the reads that started meanwhile and reads the
- * boards again, once, however many writes ended with it, and lets go of the writes that ended,
- * which the writes that the board's moves, new issues, and placements keep (`KEPT_WRITES`). A
- * board's first read would otherwise not restart: the read again joins a read in flight while the
- * board has no answer yet.
+ * may hold the newest facts of an issue, or the newest settings of a board, which every board and
+ * plan shows and every write resolves its place from (`project`). An organization has at most
+ * `MAX_BOARDS` boards, each with a board and a plan.
+ */
+export const keepBoardReads = (queryClient: QueryClient) =>
+  queryClient.setQueryDefaults([BOARD_READ], { gcTime: Number.POSITIVE_INFINITY })
+
+/**
+ * Makes every mutation keyed under `boardWriteKey(org)` a board write. When one starts, it stops
+ * the organization's board reads in flight, whose answers predate it. When the organization's last
+ * pending write ends, it stops the reads that started meanwhile and reads the boards again, once,
+ * however many writes ended with it, and lets go of the writes that ended, which the writes that
+ * the board's moves, new issues, and placements keep (`KEPT_WRITES`). A board's first read would
+ * otherwise not restart: the read again joins a read in flight while the board has no answer yet.
  */
 export const syncBoardsWithWrites = (queryClient: QueryClient) => {
-  queryClient.setQueryDefaults([BOARD_READ], { gcTime: Number.POSITIVE_INFINITY })
   const writes = queryClient.getMutationCache()
   return writes.subscribe((event) => {
     if (event.type !== "updated") return

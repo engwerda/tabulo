@@ -14,6 +14,7 @@ import { Schema } from "effect"
 import { RequestFailed } from "../src/client/api.ts"
 import {
   createWrites,
+  keepBoardReads,
   moveWrites,
   orgQueue,
   orgReads,
@@ -128,6 +129,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
       mutations: { gcTime: BROWSER_GC_TIME },
     },
   })
+  keepBoardReads(queryClient)
   syncBoardsWithWrites(queryClient)
   let clock = 1
   const get = async <A>(path: string, schema: Schema.Decoder<A>) => {
