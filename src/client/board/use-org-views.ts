@@ -1,11 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useRef, useSyncExternalStore } from "react"
-import { orgReads, pendingWrites } from "./board-sync.ts"
+import { orgQueue, orgReads } from "./board-sync.ts"
 import { type OrgReads, type OrgViews, project } from "./projection.ts"
-import type { OrgWrite } from "./writes.ts"
+import type { OrgQueue, OrgWrite } from "./writes.ts"
 
 type Snapshot = {
   readonly reads: OrgReads
+  readonly queue: OrgQueue
+  /** The organization's writes on their way, in the order the member made them. */
   readonly writes: ReadonlyArray<OrgWrite>
   readonly views: OrgViews
 }
@@ -20,17 +22,18 @@ const sameReads = <A>(
     return other !== undefined && other.data === read.data && other.readAt === read.readAt
   })
 
-const sameSnapshot = (snapshot: Snapshot, reads: OrgReads, writes: ReadonlyArray<OrgWrite>) =>
-  sameReads(snapshot.reads.boards, reads.boards) &&
-  sameReads(snapshot.reads.plans, reads.plans) &&
-  snapshot.writes.length === writes.length &&
-  snapshot.writes.every((write, index) => write === writes[index])
+const sameItems = <A>(a: ReadonlyArray<A>, b: ReadonlyArray<A>) =>
+  a.length === b.length && a.every((item, index) => item === b[index])
+
+const sameQueue = (a: OrgQueue, b: OrgQueue) =>
+  sameItems(a.pending, b.pending) &&
+  sameItems([...a.failed].flat(), [...b.failed].flat()) &&
+  sameItems(a.unplaced, b.unplaced)
 
 /**
- * Every cached board and plan of the organization as it shows, with the organization's moves and
- * placements on their way (`project`), and those writes, in the order the member made them. It
- * follows the query cache and the mutation cache, and keeps its answer while neither changes what
- * it reads.
+ * Every cached board and plan of the organization as it shows, with the organization's writes on
+ * their way (`project`), and those writes, in the order the member made them. It follows the
+ * query cache and the mutation cache, and keeps its answer while neither changes what it reads.
  */
 export const useOrgViews = (org: string): Snapshot => {
   const queryClient = useQueryClient()
@@ -48,9 +51,17 @@ export const useOrgViews = (org: string): Snapshot => {
   )
   const snapshot = () => {
     const reads = orgReads(queryClient, org)
-    const writes = pendingWrites(queryClient, org)
-    if (last.current !== null && sameSnapshot(last.current, reads, writes)) return last.current
-    last.current = { reads, writes, views: project(reads, writes) }
+    const queue = orgQueue(queryClient, org)
+    const current = last.current
+    if (
+      current !== null &&
+      sameReads(current.reads.boards, reads.boards) &&
+      sameReads(current.reads.plans, reads.plans) &&
+      sameQueue(current.queue, queue)
+    ) {
+      return current
+    }
+    last.current = { reads, queue, writes: queue.pending, views: project(reads, queue) }
     return last.current
   }
   return useSyncExternalStore(subscribe, snapshot)

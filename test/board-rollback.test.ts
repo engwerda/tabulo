@@ -12,14 +12,16 @@ import {
 } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
+  type MoveSkipped,
   type MoveWrite,
   madeMove,
   movedAgain,
+  NO_WRITES,
   type OrgWrite,
+  refusal,
   sentCreate,
   sentMove,
   undoMove,
-  unsavedBasis,
 } from "../src/client/board/writes.ts"
 import { withBoardCard } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, BoardColumn, Plan } from "../src/shared/api.ts"
@@ -106,7 +108,7 @@ const writeOn = (
 const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
   project(
     { boards: new Map([[board.board.id, { data: board, readAt: 1 }]]), plans: new Map() },
-    writes,
+    { ...NO_WRITES, pending: writes },
   ).boards.get(board.board.id)
 
 const between = (number: number, toColumn: string, after: number | null, before: number | null) =>
@@ -345,11 +347,17 @@ describe("a move made on top of the member's earlier moves of the card", () => {
   })
   const back = writeOn(loaded, toTop(1, "todo"), { ahead: [toReview, other, toDone] })
 
-  it("rests on the first of them that the server did not save", () => {
-    expect(unsavedBasis(toDone, [other, toReview])).toBe(toReview)
-    expect(unsavedBasis(back, [toDone, toReview])).toBe(toReview)
-    expect(unsavedBasis(back, [other])).toBeUndefined()
-    expect(unsavedBasis(other, [toReview])).toBeUndefined()
+  it("is not sent after the first of them that the server did not save", () => {
+    const failing = (...writes: ReadonlyArray<OrgWrite>) => ({
+      ...NO_WRITES,
+      failed: new Map(writes.map((write) => [write, new Error("Forgejo answered 500")] as const)),
+    })
+    const skippedAfter = (write: MoveWrite, failed: ReadonlyArray<OrgWrite>) =>
+      (refusal(write, failing(...failed)) as MoveSkipped | undefined)?.after
+    expect(skippedAfter(toDone, [other, toReview])).toBe(toReview)
+    expect(skippedAfter(back, [toDone, toReview])).toBe(toReview)
+    expect(refusal(back, failing(other))).toBeUndefined()
+    expect(refusal(other, failing(toReview))).toBeUndefined()
   })
 
   it("tells how an earlier move went in place of that move's own notice", () => {
@@ -447,10 +455,10 @@ describe("two reads that disagree on a card's plan", () => {
     const todo = (views: ReturnType<typeof project>) =>
       columnCards(views.boards.get(loaded.board.id)?.cards ?? [], "todo").map((each) => each.number)
 
-    expect(todo(project(reads(1), []))).toEqual([2, 1])
-    expect(rankOf(project(reads(1), []).boards.get(loaded.board.id), 1)).toBe("a15")
+    expect(todo(project(reads(1), NO_WRITES))).toEqual([2, 1])
+    expect(rankOf(project(reads(1), NO_WRITES).boards.get(loaded.board.id), 1)).toBe("a15")
     // Read again later, the board's own read wins.
-    expect(todo(project(reads(3), []))).toEqual([1, 2])
-    expect(project(reads(3), []).boards.get(loaded.board.id)).toBe(loaded)
+    expect(todo(project(reads(3), NO_WRITES))).toEqual([1, 2])
+    expect(project(reads(3), NO_WRITES).boards.get(loaded.board.id)).toBe(loaded)
   })
 })

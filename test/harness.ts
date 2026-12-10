@@ -93,3 +93,30 @@ export const defaultBoardRepos = (call: Call, org: string) => {
     version = ((await response.json()) as { board: { version: number } }).board.version
   }
 }
+
+/** A D1 database whose next plan placement, once armed, is refused as a changed plan is. */
+export const refusingD1 = (db: D1Database) => {
+  let armed = false
+  const proxy = new Proxy(db, {
+    get: (target, property) => {
+      if (property === "prepare") {
+        return (sql: string) => {
+          if (!armed || !sql.startsWith("INSERT INTO issue_plans")) return target.prepare(sql)
+          armed = false
+          return { bind: () => ({ first: async () => null }) }
+        }
+      }
+      const value: unknown = Reflect.get(target, property)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+  return {
+    db: proxy,
+    arm: () => {
+      armed = true
+    },
+    disarm: () => {
+      armed = false
+    },
+  }
+}

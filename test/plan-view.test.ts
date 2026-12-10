@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest"
 import { project } from "../src/client/board/projection.ts"
 import {
+  type NeighbourNotSaved,
+  NO_WRITES,
+  type OrgWrite,
   type PlaceWrite,
   placedAgain,
+  refusal,
   sentPlacement,
-  unsavedNeighbour,
 } from "../src/client/board/writes.ts"
 import {
   dropIndex,
@@ -133,7 +136,7 @@ const queuedPlans = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<Pla
       boards: new Map(),
       plans: new Map([...plans].map(([id, plan]) => [id, { data: plan, readAt: 1 }] as const)),
     },
-    writes,
+    { ...NO_WRITES, pending: writes },
   ).plans
 
 /** `plan` as it shows once the placement `drop`, made on it, is on its way. */
@@ -427,14 +430,20 @@ describe("queuedPlans and placeRequest", () => {
     const failed = placeWrite("default", between(5, 3, null))
     const other = placeWrite("default", between(1, 3, null))
     const dropped = placeWrite("default", between(6, 5, null), [failed, other])
-    expect(unsavedNeighbour(dropped, [failed])).toBe(failed)
+    const failing = (...writes: ReadonlyArray<OrgWrite>) => ({
+      ...NO_WRITES,
+      failed: new Map(writes.map((write) => [write, new Error("Forgejo answered 500")] as const)),
+    })
+    const beside = (write: PlaceWrite, failed: ReadonlyArray<OrgWrite>) =>
+      (refusal(write, failing(...failed)) as NeighbourNotSaved | undefined)?.neighbour
+    expect(beside(dropped, [failed])).toBe(failed)
     // A drop after #6, which in turn did not move, names #6.
     const after = placeWrite("default", between(2, 6, null), [failed, other, dropped])
-    expect(unsavedNeighbour(after, [failed, dropped])).toBe(dropped)
-    expect(unsavedNeighbour(dropped, [other])).toBeUndefined()
+    expect(beside(after, [failed, dropped])).toBe(dropped)
+    expect(beside(dropped, [other])).toBeUndefined()
     // An end takes its neighbours when it is sent, so no failure before it moves them.
     const end = placeWrite("default", atEnd(6, "bottom"), [failed])
-    expect(unsavedNeighbour(end, [failed])).toBeUndefined()
+    expect(beside(end, [failed])).toBeUndefined()
   })
 
   describe("on two boards", () => {

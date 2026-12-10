@@ -18,7 +18,13 @@ import {
   replaceCard,
 } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
-import { MoveSkipped, type MoveWrite, madeMove, type OrgWrite } from "../src/client/board/writes.ts"
+import {
+  MoveSkipped,
+  type MoveWrite,
+  madeMove,
+  NO_WRITES,
+  type OrgWrite,
+} from "../src/client/board/writes.ts"
 import {
   placeMutationKey,
   placeRequest,
@@ -326,7 +332,7 @@ const moveOn = (
 const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
   project(
     { boards: new Map([[board.board.id, { data: board, readAt: 1 }]]), plans: new Map() },
-    writes,
+    { ...NO_WRITES, pending: writes },
   ).boards.get(board.board.id) ?? board
 
 /** Reads for writes that never read a board or plan again. */

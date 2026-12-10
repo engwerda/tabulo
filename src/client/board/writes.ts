@@ -19,6 +19,18 @@ import { type CardMove, movePlace, plannedEnd } from "./board-view.ts"
  */
 export type OrgWrite = MoveWrite | PlaceWrite
 
+/** The organization's writes as the client holds them. */
+export type OrgQueue = {
+  /** The writes on their way, in the order the member made them. */
+  readonly pending: ReadonlyArray<OrgWrite>
+  /** The writes that ended without being saved, with why. */
+  readonly failed: ReadonlyMap<OrgWrite, Error>
+  /** The moves that were saved without their place in the order. */
+  readonly unplaced: ReadonlyArray<OrgWrite>
+}
+
+export const NO_WRITES: OrgQueue = { pending: [], failed: new Map(), unplaced: [] }
+
 /**
  * The move that puts `card` back where it is. A planned card names its rank, which takes it back
  * among the plans of other columns and the backlog too. Nothing takes an issue back out of the
@@ -100,14 +112,6 @@ const earlierMoves = (write: MoveWrite) =>
     (earlier): earlier is MoveWrite =>
       earlier._tag === "Move" && earlier.cardMove.key === write.cardMove.key,
   )
-
-/**
- * The first of the member's earlier moves of the same card that the server did not save, among
- * `unsaved`, the organization's writes that ended without being saved. The board showed `write`'s
- * card where that move would have put it, so `write` is not sent. Undefined when there is none.
- */
-export const unsavedBasis = (write: MoveWrite, unsaved: ReadonlyArray<OrgWrite>) =>
-  earlierMoves(write).find((earlier) => unsaved.includes(earlier))
 
 /**
  * Whether a later move of the same card, made on top of `write`, is among `pending`. It is not
@@ -229,26 +233,47 @@ export const notSavedBeside = (neighbour: OrgWrite) => {
 }
 
 /** The issues the member dropped `write`'s issue between; none for an end or a rank. */
-const droppedBeside = (write: OrgWrite): ReadonlyArray<string | null> => {
+const _droppedBeside = (write: OrgWrite): ReadonlyArray<string | null> => {
   const target = write._tag === "Move" ? write.cardMove.target : write.placement.target
   return target._tag === "Between" ? [target.afterKey, target.beforeKey] : []
 }
 
 /**
  * The write that a drop no longer fits beside: the last of the organization's writes that were on
- * their way when `write` was made, among `unsaved`, the writes that ended without being saved,
- * that moved or placed an issue `write` was dropped beside. The page showed that issue where its
- * write would have put it, so `write` is not sent. Undefined for a write to an end, which takes its
- * neighbours when it is sent, or when no neighbour's write failed.
+ * their way when `write` was made, among those `unsaved` holds for, that moved or placed an issue
+ * `write` was dropped beside. The page showed that issue where its write would have put it, so
+ * `write` is not sent. Undefined for a write to an end, which takes its neighbours when it is
+ * sent, or when no neighbour's write went unsaved.
  */
-export const unsavedNeighbour = (
+const unsavedNeighbour = (
   write: OrgWrite,
-  unsaved: ReadonlyArray<OrgWrite>,
+  unsaved: (earlier: OrgWrite) => boolean,
 ): OrgWrite | undefined => {
-  const beside = droppedBeside(write)
-  return write.ahead.findLast(
-    (earlier) => unsaved.includes(earlier) && beside.includes(writtenKey(earlier)),
+  const target = write._tag === "Move" ? write.cardMove.target : write.placement.target
+  if (target._tag !== "Between") return undefined
+  const beside = [target.afterKey, target.beforeKey]
+  return write.ahead.findLast((earlier) => unsaved(earlier) && beside.includes(writtenKey(earlier)))
+}
+
+/**
+ * Why `write` is not sent when its turn comes, or undefined when it is sent. A move is not sent
+ * after an earlier move of its card failed, since the board showed the card where that move put it
+ * (`MoveSkipped`). A move or placement is not sent when it was dropped beside an issue whose own
+ * write, made before it, failed or was saved without its place, since the page showed that issue
+ * where it is not (`NeighbourNotSaved`). The projection leaves out what this refuses, so a refused
+ * write shows where it stays as soon as the write it rests on ends.
+ */
+export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
+  if (write._tag === "Move") {
+    const after = earlierMoves(write).find((earlier) => failed.has(earlier))
+    const reason = after === undefined ? undefined : failed.get(after)
+    if (after !== undefined && reason !== undefined) return new MoveSkipped(after, reason)
+  }
+  const neighbour = unsavedNeighbour(
+    write,
+    (earlier) => failed.has(earlier) || unplaced.includes(earlier),
   )
+  return neighbour === undefined ? undefined : new NeighbourNotSaved(neighbour)
 }
 
 /**

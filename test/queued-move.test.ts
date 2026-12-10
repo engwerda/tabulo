@@ -16,7 +16,7 @@ import type { Board, BoardCard, MoveCardRequest, Plan, SavedBoard } from "../src
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeIssue, type FakeRepo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, inProgress, review } from "./fixtures.ts"
-import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
+import { defaultBoardRepos, postJson, refusingD1, signIn, tabulo } from "./harness.ts"
 import { orgClient } from "./org-client.ts"
 
 beforeEach(async () => {
@@ -46,7 +46,8 @@ const repo = (name: string, id: number, issues: Array<FakeIssue>) => boardRepo(n
 /** A signed-in member of acme, whose default board shows every repository of `repos`. */
 const session = async (repos: Array<FakeRepo>) => {
   const forgejo = createFakeForgejo({ orgs: [acme(repos)] })
-  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+  const d1 = refusingD1(env.DB)
+  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock, vars: { DB: d1.db } })
   const cookie = await signIn(call, forgejo)
   await defaultBoardRepos(call, "acme")(cookie, [...repos.map((each) => each.name)])
   const ok = async (path: string, body: unknown) => {
@@ -100,7 +101,17 @@ const session = async (repos: Array<FakeRepo>) => {
     )
       .bind(repoId, number, rank)
       .run()
-  return { call, cookie, ok, boardOver, order, seed, client: orgClient(call, cookie) }
+  return {
+    call,
+    cookie,
+    ok,
+    boardOver,
+    order,
+    seed,
+    /** Makes the server store no plan for the next write, as when the plan changed meanwhile. */
+    refusePlacement: d1.arm,
+    client: orgClient(call, cookie),
+  }
 }
 
 const short = (key: string) => key.replace("acme/", "")
@@ -725,6 +736,55 @@ describe("a write sent after two reads disagree", () => {
     expect(column(client.views().boards.get("default"))).toEqual(["api#70", "api#66", "api#72"])
     await client.settle()
     expect(column(await client.fetchBoard("default"))).toEqual(["api#70", "api#66", "api#72"])
+  })
+})
+
+describe("a drop beside a card whose move was saved without its place", () => {
+  it("is not sent, and the card keeps the column its move saved", async () => {
+    const { client, order, refusePlacement } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 9, REVIEW)]),
+    ])
+    await order(["acme/api#1", "acme/api#2", "acme/api#9"])
+    await client.readBoard("default")
+    // Offline: api#1 goes below api#9 in Review, then api#2 below api#1.
+    client.drop("default", {
+      key: "acme/api#1",
+      toColumn: REVIEW,
+      afterKey: "acme/api#9",
+      beforeKey: null,
+    })
+    const dropped = client.drop("default", {
+      key: "acme/api#2",
+      toColumn: REVIEW,
+      afterKey: "acme/api#1",
+      beforeKey: null,
+    })
+    expect(column(client.views().boards.get("default"), REVIEW)).toEqual([
+      "api#9",
+      "api#1",
+      "api#2",
+    ])
+
+    refusePlacement()
+    expect(await client.step()).toMatchObject({ status: "fulfilled", value: { orderSaved: false } })
+    // api#1 is in Review at the rank it had; api#2 shows where it stays.
+    expect(layout(client.views().boards.get("default"))).toEqual({
+      todo: ["api#2"],
+      [REVIEW]: ["api#1", "api#9"],
+    })
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({ status: "rejected" })
+    const reason = (skipped as { reason: unknown }).reason
+    expect(reason).toBeInstanceOf(NeighbourNotSaved)
+    expect(notSavedBeside((reason as NeighbourNotSaved).neighbour)).toBe(
+      "It was placed next to api#1, which could not be saved.",
+    )
+    expect(dropped).toBeDefined()
+    expect(client.sent).toHaveLength(1)
+    expect(layout(await client.fetchBoard("default"))).toEqual({
+      todo: ["api#2"],
+      [REVIEW]: ["api#1", "api#9"],
+    })
   })
 })
 

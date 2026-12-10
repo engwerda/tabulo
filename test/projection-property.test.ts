@@ -14,7 +14,7 @@ import { compareCardOrder } from "../src/shared/card-order.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeIssue } from "./fake-forgejo.ts"
 import { acme, backlog, boardIssue, boardRepo, inProgress, review } from "./fixtures.ts"
-import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
+import { defaultBoardRepos, postJson, refusingD1, signIn, tabulo } from "./harness.ts"
 import { type OrgClient, orgClient, type Settled, type ViewId } from "./org-client.ts"
 
 // Random boards over random repositories and hidden columns, and a member who makes every kind of
@@ -81,33 +81,6 @@ const issueIn = (repo: string, number: number, column: string): FakeIssue => {
   return column === "done"
     ? boardIssue(repo, number, { state: "closed", closed_at: "2026-11-05T00:00:00Z" })
     : boardIssue(repo, number, { labels: label === undefined ? [] : [label] })
-}
-
-/** A D1 database whose next plan placement, once armed, is refused as a changed plan is. */
-const refusingD1 = (db: D1Database) => {
-  let armed = false
-  const proxy = new Proxy(db, {
-    get: (target, property) => {
-      if (property === "prepare") {
-        return (sql: string) => {
-          if (!armed || !sql.startsWith("INSERT INTO issue_plans")) return target.prepare(sql)
-          armed = false
-          return { bind: () => ({ first: async () => null }) }
-        }
-      }
-      const value: unknown = Reflect.get(target, property)
-      return typeof value === "function" ? value.bind(target) : value
-    },
-  })
-  return {
-    db: proxy,
-    arm: () => {
-      armed = true
-    },
-    disarm: () => {
-      armed = false
-    },
-  }
 }
 
 /** Every column of every board, and the backlog and New of every plan, as keys in order. */

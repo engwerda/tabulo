@@ -8,7 +8,7 @@ import {
   withCard,
   withCardPlan,
 } from "./board-view.ts"
-import type { MoveWrite, OrgWrite, PlaceWrite } from "./writes.ts"
+import { type MoveWrite, type OrgQueue, type PlaceWrite, refusal } from "./writes.ts"
 
 /** A board or plan as the server last answered it, and when it read it (`dataUpdatedAt`). */
 export type Read<A> = { readonly data: A; readonly readAt: number }
@@ -140,8 +140,9 @@ const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrit
 }
 
 /**
- * Every cached board and plan of the organization as it shows: `reads` with `writes`, the
- * organization's moves and placements on their way, in the order the member made them.
+ * Every cached board and plan of the organization as it shows: `reads` with `queue`'s moves and
+ * placements on their way, in the order the member made them. Without writes, it is the base that
+ * a write resolves its place from when its turn comes, and that Undo takes its rank from.
  *
  * One projection serves every board and plan, so they agree on the order of the cards they share.
  * Each issue takes the plan its newest read has. Then each write in turn names its neighbours on
@@ -151,12 +152,12 @@ const projectPlacement = ({ plans, boards, lists }: Projecting, write: PlaceWrit
  * that holds it, so the plans the client cannot see never change the order it shows. Its card or
  * plan then goes on every board and plan as the server's answer will. A projected rank is only
  * ever compared with ranks of the same projection, and never leaves it: no request, Undo, cache,
- * or held board carries one. A write whose board or plan is not cached, or that the server will
- * refuse, leaves its issue where it was until the server answers. New issues have no key until
- * the server answers, so they do not show before. Without writes, and with reads that agree, each
- * board and plan is the one read.
+ * or held board carries one. A write whose board or plan is not cached, that will not be sent
+ * (`refusal`), or that the server will refuse, leaves its issue where it is until the server
+ * answers. New issues have no key until the server answers, so they do not show before. Without
+ * writes, and with reads that agree, each board and plan is the one read.
  */
-export const project = (reads: OrgReads, writes: ReadonlyArray<OrgWrite>): OrgViews => {
+export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const plans = newestPlans(reads)
   const normalize = <A extends Board | Plan>(views: ReadonlyMap<string, Read<A>>) =>
     new Map(
@@ -174,7 +175,8 @@ export const project = (reads: OrgReads, writes: ReadonlyArray<OrgWrite>): OrgVi
     boards: normalize(reads.boards),
     lists: normalize(reads.plans),
   }
-  for (const write of writes) {
+  for (const write of queue.pending) {
+    if (refusal(write, queue) !== undefined) continue
     if (write._tag === "Move") projectMove(projecting, write)
     else projectPlacement(projecting, write)
   }

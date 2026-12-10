@@ -35,17 +35,16 @@ import {
 import { type OrgReads, type OrgViews, project, type Read } from "./projection.ts"
 import {
   type CreateWrite,
-  MoveSkipped,
   type MoveWrite,
-  NeighbourNotSaved,
+  NO_WRITES,
+  type OrgQueue,
   type OrgWrite,
   PlaceSkipped,
   type PlaceWrite,
+  refusal,
   sentCreate,
   sentMove,
   sentPlacement,
-  unsavedBasis,
-  unsavedNeighbour,
 } from "./writes.ts"
 
 const [BOARD_WRITE] = boardWriteKey("")
@@ -199,38 +198,38 @@ const isOrgWrite = (variables: unknown): variables is OrgWrite => {
   return tag === "Move" || tag === "Place"
 }
 
-/** The organization's moves and placements in `status`, in the order the member made them. */
-const orgWrites = (queryClient: QueryClient, org: string, status: "pending" | "error") =>
-  queryClient
+/** The organization's writes as the mutation cache holds them, in the order the member made them. */
+export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
+  const pending: Array<OrgWrite> = []
+  const failed = new Map<OrgWrite, Error>()
+  const unplaced: Array<OrgWrite> = []
+  for (const { state } of queryClient
     .getMutationCache()
-    .findAll({ mutationKey: boardWriteKey(org), status })
-    .flatMap((mutation) => {
-      const { variables, error } = mutation.state
-      return isOrgWrite(variables) ? [{ write: variables, error }] : []
-    })
+    .findAll({ mutationKey: boardWriteKey(org) })) {
+    const { variables: write, status, error } = state
+    if (!isOrgWrite(write)) continue
+    if (status === "pending") pending.push(write)
+    if (status === "error" && error !== null) failed.set(write, error)
+    const answer = state.data as { readonly orderSaved?: boolean } | undefined
+    if (status === "success" && answer?.orderSaved === false) unplaced.push(write)
+  }
+  return { pending, failed, unplaced }
+}
 
-/** The organization's moves and placements on their way, in the order the member made them. */
+/** The organization's writes on their way, in the order the member made them. */
 export const pendingWrites = (queryClient: QueryClient, org: string): ReadonlyArray<OrgWrite> =>
-  orgWrites(queryClient, org, "pending").map(({ write }) => write)
-
-/** The organization's moves and placements that ended without being saved, and why. */
-export const failedWrites = (queryClient: QueryClient, org: string) =>
-  new Map(
-    orgWrites(queryClient, org, "error").flatMap(({ write, error }) =>
-      error === null ? [] : [[write, error] as const],
-    ),
-  )
+  orgQueue(queryClient, org).pending
 
 /**
  * The organization's cached boards and plans as the server answered them, without the writes on
  * their way: what a write resolves its place from when its turn comes, and Undo its rank.
  */
 const orgBase = (queryClient: QueryClient, org: string): OrgViews =>
-  project(orgReads(queryClient, org), [])
+  project(orgReads(queryClient, org), NO_WRITES)
 
 /** The organization's cached boards and plans as they show now, with every write on its way. */
 export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
-  project(orgReads(queryClient, org), pendingWrites(queryClient, org))
+  project(orgReads(queryClient, org), orgQueue(queryClient, org))
 
 /**
  * Runs `undo` once no write of the organization is pending; otherwise `wait` says so and offers it
@@ -277,15 +276,6 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
 }
 
 /**
- * Throws `NeighbourNotSaved` when `write` was dropped beside an issue whose own write, made before
- * it, was not saved.
- */
-const refuseUnsavedNeighbour = (write: OrgWrite, unsaved: ReadonlyMap<OrgWrite, Error>) => {
-  const neighbour = unsavedNeighbour(write, [...unsaved.keys()])
-  if (neighbour !== undefined) throw new NeighbourNotSaved(neighbour)
-}
-
-/**
  * What every card move of the organization shares, wherever it is made: it waits for the writes
  * made before it, the Plan page's placements among them, and what it sends comes from the board it
  * was made on as the server has it when its turn comes. It is not sent when an earlier move of the
@@ -304,11 +294,8 @@ export const moveWrites = (
   mutationKey: moveMutationKey(org),
   scope: placeScope(org),
   mutationFn: async (write: MoveWrite) => {
-    const unsaved = failedWrites(queryClient, org)
-    const after = unsavedBasis(write, [...unsaved.keys()])
-    const reason = after === undefined ? undefined : unsaved.get(after)
-    if (after !== undefined && reason !== undefined) throw new MoveSkipped(after, reason)
-    refuseUnsavedNeighbour(write, unsaved)
+    const refused = refusal(write, orgQueue(queryClient, org))
+    if (refused !== undefined) throw refused
     const sent = sentMove(orgBase(queryClient, org).boards.get(write.board), write)
     try {
       return { ...(await send(sent.request)), ...sent }
@@ -336,7 +323,8 @@ export const placeWrites = (
   mutationKey: placeMutationKey(org),
   scope: placeScope(org),
   mutationFn: async (write: PlaceWrite) => {
-    refuseUnsavedNeighbour(write, failedWrites(queryClient, org))
+    const refused = refusal(write, orgQueue(queryClient, org))
+    if (refused !== undefined) throw refused
     const request = sentPlacement(orgBase(queryClient, org).plans.get(write.board), write)
     if (request === undefined) throw new PlaceSkipped()
     return send(request)
