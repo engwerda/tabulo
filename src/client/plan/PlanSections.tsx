@@ -14,7 +14,6 @@ import {
   type Over,
   TouchSensor,
   type UniqueIdentifier,
-  useDroppable,
   useSensor,
   useSensors,
 } from "@dnd-kit/core"
@@ -23,129 +22,74 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
-import { type FocusEvent, type ReactNode, useRef, useState } from "react"
-import type { BoardColumn, Plan, PlanItem } from "../../shared/api.ts"
+import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "react"
+import { type BoardColumn, MAX_OPEN_SPRINTS, type Plan, type PlanItem } from "../../shared/api.ts"
 import { isNewIssue } from "../board/board-view.ts"
-import { previewSection } from "../issue/use-issue-preview.tsx"
 import { Glyph } from "../palette/icons.tsx"
-import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
-import { cardClass } from "../ui/primitives.tsx"
+import { CheckIcon, InboxIcon, PlusIcon } from "../ui/icons.tsx"
+import { buttonClass } from "../ui/primitives.tsx"
 import { useFocusFollows } from "../ui/use-focus-follows.ts"
 import {
   NewIssueRow,
   OverlayRow,
   PLAN_ROWS,
   type RowActions,
+  type RowSprints,
   rowOf,
   SortableRow,
 } from "./PlanRow.tsx"
+import { listDropId, Section, SectionNote } from "./PlanSection.tsx"
 import {
   dropIndex,
   dropNeighbours,
   dropPlace,
   enteringIndex,
   enteringRow,
+  isNewSprint,
+  listItems,
+  listName,
+  listSprint,
   type Placement,
   type PlanListId,
   type PlanLists,
+  planSectionId,
+  sprintListId,
+  sprintLists,
   tabStop,
 } from "./plan-view.ts"
+import { EmptySprint, type SprintActions, SprintSection } from "./SprintSection.tsx"
 
-/** A list's own drop target, for a drop below its rows or into an empty list. */
-const listDropId = (list: PlanListId) => `list:${list}`
-const BACKLOG = listDropId("backlog")
-
-/** The ids `previewSection` gives the lists, which focus returns to after a preview. */
-export const SECTION_IDS: Record<"backlog" | "fresh", string> = { backlog: "backlog", fresh: "new" }
-
-/** How far around the backlog a pointer still counts as over it, in pixels. */
-const NEAR_BACKLOG = 16
+/** How far around a list a pointer still counts as over it, in pixels. */
+const NEAR_LIST = 16
 
 const screenReaderInstructions = {
   draggable:
-    "Press Enter to open the issue's preview, or Space to pick it up. While it is picked up, the arrow keys move it into or within the backlog, Space drops it, and Escape cancels. Arrow keys move between issues, and the period key opens the issue's menu.",
+    "Press Enter to open the issue's preview, or Space to pick it up. While it is picked up, the arrow keys move it within its list or into the backlog or a sprint, Space drops it, and Escape cancels. Arrow keys move between issues, and the period key opens the issue's menu.",
 }
 
-/** While a New issue is dragged over the backlog: its place among the backlog's rows. */
-type Arriving = { readonly key: string; readonly index: number }
+/** While an issue is dragged over another list than its own: its place among that list's rows. */
+type Arriving = { readonly key: string; readonly list: PlanListId; readonly index: number }
+
+/** Where a drop puts the dragged issue: a list, and its place among the rows that list shows. */
+type Landing = { readonly list: PlanListId; readonly index: number }
 
 type PlanSectionsProps = {
   readonly plan: Plan
   readonly lists: PlanLists
+  /** The browser's date, which says how many days a sprint has left. */
+  readonly today: string
   /** Issues whose placement the server has not confirmed yet. */
   readonly saving: ReadonlySet<string>
+  /** The sprints with a write on its way, which take no other until it ends. */
+  readonly sprintsSaving: ReadonlySet<number>
   /** The issue a menu just moved, which shows where it went. */
   readonly landed: string | null
   /** The issue whose preview is open. */
   readonly selectedKey: string | null
   readonly actions: RowActions
+  readonly sprintActions: SprintActions
   readonly onPlace: (placement: Placement) => void
   readonly onDragChange: (dragging: boolean) => void
-}
-
-const Section = ({
-  list,
-  title,
-  description,
-  icon,
-  count,
-  highlighted,
-  className = "",
-  children,
-}: {
-  list: "backlog" | "fresh"
-  title: string
-  description: string
-  icon: ReactNode
-  count: number
-  highlighted: boolean
-  className?: string
-  children: ReactNode
-}) => {
-  const headingId = `plan-${SECTION_IDS[list]}-heading`
-  // Nothing returns an issue to New, so only the backlog takes a drop.
-  const drop = useDroppable({ id: listDropId(list), disabled: list !== "backlog" })
-  return (
-    <section
-      {...previewSection(SECTION_IDS[list])}
-      ref={drop.setNodeRef}
-      id={SECTION_IDS[list]}
-      aria-labelledby={headingId}
-      className={`${cardClass} flex min-w-0 scroll-mt-20 flex-col overflow-hidden transition-[border-color,box-shadow] duration-150 ${
-        highlighted
-          ? "border-indigo-300 ring-3 ring-indigo-500/15 dark:border-indigo-500/60 dark:ring-indigo-400/15"
-          : ""
-      } ${className}`}
-    >
-      <header className="flex shrink-0 items-center gap-3 border-b border-zinc-100 px-4 py-3 dark:border-zinc-800">
-        <span
-          aria-hidden="true"
-          className={`grid size-8 shrink-0 place-items-center rounded-lg transition-colors ${
-            highlighted
-              ? "bg-indigo-100 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300"
-              : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"
-          }`}
-        >
-          {icon}
-        </span>
-        <div className="min-w-0 flex-1">
-          <h2
-            id={headingId}
-            tabIndex={-1}
-            className="text-sm font-semibold text-zinc-900 focus:outline-none dark:text-zinc-100"
-          >
-            {title}
-          </h2>
-          <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{description}</p>
-        </div>
-        <span className="min-w-6 rounded-full bg-zinc-100 px-2 text-center text-xs leading-5 font-medium text-zinc-600 tabular-nums dark:bg-zinc-800 dark:text-zinc-300">
-          {count}
-          <span className="sr-only">{count === 1 ? " issue" : " issues"}</span>
-        </span>
-      </header>
-      {children}
-    </section>
-  )
 }
 
 /** The backlog's empty state, which is also where the first issue drops. */
@@ -204,63 +148,105 @@ const NothingNew = () => (
 )
 
 /** `keys` with `arriving.key` shown at its index. */
-const withArriving = (keys: ReadonlyArray<string>, arriving: Arriving | null): Array<string> => {
-  if (arriving === null) return [...keys]
+const withArriving = (keys: ReadonlyArray<string>, arriving: Arriving): Array<string> => {
   const others = keys.filter((key) => key !== arriving.key)
   return [...others.slice(0, arriving.index), arriving.key, ...others.slice(arriving.index)]
 }
 
 /**
- * The backlog and New side by side on a wide screen, the backlog above New on a narrower one. A
- * member drags rows within the backlog and from New into it; nothing drops into New, as nothing
- * returns an issue there.
+ * The board's sprints above the backlog, and New beside them on a wide screen or below them on a
+ * narrower one. A member drags rows within a sprint or the backlog, between them, and from New
+ * into them; nothing drops into New, as nothing returns an issue there.
  */
 export const PlanSections = ({
   plan,
   lists,
+  today,
   saving,
+  sprintsSaving,
   landed,
   selectedKey,
   actions,
+  sprintActions,
   onPlace,
   onDragChange,
 }: PlanSectionsProps) => {
   useFocusFollows(lists, PLAN_ROWS)
   const [activeKey, setActiveKey] = useState<string | null>(null)
-  const [overBacklog, setOverBacklog] = useState(false)
-  // A New issue dragged over the backlog shows there, so the backlog opens a gap where it lands.
+  const [overList, setOverList] = useState<PlanListId | null>(null)
+  // An issue dragged over another list shows there, so that list opens a gap where it lands.
   const [arriving, setArriving] = useState<Arriving | null>(null)
   // Tab comes back to the row of each list that had focus last.
-  const [lastFocused, setLastFocused] = useState<Record<PlanListId, string | null>>({
-    backlog: null,
-    fresh: null,
-  })
-  const byKeyboard = useRef(false)
-  const backlogList = useRef<HTMLUListElement>(null)
+  const [lastFocused, setLastFocused] = useState<Partial<Record<PlanListId, string>>>({})
+  const listElements = useRef(new Map<PlanListId, HTMLUListElement>())
+
+  const sprints = sprintLists(lists)
+  /** The lists that take a drop, top to bottom: each sprint the server has, then the backlog. */
+  const dropLists: ReadonlyArray<PlanListId> = [
+    ...sprints.flatMap(({ sprint }) => (isNewSprint(sprint.id) ? [] : [sprintListId(sprint.id)])),
+    "backlog",
+  ]
+  const keysOf = (list: PlanListId) => listItems(lists, list).map((item) => item.key)
+  /** The keys a list shows: an arriving issue in the list it is over, and out of its own. */
+  const shownKeys = (list: PlanListId): ReadonlyArray<string> => {
+    const keys = keysOf(list)
+    if (arriving === null) return keys
+    return arriving.list === list
+      ? withArriving(keys, arriving)
+      : keys.filter((key) => key !== arriving.key)
+  }
+  /** The list the page has `key` in, before any drag. */
+  const ownList = (key: string): PlanListId | undefined =>
+    [...dropLists, "fresh" as const].find((list) => keysOf(list).includes(key))
+  /** The list a drop target is, or holds as a row. */
+  const listOfTarget = (id: UniqueIdentifier): PlanListId | undefined => {
+    const target = String(id)
+    if (target.startsWith("list:")) return target.slice("list:".length) as PlanListId
+    return dropLists.find((list) => shownKeys(list).includes(target))
+  }
+
   // The keyboard sensor keeps the coordinate getter it started with, so it reads these here.
-  const entering = useRef({ backlogKeys: [] as ReadonlyArray<string>, arrived: false })
+  const entering = useRef({
+    dropKeys: [] as ReadonlyArray<string>,
+    firstList: undefined as HTMLUListElement | undefined,
+    shownIn: (_key: string): PlanListId | undefined => undefined,
+    listOf: (_key: string): PlanListId | undefined => undefined,
+  })
   entering.current = {
-    backlogKeys: lists.backlog.map((item) => item.key),
-    arrived: arriving !== null,
+    dropKeys: dropLists.flatMap(keysOf),
+    firstList: listElements.current.get(dropLists[0] ?? "backlog"),
+    shownIn: (key) => (arriving?.key === key ? arriving.list : ownList(key)),
+    listOf: (key) => listOfTarget(key),
   }
 
   /**
-   * A New issue's first keyboard move into the backlog puts its row beside where it was, so it
-   * lands, and is announced, in the place that it shows; later moves go from row to row. Into an
-   * empty backlog, the row goes onto the empty state.
+   * Arrow keys move a row from row to row. Up into the list above, it goes below that list's last
+   * row, where it then lands, so the next move up goes to that row. A New issue's first move into
+   * the sprints or the backlog puts its row beside where it was, so it lands, and is announced, in
+   * the place that it shows; with no row in any of them, it goes onto the first list's empty state.
    */
   const keyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
     const next = sortableKeyboardCoordinates(event, args)
     const { active, droppableRects } = args.context
     const start = active?.rect.current.initial
-    const { backlogKeys, arrived } = entering.current
-    if (next === undefined || active == null || start == null || arrived) return next
-    if (backlogKeys.includes(String(active.id))) return next
-    const rows = backlogKeys.flatMap((key) => droppableRects.get(key) ?? [])
+    const { dropKeys, firstList, shownIn, listOf } = entering.current
+    if (next === undefined || active == null || start == null) return next
+    const here = shownIn(String(active.id))
+    if (here !== "fresh") {
+      if (event.code !== "ArrowUp") return next
+      const target = dropKeys.find((key) => {
+        const rect = droppableRects.get(key)
+        return rect?.left === next.x && rect.top === next.y
+      })
+      const rect = target === undefined ? undefined : droppableRects.get(target)
+      if (target === undefined || rect === undefined || listOf(target) === here) return next
+      return { x: rect.left, y: rect.bottom }
+    }
+    const rows = dropKeys.flatMap((key) => droppableRects.get(key) ?? [])
     const index = enteringRow(rows, start)
     const row = rows[index] ?? rows.at(-1)
     if (row === undefined) {
-      const zone = backlogList.current?.getBoundingClientRect()
+      const zone = firstList?.getBoundingClientRect()
       return zone === undefined ? next : { x: zone.left, y: zone.top }
     }
     return { x: row.left, y: index < rows.length ? row.top : row.bottom }
@@ -279,67 +265,78 @@ export const PlanSections = ({
   const showRepo = plan.board.repos.length > 1
   const columns = new Map<string, BoardColumn>(plan.columns.map((column) => [column.key, column]))
   const itemsByKey = new Map<string, PlanItem>(plan.items.map((item) => [item.key, item]))
-  const backlogKeys = lists.backlog.map((item) => item.key)
-  const backlogShown = withArriving(backlogKeys, arriving)
-  const freshShown = lists.fresh.filter((item) => item.key !== arriving?.key)
-  const inBacklog = (id: UniqueIdentifier) => id === BACKLOG || backlogShown.includes(String(id))
-  const stops: Record<PlanListId, string | undefined> = {
-    backlog: tabStop(
-      backlogShown.filter((key) => !isNewIssue(key)),
-      lastFocused.backlog,
-    ),
-    fresh: tabStop(
-      freshShown.map((item) => item.key),
-      lastFocused.fresh,
-    ),
-  }
+  // Rows are memoized, so they get the sprints their menus offer as one array while those last.
+  const sprintChoices = sprints.flatMap(({ sprint }) =>
+    isNewSprint(sprint.id) ? [] : [{ id: sprint.id, name: sprint.name }],
+  )
+  const choicesKey = JSON.stringify(sprintChoices)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the key stands for the choices
+  const rowSprints = useMemo<RowSprints>(() => sprintChoices, [choicesKey])
+
   const focused = (list: PlanListId) => (event: FocusEvent<HTMLUListElement>) => {
     const key = event.target.closest("[data-plan-key]")?.getAttribute("data-plan-key") ?? null
     if (key !== null && key !== lastFocused[list]) {
       setLastFocused((last) => ({ ...last, [list]: key }))
     }
   }
+  const stopOf = (list: PlanListId) =>
+    tabStop(
+      shownKeys(list).filter((key) => !isNewIssue(key)),
+      lastFocused[list] ?? null,
+    )
 
   const describe = (id: UniqueIdentifier) => {
     const item = itemsByKey.get(String(id))
     return item === undefined ? "the issue" : `${item.repo}#${item.number} ${item.title}`
   }
+  const nameOf = (list: PlanListId) => listName(plan.sprints, listSprint(list))
+
   /**
-   * Where a drop on `over` puts the dragged issue in the backlog as shown. A New issue the
-   * backlog does not show yet goes beside the row it is over, on the side its own row is on.
+   * Where a drop on `over` puts the dragged issue, in the list as shown. An issue the list does
+   * not show yet goes beside the row it is over, on the side the dragged row's top is on, which a
+   * keyboard move puts on the top or the bottom of that row (`keyboardCoordinates`).
    */
-  const landingIndex = (active: Active, over: Over) => {
+  const landing = (active: Active, over: Over): Landing | undefined => {
+    const list = listOfTarget(over.id)
+    if (list === undefined) return undefined
     const key = String(active.id)
-    const overIndex = backlogKeys.indexOf(String(over.id))
-    const dragged = byKeyboard.current
-      ? active.rect.current.initial
-      : active.rect.current.translated
-    if (backlogShown.includes(key) || overIndex === -1 || dragged === null) {
-      return dropIndex(backlogShown, key, over.id === BACKLOG ? null : String(over.id))
+    const shown = shownKeys(list)
+    const overKey = String(over.id).startsWith("list:") ? null : String(over.id)
+    const overIndex = overKey === null ? -1 : shown.indexOf(overKey)
+    const dragged = active.rect.current.translated
+    if (shown.includes(key) || overIndex === -1 || dragged === null) {
+      return { list, index: dropIndex(shown, key, overKey) }
     }
-    return enteringIndex(dragged, over.rect, overIndex)
+    return { list, index: enteringIndex(dragged, over.rect, overIndex) }
   }
-  /** Where a drop on `over` puts the dragged issue, in words: "3 of 12". */
+  /** Where a drop on `over` puts the dragged issue, in words: "3 of 12 in the backlog". */
   const position = (active: Active, over: Over) => {
-    const count = backlogShown.length + (backlogShown.includes(String(active.id)) ? 0 : 1)
-    return `${landingIndex(active, over) + 1} of ${count}`
+    const land = landing(active, over)
+    if (land === undefined) return undefined
+    const shown = shownKeys(land.list)
+    const count = shown.length + (shown.includes(String(active.id)) ? 0 : 1)
+    return `${land.index + 1} of ${count} in ${nameOf(land.list)}`
   }
   const announcements: Announcements = {
     onDragStart: ({ active }) => `Picked up ${describe(active.id)}.`,
-    onDragOver: ({ active, over }) =>
-      over === null || !inBacklog(over.id)
-        ? `${describe(active.id)} is not over the backlog.`
-        : `${describe(active.id)} is at ${position(active, over)} in the backlog.`,
-    onDragEnd: ({ active, over }) =>
-      over === null || !inBacklog(over.id)
-        ? `${describe(active.id)} was dropped outside the backlog and did not move.`
-        : `${describe(active.id)} was dropped at ${position(active, over)} in the backlog.`,
+    onDragOver: ({ active, over }) => {
+      const at = over === null ? undefined : position(active, over)
+      return at === undefined
+        ? `${describe(active.id)} is not over the backlog or a sprint.`
+        : `${describe(active.id)} is at ${at}.`
+    },
+    onDragEnd: ({ active, over }) => {
+      const at = over === null ? undefined : position(active, over)
+      return at === undefined
+        ? `${describe(active.id)} was dropped outside the backlog and the sprints and did not move.`
+        : `${describe(active.id)} was dropped at ${at}.`
+    },
     onDragCancel: ({ active }) => `Moving ${describe(active.id)} was cancelled.`,
   }
 
   /**
-   * Only the backlog takes a drop, and only while the pointer is over it (for a keyboard drag, the
-   * middle of the dragged row's top edge, which sits at the backlog's bottom after its last row);
+   * A sprint or the backlog takes a drop only while the pointer is over it (for a keyboard drag,
+   * the middle of the dragged row's top edge, which sits at a list's bottom after its last row);
    * there, the closest corners pick the place among its rows.
    */
   const collision: CollisionDetection = (args) => {
@@ -347,66 +344,75 @@ export const PlanSections = ({
       x: args.collisionRect.left + args.collisionRect.width / 2,
       y: args.collisionRect.top,
     }
-    const area = args.droppableRects.get(BACKLOG)
-    if (
-      area === undefined ||
-      point.x < area.left - NEAR_BACKLOG ||
-      point.x > area.right + NEAR_BACKLOG ||
-      point.y < area.top - NEAR_BACKLOG ||
-      point.y > area.bottom + NEAR_BACKLOG
-    ) {
-      return []
+    const within = (list: PlanListId, margin: number) => {
+      const area = args.droppableRects.get(listDropId(list))
+      return (
+        area !== undefined &&
+        point.x >= area.left - margin &&
+        point.x <= area.right + margin &&
+        point.y >= area.top - margin &&
+        point.y <= area.bottom + margin
+      )
     }
+    const list =
+      dropLists.find((each) => within(each, 0)) ?? dropLists.find((each) => within(each, NEAR_LIST))
+    if (list === undefined) return []
+    const shown = new Set([...shownKeys(list), listDropId(list)])
     const found = closestCorners({
       ...args,
-      droppableContainers: args.droppableContainers.filter((container) => inBacklog(container.id)),
+      droppableContainers: args.droppableContainers.filter((container) =>
+        shown.has(String(container.id)),
+      ),
     })
-    return found.length > 0 ? found : [{ id: BACKLOG }]
+    return found.length > 0 ? found : [{ id: listDropId(list) }]
   }
 
   /**
-   * Over the backlog, the dragged row takes the backlog's column and width, as the row it will
-   * be there; elsewhere it follows the pointer at its own width.
+   * Over a list, the dragged row takes the lists' column and width, as the row it will be there;
+   * elsewhere it follows the pointer at its own width.
    */
-  const intoBacklog: Modifier = ({ transform, active }) => {
+  const intoList: Modifier = ({ transform, active }) => {
     const start = active?.rect.current.initial
-    const list = backlogList.current
-    if (!overBacklog || start == null || list === null) return transform
-    return { ...transform, x: list.getBoundingClientRect().left - start.left }
+    const element = overList === null ? undefined : listElements.current.get(overList)
+    if (start == null || element === undefined) return transform
+    return { ...transform, x: element.getBoundingClientRect().left - start.left }
   }
 
   const finish = () => {
     setActiveKey(null)
-    setOverBacklog(false)
+    setOverList(null)
     setArriving(null)
     onDragChange(false)
   }
 
   const draggedOver = ({ active, over }: DragOverEvent) => {
     const key = String(active.id)
-    const overList = over !== null && inBacklog(over.id)
-    setOverBacklog(overList)
-    // A backlog row sorts within its own list.
-    if (backlogKeys.includes(key)) return
-    // An empty backlog keeps its empty state as the drop zone: a row in its place would shrink
-    // the backlog out from under the pointer.
-    if (!overList || over === null || backlogKeys.length === 0) {
+    const list = over === null ? undefined : listOfTarget(over.id)
+    setOverList(list ?? null)
+    // A row sorts within its own list. An empty list keeps its empty state as the drop zone: a
+    // row in its place would shrink the list out from under the pointer.
+    if (list === undefined || over === null || list === ownList(key) || keysOf(list).length === 0) {
       if (arriving !== null) setArriving(null)
       return
     }
-    if (arriving !== null) return
-    setArriving({ key, index: landingIndex(active, over) })
+    if (arriving?.list === list) return
+    const land = landing(active, over)
+    if (land !== undefined) setArriving({ key, list, index: land.index })
   }
 
   const dropped = ({ active, over }: DragEndEvent) => {
     const key = String(active.id)
-    const index = over === null ? -1 : landingIndex(active, over)
+    const land = over === null ? undefined : landing(active, over)
     finish()
-    if (over === null || !inBacklog(over.id)) return
-    const neighbours = dropNeighbours(lists.backlog, key, index)
-    const from = backlogKeys.indexOf(key)
-    if (from !== -1) {
-      const unchanged = dropNeighbours(lists.backlog, key, from)
+    if (land === undefined) return
+    const items = listItems(lists, land.list)
+    const neighbours = dropNeighbours(items, key, land.index)
+    if (ownList(key) === land.list) {
+      const unchanged = dropNeighbours(
+        items,
+        key,
+        items.findIndex((item) => item.key === key),
+      )
       if (
         unchanged.afterKey === neighbours.afterKey &&
         unchanged.beforeKey === neighbours.beforeKey
@@ -414,8 +420,8 @@ export const PlanSections = ({
         return
       }
     }
-    onPlace({ key, toSprint: null, target: dropPlace(neighbours) })
-    // A row dropped into a long backlog stays in sight.
+    onPlace({ key, toSprint: listSprint(land.list), target: dropPlace(neighbours) })
+    // A row dropped into a long list stays in sight.
     requestAnimationFrame(() =>
       rowOf(key)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
     )
@@ -440,15 +446,44 @@ export const PlanSections = ({
         arrangeable={arrangeable}
         first={index === 0}
         last={index === count - 1}
+        sprints={rowSprints}
         selected={selectedKey === item.key}
         saving={saving.has(item.key)}
         landed={landed === item.key}
-        tabbable={stops[list] === item.key}
+        tabbable={stopOf(list) === item.key}
         actions={actions}
       />
     )
-  const backlogRows = backlogShown.flatMap((key) => itemsByKey.get(key) ?? [])
+
+  /** A list's rows as it shows them, or `empty` when it holds none. */
+  const listRows = (list: PlanListId, empty: ReactNode, className = "") => {
+    const keys = shownKeys(list)
+    const rows = keys.flatMap((key) => itemsByKey.get(key) ?? [])
+    const id = planSectionId(list)
+    return (
+      <SortableContext items={[...keys]} strategy={verticalListSortingStrategy}>
+        <ul
+          ref={(element) => {
+            if (element === null) listElements.current.delete(list)
+            else listElements.current.set(list, element)
+          }}
+          data-plan-list={list}
+          onFocus={focused(list)}
+          aria-labelledby={`plan-${id}-heading`}
+          className={`divide-y divide-zinc-100 dark:divide-zinc-800/80 ${className}`}
+        >
+          {rows.length === 0
+            ? empty
+            : rows.map((item, index) => row(item, list, index, rows.length))}
+        </ul>
+      </SortableContext>
+    )
+  }
+
+  const over = (list: PlanListId) => activeKey !== null && overList === list
   const activeItem = activeKey === null ? undefined : itemsByKey.get(activeKey)
+  const openSprints = plan.sprints.length
+  const freshShown = shownKeys("fresh")
 
   return (
     <DndContext
@@ -456,8 +491,7 @@ export const PlanSections = ({
       collisionDetection={collision}
       accessibility={{ announcements, screenReaderInstructions }}
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
-      onDragStart={({ active, activatorEvent }) => {
-        byKeyboard.current = activatorEvent instanceof KeyboardEvent
+      onDragStart={({ active }) => {
         setActiveKey(String(active.id))
         onDragChange(true)
       }}
@@ -466,34 +500,79 @@ export const PlanSections = ({
       onDragCancel={finish}
     >
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] lg:gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
-        <Section
-          list="backlog"
-          title="Backlog"
-          description="Ranked work, most important first"
-          icon={<Glyph name="plan" className="size-4" />}
-          count={lists.backlog.length}
-          highlighted={activeKey !== null && overBacklog}
-        >
-          <SortableContext items={backlogShown} strategy={verticalListSortingStrategy}>
-            <ul
-              ref={backlogList}
-              data-plan-list="backlog"
-              onFocus={focused("backlog")}
-              aria-labelledby="plan-backlog-heading"
-              className="divide-y divide-zinc-100 dark:divide-zinc-800/80"
-            >
-              {backlogRows.length === 0 ? (
-                <EmptyBacklog
-                  arrangeable={arrangeable}
-                  org={plan.org}
-                  over={activeKey !== null && overBacklog}
-                />
-              ) : (
-                backlogRows.map((item, index) => row(item, "backlog", index, backlogRows.length))
-              )}
-            </ul>
-          </SortableContext>
-        </Section>
+        <div className="flex min-w-0 flex-col gap-4">
+          {sprints.map((sprintList) => {
+            const list = sprintListId(sprintList.sprint.id)
+            return (
+              <SprintSection
+                key={sprintList.sprint.id}
+                sprintList={sprintList}
+                activeSprint={lists.active?.sprint ?? null}
+                today={today}
+                arrangeable={arrangeable}
+                saving={
+                  isNewSprint(sprintList.sprint.id) || sprintsSaving.has(sprintList.sprint.id)
+                }
+                over={over(list)}
+                actions={sprintActions}
+              >
+                {listRows(
+                  list,
+                  <EmptySprint
+                    sprint={sprintList.sprint}
+                    arrangeable={arrangeable}
+                    over={over(list)}
+                  />,
+                )}
+              </SprintSection>
+            )
+          })}
+          <Section
+            list="backlog"
+            title="Backlog"
+            description="Ranked work, most important first"
+            icon={<Glyph name="plan" className="size-4" />}
+            count={lists.backlog.length}
+            highlighted={over("backlog")}
+            droppable
+            tools={
+              arrangeable && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (openSprints < MAX_OPEN_SPRINTS) sprintActions.add()
+                  }}
+                  aria-disabled={openSprints >= MAX_OPEN_SPRINTS || undefined}
+                  title={
+                    openSprints >= MAX_OPEN_SPRINTS
+                      ? `A board can have at most ${MAX_OPEN_SPRINTS} planned or active sprints`
+                      : "Add a sprint to this board"
+                  }
+                  className={`${buttonClass.secondary} h-7 shrink-0 px-2 text-xs aria-disabled:opacity-60`}
+                >
+                  <PlusIcon className="size-3.5" />
+                  <span>
+                    New <span className="max-sm:sr-only">sprint</span>
+                  </span>
+                </button>
+              )
+            }
+            footer={
+              lists.elsewhere > 0 && (
+                <SectionNote>
+                  {lists.elsewhere === 1
+                    ? "1 more issue of this board is in a sprint of another board."
+                    : `${lists.elsewhere} more issues of this board are in sprints of other boards.`}
+                </SectionNote>
+              )
+            }
+          >
+            {listRows(
+              "backlog",
+              <EmptyBacklog arrangeable={arrangeable} org={plan.org} over={over("backlog")} />,
+            )}
+          </Section>
+        </div>
         <Section
           list="fresh"
           title="New"
@@ -501,31 +580,20 @@ export const PlanSections = ({
           icon={<InboxIcon className="size-4" />}
           count={lists.fresh.length}
           highlighted={false}
-          // Beside the backlog, New stays in view while the backlog scrolls, so a row can be
-          // dragged to any place in it.
+          droppable={false}
+          // Beside the lists, New stays in view while they scroll, so a row can be dragged to any
+          // place in them.
           className="lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-6rem)]"
         >
-          <SortableContext
-            items={freshShown.map((item) => item.key)}
-            strategy={verticalListSortingStrategy}
-          >
-            <ul
-              data-plan-list="fresh"
-              onFocus={focused("fresh")}
-              aria-labelledby="plan-new-heading"
-              className="scroll-thin min-h-0 flex-1 divide-y divide-zinc-100 overflow-y-auto dark:divide-zinc-800/80"
-            >
-              {freshShown.length === 0 && lists.fresh.length === 0 ? (
-                <NothingNew />
-              ) : (
-                freshShown.map((item, index) => row(item, "fresh", index, freshShown.length))
-              )}
-            </ul>
-          </SortableContext>
+          {listRows(
+            "fresh",
+            freshShown.length === 0 && lists.fresh.length === 0 ? <NothingNew /> : null,
+            "scroll-thin min-h-0 flex-1 overflow-y-auto",
+          )}
         </Section>
       </div>
       <DragOverlay
-        modifiers={[intoBacklog]}
+        modifiers={[intoList]}
         dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }}
       >
         {activeItem === undefined ? null : (
@@ -533,7 +601,7 @@ export const PlanSections = ({
             item={activeItem}
             column={columns.get(activeItem.column)}
             showRepo={showRepo}
-            width={overBacklog ? backlogList.current?.offsetWidth : undefined}
+            width={overList === null ? undefined : listElements.current.get(overList)?.offsetWidth}
           />
         )}
       </DragOverlay>

@@ -1,8 +1,24 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
-import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type Plan, type PlanItem } from "../../shared/api.ts"
-import { fetchOrgs, fetchPlan, placeIssue, RequestFailed, setPoints } from "../api.ts"
+import {
+  DEFAULT_BOARD_ID,
+  DEFAULT_BOARD_NAME,
+  type Plan,
+  type PlanItem,
+  type Sprint,
+} from "../../shared/api.ts"
+import {
+  createSprint,
+  deleteSprint,
+  fetchOrgs,
+  fetchPlan,
+  placeIssue,
+  RequestFailed,
+  setPoints,
+  startSprint,
+  updateSprint,
+} from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
   orgQueue,
@@ -10,8 +26,11 @@ import {
   pendingWrites,
   placeWrites,
   pointsWrites,
+  sprintWrites,
   storeComment,
   storePlan,
+  storeSprint,
+  storeSprintDeleted,
   undoWhenSaved,
   writesAhead,
   writingBoards,
@@ -37,13 +56,17 @@ import {
   itemEstimate,
   madeEstimate,
   madePlacement,
+  madeSprint,
   NeighbourNotSaved,
   notSavedBeside,
+  PlacementSkipped,
   type PointsWrite,
   placedAgain,
   planPlacement,
   retryEstimate,
   retryPlacement,
+  type SprintFields,
+  type SprintWrite,
   writtenKey,
 } from "../board/writes.ts"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
@@ -65,13 +88,16 @@ import { buttonClass, cardClass, isTypingTarget, pageContainer } from "../ui/pri
 import { RepoPaletteProvider } from "../ui/repo-palette.tsx"
 import { type ToastInput, useToast } from "../ui/toast.tsx"
 import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
-import { PlanSections, SECTION_IDS } from "./PlanSections.tsx"
+import { PlanSections } from "./PlanSections.tsx"
 import {
   type BacklogEnd,
   type EstimateNews,
   type EstimateOutcome,
   estimateSaid,
   findPlanPreview,
+  listName,
+  localDay,
+  nextSprintDraft,
   type Placement,
   planItemRef,
   planLists,
@@ -79,8 +105,11 @@ import {
   planQueryKey,
   planSectionId,
   pointsLabel,
+  sprintLists,
   uncontradicted,
 } from "./plan-view.ts"
+import { SprintDeleteDialog, SprintDialog, type SprintDialogMode } from "./SprintDialog.tsx"
+import type { SprintActions } from "./SprintSection.tsx"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
 
 // The panel and its HTML sanitizer load when a preview first opens, not with the page.
@@ -240,7 +269,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   // The plan shows the organization's placements and board moves the server has not stored yet,
   // from the projection every board and plan of the organization shows, so they agree on the
   // order. A plan that answered 404 is left out, since nothing may act on its last answer.
-  const { views, writes: queued } = useOrgViews(org)
+  const { views, writes: queued, queue } = useOrgViews(org)
   const data = views.plans.get(boardId)
   const lists = useMemo(() => (data === undefined ? undefined : planLists(data)), [data])
   // A saved estimate someone else changed since is not said again if it comes back.
@@ -336,7 +365,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         tone: "success",
         title: (
           <>
-            Added <IssueRef repo={shown.repo} number={shown.number} /> to the backlog
+            Added <IssueRef repo={shown.repo} number={shown.number} /> to{" "}
+            {listName(shownPlan()?.sprints ?? [], placement.toSprint)}
           </>
         ),
         detail: shown.title,
@@ -349,8 +379,32 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       if (placedAgain(write, pendingWrites(queryClient, org))) return
       const { shown } = write
       const again = retryPlacement(write, error, orgQueue(queryClient, org).created)
+      // Where a New issue was going, which its notices name.
+      const target = listName(shownPlan()?.sprints ?? [], write.placement.toSprint)
       if (error instanceof NeighbourNotSaved) {
         didNotMove(shown, error)
+        return
+      }
+      // The member's earlier placement of the issue, which the plan showed this one after, was
+      // not saved, so this one was not sent; its notice told nothing, as this one tells both.
+      if (error instanceof PlacementSkipped) {
+        const sprints = shownPlan()?.sprints ?? []
+        const { after, reason } = error
+        placeFailed(shown, {
+          tone: "error",
+          title: (
+            <>
+              Could not move <IssueRef repo={shown.repo} number={shown.number} />
+            </>
+          ),
+          detail: [
+            `Its move to ${listName(sprints, after.placement.toSprint)} failed,`,
+            `so its move to ${listName(sprints, write.placement.toSprint)} was not sent.`,
+            sentence(reason.message),
+          ].join(" "),
+          key: aboutIssue(shown),
+          action: { label: "Retry", run: () => sendPlacement(again) },
+        })
         return
       }
       // A settings save took the issue's repository off the board, or someone deleted the board,
@@ -365,7 +419,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           title: adding
             ? "The board changed before the issue could be added"
             : "The board changed before the move could be saved",
-          detail: `${error.code === "off_board" ? sentence(error.message) : "Someone deleted this board meanwhile."} ${shown.repo}#${shown.number} ${adding ? "was not added to the backlog" : "did not move"}.`,
+          detail: `${error.code === "off_board" ? sentence(error.message) : "Someone deleted this board meanwhile."} ${shown.repo}#${shown.number} ${adding ? `was not added to ${target}` : "did not move"}.`,
           key: aboutIssue(shown),
         })
         return
@@ -379,7 +433,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
               <IssueRef repo={shown.repo} number={shown.number} /> is closed
             </>
           ),
-          detail: `It was closed after the plan listed it, so it ${shown.plan === null ? "was not added to the backlog" : "did not move"}.`,
+          detail: `It was closed after the plan listed it, so it ${shown.plan === null ? `was not added to ${target}` : "did not move"}.`,
           key: aboutIssue(shown),
         })
         return
@@ -394,7 +448,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           title: adding
             ? "The plan changed before the issue could be added"
             : "The plan changed before the move could be saved",
-          detail: `${shown.repo}#${shown.number} ${adding ? "was not added to the backlog" : "did not move"}. The plan reads itself again to show it as it is now.`,
+          detail: `${shown.repo}#${shown.number} ${adding ? `was not added to ${target}` : "did not move"}. The plan reads itself again to show it as it is now.`,
           key: aboutIssue(shown),
         })
         return
@@ -404,7 +458,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         tone: "error",
         title:
           shown.plan === null ? (
-            <>Could not add {name} to the backlog</>
+            <>
+              Could not add {name} to {target}
+            </>
           ) : (
             <>Could not move {name}</>
           ),
@@ -464,6 +520,106 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       failedEstimates.set(write.key, failure)
     },
   })
+
+  const sprintName = (write: SprintWrite) =>
+    write._tag === "SprintCreate"
+      ? write.fields.name
+      : (data?.sprints.find((sprint) => sprint.id === write.sprint)?.name ?? "The sprint")
+
+  const sprintWrite = useMutation({
+    // In the one queue with the organization's other writes, so a placement made after a sprint
+    // was added, started, or deleted reaches the server after it.
+    ...sprintWrites(queryClient, org, {
+      create: createSprint,
+      update: updateSprint,
+      start: startSprint,
+      delete: deleteSprint,
+    }),
+    onSuccess: (saved, write) => {
+      if (saved !== null) {
+        storeSprint(queryClient, org, saved)
+        return
+      }
+      storeSprintDeleted(queryClient, org, write.sprint)
+      toast({
+        tone: "success",
+        title: `Deleted ${sprintName(write)}`,
+        detail: "Its issues are back in the backlog, in their order.",
+        key: `sprint:${write.sprint}`,
+      })
+    },
+    // The page shows the sprint as the plan has it again, as the write leaves the queue. A 409
+    // would answer the same again, so nothing goes again on its own.
+    onError: (error, write) => {
+      const name = sprintName(write)
+      const what =
+        write._tag === "SprintCreate"
+          ? `add ${name}`
+          : write._tag === "SprintUpdate"
+            ? `save ${name}`
+            : write._tag === "SprintStart"
+              ? `start ${name}`
+              : `delete ${name}`
+      const code = error instanceof RequestFailed ? error.code : undefined
+      const detail =
+        code === "sprint_not_found"
+          ? "Someone deleted it meanwhile."
+          : code === "board_not_found"
+            ? "Someone deleted this board meanwhile."
+            : code === "plan_changed"
+              ? write._tag === "SprintStart"
+                ? "Another sprint of the board started, or someone changed this one, meanwhile. The plan shows it as it is now."
+                : "Someone changed it meanwhile. The plan shows it as it is now."
+              : `${sentence(error.message)}${error instanceof RequestFailed && error.status < 500 ? "" : " Try again in a moment."}`
+      toast({
+        tone: code === undefined ? "error" : "warning",
+        title: `Could not ${what}`,
+        detail,
+        key: `sprint:${write.sprint}`,
+      })
+    },
+  })
+
+  /** Queues a write of a sprint behind the organization's other writes; the plan shows it at once. */
+  const sendSprint = (write: SprintWrite) => {
+    if (!navigator.onLine) {
+      offlineNotice(`${sprintName(write)} is saved once you are back online.`)
+    }
+    sprintWrite.mutate(write)
+  }
+
+  const [sprintDialog, setSprintDialog] = useState<SprintDialogMode | null>(null)
+  const [deleting, setDeleting] = useState<Sprint | null>(null)
+  const today = localDay(now)
+  const sprintActions: SprintActions = {
+    add: () => setSprintDialog({ _tag: "Add", draft: nextSprintDraft(data?.sprints ?? [], today) }),
+    edit: (sprint) => setSprintDialog({ _tag: "Edit", sprint }),
+    start: (sprint) =>
+      sendSprint({
+        _tag: "SprintStart",
+        org,
+        board: sprint.board,
+        sprint: sprint.id,
+        version: sprint.version,
+      }),
+    remove: setDeleting,
+  }
+  const saveSprint = (fields: SprintFields) => {
+    if (sprintDialog === null) return
+    sendSprint(
+      sprintDialog._tag === "Add"
+        ? madeSprint(org, boardId, fields)
+        : {
+            _tag: "SprintUpdate",
+            org,
+            board: sprintDialog.sprint.board,
+            sprint: sprintDialog.sprint.id,
+            version: sprintDialog.sprint.version,
+            fields,
+          },
+    )
+  }
+  const sprintsSaving = new Set(queue.sprinting.map(({ write }) => write.sprint))
 
   /**
    * Queues an estimate behind the organization's other writes; every board and plan shows it at
@@ -566,17 +722,17 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   }
 
   /**
-   * Puts an issue at an end of the backlog, from its menu or its preview. Focus that was on its
-   * row follows it within the backlog; out of New, it goes to the next New issue, so triage
-   * goes on from there.
+   * Puts an issue at an end of a list, `toSprint`'s or the backlog's, from its menu or its
+   * preview. Focus that was on its row follows it; out of New, it goes to the next New issue, so
+   * triage goes on from there.
    */
-  const placeAt = (item: PlanItem, end: BacklogEnd) => {
+  const placeIn = (item: PlanItem, toSprint: number | null, end: BacklogEnd) => {
     const shown = shownPlan()
     if (shown === undefined) return
     const { fresh } = planLists(shown)
     const hadFocus = rowOf(item.key)?.contains(document.activeElement) === true
     const freshIndex = fresh.findIndex((other) => other.key === item.key)
-    if (!startPlace({ key: item.key, toSprint: null, target: { _tag: "End", end } })) return
+    if (!startPlace({ key: item.key, toSprint, target: { _tag: "End", end } })) return
     setLanded(item.key)
     if (freshIndex !== -1) {
       // Before the row leaves New, so focus never drops to the page.
@@ -584,7 +740,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       const nextNew = fresh.filter((other) => other.key !== item.key)
       const nextFocus = nextNew[Math.min(freshIndex, nextNew.length - 1)]
       if (nextFocus !== undefined) focusRow(nextFocus.key)
-      else document.getElementById(`plan-${SECTION_IDS.fresh}-heading`)?.focus()
+      else document.getElementById(`plan-${planSectionId("fresh")}-heading`)?.focus()
       return
     }
     requestAnimationFrame(() => {
@@ -613,7 +769,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           board={data.board}
           columns={data.columns}
           viewerCanArrange={data.viewerCanArrange}
-          onAddToBacklog={(item) => placeAt(item, "bottom")}
+          sprints={lists === undefined ? [] : sprintLists(lists).map((each) => each.sprint)}
+          onPlaceIn={placeIn}
           onEstimate={estimateItem}
           estimating={queued.some(
             (write) => write._tag === "Points" && write.key === previewed.item.key,
@@ -638,13 +795,13 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const latestActions = useRef<RowActions | null>(null)
   latestActions.current = {
     preview: preview.open,
-    placeAt,
+    placeIn,
     copyLink: (item) => copyIssueLink(toast, item.url, "issue"),
   }
   const actions = useMemo<RowActions>(
     () => ({
       preview: (ref, link) => latestActions.current?.preview(ref, link),
-      placeAt: (item, end) => latestActions.current?.placeAt(item, end),
+      placeIn: (item, toSprint, end) => latestActions.current?.placeIn(item, toSprint, end),
       copyLink: (item) => latestActions.current?.copyLink(item),
     }),
     [],
@@ -820,7 +977,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
                   : `A member of ${orgTitle} can choose its repositories.`}
               </EmptyBoard>
             )
-          ) : data.items.length === 0 ? (
+          ) : data.items.length === 0 && data.sprints.length === 0 ? (
             <EmptyBoard title="No open issues to plan">
               When someone opens an issue in one of the board's repositories, it shows up here as
               New.
@@ -829,10 +986,13 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
             <PlanSections
               plan={data}
               lists={lists}
+              today={today}
               saving={saving}
+              sprintsSaving={sprintsSaving}
               landed={landed}
               selectedKey={selectedKey}
               actions={actions}
+              sprintActions={sprintActions}
               onPlace={startPlace}
               onDragChange={(isDragging) => {
                 setDragging(isDragging)
@@ -842,6 +1002,35 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           )}
         </div>
         {preview.panel}
+        {sprintDialog !== null && data !== undefined && (
+          <SprintDialog
+            boardName={data.board.name}
+            mode={sprintDialog}
+            onSave={saveSprint}
+            onClose={() => setSprintDialog(null)}
+          />
+        )}
+        {deleting !== null && (
+          <SprintDeleteDialog
+            sprint={deleting}
+            issues={
+              (lists === undefined
+                ? 0
+                : (sprintLists(lists).find((each) => each.sprint.id === deleting.id)?.items
+                    .length ?? 0)) + (data?.unlisted[deleting.id] ?? 0)
+            }
+            onDelete={() =>
+              sendSprint({
+                _tag: "SprintDelete",
+                org,
+                board: deleting.board,
+                sprint: deleting.id,
+                version: deleting.version,
+              })
+            }
+            onClose={() => setDeleting(null)}
+          />
+        )}
         <ShortcutsDialog
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}

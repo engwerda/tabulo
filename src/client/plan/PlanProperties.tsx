@@ -1,10 +1,11 @@
 import { type KeyboardEvent, useId, useRef, useState } from "react"
-import { MAX_POINTS } from "../../shared/api.ts"
+import { MAX_POINTS, type Sprint } from "../../shared/api.ts"
 import { Property } from "../issue/IssuePanel.tsx"
 import { BacklogAddIcon, ChevronDownIcon, EnterIcon, RefreshIcon, XIcon } from "../ui/icons.tsx"
-import { inputClass, Popover, propertyTrigger } from "../ui/primitives.tsx"
+import { inputClass, MenuOption, Popover, propertyTrigger } from "../ui/primitives.tsx"
 import {
   COMMON_POINTS,
+  isNewSprint,
   type PointsChoice,
   parsePoints,
   pointsChoice,
@@ -285,6 +286,77 @@ const PointsPicker = ({ points, fresh, estimating, said, onEstimate }: PointsPic
   )
 }
 
+/**
+ * The sprint the issue is in, as a picker that reads as its value: none, which is the backlog for
+ * a planned issue, or one of the board's sprints. Choosing one moves the issue there.
+ */
+const SprintPicker = ({
+  sprint,
+  sprints,
+  onSprint,
+}: {
+  sprint: number | null
+  sprints: ReadonlyArray<Sprint>
+  onSprint: (sprint: number | null) => void
+}) => {
+  const [open, setOpen] = useState(false)
+  const current = sprints.find((each) => each.id === sprint)
+  const choices = sprints.filter((each) => !isNewSprint(each.id))
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      focusFirstItem
+      chevron={false}
+      accessibleLabel={`Sprint: ${current?.name ?? "none"}. Change`}
+      triggerClass={propertyTrigger}
+      containerClass="relative min-w-0"
+      panelClass="w-64 p-1"
+      label={
+        <>
+          <SprintValue sprint={current} />
+          <ChevronDownIcon className={`size-3.5 shrink-0 ${muted}`} />
+        </>
+      }
+    >
+      {(close) => (
+        <div role="menu" aria-label="Sprint">
+          {[null, ...choices].map((choice) => (
+            <MenuOption
+              key={choice?.id ?? "none"}
+              selected={(choice?.id ?? null) === sprint}
+              onSelect={() => {
+                close()
+                if ((choice?.id ?? null) !== sprint) onSprint(choice?.id ?? null)
+              }}
+            >
+              {choice === null ? (
+                <span>
+                  None <span className={muted}>· backlog</span>
+                </span>
+              ) : (
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate">{choice.name}</span>
+                  <span className={`text-xs ${muted}`}>
+                    {choice.state === "active" ? "Active" : "Planned"}
+                  </span>
+                </span>
+              )}
+            </MenuOption>
+          ))}
+        </div>
+      )}
+    </Popover>
+  )
+}
+
+const SprintValue = ({ sprint }: { sprint: Sprint | undefined }) =>
+  sprint === undefined ? (
+    <span className={muted}>None</span>
+  ) : (
+    <span className="truncate font-medium text-zinc-900 dark:text-zinc-50">{sprint.name}</span>
+  )
+
 type PlanPropertiesProps = {
   /** The issue's estimate, or null without one. */
   readonly points: number | null
@@ -298,11 +370,18 @@ type PlanPropertiesProps = {
   readonly said: string
   /** Sends the estimate. */
   readonly onEstimate: (points: number | null) => void
+  /** The issue's sprint, or null in the backlog or New. */
+  readonly sprint: number | null
+  /** The board's sprints. */
+  readonly sprints: ReadonlyArray<Sprint>
+  /** Whether the viewer may move the issue to another sprint or the backlog here. */
+  readonly movable: boolean
+  readonly onSprint: (sprint: number | null) => void
 }
 
 /**
  * The issue's plan as its preview shows it beside the description, besides its place: its
- * estimate, which a member changes here.
+ * estimate and its sprint, which a member changes here. A board without sprints shows no sprint.
  */
 export const PlanProperties = ({
   points,
@@ -311,7 +390,45 @@ export const PlanProperties = ({
   estimating,
   said,
   onEstimate,
+  sprint,
+  sprints,
+  movable,
+  onSprint,
 }: PlanPropertiesProps) => (
+  <>
+    {(sprint !== null || sprints.length > 0) && (
+      <Property name="Sprint">
+        {movable ? (
+          <SprintPicker sprint={sprint} sprints={sprints} onSprint={onSprint} />
+        ) : (
+          <span className="block px-1.5 py-1">
+            <SprintValue sprint={sprints.find((each) => each.id === sprint)} />
+          </span>
+        )}
+      </Property>
+    )}
+    <PlanPointsProperty
+      points={points}
+      fresh={fresh}
+      editable={editable}
+      estimating={estimating}
+      said={said}
+      onEstimate={onEstimate}
+    />
+  </>
+)
+
+const PlanPointsProperty = ({
+  points,
+  fresh,
+  editable,
+  estimating,
+  said,
+  onEstimate,
+}: Pick<
+  PlanPropertiesProps,
+  "points" | "fresh" | "editable" | "estimating" | "said" | "onEstimate"
+>) => (
   <Property name="Points">
     {editable ? (
       <PointsPicker

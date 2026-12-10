@@ -206,6 +206,13 @@ export const BoardSettingsDialog = ({
           } else if (isCode(error, "board_changed")) {
             setConfirmingDelete(false)
             void rebase(current, "delete")
+          } else if (isCode(error, "board_has_sprints")) {
+            // A sprint's issues go back to the backlog only when the member deletes the sprint.
+            setConfirmingDelete(false)
+            fail(
+              `Could not delete ${current.board.name}`,
+              `${current.board.name} has planned or active sprints. Delete them on its Plan page first, which puts their issues back in the backlog`,
+            )
           } else {
             fail(`Could not delete ${current.board.name}`, error.message)
           }
