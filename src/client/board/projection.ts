@@ -225,7 +225,7 @@ const placeCard = ({ plans, cards, boards, lists }: Projecting, card: BoardCard)
 
 /**
  * Whether `board` shows `column`. The server refuses a move or new issue to a column that the board
- * it names hides (409 off_board), so one that its board's settings no longer take shows nowhere
+ * it names hides (409 column_hidden), so one that its board's settings no longer take shows nowhere
  * until the server answers, as one in a repository the board no longer reads does.
  */
 const showsColumn = (board: Board, column: string) =>

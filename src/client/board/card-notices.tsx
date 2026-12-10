@@ -115,7 +115,7 @@ export const moveFailedNotice = (
   }
   // A settings save took the card's repository or the column it goes to off the board after the
   // member made the move.
-  if (refusedWith(error, "off_board")) {
+  if (refusedWith(error, "off_board") || refusedWith(error, "column_hidden")) {
     return {
       tone: "warning",
       title: didNotMove,

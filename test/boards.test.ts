@@ -834,7 +834,7 @@ describe("GET /api/board", () => {
     expect(moved.status).toBe(409)
     expect(await moved.json()).toEqual({
       error: "The board no longer shows the Done column",
-      code: "off_board",
+      code: "column_hidden",
     })
     expect(forgejo.issue("acme", "api", 1)?.state).toBe("open")
     expect(forgejo.requests.filter((request) => request.method !== "GET")).toHaveLength(before)

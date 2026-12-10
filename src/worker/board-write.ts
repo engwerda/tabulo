@@ -32,6 +32,7 @@ import {
   BoardReadFailed,
   BoardRequestInvalid,
   BoardWriteForbidden,
+  ColumnHidden,
   describeForgejoError,
   type ForgejoError,
   ForgejoForbidden,
@@ -72,10 +73,9 @@ export const openBoardToWrite = (token: AccessToken, org: string, id: string, me
  * settings save changed it since.
  */
 export const boardTakes = (opened: OpenedBoard, repo: string, column?: BoardColumn) => {
-  if (!opened.board.repos.includes(repo.toLowerCase()))
-    return Effect.fail(new OffBoard({ what: repo }))
+  if (!opened.board.repos.includes(repo.toLowerCase())) return Effect.fail(new OffBoard({ repo }))
   if (column !== undefined && opened.layout.hidden.has(column.key)) {
-    return Effect.fail(new OffBoard({ what: `the ${column.title} column` }))
+    return Effect.fail(new ColumnHidden({ column: column.title }))
   }
   return Effect.void
 }
@@ -299,7 +299,7 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     // A repository renamed or transferred since is no longer on the board under its name, whether
     // or not it is archived, as a placement answers.
     if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
-      return yield* new OffBoard({ what: request.repo })
+      return yield* new OffBoard({ repo: request.repo })
     }
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests are not on the board" })
@@ -448,7 +448,7 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     // A repository renamed or transferred since is no longer on the board under its name, whether
     // or not it is archived, as a move and a placement answer.
     if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
-      return yield* new OffBoard({ what: request.repo })
+      return yield* new OffBoard({ repo: request.repo })
     }
     if (repo.archived) {
       return yield* new BoardWriteForbidden({

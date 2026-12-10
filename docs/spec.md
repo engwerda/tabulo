@@ -253,25 +253,27 @@ the board.
     write ends, and a notice says it did not move, naming the issue it was placed next to and
     whether that issue's write failed or was saved without its place. A drop to an end of a column
     still goes. A move saved without its place keeps its new column, and a notice says that others
-    may see the card elsewhere in the column. A move the member makes on the board while an
-    earlier move of the same card is on its way starts where the earlier move puts the card; when
-    the earlier move is not saved, the later one is not sent, and one notice says why and offers
-    Retry of the later move. When Forgejo applied a move only in part, the board reads again every board and plan that
-    a page shows or that a write on its way was made on, before it sends the next write. A move
-    placed beside a card that moved since the board read it, by someone else or after the member's
-    own earlier write failed, changes nothing: a notice says the board changed before it was saved,
-    and the board reads itself again. A write the server refuses is not sent again, and the writes
-    made after it still go. Retry sends a failed move or placement again as the member made it,
-    also when the board or plan no longer shows the issue, as after its repository failed to list,
-    and the server decides. A move's Retry goes from the column the failed move went from, never
-    the one the board shows now or one that a move of the card on its way takes it to, so the
-    server refuses it when the card moved or closed since, also by the member's own later move.
-    Undo likewise goes from the column its notice names. A new issue that was not created keeps its title in the composer of the column and
-    board it was made in, the one place that sends it again; another board's composer does not
-    show it. Its notice never offers a Retry of its own: it offers Edit, which takes the member
-    back to that board from wherever they went meanwhile and opens the column's composer with the
-    title, focused, and the repository the issue went to, whatever the member chose in another
-    composer since. When the board no longer takes that repository, the composer asks for one. When that board no longer shows the column, or is gone, the notice says so and
+    may see the card elsewhere in the column. A move the member makes on the board while an earlier
+    move of the same card is on its way starts where the earlier move puts the card; when the
+    earlier move is not saved, the later one is not sent, and one notice says why and offers Retry
+    of the later move. When Forgejo applied a move only in part, the board reads again every board
+    and plan that a page shows or that a write on its way was made on, before it sends the next
+    write. A move placed beside a card that moved since the board read it, by someone else or after
+    the member's own earlier write failed, changes nothing: a notice says the board changed before
+    it was saved, and the board reads itself again. A write the server refuses is not sent again,
+    and the writes made after it still go. Retry sends a failed move or placement again as the
+    member made it, also when the board or plan no longer shows the issue, as after its repository
+    failed to list, and the server decides. A move's Retry goes from the column the failed move went
+    from, never the one the board shows now or one that a move of the card on its way takes it to,
+    so the server refuses it when the card moved or closed since, also by the member's own later
+    move. Undo likewise goes from the column its notice names. A new issue that was not created
+    keeps its title in the composer of the column and board it was made in, the one place that sends
+    it again; another board's composer does not show it. Its notice never offers a Retry of its own:
+    it offers Edit, which takes the member back to that board from wherever they went meanwhile and
+    opens the column's composer with the title, focused, and the repository the issue went to,
+    whatever the member chose in another composer since. When the board no longer takes that
+    repository, the composer asks for one. When that board no longer shows the column, or is gone,
+    or the server refused the issue because the board hides its column, the notice says so and
     offers no Edit. Sending from the composer takes the notice away. While a new issue from a
     composer is on its way, the composer cannot discard the title; Escape closes it and keeps it.
   - **Privacy.** Ranks span repositories that different users can read, so the ranks a user sees
@@ -386,10 +388,10 @@ order **Card order** gives. A board read writes nothing, and hiding a column cha
 Moves and new issues name the board they were made on; card edits do not. A move changes the
 issue's column on every board.
 
-`POST /api/board/move` takes `{ org, board, repo, number, fromColumn, toColumn, place }`.
-`board` is the board the move was made on. `fromColumn` is the column the client showed the card
-in, or, for a move made on the board while the member's earlier moves of the card were on their
-way, the column the last of them moves it to. Undo and Retry send the column their notice names. `place` is one of:
+`POST /api/board/move` takes `{ org, board, repo, number, fromColumn, toColumn, place }`. `board` is
+the board the move was made on. `fromColumn` is the column the client showed the card in, or, for a
+move made on the board while the member's earlier moves of the card were on their way, the column
+the last of them moves it to. Undo and Retry send the column their notice names. `place` is one of:
 
 - `{ _tag: "Between", afterKey, beforeKey }`: the planned cards shown directly above and below the
   drop. Either may be null, not both. Keys are `owner/repo#number`, lowercased, in the request's
@@ -406,12 +408,12 @@ The server makes every check before it writes anything:
 1. Answers 400 to an invalid name, key, rank, or place, 404 with the code `board_not_found` when
    the organization has no such board, and 403 unless the user is a member of the organization or
    if the repository is archived.
-2. Answers 409 with the code `off_board` when the board does not read the card's repository or
-   hides `toColumn`, as after a settings save since the move was made, or when Forgejo answers the
-   repository under another full name, because it was renamed or transferred, so the board no
-   longer shows it under that name. The message names the repository or the column. The server
-   checks the repository's name before whether the issue is a pull request or the repository is
-   archived, as a placement does.
+2. Answers 409 with the code `off_board` when the board does not read the card's repository, as
+   after a settings save since the move was made, or when Forgejo answers the repository under
+   another full name, because it was renamed or transferred, so the board no longer shows it under
+   that name, and 409 with the code `column_hidden` when the board hides `toColumn`. The message
+   names the repository or the column. The server checks the repository's name before whether the
+   issue is a pull request or the repository is archived, as a placement does.
 3. Checks that the user's board is current. If Forgejo has the card in another column than
    `fromColumn`, if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
    names an issue the user cannot read, or if `beforeKey` sorts before `afterKey`, it answers
@@ -458,9 +460,9 @@ server makes every check, and reads the column's top, before Forgejo creates the
    the repository is archived.
 2. Answers 400 if `column` is Done, and 409 with the code `board_changed` if it is no current
    column, such as a status label removed since the user's board was loaded.
-3. Answers 409 with the code `off_board` when the board does not read the repository, or hides
-   `column`, or when Forgejo answers the repository under another full name, as a move does,
-   before whether the repository is archived.
+3. Answers 409 with the code `off_board` when the board does not read the repository, or when
+   Forgejo answers the repository under another full name, and `column_hidden` when the board
+   hides `column`, as a move does, before whether the repository is archived.
 4. Reads the board's repositories and takes the first planned card it shows in `column`, as a move
    to the top does, and answers 503 with the code `board_read_failed` when a repository's listing
    fails or needs more than 100 pages.

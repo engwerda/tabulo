@@ -100,7 +100,7 @@ const planTarget = (
     // A repository renamed or transferred since is no longer on the board under its name, whatever
     // its issue read answered.
     if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
-      return yield* new OffBoard({ what: request.repo })
+      return yield* new OffBoard({ repo: request.repo })
     }
     const issue = yield* Effect.fromResult(issueRead)
     if (

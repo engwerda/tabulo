@@ -78,12 +78,14 @@ export class IssueClosed extends Schema.TaggedError<IssueClosed>()("IssueClosed"
   issue: Schema.String,
 }) {}
 
-/**
- * The board a write names no longer takes it: it does not read the issue's repository, or does not
- * show the column the write goes to. `what` names the repository or "the … column".
- */
+/** The board a write names no longer takes it: it does not read the issue's repository, `repo`. */
 export class OffBoard extends Schema.TaggedError<OffBoard>()("OffBoard", {
-  what: Schema.String,
+  repo: Schema.String,
+}) {}
+
+/** The board a move or new issue names hides the column it goes to, whose title is `column`. */
+export class ColumnHidden extends Schema.TaggedError<ColumnHidden>()("ColumnHidden", {
+  column: Schema.String,
 }) {}
 
 /**

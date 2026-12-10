@@ -466,7 +466,10 @@ describe("a write the board it names no longer takes", () => {
       const body = await response.json()
       if (what === null) expect(body).toMatchObject({ code: "board_not_found" })
       else if (what !== undefined) {
-        expect(body).toEqual({ error: `The board no longer shows ${what}`, code: "off_board" })
+        expect(body).toEqual({
+          error: `The board no longer shows ${what}`,
+          code: what.endsWith(" column") ? "column_hidden" : "off_board",
+        })
       }
     }
     expect(forgejoWrites()).toHaveLength(writes)

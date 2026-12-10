@@ -78,19 +78,19 @@ major version.
   short by the page budget fails its repository, since the client takes a read to list every
   issue it would show (`goneIssues`).
 - The writes that change the one order live in `src/worker/board-write.ts`. A move, new issue, or
-  placement names the board it was made on, and sends an end of a list as an end.
-  `openBoardToWrite` opens that board (404 `board_not_found`, 403 for a non-member) and
-  `boardTakes` refuses a repository it does not read or a column it hides (409 `off_board`), which
-  each write also answers for a repository renamed since. `plannedEnd` is the one rule that finds
+  placement names the board it was made on, and sends an end of a list as an end. `openBoardToWrite`
+  opens that board (404 `board_not_found`, 403 for a non-member) and `boardTakes` refuses a
+  repository it does not read (409 `off_board`), which each write also answers for a repository
+  renamed since, or a column it hides (409 `column_hidden`). `plannedEnd` is the one rule that finds
   an end: the first or last planned issue of a column, or of the backlog, that the board shows as
   the user reads it now, in Done within its window; a failed or cut-short listing answers 503
-  `board_read_failed`.
-  `moveCard` makes every check, the identity of the issue's repository and the neighbours' plans
-  included, before its first Forgejo write, reuses each neighbour's issue read for its column and
-  repository id, stores the plan only after the Forgejo writes succeed, and answers where the card
-  was (`was`), which Undo sends back. `createCard` finds its column's top before Forgejo creates
-  the issue. The card edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) in
-  `src/worker/board.ts` refuse archived repositories and let Forgejo decide the rest.
+  `board_read_failed`. `moveCard` makes every check, the identity of the issue's repository and the
+  neighbours' plans included, before its first Forgejo write, reuses each neighbour's issue read for
+  its column and repository id, stores the plan only after the Forgejo writes succeed, and answers
+  where the card was (`was`), which Undo sends back. `createCard` finds its column's top before
+  Forgejo creates the issue. The card edits (`setAssignee`, `setLabel`, `setMilestone`,
+  `addComment`) in `src/worker/board.ts` refuse archived repositories and let Forgejo decide the
+  rest.
 - `src/shared/card-order.ts` owns the order rules that the server and the client share.
   `compareCardOrder` sorts a board column and a plan's lists. `rankBetween` and `rankSuffix` build
   a rank. `optimisticRank` ranks a drop on the client as `placementRank` ranks it on the server.
@@ -122,23 +122,22 @@ major version.
   request from the write and the keys new issues got, never from a cache: none takes a board or
   plan, and an end goes as an end, which the server finds. A move the member makes on the board
   after their own earlier move of the card names that move's column (`MoveOrigin`). Undo and Retry
-  make their write from what their notice names (`IssueMove`, `IssuePlacement`), never from what
-  the page shows or from a move of the card on its way, so they go whether or not the page shows
-  the issue: Undo from the server's answer (`undoMove` of `was`), from the
-  column the server put the card in, Retry from the failed write, from the column it went from. So
-  the server refuses either once someone moved or closed the card since. Only a move the member
-  makes on the board goes from the column the board shows the card in (`seenFrom`). A failed new
-  issue goes again only from its composer, which keeps its title: its notice offers no Retry, the
-  composer sends nothing while a new issue from its column of its board is on its way
-  (`sendingFrom`), and a created issue clears the title only while the composer still holds it
-  (`draftAfterCreate`).
-  `refusal` is the one rule for a write that is not sent: a move made on the board after a failed
-  move of its card (`MoveSkipped`), and a write dropped beside an issue whose own earlier write failed or was
-  saved without its place (`NeighbourNotSaved`). A write to an end still goes. Every other refusal
-  is the server's, which is never sent again. A write dropped beside a new issue on its way sends
-  the number the server gave it, and so does its Retry after a failure (`retryMove`,
-  `retryPlacement`), which the page makes as the write fails, since the queue lets go of that
-  number once no write is pending.
+  make their write from what their notice names (`IssueMove`, `IssuePlacement`), never from what the
+  page shows or from a move of the card on its way, so they go whether or not the page shows the
+  issue: Undo from the server's answer (`undoMove` of `was`), from the column the server put the
+  card in, Retry from the failed write, from the column it went from. So the server refuses either
+  once someone moved or closed the card since. Only a move the member makes on the board goes from
+  the column the board shows the card in (`seenFrom`). A failed new issue goes again only from its
+  composer, which keeps its title: its notice offers no Retry, the composer sends nothing while a
+  new issue from its column of its board is on its way (`sendingFrom`), and a created issue clears
+  the title only while the composer still holds it (`draftAfterCreate`). `refusal` is the one rule
+  for a write that is not sent: a move made on the board after a failed move of its card
+  (`MoveSkipped`), and a write dropped beside an issue whose own earlier write failed or was saved
+  without its place (`NeighbourNotSaved`). A write to an end still goes. Every other refusal is the
+  server's, which is never sent again. A write dropped beside a new issue on its way sends the
+  number the server gave it, and so does its Retry after a failure (`retryMove`, `retryPlacement`),
+  which the page makes as the write fails, since the queue lets go of that number once no write is
+  pending.
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
   the board's newest settings, those of the highest version that a read of the board or its plan, or

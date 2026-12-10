@@ -1086,7 +1086,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       if (how === "refuse" && write._tag === "Place" && failure.code === "plan_changed") {
         // The server answers a placement whose plan it did not store 409, and a move 200.
         count("place refused")
-      } else if (failure.code === "off_board") {
+      } else if (failure.code === "off_board" || failure.code === "column_hidden") {
         // The board as the server has it when the write comes no longer takes it, whenever a
         // settings save, the member's or someone else's, changed it: it does not read the
         // repository, or it hides the column. The refusal changed nothing, so the board as the
@@ -1100,8 +1100,10 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
           (each) => each.key === column && board.hidden.includes(each.key),
         )
         expect(!reads || hidden !== undefined, refused).toBe(true)
-        expect(failure.message, refused).toBe(
-          `The board no longer shows ${reads ? `the ${hidden?.title} column` : named.repo}`,
+        expect([failure.code, failure.message], refused).toEqual(
+          reads
+            ? ["column_hidden", `The board no longer shows the ${hidden?.title} column`]
+            : ["off_board", `The board no longer shows ${named.repo}`],
         )
       } else if (failure.code === "issue_closed") {
         // The issue was closed when the placement came, by someone else or because the member's

@@ -164,12 +164,34 @@ describe("a failed new issue's notice", () => {
     })
   })
 
+  it("offers no Edit when the server says the board hides the column, as for a deleted board", () => {
+    // Round 17: Edit only repeated that the board no longer shows the column.
+    const edit = { _tag: "Edit", run: () => {} } as const
+    const hidden = new RequestFailed(
+      "The board no longer shows the Blocked column",
+      409,
+      "column_hidden",
+    )
+    const repoOff = new RequestFailed("The board no longer shows web", 409, "off_board")
+
+    expect(createFailedNotice(hidden, failedCreate, edit)).toEqual({
+      tone: "warning",
+      title: "The board changed before the issue could be created",
+      detail: "The board no longer shows the Blocked column, so “Fix the login” was not created.",
+    })
+    expect(createFailedNotice(repoOff, failedCreate, edit).action).toEqual({
+      label: "Edit",
+      run: edit.run,
+    })
+  })
+
   it("never carries an action that creates, whatever failed", () => {
     // Round 15: the notice offered Retry beside the composer, and both created the issue.
     const errors = [
       new RequestFailed("Forgejo did not respond", 502, undefined),
       new RequestFailed("Tabulo could not read web to find the end", 503, "board_read_failed"),
       new RequestFailed("The board no longer shows web", 409, "off_board"),
+      new RequestFailed("The board no longer shows the Blocked column", 409, "column_hidden"),
       new RequestFailed("There is no such board", 404, "board_not_found"),
       new RequestFailed("The board changed since it was loaded", 409, "board_changed"),
       new Error("Failed to fetch"),

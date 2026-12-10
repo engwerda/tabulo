@@ -232,13 +232,14 @@ export const createFailedNotice = (
 ): CreateFailedNotice => {
   const edit = after._tag === "Edit" ? { action: { label: "Edit", run: after.run } } : {}
   // A settings save took the issue's repository or column off the board after the member made it,
-  // which the message names.
-  if (refusedWith(error, "off_board")) {
+  // which the message names. Edit then asks for another repository; a hidden column shows no
+  // composer, so there is nothing to edit.
+  if (refusedWith(error, "off_board") || refusedWith(error, "column_hidden")) {
     return {
       tone: "warning",
       title: "The board changed before the issue could be created",
       detail: `${error.message}, so “${title}” was not created.`,
-      ...edit,
+      ...(refusedWith(error, "off_board") ? edit : {}),
     }
   }
   if (refusedWith(error, "board_not_found")) {

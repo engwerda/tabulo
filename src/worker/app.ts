@@ -51,6 +51,7 @@ import {
   type BoardReadFailed,
   BoardRequestInvalid,
   type BoardWriteForbidden,
+  type ColumnHidden,
   type ConfigInvalid,
   describeForgejoError,
   type ForgejoError,
@@ -98,6 +99,7 @@ type AppError =
   | BoardNotFound
   | BoardReadFailed
   | BoardRequestInvalid
+  | ColumnHidden
   | ConfigInvalid
   | ForgejoError
   | ForgejoMovePartlyApplied
@@ -165,7 +167,12 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "BoardNotFound":
       return c.json({ error: "There is no such board", code: "board_not_found" }, 404)
     case "OffBoard":
-      return c.json({ error: `The board no longer shows ${error.what}`, code: "off_board" }, 409)
+      return c.json({ error: `The board no longer shows ${error.repo}`, code: "off_board" }, 409)
+    case "ColumnHidden":
+      return c.json(
+        { error: `The board no longer shows the ${error.column} column`, code: "column_hidden" },
+        409,
+      )
     case "IssueClosed":
       return c.json({ error: `${error.issue} is closed`, code: "issue_closed" }, 409)
     case "BoardReadFailed":

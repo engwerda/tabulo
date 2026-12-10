@@ -1733,7 +1733,7 @@ describe("a board whose settings a newer read has", () => {
     const moved = await client.step()
     expect(moved).toMatchObject({
       status: "rejected",
-      reason: { code: "off_board", message: "The board no longer shows the Review column" },
+      reason: { code: "column_hidden", message: "The board no longer shows the Review column" },
     })
     expect(layout(await client.fetchBoard("default"))).toEqual({ todo: ["api#85"], [REVIEW]: [] })
   })
