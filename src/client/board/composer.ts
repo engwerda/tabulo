@@ -262,16 +262,15 @@ export const createFailedNotice = (
 ): CreateFailedNotice => {
   const edit = after._tag === "Edit" ? { action: { label: "Edit", run: after.run } } : {}
   // A settings save took the issue's repository or column off the board after the member made it,
-  // which the message names. Edit then asks for another repository; a hidden column shows no
-  // composer, so there is nothing to edit.
-  if (refusedWith(error, "off_board") || refusedWith(error, "column_hidden")) {
-    return {
-      tone: "warning",
-      title: "The board changed before the issue could be created",
-      detail: `${error.message}, so “${title}” was not created.`,
-      ...(refusedWith(error, "off_board") ? edit : {}),
-    }
-  }
+  // which the message names. Edit then asks for another repository.
+  const offBoard = {
+    tone: "warning",
+    title: "The board changed before the issue could be created",
+    detail: `${error.message}, so “${title}” was not created.`,
+  } as const
+  if (refusedWith(error, "off_board")) return { ...offBoard, ...edit }
+  // A hidden column shows no composer, so there is nothing to edit.
+  if (refusedWith(error, "column_hidden")) return offBoard
   if (refusedWith(error, "board_not_found")) {
     return {
       tone: "warning",
@@ -279,12 +278,13 @@ export const createFailedNotice = (
       detail: `Someone deleted it meanwhile, so “${title}” was not created.`,
     }
   }
-  // The column's status label is gone.
+  // The column's status label is gone. The board reads itself again once no write is on its way,
+  // which may be after this notice.
   if (refusedWith(error, "board_changed")) {
     return {
       tone: "warning",
       title: "The board changed before the issue could be created",
-      detail: "Nothing was created. The board has been reloaded; try again.",
+      detail: `“${title}” was not created. The board reads itself again to show its columns as they are now.`,
     }
   }
   const gone =

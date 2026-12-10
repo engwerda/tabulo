@@ -241,6 +241,18 @@ describe("a failed new issue's notice", () => {
     })
   })
 
+  it("does not promise a board already read again when the column's label is gone", () => {
+    // Round 18: it said the board had been reloaded, which it is only once no write is on its way.
+    const changed = new RequestFailed("The board changed since it was loaded", 409, "board_changed")
+
+    expect(createFailedNotice(changed, failedCreate, { _tag: "Edit", run: edit })).toEqual({
+      tone: "warning",
+      title: "The board changed before the issue could be created",
+      detail:
+        "“Fix the login” was not created. The board reads itself again to show its columns as they are now.",
+    })
+  })
+
   it("never carries an action that creates, whatever failed", () => {
     // Round 15: the notice offered Retry beside the composer, and both created the issue.
     const errors = [

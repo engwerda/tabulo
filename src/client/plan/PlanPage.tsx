@@ -319,7 +319,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         return
       }
       // The same placement would answer 409 again, as with two neighbours that share a rank, so
-      // the plan reloads and the member places the issue anew.
+      // the plan reads itself again, once no write is on its way, and the member places the issue
+      // anew.
       if (error instanceof RequestFailed && error.code === "plan_changed") {
         const adding = shown.plan === null
         placeFailed(shown, {
@@ -327,7 +328,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           title: adding
             ? "The plan changed before the issue could be added"
             : "The plan changed before the move could be saved",
-          detail: `${shown.repo}#${shown.number} ${adding ? "was not added to the backlog" : "did not move"}. The plan has been reloaded; try again.`,
+          detail: `${shown.repo}#${shown.number} ${adding ? "was not added to the backlog" : "did not move"}. The plan reads itself again to show it as it is now.`,
           key: aboutIssue(shown),
         })
         return
