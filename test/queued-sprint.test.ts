@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
+import { orgQueue } from "../src/client/board/board-sync.ts"
 import { type PlacementSkipped, retryPlacement } from "../src/client/board/writes.ts"
 import { planLists, sprintLists } from "../src/client/plan/plan-view.ts"
 import type { Plan, PlanResult, Sprint } from "../src/shared/api.ts"
@@ -358,6 +359,24 @@ describe("a sprint on its way", () => {
     expect(shown?.unlisted).toEqual({ [sprint.id]: 1 })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect((await client.fetchPlan("default")).unlisted).toEqual(shown?.unlisted)
+  })
+
+  it("waits with the settings saves in the order the member made them", async () => {
+    const { client, sprint } = await setUp()
+    client.saveSettings("default", { hidden: ["done"] })
+    client.changeSprint("default", sprint.id, {
+      name: "Sprint 1",
+      startsOn: "2026-11-10",
+      endsOn: "2026-11-20",
+    })
+    client.addSprint("default", { name: "Sprint 2", startsOn: "2026-11-23", endsOn: "2026-12-04" })
+
+    expect(orgQueue(client.queryClient, "acme").changing.map((change) => change._tag)).toEqual([
+      "Settings",
+      "Sprint",
+      "Sprint",
+    ])
+    expect(await client.settle()).toMatchObject(Array(3).fill({ status: "fulfilled" }))
   })
 
   it("leaves a start the server refuses for another active sprint unsent again, as it was", async () => {

@@ -59,6 +59,7 @@ import {
 } from "./projection.ts"
 import {
   type Ahead,
+  type BoardChange,
   type CreateWrite,
   type MoveWrite,
   type OrgQueue,
@@ -66,8 +67,6 @@ import {
   type PlaceWrite,
   type PointsWrite,
   refusal,
-  type SettingsSave,
-  type SprintSave,
   type SprintWrite,
   sentCreate,
   sentEstimate,
@@ -310,8 +309,7 @@ const isOrgWrite = (variables: unknown): variables is OrgWrite => {
 /** The organization's writes as the mutation cache holds them, in the order the member made them. */
 export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const pending: Array<OrgWrite> = []
-  const saving: Array<SettingsSave> = []
-  const sprinting: Array<SprintSave> = []
+  const changing: Array<BoardChange> = []
   const failed = new Map<OrgWrite, Error>()
   const unplaced: Array<OrgWrite> = []
   const created = new Map<string, string>()
@@ -323,10 +321,14 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     const { variables: write, status, error } = state
     const key = options.mutationKey
     if (status === "pending" && key !== undefined && hashKey(key) === settings) {
-      saving.push({ request: write as UpdateBoardRequest, after: pending.length })
+      changing.push({
+        _tag: "Settings",
+        request: write as UpdateBoardRequest,
+        after: pending.length,
+      })
     }
     if (status === "pending" && key !== undefined && hashKey(key) === sprints) {
-      sprinting.push({ write: write as SprintWrite, after: pending.length })
+      changing.push({ _tag: "Sprint", write: write as SprintWrite, after: pending.length })
     }
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
@@ -337,7 +339,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     if (write._tag === "Create" && answer.card !== undefined)
       created.set(write.key, answer.card.key)
   }
-  return { pending, saving, sprinting, failed, unplaced, created }
+  return { pending, changing, failed, unplaced, created }
 }
 
 /** The organization's writes on their way, in the order the member made them. */

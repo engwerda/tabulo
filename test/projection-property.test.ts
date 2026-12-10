@@ -1239,7 +1239,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       const upTo = {
         ...queue,
         pending: queue.pending.slice(0, index + 1),
-        saving: queue.saving.filter((save) => save.after <= index),
+        changing: queue.changing.filter(
+          (change) => change._tag !== "Settings" || change.after <= index,
+        ),
       }
       ends.set(end, besideEnd(project(reads, upTo), end, side))
     }
@@ -1640,7 +1642,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     // it has ended, and where it ranked its issue among them. A later write on its way may show
     // either elsewhere.
     const reads = orgReads(client.queryClient, "acme")
-    const queue = { ...orgQueue(client.queryClient, "acme"), saving: [] }
+    const now = orgQueue(client.queryClient, "acme")
+    const queue = {
+      ...now,
+      changing: now.changing.filter((change) => change._tag !== "Settings"),
+    }
     const known = project(reads, { ...queue, pending: [] })
     const ranked = project(reads, { ...queue, pending: [write] })
     // Whether the pages know the settings of the write's board as the server has them. Otherwise
@@ -1830,7 +1836,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         project(orgReads(client.queryClient, "acme"), {
           ...orgQueue(client.queryClient, "acme"),
           pending: [],
-          saving: [],
+          changing: orgQueue(client.queryClient, "acme").changing.filter(
+            (change) => change._tag !== "Settings",
+          ),
         }),
         known,
         writtenKey(write),
@@ -2074,9 +2082,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const sprintWriteOn = (board: string, roll: number) => {
     const plan = client.views().plans.get(board)
     if (plan === undefined || deleted.has(board)) return undefined
-    const { sprinting } = orgQueue(client.queryClient, "acme")
+    const { changing } = orgQueue(client.queryClient, "acme")
     const free = plan.sprints.filter(
-      (sprint) => !isNewSprint(sprint.id) && !sprintSaving(sprinting, sprint.id),
+      (sprint) => !isNewSprint(sprint.id) && !sprintSaving(changing, sprint.id),
     )
     const sprint = pick(random, free)
     if (roll < 189 || sprint === undefined) {
@@ -2404,7 +2412,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         const upTo = {
           ...queue,
           pending: queue.pending.slice(0, index),
-          saving: queue.saving.filter((save) => save.after <= index),
+          changing: queue.changing.filter(
+            (change) => change._tag !== "Settings" || change.after <= index,
+          ),
         }
         return takes(project(reads, upTo), write)
       }

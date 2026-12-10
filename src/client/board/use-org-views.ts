@@ -27,16 +27,17 @@ const sameItems = <A>(a: ReadonlyArray<A>, b: ReadonlyArray<A>) =>
 
 const sameQueue = (a: OrgQueue, b: OrgQueue) =>
   sameItems(a.pending, b.pending) &&
-  a.saving.length === b.saving.length &&
-  a.saving.every(
-    (save, index) =>
-      save.request === b.saving[index]?.request && save.after === b.saving[index]?.after,
-  ) &&
-  a.sprinting.length === b.sprinting.length &&
-  a.sprinting.every(
-    (save, index) =>
-      save.write === b.sprinting[index]?.write && save.after === b.sprinting[index]?.after,
-  ) &&
+  a.changing.length === b.changing.length &&
+  a.changing.every((change, index) => {
+    const other = b.changing[index]
+    return (
+      other !== undefined &&
+      change.after === other.after &&
+      (change._tag === "Settings"
+        ? other._tag === "Settings" && change.request === other.request
+        : other._tag === "Sprint" && change.write === other.write)
+    )
+  }) &&
   sameItems([...a.failed].flat(), [...b.failed].flat()) &&
   sameItems(a.unplaced, b.unplaced) &&
   sameItems([...a.created].flat(), [...b.created].flat())

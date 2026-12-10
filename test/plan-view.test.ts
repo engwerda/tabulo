@@ -812,7 +812,10 @@ describe("sprints on the Plan page", () => {
         plans: new Map([["default", { data: sprinted, readAt: 1 }]]),
         saved: new Map(),
       },
-      { ...NO_WRITES, sprinting: writes.map((write) => ({ write, after: 0 })) },
+      {
+        ...NO_WRITES,
+        changing: writes.map((write) => ({ _tag: "Sprint" as const, write, after: 0 })),
+      },
     ).plans.get("default") as Plan
 
   it("names each list, and moves an issue from a menu to the other sprints the server has", () => {

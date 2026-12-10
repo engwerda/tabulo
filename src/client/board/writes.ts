@@ -26,26 +26,24 @@ import { type CardMove, isNewIssue, NEW_ISSUE_PREFIX } from "./board-view.ts"
  */
 export type OrgWrite = MoveWrite | CreateWrite | PlaceWrite | PointsWrite
 
-/** A save of a board's settings on its way, which the member made after the first `after` writes. */
-export type SettingsSave = { readonly request: UpdateBoardRequest; readonly after: number }
-
-/** A write of a sprint on its way, which the member made after the first `after` writes. */
-export type SprintSave = { readonly write: SprintWrite; readonly after: number }
+/**
+ * A change of a board on its way, which the member made after the first `after` writes: a save of
+ * its settings, or a write of one of its sprints.
+ */
+export type BoardChange = { readonly after: number } & (
+  | { readonly _tag: "Settings"; readonly request: UpdateBoardRequest }
+  | { readonly _tag: "Sprint"; readonly write: SprintWrite }
+)
 
 /** The organization's writes as the client holds them. */
 export type OrgQueue = {
   /** The writes on their way, in the order the member made them. */
   readonly pending: ReadonlyArray<OrgWrite>
   /**
-   * The saves of board settings on their way, in the order the member made them, each after the
-   * writes of `pending` that the member made before it.
+   * The saves of board settings and the writes of sprints on their way, in the order the member
+   * made them, each after the writes of `pending` that the member made before it.
    */
-  readonly saving: ReadonlyArray<SettingsSave>
-  /**
-   * The writes of sprints on their way, in the order the member made them, each after the writes
-   * of `pending` that the member made before it.
-   */
-  readonly sprinting: ReadonlyArray<SprintSave>
+  readonly changing: ReadonlyArray<BoardChange>
   /** The writes that ended without being saved, with why. */
   readonly failed: ReadonlyMap<OrgWrite, Error>
   /** The moves and new issues that were saved without their place in the order. */
@@ -525,8 +523,8 @@ export const madeSprint = (org: string, board: string, fields: SprintFields): Sp
 }
 
 /** Whether a write of the sprint `id` is on its way, so the page offers no other until it ends. */
-export const sprintSaving = (sprinting: ReadonlyArray<SprintSave>, id: number) =>
-  sprinting.some(({ write }) => write.sprint === id)
+export const sprintSaving = (changing: ReadonlyArray<BoardChange>, id: number) =>
+  changing.some((change) => change._tag === "Sprint" && change.write.sprint === id)
 
 /**
  * An estimate on its way to the server, as the member set it in an issue's preview. It names no

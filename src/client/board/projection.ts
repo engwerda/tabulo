@@ -622,21 +622,18 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   }
   const plans = new Map([...newest].map(([key, { data }]) => [key, data.plan] as const))
   const projecting = { plans, cards: new Map(shown), settings, boards, lists, placedBy: new Map() }
-  const saves = [...queue.saving]
-  const sprints = [...queue.sprinting]
-  /** Shows the saves and sprint writes the member made before the first `count` writes. */
-  const saveBefore = (count: number) => {
-    while (saves[0] !== undefined && saves[0].after <= count) {
-      projectSave(projecting, saves[0].request)
-      saves.shift()
-    }
-    while (sprints[0] !== undefined && sprints[0].after <= count) {
-      projectSprint(projecting, sprints[0].write)
-      sprints.shift()
+  let changed = 0
+  /** Shows the changes of boards the member made before the first `count` writes, in turn. */
+  const changeBefore = (count: number) => {
+    for (const change of queue.changing.slice(changed)) {
+      if (change.after > count) return
+      changed += 1
+      if (change._tag === "Settings") projectSave(projecting, change.request)
+      else projectSprint(projecting, change.write)
     }
   }
   for (const [index, made] of queue.pending.entries()) {
-    saveBefore(index)
+    changeBefore(index)
     if (refusal(made, queue) !== undefined) continue
     const write = withSavedKeys(made, queue.created)
     // A drop rests on the write as the member made it, not on the copy that names saved keys.
@@ -645,7 +642,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     else if (write._tag === "Place") projectPlacement(projecting, write, made)
     else projectPoints(projecting, write)
   }
-  saveBefore(queue.pending.length)
+  changeBefore(queue.pending.length)
   for (const [id, view] of projecting.lists) {
     const read = reads.plans.get(id)
     if (read !== undefined) projecting.lists.set(id, withUnlistedOff(view, read.data, plans))

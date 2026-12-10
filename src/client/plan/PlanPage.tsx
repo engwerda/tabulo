@@ -619,7 +619,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           },
     )
   }
-  const sprintsSaving = new Set(queue.sprinting.map(({ write }) => write.sprint))
+  const sprintsSaving = new Set(
+    queue.changing.flatMap((change) => (change._tag === "Sprint" ? [change.write.sprint] : [])),
+  )
 
   /**
    * Queues an estimate behind the organization's other writes; every board and plan shows it at
