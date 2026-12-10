@@ -176,6 +176,16 @@ const planWith = (plan: Plan, settings: Settings | undefined): Plan =>
         failedRepos: settings.failedRepos,
       }
 
+/**
+ * Each cached board with its newest settings in place of those it was listed under, which decide
+ * where it shows an issue (`newestSettings`, `withCards`). A confirmed write also goes on a board's
+ * read where they show it (`storeBoardCard`), as every view shows the board.
+ */
+export const newestBoardSettings = (reads: OrgReads) => {
+  const settings = newestSettings(reads)
+  return (board: Board): Board => boardWith(board, settings.get(board.board.id))
+}
+
 /** `cards` without those `gone` names; `cards` itself when it has none of them. */
 const without = (cards: ReadonlyArray<BoardCard>, gone: ReadonlySet<string>) =>
   cards.some((card) => gone.has(card.key)) ? cards.filter((card) => !gone.has(card.key)) : cards

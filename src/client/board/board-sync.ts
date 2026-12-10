@@ -38,10 +38,17 @@ import {
   replaceCard,
   savedBoardQueryKey,
   settingsMutationKey,
-  withCard,
+  showsCard,
+  withAnswers,
   withCardPlan,
 } from "./board-view.ts"
-import { type OrgReads, type OrgViews, project, type Read } from "./projection.ts"
+import {
+  newestBoardSettings,
+  type OrgReads,
+  type OrgViews,
+  project,
+  type Read,
+} from "./projection.ts"
 import {
   type CreateWrite,
   type MoveWrite,
@@ -133,15 +140,24 @@ const editEveryCached = <A>(
 
 /**
  * Shows a board move or new issue as the server answered it on every cached plan and board of the
- * organization: in its column and at its rank on every board that shows that column and its
- * repository, and off every board that hides the column. A move on its way shows on them by the
- * same rules (`project`).
+ * organization: in its column and at its rank on every board read that shows that column and its
+ * repository, by the settings it was listed under or by the board's newest settings, and off every
+ * other. A read so keeps every card its own settings show, or the views would take the card for
+ * one someone moved since (`project`), and a board whose newest settings read a repository that
+ * its read did not still holds the card, as a closed one that no plan lists. A move on its way
+ * shows on them by the same rules (`project`).
  */
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
     withBoardCard(plan, card),
   )
-  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => withCard(board, card))
+  const newest = newestBoardSettings(orgReads(queryClient, org))
+  const answer = new Map([[card.key, card]])
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
+    const shown = showsCard(read, card) || showsCard(newest(read), card)
+    const cards = withAnswers(read.cards, answer, () => shown)
+    return cards === read.cards ? read : { ...read, cards }
+  })
   readAgainInFlight(queryClient, org)
 }
 

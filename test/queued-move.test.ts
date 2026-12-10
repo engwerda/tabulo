@@ -1737,6 +1737,54 @@ describe("a board whose settings a newer read has", () => {
     })
     expect(layout(await client.fetchBoard("default"))).toEqual({ todo: ["api#85"], [REVIEW]: [] })
   })
+
+  it("keeps a saved move of a card from a repository only they read", async () => {
+    // Round 17: the board's read, listed before the member could read web, left out web#5 once its
+    // move to Done was saved, and the closed issue showed on no page until the board read again.
+    let webReadable = true
+    const { client, boardOver } = await session(
+      [repo("mobile", MOBILE, [issue("mobile", 45)]), repo("web", WEB, [issue("web", 5)])],
+      (_, path) =>
+        !webReadable && path.startsWith("/api/v1/repos/acme/web")
+          ? Response.json({ message: "Not Found" }, { status: 404 })
+          : undefined,
+    )
+    const board = await boardOver("Delivery", ["mobile", "web"])
+    webReadable = false
+    expect((await client.readBoard(board)).board.repos).toEqual(["mobile"])
+    webReadable = true
+    await client.readPlan(board)
+    client.move(board, toTop("acme/web#5", "done"))
+    expect(column(client.views().boards.get(board), "done")).toEqual(["web#5"])
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(column(client.views().boards.get(board), "done")).toEqual(["web#5"])
+    expect(column(await client.fetchBoard(board), "done")).toEqual(["web#5"])
+  })
+
+  it("keeps a saved card on a read whose own settings show it, so no page takes it for gone", async () => {
+    // Round 17: a move within Todo on the default board took api#85 off the Scope board's read,
+    // whose Todo the member's save hid since. That read was newer than every other read that
+    // listed the card, so every page took it for one someone moved since and showed it nowhere.
+    const { client, boardOver, order } = await session([
+      repo("api", API, [issue("api", 85), issue("api", 86)]),
+    ])
+    await order(["acme/api#85", "acme/api#86"])
+    const scope = await boardOver("Scope", ["api"])
+    await client.readBoard("default")
+    await client.readBoard(scope)
+    client.saveSettings(scope, { hidden: ["todo"] })
+    expect(await client.step()).toMatchObject(fulfilled)
+    client.move("default", {
+      key: "acme/api#85",
+      toColumn: "todo",
+      target: { _tag: "End", end: "bottom" },
+    })
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(column(client.views().boards.get("default"))).toEqual(["api#86", "api#85"])
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#86", "api#85"])
+  })
 })
 
 describe("a write made on a board whose listing leaves out what its newest settings show", () => {
