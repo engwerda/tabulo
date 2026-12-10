@@ -349,6 +349,33 @@ describe("Undo and Retry made while a move of their card waits", () => {
   )
 })
 
+describe("Undo and Retry the server will refuse", () => {
+  // Round 18: someone closed #1 after a move of it from Todo failed. While the member was offline,
+  // Retry of that move showed the closed issue open in Review; the server refuses it, since
+  // Forgejo has it in Done, not in Todo.
+  const closed = replaceCard(loaded, "acme/api#1", (each) => ({
+    ...each,
+    column: "done",
+    state: "closed",
+    closedAt: NOW,
+  }))
+
+  it.each(["undo", "retry"] as const)(
+    "%s shows nowhere while the card is in another column than the one it goes from",
+    (origin) => {
+      const again = writeOn(loaded, toTop(1, "Status/Review"), { origin })
+      const reorder = writeOn(closed, toTop(1, "done"))
+
+      expect(again.fromColumn).toBe("todo")
+      expect(shownWith(closed, [again])).toBe(closed)
+      expect(find(shownWith(closed, [reorder, again]), 1)).toMatchObject({
+        column: "done",
+        state: "closed",
+      })
+    },
+  )
+})
+
 describe("the board with its moves on their way", () => {
   it("shows each over what the server stored since it was made", () => {
     const write = writeOn(loaded, toTop(1, "Status/Review"))

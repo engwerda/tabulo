@@ -162,9 +162,10 @@ major version.
   client knows, and goes on every board and plan by the functions that place an answer (`withCard`,
   `withBoardCard`, `placedPlan`, `withCardPlan`). A write that `refusal` refuses does not show, and
   neither does a move or new issue to a column or repository its board no longer takes, which the
-  server refuses. A move from a column its board hides since still shows, found among every issue
-  that shows, since the server takes it. A projected rank is compared only with ranks of the same
-  run. No request, Undo, cache, or held board carries one.
+  server refuses, nor an Undo or Retry from another column than the one the card is in so far. A
+  move from a column its board hides since still shows, found among every issue that shows, since
+  the server takes it. A projected rank is compared only with ranks of the same run. No request,
+  Undo, cache, or held board carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the

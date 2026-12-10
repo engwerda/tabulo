@@ -268,6 +268,9 @@ the board.
     goes from the column the failed move went from, never the one the board shows now or one that a
     move of the card on its way takes it to, so the server refuses it when the card moved or closed
     since, also by the member's own later move. Undo likewise goes from the column its notice names.
+    While an Undo or Retry waits, the boards and plans show it only when they have the card in the
+    column it goes from, as the newest read and the member's earlier writes leave it; otherwise the
+    card stays where it is until the server answers.
     A new issue that was not created keeps its title in the composer of the column and board it was
     made in, the one place that sends it again; another board's composer does not show it. Its
     notice never offers a Retry of its own: it offers Edit, which takes the member back to that
