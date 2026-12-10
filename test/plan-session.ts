@@ -56,13 +56,16 @@ export const planOrg = () =>
     }),
   ])
 
-export const session = async (fixtures: Partial<FakeForgejoFixtures> = {}) => {
+export const session = async (
+  fixtures: Partial<FakeForgejoFixtures> = {},
+  vars: Partial<Env> = {},
+) => {
   const forgejo = createFakeForgejo({
     orgs: [planOrg()],
     otherUsers: [grace, outsider],
     ...fixtures,
   })
-  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock, vars })
   const cookies = {
     ada: await signIn(call, forgejo),
     grace: await signIn(call, forgejo, "grace"),
@@ -73,6 +76,21 @@ export const session = async (fixtures: Partial<FakeForgejoFixtures> = {}) => {
     postJson(call, cookie, path, body)
   return { forgejo, cookies, get, post }
 }
+
+/** The D1 binding, recording the SQL of each statement prepared on it in `statements`. */
+export const recordingDb = (statements: Array<string>): D1Database =>
+  new Proxy(env.DB, {
+    get: (db, name) => {
+      if (name === "prepare") {
+        return (sql: string) => {
+          statements.push(sql)
+          return db.prepare(sql)
+        }
+      }
+      const value = Reflect.get(db, name)
+      return typeof value === "function" ? value.bind(db) : value
+    },
+  })
 
 export const plan = async (response: Response) => {
   expect(response.status).toBe(200)

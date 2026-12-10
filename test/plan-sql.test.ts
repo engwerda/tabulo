@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import planPlace from "../docs/planning/sql/statements/plan-place.sql?raw"
 import planPoints from "../docs/planning/sql/statements/plan-points.sql?raw"
+import planPointsClear from "../docs/planning/sql/statements/plan-points-clear.sql?raw"
 import readLastRank from "../docs/planning/sql/statements/read-last-rank.sql?raw"
 import readPlans from "../docs/planning/sql/statements/read-plans.sql?raw"
 import readRankAbove from "../docs/planning/sql/statements/read-rank-above.sql?raw"
@@ -14,6 +15,7 @@ import { PLAN_SQL } from "../src/worker/plan-store.ts"
 const FILES: Record<keyof typeof PLAN_SQL, string> = {
   "plan-place": planPlace,
   "plan-points": planPoints,
+  "plan-points-clear": planPointsClear,
   "read-last-rank": readLastRank,
   "read-plans": readPlans,
   "read-rank-above": readRankAbove,

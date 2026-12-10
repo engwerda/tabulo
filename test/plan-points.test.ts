@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import type { CardPlan, PlanItem, PlanResult } from "../src/shared/api.ts"
 import { compareCardOrder } from "../src/shared/card-order.ts"
+import { PLAN_SQL } from "../src/worker/plan-store.ts"
 import { boardIssue, boardRepo } from "./fixtures.ts"
 import {
   backlogPlacement,
   clearPlanTables,
   plan,
   planOrg,
+  recordingDb,
   renamedBetweenReads,
   saveDefault,
   session,
@@ -15,13 +17,17 @@ import {
 
 beforeEach(clearPlanTables)
 
-/** A session whose `estimate` sets the points of `repo#number`, as ada unless told otherwise. */
+/**
+ * A session whose `estimate` sets the points of `repo#number`, as ada unless told otherwise, and
+ * whose D1 records the SQL of every statement it prepares in `statements`.
+ */
 const estimating = async () => {
   const org = planOrg()
   org.repos.push(
     boardRepo("old", { archived: true, issues: [boardIssue("old", 7, { title: "Frozen" })] }),
   )
-  const context = await session({ orgs: [org] })
+  const statements: Array<string> = []
+  const context = await session({ orgs: [org] }, { DB: recordingDb(statements) })
   const estimate = (repo: string, number: number, points: unknown, cookie = context.cookies.ada) =>
     context.post("/api/plan/points", { org: "acme", repo, number, points }, cookie)
   const answered = async (response: Response) => {
@@ -43,7 +49,7 @@ const estimating = async () => {
         .map((item) => item.key),
     }
   }
-  return { ...context, estimate, answered, placed, read }
+  return { ...context, estimate, answered, placed, read, statements }
 }
 
 describe("POST /api/plan/points", () => {
@@ -101,6 +107,21 @@ describe("POST /api/plan/points", () => {
       plan: { rank, sprint: null, points: null, epic: null },
     })
     expect((await read()).plans.get("acme/api#1")).toEqual(answer.plan)
+  })
+
+  it("reads the rank a new plan gets only for an estimate, never to clear one", async () => {
+    const { estimate, answered, placed, statements } = await estimating()
+    await placed("api", 1)
+
+    statements.length = 0
+    await answered(await estimate("api", 1, null))
+    await answered(await estimate("web", 9, null))
+    expect(statements).not.toContain(PLAN_SQL["read-last-rank"])
+    expect(statements.filter((sql) => sql === PLAN_SQL["plan-points-clear"])).toHaveLength(2)
+
+    statements.length = 0
+    await answered(await estimate("web", 9, 5))
+    expect(statements).toContain(PLAN_SQL["read-last-rank"])
   })
 
   it("leaves an issue without a plan New when its points are cleared", async () => {

@@ -82,9 +82,11 @@ RETURNING rank, sprint_id, points, epic_id;`,
   updated_by)
 SELECT ?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6, ?7
 WHERE ?5 IS NOT NULL
-   OR EXISTS (SELECT 1 FROM issue_plans WHERE org = ?1 AND repo_id = ?2 AND number = ?3)
 ON CONFLICT (org, repo_id, number) DO UPDATE SET points = excluded.points,
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
+RETURNING rank, sprint_id, points, epic_id;`,
+  "plan-points-clear": `UPDATE issue_plans SET points = NULL, updated_at = ?4, updated_by = ?5
+WHERE org = ?1 AND repo_id = ?2 AND number = ?3
 RETURNING rank, sprint_id, points, epic_id;`,
 } as const
 
@@ -132,15 +134,23 @@ export class PlanStore extends Context.Service<
       updatedBy: string,
     ) => Effect.Effect<StoredPlan, PlanChanged>
     /**
-     * Stores the issue's estimate, or clears it with null, and answers its plan. An estimate gives
-     * an issue without a plan one, in the backlog at `newRank`; clearing changes only a plan the
-     * issue has, and answers null for an issue without one, which stays New.
+     * Stores the issue's estimate and answers its plan. An issue without a plan gets one, in the
+     * backlog at `newRank`.
      */
     readonly setPoints: (
       org: string,
       issue: PlanIssue,
-      points: number | null,
+      points: number,
       newRank: string,
+      updatedBy: string,
+    ) => Effect.Effect<StoredPlan>
+    /**
+     * Clears the estimate of a plan the issue has and answers the plan, or null for an issue
+     * without one, which stays New.
+     */
+    readonly clearPoints: (
+      org: string,
+      issue: PlanIssue,
       updatedBy: string,
     ) => Effect.Effect<StoredPlan | null>
   }
@@ -275,6 +285,18 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
           db
             .prepare(PLAN_SQL["plan-points"])
             .bind(org, issue.repoId, issue.number, newRank, points, now, updatedBy)
+            .first(),
+        )
+        return toStoredPlan(row)
+      }),
+
+    clearPoints: (org, issue, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const row = yield* query(() =>
+          db
+            .prepare(PLAN_SQL["plan-points-clear"])
+            .bind(org, issue.repoId, issue.number, now, updatedBy)
             .first(),
         )
         return row === null ? null : toStoredPlan(row)

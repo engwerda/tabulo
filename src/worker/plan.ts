@@ -33,6 +33,7 @@ import {
   planKey,
   type RankedNeighbour,
   SprintIdNumber,
+  type StoredPlan,
   toRepoId,
 } from "./plan-store.ts"
 
@@ -215,8 +216,8 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
 /**
  * Sets the estimate of the issue the request names, or clears it with null. A member's estimate
  * gives an issue without a plan one in the backlog, ranked after every other plan of the
- * organization; clearing changes only a plan the issue has, so an issue without one stays New.
- * Every Forgejo read comes before the one D1 write.
+ * organization; clearing changes only a plan the issue has, so an issue without one stays New, and
+ * reads no rank. Every Forgejo read comes before the one D1 write.
  */
 export const setPoints = (token: AccessToken, login: string, request: SetPointsRequest) =>
   Effect.gen(function* () {
@@ -227,17 +228,16 @@ export const setPoints = (token: AccessToken, login: string, request: SetPointsR
       `Only members of ${repoRef.owner} can change its plans`,
     )
     const target = yield* readPlanIssue(token, repoRef, request.number)
+    const store = yield* PlanStore
+    const answer = (plan: StoredPlan | null) =>
+      ({ key: target.key, plan: plan === null ? null : toCardPlan(plan) }) satisfies PlanResult
+    const { points } = request
+    if (points === null) return answer(yield* store.clearPoints(repoRef.owner, target.issue, login))
     const rank = yield* placementRank(repoRef.owner, target.issue, {
       lower: null,
       upper: null,
       current: null,
     })
     if (rank === undefined) return yield* new PlanChanged()
-    const plan = yield* PlanStore.use((store) =>
-      store.setPoints(repoRef.owner, target.issue, request.points, rank, login),
-    )
-    return {
-      key: target.key,
-      plan: plan === null ? null : toCardPlan(plan),
-    } satisfies PlanResult
+    return answer(yield* store.setPoints(repoRef.owner, target.issue, points, rank, login))
   })
