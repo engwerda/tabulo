@@ -57,6 +57,7 @@ import {
   createWrites,
   editCached,
   moveWrites,
+  orgQueue,
   orgViews,
   pendingWrites,
   storeBoardCard,
@@ -96,7 +97,7 @@ import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
 import { useColumnsInUse, useHeldBoard } from "./use-held-board.ts"
 import { useOrgViews } from "./use-org-views.ts"
-import { madeCreate, madeMove, movedAgain, writtenKey } from "./writes.ts"
+import { madeCreate, madeMove, movedAgain, retryMove, writtenKey } from "./writes.ts"
 
 const REFRESH_MS = 60_000
 const WAITING = "Changes waiting"
@@ -379,7 +380,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     onError: (error, write) => {
       // A later move of the card, made on top of this one, is not sent now; its notice tells.
       if (movedAgain(write, pendingWrites(queryClient, org))) return
-      const { cardMove, request } = write
+      const { request } = write
+      const cardMove = retryMove(write, orgQueue(queryClient, org).created)
       const retry = {
         label: "Retry",
         run: () => (write.undoing ? startUndo(cardMove, request) : startMove(cardMove)),

@@ -10,9 +10,11 @@ import {
 import type { OrgViews } from "../src/client/board/projection.ts"
 import {
   MoveSkipped,
+  type MoveWrite,
   NeighbourNotSaved,
   type OrgWrite,
   PlaceSkipped,
+  type PlaceWrite,
   writtenKey,
 } from "../src/client/board/writes.ts"
 import { planLists } from "../src/client/plan/plan-view.ts"
@@ -240,6 +242,7 @@ const ROLL = {
   top: 20,
   create: 33,
   undo: 38,
+  retry: 42,
   step: 55,
   close: 78,
   land: 85,
@@ -516,7 +519,7 @@ const run = async (seed: number) => {
   const undoOf = new Map<OrgWrite, Offer>()
   /** The key each saved new issue got, by the key it showed under before. */
   const saved = new Map<string, string>()
-  const failedWrites: Array<OrgWrite> = []
+  const failedWrites: Array<MoveWrite | PlaceWrite> = []
 
   /** Records the writes on their way as `make` makes a write. */
   const made = <W extends OrgWrite | undefined>(make: () => W): W => {
@@ -697,7 +700,9 @@ const run = async (seed: number) => {
       if (client.failedRequests.length > failedBefore) {
         count("failed")
         expect((reason as RequestFailed).status, label).toBe(502)
-        if (write._tag === "Move") failedWrites.push(write)
+        if (write._tag !== "Create") failedWrites.push(write)
+        // Often the member clicks Retry on its notice.
+        if (random(2) === 0) followUps.push(ROLL.retry)
       } else if (how === "refuse" && write._tag === "Place") {
         // The server answers a placement whose plan it did not store 409, and a move 200.
         count("place refused")
@@ -1058,13 +1063,23 @@ const run = async (seed: number) => {
     } else if (roll < 41) {
       undoOne()
     } else if (roll < 44) {
+      // The member clicks Retry on the notice of a move or placement that failed.
       const write = failedWrites.splice(random(failedWrites.length), 1)[0]
-      if (write?._tag === "Move" && client.views().boards.get(write.board) !== undefined) {
-        const shown = client.views().boards.get(write.board)
-        if (shown?.cards.some((card) => card.key === write.cardMove.key)) {
-          const retried = made(() => client.move(write.board, write.cardMove))
-          madeOn(retried, { kind: "board", board: write.board }, write.cardMove.key)
-          moved(write.cardMove.key, "retry")
+      const key = write === undefined ? undefined : writtenKey(write)
+      const view = write?._tag === "Move" ? "board" : "plan"
+      const shown =
+        write === undefined
+          ? undefined
+          : view === "board"
+            ? client.views().boards.get(write.board)?.cards
+            : client.views().plans.get(write.board)?.items
+      if (write !== undefined && shown?.some((card) => card.key === key)) {
+        try {
+          const retried = made(() => client.retry(write))
+          madeOn(retried, { kind: view, board: write.board }, writtenKey(write))
+          moved(writtenKey(write), "retry")
+        } catch {
+          // A placement that no longer fits the plan is not made, and the page says so.
         }
       }
     } else if (roll < 74) {
@@ -1073,13 +1088,17 @@ const run = async (seed: number) => {
       const next = client.queued()[0] as OrgWrite | undefined
       if (next !== undefined) {
         const rested = restsOn(next)
+        // One dropped beside a new issue often fails too: its Retry names the number it got.
+        const besideNew = besideOf(next).some((key) => key !== null && isNewIssue(key))
         const how = rested
           ? (["step", "fail", "refuse"] as const)[random(3)]
-          : roll < 64
-            ? "step"
-            : roll < 69
-              ? "fail"
-              : "refuse"
+          : besideNew && random(2) === 0
+            ? "fail"
+            : roll < 64
+              ? "step"
+              : roll < 69
+                ? "fail"
+                : "refuse"
         except = (await endTurn(how ?? "step")).except
         // The member then waits, offline, longer than TanStack Query keeps a write that ended.
         if (rested && random(3) !== 0) followUps.push(ROLL.gap)

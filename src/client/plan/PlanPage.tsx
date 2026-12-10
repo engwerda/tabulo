@@ -6,6 +6,7 @@ import { fetchOrgs, fetchPlan, placeIssue, RequestFailed } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
   editCached,
+  orgQueue,
   orgViews,
   pendingWrites,
   placeWrites,
@@ -31,6 +32,7 @@ import {
   type OrgWrite,
   PlaceSkipped,
   placedAgain,
+  retryPlacement,
   writtenKey,
 } from "../board/writes.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
@@ -276,7 +278,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     onError: (error, write) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
-      const { shown, placement } = write
+      const { shown } = write
+      const placement = retryPlacement(write, orgQueue(queryClient, org).created)
       if (error instanceof NeighbourNotSaved) {
         didNotMove(shown, error.neighbour)
         return

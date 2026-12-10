@@ -308,6 +308,20 @@ export const sentPlacement = (
 }
 
 /**
+ * What Retry of a failed move makes again: the member's move, beside the issues it was sent beside,
+ * a new issue under the key the server gave it (`created`). Made as the move fails, since the queue
+ * lets go of those keys once no write is pending.
+ */
+export const retryMove = (write: MoveWrite, created: ReadonlyMap<string, string>): CardMove =>
+  savedMove(write, created).cardMove
+
+/** What Retry of a failed placement makes again, as `retryMove` does for a move. */
+export const retryPlacement = (
+  write: PlaceWrite,
+  created: ReadonlyMap<string, string>,
+): Placement => savedPlacement(write, created).placement
+
+/**
  * `write` as it shows once the new issues it was dropped beside have their keys: the projection
  * places it among the cards the server answered with those keys.
  */

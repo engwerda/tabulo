@@ -15,6 +15,7 @@ import { RequestFailed } from "../src/client/api.ts"
 import {
   createWrites,
   moveWrites,
+  orgQueue,
   orgReads,
   orgViews,
   pendingWrites,
@@ -40,6 +41,9 @@ import {
   NO_WRITES,
   type OrgWrite,
   type PlaceWrite,
+  retryMove,
+  retryPlacement,
+  writtenKey,
 } from "../src/client/board/writes.ts"
 import { type Placement, planQueryKey } from "../src/client/plan/plan-view.ts"
 import {
@@ -254,16 +258,23 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     return write
   }
 
+  // What each failed move's or placement's Retry makes again, as its page's notice offers it.
+  const moveRetries = new Map<MoveWrite, CardMove>()
+  const placeRetries = new Map<PlaceWrite, Placement>()
   const moves = {
     ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), {
       board: fetchBoard,
       plan: fetchPlan,
     }),
     onSuccess: ({ card }: MoveCardResult) => storeBoardCard(queryClient, org, card),
+    onError: (_: Error, write: MoveWrite) =>
+      moveRetries.set(write, retryMove(write, orgQueue(queryClient, org).created)),
   }
   const placements = {
     ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult)),
     onSuccess: (result: PlanResult) => storePlacement(queryClient, org, result),
+    onError: (_: Error, write: PlaceWrite) =>
+      placeRetries.set(write, retryPlacement(write, orgQueue(queryClient, org).created)),
   }
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
@@ -336,6 +347,18 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     return enqueue(placements, write)
   }
 
+  /** Retry of a move or placement that failed, made as its notice makes it, where it was made. */
+  const retry = (write: MoveWrite | PlaceWrite): OrgWrite => {
+    if (write._tag === "Move") {
+      const again = moveRetries.get(write)
+      if (again !== undefined) return move(write.board, again)
+    } else {
+      const again = placeRetries.get(write)
+      if (again !== undefined) return place(write.board, again)
+    }
+    throw new Error(`no Retry of ${writtenKey(write)} was offered`)
+  }
+
   /** A new issue made with the composer of a column on `board` as it shows now. */
   const create = (
     board: string,
@@ -396,6 +419,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme") => {
     move,
     drop,
     undo,
+    retry,
     place,
     create,
     step,

@@ -110,7 +110,9 @@ major version.
   write failed or was saved without its place (`NeighbourNotSaved`). A write to an end still
   goes. It names the end of the column on the board it was made on as stored when its turn comes,
   so after a settings save it is among the repositories the board shows then. A write dropped
-  beside a new issue on its way sends the number the server gave it.
+  beside a new issue on its way sends the number the server gave it, and so does its Retry after
+  a failure (`retryMove`, `retryPlacement`), which the page makes as the write fails, since the
+  queue lets go of that number once no write is pending.
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on
   their way, which every board and the Plan page show through `useOrgViews`. Each issue shows on
   every board and plan as the newest read that lists it has it, placed by the rules that place an

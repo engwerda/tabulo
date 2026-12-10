@@ -1250,6 +1250,66 @@ describe("a write that waits longer than TanStack Query keeps one that ended", (
   })
 })
 
+describe("Retry of a write dropped beside a new issue", () => {
+  it("names the number the issue got on the board, once no write is pending", async () => {
+    // Round 10: the move failed after the new issue was saved; Retry sent its new: key, 400.
+    const { client, order } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3)]),
+    ])
+    await order(["acme/api#1", "acme/api#2", "acme/api#3"])
+    await client.readBoard("default")
+    const created = client.create("default", { repo: "api", title: "New", column: "todo" })
+    const drop = client.drop("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      afterKey: created.key,
+      beforeKey: "acme/api#1",
+    })
+    if (drop === undefined) throw new Error("the drop moved nothing")
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(client.waiting()).toEqual([])
+
+    client.retry(drop)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      afterKey: "acme/api#4",
+      beforeKey: "acme/api#1",
+    })
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#4", "api#3", "api#1", "api#2"])
+  })
+
+  it("names the number the issue got on the Plan page, once no write is pending", async () => {
+    const { client, order } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3)]),
+    ])
+    await order(["acme/api#1", "acme/api#2", "acme/api#3"])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    const created = client.create("default", { repo: "api", title: "New", column: "todo" })
+    const placed = client.place("default", {
+      key: "acme/api#3",
+      target: { _tag: "Between", afterKey: created.key, beforeKey: "acme/api#1" },
+    })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(client.waiting()).toEqual([])
+
+    client.retry(placed)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      afterKey: "acme/api#4",
+      beforeKey: "acme/api#1",
+    })
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual([
+      "api#4",
+      "api#3",
+      "api#1",
+      "api#2",
+    ])
+  })
+})
+
 describe("a new issue on its way, which has no number yet", () => {
   it("is not among the cards the issue panel steps through, and is named by its title", async () => {
     const { client, order } = await session([repo("api", API, [issue("api", 1), issue("api", 2)])])
