@@ -280,3 +280,65 @@ export const SprintDeleteDialog = ({
     </dialog>
   )
 }
+
+/**
+ * Asks before Start makes a sprint active ahead of its first day, focused on Not yet. A sprint
+ * started early keeps its days.
+ */
+export const SprintStartDialog = ({
+  sprint,
+  startsOn,
+  onStart,
+  onClose,
+}: {
+  readonly sprint: Sprint
+  /** The sprint's first day, as `startsLater` says it. */
+  readonly startsOn: string
+  readonly onStart: () => void
+  readonly onClose: () => void
+}) => {
+  const id = useId()
+  const notYet = useRef<HTMLButtonElement>(null)
+  const { dialog, close } = useModal(() => notYet.current)
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is on the backdrop
+    <dialog
+      ref={dialog}
+      role="alertdialog"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-detail`}
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === dialog.current) close()
+      }}
+      className={`${dialogClass} w-[min(24rem,calc(100vw-1.5rem))]`}
+    >
+      <div className="px-5 pt-4 pb-3">
+        <h2 id={`${id}-title`} className="text-[0.9375rem] font-semibold tracking-tight">
+          {sprint.name} starts {startsOn}. Start it now?
+        </h2>
+        <p
+          id={`${id}-detail`}
+          className="mt-1.5 text-sm text-pretty text-zinc-600 dark:text-zinc-400"
+        >
+          It becomes the board's active sprint today and keeps its days.
+        </p>
+      </div>
+      <div className="flex justify-end gap-2 border-t border-zinc-100 px-5 py-3 dark:border-zinc-800">
+        <button ref={notYet} type="button" onClick={close} className={buttonClass.secondary}>
+          Not yet
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onStart()
+            close()
+          }}
+          className={buttonClass.primary}
+        >
+          Start now
+        </button>
+      </div>
+    </dialog>
+  )
+}

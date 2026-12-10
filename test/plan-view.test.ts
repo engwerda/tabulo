@@ -45,6 +45,7 @@ import {
   sprintDraftErrors,
   sprintListId,
   sprintProgress,
+  startsLater,
   tabStop,
   uncontradicted,
   withBoardCard,
@@ -845,6 +846,13 @@ describe("sprints on the Plan page", () => {
     expect(dayRange({ startsOn: "2026-12-28", endsOn: "2027-01-08" }, "2026-12-11")).toMatch(
       /2026.*2027/,
     )
+  })
+
+  it("asks before it starts a sprint whose first day has not come", () => {
+    expect(startsLater({ startsOn: "2026-12-20" }, "2026-12-11")).toMatch(/^Dec 20$/)
+    expect(startsLater({ startsOn: "2027-01-08" }, "2026-12-11")).toMatch(/Jan 8.*2027/)
+    expect(startsLater({ startsOn: "2026-12-11" }, "2026-12-11")).toBeUndefined()
+    expect(startsLater({ startsOn: "2026-11-30" }, "2026-12-11")).toBeUndefined()
   })
 
   it("lists the active sprint, then the planned ones, each in plan order, and counts the others", () => {

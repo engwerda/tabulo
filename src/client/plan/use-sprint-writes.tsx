@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import type { Plan, Sprint } from "../../shared/api.ts"
 import { createSprint, deleteSprint, RequestFailed, startSprint, updateSprint } from "../api.ts"
 import { sprintWrites, storeSprint, storeSprintDeleted } from "../board/board-sync.ts"
@@ -11,9 +11,21 @@ import {
 } from "../board/writes.ts"
 import { sentence } from "../format.ts"
 import { useToast } from "../ui/toast.tsx"
-import { nextSprintDraft, type PlanLists, sprintLists } from "./plan-view.ts"
-import { SprintDeleteDialog, SprintDialog, type SprintDialogMode } from "./SprintDialog.tsx"
-import type { SprintActions } from "./SprintSection.tsx"
+import { sectionHeadingId } from "./PlanSection.tsx"
+import {
+  nextSprintDraft,
+  type PlanLists,
+  sprintListId,
+  sprintLists,
+  startsLater,
+} from "./plan-view.ts"
+import {
+  SprintDeleteDialog,
+  SprintDialog,
+  type SprintDialogMode,
+  SprintStartDialog,
+} from "./SprintDialog.tsx"
+import { NEW_SPRINT_BUTTON, type SprintActions, sprintMenuId } from "./SprintSection.tsx"
 
 /**
  * The name each sprint write's notices call its sprint by: the one the page showed when the member
@@ -24,6 +36,39 @@ const sprintNames = new WeakMap<SprintWrite, string>()
 /** A failed sprint write made again; a new sprint gets a new id, as the failed one leaves the plan. */
 const sprintAgain = (write: SprintWrite): SprintWrite =>
   write._tag === "SprintCreate" ? madeSprint(write.org, write.board, write.fields) : { ...write }
+
+/**
+ * Where focus goes when the page, as it shows a write the member just made, takes away the element
+ * that had focus, as a deletion takes its sprint's menu: the first of the ids it is given that the
+ * page holds then. It holds them until the member next presses a key or the pointer.
+ */
+const useFocusFallback = () => {
+  const fallback = useRef<ReadonlyArray<string>>([])
+  useEffect(() => {
+    const forget = () => {
+      fallback.current = []
+    }
+    document.addEventListener("keydown", forget, true)
+    document.addEventListener("pointerdown", forget, true)
+    return () => {
+      document.removeEventListener("keydown", forget, true)
+      document.removeEventListener("pointerdown", forget, true)
+    }
+  }, [])
+  useEffect(() => {
+    const active = document.activeElement
+    if (fallback.current.length === 0 || (active !== null && active !== document.body)) return
+    const target = fallback.current
+      .map((id) => document.getElementById(id))
+      .find((element) => element !== null)
+    if (target === undefined) return
+    target.focus()
+    fallback.current = []
+  })
+  return (ids: ReadonlyArray<string>) => {
+    fallback.current = ids
+  }
+}
 
 /** What the Plan page tells its sprint writes each time it renders. */
 export type SprintPage = {
@@ -38,9 +83,11 @@ export type SprintPage = {
 }
 
 /**
- * The sprint writes of the plan of `board`: the add and edit dialogs, the delete confirmation, and
- * the writes they and Start send, in the organization's one queue, with the notices that say how
- * each went. `dialogs` renders the open dialog each time the page renders.
+ * The sprint writes of the plan of `board`: the add and edit dialogs, the confirmations of a
+ * deletion and of a start before the sprint's first day, and the writes they send, in the
+ * organization's one queue, with the notices that say how each went. Focus stays on the sprint's
+ * menu after a start or a save, or the New sprint button after an add, and goes to the list below a
+ * deleted sprint. `dialogs` renders the open dialog each time the page renders.
  */
 export const useSprintWrites = (
   org: string,
@@ -55,6 +102,7 @@ export const useSprintWrites = (
   const queryClient = useQueryClient()
   const toast = useToast()
   const { plan, lists, changing, today, offlineNotice } = page
+  const focusFallback = useFocusFallback()
 
   const sprintWrite = useMutation({
     // In the one queue with the organization's other writes, so a placement made after a sprint
@@ -123,29 +171,33 @@ export const useSprintWrites = (
 
   const [sprintDialog, setSprintDialog] = useState<SprintDialogMode | null>(null)
   const [deleting, setDeleting] = useState<Sprint | null>(null)
+  const [starting, setStarting] = useState<{ sprint: Sprint; startsOn: string } | null>(null)
+  const start = (sprint: Sprint) => {
+    focusFallback([sprintMenuId(sprint.id)])
+    sendSprint(
+      { _tag: "SprintStart", org, board: sprint.board, sprint: sprint.id, version: sprint.version },
+      sprint.name,
+    )
+  }
   const actions: SprintActions = {
     add: () => setSprintDialog({ _tag: "Add", draft: nextSprintDraft(plan?.sprints ?? [], today) }),
     edit: (sprint) => setSprintDialog({ _tag: "Edit", sprint }),
-    start: (sprint) =>
-      sendSprint(
-        {
-          _tag: "SprintStart",
-          org,
-          board: sprint.board,
-          sprint: sprint.id,
-          version: sprint.version,
-        },
-        sprint.name,
-      ),
+    start: (sprint) => {
+      const startsOn = startsLater(sprint, today)
+      if (startsOn === undefined) start(sprint)
+      else setStarting({ sprint, startsOn })
+    },
     remove: setDeleting,
   }
   const saveSprint = (fields: SprintFields) => {
     if (sprintDialog === null) return
     if (sprintDialog._tag === "Add") {
+      focusFallback([NEW_SPRINT_BUTTON])
       sendSprint(madeSprint(org, board, fields), fields.name)
       return
     }
     const { sprint } = sprintDialog
+    focusFallback([sprintMenuId(sprint.id)])
     sendSprint(
       {
         _tag: "SprintUpdate",
@@ -178,7 +230,15 @@ export const useSprintWrites = (
               : (sprintLists(lists).find((each) => each.sprint.id === deleting.id)?.items.length ??
                 0)) + (plan?.unlisted[deleting.id] ?? 0)
           }
-          onDelete={() =>
+          onDelete={() => {
+            const order =
+              lists === undefined ? [] : sprintLists(lists).map((each) => each.sprint.id)
+            const below = order[order.indexOf(deleting.id) + 1]
+            focusFallback([
+              ...(below === undefined ? [] : [sectionHeadingId(sprintListId(below))]),
+              sectionHeadingId("backlog"),
+              NEW_SPRINT_BUTTON,
+            ])
             sendSprint(
               {
                 _tag: "SprintDelete",
@@ -189,8 +249,16 @@ export const useSprintWrites = (
               },
               deleting.name,
             )
-          }
+          }}
           onClose={() => setDeleting(null)}
+        />
+      )}
+      {starting !== null && (
+        <SprintStartDialog
+          sprint={starting.sprint}
+          startsOn={starting.startsOn}
+          onStart={() => start(starting.sprint)}
+          onClose={() => setStarting(null)}
         />
       )}
     </>

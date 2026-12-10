@@ -111,6 +111,8 @@ type PopoverProps = {
   readonly focusFirstItem?: boolean
   /** -1 keeps the trigger out of the Tab order when a key opens the panel instead. */
   readonly triggerTabIndex?: number
+  /** The trigger's id, by which a page finds it to put focus back on it. */
+  readonly triggerId?: string
   /** Where focus goes when the panel closes; the trigger when left out. */
   readonly returnFocus?: RefObject<HTMLElement | null>
   /** Keeps the panel shut, as before the choices it lists have loaded. */
@@ -214,6 +216,7 @@ export const Popover = ({
   containerClass = "relative",
   focusFirstItem = false,
   triggerTabIndex,
+  triggerId,
   returnFocus,
   disabled = false,
   onTriggerKeyDown,
@@ -285,6 +288,7 @@ export const Popover = ({
     <div ref={container} className={containerClass}>
       <button
         ref={trigger}
+        id={triggerId}
         type="button"
         aria-expanded={open}
         aria-controls={panelId}

@@ -654,11 +654,14 @@ the board's sprints, such as Sprint 3, from the day after the last of them ends 
 from today for 14 days when the board has none. It says what is wrong with the name or a day once
 the member tries to save, and focuses that field; an edit that changes nothing sends nothing. A
 sprint's menu starts it while the board has no active sprint, and otherwise says which sprint is
-active, so no other starts; it edits the sprint's name and days; and it deletes the sprint after a
-confirmation, focused on Keep it, that says how many issues go back to the backlog in their order and
-that this cannot be undone. A new sprint shows at once, marked Saving, and takes no issues until the
-server answers; a change, start, or deletion of a sprint shows at once too, and the sprint offers no
-other change while it is on its way. A sprint whose issues the plan leaves out, as when they closed
+active, so no other starts; before the sprint's first day, Start asks first, focused on Not yet
+("Sprint 3 starts Jan 8. Start it now?"), and a sprint started early keeps its days. The menu edits
+the sprint's name and days, and deletes the sprint after a confirmation, focused on Keep it, that
+says how many issues go back to the backlog in their order and that this cannot be undone. A new
+sprint shows at once, marked Saving, and takes no issues until the server answers; a change, start,
+or deletion of a sprint shows at once too, and while it is on its way the sprint is marked Saving
+and its menu offers no other change. Focus stays on the sprint's menu after a start or a save, and
+on New sprint after an add; after a deletion it goes to the heading of the list below. A sprint whose issues the plan leaves out, as when they closed
 before the plan's window or their repository is not on the board, says how many. A settings save on
 its way that takes a repository off the board counts the sprint's issues there at once; one that
 puts a repository on the board lists its issues only once the plan reads itself again, and counts

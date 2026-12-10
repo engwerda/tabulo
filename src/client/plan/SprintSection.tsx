@@ -1,6 +1,6 @@
 import { type ReactNode, useId, useState } from "react"
-import type { Sprint } from "../../shared/api.ts"
-import { ClockIcon, RefreshIcon } from "../ui/icons.tsx"
+import { MAX_OPEN_SPRINTS, type Sprint } from "../../shared/api.ts"
+import { ClockIcon, PlusIcon, RefreshIcon } from "../ui/icons.tsx"
 import { Popover, touchTarget } from "../ui/primitives.tsx"
 import { menuItemClass } from "./PlanRow.tsx"
 import { Section, SectionNote } from "./PlanSection.tsx"
@@ -23,6 +23,45 @@ export type SprintActions = {
 }
 
 const muted = "text-zinc-500 dark:text-zinc-400"
+
+/** The id of a sprint's menu button, where focus goes back once a write of the sprint is made. */
+export const sprintMenuId = (sprint: number) => `sprint-${sprint}-actions`
+
+/** The id of the New sprint button, which the page shows once. */
+export const NEW_SPRINT_BUTTON = "plan-new-sprint"
+
+/** Opens the add dialog while the board has fewer open sprints than it may. */
+export const NewSprintButton = ({
+  openSprints,
+  onAdd,
+  className,
+}: {
+  /** How many planned or active sprints the board has. */
+  openSprints: number
+  onAdd: () => void
+  className: string
+}) => {
+  const full = openSprints >= MAX_OPEN_SPRINTS
+  return (
+    <button
+      id={NEW_SPRINT_BUTTON}
+      type="button"
+      onClick={() => {
+        if (!full) onAdd()
+      }}
+      aria-disabled={full || undefined}
+      title={
+        full
+          ? `A board can have at most ${MAX_OPEN_SPRINTS} planned or active sprints`
+          : "Add a sprint to this board"
+      }
+      className={`${className} aria-disabled:opacity-60`}
+    >
+      <PlusIcon className="size-3.5" />
+      New sprint
+    </button>
+  )
+}
 
 const StateBadge = ({ sprint }: { sprint: Sprint }) =>
   sprint.state === "active" ? (
@@ -69,22 +108,35 @@ const Progress = ({ list }: { list: SprintList }) => {
   )
 }
 
-/** A sprint's menu: start it while it is planned, edit its name and days, or delete it. */
+/**
+ * A sprint's menu: start it while it is planned, edit its name and days, or delete it. While a write
+ * of the sprint is on its way, its button stays where it is, so focus can come back to it, and its
+ * items wait.
+ */
 const SprintMenu = ({
   sprint,
   activeSprint,
+  saving,
   actions,
 }: {
   sprint: Sprint
   activeSprint: Sprint | null
+  saving: boolean
   actions: SprintActions
 }) => {
   const [open, setOpen] = useState(false)
   const blockedId = useId()
+  const savingId = useId()
   // A board has at most one active sprint, and #24 ends one; until it ends, no other starts.
   const blocked = activeSprint !== null && activeSprint.id !== sprint.id ? activeSprint : null
+  const waiting = {
+    "aria-disabled": saving || undefined,
+    "aria-describedby": saving ? savingId : undefined,
+  }
+  const itemClass = `${menuItemClass} aria-disabled:opacity-60 aria-disabled:hover:bg-transparent`
   return (
     <Popover
+      triggerId={sprintMenuId(sprint.id)}
       align="end"
       chevron={false}
       focusFirstItem
@@ -103,15 +155,20 @@ const SprintMenu = ({
     >
       {(close) => (
         <div role="menu" aria-label={`Actions for ${sprint.name}`}>
+          {saving && (
+            <p id={savingId} className={`px-2 py-1.5 text-xs ${muted}`}>
+              Saving {sprint.name}. It takes other changes once it is saved.
+            </p>
+          )}
           {sprint.state === "planned" && (
             <button
               type="button"
               role="menuitem"
-              aria-disabled={blocked !== null || undefined}
-              aria-describedby={blocked === null ? undefined : blockedId}
-              className={`${menuItemClass} aria-disabled:opacity-60 aria-disabled:hover:bg-transparent`}
+              aria-disabled={saving || blocked !== null || undefined}
+              aria-describedby={saving ? savingId : blocked === null ? undefined : blockedId}
+              className={itemClass}
               onClick={() => {
-                if (blocked !== null) return
+                if (saving || blocked !== null) return
                 close()
                 actions.start(sprint)
               }}
@@ -129,8 +186,10 @@ const SprintMenu = ({
           <button
             type="button"
             role="menuitem"
-            className={menuItemClass}
+            {...waiting}
+            className={itemClass}
             onClick={() => {
+              if (saving) return
               close()
               actions.edit(sprint)
             }}
@@ -141,8 +200,10 @@ const SprintMenu = ({
           <button
             type="button"
             role="menuitem"
-            className={`${menuItemClass} text-red-600 hover:bg-red-50 focus-visible:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40 dark:focus-visible:bg-red-950/40`}
+            {...waiting}
+            className={`${itemClass} text-red-600 hover:bg-red-50 focus-visible:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40 dark:focus-visible:bg-red-950/40`}
             onClick={() => {
+              if (saving) return
               close()
               actions.remove(sprint)
             }}
@@ -236,24 +297,30 @@ export const SprintSection = ({
       highlighted={over}
       droppable={!isNewSprint(sprint.id)}
       tools={
-        saving ? (
-          <span className={`flex shrink-0 items-center gap-1 text-2xs ${muted}`}>
-            <RefreshIcon className="size-3 animate-spin" />
-            Saving
-          </span>
-        ) : (
-          arrangeable && (
-            <SprintMenu sprint={sprint} activeSprint={activeSprint} actions={actions} />
-          )
-        )
+        <>
+          {saving && (
+            <span className={`flex shrink-0 items-center gap-1 text-2xs ${muted}`}>
+              <RefreshIcon className="size-3 animate-spin" />
+              Saving
+            </span>
+          )}
+          {arrangeable && (
+            <SprintMenu
+              sprint={sprint}
+              activeSprint={activeSprint}
+              saving={saving}
+              actions={actions}
+            />
+          )}
+        </>
       }
       banner={active && items.length > 0 && <Progress list={sprintList} />}
       footer={
         unlisted > 0 && (
           <SectionNote>
             {unlisted === 1
-              ? "1 more issue in this sprint is not listed here: it closed before the board's Done window, or its repository is one this board does not show you."
-              : `${unlisted} more issues in this sprint are not listed here: they closed before the board's Done window, or their repositories are ones this board does not show you.`}
+              ? "1 more issue in this sprint is not listed here: it closed too long ago for the plan to list, or its repository is one this board does not show you."
+              : `${unlisted} more issues in this sprint are not listed here: they closed too long ago for the plan to list, or their repositories are ones this board does not show you.`}
           </SectionNote>
         )
       }

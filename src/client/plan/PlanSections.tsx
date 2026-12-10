@@ -23,10 +23,10 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
 import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "react"
-import { type BoardColumn, MAX_OPEN_SPRINTS, type Plan, type PlanItem } from "../../shared/api.ts"
+import type { BoardColumn, Plan, PlanItem } from "../../shared/api.ts"
 import { isNewIssue } from "../board/board-view.ts"
 import { Glyph } from "../palette/icons.tsx"
-import { CheckIcon, InboxIcon, PlusIcon } from "../ui/icons.tsx"
+import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
 import { useFocusFollows } from "../ui/use-focus-follows.ts"
 import {
@@ -38,7 +38,7 @@ import {
   rowOf,
   SortableRow,
 } from "./PlanRow.tsx"
-import { listDropId, Section, SectionNote } from "./PlanSection.tsx"
+import { listDropId, Section, SectionNote, sectionHeadingId } from "./PlanSection.tsx"
 import {
   dropIndex,
   dropNeighbours,
@@ -52,12 +52,16 @@ import {
   type Placement,
   type PlanListId,
   type PlanLists,
-  planSectionId,
   sprintListId,
   sprintLists,
   tabStop,
 } from "./plan-view.ts"
-import { EmptySprint, type SprintActions, SprintSection } from "./SprintSection.tsx"
+import {
+  EmptySprint,
+  NewSprintButton,
+  type SprintActions,
+  SprintSection,
+} from "./SprintSection.tsx"
 
 /** How far around a list a pointer still counts as over it, in pixels. */
 const NEAR_LIST = 16
@@ -459,7 +463,6 @@ export const PlanSections = ({
   const listRows = (list: PlanListId, empty: ReactNode, className = "") => {
     const keys = shownKeys(list)
     const rows = keys.flatMap((key) => itemsByKey.get(key) ?? [])
-    const id = planSectionId(list)
     return (
       <SortableContext items={[...keys]} strategy={verticalListSortingStrategy}>
         <ul
@@ -469,7 +472,7 @@ export const PlanSections = ({
           }}
           data-plan-list={list}
           onFocus={focused(list)}
-          aria-labelledby={`plan-${id}-heading`}
+          aria-labelledby={sectionHeadingId(list)}
           className={`divide-y divide-zinc-100 dark:divide-zinc-800/80 ${className}`}
         >
           {rows.length === 0
@@ -537,24 +540,11 @@ export const PlanSections = ({
             droppable
             tools={
               arrangeable && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (openSprints < MAX_OPEN_SPRINTS) sprintActions.add()
-                  }}
-                  aria-disabled={openSprints >= MAX_OPEN_SPRINTS || undefined}
-                  title={
-                    openSprints >= MAX_OPEN_SPRINTS
-                      ? `A board can have at most ${MAX_OPEN_SPRINTS} planned or active sprints`
-                      : "Add a sprint to this board"
-                  }
-                  className={`${buttonClass.secondary} h-7 shrink-0 px-2 text-xs aria-disabled:opacity-60`}
-                >
-                  <PlusIcon className="size-3.5" />
-                  <span>
-                    New <span className="max-sm:sr-only">sprint</span>
-                  </span>
-                </button>
+                <NewSprintButton
+                  openSprints={openSprints}
+                  onAdd={sprintActions.add}
+                  className={`${buttonClass.secondary} h-7 shrink-0 px-2 text-xs`}
+                />
               )
             }
             footer={

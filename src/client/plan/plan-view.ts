@@ -592,6 +592,17 @@ export const dayRange = (sprint: Pick<Sprint, "startsOn" | "endsOn">, today: str
   return format.formatRange(day(sprint.startsOn), day(sprint.endsOn))
 }
 
+/**
+ * The first day of a sprint that has not come by `today`, as Start asks about it before it starts the
+ * sprint early, with the year only when it is not `today`'s; undefined once that day has come.
+ */
+export const startsLater = (sprint: Pick<Sprint, "startsOn">, today: string) =>
+  sprint.startsOn <= today
+    ? undefined
+    : dayFormat(sprint.startsOn.slice(0, 4) !== today.slice(0, 4)).format(
+        new Date(`${sprint.startsOn}T00:00:00Z`),
+      )
+
 /** A sprint's days left in words, as its header shows them. */
 export const daysLeftLabel = (sprint: Pick<Sprint, "startsOn" | "endsOn">, today: string) => {
   const toStart = (dayNumber(sprint.startsOn) ?? 0) - (dayNumber(today) ?? 0)

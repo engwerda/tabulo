@@ -8,6 +8,9 @@ import { type PlanListId, planSectionId } from "./plan-view.ts"
 /** A list's own drop target, for a drop below its rows or into an empty list. */
 export const listDropId = (list: PlanListId) => `list:${list}`
 
+/** The id of a list's heading, which names its rows and takes focus when a list above it goes. */
+export const sectionHeadingId = (list: PlanListId) => `plan-${planSectionId(list)}-heading`
+
 /** A list of the page: its header, what it holds, and what it says below that. */
 export const Section = ({
   list,
@@ -43,7 +46,7 @@ export const Section = ({
   children: ReactNode
 }) => {
   const id = planSectionId(list)
-  const headingId = `plan-${id}-heading`
+  const headingId = sectionHeadingId(list)
   const drop = useDroppable({ id: listDropId(list), disabled: !droppable })
   return (
     <section
