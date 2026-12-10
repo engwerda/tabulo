@@ -648,6 +648,86 @@ describe("a drop at the top of a column behind a new issue on its way", () => {
   })
 })
 
+describe("a write sent after two reads disagree", () => {
+  /**
+   * api#66, api#70, and api#72 in Todo, in that order, read first by `older`; then someone else
+   * puts api#70 first, and `newer` reads it.
+   */
+  const disagreeing = async (older: "board" | "plan") => {
+    const { client, order, ok } = await session([
+      repo("api", API, [issue("api", 66), issue("api", 70), issue("api", 72)]),
+    ])
+    await order(["acme/api#66", "acme/api#70", "acme/api#72"])
+    const read = (which: "board" | "plan") =>
+      which === "board" ? client.readBoard("default") : client.readPlan("default")
+    await read(older)
+    await ok("/api/plan/place", {
+      org: "acme",
+      repo: "api",
+      number: 70,
+      fromSprint: null,
+      toSprint: null,
+      afterKey: null,
+      beforeKey: "acme/api#66",
+    })
+    await read(older === "board" ? "plan" : "board")
+    expect(column(client.views().boards.get("default"))).toEqual(["api#70", "api#66", "api#72"])
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#70", "api#66", "api#72"])
+    return client
+  }
+
+  it("goes to the top of the column as the board showed it", async () => {
+    const client = await disagreeing("board")
+    client.drop("default", {
+      key: "acme/api#72",
+      toColumn: "todo",
+      afterKey: null,
+      beforeKey: "acme/api#70",
+    })
+    expect(column(client.views().boards.get("default"))).toEqual(["api#72", "api#70", "api#66"])
+
+    expect(await client.settle()).toMatchObject([fulfilled])
+    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/api#70" })
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#72", "api#70", "api#66"])
+  })
+
+  it("puts a new issue first in its column as the board showed it", async () => {
+    const client = await disagreeing("board")
+    client.compose("default", "todo", "api", "New")
+
+    const [created] = await client.settle()
+    const { card } = (created as { value: { card: BoardCard } }).value
+    expect(client.sent[0]?.body).toMatchObject({ beforeKey: "acme/api#70" })
+    expect(column(await client.fetchBoard("default"))).toEqual([
+      short(card.key),
+      "api#70",
+      "api#66",
+      "api#72",
+    ])
+  })
+
+  it("places an issue first in the backlog as the plan showed it", async () => {
+    const client = await disagreeing("plan")
+    client.place("default", { key: "acme/api#72", target: { _tag: "End", end: "top" } })
+
+    expect(await client.settle()).toMatchObject([fulfilled])
+    expect(client.sent[0]?.body).toMatchObject({ afterKey: null, beforeKey: "acme/api#70" })
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(["api#72", "api#70", "api#66"])
+  })
+
+  it("offers an Undo that puts a card back where the board showed it", async () => {
+    const client = await disagreeing("board")
+    client.move("default", toTop("acme/api#70", REVIEW))
+    const [moved] = await client.settle()
+    const { undo } = (moved as { value: { undo: CardMove } }).value
+
+    expect(client.undo("default", undo)).toBe("made")
+    expect(column(client.views().boards.get("default"))).toEqual(["api#70", "api#66", "api#72"])
+    await client.settle()
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#70", "api#66", "api#72"])
+  })
+})
+
 describe("a read that started before a write was stored", () => {
   it("is read again, so it does not show the write's card where it was", async () => {
     const { client, order } = await session([

@@ -21,7 +21,6 @@ import {
   placedPlan,
   placeMutationKey,
   placeScope,
-  planQueryKey,
   withBoardCard,
 } from "../plan/plan-view.ts"
 import {
@@ -222,6 +221,13 @@ export const failedWrites = (queryClient: QueryClient, org: string) =>
     ),
   )
 
+/**
+ * The organization's cached boards and plans as the server answered them, without the writes on
+ * their way: what a write resolves its place from when its turn comes, and Undo its rank.
+ */
+const orgBase = (queryClient: QueryClient, org: string): OrgViews =>
+  project(orgReads(queryClient, org), [])
+
 /** The organization's cached boards and plans as they show now, with every write on its way. */
 export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), pendingWrites(queryClient, org))
@@ -303,7 +309,7 @@ export const moveWrites = (
     const reason = after === undefined ? undefined : unsaved.get(after)
     if (after !== undefined && reason !== undefined) throw new MoveSkipped(after, reason)
     refuseUnsavedNeighbour(write, unsaved)
-    const sent = sentMove(queryClient.getQueryData<Board>(boardQueryKey(org, write.board)), write)
+    const sent = sentMove(orgBase(queryClient, org).boards.get(write.board), write)
     try {
       return { ...(await send(sent.request)), ...sent }
     } catch (error) {
@@ -331,10 +337,7 @@ export const placeWrites = (
   scope: placeScope(org),
   mutationFn: async (write: PlaceWrite) => {
     refuseUnsavedNeighbour(write, failedWrites(queryClient, org))
-    const request = sentPlacement(
-      queryClient.getQueryData<Plan>(planQueryKey(org, write.board)),
-      write,
-    )
+    const request = sentPlacement(orgBase(queryClient, org).plans.get(write.board), write)
     if (request === undefined) throw new PlaceSkipped()
     return send(request)
   },
@@ -352,5 +355,5 @@ export const createWrites = (
   mutationKey: [...boardWriteKey(org), "create"],
   scope: placeScope(org),
   mutationFn: ({ board, request }: CreateWrite) =>
-    send(sentCreate(queryClient.getQueryData<Board>(boardQueryKey(org, board)), request)),
+    send(sentCreate(orgBase(queryClient, org).boards.get(board), request)),
 })
