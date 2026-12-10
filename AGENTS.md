@@ -123,9 +123,10 @@ major version.
   member's intent, such as a drop's neighbours or the top of a column, the board it was made on, and
   the writes on their way when it was made (`ahead`). An estimate names no board and no neighbour
   (`PointsWrite`); it keeps whether the member saw its issue New (`fromNew`), since then it puts the
-  issue in the backlog, and its Retry reads that again from how the pages show the issue when it is
-  pressed (`retryEstimate` of `shownIssue`), since a write saved since may have planned it. `sentMove`, `sentCreate`, `sentPlacement`, and `sentEstimate` build the
-  request from the write and the keys new issues got, never from a cache: none takes a board or
+  issue in the backlog, and its Retry, which waits until no write is pending, reads that again from
+  how the pages show the issue as it goes (`retryEstimate` of `shownIssue`), since a write saved
+  since may have planned it. `sentMove`, `sentCreate`, `sentPlacement`, and `sentEstimate` build
+  the request from the write and the keys new issues got, never from a cache: none takes a board or
   plan, and an end goes as an end, which the server finds. A move the member makes on the board
   after their own earlier move of the card names that move's column (`MoveOrigin`). Undo and Retry
   make their write from what their notice names (`IssueMove`, `IssuePlacement`, `IssueEstimate`),
@@ -212,10 +213,10 @@ major version.
   from the mutation cache the settings saves on their way, and the moves, new issues, placements,
   and estimates, of which the cache keeps each one that ended, and how, until no write of the
   organization is pending (`KEPT_WRITES`), however long a write waits; `syncBoardsWithWrites` then
-  lets them go. Undo and its Retry start only once no write is pending (`undoWhenSaved`). After a
-  move that Forgejo applied in part, `moveWrites` reads again, before the next write, each cached
-  board and plan that a page shows or that a write on its way was made on. The others read
-  themselves when a page shows them.
+  lets them go. Undo, its Retry, and an estimate's Retry start only once no write is pending
+  (`undoWhenSaved`). After a move that Forgejo applied in part, `moveWrites` reads again, before
+  the next write, each cached board and plan that a page shows or that a write on its way was made
+  on. The others read themselves when a page shows them.
 - `src/client/board/move-notices.ts` owns what the board says about a move that is saved or not, and
   `card-notices.tsx` shows it as a toast.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
@@ -243,10 +244,12 @@ major version.
   moves skip. A new issue on its way is a card that nothing opens or drags.
 - `src/client/plan/plan-view.ts` owns the Plan page's pure logic: its lists (`planLists`), a drop's
   place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`), what `?item=`
-  names (`findPlanPreview`), and the estimate picker's rules (`COMMON_POINTS`, `parsePoints`,
-  `pointsStep`). `PlanProperties` in `src/client/plan/PlanProperties.tsx` is the plan's own
-  properties in an issue's preview: for now its estimate. The worker tsconfig includes the client's
-  pure modules so tests can import them.
+  names (`findPlanPreview`), the estimate picker's rules (`COMMON_POINTS`, `parsePoints`,
+  `pointsStep`), and what a screen reader hears of an estimate (`estimateSaid`), which the page
+  says from the estimate's outcome in that issue's preview, so the picker and Retry alike are heard.
+  `PlanProperties` in `src/client/plan/PlanProperties.tsx` is the plan's own properties in an
+  issue's preview: for now its estimate. The worker tsconfig includes the client's pure modules so
+  tests can import them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
   composes it with the status menu, the pickers, and previous and next; the dashboard's

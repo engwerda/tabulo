@@ -412,12 +412,16 @@ export type PointsWrite = {
 
 /**
  * What an estimate names: the issue as the member saw it, and its points. Retry makes its own from
- * the failed estimate, never from what the page shows, so it goes whether or not a page lists the
- * issue, and the server decides.
+ * the failed estimate's issue and points, so it goes whether or not a page lists the issue, and the
+ * server decides; only whether it puts the issue in the backlog comes from how the pages show the
+ * issue when it goes (`retryEstimate`).
  */
 export type IssueEstimate = Omit<PointsWrite, "_tag">
 
-/** The estimate a member sets for `item`, an issue a plan of `org` shows, which shows the writes on their way. */
+/**
+ * The estimate a member sets for `item`, an issue a plan of `org` shows, which shows the writes on
+ * their way.
+ */
 export const itemEstimate = (
   org: string,
   item: Pick<PlanItem, "key" | "repo" | "number" | "plan">,
@@ -446,10 +450,10 @@ export const sentEstimate = ({ org, repo, number, points }: PointsWrite): SetPoi
 })
 
 /**
- * What Retry of a failed estimate makes again: the same estimate of the same issue. It puts the
- * issue in the backlog (`fromNew`) as the boards and plans show the issue now (`shown`), since a
- * placement or move saved after the failure may have planned it; as the failed estimate saw it
- * when none shows it.
+ * What Retry of a failed estimate makes again: the same estimate of the same issue. It goes once no
+ * write is pending, and puts the issue in the backlog (`fromNew`) as the boards and plans show the
+ * issue then (`shown`), since a placement or move saved after the failure may have planned it; as
+ * the failed estimate saw it when none shows it.
  */
 export const retryEstimate = (
   { _tag, ...estimate }: PointsWrite,
