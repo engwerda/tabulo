@@ -817,7 +817,7 @@ export const setPoints: (token: AccessToken, login: string, request: SetPointsRe
   neighbour that answers 403 or 404 counts as not in the list). Their `repository.id` gives their
   `PlanIssue`. One `plansOf` for the three; 409 unless each neighbour has a plan whose `sprint` is
   `to` (null for the backlog, which `plansOf` also answers for a closed sprint) and `beforeKey`
-  sorts after `afterKey`. An `End` takes its neighbour from `plannedEnd` in `board.ts`, which
+  sorts after `afterKey`. An `End` takes its neighbour from `plannedEnd` in `board-write.ts`, which
   lists the board's repositories with `readBoardRepos` and answers 503 when one fails. When `to`
   is a sprint, `sprintBoardRepos` reads it (`PlanStore.sprint`) and its board's repositories
   (`BoardStore.find`, or the organization's listing for the unchanged default board, as
@@ -1497,7 +1497,8 @@ Worker deploys, so dropping it here would break boards between the two steps.
   without "card order"; 1.7 the **Card order** bullet, the deleted rank paragraph, the
   `POST /api/board/move` and `POST /api/board/issues` rules, and the card edits sentence; 1.8
   **New** (the board part).
-- **Files:** `src/worker/board.ts`, `src/worker/card-ranks.ts` (deleted), `src/worker/plan.ts`,
+- **Files:** `src/worker/board.ts`, `src/worker/board-write.ts` (the board writes, moved out of
+  `board.ts`), `src/worker/card-ranks.ts` (deleted), `src/worker/plan.ts`,
   `src/worker/plan-store.ts`, `src/worker/app.ts`, `src/shared/api.ts`,
   `src/shared/card-order.ts`, `src/client/board/board-view.ts`,
   `src/client/board/BoardColumns.tsx`, `src/client/board/use-board-writes.ts`,

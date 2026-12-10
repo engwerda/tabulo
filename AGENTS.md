@@ -77,18 +77,20 @@ major version.
   reader of a board treats renamed, unreadable, and failed repositories alike. A listing cut
   short by the page budget fails its repository, since the client takes a read to list every
   issue it would show (`goneIssues`).
-- Board writes live in `src/worker/board.ts`. A move, new issue, or placement names the board it
-  was made on, and sends an end of a list as an end. `openBoardToWrite` opens that board (404
-  `board_not_found`, 403 for a non-member) and `boardTakes` refuses a repository it does not read
-  or a column it hides (409 `off_board`). `plannedEnd` is the one rule that finds an end: the first
-  or last planned issue of a column, or of the backlog, that the board shows as the user reads it
-  now, in Done within its window; a failed or cut-short listing answers 503 `board_read_failed`.
+- The writes that change the one order live in `src/worker/board-write.ts`. A move, new issue, or
+  placement names the board it was made on, and sends an end of a list as an end.
+  `openBoardToWrite` opens that board (404 `board_not_found`, 403 for a non-member) and
+  `boardTakes` refuses a repository it does not read or a column it hides (409 `off_board`), which
+  each write also answers for a repository renamed since. `plannedEnd` is the one rule that finds
+  an end: the first or last planned issue of a column, or of the backlog, that the board shows as
+  the user reads it now, in Done within its window; a failed or cut-short listing answers 503
+  `board_read_failed`.
   `moveCard` makes every check, the identity of the issue's repository and the neighbours' plans
   included, before its first Forgejo write, reuses each neighbour's issue read for its column and
   repository id, stores the plan only after the Forgejo writes succeed, and answers where the card
   was (`was`), which Undo sends back. `createCard` finds its column's top before Forgejo creates
-  the issue. The card edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) refuse
-  archived repositories and let Forgejo decide the rest.
+  the issue. The card edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) in
+  `src/worker/board.ts` refuse archived repositories and let Forgejo decide the rest.
 - `src/shared/card-order.ts` owns the order rules that the server and the client share.
   `compareCardOrder` sorts a board column and a plan's lists. `rankBetween` and `rankSuffix` build
   a rank. `optimisticRank` ranks a drop on the client as `placementRank` ranks it on the server.

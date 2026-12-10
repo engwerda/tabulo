@@ -25,12 +25,10 @@ import {
   BoardConfig,
   cardDetail,
   cardPullRequests,
-  createCard,
   issueOptions,
   listOrgRepos,
   listOrgs,
   loadBoard,
-  moveCard,
   parseBoardQuery,
   parseCardQuery,
   parseName,
@@ -41,6 +39,7 @@ import {
   setMilestone,
 } from "./board.ts"
 import { BoardStore, makeBoardStore } from "./board-store.ts"
+import { createCard, moveCard } from "./board-write.ts"
 import { createBoard, deleteBoard, listBoards, updateBoard } from "./boards.ts"
 import { loadConfig } from "./config.ts"
 import { loadDashboardSections } from "./dashboard.ts"

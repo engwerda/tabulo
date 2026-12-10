@@ -2,20 +2,18 @@ import { Effect, Schema } from "effect"
 import type { PlaceIssueRequest, Plan, PlanResult } from "../shared/api.ts"
 import {
   boardRepos,
-  boardTakes,
   cardKey,
   openBoard,
-  openBoardToWrite,
   parseName,
   parsePlace,
   plannedCards,
-  plannedEnd,
   readShownIssue,
   refuseArchived,
   toCardPlan,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
 import type { BoardId } from "./board-store.ts"
+import { boardTakes, openBoardToWrite, plannedEnd } from "./board-write.ts"
 import { BoardRequestInvalid, ForgejoNotFound, OffBoard, PlanChanged } from "./errors.ts"
 import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
 import {

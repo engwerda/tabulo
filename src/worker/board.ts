@@ -1,4 +1,4 @@
-import { Clock, Context, Effect, Exit } from "effect"
+import { Clock, Context, Effect } from "effect"
 import type {
   AddCommentRequest,
   AddCommentResult,
@@ -12,11 +12,7 @@ import type {
   CardPullRequest,
   CardPullRequests,
   CardUpdateResult,
-  CreateCardRequest,
-  CreateCardResult,
   IssueOptions,
-  MoveCardRequest,
-  MoveCardResult,
   MovePlace,
   Org,
   OrgRepo,
@@ -25,7 +21,7 @@ import type {
   SetMilestoneRequest,
 } from "../shared/api.ts"
 import { MAX_REPOS } from "../shared/api.ts"
-import { compareCardOrder, compareRanks } from "../shared/card-order.ts"
+import { compareCardOrder } from "../shared/card-order.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -38,18 +34,12 @@ import {
 } from "./board-store.ts"
 import type { BoardSettings } from "./config.ts"
 import {
-  BoardChanged,
   BoardNotFound,
-  BoardReadFailed,
   BoardRequestInvalid,
   BoardWriteForbidden,
-  describeForgejoError,
   type ForgejoError,
   ForgejoForbidden,
-  ForgejoMovePartlyApplied,
-  OffBoard,
   PageBudgetExhausted,
-  PlanChanged,
 } from "./errors.ts"
 import {
   type AccessToken,
@@ -67,16 +57,7 @@ import {
   type ForgejoRepoIssue,
   labelHexColor,
 } from "./forgejo/schemas.ts"
-import {
-  type PlanIssue,
-  PlanStore,
-  placeBounds,
-  placementRank,
-  planKey,
-  type RankedNeighbour,
-  type StoredPlan,
-  toRepoId,
-} from "./plan-store.ts"
+import { type PlanIssue, PlanStore, planKey, type StoredPlan, toRepoId } from "./plan-store.ts"
 
 export class BoardConfig extends Context.Service<BoardConfig, BoardSettings>()(
   "tabulo/BoardConfig",
@@ -84,7 +65,7 @@ export class BoardConfig extends Context.Service<BoardConfig, BoardSettings>()(
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const TODO = { _tag: "Todo", key: "todo", title: "Todo" } as const satisfies BoardColumn
-const DONE = { _tag: "Done", key: "done", title: "Done" } as const satisfies BoardColumn
+export const DONE = { _tag: "Done", key: "done", title: "Done" } as const satisfies BoardColumn
 
 const byName = new Intl.Collator("en").compare
 
@@ -190,13 +171,13 @@ export const cardKey = (org: string, repo: string, number: number) =>
   `${org}/${repo}#${number}`.toLowerCase()
 
 /** When the Done column's window starts, in epoch milliseconds: Done shows issues closed since. */
-const doneWindowStart = Effect.gen(function* () {
+export const doneWindowStart = Effect.gen(function* () {
   const settings = yield* BoardConfig
   return (yield* Clock.currentTimeMillis) - settings.doneDays * DAY_MS
 })
 
 /** Whether a board shows the issue: open, or closed since `windowStart`. */
-const shownSince = (windowStart: number) => (issue: ForgejoRepoIssue) =>
+export const shownSince = (windowStart: number) => (issue: ForgejoRepoIssue) =>
   issue.state === "open" || (issue.closed_at !== null && Date.parse(issue.closed_at) >= windowStart)
 
 /** The issue as a plan names it: its repository's Forgejo id, which a rename keeps, and its number. */
@@ -339,15 +320,6 @@ export const readShownIssue = (token: AccessToken, key: string) =>
     }
     return { key, issue, named: planIssueOf(issue) } satisfies ShownIssue
   })
-
-/** The shown issue with its rank among `plans`, a `plansOf` answer; undefined without a plan. */
-const rankedIn = (
-  plans: ReadonlyMap<string, StoredPlan>,
-  shown: ShownIssue,
-): RankedNeighbour | undefined => {
-  const plan = plans.get(planKey(shown.named))
-  return plan === undefined ? undefined : { key: shown.key, issue: shown.named, rank: plan.rank }
-}
 
 /** An organization or repository name that is safe to put in a Forgejo API path. */
 export const parseName = (what: string, value: string | undefined) =>
@@ -505,100 +477,6 @@ export const openBoard = (
 export type OpenedBoard = Effect.Success<ReturnType<typeof openBoard>>
 
 /**
- * The board a write names, opened as `openBoard` opens every view of it. An unknown board answers
- * BoardNotFound, and a viewer who is not a member of the organization BoardWriteForbidden with
- * `message`.
- */
-export const openBoardToWrite = (token: AccessToken, org: string, id: string, message: string) =>
-  Effect.gen(function* () {
-    const opened = yield* openBoard(token, { org, board: parseBoardId(id) })
-    if (!opened.viewerCanArrange) return yield* new BoardWriteForbidden({ message })
-    return opened
-  })
-
-/**
- * Refuses a write that `opened` no longer takes: one in a repository the board does not read, or,
- * given a column, one to a column the board hides. The client showed the board with them, so a
- * settings save changed it since.
- */
-export const boardTakes = (opened: OpenedBoard, repo: string, column?: BoardColumn) => {
-  if (!opened.board.repos.includes(repo.toLowerCase()))
-    return Effect.fail(new OffBoard({ what: repo }))
-  if (column !== undefined && opened.layout.hidden.has(column.key)) {
-    return Effect.fail(new OffBoard({ what: `the ${column.title} column` }))
-  }
-  return Effect.void
-}
-
-/** A list of planned cards that a write can name an end of: a column of the board, or its backlog. */
-export type PlannedList =
-  | { readonly _tag: "Column"; readonly column: string }
-  | { readonly _tag: "Backlog" }
-
-/**
- * The planned issue at `end` of `list` on the board, as the user reads the board now, leaving out
- * `moved`: in a column, the issues the board shows there, those closed within the Done window in
- * Done, whatever their sprint; in the backlog, the open issues whose plan is in no sprint. Null
- * when the list has no planned issue. A repository of the board whose listing fails or is cut
- * short answers BoardReadFailed, since the end may be among its issues; repositories the user
- * cannot read do not count.
- */
-export const plannedEnd = (
-  token: AccessToken,
-  org: string,
-  opened: OpenedBoard,
-  list: PlannedList,
-  end: "top" | "bottom",
-  moved: PlanIssue | null,
-) =>
-  Effect.gen(function* () {
-    const windowStart = yield* doneWindowStart
-    const inDone = list._tag === "Column" && list.column === DONE.key
-    const results = yield* readBoardRepos(
-      token,
-      org,
-      opened.board.repos,
-      inDone ? new Date(windowStart).toISOString() : null,
-      opened.listed,
-    )
-    const failed = results.find((result) => result._tag === "Failed")
-    if (failed !== undefined) {
-      return yield* new BoardReadFailed({ repo: failed.name, message: failed.message })
-    }
-    const shown = shownSince(windowStart)
-    const inList = (issue: ForgejoRepoIssue) =>
-      list._tag === "Backlog"
-        ? issue.state === "open"
-        : shown(issue) && opened.layout.columnOf(issue) === list.column
-    const movedKey = moved === null ? null : planKey(moved)
-    const listed = results.flatMap((result) =>
-      result._tag === "Loaded"
-        ? result.issues.filter(inList).flatMap((issue) => {
-            const named = planIssueOf(issue)
-            return planKey(named) === movedKey
-              ? []
-              : [{ key: cardKey(org, result.repo.name, issue.number), issue: named }]
-          })
-        : [],
-    )
-    const plans = yield* PlanStore.use((store) =>
-      store.plansOf(
-        org,
-        listed.map(({ issue }) => issue),
-      ),
-    )
-    const planned = listed
-      .flatMap((each): Array<RankedNeighbour> => {
-        const plan = plans.get(planKey(each.issue))
-        return plan === undefined || (list._tag === "Backlog" && plan.sprint !== null)
-          ? []
-          : [{ ...each, rank: plan.rank }]
-      })
-      .sort(compareRanks)
-    return (end === "top" ? planned[0] : planned.at(-1)) ?? null
-  })
-
-/**
  * What an answer says about the board's repositories: the ones the user can read by name, how
  * many they cannot, and the ones that failed.
  */
@@ -656,346 +534,8 @@ export const loadBoard = (
  * repository label's id. A repository label with the same name shadows an organization label,
  * and Forgejo then removes nothing.
  */
-const labelIdentifier = (orgLabels: ReadonlyArray<ForgejoLabel>, label: ForgejoLabel) =>
+export const labelIdentifier = (orgLabels: ReadonlyArray<ForgejoLabel>, label: ForgejoLabel) =>
   orgLabels.some((orgLabel) => orgLabel.id === label.id) ? label.name : String(label.id)
-
-/** One Forgejo write of a move, given the issue as the previous write left it. */
-type IssueWrite = (
-  issue: ForgejoRepoIssue,
-) => Effect.Effect<ForgejoRepoIssue, ForgejoError | ForgejoMovePartlyApplied, ForgejoClient>
-
-/** A step that runs after a write Forgejo already applied: its failure leaves the move half done. */
-const afterApplied = <A, R>(step: Effect.Effect<A, ForgejoError, R>) =>
-  step.pipe(
-    Effect.mapError(
-      (error) => new ForgejoMovePartlyApplied({ reason: describeForgejoError(error) }),
-    ),
-  )
-
-/**
- * The Forgejo writes that put the issue in `target`. Labels are added or removed one at a time,
- * never replaced as a set, so labels changed in Forgejo since Tabulo read the issue survive.
- */
-const columnWrites = (
-  token: AccessToken,
-  layout: BoardLayout,
-  orgLabels: ReadonlyArray<ForgejoLabel>,
-  repo: RepoRef,
-  issue: ForgejoRepoIssue,
-  target: BoardColumn,
-): ReadonlyArray<IssueWrite> => {
-  const setState =
-    (state: "open" | "closed"): IssueWrite =>
-    (current) =>
-      ForgejoClient.use((forgejo) => forgejo.setIssueState(token, repo, current.number, state))
-  const readBack = (number: number) =>
-    ForgejoClient.use((forgejo) => forgejo.issue(token, repo, number))
-  const remove = (number: number, label: ForgejoLabel) =>
-    ForgejoClient.use((forgejo) =>
-      forgejo.removeIssueLabel(token, repo, number, labelIdentifier(orgLabels, label)),
-    )
-  // Forgejo answers 204 even when a repository label of the same name shadows the organization's
-  // and nothing is removed, so the issue is read back, and a label still there is a refusal.
-  const removeColumnLabel =
-    (label: ForgejoLabel): IssueWrite =>
-    (current) =>
-      remove(current.number, label).pipe(
-        Effect.andThen(afterApplied(readBack(current.number))),
-        Effect.flatMap((after) =>
-          after.labels.some((other) => other.id === label.id)
-            ? Effect.fail(new ForgejoForbidden())
-            : Effect.succeed(after),
-        ),
-      )
-  // Adding a status label makes Forgejo drop the others only in its exclusive scope; a
-  // repository's non-exclusive label with a column's name stays and is removed here.
-  const addColumnLabel =
-    (label: BoardLabel): IssueWrite =>
-    (current) =>
-      ForgejoClient.use((forgejo) =>
-        forgejo.addIssueLabels(token, repo, current.number, [label.id]),
-      ).pipe(
-        Effect.flatMap((labels) => {
-          const leftovers = labels.filter(
-            (other) => layout.isColumnLabel(other) && other.name !== label.name,
-          )
-          return leftovers.length === 0
-            ? Effect.succeed({ ...current, labels })
-            : afterApplied(
-                Effect.forEach(leftovers, (other) => remove(current.number, other), {
-                  discard: true,
-                }).pipe(Effect.andThen(readBack(current.number))),
-              )
-        }),
-      )
-  if (target._tag === "Done") return [setState("closed")]
-  const labelWrites: ReadonlyArray<IssueWrite> =
-    layout.labelColumnOf(issue) === target.key
-      ? []
-      : target._tag === "Status"
-        ? [addColumnLabel(target.label)]
-        : issue.labels.filter(layout.isColumnLabel).map(removeColumnLabel)
-  return issue.state === "closed" ? [...labelWrites, setState("open")] : labelWrites
-}
-
-/**
- * Runs the writes in order and returns the issue as the last one left it. A failure after an
- * earlier write succeeded becomes ForgejoMovePartlyApplied, because Forgejo keeps that write.
- */
-const applyWrites = (issue: ForgejoRepoIssue, writes: ReadonlyArray<IssueWrite>) =>
-  Effect.gen(function* () {
-    let current = issue
-    for (const [index, write] of writes.entries()) {
-      current = yield* index === 0
-        ? write(current)
-        : write(current).pipe(
-            Effect.mapError((error) =>
-              error._tag === "ForgejoMovePartlyApplied"
-                ? error
-                : new ForgejoMovePartlyApplied({ reason: describeForgejoError(error) }),
-            ),
-          )
-    }
-    return current
-  })
-
-/**
- * Moves a card on the board the request names, as the user who owns `token`: changes the issue's
- * state and status label in Forgejo when the column changes, then places its plan in the
- * organization's one order, in the sprint it is in. Between two planned cards, it goes directly
- * after `afterKey` or before `beforeKey`. At an end, it goes before the first or after the last
- * planned card the board shows in the column as the server reads it now. At a rank, it goes where
- * the rank sorts among the other plans, as Undo puts a card back. A refused placement answers the
- * plan as stored. Only organization members may arrange cards, never those of an archived
- * repository, and only on a board that reads the card's repository and shows the column;
- * Forgejo decides each issue write. Every check comes before the first write, and no plan is
- * stored if a Forgejo write fails. The answer says where the card was, which Undo puts it back to.
- */
-export const moveCard = (token: AccessToken, login: string, request: MoveCardRequest) =>
-  Effect.gen(function* () {
-    const org = yield* parseName("org", request.org)
-    const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
-    const movedKey = cardKey(org, repoRef.name, request.number)
-    const place = yield* parsePlace(org, movedKey, request.place)
-
-    const forgejo = yield* ForgejoClient
-    const opened = yield* openBoardToWrite(
-      token,
-      org,
-      request.board,
-      `Only members of ${org} can arrange its board`,
-    )
-    const { layout, orgLabels } = opened
-    const neighbour = (key: string | null) =>
-      key === null ? Effect.succeed(null) : readShownIssue(token, key)
-    const between = place._tag === "Between" ? place : { afterKey: null, beforeKey: null }
-    const [repo, issue, after, before] = yield* Effect.all(
-      [
-        forgejo.repo(token, repoRef),
-        forgejo.issue(token, repoRef, request.number),
-        neighbour(between.afterKey),
-        neighbour(between.beforeKey),
-      ],
-      { concurrency: "unbounded" },
-    )
-    if (issue.pull_request != null) {
-      return yield* new BoardRequestInvalid({ message: "Pull requests are not on the board" })
-    }
-    if (repo.archived) {
-      return yield* new BoardWriteForbidden({
-        message: `${repo.full_name} is archived, so its issues cannot be moved`,
-      })
-    }
-    const target = layout.column(request.toColumn)
-    if (target === undefined) {
-      return yield* new BoardRequestInvalid({ message: `There is no column ${request.toColumn}` })
-    }
-    yield* boardTakes(opened, repoRef.name, target)
-    // A repository renamed or transferred since is no longer on the board under its name.
-    if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
-      return yield* new OffBoard({ what: request.repo })
-    }
-    // A card that left the column the client saw was moved by someone else; acting on the
-    // stale view would undo their status change in Forgejo. An issue of another repository than
-    // the one read means a rename moved the name between the two reads.
-    if (issue.repository.id !== repo.id || layout.columnOf(issue) !== request.fromColumn) {
-      return yield* new BoardChanged()
-    }
-    // A neighbour the user cannot read answers as one in another column, so the answer does not
-    // tell which issues of a repository they cannot read exist.
-    if (after === undefined || before === undefined) return yield* new BoardChanged()
-    const inTarget = (shown: ShownIssue | null) =>
-      shown === null || layout.columnOf(shown.issue) === target.key
-    if (!inTarget(after) || !inTarget(before)) return yield* new BoardChanged()
-
-    const named = planIssueOf(issue)
-    const store = yield* PlanStore
-    const end =
-      place._tag === "End"
-        ? yield* plannedEnd(
-            token,
-            org,
-            opened,
-            { _tag: "Column", column: target.key },
-            place.end,
-            named,
-          )
-        : null
-    const plans = yield* store.plansOf(
-      org,
-      [named, after?.named, before?.named].filter((each) => each !== undefined),
-    )
-    const current = plans.get(planKey(named))
-    const { lower, upper } = placeBounds(place, end, { after, before }, (shown) =>
-      rankedIn(plans, shown),
-    )
-    if (lower === undefined || upper === undefined) return yield* new BoardChanged()
-    const rank = yield* placementRank(org, named, {
-      lower,
-      upper,
-      at: place._tag === "Rank" ? place.rank : null,
-      current: current?.rank ?? null,
-    })
-    if (rank === undefined) return yield* new BoardChanged()
-
-    // Forgejo removes a label by name, and a repository label of the same name wins over the
-    // organization's, so removing the organization's status label would remove nothing, or the
-    // repository's label instead. Such a move to Todo is refused before anything is written.
-    if (target._tag === "Todo" && layout.columnOf(issue) !== target.key) {
-      const orgColumnLabels = issue.labels.filter(
-        (label) => layout.isColumnLabel(label) && orgLabels.some((org) => org.id === label.id),
-      )
-      if (orgColumnLabels.length > 0) {
-        const repoLabels = yield* forgejo.repoLabels(token, repoRef)
-        const shadowed = orgColumnLabels.find((label) =>
-          repoLabels.some((own) => own.name === label.name),
-        )
-        if (shadowed !== undefined) {
-          return yield* new BoardWriteForbidden({
-            message: `${repo.full_name} has its own label named ${shadowed.name}, which hides the organization's, so Tabulo cannot remove it. Rename one of them in Forgejo`,
-          })
-        }
-      }
-    }
-
-    const moved =
-      layout.columnOf(issue) === target.key
-        ? issue
-        : yield* applyWrites(issue, columnWrites(token, layout, orgLabels, repoRef, issue, target))
-    // Forgejo can leave a label in place without an error; a card answered in a column the
-    // issue is not in would show there until the next board read.
-    if (layout.columnOf(moved) !== target.key) {
-      // Only column labels count: someone may have changed other labels meanwhile.
-      const labelsOf = (candidate: ForgejoRepoIssue) =>
-        candidate.labels
-          .filter(layout.isColumnLabel)
-          .map((label) => label.id)
-          .sort()
-          .join(",")
-      return yield* moved.state === issue.state && labelsOf(moved) === labelsOf(issue)
-        ? new ForgejoForbidden()
-        : new ForgejoMovePartlyApplied({
-            reason: `the issue is still in ${layout.column(layout.columnOf(moved))?.title ?? "another column"}`,
-          })
-    }
-
-    // A move never changes the sprint: it places the plan in the one it is in. A placement the
-    // statement refuses means the plan changed since it was read, so the answer reads it again.
-    const sprint = current?.sprint ?? null
-    const saved = yield* Effect.exit(
-      store.place(org, named, { from: sprint, to: sprint, rank }, login).pipe(
-        Effect.map((plan) => ({ plan, stored: true })),
-        Effect.catchTag("PlanChanged", () =>
-          Effect.map(store.plansOf(org, [named]), (plans) => ({
-            plan: plans.get(planKey(named)),
-            stored: false,
-          })),
-        ),
-      ),
-    )
-    if (Exit.isFailure(saved)) console.error(`Storing the plan of ${movedKey} failed`, saved.cause)
-    const { plan, stored } = Exit.isSuccess(saved) ? saved.value : { plan: current, stored: false }
-    return {
-      card: {
-        ...toBoardCard(layout, org, repo, moved),
-        plan: plan === undefined ? null : toCardPlan(plan),
-      },
-      orderSaved: stored,
-      was: { column: layout.columnOf(issue), rank: current?.rank ?? null },
-    } satisfies MoveCardResult
-  })
-
-/**
- * Creates an issue in a column of the board the request names, as the user who owns `token`, then
- * gives it a plan ranked directly before the first planned card the board shows in the column as
- * the server reads it now, so it shows first there, or after every plan when the column has none.
- * Only organization members may add cards, never to an archived repository, and only on a board
- * that reads the repository and shows the column. Every check, and the read of the column's top,
- * comes before Forgejo creates the issue. Forgejo drops the status label when the user cannot
- * write the repository's issues, and the card then lands in Todo, after every plan.
- */
-export const createCard = (token: AccessToken, login: string, request: CreateCardRequest) =>
-  Effect.gen(function* () {
-    const org = yield* parseName("org", request.org)
-    const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
-    const forgejo = yield* ForgejoClient
-    const opened = yield* openBoardToWrite(
-      token,
-      org,
-      request.board,
-      `Only members of ${org} can add cards to its board`,
-    )
-    const repo = yield* forgejo.repo(token, repoRef)
-    if (repo.archived) {
-      return yield* new BoardWriteForbidden({
-        message: `${repo.full_name} is archived, so it takes no new issues`,
-      })
-    }
-    if (request.column === DONE.key) {
-      return yield* new BoardRequestInvalid({ message: "A new card cannot start in Done" })
-    }
-    // Todo and Done always exist, so an unknown column is a status label removed since the
-    // user's board was loaded.
-    const column = opened.layout.column(request.column)
-    if (column === undefined) return yield* new BoardChanged()
-    // A repository renamed or transferred since is no longer on the board under its name.
-    if (repo.full_name.toLowerCase() !== `${org}/${repoRef.name}`) {
-      return yield* new OffBoard({ what: request.repo })
-    }
-    yield* boardTakes(opened, repoRef.name, column)
-    const top = yield* plannedEnd(
-      token,
-      org,
-      opened,
-      { _tag: "Column", column: column.key },
-      "top",
-      null,
-    )
-
-    const store = yield* PlanStore
-    const created = yield* forgejo.createIssue(token, repoRef, {
-      title: request.title,
-      labelIds: column._tag === "Status" ? [column.label.id] : [],
-    })
-    const card = toBoardCard(opened.layout, org, repo, created)
-    const named = planIssueOf(created)
-    const saved = yield* Effect.exit(
-      Effect.gen(function* () {
-        const rank = yield* placementRank(org, named, {
-          lower: null,
-          upper: card.column === column.key ? top : null,
-          current: null,
-        })
-        if (rank === undefined) return yield* new PlanChanged()
-        return yield* store.place(org, named, { from: null, to: null, rank }, login)
-      }),
-    )
-    if (Exit.isFailure(saved)) console.error(`Storing the plan of ${card.key} failed`, saved.cause)
-    return {
-      card: { ...card, plan: Exit.isSuccess(saved) ? toCardPlan(saved.value) : null },
-      orderSaved: Exit.isSuccess(saved),
-    } satisfies CreateCardResult
-  })
 
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
