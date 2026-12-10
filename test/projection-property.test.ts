@@ -308,6 +308,9 @@ const SEEDS = [
   // A page that opened while writes waited showed the read the cache kept, which predates someone
   // else's close, and a later read took the closed issue off every page.
   15055454,
+  // A board deleted by someone else let go of the only read that showed an issue closed, which
+  // showed again where an older read had it until a read showed it in Done.
+  15812314,
 ]
 /** The rolls that make an event of a kind happen, for the events that follow another. */
 const ROLL = {
@@ -740,6 +743,17 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
       [...(before.get(key) ?? [])].some((facts) => !after.get(key)?.has(facts)),
     )
   }
+
+  /**
+   * The issues an event may move besides `except`: those someone else changed that no read has
+   * brought; those a read showed gone, which show again as an older read has them once the pages
+   * let go of that read, as with a deleted board, until a read shows where they went; and those
+   * whose facts the pages let go of (`forgottenSince`).
+   */
+  const mayMove = (
+    except: ReadonlySet<string>,
+    factsBefore: ReadonlyMap<string, ReadonlySet<string>>,
+  ) => new Set([...except, ...foreign, ...missing, ...forgottenSince(factsBefore)])
 
   /**
    * Whether `key` is the issue of a write, on its way when `write` was made, that ended without
@@ -1763,7 +1777,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     const after = client.views()
     expectAgreement(after, `event ${event}`)
     if (except !== null) {
-      const exempt = new Set([...except, ...foreign, ...forgottenSince(factsBefore)])
+      const exempt = mayMove(except, factsBefore)
       expectUnchanged(
         before,
         sequences(after),
@@ -1786,7 +1800,7 @@ const run = async (seed: number, corrupt: boolean): Promise<Transcript> => {
     const { except } = await endTurn("step")
     expectAgreement(client.views(), `event ${event}`)
     if (except !== null) {
-      const exempt = new Set([...except, ...foreign, ...forgottenSince(factsBefore)])
+      const exempt = mayMove(except, factsBefore)
       expectUnchanged(
         before,
         sequences(client.views()),
