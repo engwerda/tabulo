@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { claimStorage, forgetUserData } from "../src/client/stored-data.ts"
+import { browserStorage, claimStorage, forgetUserData } from "../src/client/stored-data.ts"
 
 const memoryStorage = (entries: Record<string, string>) => {
   const items = new Map(Object.entries(entries))
@@ -71,5 +71,41 @@ describe("browser storage", () => {
       "tabulo.returnTo": "/board/acme",
       "another-app": "kept",
     })
+  })
+})
+
+describe("the page's storage", () => {
+  const browser = globalThis as { sessionStorage?: unknown }
+
+  it("reads and writes keys, and removes a key written as null", () => {
+    const storage = memoryStorage({})
+    browser.sessionStorage = storage
+    const session = browserStorage("sessionStorage")
+
+    session.write("tabulo.a", "1")
+    session.write("tabulo.b", "2")
+    session.write("tabulo.b", null)
+
+    expect(session.read("tabulo.a")).toBe("1")
+    expect(storage.entries()).toEqual({ "tabulo.a": "1" })
+    delete browser.sessionStorage
+  })
+
+  it("reads nothing and writes nothing where storage is missing or refuses", () => {
+    const session = browserStorage("sessionStorage")
+    expect(session.read("tabulo.a")).toBeNull()
+    session.write("tabulo.a", "1")
+
+    browser.sessionStorage = {
+      getItem: () => {
+        throw new Error("SecurityError")
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError")
+      },
+    }
+    expect(session.read("tabulo.a")).toBeNull()
+    expect(() => session.write("tabulo.a", "1")).not.toThrow()
+    delete browser.sessionStorage
   })
 })

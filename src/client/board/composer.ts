@@ -1,7 +1,7 @@
 import type { Board } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
-import type { KeyValueStorage } from "../stored-data.ts"
+import { browserStorage } from "../stored-data.ts"
 import { drafts, titleDraftKey } from "./drafts.ts"
 import type { CreateWrite } from "./writes.ts"
 
@@ -172,8 +172,7 @@ export const editOnBoard = (
   return { _tag: "Open", column: asked.column, repo: asked.repo }
 }
 
-// Not `window.localStorage`: the tests run in a worker, which has no window.
-const storage = () => (globalThis as { readonly localStorage?: KeyValueStorage }).localStorage
+const local = browserStorage("localStorage")
 const repoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase()}`
 
 /**
@@ -181,18 +180,8 @@ const repoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase(
  * composers offer first. Remembering it is a convenience: storage can be missing or refuse writes.
  */
 export const rememberedComposerRepo = {
-  read: (org: string) => {
-    try {
-      return storage()?.getItem(repoKey(org)) ?? null
-    } catch {
-      return null
-    }
-  },
-  write: (org: string, repo: string) => {
-    try {
-      storage()?.setItem(repoKey(org), repo)
-    } catch {}
-  },
+  read: (org: string) => local.read(repoKey(org)),
+  write: (org: string, repo: string) => local.write(repoKey(org), repo),
 }
 
 /**

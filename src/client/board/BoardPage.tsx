@@ -30,6 +30,7 @@ import {
   type OrgViewParams,
 } from "../scope/views.ts"
 import { useViewer } from "../session.ts"
+import { browserStorage } from "../stored-data.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { ColumnsIcon, PlusIcon, SearchIcon } from "../ui/icons.tsx"
@@ -132,22 +133,7 @@ const CARD_PARAM = "card"
 
 const COLUMN_ORDER_TOAST = "columns"
 
-// Remembering choices is a convenience: storage can be missing or refuse writes.
-const storage = {
-  read: (key: string) => {
-    try {
-      return window.localStorage.getItem(key)
-    } catch {
-      return null
-    }
-  },
-  write: (key: string, value: string | null) => {
-    try {
-      if (value === null) window.localStorage.removeItem(key)
-      else window.localStorage.setItem(key, value)
-    } catch {}
-  },
-}
+const storage = browserStorage("localStorage")
 
 const collapsedKeyBeforeBoards = (org: string) => `tabulo.board.collapsed.${org.toLowerCase()}`
 const collapsedKey = (org: string, board: string) =>
