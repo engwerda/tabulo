@@ -497,15 +497,33 @@ export const sentEstimate = ({ org, repo, number, points }: PointsWrite): SetPoi
  * What Retry of a failed estimate makes again: the same estimate of the same issue. It goes once no
  * write is pending, and puts the issue in the backlog (`fromNew`) as the boards and plans show the
  * issue then (`shown`), since a placement or move saved after the failure may have planned it; as
- * the failed estimate saw it when none shows it.
+ * the failed estimate saw it when none shows it. It makes nothing when the server saved a later
+ * estimate of the issue since the failed one failed (`savedSince`, the estimates saved since then),
+ * which the same points sent again would undo (`EstimateOvertaken`).
  */
 export const retryEstimate = (
   { _tag, ...estimate }: PointsWrite,
   shown: Pick<BoardCard, "plan"> | undefined,
-): IssueEstimate => ({
-  ...estimate,
-  fromNew: shown === undefined ? estimate.fromNew : shown.plan === null,
-})
+  savedSince: ReadonlyArray<PointsWrite>,
+): IssueEstimate | EstimateOvertaken => {
+  const later = savedSince.findLast((saved) => saved.key === estimate.key)
+  if (later !== undefined) return new EstimateOvertaken(later)
+  return { ...estimate, fromNew: shown === undefined ? estimate.fromNew : shown.plan === null }
+}
+
+/**
+ * Why Retry of a failed estimate sent nothing: the server saved a later estimate of the issue since
+ * it failed, which the member set last.
+ */
+export class EstimateOvertaken extends Error {
+  /** The later estimate the server saved. */
+  readonly later: PointsWrite
+
+  constructor(later: PointsWrite) {
+    super("A later estimate of the issue was saved")
+    this.later = later
+  }
+}
 
 /**
  * Whether a later estimate of the same issue is on its way, so that one decides its points and a

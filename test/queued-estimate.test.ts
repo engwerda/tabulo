@@ -1,7 +1,16 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { columnCards } from "../src/client/board/board-view.ts"
-import { estimatedAgain, NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
+import {
+  EstimateOvertaken,
+  estimatedAgain,
+  itemEstimate,
+  madeEstimate,
+  NeighbourNotSaved,
+  notSavedBeside,
+  type PointsWrite,
+  retryEstimate,
+} from "../src/client/board/writes.ts"
 import { dropNeighbours, dropPlace, planLists, planQueryKey } from "../src/client/plan/plan-view.ts"
 import type { Board, Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -76,6 +85,44 @@ const pointsOf = (plan: Plan | undefined) =>
   )
 
 const fulfilled = { status: "fulfilled" }
+
+const PLANNED = { rank: "a1", sprint: null, points: 3, epic: null }
+
+describe("retryEstimate", () => {
+  const estimateOf = (number: number, points: number | null, fromNew = false): PointsWrite =>
+    madeEstimate(
+      itemEstimate(
+        "acme",
+        { key: `acme/api#${number}`, repo: "api", number, plan: fromNew ? null : PLANNED },
+        points,
+      ),
+    )
+  const failed = estimateOf(1, 13)
+
+  it("makes the failed estimate again, putting the issue in the backlog as the pages show it", () => {
+    expect(retryEstimate(failed, { plan: null }, [])).toEqual({
+      org: "acme",
+      key: "acme/api#1",
+      repo: "api",
+      number: 1,
+      points: 13,
+      fromNew: true,
+    })
+    expect(retryEstimate(failed, undefined, [])).toMatchObject({ points: 13, fromNew: false })
+  })
+
+  it("makes nothing once a later estimate of the issue was saved, which it would undo", () => {
+    const later = estimateOf(1, 8)
+    const cleared = estimateOf(1, null)
+    const overtaken = retryEstimate(failed, { plan: PLANNED }, [estimateOf(2, 5), later, cleared])
+    expect(overtaken).toBeInstanceOf(EstimateOvertaken)
+    expect((overtaken as EstimateOvertaken).later).toBe(cleared)
+    // Another issue's estimate saved since changes nothing.
+    expect(retryEstimate(failed, { plan: PLANNED }, [estimateOf(2, 5)])).toMatchObject({
+      points: 13,
+    })
+  })
+})
 
 describe("an estimate on its way", () => {
   it("shows a New issue last in the backlog and in its column at once, where the server puts it", async () => {
@@ -425,6 +472,26 @@ describe("a failed estimate", () => {
     expect(await client.step()).toMatchObject(fulfilled)
 
     expect(listsOf(await client.fetchPlan("default")).backlog).toEqual(["api#1", "api#3"])
+  })
+
+  it("sends nothing with Retry once a later estimate of the issue was saved, which it would undo", async () => {
+    const client = await session([1])
+    const failed = client.estimate("default", "acme/api#1", 13)
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    const later = client.estimate("default", "acme/api#1", 8)
+
+    // Retry waits while the later estimate is on its way, then finds it saved.
+    expect(client.retry(failed)).toBeUndefined()
+    expect(await client.step()).toMatchObject(fulfilled)
+    const again = client.retry(failed)
+
+    expect(again).toBeInstanceOf(EstimateOvertaken)
+    expect((again as EstimateOvertaken).later).toBe(later)
+    expect(client.queued()).toEqual([])
+    expect(client.sent.map(({ body }) => body)).toEqual([
+      { org: "acme", repo: "api", number: 1, points: 8 },
+    ])
+    expect(pointsOf(await client.fetchPlan("default"))).toMatchObject({ "api#1": 8 })
   })
 
   it("goes again with Retry from what it named, and the server plans the issue", async () => {

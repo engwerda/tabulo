@@ -30,6 +30,7 @@ import {
 import { shownIssue } from "../board/projection.ts"
 import { useOrgViews } from "../board/use-org-views.ts"
 import {
+  EstimateOvertaken,
   estimatedAgain,
   type IssueEstimate,
   type IssuePlacement,
@@ -94,10 +95,19 @@ const LANDED_MS = 1600
 const failedNotices = new Map<string, () => void>()
 
 /**
- * Notices that an estimate failed, by card key. A later estimate of the issue takes its notice back
- * once the server stores it.
+ * A failed estimate's notice, or the notice its Retry shows while it waits, and the estimates of
+ * its issue that the server saved since it failed, which Retry would undo (`retryEstimate`).
  */
-const failedEstimates = new Map<string, () => void>()
+type FailedEstimate = {
+  readonly savedSince: Array<PointsWrite>
+  dismiss: () => void
+}
+
+/**
+ * The notice of each failed estimate, by card key. A later estimate of the issue takes it back,
+ * and its Retry with it, once the server stores it.
+ */
+const failedEstimates = new Map<string, FailedEstimate>()
 
 /** The toast key of an issue: a newer toast about it replaces an older one. */
 const aboutIssue = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
@@ -380,7 +390,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // issue puts it in the backlog, and a placement beside it may follow.
     ...pointsWrites(org, setPoints),
     onSuccess: (result, write) => {
-      failedEstimates.get(write.key)?.()
+      const failure = failedEstimates.get(write.key)
+      failure?.savedSince.push(write)
+      failure?.dismiss()
       failedEstimates.delete(write.key)
       storePlan(queryClient, org, result)
       // A later estimate of the same issue on its way decides its points, and says how it went.
@@ -407,20 +419,19 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       const refused = error instanceof RequestFailed && error.status < 500
       const stays =
         write.fromNew && write.points !== null ? "It stays New." : "It keeps the estimate it had."
-      failedEstimates.set(
-        write.key,
-        toast({
-          tone: refused ? "warning" : "error",
-          title: <>Could not save the estimate of {name}</>,
-          detail: `${sentence(error.message)} ${stays}`,
-          key: `${aboutIssue(write)}:points`,
-          ...(refused
-            ? {}
-            : {
-                action: { label: "Retry", run: () => retryWhenSaved(write) },
-              }),
-        }),
-      )
+      const failure: FailedEstimate = { savedSince: [], dismiss: () => {} }
+      failure.dismiss = toast({
+        tone: refused ? "warning" : "error",
+        title: <>Could not save the estimate of {name}</>,
+        detail: `${sentence(error.message)} ${stays}`,
+        key: `${aboutIssue(write)}:points`,
+        ...(refused
+          ? {}
+          : {
+              action: { label: "Retry", run: () => retryWhenSaved(write, failure) },
+            }),
+      })
+      failedEstimates.set(write.key, failure)
     },
   })
 
@@ -443,16 +454,36 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   /**
    * Retry of a failed estimate. It goes only once no write of the organization is pending, so
    * whether it puts the issue in the backlog comes from how the pages show the issue once the
-   * writes before it ended (`retryEstimate`); until then a notice says so and offers it again.
+   * writes before it ended (`retryEstimate`); until then its notice says so and offers it again,
+   * and a later estimate of the issue that the server stores takes that notice back too. It sends
+   * nothing once such an estimate was saved, which it would undo, and says so.
    */
-  const retryWhenSaved = (write: PointsWrite) =>
+  const retryWhenSaved = (write: PointsWrite, failure: FailedEstimate) =>
     undoWhenSaved(
       queryClient,
       org,
-      () => sendEstimate(retryEstimate(write, shownIssue(orgViews(queryClient, org), write.key))),
+      () => {
+        const shown = shownIssue(orgViews(queryClient, org), write.key)
+        const again = retryEstimate(write, shown, failure.savedSince)
+        if (!(again instanceof EstimateOvertaken)) {
+          sendEstimate(again)
+          return
+        }
+        const { points } = again.later
+        toast({
+          tone: "info",
+          title: (
+            <>
+              <IssueRef repo={write.repo} number={write.number} /> keeps its later estimate
+            </>
+          ),
+          detail: `${points === null ? "Its estimate was cleared" : `${pointsLabel(points)} was saved`} after this one failed, so Retry sent nothing.`,
+          key: `${aboutIssue(write)}:points`,
+        })
+      },
       (again) => {
         const online = navigator.onLine
-        toast({
+        failure.dismiss = toast({
           tone: "info",
           title: online ? "The plan is still being saved" : "You are offline",
           detail: online
@@ -461,6 +492,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           key: `${aboutIssue(write)}:points`,
           action: { label: "Retry", run: again },
         })
+        failedEstimates.set(write.key, failure)
       },
     )
 

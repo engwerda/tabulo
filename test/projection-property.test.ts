@@ -12,6 +12,7 @@ import {
 } from "../src/client/board/board-view.ts"
 import { type OrgViews, project } from "../src/client/board/projection.ts"
 import {
+  EstimateOvertaken,
   type IssueMove,
   issueMove,
   MoveSkipped,
@@ -1818,9 +1819,19 @@ const run = async (seed: number, corrupt: boolean, estimates: boolean): Promise<
       const write = failedWrites.splice(random(failedWrites.length), 1)[0]
       if (write !== undefined) {
         const key = writtenKey(write)
-        const retried = made(() => client.retry(write))
+        // Retry of an estimate sends nothing once a later estimate of its issue was saved, which
+        // took the failed one's notice back.
+        let overtaken: EstimateOvertaken | undefined
+        const retried = made(() => {
+          const again = client.retry(write)
+          if (!(again instanceof EstimateOvertaken)) return again
+          overtaken = again
+          return undefined
+        })
         if (retried !== undefined) retryOf.set(retried, retryOf.get(write) ?? write)
-        if (retried === undefined) {
+        if (overtaken !== undefined) {
+          expect(writtenKey(overtaken.later), `event ${event}: Retry overtaken`).toBe(key)
+        } else if (retried === undefined) {
           // Retry of an Undo or an estimate waits, as Undo does, and its notice offers it again.
           failedWrites.push(write)
         } else {
