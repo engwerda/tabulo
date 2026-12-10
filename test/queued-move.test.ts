@@ -648,6 +648,38 @@ describe("a drop at the top of a column behind a new issue on its way", () => {
   })
 })
 
+describe("a read that started before a write was stored", () => {
+  it("is read again, so it does not show the write's card where it was", async () => {
+    const { client, order } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3)]),
+    ])
+    await order(["acme/api#1", "acme/api#2", "acme/api#3"])
+    await client.readBoard("default")
+    // Offline: api#3 goes to the top of Todo, then api#2 below it. The Plan page opens meanwhile.
+    client.drop("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      afterKey: null,
+      beforeKey: "acme/api#1",
+    })
+    client.drop("default", {
+      key: "acme/api#2",
+      toColumn: "todo",
+      afterKey: "acme/api#3",
+      beforeKey: "acme/api#1",
+    })
+    await client.open({ kind: "plan", board: "default" })
+    const seen = column(client.views().boards.get("default"))
+    expect(seen).toEqual(["api#3", "api#2", "api#1"])
+
+    // api#3's move is stored; then the plan's read lands.
+    expect(await client.step()).toMatchObject(fulfilled)
+    await client.land({ kind: "plan", board: "default" })
+    expect(column(client.views().boards.get("default"))).toEqual(seen)
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(seen)
+  })
+})
+
 describe("a second move of a card, made on another board", () => {
   it("starts where the first puts the card, and saves what the member saw", async () => {
     const { client, boardOver, order } = await session([

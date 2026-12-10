@@ -145,6 +145,7 @@ export const storeBoardCard = (queryClient: QueryClient, org: string, card: Boar
     withBoardCard(plan, card),
   )
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => withCard(board, card))
+  readAgainInFlight(queryClient, org)
 }
 
 /** Shows a placement's stored plan on every cached plan and board of the organization. */
@@ -155,6 +156,23 @@ export const storePlacement = (queryClient: QueryClient, org: string, result: Pl
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
     withCardPlan(board, result.key, result.plan),
   )
+  readAgainInFlight(queryClient, org)
+}
+
+/**
+ * Starts again every read of the organization's boards and plans in flight. Its answer may predate
+ * a write the server has just stored, and it would land as the newest read and show the write's
+ * issue where it was before. A read that no page shows is let go, and the last write's end reads
+ * its board or plan again.
+ */
+const readAgainInFlight = (queryClient: QueryClient, org: string) => {
+  const reading = queryClient
+    .getQueryCache()
+    .findAll({ queryKey: everyBoardQueryKey(org), fetchStatus: "fetching" })
+  for (const { queryKey } of reading) {
+    void queryClient.cancelQueries({ queryKey, exact: true })
+    void queryClient.refetchQueries({ queryKey, exact: true })
+  }
 }
 
 /**
@@ -235,6 +253,7 @@ export type BoardReads = {
  * reads, does not stop these. A read that fails leaves its board or plan as it was.
  */
 const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardReads) => {
+  readAgainInFlight(queryClient, org)
   const cache = queryClient.getQueryCache()
   const reading = [
     ...cache.findAll(everyBoardOnly(org)).map(({ queryKey }) => ({
