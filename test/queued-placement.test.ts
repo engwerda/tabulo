@@ -367,6 +367,118 @@ describe("a placement's Retry after placements of its issue made before it faile
   })
 })
 
+describe("a placement's Retry, which sends the placement that failed again as made", () => {
+  const firstEndings = {
+    refused: "the server refused the first",
+    failAtGateway: "a gateway failed the first before the worker",
+    lose: "the first was saved and its answer lost",
+  } as const
+  for (const firstEnding of ["refused", "failAtGateway", "lose"] as const) {
+    it(`offers none once the server refused the last of three placements after ${firstEndings[firstEnding]} and Tabulo said the second was not saved, and leaves another member's move`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const sa = (await addSprint(post, { name: "Sprint A" })).id
+      const sb = (await addSprint(post, { name: "Sprint B" })).id
+      const sc = (await addSprint(post, { name: "Sprint C" })).id
+      const sd = (await addSprint(post, { name: "Sprint D" })).id
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.readPlan("default")
+      const put = (toSprint: number) =>
+        client.place("default", { key: "acme/api#1", toSprint, target: BOTTOM })
+      put(sa)
+      put(sb)
+      const third = put(sc)
+      const grace = (fromSprint: number | null, toSprint: number | null) =>
+        post("/api/plan/place", sprintPlacement("api", 1, toSprint, { fromSprint }), cookies.grace)
+      if (firstEnding === "lose") {
+        expect(await client.lose()).toMatchObject({ status: "rejected" })
+        expect(client.lostAnswers.at(-1)?.status).toBe(200)
+        expect((await grace(sa, sd)).status).toBe(200)
+      } else {
+        expect((await grace(null, sd)).status).toBe(200)
+        const first = firstEnding === "refused" ? client.step() : client.failAtGateway()
+        expect(await first).toMatchObject({ status: "rejected" })
+      }
+      expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+      await refusedOnce(client)
+      expect((await grace(sd, sa)).status).toBe(200)
+      const rows = await planRows()
+
+      // Retry would name B, where grace never put api#1, and the server would refuse it again.
+      expect(client.retry(third)).toBeNull()
+      expect(client.queued()).toEqual([])
+      expect(await planRows()).toEqual(rows)
+      expect(await storedList(1)).toBe(sa)
+    })
+  }
+
+  for (const lost of [false, true]) {
+    it(`goes from the backlog the member's saved deletion returned the issue to${lost ? ", whose answer was lost," : ""} though the move there failed, and the server takes it`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      expect((await post("/api/plan/place", sprintPlacement("api", 1, a.id))).status).toBe(200)
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.readPlan("default")
+      const put = (toSprint: number | null) =>
+        client.place("default", { key: "acme/api#1", toSprint, target: BOTTOM })
+      put(null)
+      client.changeSprint("default", a.id, "SprintDelete")
+      const last = put(b.id)
+      expect(last.fromSprint).toBeNull()
+
+      expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+      if (lost) {
+        expect(await client.lose()).toMatchObject({ status: "rejected" })
+        expect(client.lostAnswers.at(-1)?.status).toBe(200)
+      } else {
+        expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      }
+      expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+      expect(await storedList(1)).toBeNull()
+
+      const retry = client.retry(last) as PlaceWrite
+      expect(retry.fromSprint).toBeNull()
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect(await storedList(1)).toBe(b.id)
+      await showsServer(client)
+    })
+  }
+
+  for (const ending of ["fail", "failAtGateway"] as const) {
+    it(`is sent once and refused, changing nothing, once ${ending === "fail" ? "Tabulo said" : "a gateway said before the worker"} that both placements failed`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      expect((await post("/api/plan/place", sprintPlacement("api", 2, null))).status).toBe(200)
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.readPlan("default")
+      const put = (toSprint: number) =>
+        client.place("default", { key: "acme/api#2", toSprint, target: BOTTOM })
+      put(a.id)
+      const onward = put(b.id)
+      expect(await client[ending]()).toMatchObject({ status: "rejected" })
+      expect(await client[ending]()).toMatchObject({ status: "rejected" })
+
+      // The page cannot tell where the server has api#2 without a read, so Retry goes as made.
+      const retry = client.retry(onward) as PlaceWrite
+      expect(retry.fromSprint).toBe(a.id)
+      await refusedOnce(client)
+      expect(await storedList(2)).toBeNull()
+      expect(client.retry(retry)).toBeNull()
+      await showsServer(client)
+    })
+  }
+})
+
 describe("a placement after the member's placement of its issue whose outcome the client does not know", () => {
   /**
    * ada's plan with api#2 in the backlog and two sprints, A and B, and her placements of api#2 into

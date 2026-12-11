@@ -22,6 +22,7 @@ import {
   type PlaceWrite,
   type PointsWrite,
   type SprintWrite,
+  sentPlacement,
   sprintSaving,
   undoMove,
   writtenKey,
@@ -2715,6 +2716,15 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
           return undefined
         })
         if (retried !== undefined) retryOf.set(retried, retryOf.get(write) ?? write)
+        // A placement's Retry sends the request the failed placement sent, never another.
+        if (retried?._tag === "Place") {
+          expect(
+            [...client.sent, ...client.failedRequests].flatMap(({ path, body }) =>
+              path === "/api/plan/place" ? [body] : [],
+            ),
+            `event ${event}: Retry of a placement`,
+          ).toContainEqual(sentPlacement(retried, new Map()))
+        }
         if (offersNone) {
           count("retry offers none")
         } else if (overtaken !== undefined) {

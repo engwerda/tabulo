@@ -660,25 +660,21 @@ later placement of the same issue is on its way, which decides where the issue e
 placement takes back an earlier notice that its issue did not move, on whichever board's plan either
 was made.
 
-A placement's Retry goes from where the server has the issue, as far as the page can tell. The page
-showed the issue in the list the placement names, and a placement of the member's on its way may
-have put it there. When that one failed, Tabulo said of it and of this one that it was not saved, as
-a refusal or Tabulo's own error before its write, and the server did not refuse that one because it
-found the issue elsewhere (`plan_changed`), neither moved the issue, so one notice says both, this
-one's reason first when the two differ, such as "Could not move api#2 to Sprint 2. The plan changed
-since it was loaded. Its move to Sprint 1 was not saved: Forgejo did not answer.", and its Retry
-goes from the list that one named, or from the list the first named of the placements that put the
-issue there in turn and failed so. Otherwise Retry goes from the list the placement named, as the
-member made it, since it or the one that put the issue there may have been saved, or that one found
-the issue elsewhere, where someone else may have put it. When that one got no answer from Tabulo,
-the notice says it may not have been saved after the placement's own reason, such as "Forgejo did
-not answer. Its move to Sprint 1 may not have been saved."
-Either Retry names a list the page showed the issue in, and the server refuses it when the issue is
-in another. A placement the server refused with `plan_changed` offers no Retry as made, since it
-would be refused again, and neither does one refused for its board, repository, closed issue, or
-deleted sprint. A Retry into or out of a sprint that the plans no longer list, as once someone
-deleted it, is not offered, and when the sprint goes after the notice showed, Retry sends nothing
-and says so.
+A placement's Retry sends the placement that failed again, as the member made it: from the list the
+page showed the issue in, to the same place. Only the server knows where the issue is once another
+member may have moved it, so no other list is safe. When the member's placement on its way that put
+the issue in that list failed too, one notice says both, since a later placement of an issue
+silences the notice of the one before it: this one's reason first when the two differ, such as
+"Could not move api#2 to Sprint 2. The plan changed since it was loaded. Its move to Sprint 1 was
+not saved: Forgejo did not answer." When that one got no answer from Tabulo, the notice says it may
+not have been saved after the placement's own reason, such as "Forgejo did not answer. Its move to
+Sprint 1 may not have been saved."
+The server refuses a Retry when the issue is in another list than it names, as when the placement
+before it was not saved, and the member then places the issue again from where the page shows it. A
+placement the server refused with `plan_changed` offers no Retry, since it would be refused again,
+and neither does one refused for its board, repository, closed issue, or deleted sprint. A Retry
+into or out of a sprint that the plans no longer list, as once someone deleted it, is not offered,
+and when the sprint goes after the notice showed, Retry sends nothing and says so.
 
 A sprint's header names it, says whether it is active or planned, and gives its days, such as
 Dec 11 – 24, with the years only when they are not all this year's, and its days left, such as 13

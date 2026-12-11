@@ -507,7 +507,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     if (shown === undefined) throw new Error(`the plan of ${board} is not cached`)
     const made = planPlacement(shown, placement)
     if (made === undefined) throw new Error(`the placement of ${placement.key} does not fit`)
-    return enqueue(placements, madePlacement(made, writesAhead(queryClient, org), "plan"))
+    return enqueue(placements, madePlacement(made, writesAhead(queryClient, org)))
   }
 
   /**
@@ -541,7 +541,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       if (again === undefined || retryIntoGoneSprint(again, sprintListed(queryClient, org))) {
         return null
       }
-      return enqueue(placements, madePlacement(again, writesAhead(queryClient, org), "retry"))
+      return enqueue(placements, madePlacement(again, writesAhead(queryClient, org)))
     } else {
       const savedSince = estimateRetries.get(write)
       if (savedSince === undefined) throw new Error(`no Retry of ${writtenKey(write)} was offered`)

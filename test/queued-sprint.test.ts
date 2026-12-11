@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { orgQueue } from "../src/client/board/board-sync.ts"
-import type { PlaceWrite, SprintWrite } from "../src/client/board/writes.ts"
+import type { SprintWrite } from "../src/client/board/writes.ts"
 import {
   listsAdded,
   planLists,
@@ -89,11 +89,16 @@ describe("a placement made after the member's placement of its issue into anothe
     )
     expect(into.fromSprint).toBeNull()
     expect(back.fromSprint).toBe(sprint.id)
-    // The move into the sprint says nothing, since the move back decides; the move back's notice
-    // offers Retry from the backlog, where the move into the sprint found api#2.
+    // The move into the sprint says nothing, since the move back decides. The server would refuse
+    // the move back again, so its notice offers no Retry, and the member drags api#2 again from the
+    // backlog, where the page shows it.
     expect(client.retry(into)).toBeNull()
-    const retry = client.retry(back) as PlaceWrite
-    expect(retry.fromSprint).toBeNull()
+    expect(client.retry(back)).toBeNull()
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(listsOf(await client.fetchPlan("default"))?.backlog).toEqual(["api#2", "api#1", "api#3"])
   })
@@ -752,9 +757,10 @@ describe("a placement's turn", () => {
       ],
       backlog: ["api#1", "api#3"],
     })
-    // Its notice offers Retry from Sprint 1, where the failed move to the backlog found api#2.
-    const retry = client.retry(onward) as PlaceWrite
-    expect(retry.fromSprint).toBe(sprint.id)
+    // The server would refuse it again, so its notice offers no Retry, and the member drags api#2
+    // again from Sprint 1, where the page shows it.
+    expect(client.retry(onward)).toBeNull()
+    place(second.id)
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(listsOf(await client.fetchPlan("default"))).toEqual({
       sprints: [
@@ -1017,10 +1023,10 @@ describe("a placement's turn after a write whose outcome the client does not kno
     expect(listsOf(client.views().plans.get("default"))).toEqual(
       listsOf(await client.fetchPlan("default")),
     )
-    // The move to the backlog failed on its way after the saved move to Sprint 2, so Retry goes
-    // from Sprint 2, where that move found api#2.
-    const retry = client.retry(again) as PlaceWrite
-    expect(retry.fromSprint).toBe(second.id)
+    // The server would refuse it again, so its notice offers no Retry, and the member drags api#2
+    // again from Sprint 2, where the page shows it.
+    expect(client.retry(again)).toBeNull()
+    place(sprint.id)
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(listsOf(await client.fetchPlan("default"))).toEqual({
       sprints: [

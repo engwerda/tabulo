@@ -30,9 +30,9 @@ const SPRINT_GONE = "Someone deleted the sprint meanwhile, so Retry would change
 /**
  * What the Plan page says about a placement that was not saved, `outcome` as `placementOutcome`
  * says it ended, naming lists as the page shows `sprints`, with the Retry the outcome offers. When
- * placements of the issue that put it in the list it named failed (`run`), one notice says both:
- * its own reason, unless the first of them failed for the same, and that the first was not saved
- * and why, or that the one that put the issue there may not have been. A Retry into or out of a
+ * the member's placement that put the issue in the list it named failed too (`earlier`), whose own
+ * notice this one silences, one notice says both: its own reason, unless that one failed for the
+ * same, and that that one was not saved and why, or may not have been. A Retry into or out of a
  * sprint that the plans no longer list (`listed`) is not offered.
  */
 export const placementFailedNotice = (
@@ -49,7 +49,7 @@ export const placementFailedNotice = (
 
 /** What a placement's notice says, whether it offers Retry (`offered`) or withholds it (`withheld`). */
 const placementWording = (
-  { write, error, run }: PlacementOutcome,
+  { write, error, earlier }: PlacementOutcome,
   sprints: ReadonlyArray<Sprint>,
   offered: boolean,
   withheld: boolean,
@@ -96,8 +96,7 @@ const placementWording = (
     }
   }
   const after = withheld ? ` ${SPRINT_GONE}` : offered ? "" : ` ${READS_AGAIN}`
-  if (run !== undefined) {
-    const earlier = run._tag === "NotSaved" ? run.first : run.placement
+  if (earlier !== undefined) {
     const earlierAdding = earlier.write.shown.plan === null
     const earlierTarget = listName(sprints, earlier.write.placement.toSprint)
     const title = {
@@ -105,7 +104,7 @@ const placementWording = (
       issue,
       after: ` to ${target}`,
     }
-    if (run._tag === "MaybeSaved") {
+    if (!earlier.notSaved) {
       return {
         tone: offered ? "error" : "warning",
         title,

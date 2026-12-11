@@ -533,12 +533,12 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
    * can, and a refusal puts the issue back. Retry names its issue, so it goes whether or not the
    * plan lists it, and the server decides.
    */
-  const sendPlacement = (made: IssuePlacement, origin: "plan" | "retry" = "plan") => {
+  const sendPlacement = (made: IssuePlacement) => {
     const { repo, number } = made.shown
     if (!navigator.onLine) {
       offlineNotice(`${repo}#${number} takes its place in the plan once you are back online.`)
     }
-    place.mutate(madePlacement(made, writesAhead(queryClient, org), origin))
+    place.mutate(madePlacement(made, writesAhead(queryClient, org)))
   }
 
   /** Retry of a failed placement, which sends nothing once a sprint it names is gone. */
@@ -549,7 +549,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       })
       return
     }
-    sendPlacement(retry, "retry")
+    sendPlacement(retry)
   }
 
   /**

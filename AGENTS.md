@@ -171,21 +171,19 @@ major version.
   new issue, and an estimate rest on nothing, so they still go. A placement goes whatever list the
   member's writes before it left its issue in: it names the list the page showed the issue in
   (`fromSprint`), and the server refuses it with 409 `plan_changed` when the issue, or an issue it
-  was dropped beside, is in another list, so the client keeps no copy of where an issue is. A
-  placement keeps the member's placement on its way that put its issue in the list it names when
-  the member made it (`fromPlacement`), which links to the one before it in turn.
-  `placementOutcome` is the one rule for its Retry: when Tabulo said it was not saved
-  (`failedRequestAs`), from the list the first named of the failed placements it links to, back to
-  one saved, refused with `plan_changed`, or that may have been saved, unless that first was
-  refused with `plan_changed`; otherwise as made, or none after a `plan_changed`, a drop beside a
-  write not saved, or a refusal for the board, repository, closed issue, or deleted sprint.
-  `placementFailedNotice` in
-  `src/client/plan/place-notices.ts` takes that outcome, says why, and offers no Retry into or out
-  of a sprint that the cached plans no longer list (`retryIntoGoneSprint`, `sprintListed`). Every
-  other refusal is the server's, which is never sent again. A write dropped beside a new issue on
-  its way sends the number the server gave it, and so does its Retry after a failure (`retryMove`,
-  `placementOutcome`), which the page makes as the write fails, since the queue lets go of that
-  number once no write is pending.
+  was dropped beside, is in another list, so the client keeps no copy of where an issue is.
+  `placementOutcome` is the one rule for its Retry, which sends the placement that failed again as
+  made, or nothing: none after a `plan_changed`, a drop beside a write not saved, or a refusal for
+  the board, repository, closed issue, or deleted sprint. No other list is safe, since only the
+  server knows where the issue is. A placement keeps the member's last placement of its issue on
+  its way when it was made, when that one put the issue in the list it names (`earlier`), only so
+  its notice also tells that one's failure, which `placedAgain` silences. `placementFailedNotice`
+  in `src/client/plan/place-notices.ts` takes that outcome, says why, and offers no Retry into or
+  out of a sprint that the cached plans no longer list (`retryIntoGoneSprint`, `sprintListed`).
+  Every other refusal is the server's, which is never sent again. A write dropped beside a new
+  issue on its way sends the number the server gave it, and so does its Retry after a failure
+  (`retryMove`, `placementOutcome`), which the page makes as the write fails, since the queue lets
+  go of that number once no write is pending.
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
   the board's newest settings, those of the highest version that a read of the board or its plan, or
@@ -223,9 +221,7 @@ major version.
   (`withUnlistedOff`). The views also say which write on its way,
   as the member made it, put each issue in its column and which ranked it there (`placedBy`), which
   a drop rests on (`rests`): a write ranks its issue only where the server does (`givesRank`), so
-  one to an end of a list where no other issue is planned leaves the rank to the write before it.
-  They say which placement put it in its list, unless a sprint's deletion returned it to the
-  backlog since, which a placement of the issue links to (`fromPlacement`). A
+  one to an end of a list where no other issue is planned leaves the rank to the write before it. A
   write that `refusal` refuses does not show, nor one that rests on such a write, which has failed
   by its turn, and neither does a move or new issue to a column or repository its board no longer
   takes, which the server refuses, nor an Undo or Retry from another column than the one the card
