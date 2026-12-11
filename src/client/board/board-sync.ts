@@ -536,8 +536,8 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
 }
 
 /**
- * Sends a placement or sprint write with `send`. When it fails in a way that does not say the
- * server did not save it (`failedRequestAs`), as offline or on a gateway's error, the server may
+ * Sends a placement, estimate, or sprint write with `send`. When it fails in a way that does not
+ * say the server did not save it (`failedRequestAs`), as offline or on an error of 500 and above, the server may
  * have saved it, so the boards and plans are read again (`readBoardsAgain`) before the write queued
  * behind it starts, and the pages show what the server has. A read that fails leaves its board or
  * plan as it was, and the queue goes on.
@@ -628,16 +628,20 @@ export const placeWrites = (
  * board's moves and the Plan page's placements among them, then sends what the member set, never
  * read from a cache (`sentEstimate`). It names no neighbour, so nothing refuses it before it goes.
  * Its answer is stored (`storePlan`, in the page's `onSuccess`) before the write queued behind it
- * starts.
+ * starts. One that may have been saved is read again with `reads` before the write queued behind
+ * it starts (`readAgainUnlessNotSaved`).
  */
 export const pointsWrites = (
+  queryClient: QueryClient,
   org: string,
   send: (request: SetPointsRequest) => Promise<PlanResult>,
+  reads: BoardReads,
 ) => ({
   mutationKey: [...boardWriteKey(org), "points"],
   scope: placeScope(org),
   ...KEPT_WRITES,
-  mutationFn: (write: PointsWrite) => send(sentEstimate(write)),
+  mutationFn: (write: PointsWrite) =>
+    readAgainUnlessNotSaved(queryClient, org, reads, () => send(sentEstimate(write))),
 })
 
 /**

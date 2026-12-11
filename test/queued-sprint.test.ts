@@ -168,7 +168,7 @@ describe("a placement made after the member's placement of its issue into anothe
         target: { _tag: "End", end: "bottom" },
       })
     const toA = put(a.id)
-    expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+    expect(await client.refuse()).toMatchObject({ reason: { code: "proxy_refusal" } })
     expect(client.notice(toA)?.retry).toBeDefined()
 
     const toC = put(c.id)
@@ -216,7 +216,7 @@ describe("a Retry of a placement of an issue closed since", () => {
     moveTo(sprint.id)
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     const failed = moveTo(null)
-    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
     client.move("default", { key, toColumn: "done", target: { _tag: "End", end: "top" } })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
 
@@ -544,7 +544,7 @@ describe("a sprint on its way", () => {
       throw new Error("the add was not lost")
     }
     expect(unconfirmedAdd(lost.reason, add)).toBe(add)
-    expect(sprintFailedNotice(lost.reason, add, fields.name, () => {})).not.toHaveProperty("action")
+    expect(sprintFailedNotice(lost.reason, add, fields.name)).not.toHaveProperty("action")
     const rows = await env.DB.prepare("SELECT name FROM sprints WHERE name = ?")
       .bind(fields.name)
       .all()
@@ -599,7 +599,7 @@ describe("a sprint write that failed without saying whether it was saved", () =>
     const read = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
     if (read !== undefined && client.settles(ended.reason, made, read.sprints)) return undefined
     const another = listedForAnotherAdd(made, read?.sprints ?? [], client.addedSprints("default"))
-    return sprintFailedNotice(ended.reason, made, name, () => {}, another)
+    return sprintFailedNotice(ended.reason, made, name, another)
   }
 
   it("warns that an add a gateway failed before the worker could not be confirmed, though the plan has a sprint with its name and days", async () => {
@@ -676,7 +676,7 @@ describe("a sprint write that failed without saying whether it was saved", () =>
     expect((await sprintRows()).filter((row) => row.name === "Release")).toHaveLength(1)
     expect(client.settles(failed, second, readSprints(client))).toBe(false)
     const another = listedForAnotherAdd(second, readSprints(client), client.addedSprints("default"))
-    expect(sprintFailedNotice(failed, second, fields.name, () => {}, another)).toMatchObject({
+    expect(sprintFailedNotice(failed, second, fields.name, another)).toMatchObject({
       title: "Could not confirm another Release sprint",
     })
   })
@@ -757,12 +757,11 @@ describe("a sprint write that failed without saying whether it was saved", () =>
       const ended = await client.lose()
       reading.fails = false
       expect(client.lostAnswers.at(-1)?.status).toBe(200)
-      // The page still shows the sprint as it was, and says the write failed, with Retry.
+      // The page still shows the sprint as it was, and says the write could not be confirmed.
       expect(noticeOf(client, write, ended, sprint.name)).toMatchObject({
-        title: `Could not ${change === "SprintStart" ? "start" : "save"} Sprint 1`,
-        action: { label: "Retry" },
+        title: `Could not confirm that Sprint 1 was ${change === "SprintStart" ? "started" : "saved"}`,
       })
-      // The next read shows it saved, which takes the notice and its Retry away.
+      // The next read shows it saved, which takes the notice away.
       if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
       const later = await client.readPlan("default")
       expect(client.settles(ended.reason, write, later.sprints)).toBe(true)
@@ -776,15 +775,14 @@ describe("a sprint write that failed without saying whether it was saved", () =>
     })
   }
 
-  it("offers Retry of a start a gateway failed before the worker, which the server takes", async () => {
+  it("offers no Retry of a start a gateway or Tabulo failed, and the member starts it again, which the server takes", async () => {
     const { client, sprint } = await setUp()
-    const start = client.changeSprint("default", sprint.id, "SprintStart")
-
-    const ended = await client.failAtGateway()
-    expect(noticeOf(client, start, ended, sprint.name)).toMatchObject({
-      title: "Could not start Sprint 1",
-      action: { label: "Retry" },
-    })
+    for (const end of [client.failAtGateway, client.fail]) {
+      const start = client.changeSprint("default", sprint.id, "SprintStart")
+      const notice = noticeOf(client, start, await end(), sprint.name)
+      expect(notice).toMatchObject({ title: "Could not confirm that Sprint 1 was started" })
+      expect(notice).not.toHaveProperty("action")
+    }
     client.changeSprint("default", sprint.id, "SprintStart")
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(await sprintRows()).toEqual([expect.objectContaining({ state: "active", version: 2 })])
@@ -1026,7 +1024,7 @@ describe("a placement's turn after a write whose outcome the client does not kno
     })
   })
 
-  it("reads nothing again once Tabulo said a write was not saved", async () => {
+  it("reads nothing again once the server refused a write below 500, and reads again after Tabulo's own 502", async () => {
     const { client, sprint, requests } = await setUp()
     client.place("default", {
       key: "acme/api#2",
@@ -1036,9 +1034,13 @@ describe("a placement's turn after a write whose outcome the client does not kno
     client.changeSprint("default", sprint.id, "SprintStart")
     const asked = requests.length
 
-    expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
-    expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    expect(await client.refuse()).toMatchObject({ status: "rejected", reason: { status: 403 } })
+    expect(await client.refuse()).toMatchObject({ status: "rejected", reason: { status: 403 } })
     expect(requests.slice(asked)).toEqual([])
+    // A gateway may answer the same 502 after the server saved the write.
+    client.changeSprint("default", sprint.id, "SprintStart")
+    expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    expect(requests.slice(asked)).toEqual(["GET /api/plan"])
   })
 
   it("sends a placement from the issue's sprint and the backlog once the deletion of that sprint was saved and its answer lost, and the server saves it", async () => {

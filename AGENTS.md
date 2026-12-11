@@ -150,8 +150,8 @@ major version.
 - `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
   moves, new issues, Plan page placements, and estimates (`OrgWrite`), and sprint writes
   (`SprintWrite`: add, update, start, delete), which wait in the queue as settings saves do
-  (`sprintSaving`) and whose refusal shows and is never sent again, nor an add whose failure does
-  not say it was not saved, which it may have been (`sprintFailedNotice`, `failedRequestAs`). A
+  (`sprintSaving`) and are never sent again: a refusal shows, and any other failure says it could
+  not be confirmed (`sprintFailedNotice`, `failedRequestAs`). A
   placement names its list and every list, with the issue's count of list changes there, that the
   member's own writes can have left its issue in (`from`, `InList`), which the server compares
   (`plan-place.sql`). A write keeps
@@ -161,10 +161,7 @@ major version.
   from the projection's `placedBy` as
   the member makes it. An estimate names no board and no neighbour (`PointsWrite`); it keeps whether
   the member saw its issue New (`fromNew`), since then it puts the issue in the backlog, and its
-  Retry, which waits until no write is pending, reads that again from how the pages show the issue
-  as it goes (`retryEstimate` of `shownIssue`), since a write saved since may have planned it, and
-  sends nothing once a later estimate of the issue was saved, which it would undo
-  (`EstimateOvertaken`). `sentMove`, `sentCreate`, `sentPlacement`, and `sentEstimate` build the
+  notice offers no Retry. `sentMove`, `sentCreate`, `sentPlacement`, and `sentEstimate` build the
   request from the write and the keys new issues got, never from a cache: none takes a board or
   plan, and an end goes as an end, which the server finds. A move the member makes on the board
   after their own earlier move of the card names that move's column (`MoveOrigin`). Undo and Retry
@@ -208,8 +205,8 @@ major version.
   its answer included (`deletions`), as long as it keeps the writes that ended. `placementOutcome`
   in `src/client/board/placement-outcome.ts` is the one rule for a failed placement's notice and
   Retry, which sends the request that failed again, from the lists it named, or
-  nothing: only once Tabulo said it was not saved (`failedRequestAs`), since the server could take
-  one that may have been saved twice, and never after a refusal it would give again
+  nothing: only after a refusal below 500 (`failedRequestAs`), since the server could take one that
+  may have been saved twice, and never after a refusal it would give again
   (`FINAL_REFUSALS`: `plan_changed`, `neighbour_moved`, `rank_tie`, `sprint_closed`, the board,
   repository, closed issue, or deleted sprint) or a drop beside a write not saved. A Retry rests on
   no write before it (`PlaceOrigin`), and sends nothing once the member placed its issue again,
@@ -327,11 +324,11 @@ major version.
   made. `orgQueue` reads from the mutation cache the settings saves and sprint writes on their way,
   and the moves, new issues, placements, estimates, and sprint deletions, of which the cache keeps
   each one that ended, and how, until no write of the organization is pending (`KEPT_WRITES`),
-  however long a write waits; `syncBoardsWithWrites` then lets them go. Undo, its Retry, and an
-  estimate's Retry start only once no write is pending (`undoWhenSaved`). After a move that Forgejo
+  however long a write waits; `syncBoardsWithWrites` then lets them go. Undo and its Retry start
+  only once no write is pending (`undoWhenSaved`). After a move that Forgejo
   applied in part, `moveWrites` reads again, before the next write, each cached board and plan that
-  a page shows or that a write on its way was made on (`readBoardsAgain`), and so do `placeWrites`
-  and `sprintWrites` after a write that may have been saved (`failedRequestAs`,
+  a page shows or that a write on its way was made on (`readBoardsAgain`), and so do `placeWrites`,
+  `pointsWrites`, and `sprintWrites` after a write that may have been saved (`failedRequestAs`,
   `readAgainUnlessNotSaved`). A read that fails leaves its board or plan as it was, and the queue
   goes on. The others read themselves when a page shows them.
 - `src/client/board/move-notices.ts` owns what the board says about a move that is saved or not, and
@@ -433,12 +430,9 @@ major version.
   Forgejo data, with no Effect services; `src/worker/load-insights.ts` only reads. The client's
   charts in `src/client/charts/` are hand-built SVG and color from the `--chart-*` tokens.
 - `src/shared/api.ts` holds the API payload schemas. The client decodes responses with them.
-  `UNSAVED_ERRORS` there pairs each error of 500 and above that Tabulo answers before a plan or
-  sprint write's one D1 write with its status: `errorResponse` answers them, and `failedRequestAs`
-  in `src/client/api.ts` takes a failure as not saved only for a refusal below 500 or one of them,
-  for a write's notice and Retry. Any other failure, a gateway's 502 with a code of its own among
-  them, may follow a saved write, and so may one of them, which a gateway can answer too, for the
-  lists a later placement names (`endedAs`).
+  `failedRequestAs` in `src/client/api.ts` takes a plan or sprint write's failure as not saved
+  only for a refusal below 500. Any other failure, Tabulo's own errors of 500 and above among
+  them, may follow a saved write, since a gateway can answer any status and body after a save.
 - Deployment values (hosts, the OAuth client ID, the D1 `database_id`) go in the gitignored
   `wrangler.deploy.jsonc`, never in `wrangler.jsonc`, which is the public template.
   `vite.config.ts` merges it into the build.

@@ -86,11 +86,10 @@ browser; a tab whose session changes to another user reloads.
   Forgejo responses are decoded with Effect Schema at the boundary.
 - When Forgejo fails, does not answer, or answers what Tabulo cannot decode, Tabulo answers 502
   with the code `forgejo_failed`. Every error Tabulo answers on purpose carries its message, and
-  most a code. Of the answers of 500 and above, three say a plan placement, estimate, or sprint
-  write was not saved, since Tabulo answers them while the write still reads Forgejo, before its
-  one D1 write: 502 `forgejo_failed`, 503 `board_read_failed`, and 503 `page_budget_exhausted`
-  (`UNSAVED_ERRORS` in `src/shared/api.ts`). The client takes any other answer of 500 and above,
-  a gateway's among them whatever its code, as no word on whether the write was saved.
+  most a code. The client takes a refusal below 500 as a plan placement, estimate, or sprint write
+  that was not saved, and any other failure, offline or an answer of 500 and above whatever its
+  code, Tabulo's own among them, as no word on whether it was saved, since a gateway may answer
+  any status and body after the server saved the write.
 - D1 (SQLite) stores sessions, boards, and plans, and caches later. D1 is strongly
   consistent, so a refreshed token is never read stale. A Docker build with a SQLite file can
   replace D1 later through the same storage service.
@@ -615,7 +614,7 @@ a touch screen the picker opens on the chosen estimate, or the first, so no keyb
 The picker says that an estimate puts a New issue at the bottom of the backlog, and the page says
 the issue was added. For a screen reader the issue's preview says that the estimate is saving,
 names the points once the server saved them while the issue shows them, or says that they were not
-saved, whether the picker or a notice's Retry sent it, also once the member left the page and came
+saved, also once the member left the page and came
 back to the preview; another issue's preview says nothing of it. Each row of a backlog issue
 with an estimate shows it at its end, in a slot that rows without one keep empty, so the assignees
 line up, and its link names the estimate. **Open on board** goes to the issue's card on the board
@@ -645,15 +644,13 @@ keeps the rank it had. When the server does not save one of those writes, or sav
 without its place, the drop is not sent, and the page says the issue did not move, naming the issue
 it was placed next to. A drop beside an issue that is in another list than the drop's, as after the
 member's placement of that issue there or deletion of its sprint failed, goes all the same, and the
-server refuses it, as below. A failed estimate
-says so and that the issue keeps the estimate it had, or stays New; it offers Retry, which sends the
-same estimate again, unless the server refused it, and says nothing while a later estimate of the
-same issue is on its way. Retry goes only once none of the member's writes of the organization is on
-its way; until then a notice offers it again, as for Undo. It puts the issue in the backlog, and
-says so, only when the pages show the issue New as it goes, or, when no page shows the issue, when
-the failed estimate put it there. Once a later estimate of the issue was saved, Retry sends nothing,
-since it would undo that estimate, and the page says the issue keeps the later one. A stored
-estimate takes back every earlier notice that one failed, a notice that its Retry waits included.
+server refuses it, as below. An estimate
+the server refused says so and that the issue keeps the estimate it had, or stays New. One that
+failed any other way may have been saved: its notice says it could not be confirmed, and the plan
+reads itself again to show the issue's estimate. Neither offers Retry: the server refuses a refused
+estimate again, and one sent again after a save could undo another member's estimate since. A
+failed estimate says nothing while a later estimate of the same issue is on its way, and a stored
+estimate takes back every earlier notice that one failed.
 After a 409 the page reads the plan again and says so, and it never sends a refused placement again
 by itself, because the same placement can answer 409 again. A refused placement says nothing while a
 later placement of the same issue is on its way, which decides where the issue ends, and a placement
@@ -667,12 +664,13 @@ safe. When the member's last placement of the issue that was on its way when the
 failed too, wherever the page showed the issue, one notice says both, since a later placement of an
 issue silences the notice of the one before it: this one's reason first when the two differ, such as
 "Could not move api#2 to Sprint 2. Someone else changed the plan meanwhile. Its move to Sprint 1
-was not saved: Forgejo did not answer." When that one got no answer from Tabulo, the notice says it
-may not have been saved after the placement's own reason, such as "Forgejo did not answer. Its move
-to Sprint 1 may not have been saved." It says so whatever this one failed for, as when the server
+was not saved: Sprint 1 is full. A sprint holds at most 200 issues." When that one failed in a way
+that says nothing of whether it was saved, the notice says it may not have been saved after the
+placement's own reason, such as "Sprint 2 is full. A sprint holds at most 200 issues. Its move to
+Sprint 1 may not have been saved." It says so whatever this one failed for, as when the server
 refused it for its board, its closed issue, or a deleted sprint, or the page did not send it beside
 a write that was not saved, such as "It was closed after the plan listed it, so it did not move. Its
-move to Sprint 1 was not saved: Forgejo did not answer." A notice tells only that placement's
+move to Sprint 1 may not have been saved." A notice tells only that placement's
 failure, not those of the member's placements before it. A placement names every list the member's
 own writes can have left its issue in, so the server refuses it with `plan_changed` for someone
 else's change, and its notice says so, also after a placement of the member's that may not have been
@@ -685,10 +683,11 @@ meanwhile."), when the issues around the drop share a place in the order, and wh
 goes to closed ("Sprint 2 closed meanwhile.") or is full ("Sprint 2 is full. A sprint holds at most
 200 issues."). A notice
 names a sprint deleted since as the page showed it when the member made the move it tells. Retry
-goes only once Tabulo said the placement was not saved. A placement that got no answer from Tabulo,
-as when a gateway lost the answer, may have been saved, and another member may have moved the issue
-back since, so the server would take it twice: its notice offers no Retry and says the move could
-not be confirmed, such as "Could not confirm the move of api#1. Upstream response lost. The plan
+goes only once the server refused the placement below 500. A placement that failed any other way,
+offline or with an answer of 500 and above, Tabulo's own among them, as when a gateway lost the
+answer, may have been saved, and another member may have moved the issue back or reordered the list
+since, so the server would take it twice: its notice offers no Retry and says the move could not be
+confirmed, such as "Could not confirm the move of api#1. Upstream response lost. The plan
 reads itself again to show where api#1 is now." It says so whatever code the answer carries, since a
 gateway may answer any status with any code. The server refuses a Retry when the issue is in none of
 the lists it names, as once someone else moved it. A placement the server refused with
@@ -740,21 +739,19 @@ no count of those it leaves out, and its deletion's confirmation says its issues
 backlog without a number. A sprint write goes in turn with the organization's other writes.
 When the server refuses one, as after someone deleted or changed the sprint, or started another
 sprint of the board, a notice says what happened and the plan shows the sprint as it is now; the
-page never sends the write again. A sprint write that failed on an error Tabulo answers before it
-saves anything, as when Forgejo failed, says so and offers Retry, which sends it again behind the
-writes made since. Any other failure, offline, through a gateway's error, or on another server
-error, says nothing of whether the write was saved, and it may have been. Before the next write
-goes, the page then reads again every board and plan that it shows or that a write on its way was
-made on, so it shows what the server has; when that read fails, the board or plan stays as it was
-and the next write goes all the same. A save or start that failed so says so and offers Retry as
-well, unless the read before the next write already shows it saved: the sprint active, or with the
-save's name and days at a later version, when the page says nothing. The notice goes away once a
-later read of the plan shows it so. A deletion that failed so says
-the page could not confirm it, offers Retry, and goes away once the plan reads itself again without
-the sprint; when the read before the next write already shows the sprint gone, the page says it was
-deleted instead. An add that failed so says it could not be confirmed and offers no Retry, since a
-second add would make a second sprint: the plan reads again and shows the sprint if it was saved,
-and the member adds it again if not. The notice goes away once a read of the plan lists a sprint
+page never sends the write again. No sprint write's notice offers Retry. Any other failure, offline
+or with an answer of 500 and above, Tabulo's own among them, says nothing of whether the write was
+saved, and it may have been: sent again, an add would make a second sprint, and a save or start
+could undo another member's change since. Before the next write goes, the page then reads again
+every board and plan that it shows or that a write on its way was made on, so it shows what the
+server has; when that read fails, the board or plan stays as it was and the next write goes all the
+same. A save or start that failed so says the page could not confirm it, unless the read before the
+next write already shows it saved: the sprint active, or with the save's name and days at a later
+version, when the page says nothing. The notice goes away once a later read of the plan shows it
+so. A deletion that failed so says the page could not confirm it, and goes away once the plan reads
+itself again without the sprint; when the read before the next write already shows the sprint gone,
+the page says it was deleted instead. An add that failed so says it could not be confirmed: the
+plan reads again and shows the sprint if it was saved, and the member adds it again if not. The notice goes away once a read of the plan lists a sprint
 with that name and those days that the page did not know when the member added it, since another
 sprint may have them, and that no other add of the member's was saved as, so one sprint settles
 one add. It shows not at all when the read before the next write already lists one, and it goes

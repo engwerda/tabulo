@@ -39,7 +39,6 @@ import {
   SprintDeleted,
   SprintResult,
   type SprintVersionRequest,
-  UNSAVED_ERRORS,
   type UpdateBoardRequest,
   type UpdateSprintRequest,
   User,
@@ -66,21 +65,14 @@ export class RequestFailed extends Error {
 
 export const isNotFound = (error: unknown) => error instanceof RequestFailed && error.status === 404
 
-const unsavedStatus = new Map<string, number>(Object.entries(UNSAVED_ERRORS))
-
 /**
  * What a plan or sprint write's failed request says of whether the server saved it. Not saved: a
- * refusal below 500, or one of Tabulo's own errors that it answers before the write's one D1 write
- * (`UNSAVED_ERRORS`). Unknown: anything else, as a network error or a gateway's answer, whatever
- * its code, which may come after the server saved the write.
+ * refusal below 500. Unknown: anything else, a network error or an answer of 500 and above,
+ * Tabulo's own codes among them, since a gateway may answer any status and body after the server
+ * saved the write.
  */
-export const failedRequestAs = (error: unknown): "notSaved" | "unknown" => {
-  if (!(error instanceof RequestFailed)) return "unknown"
-  if (error.status < 500) return "notSaved"
-  return error.code !== undefined && unsavedStatus.get(error.code) === error.status
-    ? "notSaved"
-    : "unknown"
-}
+export const failedRequestAs = (error: unknown): "notSaved" | "unknown" =>
+  error instanceof RequestFailed && error.status < 500 ? "notSaved" : "unknown"
 
 const decodeUser = Schema.decodeUnknownPromise(User)
 const decodeDashboard = Schema.decodeUnknownPromise(Dashboard)

@@ -2,9 +2,9 @@ import { type InList, MAX_FROM_LISTS } from "../../shared/api.ts"
 import { failedRequestAs, RequestFailed } from "../api.ts"
 import { namedLists, placedFrom } from "./placed-from.ts"
 import {
+  changedNothing,
   endedAs,
   type IssuePlacement,
-  NeighbourNotSaved,
   type OrgQueue,
   type PlaceWrite,
   savedPlacement,
@@ -15,13 +15,6 @@ import {
 
 /** A placement that was not saved, and why. */
 export type FailedPlacement = { readonly write: PlaceWrite; readonly error: Error }
-
-/**
- * Whether `error` says a placement was not saved: it was never sent, as beside a write that was not
- * saved, or Tabulo said so (`failedRequestAs`). Any other failure may follow a saved placement.
- */
-const notSaved = (error: Error) =>
-  error instanceof NeighbourNotSaved || failedRequestAs(error) === "notSaved"
 
 /**
  * The member's last placement of the issue on its way when they made a failed placement
@@ -67,10 +60,11 @@ export type PlacementOutcome = FailedPlacement & {
  * How `failure` ended, with the organization's writes as `queue` has them then. Retry sends the
  * request that failed again: from the lists it named (`placedFrom`, `namedLists`), to the same place. No other
  * list is safe, since the server takes a placement only from the list and count the issue has, and
- * only it knows them once another member may have moved the issue. It goes only once Tabulo said
- * the placement was not saved (`failedRequestAs`): one that may have been saved goes nowhere again,
- * since another member may have moved the issue back to the list it names since, which the server
- * would take it from twice. So the plan reads itself again and shows where the issue is. A
+ * only it knows them once another member may have moved the issue. It goes only once the server
+ * refused the placement below 500 (`failedRequestAs`): one that may have been saved goes nowhere
+ * again, since another member may have moved the issue back to the list it names, or reordered it,
+ * since, which the server would take it from twice. So the plan reads itself again and shows where
+ * the issue is. A
  * placement the server refused for a reason it would give again offers none, and neither does a
  * drop beside a write that was not saved. Made as the placement fails, since the queue lets go of
  * the writes that ended and the keys new issues got (`created`) once no write is pending.
@@ -89,7 +83,7 @@ export const placementOutcome = (
       : {
           write: write.earlier,
           error: earlierError,
-          notSaved: notSaved(earlierError),
+          notSaved: changedNothing(earlierError),
           capped: capped(write.earlier),
         }
   const code = error instanceof RequestFailed ? error.code : undefined

@@ -1713,7 +1713,7 @@ describe("Retry of a write whose issue no page shows", () => {
     expect(column(await client.fetchBoard("default"), REVIEW)).toEqual(["web#57"])
   })
 
-  it("sends the failed placement again, and the server places the issue", async () => {
+  it("offers no Retry of a placement Tabulo answered 503, which a gateway may answer after a save", async () => {
     const { client, outage } = await outageSession()
     await client.readPlan("default")
     outage(true)
@@ -1730,9 +1730,9 @@ describe("Retry of a write whose issue no page shows", () => {
     expect(read.items.some((item) => item.key === "acme/web#57")).toBe(false)
     outage(false)
 
-    expect(client.retry(placed)).toMatchObject({ _tag: "Place" })
-    expect(await client.step()).toMatchObject(fulfilled)
-    expect(backlogOf(await client.fetchPlan("default"))).toEqual(["web#57", "api#1", "api#2"])
+    expect(client.notice(placed)?.title).toMatchObject({ before: "Could not confirm that " })
+    expect(client.retry(placed)).toBeNull()
+    expect(client.queued()).toEqual([])
   })
 
   it("sends Undo of a move whose card the board no longer shows", async () => {
@@ -1786,7 +1786,7 @@ describe("Retry and Undo of a card someone changed since", () => {
     // Round 16: Retry went from the column the refreshed board showed, Done, and reopened web#68.
     const { client, close, where } = await changedSession()
     const moved = client.move("default", toTop("acme/web#68", REVIEW))
-    expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    expect(await client.refuse()).toMatchObject({ status: "rejected", reason: { status: 403 } })
     await close(68, "todo")
     await client.readBoard("default")
     expect(await where("acme/web#68")).toEqual({ column: "done", state: "closed" })
@@ -1806,7 +1806,7 @@ describe("Retry and Undo of a card someone changed since", () => {
     // Round 17: the reorder went Done -> Done and Retry went from Done too, which reopened web#68.
     const { client, close, where } = await changedSession()
     const moved = client.move("default", toTop("acme/web#68", REVIEW))
-    expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    expect(await client.refuse()).toMatchObject({ status: "rejected", reason: { status: 403 } })
     await close(68, "todo")
     await client.readBoard("default")
     const reorder = client.move("default", toTop("acme/web#68", "done"))
@@ -1855,7 +1855,7 @@ describe("Retry and Undo of a card someone changed since", () => {
       toSprint: null,
       target: { _tag: "End", end: "bottom" },
     })
-    expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    expect(await client.refuse()).toMatchObject({ status: "rejected", reason: { status: 403 } })
     await close(68, "todo")
     await client.readPlan("default")
 
@@ -1939,7 +1939,7 @@ describe("Retry of a write dropped beside a new issue", () => {
       target: { _tag: "Between", afterKey: created.key, beforeKey: "acme/api#1" },
     })
     expect(await client.step()).toMatchObject(fulfilled)
-    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
     expect(client.waiting()).toEqual([])
 
     client.retry(placed)

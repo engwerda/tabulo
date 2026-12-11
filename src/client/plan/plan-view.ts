@@ -704,11 +704,10 @@ export const sprintDraftErrors = (draft: SprintDraft) => {
 
 /** A notice about a sprint write, as the toast shows it. */
 export type SprintNotice = {
-  readonly tone: "warning" | "error"
+  readonly tone: "warning"
   readonly title: string
   readonly detail: string
   readonly key: string
-  readonly action?: { readonly label: string; readonly run: () => void }
 }
 
 /** Whether `sprint` has the name and days `fields`. */
@@ -815,71 +814,63 @@ export const sprintDeletedNotice = (
   key: `sprint:${write.sprint}`,
 })
 
-/** Whether the server refused a write, which it would refuse again. */
-const isRefusal = (error: Error) => error instanceof RequestFailed && error.status < 500
-
 /**
- * The add `write` was, when no answer from Tabulo said how it went (`failedRequestAs`), as offline
- * or behind a gateway's error: the server may have saved it and lost its answer, so the page cannot
- * tell whether the sprint exists.
+ * The add `write` was, when its failure says nothing of how it went (`failedRequestAs`), as offline
+ * or on an error of 500 and above: the server may have saved it and lost its answer, so the page
+ * cannot tell whether the sprint exists.
  */
 export const unconfirmedAdd = (error: Error, write: SprintWrite): SprintCreate | undefined =>
   write._tag === "SprintCreate" && failedRequestAs(error) === "unknown" ? write : undefined
 
+/** What a sprint write did, as its notices name it. */
+const sprintVerb = (write: SprintWrite) => {
+  switch (write._tag) {
+    case "SprintCreate":
+      return { doing: "add", done: "added" }
+    case "SprintUpdate":
+      return { doing: "save", done: "saved" }
+    case "SprintStart":
+      return { doing: "start", done: "started" }
+    case "SprintDelete":
+      return { doing: "delete", done: "deleted" }
+  }
+}
+
 /**
  * What the plan says about a sprint write that ended without being saved, naming the sprint as the
- * page showed it when the member made the write (`name`). The server refuses a write it refused
- * once again, so only a write that failed on its way, offline or on a server error, offers Retry,
- * which `retry` makes. An add that failed on its way may have been saved with its answer lost
- * (`unconfirmedAdd`), and a second add makes a second sprint, so it offers none: the plan reads
- * again as every write ends, and shows the sprint if it was saved. When the plan lists a sprint
- * with its name and days that another add of the member's was saved as (`another`,
- * `listedForAnotherAdd`), it says that such a sprint is listed already, however many are, and that
- * this add may not have been saved. A deletion whose answer may have been lost says it could not be
- * confirmed, and offers Retry, which deletes the sprint if it is still there.
+ * page showed it when the member made the write (`name`). None offers Retry. The server refuses a
+ * write it refused once again. A write that failed any other way may have been saved with its
+ * answer lost (`failedRequestAs`), and sending it again could make a second sprint or undo another
+ * member's change since, so its notice says it could not be confirmed, and the plan, which reads
+ * itself again as the write ends, shows how it went. When the plan lists a sprint with an add's
+ * name and days that another add of the member's was saved as (`another`, `listedForAnotherAdd`),
+ * it says that such a sprint is listed already, however many are, and that this add may not have
+ * been saved.
  */
 export const sprintFailedNotice = (
   error: Error,
   write: SprintWrite,
   name: string,
-  retry: () => void,
   another = false,
 ): SprintNotice => {
   const key = `sprint:${write.sprint}`
-  const refused = isRefusal(error)
-  if (unconfirmedAdd(error, write) !== undefined && another) {
+  const { doing, done } = sprintVerb(write)
+  if (failedRequestAs(error) === "unknown") {
+    if (write._tag === "SprintCreate" && another) {
+      return {
+        tone: "warning",
+        title: `Could not confirm another ${name} sprint`,
+        detail: `The plan already lists ${name} with these days. This add may not have been saved: ${sentence(error.message)} Add it again if you need another.`,
+        key,
+      }
+    }
     return {
       tone: "warning",
-      title: `Could not confirm another ${name} sprint`,
-      detail: `The plan already lists ${name} with these days. This add may not have been saved: ${sentence(error.message)} Add it again if you need another.`,
+      title: `Could not confirm that ${name} was ${done}`,
+      detail: `${sentence(error.message)} ${UNCONFIRMED_SPRINT[write._tag]}`,
       key,
     }
   }
-  if (unconfirmedAdd(error, write) !== undefined) {
-    return {
-      tone: "warning",
-      title: `Could not confirm that ${name} was added`,
-      detail: `${sentence(error.message)} If it was saved, the plan shows it once it reloads; if not, add it again.`,
-      key,
-    }
-  }
-  if (write._tag === "SprintDelete" && failedRequestAs(error) === "unknown") {
-    return {
-      tone: "error",
-      title: `Could not confirm that ${name} was deleted`,
-      detail: `${sentence(error.message)} If it was, the plan no longer shows it once it reloads.`,
-      key,
-      action: { label: "Retry", run: retry },
-    }
-  }
-  const what =
-    write._tag === "SprintCreate"
-      ? `add ${name}`
-      : write._tag === "SprintUpdate"
-        ? `save ${name}`
-        : write._tag === "SprintStart"
-          ? `start ${name}`
-          : `delete ${name}`
   const code = error instanceof RequestFailed ? error.code : undefined
   const detail =
     code === "sprint_not_found"
@@ -891,11 +882,13 @@ export const sprintFailedNotice = (
             ? "Another sprint of the board started, or someone changed this one, meanwhile. The plan shows it as it is now."
             : "Someone changed it meanwhile. The plan shows it as it is now."
           : sentence(error.message)
-  return {
-    tone: refused ? "warning" : "error",
-    title: `Could not ${what}`,
-    detail,
-    key,
-    ...(refused ? {} : { action: { label: "Retry", run: retry } }),
-  }
+  return { tone: "warning", title: `Could not ${doing} ${name}`, detail, key }
+}
+
+/** What a sprint write's notice says the plan shows once it reads itself again. */
+const UNCONFIRMED_SPRINT: Record<SprintWrite["_tag"], string> = {
+  SprintCreate: "If it was saved, the plan shows it once it reloads; if not, add it again.",
+  SprintUpdate: "The plan shows the sprint as it is once it reloads.",
+  SprintStart: "The plan shows whether it started once it reloads.",
+  SprintDelete: "If it was, the plan no longer shows it once it reloads.",
 }

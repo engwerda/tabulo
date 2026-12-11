@@ -1,16 +1,7 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { columnCards } from "../src/client/board/board-view.ts"
-import {
-  EstimateOvertaken,
-  estimatedAgain,
-  itemEstimate,
-  madeEstimate,
-  NeighbourNotSaved,
-  notSavedBeside,
-  type PointsWrite,
-  retryEstimate,
-} from "../src/client/board/writes.ts"
+import { estimatedAgain, NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
 import { dropNeighbours, dropPlace, planLists, planQueryKey } from "../src/client/plan/plan-view.ts"
 import type { Board, Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -85,44 +76,6 @@ const pointsOf = (plan: Plan | undefined) =>
   )
 
 const fulfilled = { status: "fulfilled" }
-
-const PLANNED = { rank: "a1", sprint: null, points: 3, epic: null, listChanges: 0 }
-
-describe("retryEstimate", () => {
-  const estimateOf = (number: number, points: number | null, fromNew = false): PointsWrite =>
-    madeEstimate(
-      itemEstimate(
-        "acme",
-        { key: `acme/api#${number}`, repo: "api", number, plan: fromNew ? null : PLANNED },
-        points,
-      ),
-    )
-  const failed = estimateOf(1, 13)
-
-  it("makes the failed estimate again, putting the issue in the backlog as the pages show it", () => {
-    expect(retryEstimate(failed, { plan: null }, [])).toEqual({
-      org: "acme",
-      key: "acme/api#1",
-      repo: "api",
-      number: 1,
-      points: 13,
-      fromNew: true,
-    })
-    expect(retryEstimate(failed, undefined, [])).toMatchObject({ points: 13, fromNew: false })
-  })
-
-  it("makes nothing once a later estimate of the issue was saved, which it would undo", () => {
-    const later = estimateOf(1, 8)
-    const cleared = estimateOf(1, null)
-    const overtaken = retryEstimate(failed, { plan: PLANNED }, [estimateOf(2, 5), later, cleared])
-    expect(overtaken).toBeInstanceOf(EstimateOvertaken)
-    expect((overtaken as EstimateOvertaken).later).toBe(cleared)
-    // Another issue's estimate saved since changes nothing.
-    expect(retryEstimate(failed, { plan: PLANNED }, [estimateOf(2, 5)])).toMatchObject({
-      points: 13,
-    })
-  })
-})
 
 describe("an estimate on its way", () => {
   it("shows a New issue last in the backlog and in its column at once, where the server puts it", async () => {
@@ -485,78 +438,29 @@ describe("a failed estimate", () => {
     })
   })
 
-  it("puts nothing in the backlog with Retry once a placement saved since planned the issue", async () => {
+  it("offers no Retry, whether the server refused it or it may have been saved", async () => {
     const client = await session([1])
-    const estimate = client.estimate("default", "acme/api#3", 5)
+    const refused = client.estimate("default", "acme/api#3", 5)
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    const failed = client.estimate("default", "acme/api#3", 5)
     expect(await client.fail()).toMatchObject({ status: "rejected" })
-    client.place("default", {
-      key: "acme/api#3",
-      toSprint: null,
-      target: { _tag: "End", end: "top" },
-    })
-    expect(await client.step()).toMatchObject(fulfilled)
 
-    // The issue is planned now, so the estimate's notice says nothing of the backlog.
-    expect(client.retry(estimate)).toMatchObject({ _tag: "Points", points: 5, fromNew: false })
-    expect(await client.step()).toMatchObject(fulfilled)
-
-    const plan = await client.fetchPlan("default")
-    expect(listsOf(plan).backlog).toEqual(["api#3", "api#1"])
-    expect(pointsOf(plan)).toMatchObject({ "api#3": 5 })
-  })
-
-  it("waits with Retry until no write is pending, so it reads whether the issue is New after them", async () => {
-    const client = await session([1])
-    const estimate = client.estimate("default", "acme/api#3", 5)
-    expect(await client.fail()).toMatchObject({ status: "rejected" })
-    client.place("default", {
-      key: "acme/api#3",
-      toSprint: null,
-      target: { _tag: "End", end: "top" },
-    })
-
-    // The placement on its way shows the issue planned, but may fail, so Retry waits.
-    expect(client.retry(estimate)).toBeUndefined()
-    expect(await client.fail()).toMatchObject({ status: "rejected" })
-    expect(client.retry(estimate)).toMatchObject({ _tag: "Points", points: 5, fromNew: true })
-    expect(await client.step()).toMatchObject(fulfilled)
-
-    expect(listsOf(await client.fetchPlan("default")).backlog).toEqual(["api#1", "api#3"])
-  })
-
-  it("sends nothing with Retry once a later estimate of the issue was saved, which it would undo", async () => {
-    const client = await session([1])
-    const failed = client.estimate("default", "acme/api#1", 13)
-    expect(await client.fail()).toMatchObject({ status: "rejected" })
-    const later = client.estimate("default", "acme/api#1", 8)
-
-    // Retry waits while the later estimate is on its way, then finds it saved.
-    expect(client.retry(failed)).toBeUndefined()
-    expect(await client.step()).toMatchObject(fulfilled)
-    const again = client.retry(failed)
-
-    expect(again).toBeInstanceOf(EstimateOvertaken)
-    expect((again as EstimateOvertaken).later).toBe(later)
+    expect(client.retry(refused)).toBeNull()
+    expect(client.retry(failed)).toBeNull()
     expect(client.queued()).toEqual([])
-    expect(client.sent.map(({ body }) => body)).toEqual([
-      { org: "acme", repo: "api", number: 1, points: 8 },
-    ])
-    expect(pointsOf(await client.fetchPlan("default"))).toMatchObject({ "api#1": 8 })
   })
 
-  it("goes again with Retry from what it named, and the server plans the issue", async () => {
+  it("reads the plan again once one may have been saved, which shows the estimate where the server put it", async () => {
     const client = await session([1])
-    const estimate = client.estimate("default", "acme/api#3", 5)
-    expect(await client.fail()).toMatchObject({ status: "rejected" })
-    expect(listsOf(client.views().plans.get("default")).backlog).toEqual(["api#1"])
+    const view = { kind: "plan", board: "default" } as const
+    await client.open(view)
+    await client.land(view)
+    client.estimate("default", "acme/api#3", 5)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
 
-    expect(client.retry(estimate)).toMatchObject({ _tag: "Points", points: 5, fromNew: true })
-    expect(listsOf(client.views().plans.get("default")).backlog).toEqual(["api#1", "api#3"])
-    expect(await client.step()).toMatchObject(fulfilled)
-
-    expect(client.sent.map(({ body }) => body)).toEqual([
-      { org: "acme", repo: "api", number: 3, points: 5 },
-    ])
-    expect(listsOf(await client.fetchPlan("default")).backlog).toEqual(["api#1", "api#3"])
+    const shown = client.views().plans.get("default")
+    expect(listsOf(shown).backlog).toEqual(["api#1", "api#3"])
+    expect(pointsOf(shown)).toMatchObject({ "api#3": 5 })
   })
 })

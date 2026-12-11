@@ -1337,11 +1337,12 @@ describe("sprintFailedNotice", () => {
   // A gateway may answer JSON with a code of its own, which is none of Tabulo's.
   const codedGateway = new RequestFailed("Upstream response lost", 502, "UPSTREAM_TIMEOUT")
   const offline = new TypeError("Failed to fetch")
-  const retry = () => {}
+  // Tabulo's own answer of 500 and above: a gateway may answer the same after a save.
+  const forgejo = new RequestFailed("Forgejo did not respond", 502, "forgejo_failed")
 
   it("offers no Retry of an add that may have been saved, and says the plan shows it if it was", () => {
-    for (const error of [badGateway, codedGateway, offline]) {
-      const notice = sprintFailedNotice(error, add, "December release", retry)
+    for (const error of [badGateway, codedGateway, forgejo, offline]) {
+      const notice = sprintFailedNotice(error, add, "December release")
       expect(notice).toEqual({
         tone: "warning",
         title: "Could not confirm that December release was added",
@@ -1371,58 +1372,48 @@ describe("sprintFailedNotice", () => {
     // A third add of the same sprint, with two listed, is another add's too, and the notice counts
     // none.
     expect(listedForAnotherAdd(add, [saved, { ...saved, id: 10 }], new Set([9, 10]))).toBe(true)
-    expect(sprintFailedNotice(badGateway, add, "December release", retry, true)).toEqual({
+    expect(sprintFailedNotice(badGateway, add, "December release", true)).toEqual({
       tone: "warning",
       title: "Could not confirm another December release sprint",
       detail:
         "The plan already lists December release with these days. This add may not have been saved: Bad gateway. Add it again if you need another.",
       key: `sprint:${add.sprint}`,
     })
-    expect(sprintFailedNotice(badGateway, add, "December release", retry, false)).toMatchObject({
+    expect(sprintFailedNotice(badGateway, add, "December release", false)).toMatchObject({
       title: "Could not confirm that December release was added",
     })
   })
 
-  it("offers Retry of a save, start, or deletion that failed on its way", () => {
+  it("offers no Retry of a save, start, or deletion that may have been saved, and says it could not be confirmed", () => {
+    const words = {
+      SprintUpdate: ["saved", "The plan shows the sprint as it is once it reloads."],
+      SprintStart: ["started", "The plan shows whether it started once it reloads."],
+      SprintDelete: ["deleted", "If it was, the plan no longer shows it once it reloads."],
+    } as const
     for (const tag of ["SprintUpdate", "SprintStart", "SprintDelete"] as const) {
-      for (const error of [badGateway, offline]) {
-        const notice = sprintFailedNotice(error, change(tag), "Sprint 4", retry)
-        expect(notice).toMatchObject({ tone: "error", action: { label: "Retry", run: retry } })
+      for (const error of [badGateway, codedGateway, forgejo, offline]) {
+        const [done, after] = words[tag]
+        expect(sprintFailedNotice(error, change(tag), "Sprint 4")).toEqual({
+          tone: "warning",
+          title: `Could not confirm that Sprint 4 was ${done}`,
+          detail: `${error.message}. ${after}`,
+          key: "sprint:4",
+        })
       }
     }
-    // A gateway's answer may come after the server deleted the sprint.
-    expect(sprintFailedNotice(badGateway, change("SprintDelete"), "Sprint 4", retry)).toMatchObject(
-      {
-        title: "Could not confirm that Sprint 4 was deleted",
-        detail: "Bad gateway. If it was, the plan no longer shows it once it reloads.",
-      },
-    )
-    // Tabulo's own answer says it was not.
-    const forgejo = new RequestFailed("Forgejo did not respond", 502, "forgejo_failed")
-    expect(sprintFailedNotice(forgejo, change("SprintDelete"), "Sprint 4", retry)).toMatchObject({
-      title: "Could not delete Sprint 4",
-      detail: "Forgejo did not respond.",
-      action: { label: "Retry", run: retry },
-    })
-    expect(sprintFailedNotice(forgejo, add, "December release", retry)).toMatchObject({
-      title: "Could not add December release",
-      action: { label: "Retry", run: retry },
-    })
-    expect(unconfirmedAdd(forgejo, add)).toBeUndefined()
   })
 
-  it("knows a write that failed was not saved only on a refusal or an error Tabulo answers before it saves", () => {
+  it("knows a write that failed was not saved only on a refusal below 500", () => {
     const answers = [
       [new RequestFailed("The plan changed", 409, "plan_changed"), "notSaved"],
       [new RequestFailed("There is no such sprint", 404, "sprint_not_found"), "notSaved"],
       [new RequestFailed("The board no longer shows api", 409, "off_board"), "notSaved"],
       [new RequestFailed("Not a member", 403, undefined), "notSaved"],
-      [new RequestFailed("Forgejo did not respond", 502, "forgejo_failed"), "notSaved"],
-      [new RequestFailed("Could not read api", 503, "board_read_failed"), "notSaved"],
-      [new RequestFailed("Too many Forgejo pages", 503, "page_budget_exhausted"), "notSaved"],
+      [new RequestFailed("Forgejo did not respond", 502, "forgejo_failed"), "unknown"],
+      [new RequestFailed("Could not read api", 503, "board_read_failed"), "unknown"],
+      [new RequestFailed("Too many Forgejo pages", 503, "page_budget_exhausted"), "unknown"],
       [badGateway, "unknown"],
       [new RequestFailed("Upstream response lost", 502, "UPSTREAM_TIMEOUT"), "unknown"],
-      [new RequestFailed("Forgejo did not respond", 503, "forgejo_failed"), "unknown"],
       [new RequestFailed("Applied in part", 502, "move_partly_applied"), "unknown"],
       [new RequestFailed("Internal error", 500, undefined), "unknown"],
       [offline, "unknown"],
@@ -1448,9 +1439,10 @@ describe("sprintFailedNotice", () => {
     const saved = [sprint(3), sprint(5, fields)]
     expect(savedAsRead(badGateway, write, saved, NONE)).toBe(true)
     expect(savedAsRead(offline, write, [sprint(3)], NONE)).toBe(false)
-    // Tabulo said it was not saved, whatever a read shows.
-    const forgejo = new RequestFailed("Forgejo did not respond", 502, "forgejo_failed")
-    expect(savedAsRead(forgejo, write, saved, NONE)).toBe(false)
+    // The server refused it, whatever a read shows; Tabulo's own 502 may follow a save.
+    const refused = new RequestFailed("Not a member", 403, undefined)
+    expect(savedAsRead(refused, write, saved, NONE)).toBe(false)
+    expect(savedAsRead(forgejo, write, saved, NONE)).toBe(true)
     // Sprint 3 had that name and those days when the member added another.
     const alike = madeSprint("acme", "default", fields, [sprint(3, fields)])
     expect(savedAsRead(badGateway, alike, [sprint(3, fields)], NONE)).toBe(false)
@@ -1465,7 +1457,7 @@ describe("sprintFailedNotice", () => {
     expect(savedAsRead(badGateway, start, [started], NONE)).toBe(true)
     expect(savedAsRead(badGateway, start, [sprint(4, { version: 2 })], NONE)).toBe(false)
     expect(savedAsRead(badGateway, start, [], NONE)).toBe(false)
-    expect(savedAsRead(forgejo, start, [started], NONE)).toBe(false)
+    expect(savedAsRead(refused, start, [started], NONE)).toBe(false)
     const update = { ...change("SprintUpdate"), fields } as SprintWrite
     expect(savedAsRead(badGateway, update, [sprint(4, { ...fields, version: 3 })], NONE)).toBe(true)
     // Someone else's change, or the sprint as it was with the same days.
@@ -1535,8 +1527,8 @@ describe("sprintFailedNotice", () => {
       ).toEqual(settled)
     }
     // A failure Tabulo said was not saved settles nothing, and a start takes no sprint.
-    const forgejo = new RequestFailed("Forgejo did not respond", 502, "forgejo_failed")
-    expect(settledAsRead(forgejo, add, [sprint(7)], NONE)).toBeUndefined()
+    const refused = new RequestFailed("Not a member", 403, undefined)
+    expect(settledAsRead(refused, add, [sprint(7)], NONE)).toBeUndefined()
     const start = change("SprintStart")
     expect(
       settledAsRead(badGateway, start, [sprint(4, { state: "active", version: 3 })], new Set([7])),
@@ -1583,14 +1575,14 @@ describe("sprintFailedNotice", () => {
       400,
       undefined,
     )
-    expect(sprintFailedNotice(full, add, "December release", retry)).toEqual({
+    expect(sprintFailedNotice(full, add, "December release")).toEqual({
       tone: "warning",
       title: "Could not add December release",
       detail: "A board can have at most 20 planned or active sprints.",
       key: `sprint:${add.sprint}`,
     })
     const gone = new RequestFailed("Not found", 404, "sprint_not_found")
-    expect(sprintFailedNotice(gone, change("SprintStart"), "Sprint 4", retry)).toEqual({
+    expect(sprintFailedNotice(gone, change("SprintStart"), "Sprint 4")).toEqual({
       tone: "warning",
       title: "Could not start Sprint 4",
       detail: "Someone deleted it meanwhile.",

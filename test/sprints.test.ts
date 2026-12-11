@@ -1,13 +1,7 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { planLists, sprintProgress } from "../src/client/plan/plan-view.ts"
-import {
-  type Board,
-  type Plan,
-  type Sprint,
-  type SprintDeleted,
-  UNSAVED_ERRORS,
-} from "../src/shared/api.ts"
+import type { Board, Plan, Sprint, SprintDeleted } from "../src/shared/api.ts"
 import { PLAN_SQL } from "../src/worker/plan-store.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { acme, boardRepo, label } from "./fixtures.ts"
@@ -386,7 +380,7 @@ describe("a plan write that Tabulo fails with its own error of 500 and above", (
 
     for (const answer of answers) {
       expect(await errorOf(answer)).toMatchObject({
-        status: UNSAVED_ERRORS.forgejo_failed,
+        status: 502,
         code: "forgejo_failed",
       })
     }
@@ -402,7 +396,7 @@ describe("a plan write that Tabulo fails with its own error of 500 and above", (
     const answer = await post("/api/plan/place", sprintPlacement("api", 1, sprint.id))
 
     expect(await errorOf(answer)).toMatchObject({
-      status: UNSAVED_ERRORS.board_read_failed,
+      status: 503,
       code: "board_read_failed",
     })
     expect(await everyRow()).toEqual(rows)
@@ -424,7 +418,7 @@ describe("a plan write that Tabulo fails with its own error of 500 and above", (
     const answer = await post("/api/plan/place", sprintPlacement("api", 1, sprint.id))
 
     expect(await errorOf(answer)).toMatchObject({
-      status: UNSAVED_ERRORS.page_budget_exhausted,
+      status: 503,
       code: "page_budget_exhausted",
     })
     expect(await everyRow()).toEqual(rows)

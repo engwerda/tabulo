@@ -363,11 +363,12 @@ describe("a placement's notice after a gateway's answer", () => {
     const { client, sprint } = await setUp()
     const into = client.place("default", { key: "acme/api#2", toSprint: sprint.id, target: BOTTOM })
     client.changeSprint("default", sprint.id, "SprintDelete")
-    expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+    expect(await client.refuse()).toMatchObject({ reason: { code: "proxy_refusal" } })
     expect(client.notice(into)).toEqual({
       tone: "error",
       title: { before: "Could not move ", issue: { repo: "api", number: 2 }, after: "" },
-      detail: "Forgejo did not answer. The sprint is being deleted, so Retry would change nothing.",
+      detail:
+        "Gateway refused the request. The sprint is being deleted, so Retry would change nothing.",
     })
     expect(client.retry(into)).toBeNull()
     expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
@@ -569,6 +570,52 @@ describe("a placement after the member's placement that failed with one of Tabul
   }
 })
 
+describe("a placement's notice after one of Tabulo's own errors of 500 and above over a saved write", () => {
+  it("offers no Retry of a reorder within a sprint, which would undo another member's later reorder", async () => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    for (const number of [1, 2]) {
+      expect((await post("/api/plan/place", sprintPlacement("api", number, a.id))).status).toBe(200)
+    }
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    let lose = true
+    const client = orgClient(async (path, init) => {
+      const answer = await worker(path, init)
+      if (path !== "/api/plan/place" || !lose) return answer
+      lose = false
+      expect(answer.status).toBe(200)
+      return Response.json(
+        { error: "Forgejo did not answer.", code: "forgejo_failed" },
+        { status: 502 },
+      )
+    }, cookies.ada)
+    const order = async () =>
+      (await client.fetchPlan("default")).items
+        .filter((item) => item.plan?.sprint === a.id)
+        .sort((x, y) => ((x.plan?.rank ?? "") < (y.plan?.rank ?? "") ? -1 : 1))
+        .map((item) => item.number)
+    await client.readPlan("default")
+    const first = client.place("default", {
+      key: "acme/api#2",
+      toSprint: a.id,
+      target: { _tag: "End", end: "top" },
+    })
+    expect(await client.step()).toMatchObject({ reason: { status: 502 } })
+    expect(await order()).toEqual([2, 1])
+    // grace puts api#2 back below api#1, which keeps its list and count.
+    const back = sprintPlacement("api", 2, a.id, { from: [stay(a.id, 1)], place: BOTTOM })
+    expect((await post("/api/plan/place", back, cookies.grace)).status).toBe(200)
+
+    expect(client.notice(first)).toMatchObject({
+      tone: "warning",
+      title: { before: "Could not confirm the move of " },
+    })
+    expect(client.retry(first)).toBeNull()
+    expect(client.queued()).toEqual([])
+    expect(await order()).toEqual([1, 2])
+  })
+})
+
 describe("a Retry of a placement after the member's write before it ended", () => {
   for (const cause of ["deletion", "placement"] as const) {
     it(`sends the request that failed again, which the server saves, after the member's ${cause === "deletion" ? "deletion of the issue's sprint that Tabulo failed" : "placement a gateway failed"}`, async () => {
@@ -592,7 +639,7 @@ describe("a Retry of a placement after the member's write before it ended", () =
       } else {
         expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
       }
-      expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+      expect(await client.refuse()).toMatchObject({ reason: { code: "proxy_refusal" } })
       // The deletion may have returned api#2 from A to the backlog, since a gateway may answer
       // Tabulo's own 502 after a save; the placement may have moved it to A from the backlog.
       const from =

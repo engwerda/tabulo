@@ -19,7 +19,6 @@ import {
   SetMilestoneRequest,
   SetPointsRequest,
   SprintVersionRequest,
-  UNSAVED_ERRORS,
   UpdateBoardRequest,
   UpdateSprintRequest,
 } from "../shared/api.ts"
@@ -231,17 +230,14 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
           error: `Tabulo could not read ${error.repo} to find the end of the list, so nothing changed. ${error.message}`,
           code: "board_read_failed",
         },
-        UNSAVED_ERRORS.board_read_failed,
+        503,
       )
     case "BoardLimitReached":
       return c.json({ error: `An organization can have at most ${MAX_BOARDS} boards` }, 400)
     case "ForgejoRequestFailed":
     case "ForgejoUnreachable":
     case "ForgejoDecodeFailed":
-      return c.json(
-        { error: describeForgejoError(error), code: "forgejo_failed" },
-        UNSAVED_ERRORS.forgejo_failed,
-      )
+      return c.json({ error: describeForgejoError(error), code: "forgejo_failed" }, 502)
     case "ForgejoMovePartlyApplied":
       return c.json(
         {
@@ -256,7 +252,7 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
           error: "Too many Forgejo pages for one request; choose fewer repositories",
           code: "page_budget_exhausted",
         },
-        UNSAVED_ERRORS.page_budget_exhausted,
+        503,
       )
     case "ConfigInvalid":
       console.error(`Tabulo is misconfigured: ${error.message}`)

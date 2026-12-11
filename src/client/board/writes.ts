@@ -17,7 +17,7 @@ import {
   type SprintDeleted,
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
-import { RequestFailed } from "../api.ts"
+import { failedRequestAs } from "../api.ts"
 import { type Placement, resolvePlace } from "../plan/plan-view.ts"
 import { type CardMove, isNewIssue, NEW_ISSUE_PREFIX } from "./board-view.ts"
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
@@ -555,9 +555,13 @@ export const madePlacement = (
 const NOT_SAVED: Ended = { _tag: "notSaved" }
 const UNKNOWN: Ended = { _tag: "unknown" }
 
-/** Whether a failed write surely changed nothing: never sent, or refused below 500 (`endedAs`). */
-const changedNothing = (error: Error) =>
-  error instanceof NeighbourNotSaved || (error instanceof RequestFailed && error.status < 500)
+/**
+ * Whether a failed placement or deletion surely changed nothing: never sent (`NeighbourNotSaved`),
+ * or refused below 500 (`failedRequestAs`). Any other failure may follow a saved write. The one
+ * rule for a failed write's end (`endedAs`), its notice, and its Retry (`placementOutcome`).
+ */
+export const changedNothing = (error: Error) =>
+  error instanceof NeighbourNotSaved || failedRequestAs(error) === "notSaved"
 
 /**
  * How the member's write `earlier`, a placement or a deletion of a sprint, ended for the issue
@@ -565,10 +569,7 @@ const changedNothing = (error: Error) =>
  * issue it returned to the backlog: one it does not name was no longer in the sprint, so the
  * deletion did not move it. A deletion the server refused because someone else deleted the sprint
  * moved nothing either. A write the client keeps no end of may have been saved, and so may one that
- * failed with an error of 500 and above, even one Tabulo answers before its one D1 write
- * (`UNSAVED_ERRORS`), since a gateway may answer the same after the server saved it: only a
- * refusal below 500, or a placement never sent (`NeighbourNotSaved`), changed nothing. Retry and
- * the write's own notice still take Tabulo's errors as not saved (`failedRequestAs`).
+ * failed any other way than `changedNothing` says.
  */
 export const endedAs =
   ({ answers, failed, deletions }: Pick<OrgQueue, "answers" | "failed" | "deletions">) =>
@@ -749,12 +750,7 @@ export type PointsWrite = {
   readonly fromNew: boolean
 }
 
-/**
- * What an estimate names: the issue as the member saw it, and its points. Retry makes its own from
- * the failed estimate's issue and points, so it goes whether or not a page lists the issue, and the
- * server decides; only whether it puts the issue in the backlog comes from how the pages show the
- * issue when it goes (`retryEstimate`).
- */
+/** What an estimate names: the issue as the member saw it, and its points. */
 export type IssueEstimate = Omit<PointsWrite, "_tag">
 
 /**
@@ -787,38 +783,6 @@ export const sentEstimate = ({ org, repo, number, points }: PointsWrite): SetPoi
   number,
   points,
 })
-
-/**
- * What Retry of a failed estimate makes again: the same estimate of the same issue. It goes once no
- * write is pending, and puts the issue in the backlog (`fromNew`) as the boards and plans show the
- * issue then (`shown`), since a placement or move saved after the failure may have planned it; as
- * the failed estimate saw it when none shows it. It makes nothing when the server saved a later
- * estimate of the issue since the failed one failed (`savedSince`, the estimates saved since then),
- * which the same points sent again would undo (`EstimateOvertaken`).
- */
-export const retryEstimate = (
-  { _tag, ...estimate }: PointsWrite,
-  shown: Pick<BoardCard, "plan"> | undefined,
-  savedSince: ReadonlyArray<PointsWrite>,
-): IssueEstimate | EstimateOvertaken => {
-  const later = savedSince.findLast((saved) => saved.key === estimate.key)
-  if (later !== undefined) return new EstimateOvertaken(later)
-  return { ...estimate, fromNew: shown === undefined ? estimate.fromNew : shown.plan === null }
-}
-
-/**
- * Why Retry of a failed estimate sent nothing: the server saved a later estimate of the issue since
- * it failed, which the member set last.
- */
-export class EstimateOvertaken extends Error {
-  /** The later estimate the server saved. */
-  readonly later: PointsWrite
-
-  constructor(later: PointsWrite) {
-    super("A later estimate of the issue was saved")
-    this.later = later
-  }
-}
 
 /**
  * Whether a later estimate of the same issue is on its way, so that one decides its points and a

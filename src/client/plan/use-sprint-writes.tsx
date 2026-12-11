@@ -222,9 +222,7 @@ export const useSprintWrites = (
       const another =
         read !== undefined &&
         listedForAnotherAdd(write, read.sprints, savedAdds.get(key) ?? new Set())
-      const dismiss = toast(
-        sprintFailedNotice(error, write, name, () => sendSprint({ ...write }, name), another),
-      )
+      const dismiss = toast(sprintFailedNotice(error, write, name, another))
       const add = unconfirmedAdd(error, write)
       if (add !== undefined) unconfirmedAdds.set(addKey(add.org, add.board), add)
       if (failedRequestAs(error) === "unknown") {

@@ -49,11 +49,9 @@ import {
   cardLanding,
 } from "../src/client/board/board-view.ts"
 import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
-import { shownIssue } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type CreateWrite,
-  EstimateOvertaken,
   type IssueMove,
   type IssuePlacement,
   itemEstimate,
@@ -69,7 +67,6 @@ import {
   type PointsWrite,
   placedAgain,
   planPlacement,
-  retryEstimate,
   retryMove,
   type SprintCreate,
   type SprintFields,
@@ -394,8 +391,6 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     lastPlacements.set(write.placement.key, write)
     return enqueue(placements, write)
   }
-  // Each failed estimate whose notice offers Retry, and the estimates of its issue saved since.
-  const estimateRetries = new Map<PointsWrite, Array<PointsWrite>>()
   const reads = { board: fetchBoard, plan: fetchPlan }
   const moves = {
     ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), reads),
@@ -419,14 +414,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     },
   }
   const estimates = {
-    ...pointsWrites(org, sending("/api/plan/points", PlanResult)),
-    onSuccess: (result: PlanResult, write: PointsWrite) => {
-      for (const [failed, savedSince] of estimateRetries) {
-        if (failed.key === write.key) savedSince.push(write)
-      }
-      storePlan(queryClient, org, result)
-    },
-    onError: (_: Error, write: PointsWrite) => estimateRetries.set(write, []),
+    ...pointsWrites(queryClient, org, sending("/api/plan/points", PlanResult), reads),
+    onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
   }
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
@@ -561,16 +550,13 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
 
   /**
-   * Retry of a move, placement, or estimate that failed, made as its notice makes it, whether or
-   * not its board or plan shows the issue. Retry of an Undo or of an estimate waits as Undo does,
-   * until no write of the organization is pending, and answers undefined meanwhile. Retry of an
-   * estimate makes nothing once a later estimate of its issue was saved, and answers why. A
-   * placement whose notice offers no Retry, or whose Retry would go into or out of a sprint the
-   * plans no longer list, makes nothing and answers null.
+   * Retry of a move or placement that failed, made as its notice makes it, whether or not its board
+   * or plan shows the issue. Retry of an Undo waits as Undo does, until no write of the organization
+   * is pending, and answers undefined meanwhile. A placement whose notice offers no Retry, or whose
+   * Retry would go into or out of a sprint the plans no longer list, and an estimate, whose notice
+   * never offers one, make nothing and answer null.
    */
-  const retry = (
-    write: MoveWrite | PlaceWrite | PointsWrite,
-  ): OrgWrite | EstimateOvertaken | undefined | null => {
+  const retry = (write: MoveWrite | PlaceWrite | PointsWrite): OrgWrite | undefined | null => {
     if (write._tag === "Move") {
       const again = moveRetries.get(write)
       if (again !== undefined) return write.origin === "undo" ? undo(again) : send(again, "retry")
@@ -585,21 +571,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       }
       return placing(madePlacement(again, writesAhead(queryClient, org), "retry"))
     } else {
-      const savedSince = estimateRetries.get(write)
-      if (savedSince === undefined) throw new Error(`no Retry of ${writtenKey(write)} was offered`)
-      // Made as the notice makes it once it goes: by how the pages show the issue then.
-      let made: PointsWrite | EstimateOvertaken | undefined
-      undoWhenSaved(
-        queryClient,
-        org,
-        () => {
-          const again = retryEstimate(write, shownIssue(views(), write.key), savedSince)
-          made =
-            again instanceof EstimateOvertaken ? again : enqueue(estimates, madeEstimate(again))
-        },
-        () => {},
-      )
-      return made
+      return null
     }
     throw new Error(`no Retry of ${writtenKey(write)} was offered`)
   }

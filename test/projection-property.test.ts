@@ -12,7 +12,6 @@ import {
 } from "../src/client/board/board-view.ts"
 import { newestCards, type OrgViews, project, shownIssue } from "../src/client/board/projection.ts"
 import {
-  EstimateOvertaken,
   type IssueMove,
   issueMove,
   MoveSkipped,
@@ -3070,20 +3069,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       const write = failedWrites.splice(random(failedWrites.length), 1)[0]
       if (write !== undefined) {
         const key = writtenKey(write)
-        // Retry of an estimate sends nothing once a later estimate of its issue was saved, which
-        // took the failed one's notice back.
-        let overtaken: EstimateOvertaken | undefined
-        // A placement's notice offers no Retry, or one into or out of a sprint gone since sends
-        // nothing.
+        // An estimate's notice and a placement's may offer no Retry, and a placement's into or out
+        // of a sprint gone since sends nothing.
         let offersNone = false
         const retried = made(() => {
           const again = client.retry(write)
-          if (again === null) {
-            offersNone = true
-            return undefined
-          }
-          if (!(again instanceof EstimateOvertaken)) return again
-          overtaken = again
+          if (again !== null) return again
+          offersNone = true
           return undefined
         })
         if (retried !== undefined) retryOf.set(retried, retryOf.get(write) ?? write)
@@ -3103,13 +3095,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         }
         if (offersNone) {
           count("retry offers none")
-        } else if (overtaken !== undefined) {
-          expect(writtenKey(overtaken.later), `event ${event}: Retry overtaken`).toBe(key)
         } else if (retried === undefined) {
-          // Retry of an Undo or an estimate waits, as Undo does, and its notice offers it again.
+          // Retry of an Undo waits, as Undo does, and its notice offers it again.
           failedWrites.push(write)
         } else {
-          // An estimate's Retry names no board or plan the member saw it on.
           if (write._tag !== "Points") {
             const view = write._tag === "Move" ? "board" : "plan"
             madeAgainOn(retried, { kind: view, board: write.board }, key)
