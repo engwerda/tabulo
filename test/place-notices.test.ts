@@ -83,6 +83,7 @@ const placing = (
       org: "acme",
       board: "default",
       shown: shownIn(from),
+      sprints: SPRINTS,
       fromSprint: from === "new" ? null : from,
       placement: { key: "acme/api#2", toSprint: to, target: { _tag: "End", end: "bottom" } },
     },
@@ -368,6 +369,7 @@ describe("placedFrom", () => {
         org: "acme",
         board: "default",
         shown: shownIn(null),
+        sprints: SPRINTS,
         fromSprint: null,
         placement: { key: "acme/api#2", toSprint: 2, target: { _tag: "End", end: "bottom" } },
       },
@@ -729,6 +731,23 @@ describe("placementFailedNotice", () => {
     }
   })
 
+  it("names a sprint deleted since as the page showed it when the member made the move it tells, and one it shows by its name now", () => {
+    const intoOne = placing(null, 1)
+    const onward = placing(1, 3, [intoOne])
+    const outcome = placementOutcome(
+      { write: onward, error: planChanged },
+      queueWith([[intoOne, gateway]]),
+    )
+    const renamed = SPRINTS.flatMap((each) =>
+      each.id === 1 ? [] : [each.id === 3 ? { ...each, name: "Sprint Three" } : each],
+    )
+    expect(placementFailedNotice(outcome, renamed, listed)).toEqual({
+      tone: "warning",
+      title: { before: "Could not move ", issue, after: " to Sprint Three" },
+      detail: `Its move to Sprint 1 may not have been saved. ${readsAgain}`,
+    })
+  })
+
   it("offers no Retry into or out of a sprint the plans no longer list", () => {
     const gone = "Someone deleted the sprint meanwhile, so Retry would change nothing."
     const withoutTwo = SPRINTS.filter((each) => each.id !== 2)
@@ -737,9 +756,10 @@ describe("placementFailedNotice", () => {
       title: { before: "Could not move ", issue, after: "" },
       detail: `Forgejo did not answer. ${gone}`,
     })
+    // It names the sprint gone since as the page showed it when the member made the move.
     expect(notice(forgejo, gateway, withoutTwo)).toEqual({
       tone: "warning",
-      title: { before: "Could not move ", issue, after: " to a sprint" },
+      title: { before: "Could not move ", issue, after: " to Sprint 2" },
       detail: `Forgejo did not answer. Its move to Sprint 1 may not have been saved. ${gone}`,
     })
     const withoutOne = SPRINTS.filter((each) => each.id !== 1)

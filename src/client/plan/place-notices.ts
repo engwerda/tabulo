@@ -26,30 +26,52 @@ export type PlacementNotice = {
 
 const READS_AGAIN = "The plan reads itself again to show it as it is now."
 
+/** A sprint as a notice names it. */
+type SprintName = Pick<Sprint, "id" | "name">
+
 /** What a placement's Retry says when the sprint it would go into or out of is gone. */
 const SPRINT_GONE = "Someone deleted the sprint meanwhile, so Retry would change nothing."
 
 /**
  * What the Plan page says about a placement that was not saved, `outcome` as `placementOutcome`
- * says it ended, naming lists as the page shows `sprints`, with the Retry the outcome offers. When
- * the member's last placement of the issue before it failed too (`earlier`), whose own notice this
- * one silences, one notice says both: its own reason, unless that one failed for the same, and that
- * that one was not saved and why, or may not have been. A refusal of the list it named after the
- * member's writes that left the client unable to tell where the issue was (`unsure`) says those,
- * not that someone changed the plan. One that may have been saved says it could not be confirmed,
- * as the plan, which reads itself again, may show it saved. A Retry into or out of a sprint that
- * the plans no longer list (`listed`) is not offered.
+ * says it ended, naming lists as the page shows `sprints`, or a sprint gone since as the page
+ * showed it when the member made the placements it tells (`namedSprints`), with the Retry the
+ * outcome offers. When the member's last placement of the issue before it failed too (`earlier`),
+ * whose own notice this one silences, one notice says both: its own reason, unless that one failed
+ * for the same, and that that one was not saved and why, or may not have been. A refusal of the
+ * list it named after the member's writes that left the client unable to tell where the issue was
+ * (`unsure`) says those, not that someone changed the plan. One that may have been saved says it
+ * could not be confirmed, as the plan, which reads itself again, may show it saved. A Retry into or
+ * out of a sprint that the plans no longer list (`listed`) is not offered.
  */
 export const placementFailedNotice = (
   outcome: PlacementOutcome,
-  sprints: ReadonlyArray<Sprint>,
+  sprints: ReadonlyArray<SprintName>,
   listed: (sprint: number) => boolean,
 ): PlacementNotice => {
   const { retry } = outcome
   const offered = retry !== undefined && !retryIntoGoneSprint(retry, listed) ? retry : undefined
   const withheld = retry !== undefined && offered === undefined
-  const notice = placementWording(outcome, sprints, offered !== undefined, withheld)
+  const named = namedSprints(sprints, outcome)
+  const notice = placementWording(outcome, named, offered !== undefined, withheld)
   return offered === undefined ? notice : { ...notice, retry: offered }
+}
+
+/**
+ * The sprints a placement's notice names lists by: `shown`, as the page shows them now, then those
+ * the page showed when the member made each placement the notice tells, so a sprint deleted since
+ * keeps the name the member saw.
+ */
+const namedSprints = (
+  shown: ReadonlyArray<SprintName>,
+  { write, earlier, unsure }: PlacementOutcome,
+): ReadonlyArray<SprintName> => {
+  const named = new Map(shown.map((sprint) => [sprint.id, sprint]))
+  for (const told of [write, earlier?.write, ...unsure.map((each) => each.write)]) {
+    if (told?._tag !== "Place") continue
+    for (const sprint of told.sprints) if (!named.has(sprint.id)) named.set(sprint.id, sprint)
+  }
+  return [...named.values()]
 }
 
 /**
@@ -58,7 +80,7 @@ export const placementFailedNotice = (
  */
 const placementWording = (
   { write, error, earlier, unsure }: PlacementOutcome,
-  sprints: ReadonlyArray<Sprint>,
+  sprints: ReadonlyArray<SprintName>,
   offered: boolean,
   withheld: boolean,
 ): PlacementNotice => {
@@ -187,7 +209,11 @@ const placementWording = (
  * without its reason, which the writes that left the client unable to tell where the issue was say
  * instead.
  */
-const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<Sprint>, refused = true) => {
+const earlierSaid = (
+  earlier: EarlierFailure,
+  sprints: ReadonlyArray<SprintName>,
+  refused = true,
+) => {
   const added = earlier.write.shown.plan === null
   const target = listName(sprints, earlier.write.placement.toSprint)
   if (!earlier.notSaved) {
@@ -214,7 +240,10 @@ const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<Sprint>, re
  * where the issue was (`PlacementOutcome.unsure`): a placement that may not have been saved, or a
  * deletion of a sprint that was not saved, and why, or may not have been.
  */
-const unsureSaid = ({ write, notSaved, error }: UnsureWrite, sprints: ReadonlyArray<Sprint>) => {
+const unsureSaid = (
+  { write, notSaved, error }: UnsureWrite,
+  sprints: ReadonlyArray<SprintName>,
+) => {
   if (write._tag === "Place") {
     return earlierSaid({ write, error: error ?? new Error(), notSaved: false }, sprints).said
   }

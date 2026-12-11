@@ -1996,14 +1996,11 @@ describe("the notice of a placement refused after the member's writes before it"
     "saved gatewayNotSaved": [DELETE.unknown],
     "lostSaved notSaved": [MOVE_TO_A, DELETE.notSaved],
     "lostSaved gatewayNotSaved": [MOVE_TO_A, DELETE.unknown],
-    // The plans no longer list the sprint the member deleted.
-    "gatewayNotSaved saved": ["Its move to a sprint may not have been saved."],
+    // The plans no longer list the sprint the member deleted, which the notice names as the page
+    // showed it when the member made the move.
+    "gatewayNotSaved saved": [MOVE_TO_A],
     "gatewayNotSaved notSaved": [MOVE_TO_A, DELETE.notSaved],
-    // The deletion was saved, so the plan no longer lists Sprint A.
-    "gatewayNotSaved lostSaved": [
-      "Its move to a sprint may not have been saved.",
-      "Deleting a sprint may not have been saved.",
-    ],
+    "gatewayNotSaved lostSaved": [MOVE_TO_A, DELETE.unknown],
     "gatewayNotSaved gatewayNotSaved": [MOVE_TO_A, DELETE.unknown],
   }
   for (const moved of Object.keys(ENDINGS) as Array<Ending>) {

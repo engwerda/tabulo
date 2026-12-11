@@ -179,6 +179,7 @@ const placeWrite = (
       board,
       placement,
       shown: item(Number(placement.key.split("#")[1]), null),
+      sprints: [],
       fromSprint: null,
     },
     {
@@ -685,6 +686,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         org: "acme",
         board: "default",
         shown: item(2, planned("a3")),
+        sprints: [],
         fromSprint: null,
         placement: {
           key: "acme/api#2",

@@ -205,12 +205,13 @@ major version.
   the client unable to tell says those writes (`unsure`), such as that a move to a sprint may not
   have been saved or that deleting a sprint was not saved and why, not that someone changed the
   plan. `placementFailedNotice` in `src/client/plan/place-notices.ts` takes that outcome, says why,
-  and offers no Retry into or out of a sprint that the cached plans no longer list or that a
-  deletion of the member's on its way removes (`retryIntoGoneSprint`, `sprintListed`). Every other
-  refusal is the server's, which is never sent again. A write dropped beside a new issue on its way
-  sends the number the server gave it, and so does its Retry after a failure (`retryMove`,
-  `placementOutcome`), which the page makes as the write fails, since the queue lets go of that
-  number once no write is pending.
+  names a sprint gone since as the page showed it when the member made the placements it tells
+  (`PlaceWrite.sprints`), and offers no Retry into or out of a sprint that the cached plans no
+  longer list or that a deletion of the member's on its way removes (`retryIntoGoneSprint`,
+  `sprintListed`). Every other refusal is the server's, which is never sent again. A write dropped
+  beside a new issue on its way sends the number the server gave it, and so does its Retry after a
+  failure (`retryMove`, `placementOutcome`), which the page makes as the write fails, since the
+  queue lets go of that number once no write is pending.
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
   the board's newest settings, those of the highest version that a read of the board or its plan, or

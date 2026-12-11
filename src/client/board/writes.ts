@@ -415,6 +415,11 @@ export type PlaceWrite = {
   /** The issue as the member saw it. */
   readonly shown: PlanItem
   /**
+   * The sprints of the plan it was made on as the page showed them then, by which its notices name
+   * a sprint deleted since.
+   */
+  readonly sprints: ReadonlyArray<Pick<Sprint, "id" | "name">>
+  /**
    * The list the page showed the issue in, a sprint's id or null for the backlog and New, or for a
    * Retry the list the failed placement named. It names this list as the one the issue is in
    * unless the member's writes before it say another (`placedFrom`).
@@ -468,13 +473,14 @@ export const placedAgain = (write: PlaceWrite, pending: ReadonlyArray<OrgWrite>)
   )
 
 /**
- * What a placement names: the board whose plan it is made on, the issue as the member saw it, the
- * list it names as the one the issue is in, and where it goes. Retry makes its own from the failed
- * placement, never from what the plan shows, so it goes whether or not the plan lists the issue.
+ * What a placement names: the board whose plan it is made on, the issue and the sprints as the
+ * member saw them, the list it names as the one the issue is in, and where it goes. Retry makes its
+ * own from the failed placement, never from what the plan shows, so it goes whether or not the plan
+ * lists the issue.
  */
 export type IssuePlacement = Pick<
   PlaceWrite,
-  "org" | "board" | "shown" | "fromSprint" | "placement"
+  "org" | "board" | "shown" | "sprints" | "fromSprint" | "placement"
 >
 
 /**
@@ -491,6 +497,7 @@ export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement 
     org: plan.org,
     board: plan.board.id,
     shown,
+    sprints: plan.sprints,
     fromSprint: shown.plan?.sprint ?? null,
     placement,
   }
@@ -824,7 +831,7 @@ export const placementOutcome = (
       ? undefined
       : { write: write.earlier, error: earlierError, notSaved: notSaved(earlierError) }
   const code = error instanceof RequestFailed ? error.code : undefined
-  const { org, board, shown, placement } = savedPlacement(write, queue.created)
+  const { org, board, shown, sprints, placement } = savedPlacement(write, queue.created)
   const ended = endedAs(queue)
   const named = placedFrom(write, ended)
   return {
@@ -839,7 +846,7 @@ export const placementOutcome = (
     })),
     retry:
       failedRequestAs(error) === "notSaved" && !FINAL_REFUSALS.has(code)
-        ? { org, board, shown, fromSprint: named.list, placement }
+        ? { org, board, shown, sprints, fromSprint: named.list, placement }
         : undefined,
   }
 }

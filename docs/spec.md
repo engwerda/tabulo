@@ -676,13 +676,14 @@ failure, not those of the member's placements before it. When the server refused
 placement named because the page could not tell where the issue was, the notice says which of the
 member's own writes left it unable to tell, and not that the plan changed, such as "Could not move
 api#2 to Sprint 2. Its move to Sprint 1 may not have been saved. The plan reads itself again to show
-it as it is now." or "Deleting Sprint 1 was not saved: Someone changed it meanwhile." Retry goes
-only once Tabulo said the placement was not saved. A placement that got no answer from Tabulo, as
-when a gateway lost the answer, may have been saved, and another member may have moved the issue
-back since, so the server would take it twice: its notice offers no Retry and says the move could
-not be confirmed, such as "Could not confirm the move of api#1. Upstream response lost. The plan
-reads itself again to show where api#1 is now." The server refuses a Retry when the issue is in
-another list than it names, as once someone else moved it. A placement the server refused with
+it as it is now." or "Deleting Sprint 1 was not saved: Someone changed it meanwhile." A notice names
+a sprint deleted since as the page showed it when the member made the move it tells. Retry goes only
+once Tabulo said the placement was not saved. A placement that got no answer from Tabulo, as when a
+gateway lost the answer, may have been saved, and another member may have moved the issue back
+since, so the server would take it twice: its notice offers no Retry and says the move could not be
+confirmed, such as "Could not confirm the move of api#1. Upstream response lost. The plan reads
+itself again to show where api#1 is now." The server refuses a Retry when the issue is in another
+list than it names, as once someone else moved it. A placement the server refused with
 `plan_changed` offers no Retry, since it would be refused again, and neither does one refused for
 its board, repository, closed issue, or deleted sprint. A Retry into or out of a sprint that the
 plans no longer list, as once someone deleted it, or that a deletion of the member's on its way
