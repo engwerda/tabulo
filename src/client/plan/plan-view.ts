@@ -10,6 +10,7 @@ import {
   type PlanResult,
   planList,
   type Sprint,
+  type SprintDeleted,
 } from "../../shared/api.ts"
 import {
   compareCardOrder,
@@ -797,13 +798,20 @@ export const addsAgain = (write: SprintWrite, fields: SprintFields) =>
 
 /**
  * What the plan says once a sprint's deletion is saved, naming the sprint as the page showed it
- * when the member deleted it (`name`): that its issues are back in the backlog, unless it held
- * none, a Retry's deletion included.
+ * when the member deleted it (`name`): that its issues are back in the backlog, unless its answer
+ * returned none, since someone may have moved them out first, or, when its answer was lost, the
+ * page showed it holding none, a Retry's deletion included.
  */
-export const sprintDeletedNotice = (write: SprintDelete, name: string) => ({
+export const sprintDeletedNotice = (
+  write: SprintDelete,
+  name: string,
+  answer: SprintDeleted | undefined,
+) => ({
   tone: "success" as const,
   title: `Deleted ${name}`,
-  ...(write.issues === 0 ? {} : { detail: "Its issues are back in the backlog, in their order." }),
+  ...((answer === undefined ? write.issues : answer.returned.length) === 0
+    ? {}
+    : { detail: "Its issues are back in the backlog, in their order." }),
   key: `sprint:${write.sprint}`,
 })
 

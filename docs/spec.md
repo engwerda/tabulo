@@ -724,7 +724,8 @@ which sprint is active, so no other starts; before the sprint's first day, Start
 on Not yet ("Sprint 3 starts Jan 8. Start it now?"), and a sprint started early keeps its days. The
 menu edits the sprint's name and days, and deletes the sprint after a confirmation, focused on Keep
 it, that says how many issues go back to the backlog in their order and that this cannot be undone;
-once deleted, a notice says so, and that its issues are back in the backlog unless it held none.
+once deleted, a notice says so, and that its issues are back in the backlog unless the deletion
+returned none, as when someone moved them out first.
 A new sprint shows at once, marked Saving, and takes no issues until the server answers; a change,
 start, or deletion of a sprint shows at once too, and while it is on its way the sprint is marked
 Saving and its menu offers no other change. Focus stays on the sprint's menu after a start or a

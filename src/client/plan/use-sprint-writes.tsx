@@ -192,7 +192,8 @@ export const useSprintWrites = (
     onSuccess: (saved, write) => {
       if ("returned" in saved) {
         storeSprintDeleted(queryClient, org, write.sprint, saved)
-        if (isSprintDelete(write)) toast(sprintDeletedNotice(write, sprintNames.get(write) ?? ""))
+        if (isSprintDelete(write))
+          toast(sprintDeletedNotice(write, sprintNames.get(write) ?? "", saved))
         return
       }
       storeSprint(queryClient, org, saved)
@@ -214,7 +215,7 @@ export const useSprintWrites = (
         if (!isSprintDelete(write)) return
         // Its answer was lost, so it names no issue it returned: the read shows where they are.
         storeSprintDeleted(queryClient, org, write.sprint, { returned: [] })
-        toast(sprintDeletedNotice(write, name))
+        toast(sprintDeletedNotice(write, name, undefined))
         return
       }
       const key = addKey(write.org, write.board)

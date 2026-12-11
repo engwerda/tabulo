@@ -370,7 +370,7 @@ major version.
   first (`startsLater`), what a sprint write that was not saved says and whether it offers Retry
   (`sprintFailedNotice`, `unconfirmedAdd`), also of another add of a sprint the plan lists
   (`listedForAnotherAdd`), and what a saved deletion says (`sprintDeletedNotice`,
-  from the issues the `SprintDelete` names), what `?item=` names (`findPlanPreview`), the estimate
+  from the issues its answer returned, or, with the answer lost, those the `SprintDelete` names), what `?item=` names (`findPlanPreview`), the estimate
   picker's rules (`COMMON_POINTS`, `parsePoints`, `pointsStep`), and what a screen reader hears of
   an estimate (`estimateSaid`), which the page says from the estimate's outcome in that issue's
   preview, so the picker and Retry alike are heard, and of a saved one only while the issue shows

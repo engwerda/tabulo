@@ -1552,18 +1552,29 @@ describe("sprintFailedNotice", () => {
     expect(addsAgain({ ...change("SprintUpdate"), fields } as SprintWrite, fields)).toBe(false)
   })
 
-  it("says that a deleted sprint's issues are back in the backlog unless it held none, after a Retry too", () => {
+  it("says that a deleted sprint's issues are back in the backlog unless its answer returned none, or, with its answer lost, the page showed none, after a Retry too", () => {
     const deletion = (issues: number | null) =>
       ({ ...change("SprintDelete"), issues }) as SprintDelete
     const back = "Its issues are back in the backlog, in their order."
-    expect(sprintDeletedNotice(deletion(0), "Empty")).toEqual({
+    const returned = (count: number) => ({
+      returned: Array.from({ length: count }, (_, i) => ({
+        key: `acme/api#${i + 1}`,
+        listChanges: 2,
+      })),
+    })
+    expect(sprintDeletedNotice(deletion(0), "Empty", returned(0))).toEqual({
       tone: "success",
       title: "Deleted Empty",
       key: "sprint:4",
     })
-    expect(sprintDeletedNotice({ ...deletion(0) }, "Empty")).not.toHaveProperty("detail")
-    expect(sprintDeletedNotice(deletion(2), "Sprint 4").detail).toBe(back)
-    expect(sprintDeletedNotice(deletion(null), "Sprint 4").detail).toBe(back)
+    expect(sprintDeletedNotice({ ...deletion(0) }, "Empty", undefined)).not.toHaveProperty("detail")
+    expect(sprintDeletedNotice(deletion(2), "Sprint 4", returned(2)).detail).toBe(back)
+    expect(sprintDeletedNotice(deletion(2), "Sprint 4", undefined).detail).toBe(back)
+    expect(sprintDeletedNotice(deletion(null), "Sprint 4", undefined).detail).toBe(back)
+    // Someone moved the issue the page showed out of the sprint first, so the deletion returned none.
+    expect(sprintDeletedNotice(deletion(1), "Sprint 4", returned(0))).not.toHaveProperty("detail")
+    // The page could not count them, and the answer names those it returned.
+    expect(sprintDeletedNotice(deletion(null), "Sprint 4", returned(1)).detail).toBe(back)
   })
 
   it("offers no Retry of a write the server refused, an add included", () => {
