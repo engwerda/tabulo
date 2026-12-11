@@ -36,6 +36,7 @@ import {
   type SetMilestoneRequest,
   type SetPointsRequest,
   type Sprint,
+  SprintDeleted,
   SprintResult,
   type SprintVersionRequest,
   UNSAVED_ERRORS,
@@ -99,6 +100,7 @@ const decodeCardPullRequests = Schema.decodeUnknownPromise(CardPullRequests)
 const decodePlan = Schema.decodeUnknownPromise(Plan)
 const decodePlanResult = Schema.decodeUnknownPromise(PlanResult)
 const decodeSprintResult = Schema.decodeUnknownPromise(SprintResult)
+const decodeSprintDeleted = Schema.decodeUnknownPromise(SprintDeleted)
 
 const requestJson = async (path: string, init?: RequestInit): Promise<unknown> => {
   const response = await fetch(path, {
@@ -230,9 +232,8 @@ export const updateSprint = async (request: UpdateSprintRequest): Promise<Sprint
 export const startSprint = async (request: SprintVersionRequest): Promise<Sprint> =>
   (await decodeSprintResult(await postJson("/api/sprints/start", request))).sprint
 
-export const deleteSprint = async (request: SprintVersionRequest): Promise<void> => {
-  await postJson("/api/sprints/delete", request)
-}
+export const deleteSprint = async (request: SprintVersionRequest): Promise<SprintDeleted> =>
+  decodeSprintDeleted(await postJson("/api/sprints/delete", request))
 
 export const fetchEpics = async (org: string, repos: ReadonlyArray<string>): Promise<Epics> =>
   decodeEpics(

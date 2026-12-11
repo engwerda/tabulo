@@ -5,12 +5,13 @@ import type { PlaceWrite, SprintDelete } from "./writes.ts"
 // member's own writes can have left the issue in, which the server compares.
 
 /**
- * How a write of the member's that may move an issue to another list ended, as far as the client
- * can tell: saved, a placement with the list the server answered its issue in (`list`); not saved,
- * as Tabulo said; or unknown, which may have been saved.
+ * How a write of the member's that may move an issue to another list ended for that issue, as far
+ * as the client can tell: saved, with the list and count the server answered the issue in (`list`),
+ * or none when it did not move the issue, as a deletion of a sprint the issue was no longer in;
+ * not saved, as a refusal below 500 says; or unknown, which may have been saved.
  */
 export type Ended =
-  | { readonly _tag: "saved"; readonly list?: InList }
+  | { readonly _tag: "saved"; readonly list: InList | undefined }
   | { readonly _tag: "notSaved" }
   | { readonly _tag: "unknown" }
 
@@ -25,14 +26,16 @@ const withLists = (lists: ReadonlyArray<InList>, more: ReadonlyArray<InList>) =>
  * The lists a placement names as the ones its issue may be in, when its turn comes, each with the
  * count of list changes the issue has there (`InList`), which the server compares: the list the
  * newest read had the issue in when the member made it (`from`), as the member's writes on their
- * way then (`before`) left it, by how each `ended`.
+ * way then (`before`) left it, by how each `ended` for the issue.
  *
- * - A placement that was saved answered where the issue was then. That is newer than the read
- *   unless the read counts more list changes, which it then made after that save.
- * - A placement that was not saved changed nothing.
+ * - A write that was saved answered where the issue was then: a placement its plan, a deletion of a
+ *   sprint each issue it returned. That is newer than the read unless the read counts more list
+ *   changes, which it then made after that save. A deletion that did not return the issue did not
+ *   move it, since it was no longer in that sprint.
+ * - A write that was not saved changed nothing.
  * - A placement that may have been saved moved the issue from each list it named, or left it.
- * - A deletion of a sprint that was saved returned the issue from that sprint to the backlog, one
- *   list change later; one that was not saved changed nothing; one that may have been did either.
+ * - A deletion that may have been saved returned the issue from that sprint to the backlog, one
+ *   list change later, or left it.
  *
  * So it names every list the member's own writes can have left the issue in, and the server
  * refuses it only when someone else moved the issue since. A list repeats when someone moves the
@@ -42,7 +45,7 @@ const withLists = (lists: ReadonlyArray<InList>, more: ReadonlyArray<InList>) =>
  */
 export const placedFrom = (
   write: PlaceWrite,
-  ended: (earlier: PlaceWrite | SprintDelete) => Ended,
+  ended: (earlier: PlaceWrite | SprintDelete, key: string) => Ended,
   known: Map<PlaceWrite, ReadonlyArray<InList>> = new Map(),
 ): ReadonlyArray<InList> => {
   const worked = known.get(write)
@@ -50,13 +53,13 @@ export const placedFrom = (
   const readChanges = Math.max(...write.from.map((each) => each.listChanges))
   let lists = write.from
   for (const earlier of write.before) {
-    const how = ended(earlier)
+    const how = ended(earlier, write.placement.key)
     if (how._tag === "notSaved") continue
+    if (how._tag === "saved") {
+      if (how.list !== undefined && how.list.listChanges >= readChanges) lists = [how.list]
+      continue
+    }
     if (earlier._tag === "Place") {
-      if (how._tag === "saved") {
-        if (how.list !== undefined && how.list.listChanges >= readChanges) lists = [how.list]
-        continue
-      }
       const named = placedFrom(earlier, ended, known)
       const taken = lists.filter((each) => named.some((list) => sameList(list, each)))
       lists = withLists(
@@ -65,12 +68,9 @@ export const placedFrom = (
       )
       continue
     }
-    const returned = lists
-      .filter((each) => each.sprint === earlier.sprint)
-      .map((each) => listMoved(each, null))
     lists = withLists(
-      how._tag === "saved" ? lists.filter((each) => each.sprint !== earlier.sprint) : lists,
-      returned,
+      lists,
+      lists.filter((each) => each.sprint === earlier.sprint).map((each) => listMoved(each, null)),
     )
   }
   known.set(write, lists)

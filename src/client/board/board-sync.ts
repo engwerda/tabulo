@@ -20,11 +20,12 @@ import type {
   SavedBoard,
   SetPointsRequest,
   Sprint,
+  SprintDeleted,
   SprintVersionRequest,
   UpdateBoardRequest,
   UpdateSprintRequest,
 } from "../../shared/api.ts"
-import { listMoved, planList } from "../../shared/api.ts"
+import { planList } from "../../shared/api.ts"
 import { failedRequestAs, isNotFound, RequestFailed } from "../api.ts"
 import {
   compareSprints,
@@ -238,15 +239,29 @@ export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprin
 }
 
 /**
- * Takes a sprint the server deleted off every cached plan of the organization, and returns its
- * issues to the backlog on every cached plan and board at their ranks, as the server did; a plan
- * lists its closed ones no more.
+ * Takes a sprint the server deleted off every cached plan of the organization, and returns the
+ * issues the deletion's answer names (`returned`) to the backlog on every cached plan and board at
+ * their ranks, with the count of list changes it answered, as the server did; a plan lists its
+ * closed ones no more. An issue it does not name was no longer in the sprint, and stays as cached
+ * until a read shows where it is, and so does one a cache counts more list changes of, which a read
+ * made after the deletion has.
  */
-export const storeSprintDeleted = (queryClient: QueryClient, org: string, sprint: number) => {
-  const returned = (card: BoardCard): BoardCard =>
-    card.plan?.sprint === sprint
-      ? { ...card, plan: { ...card.plan, ...listMoved(card.plan, null) } }
-      : card
+export const storeSprintDeleted = (
+  queryClient: QueryClient,
+  org: string,
+  sprint: number,
+  { returned: answered }: SprintDeleted,
+) => {
+  const counts = new Map(answered.map((each) => [each.key, each.listChanges]))
+  const returned = (card: BoardCard): BoardCard => {
+    const listChanges = counts.get(card.key)
+    return card.plan === null ||
+      listChanges === undefined ||
+      card.plan.listChanges > listChanges ||
+      (card.plan.sprint === null && card.plan.listChanges === listChanges)
+      ? card
+      : { ...card, plan: { ...card.plan, sprint: null, listChanges } }
+  }
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
     const { [sprint]: _, ...unlisted } = plan.unlisted
     const without = {
@@ -255,9 +270,10 @@ export const storeSprintDeleted = (queryClient: QueryClient, org: string, sprint
       unlisted,
     }
     const cards = new Map(
-      plan.items.flatMap((item) =>
-        item.plan?.sprint === sprint ? [[item.key, returned(item)]] : [],
-      ),
+      plan.items.flatMap((item) => {
+        const card = returned(item)
+        return card === item ? [] : [[item.key, card]]
+      }),
     )
     return withBoardCards(without, cards)
   })
@@ -350,7 +366,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const unplaced: Array<OrgWrite> = []
   const created = new Map<string, string>()
   const answers = new Map<OrgWrite, SavedAnswer>()
-  const deletions = new Map<SprintDelete, Error | null>()
+  const deletions = new Map<SprintDelete, Error | SprintDeleted>()
   const settings = hashKey(settingsMutationKey(org))
   const sprints = hashKey(sprintMutationKey(org))
   for (const { options, state } of queryClient
@@ -370,9 +386,9 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
       const sprint = write as SprintWrite
       if (status === "pending")
         changing.push({ _tag: "Sprint", write: sprint, after: pending.length })
-      else if (isSprintDelete(sprint) && (status === "success" || error !== null)) {
-        deletions.set(sprint, status === "success" ? null : error)
-      }
+      else if (isSprintDelete(sprint) && status === "success") {
+        deletions.set(sprint, state.data as SprintDeleted)
+      } else if (isSprintDelete(sprint) && error !== null) deletions.set(sprint, error)
     }
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
@@ -643,11 +659,14 @@ export type SprintSends = {
   readonly create: (request: CreateSprintRequest) => Promise<Sprint>
   readonly update: (request: UpdateSprintRequest) => Promise<Sprint>
   readonly start: (request: SprintVersionRequest) => Promise<Sprint>
-  readonly delete: (request: SprintVersionRequest) => Promise<void>
+  readonly delete: (request: SprintVersionRequest) => Promise<SprintDeleted>
 }
 
-/** What a sprint write sends: what the member made, never read from a cache. */
-const sendSprint = (write: SprintWrite, sends: SprintSends): Promise<Sprint | null> => {
+/**
+ * What a sprint write sends: what the member made, never read from a cache. It answers the sprint
+ * as stored, or for a deletion the issues it returned to the backlog.
+ */
+const sendSprint = (write: SprintWrite, sends: SprintSends): Promise<Sprint | SprintDeleted> => {
   const { org, sprint } = write
   switch (write._tag) {
     case "SprintCreate":
@@ -657,7 +676,7 @@ const sendSprint = (write: SprintWrite, sends: SprintSends): Promise<Sprint | nu
     case "SprintStart":
       return sends.start({ org, sprint, version: write.version })
     case "SprintDelete":
-      return sends.delete({ org, sprint, version: write.version }).then(() => null)
+      return sends.delete({ org, sprint, version: write.version })
   }
 }
 
@@ -665,7 +684,7 @@ const sendSprint = (write: SprintWrite, sends: SprintSends): Promise<Sprint | nu
  * What every sprint write shares: it goes in the organization's one queue with its moves, new
  * issues, placements, and estimates, so a placement the member makes after it reaches the server
  * once the sprint is saved, or failed. While it waits, the plan of its board shows it (`project`).
- * Its answer, the sprint as stored or null for a delete, is stored (`storeSprint`,
+ * Its answer, the sprint as stored or the issues a delete returned, is stored (`storeSprint`,
  * `storeSprintDeleted`, in the page's `onSuccess`) before the next write starts. A refusal is shown
  * and never sent again, and a board that is gone has its cached reads dropped (`dropBoardReads`).
  * One that may have been saved is read again with `reads` before the next write starts

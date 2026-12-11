@@ -1,19 +1,21 @@
 import { Effect, Schema } from "effect"
 import type {
   CreateSprintRequest,
+  SprintDeleted,
   SprintResult,
   SprintVersionRequest,
   UpdateSprintRequest,
 } from "../shared/api.ts"
-import { parseName, requireVisibleMember } from "./board.ts"
+import { cardKey, parseName, requireVisibleMember } from "./board.ts"
 import { parseBoardId } from "./board-store.ts"
 import { BoardNotFound, BoardRequestInvalid } from "./errors.ts"
-import type { AccessToken } from "./forgejo/client.ts"
+import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
 import { PlanStore, type SprintFields, SprintIdNumber, type SprintRecord } from "./plan-store.ts"
 
 // The sprint endpoints, as boards.ts is for boards: validation, membership, and one PlanStore
 // write, whose statement decides. They read no issue, so they make no Forgejo read but the
-// organization's and the user's memberships.
+// organization's and the user's memberships, and for a deletion the repositories the user reads,
+// by which its answer names the issues it returned.
 
 /** Whether `day`, which the request schema holds to `YYYY-MM-DD`, is a day of the calendar. */
 const isCalendarDay = (day: string) => {
@@ -97,12 +99,22 @@ export const startSprint = (token: AccessToken, login: string, request: SprintVe
 
 /**
  * Deletes a planned or active sprint at the version the member read; its issues return to the
- * backlog with their ranks.
+ * backlog with their ranks. The answer names each issue it returned, by its card key, with its
+ * count of list changes, so the member's next placement of one names where the deletion left it;
+ * an issue of a repository the user cannot read goes unnamed. The organization's repositories are
+ * read before the one D1 write, which every Forgejo read comes before.
  */
 export const deleteSprint = (token: AccessToken, login: string, request: SprintVersionRequest) =>
   Effect.gen(function* () {
     const org = yield* plannedBy(token, request)
+    const repos = yield* ForgejoClient.use((forgejo) => forgejo.orgRepos(token, org))
+    const names = new Map(repos.map((repo) => [repo.id, repo.name]))
     const store = yield* PlanStore
-    yield* store.deleteSprint(org, named(request), login)
-    return {}
+    const returned = yield* store.deleteSprint(org, named(request), login)
+    return {
+      returned: returned.flatMap(({ repoId, number, listChanges }) => {
+        const repo = names.get(repoId)
+        return repo === undefined ? [] : [{ key: cardKey(org, repo, number), listChanges }]
+      }),
+    } satisfies SprintDeleted
   })

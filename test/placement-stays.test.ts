@@ -214,7 +214,9 @@ describe("a placement after the member's deletion of its sprint that a gateway r
         status: "rejected",
         reason: { status: 403, code },
       })
-      expect(endedAs(orgQueue(client.queryClient, "acme"))(deletion)).toEqual({ _tag: "notSaved" })
+      expect(endedAs(orgQueue(client.queryClient, "acme"))(deletion, "acme/api#2")).toEqual({
+        _tag: "notSaved",
+      })
       expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
       const out = sprintPlacement("api", 2, null, { from: await readNow("api", 2, a.id) })
       expect((await post("/api/plan/place", out, cookies.grace)).status).toBe(200)
@@ -226,6 +228,84 @@ describe("a placement after the member's deletion of its sprint that a gateway r
       expect(plan.sprints.map((sprint) => sprint.id)).toContain(a.id)
     })
   }
+})
+
+describe("a placement after the member's deletion of the sprint its issue was in", () => {
+  /**
+   * api#2 is in Sprint A. ada deletes A and then moves api#2 on to Sprint C, which the page shows
+   * from the backlog, where the deletion on its way puts it. Before the deletion reaches the server,
+   * grace moves api#2 to the backlog herself (`graceMoves`), and may then delete A first
+   * (`graceDeletes`).
+   */
+  const deletedThenPlaced = async (graceMoves: boolean, graceDeletes: boolean) => {
+    const { post, cookies, forgejo, readNow } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const c = await addSprint(post, { name: "Sprint C" })
+    expect((await post("/api/plan/place", sprintPlacement("api", 2, a.id))).status).toBe(200)
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    client.changeSprint("default", a.id, "SprintDelete")
+    const onward = client.place("default", { key: "acme/api#2", toSprint: c.id, target: BOTTOM })
+    expect(shownIn(onward)).toBeNull()
+    if (graceMoves) {
+      const out = sprintPlacement("api", 2, null, { from: await readNow("api", 2, a.id) })
+      expect((await post("/api/plan/place", out, cookies.grace)).status).toBe(200)
+    }
+    if (graceDeletes) {
+      const deleted = { org: "acme", sprint: a.id, version: a.version }
+      expect((await post("/api/sprints/delete", deleted, cookies.grace)).status).toBe(200)
+    }
+    return { client, onward, a, c }
+  }
+
+  for (const graceDeletes of [false, true]) {
+    it(`is refused, and grace's move stays, once grace moved the issue out of the sprint before ada's deletion ${graceDeletes ? "and deleted the sprint first, so ada's deletion answers 404" : "was saved, which then returned no issue"}`, async () => {
+      const { client, onward } = await deletedThenPlaced(true, graceDeletes)
+
+      expect(await client.step()).toMatchObject(
+        graceDeletes
+          ? { status: "rejected", reason: { status: 404, code: "sprint_not_found" } }
+          : { status: "fulfilled", value: { returned: [] } },
+      )
+      await refusedOnce(client)
+      expect(client.notice(onward)).toEqual({
+        tone: "warning",
+        title: "The plan changed before the move could be saved",
+        detail: `Someone else changed the plan meanwhile, so api#2 did not move. ${READS_AGAIN}`,
+      })
+      const plan = await client.fetchPlan("default")
+      expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(
+        stay(null, 2),
+      )
+    })
+  }
+
+  it("goes from the backlog the deletion's answer returned the issue to, and the server takes it", async () => {
+    const { client, c } = await deletedThenPlaced(false, false)
+
+    expect(await client.step()).toMatchObject({
+      status: "fulfilled",
+      value: { returned: [{ key: "acme/api#2", listChanges: 2 }] },
+    })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 2)], toSprint: c.id })
+    const plan = await client.fetchPlan("default")
+    expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(stay(c.id, 3))
+  })
+
+  it("is refused once grace's deletion of the sprint first returned the issue, which ada's deletion then cannot", async () => {
+    const { client, onward, a } = await deletedThenPlaced(false, true)
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 404, code: "sprint_not_found" },
+    })
+    await refusedOnce(client)
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a.id, 1)] })
+    expect(client.notice(onward)?.detail).toBe(
+      `Someone else changed the plan meanwhile, so api#2 did not move. ${READS_AGAIN}`,
+    )
+  })
 })
 
 describe("a placement's notice after a gateway's answer", () => {

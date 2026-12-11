@@ -1626,15 +1626,15 @@ describe("a placement after the member's deletion of its issue's sprint ended", 
     })
   }
 
-  it("goes from the backlog once the worker answered that someone deleted the sprint first, and the server takes it", async () => {
-    const { client, deletion, c } = await deletedFirst(() => undefined, true)
+  it("is refused once the worker answered that someone deleted the sprint first, since that deletion, not the member's, returned the issue", async () => {
+    const { client, deletion, a, c } = await deletedFirst(() => undefined, true)
     expect(deletion).toMatchObject({
       status: "rejected",
       reason: { status: 404, code: "sprint_not_found" },
     })
-    expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 2)], toSprint: c })
-    expect(await storedList(2)).toBe(c)
+    await refusedOnce(client)
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a, 1)], toSprint: c })
+    expect(await storedList(2)).toBeNull()
   })
 })
 
@@ -1977,8 +1977,9 @@ describe("a placement after the member's writes before it whose end the client c
   /**
    * The stays the move on to C names, by how the move to A and the deletion ended: a move saved
    * puts api#1 in A after two changes of list, one not saved leaves it in X, and one whose end the
-   * client cannot tell does either; a saved deletion returns it from A to the backlog after three,
-   * and one whose end the client cannot tell may have.
+   * client cannot tell does either; a saved deletion answers where it returned it, from A to the
+   * backlog after three, and names nothing when it was not in A, and one whose end the client cannot
+   * tell may have returned it.
    */
   const NAMED: Record<`${Ending} ${Ending}`, (sprints: Sprints) => ReadonlyArray<InList>> = {
     "saved saved": () => [stay(null, 3)],
@@ -1989,11 +1990,11 @@ describe("a placement after the member's writes before it whose end the client c
     "notSaved notSaved": ({ x }) => [stay(x, 1)],
     "notSaved lostSaved": ({ x }) => [stay(x, 1)],
     "notSaved gatewayNotSaved": ({ x }) => [stay(x, 1)],
-    "lostSaved saved": ({ x }) => [stay(x, 1), stay(null, 3)],
+    "lostSaved saved": () => [stay(null, 3)],
     "lostSaved notSaved": ({ x, a }) => [stay(x, 1), stay(a, 2)],
     "lostSaved lostSaved": ({ x, a }) => [stay(x, 1), stay(a, 2), stay(null, 3)],
     "lostSaved gatewayNotSaved": ({ x, a }) => [stay(x, 1), stay(a, 2), stay(null, 3)],
-    "gatewayNotSaved saved": ({ x }) => [stay(x, 1), stay(null, 3)],
+    "gatewayNotSaved saved": ({ x, a }) => [stay(x, 1), stay(a, 2)],
     "gatewayNotSaved notSaved": ({ x, a }) => [stay(x, 1), stay(a, 2)],
     "gatewayNotSaved lostSaved": ({ x, a }) => [stay(x, 1), stay(a, 2), stay(null, 3)],
     "gatewayNotSaved gatewayNotSaved": ({ x, a }) => [stay(x, 1), stay(a, 2), stay(null, 3)],

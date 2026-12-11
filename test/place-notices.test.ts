@@ -15,9 +15,18 @@ import {
   sentPlacement,
 } from "../src/client/board/writes.ts"
 import { placementFailedNotice, retryWithheldNotice } from "../src/client/plan/place-notices.ts"
-import { type InList, type PlanItem, planList, type Sprint } from "../src/shared/api.ts"
+import {
+  type InList,
+  type PlanItem,
+  planList,
+  type Sprint,
+  type SprintDeleted,
+} from "../src/shared/api.ts"
 import { NO_WRITES } from "./org-queue.ts"
 import { stay } from "./plan-session.ts"
+
+/** The issue the member places throughout. */
+const KEY = "acme/api#2"
 
 const SPRINTS = [1, 2, 3].map(
   (id): Sprint => ({
@@ -105,7 +114,7 @@ const placing = (
 const queueWith = (
   failed: ReadonlyArray<readonly [OrgWrite, Error]> = [],
   saved: ReadonlyArray<readonly [PlaceWrite, InList]> = [],
-  deletions: ReadonlyArray<readonly [SprintDelete, Error | null]> = [],
+  deletions: ReadonlyArray<readonly [SprintDelete, Error | SprintDeleted]> = [],
 ): OrgQueue => ({
   ...NO_WRITES,
   failed: new Map(failed),
@@ -159,8 +168,16 @@ const savedAt = (sprint: number | null, listChanges: number): Ended => ({
   _tag: "saved",
   list: stay(sprint, listChanges),
 })
-/** A deletion of a sprint of the member's that was saved. */
-const DELETED: Ended = { _tag: "saved" }
+/**
+ * A deletion of a sprint of the member's that was saved, and answered api#2 back in the backlog at
+ * `listChanges`.
+ */
+const deletedAt = (listChanges: number): Ended => ({
+  _tag: "saved",
+  list: stay(null, listChanges),
+})
+/** A deletion of a sprint of the member's that was saved, and did not return api#2. */
+const NOT_RETURNED: Ended = { _tag: "saved", list: undefined }
 const NOT_SAVED: Ended = { _tag: "notSaved" }
 const UNKNOWN: Ended = { _tag: "unknown" }
 
@@ -322,8 +339,11 @@ describe("placedFrom", () => {
                 ],
           ),
         )
-      expect(from(savedAt(1, 1), DELETED)).toEqual([stay(null, 2)])
-      expect(from(NOT_SAVED, DELETED)).toEqual([stay(null, 0)])
+      expect(from(savedAt(1, 1), deletedAt(2))).toEqual([stay(null, 2)])
+      expect(from(NOT_SAVED, NOT_RETURNED)).toEqual([stay(null, 0)])
+      // Saved without returning the issue: someone else moved it out of Sprint 1 first, which the
+      // server then tells.
+      expect(from(savedAt(1, 1), NOT_RETURNED)).toEqual([stay(1, 1)])
       expect(from(NOT_SAVED, NOT_SAVED)).toEqual([stay(null, 0)])
       expect(from(savedAt(1, 1), NOT_SAVED)).toEqual([stay(1, 1)])
       // The client cannot tell whether Sprint 1 is gone.
@@ -331,7 +351,7 @@ describe("placedFrom", () => {
       expect(from(savedAt(1, 1))).toEqual([stay(1, 1), stay(null, 2)])
     }
     // A deletion of another sprint than the issue is in changes nothing.
-    for (const how of [DELETED, NOT_SAVED, UNKNOWN]) {
+    for (const how of [NOT_RETURNED, NOT_SAVED, UNKNOWN]) {
       const other = deleting(3)
       expect(
         placedFrom(
@@ -364,8 +384,9 @@ describe("placedFrom", () => {
       expect(from(UNKNOWN)).toEqual(
         returns ? [stay(null, 0), stay(1, 1), stay(null, 2)] : [stay(null, 0), stay(1, 1)],
       )
-      expect(from(DELETED)).toEqual(
-        returns ? [stay(null, 0), stay(null, 2)] : [stay(null, 0), stay(1, 1)],
+      // The answer says where it returned the issue, wherever the first put it.
+      expect(from(returns ? deletedAt(2) : NOT_RETURNED)).toEqual(
+        returns ? [stay(null, 2)] : [stay(null, 0), stay(1, 1)],
       )
     }
   })
@@ -414,26 +435,36 @@ describe("placedFrom", () => {
         [[gone, sprintGone]],
       ),
     )
-    expect([ended(first), ended(second), ended(gone)]).toEqual([NOT_SAVED, UNKNOWN, DELETED])
-    expect(endedAs(queueWith([], [[first, stay(1, 1)]], [[gone, null]]))(first)).toEqual(
+    // The sprint someone else deleted first: this deletion returned no issue.
+    expect([ended(first, KEY), ended(second, KEY), ended(gone, KEY)]).toEqual([
+      NOT_SAVED,
+      UNKNOWN,
+      NOT_SAVED,
+    ])
+    const returned: SprintDeleted = { returned: [{ key: KEY, listChanges: 2 }] }
+    expect(endedAs(queueWith([], [[first, stay(1, 1)]], [[gone, returned]]))(first, KEY)).toEqual(
       savedAt(1, 1),
     )
-    expect(endedAs(queueWith([], [], [[gone, null]]))(gone)).toEqual(DELETED)
-    expect(endedAs(queueWith([], [], [[gone, planChanged]]))(gone)).toEqual(NOT_SAVED)
-    expect(endedAs(queueWith([], [], [[gone, gateway]]))(gone)).toEqual(UNKNOWN)
+    // A saved deletion moved only the issues its answer names.
+    const saved = endedAs(queueWith([], [], [[gone, returned]]))
+    expect([saved(gone, KEY), saved(gone, "acme/api#7")]).toEqual([deletedAt(2), NOT_RETURNED])
+    expect(endedAs(queueWith([], [], [[gone, planChanged]]))(gone, KEY)).toEqual(NOT_SAVED)
+    expect(endedAs(queueWith([], [], [[gone, gateway]]))(gone, KEY)).toEqual(UNKNOWN)
     // A placement the server refused, whatever for, changed nothing.
-    expect(endedAs(queueWith([[first, planChanged]]))(first)).toEqual(NOT_SAVED)
-    // Only the worker's 404 says the sprint is gone; a gateway's 502 may carry any code, and a 403
-    // refused the deletion.
+    expect(endedAs(queueWith([[first, planChanged]]))(first, KEY)).toEqual(NOT_SAVED)
+    // A gateway's 502 may carry any code, and may follow a saved deletion.
     const gatewayCoded = new RequestFailed("Bad gateway", 502, "sprint_not_found")
-    expect(endedAs(queueWith([], [], [[gone, gatewayCoded]]))(gone)).toEqual(UNKNOWN)
+    expect(endedAs(queueWith([], [], [[gone, gatewayCoded]]))(gone, KEY)).toEqual(UNKNOWN)
     const forbidden = new RequestFailed("Forbidden", 403, "sprint_not_found")
-    expect(endedAs(queueWith([], [], [[gone, forbidden]]))(gone)).toEqual(NOT_SAVED)
-    expect(endedAs(queueWith([[first, new NeighbourNotSaved(second, "failed")]]))(first)).toEqual(
-      NOT_SAVED,
-    )
+    expect(endedAs(queueWith([], [], [[gone, forbidden]]))(gone, KEY)).toEqual(NOT_SAVED)
+    expect(
+      endedAs(queueWith([[first, new NeighbourNotSaved(second, "failed")]]))(first, KEY),
+    ).toEqual(NOT_SAVED)
     // A write the client keeps no end of may have been saved.
-    expect([endedAs(queueWith())(first), endedAs(queueWith())(gone)]).toEqual([UNKNOWN, UNKNOWN])
+    expect([endedAs(queueWith())(first, KEY), endedAs(queueWith())(gone, KEY)]).toEqual([
+      UNKNOWN,
+      UNKNOWN,
+    ])
   })
 })
 
@@ -588,7 +619,7 @@ describe("placementFailedNotice", () => {
     const gone = deleting(1)
     const after: PlaceWrite = { ...placing(null, 2, [first]), before: [first, gone] }
     // It named every list those writes may have left the issue in, so someone else moved it.
-    const refused = (deleted: Error | null, firstError?: Error) =>
+    const refused = (deleted: Error, firstError?: Error) =>
       placementFailedNotice(
         placementOutcome(
           { write: after, error: planChanged },

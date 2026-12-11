@@ -499,6 +499,16 @@ export const SprintVersionRequest = Schema.Struct({
 })
 export type SprintVersionRequest = typeof SprintVersionRequest.Type
 
+/**
+ * What a deletion of a sprint answers: each issue it returned to the backlog, by card key, with its
+ * count of list changes after it (`CardPlan.listChanges`), none of a repository the member cannot
+ * read. An issue it does not name was not in the sprint when it was deleted.
+ */
+export const SprintDeleted = Schema.Struct({
+  returned: Schema.Array(Schema.Struct({ key: Schema.String, listChanges: Schema.Number })),
+})
+export type SprintDeleted = typeof SprintDeleted.Type
+
 /** An issue on the Plan page is a board card: its plan, or null for a New issue. */
 export const PlanItem = BoardCard
 export type PlanItem = BoardCard

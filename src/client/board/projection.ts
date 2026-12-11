@@ -316,17 +316,19 @@ type Projecting = {
   readonly lists: Map<string, Plan>
   /** The writes so far that put each issue where it shows. */
   readonly placedBy: Map<string, PlacedBy>
+  /** The placements on their way so far that show, each saved in the list it shows its issue in. */
+  readonly showing: Map<PlaceWrite, Ended>
   /**
-   * The placements and deletions of sprints on their way so far that show, each as the server will
-   * answer it: saved, a placement with the list it shows its issue in.
+   * The deletions of sprints on their way so far that show, each with the issues it returns to the
+   * backlog as the server will answer them: those the projection has in the sprint so far.
    */
-  readonly showing: Map<PlaceWrite | SprintDelete, Ended>
+  readonly deleting: Map<SprintDelete, ReadonlyMap<string, InList>>
   /**
-   * How the member's write `earlier` ends as the projection has it so far: as it did once it ended,
-   * and for one still on its way, saved as it shows, or unknown when it does not show: a read may
-   * have it saved already, or the server refuses it.
+   * How the member's write `earlier` ends for the issue `key` as the projection has it so far: as it
+   * did once it ended, and for one still on its way, saved as it shows, or unknown when it does not
+   * show: a read may have it saved already, or the server refuses it.
    */
-  readonly endsAs: (earlier: PlaceWrite | SprintDelete) => Ended
+  readonly endsAs: (earlier: PlaceWrite | SprintDelete, key: string) => Ended
   /** The lists each placement so far names (`placedFrom`). */
   readonly named: Map<PlaceWrite, ReadonlyArray<InList>>
 }
@@ -638,7 +640,8 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   }
   const { [known.id]: _, ...unlisted } = plan.unlisted
   lists.set(write.board, { ...withSprints(plan, others), unlisted })
-  projecting.showing.set(write, { _tag: "saved" })
+  const returns = new Map<string, InList>()
+  projecting.deleting.set(write, returns)
   for (const [key, card] of projecting.kept) {
     if (card.plan?.sprint === known.id) {
       projecting.kept.set(key, { ...card, plan: { ...card.plan, ...listMoved(card.plan, null) } })
@@ -647,6 +650,7 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   for (const [key, itemPlan] of plans) {
     if (itemPlan?.sprint !== known.id) continue
     const backlog = { ...itemPlan, ...listMoved(itemPlan, null) }
+    returns.set(key, planList(backlog))
     const card = cards.get(key)
     plans.set(key, backlog)
     if (card === undefined) continue
@@ -764,7 +768,8 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     ...queue.pending,
     ...queue.changing.flatMap((change) => (change._tag === "Sprint" ? [change.write] : [])),
   ])
-  const showing = new Map<PlaceWrite | SprintDelete, Ended>()
+  const showing = new Map<PlaceWrite, Ended>()
+  const deleting = new Map<SprintDelete, ReadonlyMap<string, InList>>()
   const ended = endedAs(queue)
   const projecting: Projecting = {
     plans,
@@ -775,8 +780,13 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     lists,
     placedBy: new Map(),
     showing,
-    endsAs: (earlier) =>
-      onTheirWay.has(earlier) ? (showing.get(earlier) ?? { _tag: "unknown" }) : ended(earlier),
+    deleting,
+    endsAs: (earlier, key) => {
+      if (!onTheirWay.has(earlier)) return ended(earlier, key)
+      if (earlier._tag === "Place") return showing.get(earlier) ?? { _tag: "unknown" }
+      const returns = deleting.get(earlier)
+      return returns === undefined ? { _tag: "unknown" } : { _tag: "saved", list: returns.get(key) }
+    },
     named: new Map(),
   }
   let changed = 0

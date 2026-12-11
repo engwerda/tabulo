@@ -1,7 +1,13 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { planLists, sprintProgress } from "../src/client/plan/plan-view.ts"
-import { type Board, type Plan, type Sprint, UNSAVED_ERRORS } from "../src/shared/api.ts"
+import {
+  type Board,
+  type Plan,
+  type Sprint,
+  type SprintDeleted,
+  UNSAVED_ERRORS,
+} from "../src/shared/api.ts"
 import { PLAN_SQL } from "../src/worker/plan-store.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { acme, boardRepo, label } from "./fixtures.ts"
@@ -36,6 +42,12 @@ const addBoard = async (
   expect(response.status).toBe(200)
   return ((await response.json()) as { board: { id: string; version: number } }).board
 }
+
+/** The issues a deletion of a sprint answered it returned to the backlog, in order of key. */
+const returnedBy = async (response: Response) =>
+  [...((await response.json()) as SprintDeleted).returned].sort((a, b) =>
+    a.key.localeCompare(b.key),
+  )
 
 const sprintOf = async (response: Response) => {
   expect(response.status).toBe(200)
@@ -293,7 +305,11 @@ describe("the sprint writes", () => {
     })
 
     expect(removed.status).toBe(200)
-    expect(await removed.json()).toEqual({})
+    expect(await returnedBy(removed)).toEqual([
+      { key: "acme/api#1", listChanges: 2 },
+      { key: "acme/api#2", listChanges: 2 },
+      { key: "acme/web#9", listChanges: 2 },
+    ])
     const after = await plan(await get("/api/plan?org=acme"))
     expect(after.sprints).toEqual([])
     expect(after.unlisted).toEqual({})
@@ -306,6 +322,33 @@ describe("the sprint writes", () => {
       ),
     )
     expect(await sprintRows()).toEqual([])
+  })
+
+  it("answers only the issues the deletion returned that the user can read", async () => {
+    const { post, cookies } = await session()
+    const sprint = await addSprint(post)
+    for (const [repo, number] of [
+      ["api", 1],
+      ["api", 2],
+      ["secret", 4],
+    ] as const) {
+      expect((await post("/api/plan/place", sprintPlacement(repo, number, sprint.id))).status).toBe(
+        200,
+      )
+    }
+    // api#2 left the sprint before the deletion, so the deletion did not move it.
+    const out = sprintPlacement("api", 2, null, { from: [stay(sprint.id, 1)] })
+    expect((await post("/api/plan/place", out)).status).toBe(200)
+
+    // Grace cannot read acme/secret.
+    const removed = await post(
+      "/api/sprints/delete",
+      { org: "acme", sprint: sprint.id, version: 1 },
+      cookies.grace,
+    )
+
+    expect(removed.status).toBe(200)
+    expect(await returnedBy(removed)).toEqual([{ key: "acme/api#1", listChanges: 2 }])
   })
 })
 

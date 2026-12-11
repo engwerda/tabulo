@@ -90,6 +90,7 @@ import {
   type SavedBoard,
   SavedBoardResult,
   type Sprint,
+  SprintDeleted,
   SprintResult,
   type UpdateBoardRequest,
 } from "../src/shared/api.ts"
@@ -422,9 +423,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     create: async (request) => (await sending("/api/sprints", SprintResult)(request)).sprint,
     update: async (request) => (await sending("/api/sprints/update", SprintResult)(request)).sprint,
     start: async (request) => (await sending("/api/sprints/start", SprintResult)(request)).sprint,
-    delete: async (request) => {
-      await sending("/api/sprints/delete", Schema.Unknown)(request)
-    },
+    delete: sending("/api/sprints/delete", SprintDeleted),
   }
   /**
    * By board, the ids of the sprints the member's adds were saved as, as the Plan page keeps them:
@@ -433,9 +432,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const savedAdds = new Map<string, ReadonlySet<number>>()
   const sprints = {
     ...sprintWrites(queryClient, org, sprintSends, reads),
-    onSuccess: (sprint: Sprint | null, write: SprintWrite) => {
-      if (sprint === null) {
-        storeSprintDeleted(queryClient, org, write.sprint)
+    onSuccess: (sprint: Sprint | SprintDeleted, write: SprintWrite) => {
+      if ("returned" in sprint) {
+        storeSprintDeleted(queryClient, org, write.sprint, sprint)
         return
       }
       storeSprint(queryClient, org, sprint)

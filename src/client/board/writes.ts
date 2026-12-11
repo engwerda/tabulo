@@ -15,6 +15,7 @@ import {
   type SavedBoard,
   type SetPointsRequest,
   type Sprint,
+  type SprintDeleted,
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { failedRequestAs, RequestFailed } from "../api.ts"
@@ -59,10 +60,10 @@ export type OrgQueue = {
   /** What the server answered each saved write it still keeps (`KEPT_WRITES`). */
   readonly answers: ReadonlyMap<OrgWrite, SavedAnswer>
   /**
-   * How each deletion of a sprint that ended, and that the client still keeps, ended: null once the
-   * server saved it, or why it did not.
+   * How each deletion of a sprint that ended, and that the client still keeps, ended: the server's
+   * answer, which names the issues it returned to the backlog, once it saved it, or why it did not.
    */
-  readonly deletions: ReadonlyMap<SprintDelete, Error | null>
+  readonly deletions: ReadonlyMap<SprintDelete, Error | SprintDeleted>
 }
 
 /** The server's answer to a saved write: the card of a move or new issue, or an issue's plan. */
@@ -556,14 +557,15 @@ const NOT_SAVED: Ended = { _tag: "notSaved" }
 const UNKNOWN: Ended = { _tag: "unknown" }
 
 /**
- * How the member's write `earlier`, a placement or a deletion of a sprint, ended as `queue` has it.
- * A deletion the server refused because the sprint is gone counts as saved: its issues are in the
- * backlog either way, one list change later. Only the Worker's 404 says so: a gateway may answer
- * any status with any code. A write the client keeps no end of may have been saved.
+ * How the member's write `earlier`, a placement or a deletion of a sprint, ended for the issue
+ * `key` as `queue` has it. A saved placement answered the issue's plan, and a saved deletion each
+ * issue it returned to the backlog: one it does not name was no longer in the sprint, so the
+ * deletion did not move it. A deletion the server refused because someone else deleted the sprint
+ * moved nothing either. A write the client keeps no end of may have been saved.
  */
 export const endedAs =
   ({ answers, failed, deletions }: Pick<OrgQueue, "answers" | "failed" | "deletions">) =>
-  (earlier: PlaceWrite | SprintDelete): Ended => {
+  (earlier: PlaceWrite | SprintDelete, key: string): Ended => {
     if (earlier._tag === "Place") {
       const answer = answers.get(earlier)
       if (answer !== undefined) {
@@ -572,15 +574,16 @@ export const endedAs =
       const error = failed.get(earlier)
       return error !== undefined && notSaved(error) ? NOT_SAVED : UNKNOWN
     }
-    const error = deletions.get(earlier)
-    if (error === undefined) return UNKNOWN
-    if (error === null) return { _tag: "saved" }
-    if (failedRequestAs(error) === "unknown") return UNKNOWN
-    return error instanceof RequestFailed &&
-      error.status === 404 &&
-      error.code === "sprint_not_found"
-      ? { _tag: "saved" }
-      : NOT_SAVED
+    const ended = deletions.get(earlier)
+    if (ended === undefined) return UNKNOWN
+    if (!(ended instanceof Error)) {
+      const returned = ended.returned.find((each) => each.key === key)
+      return {
+        _tag: "saved",
+        list: returned && { sprint: null, listChanges: returned.listChanges },
+      }
+    }
+    return failedRequestAs(ended) === "unknown" ? UNKNOWN : NOT_SAVED
   }
 
 /** `write` naming the keys new issues got, where it was dropped beside one before it had one. */

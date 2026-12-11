@@ -190,16 +190,16 @@ export const useSprintWrites = (
       { board: fetchBoard, plan: fetchPlan },
     ),
     onSuccess: (saved, write) => {
-      if (saved !== null) {
-        storeSprint(queryClient, org, saved)
-        if (write._tag === "SprintCreate") {
-          const key = addKey(write.org, write.board)
-          savedAdds.set(key, new Set([...(savedAdds.get(key) ?? []), saved.id]))
-        }
+      if ("returned" in saved) {
+        storeSprintDeleted(queryClient, org, write.sprint, saved)
+        if (isSprintDelete(write)) toast(sprintDeletedNotice(write, sprintNames.get(write) ?? ""))
         return
       }
-      storeSprintDeleted(queryClient, org, write.sprint)
-      if (isSprintDelete(write)) toast(sprintDeletedNotice(write, sprintNames.get(write) ?? ""))
+      storeSprint(queryClient, org, saved)
+      if (write._tag === "SprintCreate") {
+        const key = addKey(write.org, write.board)
+        savedAdds.set(key, new Set([...(savedAdds.get(key) ?? []), saved.id]))
+      }
     },
     // The page shows the sprint as the plan has it again, as the write leaves the queue.
     onError: (error, write) => {
@@ -212,7 +212,8 @@ export const useSprintWrites = (
         settles(addKey(write.org, write.board), error, write, read.sprints)
       ) {
         if (!isSprintDelete(write)) return
-        storeSprintDeleted(queryClient, org, write.sprint)
+        // Its answer was lost, so it names no issue it returned: the read shows where they are.
+        storeSprintDeleted(queryClient, org, write.sprint, { returned: [] })
         toast(sprintDeletedNotice(write, name))
         return
       }

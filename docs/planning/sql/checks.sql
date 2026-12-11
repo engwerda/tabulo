@@ -742,19 +742,24 @@ SELECT '== Deleting sprints and boards';
 .parameter set ?4 "'ada'"
 .parameter set ?5 1
 BEGIN;
+.output stale-delete.tmp
 .read statements/sprint-delete-1.sql
+.output stdout
 .read statements/sprint-delete-2.sql
 COMMIT;
-INSERT INTO result SELECT 'S7 a delete with a stale version changes nothing',
+INSERT INTO result SELECT 'S7 a delete with a stale version changes nothing and answers no issue',
   (SELECT count(*) FROM sprints WHERE id = ?2) = 1
   AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?2) = 200
+  AND trim(readfile('stale-delete.tmp'), char(10)) = ''
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 DELETE FROM sprints WHERE id = ?2;
 INSERT INTO result SELECT 'S8 the foreign key refuses deleting a sprint that issues name',
   count(*) = 1 FROM sprints WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?5 2
 BEGIN;
+.output discard.tmp
 .read statements/sprint-delete-1.sql
+.output stdout
 .read statements/sprint-delete-2.sql
 COMMIT;
 INSERT INTO result SELECT 'S8 deleting a sprint returns its issues to the backlog',
@@ -768,14 +773,18 @@ INSERT INTO result SELECT 'S8 deleting a sprint returns its issues to the backlo
 .parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3')"
 .parameter set ?5 3
 BEGIN;
+.output discard.tmp
 .read statements/sprint-delete-1.sql
+.output stdout
 .read statements/sprint-delete-2.sql
 COMMIT;
 INSERT INTO result SELECT 'S6 a closed sprint is not deleted',
   (SELECT count(*) FROM sprints WHERE id = ?2) = 1 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')"
 BEGIN;
+.output discard.tmp
 .read statements/sprint-delete-1.sql
+.output stdout
 .read statements/sprint-delete-2.sql
 COMMIT;
 INSERT INTO result SELECT 'S6 deleting a closed sprint leaves the issues in it where they are',
@@ -1550,7 +1559,9 @@ INSERT INTO result SELECT 'L clearing an estimate counts no list change and answ
 .parameter set ?4 "'ada'"
 .parameter set ?5 1
 BEGIN;
+.output returned.tmp
 .read statements/sprint-delete-1.sql
+.output stdout
 .read statements/sprint-delete-2.sql
 COMMIT;
 INSERT INTO result SELECT 'L deleting a sprint counts one list change for each of its issues and none for others',
@@ -1558,6 +1569,9 @@ INSERT INTO result SELECT 'L deleting a sprint counts one list change for each o
                                              || list_changes AS issue
                                     FROM issue_plans WHERE org = 'lc' ORDER BY number))
     = '1:' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || ':4,2:-:2,3:-:0,6:-:0'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'L deleting a sprint answers each issue it returned with its count, and no other',
+  trim(readfile('returned.tmp'), char(10)) = '21|2|2'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 -- L2 holds 21#4 (open) and 21#5 (closed), written directly; closing it rolls 21#4 over to L3 and

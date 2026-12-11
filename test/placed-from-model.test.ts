@@ -38,7 +38,7 @@ type State = {
   readonly foreign: ReadonlyArray<number>
   /** The client: the list its newest answer about the issue has, and its writes by id. */
   readonly cache: InList
-  /** The count of the last answer the cache has: a deletion's answer names no issue. */
+  /** The count of the last answer the cache has: a deletion's answer names only what it returned. */
   readonly seenAt: number
   readonly made: ReadonlyArray<Made>
   readonly pending: ReadonlyArray<number>
@@ -122,10 +122,10 @@ const ownReach = (state: State, id: number): ReadonlyArray<InList> => {
         how._tag === "saved" ||
         (how._tag === "unknown" && ((bits >> unknown.indexOf(each)) & 1) === 1)
       if (earlier === undefined || !saved) continue
-      if (earlier.tag === "Delete") {
-        if (at.sprint === A) at = listMoved(at, null)
-      } else if (how._tag === "saved") {
+      if (how._tag === "saved") {
         if (how.list !== undefined && how.list.listChanges >= write.from.listChanges) at = how.list
+      } else if (earlier.tag === "Delete") {
+        if (at.sprint === A) at = listMoved(at, null)
       } else if (holds(state.named[each] ?? [], at)) {
         at = listMoved(at, earlier.to)
       }
@@ -243,10 +243,20 @@ const steps = (
     next.push(["fails before the server, as Tabulo says", ends({ _tag: "notSaved" })])
     next.push(["fails before the server at a gateway", ends({ _tag: "unknown" })])
     if (write.tag === "Delete") {
-      const server = state.server.sprint === A ? listMoved(state.server, null) : state.server
+      if (!state.sprintA) {
+        next.push([
+          "server refuses: no such sprint",
+          { ...state, flight: { stage: "handled", result: { saved: false } } },
+        ])
+        return next
+      }
+      // It answers the issue only when it returned it.
+      const returned = state.server.sprint === A
+      const server = returned ? listMoved(state.server, null) : state.server
+      const result = { saved: true, ...(returned ? { list: server } : {}) }
       next.push([
         "server deletes A",
-        { ...state, server, sprintA: false, flight: { stage: "handled", result: { saved: true } } },
+        { ...state, server, sprintA: false, flight: { stage: "handled", result } },
       ])
       return next
     }
@@ -279,19 +289,13 @@ const steps = (
   next.push(["answer lost", ends({ _tag: "unknown" })])
   if (result?.saved !== true) {
     next.push(["refusal arrives", ends({ _tag: "notSaved" })])
-  } else if (write.tag === "Delete") {
-    const cache = state.cache.sprint === A ? listMoved(state.cache, null) : state.cache
-    next.push(["answer arrives", ends({ _tag: "saved" }, cache)])
   } else {
-    const list = result.list ?? state.server
-    const newer = list.listChanges >= state.cache.listChanges
+    const list = write.tag === "Delete" ? result.list : (result.list ?? state.server)
+    const newer =
+      list !== undefined && list.listChanges >= state.cache.listChanges ? list : undefined
     next.push([
       "answer arrives",
-      ends(
-        { _tag: "saved", list },
-        newer ? list : state.cache,
-        newer ? list.listChanges : state.seenAt,
-      ),
+      ends({ _tag: "saved", list }, newer ?? state.cache, newer?.listChanges ?? state.seenAt),
     ])
   }
   return next
@@ -340,7 +344,7 @@ describe("where a placement says its issue is, over every interleaving up to a b
 
   it("does so with the member's deletion of a sprint and another member's", () => {
     expect(walk({ places: 2, deletes: 1, reads: 1, moves: 1 })).toEqual({
-      states: 150701,
+      states: 146437,
       found: [],
     })
   })

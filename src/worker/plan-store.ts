@@ -71,6 +71,9 @@ export type SprintVersion = Pick<SprintRecord, "id" | "version">
 /** An issue of a sprint, as `sprintIssues` answers it. */
 export type SprintIssue = PlanIssue & { readonly sprint: SprintId }
 
+/** An issue a deletion of its sprint returned to the backlog, with its count of list changes. */
+export type ReturnedIssue = PlanIssue & { readonly listChanges: number }
+
 /** Where a placement puts the issue: a planned or active sprint, or null for the backlog. */
 export type Placement = {
   readonly to: SprintId | null
@@ -172,7 +175,8 @@ WHERE org = ?1
   AND (repo_id, number) IN (SELECT repo_id, number FROM issue_plans
                             WHERE org = ?1 AND sprint_id = ?2)
   AND EXISTS (SELECT 1 FROM sprints
-              WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed');`,
+              WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed')
+RETURNING repo_id, number, list_changes;`,
   "sprint-delete-2": `DELETE FROM sprints WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed';`,
 } as const
 
@@ -246,13 +250,14 @@ export class PlanStore extends Context.Service<
     ) => Effect.Effect<SprintRecord, PlanChanged | PlanNotFound>
     /**
      * Deletes a planned or active sprint at `current.version` and returns its issues to the
-     * backlog with their ranks, in one batch (S8).
+     * backlog with their ranks, in one batch (S8), and answers each issue it returned with its
+     * count of list changes after it.
      */
     readonly deleteSprint: (
       org: string,
       current: SprintVersion,
       updatedBy: string,
-    ) => Effect.Effect<void, PlanChanged | PlanNotFound>
+    ) => Effect.Effect<ReadonlyArray<ReturnedIssue>, PlanChanged | PlanNotFound>
     /**
      * Stores the issue's rank and sprint while it is in one of the stays `placement.from` names
      * (P6), counting a change of list, and answers its plan. PlanChanged when it is in none;
@@ -327,6 +332,12 @@ const SprintIssueRow = Schema.Struct({
   sprint_id: SprintIdNumber,
   repo_id: RepoIdNumber,
   number: Schema.Int,
+})
+
+const ReturnedRow = Schema.Struct({
+  repo_id: RepoIdNumber,
+  number: Schema.Int,
+  list_changes: Schema.Int,
 })
 
 const OPEN_SPRINTS_FULL = `A board can have at most ${MAX_OPEN_SPRINTS} planned or active sprints`
@@ -476,13 +487,20 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
         const values = [org, current.id, now, updatedBy, current.version]
-        const [, deleted] = yield* query(() =>
+        const [returned, deleted] = yield* query(() =>
           db.batch([
             db.prepare(PLAN_SQL["sprint-delete-1"]).bind(...values),
             db.prepare(PLAN_SQL["sprint-delete-2"]).bind(...values),
           ]),
         )
         if (deleted?.meta.changes === 0) return yield* sprintRefusal(org, current.id)
+        return decode(ReturnedRow, returned?.results ?? []).map(
+          (row): ReturnedIssue => ({
+            repoId: row.repo_id,
+            number: row.number,
+            listChanges: row.list_changes,
+          }),
+        )
       }),
 
     plansOf: (org, issues) =>
