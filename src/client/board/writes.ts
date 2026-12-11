@@ -4,6 +4,7 @@ import {
   type BoardCard,
   type CreateCardRequest,
   type InList,
+  MAX_FROM_LISTS,
   type MoveCardRequest,
   type MoveCardResult,
   type MovePlace,
@@ -642,28 +643,38 @@ const notSaved = (error: Error) =>
  * (`earlier`), when it failed too, and whether its failure says it was not saved (`notSaved`) or
  * it may have been.
  */
-export type EarlierFailure = FailedPlacement & { readonly notSaved: boolean }
+export type EarlierFailure = FailedPlacement & {
+  readonly notSaved: boolean
+  /** Whether its request named only some of the lists it would (`namedLists`). */
+  readonly capped: boolean
+}
 
 /**
- * Refusals that a placement's Retry would earn again: the server found the issue or a neighbour in
- * another list (`plan_changed`), or the board, the repository, the issue, or the sprint changed.
+ * Refusals that a placement's Retry would earn again: the issue is in none of the lists it names
+ * (`plan_changed`), an issue it was dropped beside is no longer there or shares its rank, or the
+ * board, the repository, the issue, or the sprint changed.
  */
 const FINAL_REFUSALS: ReadonlySet<string | undefined> = new Set([
   "plan_changed",
+  "neighbour_moved",
+  "rank_tie",
   "off_board",
   "board_not_found",
   "issue_closed",
   "sprint_not_found",
+  "sprint_closed",
 ])
 
 /**
  * What became of a placement that was not saved: why, the member's last placement of its issue
  * before it when that one failed too (`earlier`), whose notice it silenced and so tells as well,
- * and what Retry makes again, as `retryMove` does for a move, or undefined when its notice offers
- * none. This is the one rule for whether it offers Retry.
+ * whether its request named only some of the lists it would (`capped`), so that the member's own
+ * writes may explain a refusal, and what Retry makes again, as `retryMove` does for a move, or
+ * undefined when its notice offers none. This is the one rule for whether it offers Retry.
  */
 export type PlacementOutcome = FailedPlacement & {
   readonly earlier: EarlierFailure | undefined
+  readonly capped: boolean
   readonly retry: IssuePlacement | undefined
 }
 
@@ -683,18 +694,27 @@ export const placementOutcome = (
   { write, error }: FailedPlacement,
   queue: Pick<OrgQueue, "created" | "answers" | "failed" | "deletions">,
 ): PlacementOutcome => {
+  const ended = endedAs(queue)
+  const known = new Map<PlaceWrite, ReadonlyArray<InList>>()
+  const capped = (each: PlaceWrite) => placedFrom(each, ended, known).length > MAX_FROM_LISTS
   const earlierError = write.earlier === undefined ? undefined : queue.failed.get(write.earlier)
   const earlier =
     write.earlier === undefined || earlierError === undefined
       ? undefined
-      : { write: write.earlier, error: earlierError, notSaved: notSaved(earlierError) }
+      : {
+          write: write.earlier,
+          error: earlierError,
+          notSaved: notSaved(earlierError),
+          capped: capped(write.earlier),
+        }
   const code = error instanceof RequestFailed ? error.code : undefined
   const { org, board, shown, sprints, placement } = savedPlacement(write, queue.created)
-  const named = placedFrom(write, endedAs(queue))
+  const named = placedFrom(write, ended, known)
   return {
     write,
     error,
     earlier,
+    capped: capped(write),
     retry:
       failedRequestAs(error) === "notSaved" && !FINAL_REFUSALS.has(code)
         ? { org, board, shown, sprints, from: named, placement }

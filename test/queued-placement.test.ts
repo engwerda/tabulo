@@ -13,6 +13,7 @@ import {
   clearQueuedPlan,
   FIELDS,
   listsOf,
+  NEIGHBOUR_MOVED,
   PLAN_CHANGED,
   planRows,
   refusedOnce,
@@ -357,9 +358,12 @@ describe("a placement after the member's placement of its issue was refused", ()
     expect(shownIn(onward)).toBe(sprint.id)
     await ok("/api/sprints/delete", { org: "acme", sprint: sprint.id, version: sprint.version })
 
-    // The server answers plan_changed for a sprint it no longer has before reading anything else.
-    // The first was not saved, so the one after it goes from the backlog, where api#2 still is.
-    expect(await client.step()).toMatchObject(PLAN_CHANGED)
+    // The server answers sprint_not_found for a sprint it no longer has before reading anything
+    // else. The first was not saved, so the one after it goes from the backlog, where api#2 still is.
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 404, code: "sprint_not_found" },
+    })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(client.sent.at(-1)?.body).toMatchObject({
       from: [stay(null, 0)],
@@ -1072,7 +1076,7 @@ describe("a drop beside an issue of a repository a settings save took off the bo
       const out = sprintPlacement("web", 9, null, { from: await readNow("web", 9, a.id) })
       expect((await post("/api/plan/place", out, cookies.grace)).status).toBe(200)
 
-      expect(await client.step()).toMatchObject(PLAN_CHANGED)
+      expect(await client.step()).toMatchObject(NEIGHBOUR_MOVED)
       const sent = client.sent.length
       const settled = await client.step()
       expect(settled.status === "rejected" && settled.reason).toBeInstanceOf(NeighbourNotSaved)
@@ -1213,7 +1217,7 @@ describe("a drop beside an issue someone closed or deleted since, or whose repos
         target: { _tag: "End", end: "bottom" },
       })
       expect(shownIn(onward)).toBe(a.id)
-      await refusedOnce(client)
+      await refusedOnce(client, "neighbour_moved")
       expect(await client.step()).toMatchObject({ status: "fulfilled" })
       expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a.id, 1)], toSprint: b.id })
       expect(listOf(await client.fetchPlan("default"), key)).toBe(b.id)
@@ -1285,7 +1289,7 @@ describe("a drop beside an issue someone closed or deleted since, or whose repos
       )
       expect(listOf(read, key)).toBe(kept === "access" ? null : a.id)
 
-      if (kept === "access") await refusedOnce(client)
+      if (kept === "access") await refusedOnce(client, "neighbour_moved")
       else expect(await client.step()).toMatchObject({ status: "fulfilled" })
       const server = await client.fetchPlan(board.id)
       expect(listOf(server, key)).toBe(kept === "access" ? null : a.id)
@@ -1344,7 +1348,7 @@ describe("a drop beside an issue someone closed or deleted since, or whose repos
     })
     expect(listOf(read, key)).toBeNull()
 
-    await refusedOnce(client)
+    await refusedOnce(client, "neighbour_moved")
     const server = await client.fetchPlan(board.id)
     expect(listOf(server, key)).toBeNull()
     expect(listsOf(client.views().plans.get(board.id))).toEqual(listsOf(server))
@@ -1432,7 +1436,7 @@ describe("the member's next move of an issue dropped beside an issue the board's
       client.place(board, { key, toSprint: b.id, target: BOTTOM })
 
       if (saved) expect(await client.step()).toMatchObject({ status: "fulfilled" })
-      else await refusedOnce(client)
+      else await refusedOnce(client, "neighbour_moved")
       expect(await client.step()).toMatchObject({ status: "fulfilled" })
       expect(client.sent.at(-1)?.body).toMatchObject({
         from: [saved ? stay(null, 2) : stay(a.id, 1)],
@@ -1497,7 +1501,7 @@ describe("the member's next move of an issue dropped beside an issue the board's
       client.place("default", { key, toSprint: b.id, target: BOTTOM })
 
       if (saved) expect(await client.step()).toMatchObject({ status: "fulfilled" })
-      else await refusedOnce(client)
+      else await refusedOnce(client, "neighbour_moved")
       expect(await client.step()).toMatchObject({ status: "fulfilled" })
       expect(client.sent.at(-1)?.body).toMatchObject({
         from: [saved ? stay(a.id, 1) : stay(null, 0)],
@@ -1724,7 +1728,7 @@ describe("a drop beside an issue whose placement on its way was not saved, or wh
       if (how === "lose") {
         expect(await client.step()).toMatchObject({ status: "fulfilled" })
       } else {
-        await refusedOnce(client)
+        await refusedOnce(client, "neighbour_moved")
         expect(client.retry(drop)).toBeNull()
       }
       await showsServer(client)

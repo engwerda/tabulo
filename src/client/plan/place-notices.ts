@@ -39,21 +39,39 @@ const WITHHELD: Record<Exclude<SprintNow, "listed">, string> = {
 }
 
 /**
- * Why the server refused a placement, or the member's placement before it, as a notice says it. A
- * placement names every list the member's own writes can have left its issue in, so the server
- * answers `plan_changed` once someone else moved the issue, an issue it was dropped beside, or
- * closed the sprint it goes to.
+ * Why the server refused a placement into `target`, or the member's placement before it, as a
+ * notice says it. A placement names every list the member's own writes can have left its issue in,
+ * so the server answers `plan_changed` once someone else moved the issue, unless the request could
+ * not name them all (`capped`). An issue it was dropped beside that is no longer there, a rank it
+ * shares, and a closed or full sprint have codes of their own, which say no more of who did it.
  */
-const reasonOf = (error: Error) => {
+const reasonOf = (error: Error, target: string, capped: boolean) => {
   if (error instanceof NeighbourNotSaved) return notSavedBeside(error)
-  // Only the Worker's 409: a gateway may answer any status with any code.
-  if (error instanceof RequestFailed && error.status === 409 && error.code === "plan_changed") {
-    return PLAN_CHANGED
+  // Only the Worker's refusals: a gateway may answer any status with any code.
+  const code = error instanceof RequestFailed && error.status < 500 ? error.code : undefined
+  switch (code) {
+    case "plan_changed":
+      return capped ? CHANGED_BY_EITHER : PLAN_CHANGED
+    case "neighbour_moved":
+      return "An issue it was dropped beside moved meanwhile."
+    case "rank_tie":
+      return "The issues it was dropped beside share a place in the order."
+    case "sprint_closed":
+      return `${target} closed meanwhile.`
+    case "sprint_full":
+      return `${target} is full. ${sentence(error.message)}`
   }
   return sentence(error.message)
 }
 
 const PLAN_CHANGED = "Someone else changed the plan meanwhile."
+
+/**
+ * What a `plan_changed` says when the request named only some of the lists the member's own
+ * writes can have left the issue in (`MAX_FROM_LISTS`): those writes may explain it.
+ */
+const CHANGED_BY_EITHER =
+  "The plan changed meanwhile, by someone else or by your own earlier moves of the issue."
 
 /**
  * What the Plan page says about a placement that was not saved, `outcome` as `placementOutcome`
@@ -63,10 +81,12 @@ const PLAN_CHANGED = "Someone else changed the plan meanwhile."
  * whose own notice this one silences, one notice says both: its own reason, unless that one failed
  * for the same, and that that one was not saved and why, or may not have been. A placement names
  * every list the member's own writes can have left its issue in (`placedFrom`), so a refusal of
- * those says that someone else changed the plan. One that may have been saved says it could not be
- * confirmed, as the plan, which reads itself again, may show it saved. A Retry into or out of a
- * sprint that the plans no longer list, or that a deletion of the member's on its way removes, is
- * not offered, and the notice says which (`now`).
+ * those (`plan_changed`) says that someone else changed the plan, unless the request could not name
+ * them all; a neighbour no longer there, a shared rank, and a closed or full sprint say so instead
+ * (`reasonOf`). One that may have been saved says it could not be confirmed, as the plan, which
+ * reads itself again, may show it saved. A Retry into or out of a sprint that the plans no longer
+ * list, or that a deletion of the member's on its way removes, is not offered, and the notice says
+ * which (`now`).
  */
 export const placementFailedNotice = (
   outcome: PlacementOutcome,
@@ -103,7 +123,7 @@ const namedSprints = (
  * (`withheld`).
  */
 const placementWording = (
-  { write, error, earlier }: PlacementOutcome,
+  { write, error, earlier, capped }: PlacementOutcome,
   sprints: ReadonlyArray<SprintName>,
   offered: boolean,
   withheld: Exclude<SprintNow, "listed"> | undefined,
@@ -126,7 +146,7 @@ const placementWording = (
       detail: both(notSavedBeside(error)),
     }
   }
-  const own = reasonOf(error)
+  const own = reasonOf(error, target, capped)
   // Before any refusal by its code: a gateway's answer may carry any code, and says nothing of
   // whether the server saved the placement.
   // It may have been saved with its answer lost, so the plan, which reads itself again, may show it
@@ -175,6 +195,15 @@ const placementWording = (
       detail: both(`Someone deleted it meanwhile, so ${ref} ${outcome}.`),
     }
   }
+  if (code === "sprint_closed") {
+    return {
+      tone: "warning",
+      title: adding
+        ? "The sprint closed before the issue could be added"
+        : "The sprint closed before the move could be saved",
+      detail: both(`${target} closed meanwhile, so ${ref} ${outcome}.`),
+    }
+  }
   const after = withheld !== undefined ? ` ${WITHHELD[withheld]}` : offered ? "" : ` ${READS_AGAIN}`
   if (told !== undefined) {
     return {
@@ -187,15 +216,15 @@ const placementWording = (
       detail: `${both(own)}${after}`,
     }
   }
-  // The same placement would answer 409 again, as with two neighbours that share a rank, so the
-  // plan reads itself again, once no write is on its way, and the member places the issue anew.
-  if (code === "plan_changed") {
+  // The same placement would answer 409 again, so the plan reads itself again, once no write is on
+  // its way, and the member places the issue anew.
+  if (code === "plan_changed" || code === "neighbour_moved" || code === "rank_tie") {
     return {
       tone: "warning",
       title: adding
         ? "The plan changed before the issue could be added"
         : "The plan changed before the move could be saved",
-      detail: `Someone else changed the plan meanwhile, so ${ref} ${outcome}. ${READS_AGAIN}`,
+      detail: `${own.slice(0, -1)}, so ${ref} ${outcome}. ${READS_AGAIN}`,
     }
   }
   return {
@@ -224,7 +253,7 @@ const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<SprintName>
       why: undefined,
     }
   }
-  const why = reasonOf(earlier.error)
+  const why = reasonOf(earlier.error, target, earlier.capped)
   const said = added ? `It was not added to ${target}` : `Its move to ${target} was not saved`
   return { added, said: `${said}: ${why}`, why }
 }

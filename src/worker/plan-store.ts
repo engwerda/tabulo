@@ -2,7 +2,14 @@ import { Clock, Context, Effect, Schema } from "effect"
 import { MAX_OPEN_SPRINTS, MAX_SPRINT_ISSUES, type MovePlace } from "../shared/api.ts"
 import { compareRanks, type RankedKey, rankBetween, rankSuffix } from "../shared/card-order.ts"
 import { type BoardId, BoardIdText } from "./board-store.ts"
-import { BoardNotFound, PlanChanged, PlanLimitReached, PlanNotFound } from "./errors.ts"
+import {
+  BoardNotFound,
+  PlanChanged,
+  PlanLimitReached,
+  PlanNotFound,
+  SprintClosed,
+  SprintFull,
+} from "./errors.ts"
 
 const RepoIdNumber = Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.brand("RepoId"))
 export type RepoId = typeof RepoIdNumber.Type
@@ -248,16 +255,16 @@ export class PlanStore extends Context.Service<
     ) => Effect.Effect<void, PlanChanged | PlanNotFound>
     /**
      * Stores the issue's rank and sprint while it is in one of the stays `placement.from` names
-     * (P6), counting a change of list, and answers its plan. PlanChanged when it is in none, or
-     * when `placement.to` is closed or gone (P7); PlanLimitReached when `placement.to` holds 200
-     * other issues (P8).
+     * (P6), counting a change of list, and answers its plan. PlanChanged when it is in none;
+     * PlanNotFound or SprintClosed when `placement.to` is gone or closed (P7); SprintFull when it
+     * holds 200 other issues (P8).
      */
     readonly place: (
       org: string,
       issue: PlanIssue,
       placement: Placement,
       updatedBy: string,
-    ) => Effect.Effect<StoredPlan, PlanChanged | PlanLimitReached>
+    ) => Effect.Effect<StoredPlan, PlanChanged | PlanNotFound | SprintClosed | SprintFull>
     /**
      * Stores the issue's estimate and answers its plan. An issue without a plan gets one, in the
      * backlog at `newRank`.
@@ -546,14 +553,16 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
             .first(),
         )
         if (row !== null) return toStoredPlan(row)
-        // The statement refuses a stale `from`, a closed or gone `to`, and a full `to`; only the
-        // last is the member's to fix.
-        const to = placement.to === null ? undefined : yield* sprintById(org, placement.to)
-        if (to === undefined || to.state === "closed") return yield* new PlanChanged()
+        // The statement refuses a stale `from`, a gone or closed `to`, and a full `to`. These
+        // reads tell them apart, so that only a stale `from` says someone else moved the issue.
+        if (placement.to === null) return yield* new PlanChanged()
+        const to = yield* sprintById(org, placement.to)
+        if (to === undefined) return yield* new PlanNotFound({ what: "sprint" })
+        if (to.state === "closed") return yield* new SprintClosed()
         const held = yield* sprintIssuesOf(org, [to.id])
         const others = held.filter((each) => planKey(each) !== planKey(issue))
         return yield* others.length >= MAX_SPRINT_ISSUES
-          ? new PlanLimitReached({ message: SPRINT_FULL })
+          ? new SprintFull({ message: SPRINT_FULL })
           : new PlanChanged()
       }),
 

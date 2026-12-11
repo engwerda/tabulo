@@ -65,10 +65,31 @@ export class BoardWriteForbidden extends Schema.TaggedError<BoardWriteForbidden>
 export class BoardChanged extends Schema.TaggedError<BoardChanged>()("BoardChanged", {}) {}
 
 /**
- * The plan changed since the user loaded it: the issue left the list the client showed it in, or
- * a neighbour of the drop is no longer beside it in that list.
+ * The plan changed since the user loaded it: a placement's issue is in none of the lists the
+ * placement names, so someone else moved it, or a sprint is at another version or state than the
+ * one a sprint write names.
  */
 export class PlanChanged extends Schema.TaggedError<PlanChanged>()("PlanChanged", {}) {}
+
+/**
+ * An issue a placement was dropped beside is no longer where the drop saw it: in another list,
+ * closed, gone, or on the other side of the other issue the drop names.
+ */
+export class NeighbourMoved extends Schema.TaggedError<NeighbourMoved>()("NeighbourMoved", {}) {}
+
+/**
+ * An issue a placement was dropped beside shares its rank with another plan, which leaves no rank
+ * between them.
+ */
+export class RankTie extends Schema.TaggedError<RankTie>()("RankTie", {}) {}
+
+/** The sprint a placement puts an issue in closed since the page listed it. */
+export class SprintClosed extends Schema.TaggedError<SprintClosed>()("SprintClosed", {}) {}
+
+/** The sprint a placement puts an issue in holds `MAX_SPRINT_ISSUES` other issues. */
+export class SprintFull extends Schema.TaggedError<SprintFull>()("SprintFull", {
+  message: Schema.String,
+}) {}
 
 /** The organization has no such sprint: it never had one, or it was deleted. */
 export class PlanNotFound extends Schema.TaggedError<PlanNotFound>()("PlanNotFound", {

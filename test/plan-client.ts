@@ -91,14 +91,21 @@ export const planRows = async () =>
 
 export const PLAN_CHANGED = { status: "rejected", reason: { status: 409, code: "plan_changed" } }
 
+/** How a placement ends that the server refused because an issue it was dropped beside moved. */
+export const NEIGHBOUR_MOVED = {
+  status: "rejected",
+  reason: { status: 409, code: "neighbour_moved" },
+}
+
 /**
  * Lets the next write of `client` go, and checks that it was sent once and that the server refused
- * it because the plan changed, saving nothing.
+ * it with 409 `code`, by default because its issue is in none of the lists it names, saving
+ * nothing.
  */
-export const refusedOnce = async (client: OrgClient) => {
+export const refusedOnce = async (client: OrgClient, code = "plan_changed") => {
   const rows = await planRows()
   const sent = client.sent.length
-  expect(await client.step()).toMatchObject(PLAN_CHANGED)
+  expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409, code } })
   expect(client.sent).toHaveLength(sent + 1)
   expect(await planRows()).toEqual(rows)
 }

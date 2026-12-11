@@ -247,7 +247,7 @@ describe("a drop beside an issue that a placement took into an empty sprint", ()
 
     expect(await client.fail()).toMatchObject({ status: "rejected" })
     expect(client.failedRequests.map(({ body }) => body)).toMatchObject([{ number: 1 }])
-    await refusedOnce(client)
+    await refusedOnce(client, "neighbour_moved")
     expect(listsOf(client.views().plans.get("default"))).toEqual(
       listsOf(await client.fetchPlan("default")),
     )
@@ -1225,7 +1225,7 @@ describe("a drop beside an issue that a deletion on its way returned to the back
     // The page shows api#1 back in Sprint 1, and api#3 where it was.
     const shown = listsOf(client.views().plans.get("default"))
     expect(shown).toEqual({ sprints: [["Sprint 1", ["api#1"]]], backlog: ["api#2", "api#3"] })
-    await refusedOnce(client)
+    await refusedOnce(client, "neighbour_moved")
     expect(listsOf(await client.fetchPlan("default"))).toEqual(shown)
   })
 

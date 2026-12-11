@@ -122,7 +122,7 @@ const offline = new TypeError("Failed to fetch")
 const forgejo = new RequestFailed("Forgejo did not answer", 502, "forgejo_failed")
 const gateway = new RequestFailed("Upstream response lost", 502, "UPSTREAM_TIMEOUT")
 const planChanged = new RequestFailed("The plan changed since it was loaded", 409, "plan_changed")
-const full = new RequestFailed("A sprint holds at most 200 issues", 400, undefined)
+const full = new RequestFailed("A sprint holds at most 200 issues", 409, "sprint_full")
 const offBoard = new RequestFailed("The board no longer shows api", 409, "off_board")
 const boardGone = new RequestFailed("There is no such board", 404, "board_not_found")
 const closed = new RequestFailed("acme/api#2 is closed", 409, "issue_closed")
@@ -488,6 +488,7 @@ describe("placementOutcome", () => {
         write: first,
         error: firstError,
         notSaved: true,
+        capped: false,
       })
     }
     for (const firstError of [offline, gateway]) {
@@ -495,6 +496,7 @@ describe("placementOutcome", () => {
         write: first,
         error: firstError,
         notSaved: false,
+        capped: false,
       })
     }
     // Also one the page did not show the issue where it put it, as one made from the backlog.
@@ -502,6 +504,7 @@ describe("placementOutcome", () => {
       write: first,
       error: forgejo,
       notSaved: true,
+      capped: false,
     })
   })
 
@@ -577,7 +580,7 @@ describe("placementFailedNotice", () => {
     expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not add ", issue, after: " to Sprint 2" },
-      detail: `Someone else changed the plan meanwhile. It was not added to Sprint 1: A sprint holds at most 200 issues. ${readsAgain}`,
+      detail: `Someone else changed the plan meanwhile. It was not added to Sprint 1: Sprint 1 is full. A sprint holds at most 200 issues. ${readsAgain}`,
     })
   })
 
@@ -641,7 +644,7 @@ describe("placementFailedNotice", () => {
       tone: "error",
       title,
       detail:
-        "A sprint holds at most 200 issues. Its move to Sprint 1 was not saved: Forgejo did not answer.",
+        "Sprint 2 is full. A sprint holds at most 200 issues. Its move to Sprint 1 was not saved: Forgejo did not answer.",
       retry: fromBacklog,
     })
     expect(notice(forgejo, planChanged)).toEqual({
@@ -740,6 +743,72 @@ describe("placementFailedNotice", () => {
     })
   })
 
+  it("says someone else changed the plan only when the issue is in none of the lists it named, and why otherwise", () => {
+    const alone = (error: Error) =>
+      placementFailedNotice(
+        placementOutcome({ write: placing(1, 2), error }, queueWith()),
+        SPRINTS,
+        listed,
+      )
+    const changed = "The plan changed before the move could be saved"
+    for (const [code, said] of [
+      ["plan_changed", "Someone else changed the plan meanwhile"],
+      ["neighbour_moved", "An issue it was dropped beside moved meanwhile"],
+      ["rank_tie", "The issues it was dropped beside share a place in the order"],
+    ]) {
+      expect(alone(new RequestFailed("Refused", 409, code))).toEqual({
+        tone: "warning",
+        title: changed,
+        detail: `${said}, so api#2 did not move. ${readsAgain}`,
+      })
+    }
+    expect(alone(new RequestFailed("The sprint is closed", 409, "sprint_closed"))).toEqual({
+      tone: "warning",
+      title: "The sprint closed before the move could be saved",
+      detail: "Sprint 2 closed meanwhile, so api#2 did not move.",
+    })
+    // With the member's placement before it, which failed too, its own reason first.
+    const neighbour = new RequestFailed("Refused", 409, "neighbour_moved")
+    expect(notice(neighbour, forgejo)).toEqual({
+      tone: "warning",
+      title,
+      detail: `An issue it was dropped beside moved meanwhile. Its move to Sprint 1 was not saved: Forgejo did not answer. ${readsAgain}`,
+    })
+    expect(
+      notice(forgejo, new RequestFailed("The sprint is closed", 409, "sprint_closed")),
+    ).toEqual({
+      tone: "error",
+      title,
+      detail:
+        "Forgejo did not answer. Its move to Sprint 1 was not saved: Sprint 1 closed meanwhile.",
+      retry: fromBacklog,
+    })
+  })
+
+  it("says the member's own earlier moves may explain plan_changed when the request could not name every list they may have left the issue in", () => {
+    // Sixteen placements of api#2 into sprint after sprint whose end the client cannot tell: the
+    // seventeenth names more lists than a request can.
+    const sprints = Array.from({ length: 18 }, (_, index) => index + 1)
+    const ahead: Array<PlaceWrite> = []
+    for (const to of sprints.slice(0, 17)) ahead.push(placing(null, to, [...ahead]))
+    const last = ahead.at(-1)
+    if (last === undefined) throw new Error("no placement")
+    const unknown = ahead.slice(0, -1).map((write) => [write, gateway] as const)
+    const outcome = placementOutcome({ write: last, error: planChanged }, queueWith(unknown))
+    expect(outcome.capped).toBe(true)
+    const named = sprints.map((id) => ({ ...SPRINTS[0], id, name: `Sprint ${id}` }) as Sprint)
+    const said = placementFailedNotice(outcome, named, () => "listed")
+    expect(said.detail).toBe(
+      `The plan changed meanwhile, by someone else or by your own earlier moves of the issue. Its move to Sprint 16 may not have been saved. ${readsAgain}`,
+    )
+    // Once the server refused the sixteenth, the request names them all.
+    const fewer = placementOutcome(
+      { write: last, error: planChanged },
+      queueWith([...unknown.slice(0, -1), [ahead[15] as PlaceWrite, planChanged]]),
+    )
+    expect(fewer.capped).toBe(false)
+  })
+
   it("offers no Retry of a bare plan_changed, and Retry of a failure Tabulo said was not saved", () => {
     const alone = placementOutcome({ write: placing(1, 2), error: planChanged }, queueWith())
     expect(placementFailedNotice(alone, SPRINTS, listed)).toEqual({
@@ -747,11 +816,14 @@ describe("placementFailedNotice", () => {
       title: "The plan changed before the move could be saved",
       detail: `Someone else changed the plan meanwhile, so api#2 did not move. ${readsAgain}`,
     })
-    for (const error of [forgejo, full]) {
+    for (const [error, detail] of [
+      [forgejo, "Forgejo did not answer."],
+      [full, "Sprint 2 is full. A sprint holds at most 200 issues."],
+    ] as const) {
       expect(notice(error)).toEqual({
         tone: "error",
         title: { before: "Could not move ", issue, after: "" },
-        detail: `${error.message}.`,
+        detail,
         retry: fromBoth,
       })
     }

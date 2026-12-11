@@ -2211,7 +2211,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         // whatever list its issue or a neighbour is in, and the server refuses one that names
         // another list than it has them in (`listsDiffer`).
         count("conflict")
-        expect(failure.status, refused).toBe(409)
+        // A placement into a sprint that is gone answers 404, every other conflict 409.
+        expect(failure.status, refused).toBe(failure.code === "sprint_not_found" ? 404 : 409)
         // A placement names every stay the member's own writes can have left its issue at
         // (`placedFrom`), so the server finds the issue at none of them only when someone else
         // moved it.

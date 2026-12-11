@@ -63,6 +63,7 @@ import {
   type ForgejoError,
   type ForgejoMovePartlyApplied,
   type IssueClosed,
+  type NeighbourMoved,
   type OAuthCallbackInvalid,
   type OAuthGrantRejected,
   type OAuthStateInvalid,
@@ -71,8 +72,11 @@ import {
   type PlanChanged,
   type PlanLimitReached,
   type PlanNotFound,
+  type RankTie,
   type RepoRenamed,
   type SessionNotFound,
+  type SprintClosed,
+  type SprintFull,
 } from "./errors.ts"
 import {
   type AccessToken,
@@ -115,6 +119,7 @@ type AppError =
   | ForgejoError
   | ForgejoMovePartlyApplied
   | IssueClosed
+  | NeighbourMoved
   | OAuthCallbackInvalid
   | OAuthGrantRejected
   | OAuthStateInvalid
@@ -124,8 +129,11 @@ type AppError =
   | PlanChanged
   | PlanLimitReached
   | PlanNotFound
+  | RankTie
   | RepoRenamed
   | SessionNotFound
+  | SprintClosed
+  | SprintFull
 
 type AppContext = Context<{ Bindings: Env }>
 
@@ -178,6 +186,20 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
       return c.json({ error: "The board changed since it was loaded", code: "board_changed" }, 409)
     case "PlanChanged":
       return c.json({ error: "The plan changed since it was loaded", code: "plan_changed" }, 409)
+    case "NeighbourMoved":
+      return c.json(
+        { error: "An issue it was dropped beside is no longer there", code: "neighbour_moved" },
+        409,
+      )
+    case "RankTie":
+      return c.json(
+        { error: "The issues it was dropped beside share a place in the order", code: "rank_tie" },
+        409,
+      )
+    case "SprintClosed":
+      return c.json({ error: "The sprint is closed", code: "sprint_closed" }, 409)
+    case "SprintFull":
+      return c.json({ error: error.message, code: "sprint_full" }, 409)
     case "PlanNotFound":
       return c.json({ error: "There is no such sprint", code: "sprint_not_found" }, 404)
     case "PlanLimitReached":

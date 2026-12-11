@@ -330,9 +330,30 @@ describe("the notice of a placement someone else's change refused after the memb
     movedBack: "moved the issue back",
     neighbourMoved: "moved the issue it was dropped beside",
   } as const
+  /** What the server answers for each cause, and what the notice says of it. */
+  const refusals = {
+    targetDeleted: {
+      reason: { status: 404, code: "sprint_not_found" },
+      title: "The sprint was deleted before the move could be saved",
+      said: "Someone deleted it meanwhile",
+      readsAgain: false,
+    },
+    movedBack: {
+      reason: { status: 409, code: "plan_changed" },
+      title: "The plan changed before the move could be saved",
+      said: "Someone else changed the plan meanwhile",
+      readsAgain: true,
+    },
+    neighbourMoved: {
+      reason: { status: 409, code: "neighbour_moved" },
+      title: "The plan changed before the move could be saved",
+      said: "An issue it was dropped beside moved meanwhile",
+      readsAgain: true,
+    },
+  } as const
   for (const firstEnd of ["step", "lose"] as const) {
     for (const cause of ["targetDeleted", "movedBack", "neighbourMoved"] as const) {
-      it(`says someone else changed the plan once they ${causes[cause]}, after the member's placement before it ${firstEnd === "step" ? "was saved" : "was saved and its answer lost"}`, async () => {
+      it(`says why once someone else ${causes[cause]}, after the member's placement before it ${firstEnd === "step" ? "was saved" : "was saved and its answer lost"}`, async () => {
         const { post, cookies, forgejo, readNow } = await session()
         const x = await addSprint(post, { name: "Sprint X" })
         const a = await addSprint(post, {
@@ -381,23 +402,32 @@ describe("the notice of a placement someone else's change refused after the memb
           expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
         }
 
-        expect(await client.step()).toMatchObject(PLAN_CHANGED)
+        const refused = refusals[cause]
+        expect(await client.step()).toMatchObject({ status: "rejected", reason: refused.reason })
+        const readsAgain = refused.readsAgain ? ` ${READS_AGAIN}` : ""
+        const unsure = "Its move to Sprint A may not have been saved."
         expect(client.notice(onward)).toEqual(
           firstEnd === "step"
             ? {
                 tone: "warning",
-                title: "The plan changed before the move could be saved",
-                detail: `Someone else changed the plan meanwhile, so api#1 did not move. ${READS_AGAIN}`,
+                title: refused.title,
+                detail: `${refused.said}, so api#1 did not move.${readsAgain}`,
               }
-            : {
-                tone: "warning",
-                title: {
-                  before: "Could not move ",
-                  issue: { repo: "api", number: 1 },
-                  after: " to Sprint C",
+            : cause === "targetDeleted"
+              ? {
+                  tone: "warning",
+                  title: refused.title,
+                  detail: `${refused.said}, so api#1 did not move. ${unsure}`,
+                }
+              : {
+                  tone: "warning",
+                  title: {
+                    before: "Could not move ",
+                    issue: { repo: "api", number: 1 },
+                    after: " to Sprint C",
+                  },
+                  detail: `${refused.said}. ${unsure}${readsAgain}`,
                 },
-                detail: `Someone else changed the plan meanwhile. Its move to Sprint A may not have been saved. ${READS_AGAIN}`,
-              },
         )
       })
     }

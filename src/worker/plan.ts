@@ -7,6 +7,7 @@ import type {
   SetPointsRequest,
   Sprint,
 } from "../shared/api.ts"
+import { compareRanks } from "../shared/card-order.ts"
 import {
   answersAs,
   BoardConfig,
@@ -32,9 +33,13 @@ import {
   BoardRequestInvalid,
   ForgejoNotFound,
   IssueClosed,
+  NeighbourMoved,
   OffBoard,
   PlanChanged,
+  PlanNotFound,
+  RankTie,
   RepoRenamed,
+  SprintClosed,
 } from "./errors.ts"
 import { type AccessToken, ForgejoClient, type RepoRef } from "./forgejo/client.ts"
 import {
@@ -224,16 +229,18 @@ const readNeighbour = (token: AccessToken, key: string, closedSince: number | nu
 const toSprintId = Schema.decodeUnknownSync(Schema.NullOr(SprintIdNumber))
 
 /**
- * The planned or active sprint a placement puts an issue in, or PlanChanged when the organization
- * has none by that id or it closed.
+ * The planned or active sprint a placement puts an issue in: PlanNotFound when the organization
+ * has none by that id, and SprintClosed when it closed.
  */
 const openSprint = (org: string, id: SprintId) =>
   Effect.flatMap(
     PlanStore.use((store) => store.sprint(org, id)),
-    (sprint) =>
-      sprint === undefined || sprint.state === "closed"
-        ? Effect.fail(new PlanChanged())
-        : Effect.succeed(sprint),
+    (sprint): Effect.Effect<SprintRecord, PlanNotFound | SprintClosed> =>
+      sprint === undefined
+        ? Effect.fail(new PlanNotFound({ what: "sprint" }))
+        : sprint.state === "closed"
+          ? Effect.fail(new SprintClosed())
+          : Effect.succeed(sprint),
   )
 
 /**
@@ -309,7 +316,7 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
       [neighbour(between.afterKey), neighbour(between.beforeKey)],
       { concurrency: "unbounded" },
     )
-    if (after === undefined || before === undefined) return yield* new PlanChanged()
+    if (after === undefined || before === undefined) return yield* new NeighbourMoved()
     if (sprint !== null) yield* sprintTakes(token, org, target.opened, sprint, request.repo)
     const end =
       place._tag === "End"
@@ -338,13 +345,18 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
         : undefined
     }
     const { lower, upper } = placeBounds(place, end, { after, before }, inTarget)
-    if (lower === undefined || upper === undefined) return yield* new PlanChanged()
+    if (lower === undefined || upper === undefined) return yield* new NeighbourMoved()
+    // Neighbours out of order moved since the drop; in order, no rank between them means one
+    // shares its rank with another plan.
+    if (lower !== null && upper !== null && compareRanks(lower, upper) >= 0) {
+      return yield* new NeighbourMoved()
+    }
     const rank = yield* placementRank(org, target.issue, {
       lower,
       upper,
       current: plans.get(planKey(target.issue))?.rank ?? null,
     })
-    if (rank === undefined) return yield* new PlanChanged()
+    if (rank === undefined) return yield* new RankTie()
     const plan = yield* store.place(
       org,
       target.issue,
