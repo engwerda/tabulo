@@ -33,9 +33,9 @@ import {
   withCardPlan,
   withCards,
 } from "./board-view.ts"
+import { type Ended, placedFrom } from "./placed-from.ts"
 import {
   type CreateWrite,
-  type Ended,
   endedAs,
   type MoveWrite,
   type OrgQueue,
@@ -43,7 +43,6 @@ import {
   type PlacedBy,
   type PlaceWrite,
   type PointsWrite,
-  placedFrom,
   refusal,
   type SeenCard,
   type SprintDelete,

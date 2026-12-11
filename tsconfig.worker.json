@@ -19,6 +19,7 @@
     "src/client/board/drafts.ts",
     "src/client/board/move-notices.ts",
     "src/client/board/projection.ts",
+    "src/client/board/placed-from.ts",
     "src/client/board/writes.ts",
     "src/client/charts/scale.ts",
     "src/client/dashboard-preview.ts",

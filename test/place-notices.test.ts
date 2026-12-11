@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
+import { type Ended, placedFrom } from "../src/client/board/placed-from.ts"
 import {
-  type Ended,
   endedAs,
   madePlacement,
   NeighbourNotSaved,
@@ -9,7 +9,6 @@ import {
   type OrgQueue,
   type OrgWrite,
   type PlaceWrite,
-  placedFrom,
   placementOutcome,
   type SprintDelete,
   sentPlacement,
