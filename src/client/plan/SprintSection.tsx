@@ -112,9 +112,9 @@ const Progress = ({ list }: { list: SprintList }) => {
 }
 
 /**
- * A sprint's menu: start it while it is planned, edit its name and days, or delete it. While a write
- * of the sprint is on its way, its button stays where it is, so focus can come back to it, and its
- * items wait.
+ * A sprint's menu: start it while it is planned, edit its name and days, or delete it. While a
+ * write of the sprint is on its way, its button stays where it is, so focus can come back to it,
+ * and its items wait.
  */
 const SprintMenu = ({
   sprint,
@@ -227,7 +227,9 @@ export const EmptySprint = ({
   over,
 }: {
   sprint: Sprint
-  /** How many issues the sprint holds that the page does not list; null when it cannot count them. */
+  /**
+   * How many issues the sprint holds that the page does not list; null when it cannot count them.
+   */
   unlisted: number | null
   /** Whether issues drop into it here. */
   arrangeable: boolean

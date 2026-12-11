@@ -51,7 +51,10 @@ export const placementFailedNotice = (
   return offered === undefined ? notice : { ...notice, retry: offered }
 }
 
-/** What a placement's notice says, whether it offers Retry (`offered`) or withholds it (`withheld`). */
+/**
+ * What a placement's notice says, whether it offers Retry (`offered`) or withholds it
+ * (`withheld`).
+ */
 const placementWording = (
   { write, error, cause }: PlacementOutcome,
   sprints: ReadonlyArray<Sprint>,
@@ -151,8 +154,8 @@ const placementWording = (
 
 /**
  * What a placement's notice says of the member's placement before it whose failure says why it
- * failed too (`PlacementOutcome.cause`): whether it added the issue (`added`), that it was not saved
- * and why (`why`), or that it may not have been.
+ * failed too (`PlacementOutcome.cause`): whether it added the issue (`added`), that it was not
+ * saved and why (`why`), or that it may not have been.
  */
 const causeSaid = (cause: EarlierFailure, sprints: ReadonlyArray<Sprint>) => {
   const added = cause.write.shown.plan === null

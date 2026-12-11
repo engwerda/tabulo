@@ -125,7 +125,10 @@ const useFocusFallback = () => {
 
 /** What the Plan page tells its sprint writes each time it renders. */
 export type SprintPage = {
-  /** The plan as the server last answered it, which shows whether a write whose answer was lost was saved. */
+  /**
+   * The plan as the server last answered it, which shows whether a write whose answer was lost was
+   * saved.
+   */
   readonly read: Plan | undefined
   /** The plan as the page shows it, with the organization's writes on their way. */
   readonly plan: Plan | undefined
@@ -231,7 +234,9 @@ export const useSprintWrites = (
     },
   })
 
-  /** Queues a write of a sprint behind the organization's other writes; the plan shows it at once. */
+  /**
+   * Queues a write of a sprint behind the organization's other writes; the plan shows it at once.
+   */
   const sendSprint = (write: SprintWrite, name: string) => {
     sprintNames.set(write, name)
     if (!navigator.onLine) offlineNotice(`${name} is saved once you are back online.`)

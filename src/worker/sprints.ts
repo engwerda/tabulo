@@ -27,7 +27,10 @@ const isCalendarDay = (day: string) => {
   )
 }
 
-/** A sprint's name and days, refused when a day is not on the calendar or the last precedes the first. */
+/**
+ * A sprint's name and days, refused when a day is not on the calendar or the last precedes the
+ * first.
+ */
 const parseSprintFields = (request: SprintFields) => {
   for (const day of [request.startsOn, request.endsOn]) {
     if (!isCalendarDay(day)) {

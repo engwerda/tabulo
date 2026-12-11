@@ -753,7 +753,8 @@ describe("a drop beside an issue of a repository a settings save took off the bo
         target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
       })
       expect(shownIn()).toBe(a.id)
-      // grace takes web off Delivery, and the plan reads itself again after the start's lost answer.
+      // grace takes web off Delivery, and the plan reads itself again after the start's lost
+      // answer.
       const saved = await post(
         "/api/boards/update",
         {

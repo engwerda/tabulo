@@ -492,7 +492,10 @@ describe("GET /api/plan with sprints", () => {
     await sprintOf(await post("/api/sprints/start", { org: "acme", sprint: sprint.id, version: 1 }))
     await placeInto(post, "api", 1, sprint.id)
     const issue = forgejo.issue("acme", "api", 1)
-    /** Reads `path` as ada while acme/api#1 closes once its open listing answers, before its closed one. */
+    /**
+     * Reads `path` as ada while acme/api#1 closes once its open listing answers, before its closed
+     * one.
+     */
     const readWhileClosing = async (path: string) => {
       Object.assign(issue ?? {}, { state: "open", closed_at: null })
       let listedOpen = () => {}

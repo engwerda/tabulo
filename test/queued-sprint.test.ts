@@ -456,8 +456,9 @@ describe("a sprint on its way", () => {
 
     client.saveSettings("default", { repos: ["api", "web"] })
 
-    // The board API lists api#2, so the plan shows it in the sprint, but the read counted acme/api's
-    // issues of the sprint without naming them, so the page cannot count what it leaves out now.
+    // The board API lists api#2, so the plan shows it in the sprint, but the read counted
+    // acme/api's issues of the sprint without naming them, so the page cannot count what it leaves
+    // out now.
     const shown = client.views().plans.get("default")
     expect(listsOf(shown)?.sprints).toEqual([["Sprint 1", ["api#2"]]])
     expect(unlistedOf(shown)).toEqual([["Sprint 1", null]])
