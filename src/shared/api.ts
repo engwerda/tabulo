@@ -557,6 +557,14 @@ export const planList = (plan: Pick<CardPlan, "sprint" | "listChanges"> | null):
   listChanges: plan?.listChanges ?? 0,
 })
 
+/**
+ * Whether `plan` is a later plan of an issue than `than`, whatever order the answers that hold them
+ * arrived in: it counts more list changes, since a count only grows, or the issue had no plan, since
+ * no statement deletes one. Neither is on a tie.
+ */
+export const laterPlan = (plan: CardPlan | null, than: CardPlan | null) =>
+  plan !== null && (than === null || plan.listChanges > than.listChanges)
+
 /** Whether `a` and `b` are the same stay of an issue in a list. */
 export const sameList = (a: InList, b: InList) =>
   a.sprint === b.sprint && a.listChanges === b.listChanges

@@ -4,6 +4,7 @@ import {
   type BoardColumn,
   type CardPlan,
   type InList,
+  laterPlan,
   listMoved,
   type Plan,
   planList,
@@ -86,17 +87,35 @@ export const shownIssue = (views: OrgViews, key: string): BoardCard | undefined 
   return undefined
 }
 
-/** Each issue as the newest read that lists it has it, and when; a tie keeps the read met first. */
+/**
+ * Each issue as the newest read that lists it has it, and when; a tie keeps the read met first. Its
+ * plan is the latest that any read that lists it has (`laterPlan`), the newest read's on a tie: reads
+ * may land in another order than they were made, and a count of list changes only grows, so a read
+ * that lands last but was made first does not take the issue back to a list it has left.
+ */
 export const newestCards = (reads: OrgReads) => {
   const newest = new Map<string, SeenCard>()
+  const plans = new Map<string, { readonly plan: CardPlan | null; readonly readAt: number }>()
   const take = (cards: ReadonlyArray<BoardCard>, readAt: number) => {
     for (const card of cards) {
       const known = newest.get(card.key)
       if (known === undefined || readAt > known.readAt) newest.set(card.key, { data: card, readAt })
+      const planned = plans.get(card.key)
+      if (
+        planned === undefined ||
+        laterPlan(card.plan, planned.plan) ||
+        (!laterPlan(planned.plan, card.plan) && readAt > planned.readAt)
+      ) {
+        plans.set(card.key, { plan: card.plan, readAt })
+      }
     }
   }
   for (const { data, readAt } of reads.boards.values()) take(data.cards, readAt)
   for (const { data, readAt } of reads.plans.values()) take(data.items, readAt)
+  for (const [key, seen] of newest) {
+    const plan = plans.get(key)?.plan ?? null
+    if (plan !== seen.data.plan) newest.set(key, { ...seen, data: { ...seen.data, plan } })
+  }
   return newest
 }
 

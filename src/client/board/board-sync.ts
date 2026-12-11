@@ -25,7 +25,7 @@ import type {
   UpdateBoardRequest,
   UpdateSprintRequest,
 } from "../../shared/api.ts"
-import { planList } from "../../shared/api.ts"
+import { laterPlan } from "../../shared/api.ts"
 import { failedRequestAs, isNotFound, RequestFailed } from "../api.ts"
 import {
   compareSprints,
@@ -163,18 +163,26 @@ const editEveryCached = <A>(
  * repository, by the settings it was listed under or by the board's newest settings, and off every
  * other. A read so keeps every card its own settings show, or the views would take the card for
  * one someone moved since (`project`), and a board whose newest settings read a repository that
- * its read did not still holds the card, as a closed one that no plan lists. A move on its way
- * shows on them by the same rules (`project`).
+ * its read did not still holds the card, as a closed one that no plan lists. A read that has a later
+ * plan of the issue than the answer (`laterPlan`) was made after it, and keeps its plan. A move on
+ * its way shows on them by the same rules (`project`).
  */
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
+  /** The answer as a read that lists `cards` takes it. */
+  const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {
+    const cached = cards.find((each) => each.key === card.key)
+    return cached !== undefined && laterPlan(cached.plan, card.plan)
+      ? { ...card, plan: cached.plan }
+      : card
+  }
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    withBoardCard(plan, card),
+    withBoardCard(plan, keepingLaterPlan(plan.items)),
   )
   const newest = newestBoardSettings(orgReads(queryClient, org))
-  const answer = new Map([[card.key, card]])
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
-    const shown = showsCard(read, card) || showsCard(newest(read), card)
-    const cards = withAnswers(read.cards, answer, () => shown)
+    const kept = keepingLaterPlan(read.cards)
+    const shown = showsCard(read, kept) || showsCard(newest(read), kept)
+    const cards = withAnswers(read.cards, new Map([[kept.key, kept]]), () => shown)
     return cards === read.cards ? read : { ...read, cards }
   })
   readAgainInFlight(queryClient, org)
@@ -207,13 +215,9 @@ export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: Sa
  * the organization.
  */
 export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
-  // A read that counts more list changes of the issue than the answer was made after that save.
+  // A read that has a later plan of the issue than the answer was made after that save.
   const older = (cards: ReadonlyArray<BoardCard>) =>
-    cards.some(
-      (card) =>
-        card.key === result.key &&
-        planList(card.plan).listChanges > planList(result.plan).listChanges,
-    )
+    cards.some((card) => card.key === result.key && laterPlan(card.plan, result.plan))
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
     older(plan.items) ? plan : placedPlan(plan, result),
   )

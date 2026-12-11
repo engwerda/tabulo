@@ -5,12 +5,13 @@ import {
   type InList,
   MAX_FROM_LISTS,
   type Plan,
+  planList,
   type SavedBoard,
   type Sprint,
 } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { tabulo } from "./harness.ts"
-import { orgClient } from "./org-client.ts"
+import { type OrgClient, orgClient } from "./org-client.ts"
 import { clearQueuedPlan, PLAN_CHANGED, refusedOnce, setUp, shownIn } from "./plan-client.ts"
 import { addSprint, session, sprintPlacement, stay } from "./plan-session.ts"
 
@@ -423,6 +424,93 @@ describe("a placement after the member's placements whose request named only som
     expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(
       stay((sprints[16] as Sprint).id, 1),
     )
+  })
+})
+
+describe("a placement after reads and answers that land in another order than they were made", () => {
+  const KEY = "acme/api#2"
+  /** The list and count the views have api#2 in. */
+  const shownStay = (client: OrgClient) => {
+    const plan = client.views().plans.get("default")
+    return planList(plan?.items.find((item) => item.key === KEY)?.plan ?? null)
+  }
+
+  it("shows the issue as the read with the most list changes has it once a read made before it lands after it, and goes from there", async () => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const board = { kind: "board", board: "default" } as const
+    const plan = { kind: "plan", board: "default" } as const
+    // The board's read takes its answer with api#2 in the backlog, and lands only after grace moved
+    // api#2 into A and the plan's read, made after that, landed.
+    await client.open(board)
+    client.close(board)
+    const into = sprintPlacement("api", 2, a.id)
+    expect((await post("/api/plan/place", into, cookies.grace)).status).toBe(200)
+    await client.open(plan)
+    await client.land(plan)
+    expect(shownStay(client)).toEqual(stay(a.id, 1))
+    await client.land(board)
+    expect([client.reading(), client.queued()]).toEqual([[], []])
+
+    expect(shownStay(client)).toEqual(stay(a.id, 1))
+    const onward = client.place("default", { key: KEY, toSprint: b.id, target: BOTTOM })
+    expect(onward.from).toEqual([stay(a.id, 1)])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(shownStay(client)).toEqual(stay(b.id, 2))
+  })
+
+  it("keeps the plan a newer read has once the answer to a board move made before it lands, and goes from there", async () => {
+    const { post, cookies, forgejo, readNow } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    const c = await addSprint(post, { name: "Sprint C" })
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    let reach = () => {}
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve
+    })
+    let release = () => {}
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const client = orgClient(async (path, init) => {
+      const response = await worker(path, init)
+      if (path === "/api/board/move") {
+        reach()
+        await released
+      }
+      return response
+    }, cookies.ada)
+    await client.readPlan("default")
+    client.place("default", { key: KEY, toSprint: a.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    await client.readBoard("default")
+    // ada moves api#2 to To do on the board; the server saves it, and its answer, with api#2 in A,
+    // lands only after grace moved api#2 on to B and ada's plan read that.
+    client.move("default", { key: KEY, toColumn: "todo", target: { _tag: "End", end: "top" } })
+    const moved = client.step()
+    await reached
+    try {
+      const on = sprintPlacement("api", 2, b.id, { from: await readNow("api", 2, a.id) })
+      expect((await post("/api/plan/place", on, cookies.grace)).status).toBe(200)
+      const plan = { kind: "plan", board: "default" } as const
+      await client.open(plan)
+      await client.land(plan)
+      expect(shownStay(client)).toEqual(stay(b.id, 2))
+    } finally {
+      release()
+    }
+    expect(await moved).toMatchObject({ status: "fulfilled" })
+
+    expect(shownStay(client)).toEqual(stay(b.id, 2))
+    const onward = client.place("default", { key: KEY, toSprint: c.id, target: BOTTOM })
+    expect(onward.from).toEqual([stay(b.id, 2)])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.notice(onward)).toBeUndefined()
+    const server = await client.fetchPlan("default")
+    expect(server.items.find((item) => item.key === KEY)?.plan).toMatchObject(stay(c.id, 3))
   })
 })
 
