@@ -56,7 +56,6 @@ import {
   type IssueMove,
   type IssuePlacement,
   itemEstimate,
-  knowingAdded,
   type MoveOrigin,
   type MoveWrite,
   madeCreate,
@@ -79,7 +78,7 @@ import {
   writtenKey,
 } from "../src/client/board/writes.ts"
 import { placementFailedNotice } from "../src/client/plan/place-notices.ts"
-import { type Placement, planQueryKey } from "../src/client/plan/plan-view.ts"
+import { type Placement, planQueryKey, settledAsRead } from "../src/client/plan/plan-view.ts"
 import {
   Board,
   type BoardCard,
@@ -422,19 +421,34 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       await sending("/api/sprints/delete", Schema.Unknown)(request)
     },
   }
-  // Each failed sprint write as the Plan page judges a read by it as it fails (`knowingAdded`).
-  const failedSprints = new Map<SprintWrite, SprintWrite>()
+  /**
+   * By board, the ids of the sprints the member's adds were saved as, as the Plan page keeps them:
+   * each enters as the server answers an add, or as `settles` shows an add saved.
+   */
+  const savedAdds = new Map<string, ReadonlySet<number>>()
   const sprints = {
     ...sprintWrites(queryClient, org, sprintSends, reads),
-    onSuccess: (sprint: Sprint | null, write: SprintWrite) =>
-      sprint === null
-        ? storeSprintDeleted(queryClient, org, write.sprint)
-        : storeSprint(queryClient, org, sprint),
-    onError: (_: Error, write: SprintWrite) =>
-      failedSprints.set(write, knowingAdded(write, orgQueue(queryClient, org).addedSprints)),
+    onSuccess: (sprint: Sprint | null, write: SprintWrite) => {
+      if (sprint === null) {
+        storeSprintDeleted(queryClient, org, write.sprint)
+        return
+      }
+      storeSprint(queryClient, org, sprint)
+      if (write._tag === "SprintCreate") {
+        savedAdds.set(write.board, new Set([...(savedAdds.get(write.board) ?? []), sprint.id]))
+      }
+    },
   }
-  /** A sprint write that failed as the Plan page judges a read by it (`knowingAdded`). */
-  const failedSprint = (write: SprintWrite) => failedSprints.get(write) ?? write
+  /**
+   * Whether a read's `sprints` show a sprint write that failed saved, as the Plan page judges it
+   * (`settledAsRead`): an add it shows saved takes the sprint it was saved as.
+   */
+  const settles = (error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) => {
+    const taken = settledAsRead(error, write, sprints, savedAdds.get(write.board) ?? new Set())
+    if (taken === undefined) return false
+    savedAdds.set(write.board, taken)
+    return true
+  }
   const deleteRequest = sending("/api/boards/delete", Schema.Unknown)
   const deletes = {
     ...boardDeletes(queryClient, org, async (request: DeleteBoardRequest) => {
@@ -716,7 +730,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     deleteBoard,
     addSprint,
     changeSprint,
-    failedSprint,
+    settles,
     step,
     fail,
     failAtGateway,

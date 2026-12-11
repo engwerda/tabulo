@@ -10,11 +10,10 @@ import {
   startSprint,
   updateSprint,
 } from "../api.ts"
-import { orgQueue, sprintWrites, storeSprint, storeSprintDeleted } from "../board/board-sync.ts"
+import { sprintWrites, storeSprint, storeSprintDeleted } from "../board/board-sync.ts"
 import {
   type BoardChange,
   isSprintDelete,
-  knowingAdded,
   madeSprint,
   type SprintCreate,
   type SprintFields,
@@ -23,11 +22,11 @@ import {
 import { useToast } from "../ui/toast.tsx"
 import { sectionHeadingId } from "./PlanSection.tsx"
 import {
-  listsAdded,
+  addsAgain,
   nextSprintDraft,
   type PlanLists,
   planQueryKey,
-  savedAsRead,
+  settledAsRead,
   sprintDeletedNotice,
   sprintFailedNotice,
   sprintIssues,
@@ -58,21 +57,37 @@ const sprintNames = new WeakMap<SprintWrite, string>()
 /**
  * By board, the member's last add that failed on its way (`unconfirmedAdd`), whose name and days
  * the next add dialog of the board starts from until the member adds a sprint or cancels, or a read
- * of the board's plan lists the sprint it added (`listsAdded`).
+ * of the board's plan shows the add saved (`settledAsRead`).
  */
 const unconfirmedAdds = new Map<string, SprintCreate>()
 const addKey = (org: string, board: string) => `${org}/${board}`
 
 /**
  * By board, the notices of sprint writes that failed without saying whether they were saved
- * (`failedRequestAs`), each with the write as the page judges a read by it (`knowingAdded`), why
- * it failed, and what dismisses it once a read of the board's plan shows it saved (`savedAsRead`).
- * A notice outlives the add dialog's draft, which the member's next add or cancel forgets.
+ * (`failedRequestAs`), each with its write, why it failed, and what dismisses it once a read of the
+ * board's plan shows it saved (`settledAsRead`), or the member adds the same sprint again
+ * (`addsAgain`). A notice outlives the add dialog's draft, which the member's next add or cancel
+ * forgets.
  */
 const unconfirmedNotices = new Map<
   string,
   Array<{ readonly write: SprintWrite; readonly error: Error; readonly dismiss: () => void }>
 >()
+
+/**
+ * By board, the ids of the sprints the member's adds were saved as: each enters as the server
+ * answers an add, or a read of the board's plan shows an add whose answer was lost saved, so a
+ * sprint shows at most one add saved (`settledAsRead`).
+ */
+const savedAdds = new Map<string, ReadonlySet<number>>()
+
+/** Whether `sprints`, those of a read of the board's plan, show `write` saved, which takes them. */
+const settles = (key: string, error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) => {
+  const taken = settledAsRead(error, write, sprints, savedAdds.get(key) ?? new Set())
+  if (taken === undefined) return false
+  savedAdds.set(key, taken)
+  return true
+}
 
 /**
  * Where focus goes when the page, as it shows a write the member just made, takes away the element
@@ -147,10 +162,8 @@ export const useSprintWrites = (
   useEffect(() => {
     if (read === undefined) return
     const key = addKey(org, board)
-    const added = unconfirmedAdds.get(key)
-    if (added !== undefined && listsAdded(read.sprints, added)) unconfirmedAdds.delete(key)
     const waiting = unconfirmedNotices.get(key) ?? []
-    const saved = waiting.filter(({ write, error }) => savedAsRead(error, write, read.sprints))
+    const saved = waiting.filter(({ write, error }) => settles(key, error, write, read.sprints))
     for (const { dismiss } of saved) dismiss()
     if (saved.length > 0) {
       unconfirmedNotices.set(
@@ -158,6 +171,9 @@ export const useSprintWrites = (
         waiting.filter((each) => !saved.includes(each)),
       )
     }
+    // The draft is the add of one of those notices.
+    const added = unconfirmedAdds.get(key)
+    if (saved.some(({ write }) => write === added)) unconfirmedAdds.delete(key)
   }, [read, org, board])
 
   const sprintWrite = useMutation({
@@ -172,19 +188,25 @@ export const useSprintWrites = (
     onSuccess: (saved, write) => {
       if (saved !== null) {
         storeSprint(queryClient, org, saved)
+        if (write._tag === "SprintCreate") {
+          const key = addKey(write.org, write.board)
+          savedAdds.set(key, new Set([...(savedAdds.get(key) ?? []), saved.id]))
+        }
         return
       }
       storeSprintDeleted(queryClient, org, write.sprint)
       if (isSprintDelete(write)) toast(sprintDeletedNotice(write, sprintNames.get(write) ?? ""))
     },
     // The page shows the sprint as the plan has it again, as the write leaves the queue.
-    onError: (error, made) => {
-      const name = sprintNames.get(made) ?? ""
-      const write = knowingAdded(made, orgQueue(queryClient, org).addedSprints)
+    onError: (error, write) => {
+      const name = sprintNames.get(write) ?? ""
       // The plan read itself again before the write ended, and may show it saved, which then
       // needs no notice but a deletion's.
       const read = queryClient.getQueryData<Plan>(planQueryKey(write.org, write.board))
-      if (read !== undefined && savedAsRead(error, write, read.sprints)) {
+      if (
+        read !== undefined &&
+        settles(addKey(write.org, write.board), error, write, read.sprints)
+      ) {
         if (!isSprintDelete(write)) return
         storeSprintDeleted(queryClient, org, write.sprint)
         toast(sprintDeletedNotice(write, name))
@@ -241,7 +263,17 @@ export const useSprintWrites = (
   const saveSprint = (fields: SprintFields) => {
     if (sprintDialog === null) return
     if (sprintDialog._tag === "Add") {
-      unconfirmedAdds.delete(addKey(org, board))
+      const key = addKey(org, board)
+      unconfirmedAdds.delete(key)
+      const waiting = unconfirmedNotices.get(key) ?? []
+      const again = waiting.filter(({ write }) => addsAgain(write, fields))
+      for (const { dismiss } of again) dismiss()
+      if (again.length > 0) {
+        unconfirmedNotices.set(
+          key,
+          waiting.filter((each) => !again.includes(each)),
+        )
+      }
       focusFallback([NEW_SPRINT_BUTTON])
       // The sprints the page knew then, the read's too while a deletion of one is on its way.
       sendSprint(

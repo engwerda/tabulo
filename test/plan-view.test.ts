@@ -17,6 +17,8 @@ import {
   sentPlacement,
 } from "../src/client/board/writes.ts"
 import {
+  addedAs,
+  addsAgain,
   COMMON_POINTS,
   dayRange,
   daysLeft,
@@ -31,7 +33,6 @@ import {
   findPlanPreview,
   isNewSprint,
   listName,
-  listsAdded,
   localDay,
   moveEnd,
   moveTargets,
@@ -49,6 +50,7 @@ import {
   pointsStep,
   resolvePlace,
   savedAsRead,
+  settledAsRead,
   sprintDeletedNotice,
   sprintDraftErrors,
   sprintFailedNotice,
@@ -63,6 +65,9 @@ import {
 } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, CardPlan, Plan, PlanItem, Sprint } from "../src/shared/api.ts"
 import { NO_WRITES } from "./org-queue.ts"
+
+/** No sprint taken by another add of the member's (`settledAsRead`). */
+const NONE: ReadonlySet<number> = new Set()
 
 const planned = (rank: string, rest: Partial<CardPlan> = {}): CardPlan => ({
   rank,
@@ -1384,31 +1389,35 @@ describe("sprintFailedNotice", () => {
     })
     const write = madeSprint("acme", "default", fields, [sprint(3)])
     const saved = [sprint(3), sprint(5, fields)]
-    expect(savedAsRead(badGateway, write, saved)).toBe(true)
-    expect(savedAsRead(offline, write, [sprint(3)])).toBe(false)
+    expect(savedAsRead(badGateway, write, saved, NONE)).toBe(true)
+    expect(savedAsRead(offline, write, [sprint(3)], NONE)).toBe(false)
     // Tabulo said it was not saved, whatever a read shows.
     const forgejo = new RequestFailed("Forgejo did not respond", 502, "forgejo_failed")
-    expect(savedAsRead(forgejo, write, saved)).toBe(false)
+    expect(savedAsRead(forgejo, write, saved, NONE)).toBe(false)
     // Sprint 3 had that name and those days when the member added another.
     const alike = madeSprint("acme", "default", fields, [sprint(3, fields)])
-    expect(savedAsRead(badGateway, alike, [sprint(3, fields)])).toBe(false)
-    expect(savedAsRead(badGateway, alike, [sprint(3, fields), sprint(5, fields)])).toBe(true)
+    expect(savedAsRead(badGateway, alike, [sprint(3, fields)], NONE)).toBe(false)
+    expect(savedAsRead(badGateway, alike, [sprint(3, fields), sprint(5, fields)], NONE)).toBe(true)
 
     const deletion = change("SprintDelete")
-    expect(savedAsRead(badGateway, deletion, [])).toBe(true)
-    expect(savedAsRead(badGateway, deletion, [sprint(4)])).toBe(false)
+    expect(savedAsRead(badGateway, deletion, [], NONE)).toBe(true)
+    expect(savedAsRead(badGateway, deletion, [sprint(4)], NONE)).toBe(false)
     // change() names sprint 4 at version 2.
     const start = change("SprintStart")
     const started = sprint(4, { state: "active", version: 3 })
-    expect(savedAsRead(badGateway, start, [started])).toBe(true)
-    expect(savedAsRead(badGateway, start, [sprint(4, { version: 2 })])).toBe(false)
-    expect(savedAsRead(badGateway, start, [])).toBe(false)
-    expect(savedAsRead(forgejo, start, [started])).toBe(false)
+    expect(savedAsRead(badGateway, start, [started], NONE)).toBe(true)
+    expect(savedAsRead(badGateway, start, [sprint(4, { version: 2 })], NONE)).toBe(false)
+    expect(savedAsRead(badGateway, start, [], NONE)).toBe(false)
+    expect(savedAsRead(forgejo, start, [started], NONE)).toBe(false)
     const update = { ...change("SprintUpdate"), fields } as SprintWrite
-    expect(savedAsRead(badGateway, update, [sprint(4, { ...fields, version: 3 })])).toBe(true)
+    expect(savedAsRead(badGateway, update, [sprint(4, { ...fields, version: 3 })], NONE)).toBe(true)
     // Someone else's change, or the sprint as it was with the same days.
-    expect(savedAsRead(badGateway, update, [sprint(4, { name: "Other", version: 3 })])).toBe(false)
-    expect(savedAsRead(badGateway, update, [sprint(4, { ...fields, version: 2 })])).toBe(false)
+    expect(savedAsRead(badGateway, update, [sprint(4, { name: "Other", version: 3 })], NONE)).toBe(
+      false,
+    )
+    expect(savedAsRead(badGateway, update, [sprint(4, { ...fields, version: 2 })], NONE)).toBe(
+      false,
+    )
   })
 
   it("knows an add whose answer was lost was saved once a read lists a sprint with its name and days the page did not know", () => {
@@ -1425,12 +1434,65 @@ describe("sprintFailedNotice", () => {
         ...each,
       }))
     const add = { fields, known: [1] }
-    expect(listsAdded(read([{ name: "Sprint 1" }]), add)).toBe(false)
-    expect(listsAdded(read([{ name: "Sprint 1" }, { ...fields, endsOn: "2027-03-21" }]), add)).toBe(
-      false,
-    )
-    expect(listsAdded(read([{ name: "Sprint 1" }, fields]), add)).toBe(true)
-    expect(listsAdded(read([fields]), add)).toBe(false)
+    expect(addedAs(read([{ name: "Sprint 1" }]), add, NONE)).toBeUndefined()
+    expect(
+      addedAs(read([{ name: "Sprint 1" }, { ...fields, endsOn: "2027-03-21" }]), add, NONE),
+    ).toBeUndefined()
+    expect(addedAs(read([{ name: "Sprint 1" }, fields]), add, NONE)?.id).toBe(2)
+    expect(addedAs(read([fields]), add, NONE)).toBeUndefined()
+  })
+
+  it("settles each add whose answer was lost by a sprint no other add of the member's was saved as", () => {
+    const fields = { name: "Release", startsOn: "2027-01-01", endsOn: "2027-01-14" }
+    const sprint = (id: number, rest: Partial<Sprint> = {}): Sprint => ({
+      id,
+      board: "default",
+      ...fields,
+      state: "planned",
+      version: 1,
+      ...rest,
+    })
+    const add = madeSprint("acme", "default", fields, [sprint(1, { name: "Sprint 1" })])
+    const cases: ReadonlyArray<{
+      readonly read: ReadonlyArray<Sprint>
+      readonly taken: ReadonlyArray<number>
+      readonly settled: ReadonlyArray<number> | undefined
+    }> = [
+      // The read lists the sprint the add was saved as, which it takes.
+      { read: [sprint(1, { name: "Sprint 1" }), sprint(7)], taken: [], settled: [7] },
+      // Another add of the member's was saved as it, by its answer or a read.
+      { read: [sprint(1, { name: "Sprint 1" }), sprint(7)], taken: [7], settled: undefined },
+      // Two sprints alike, one taken: the other shows this add saved.
+      { read: [sprint(7), sprint(9)], taken: [7], settled: [7, 9] },
+      { read: [sprint(7), sprint(9)], taken: [7, 9], settled: undefined },
+      // A sprint the page knew when the member added it does not, whatever is taken.
+      { read: [sprint(1)], taken: [], settled: undefined },
+      // A taken sprint the read no longer lists stays taken.
+      { read: [sprint(9)], taken: [7], settled: [7, 9] },
+    ]
+    for (const { read, taken, settled } of cases) {
+      const after = settledAsRead(badGateway, add, read, new Set(taken))
+      expect(
+        after === undefined ? undefined : [...after].sort(),
+        JSON.stringify({ read, taken }),
+      ).toEqual(settled)
+    }
+    // A failure Tabulo said was not saved settles nothing, and a start takes no sprint.
+    const forgejo = new RequestFailed("Forgejo did not respond", 502, "forgejo_failed")
+    expect(settledAsRead(forgejo, add, [sprint(7)], NONE)).toBeUndefined()
+    const start = change("SprintStart")
+    expect(
+      settledAsRead(badGateway, start, [sprint(4, { state: "active", version: 3 })], new Set([7])),
+    ).toEqual(new Set([7]))
+  })
+
+  it("takes an add of the same name and days as the add whose answer was lost again", () => {
+    const fields = { name: "Release", startsOn: "2027-01-01", endsOn: "2027-01-14" }
+    const lost = madeSprint("acme", "default", fields, [])
+    expect(addsAgain(lost, fields)).toBe(true)
+    expect(addsAgain(lost, { ...fields, endsOn: "2027-01-15" })).toBe(false)
+    expect(addsAgain(lost, { ...fields, name: "Other" })).toBe(false)
+    expect(addsAgain({ ...change("SprintUpdate"), fields } as SprintWrite, fields)).toBe(false)
   })
 
   it("says that a deleted sprint's issues are back in the backlog unless it held none, after a Retry too", () => {

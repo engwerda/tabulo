@@ -324,13 +324,16 @@ major version.
   `SprintDialog.tsx` the add, edit, start, and delete dialogs. `useSprintWrites` in
   `src/client/plan/use-sprint-writes.tsx` holds the rest for `PlanPage`: the sprint mutation, its
   notices, the dialogs' state, the fields of an add that failed on its way, which the board's next
-  add dialog starts from until the member adds or cancels or a read of the plan lists that sprint
-  (`listsAdded`: one with its name and days that the page did not know when the member made the
-  add, `known`, the sprints its adds on their way then were saved as among them, `knowingAdded`
-  of `OrgQueue.addedSprints`), the notices of sprint writes whose answer was lost, each of which
-  goes once a read of the plan shows it saved: the add's sprint listed, the started one active, the
-  saved one changed, the deleted one not (`savedAsRead`), and none shows when the read made before
-  the write ended shows it so already, and where focus goes once a sprint write shows. The worker
+  add dialog starts from until the member adds or cancels or a read of the plan shows that add
+  saved, the notices of sprint writes whose answer was lost, each of which goes once a read of the
+  plan shows it saved: the add's sprint listed, the started one active, the saved one changed, the
+  deleted one not (`savedAsRead`), and none shows when the read made before the write ended shows
+  it so already, and where focus goes once a sprint write shows. An add's sprint is one with its
+  name and days that the page did not know when the member made the add (`known`) and that no
+  other add of the member's was saved as (`addedAs`): the page keeps, by board, the ids of the
+  sprints the member's adds were saved as, each entered as the server answers an add or a read
+  shows one saved (`settledAsRead`), so a sprint settles at most one add. An add of the same name
+  and days takes away the warning of an add whose answer was lost (`addsAgain`). The worker
   tsconfig includes the client's pure modules so tests can import them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`

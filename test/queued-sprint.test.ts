@@ -3,10 +3,8 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { orgQueue } from "../src/client/board/board-sync.ts"
 import type { SprintWrite } from "../src/client/board/writes.ts"
 import {
-  listsAdded,
   planLists,
   planQueryKey,
-  savedAsRead,
   sprintFailedNotice,
   sprintLists,
   unconfirmedAdd,
@@ -506,7 +504,9 @@ describe("a sprint on its way", () => {
       .all()
     expect(rows.results).toHaveLength(1)
     // The plan read itself again before the add ended, and lists the sprint.
-    expect(listsAdded(client.views().plans.get("default")?.sprints ?? [], add)).toBe(true)
+    expect(
+      client.settles(lost.reason, add, client.views().plans.get("default")?.sprints ?? []),
+    ).toBe(true)
   })
 
   it("leaves a start the server refuses for another active sprint unsent again, as it was", async () => {
@@ -550,11 +550,10 @@ describe("a sprint write that failed without saying whether it was saved", () =>
   /** The notice the Plan page shows for `made`, or none once the plan's read shows it saved. */
   const noticeOf = (client: OrgClient, made: SprintWrite, ended: Settled, name: string) => {
     if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
-    const write = client.failedSprint(made)
     const read = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
-    return read !== undefined && savedAsRead(ended.reason, write, read.sprints)
+    return read !== undefined && client.settles(ended.reason, made, read.sprints)
       ? undefined
-      : sprintFailedNotice(ended.reason, write, name, () => {})
+      : sprintFailedNotice(ended.reason, made, name, () => {})
   }
 
   it("warns that an add a gateway failed before the worker could not be confirmed, though the plan has a sprint with its name and days", async () => {
@@ -591,8 +590,8 @@ describe("a sprint write that failed without saying whether it was saved", () =>
     expect(client.failedRequests.map(({ path }) => path)).toEqual(["/api/sprints"])
     const rows = await sprintRows()
     expect(rows.filter((row) => row.name === "Sprint 2")).toHaveLength(1)
-    // The plan read itself again, and lists the sprint the first add was saved as, which the
-    // second knew under the id it showed with.
+    // The plan read itself again, and lists the sprint the first add was saved as, which its
+    // answer took.
     expect(noticeOf(client, second, ended, fields.name)).toEqual({
       tone: "warning",
       title: "Could not confirm that Sprint 2 was added",
@@ -602,8 +601,61 @@ describe("a sprint write that failed without saying whether it was saved", () =>
     // A later read of the plan does not take it as saved either.
     if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
     const later = await client.fetchPlan("default")
-    expect(savedAsRead(ended.reason, client.failedSprint(second), later.sprints)).toBe(false)
+    expect(client.settles(ended.reason, second, later.sprints)).toBe(false)
   })
+
+  /** Why a write that ended failed, which the test expects. */
+  const reasonOf = (ended: Settled) => {
+    if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
+    return ended.reason
+  }
+
+  /** The sprints of the plan as the page has read them, which a write's notice is judged by. */
+  const readSprints = (client: OrgClient) =>
+    client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.sprints ?? []
+
+  it("settles only the first of two identical adds by the one sprint saved, once the first's answer was lost and a gateway failed the second", async () => {
+    const { client } = await setUp()
+    const fields = { name: "Release", startsOn: "2027-01-04", endsOn: "2027-01-15" }
+    const first = client.addSprint("default", fields)
+    const second = client.addSprint("default", fields)
+
+    const lost = reasonOf(await client.lose())
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+    expect(client.settles(lost, first, readSprints(client))).toBe(true)
+    const failed = reasonOf(await client.failAtGateway())
+    expect(client.failedRequests.map(({ path }) => path)).toEqual(["/api/sprints"])
+    // The read lists the one sprint saved, which the first add took.
+    expect((await sprintRows()).filter((row) => row.name === "Release")).toHaveLength(1)
+    expect(client.settles(failed, second, readSprints(client))).toBe(false)
+    expect(sprintFailedNotice(failed, second, fields.name, () => {})).toMatchObject({
+      title: "Could not confirm that Release was added",
+    })
+  })
+
+  for (const handlers of ["its own failure first", "the first's waiting notice first"] as const) {
+    it(`settles one of two identical adds by the one sprint saved, once a gateway failed the first and the second's answer was lost, judging ${handlers}`, async () => {
+      const { client } = await setUp()
+      const fields = { name: "Release", startsOn: "2027-01-04", endsOn: "2027-01-15" }
+      const first = client.addSprint("default", fields)
+      const second = client.addSprint("default", fields)
+
+      const failed = reasonOf(await client.failAtGateway())
+      // Nothing was saved, so the read the first's failure is judged by does not show it saved.
+      expect(client.settles(failed, first, readSprints(client))).toBe(false)
+      const lost = reasonOf(await client.lose())
+      expect(client.lostAnswers.at(-1)?.status).toBe(200)
+      const sprints = readSprints(client)
+      expect(sprints.filter((sprint) => sprint.name === "Release")).toHaveLength(1)
+      // The second's failure and the read that may settle the first's notice, in either order.
+      const settled =
+        handlers === "its own failure first"
+          ? [client.settles(lost, second, sprints), client.settles(failed, first, sprints)]
+          : [client.settles(failed, first, sprints), client.settles(lost, second, sprints)]
+      expect(settled.filter(Boolean)).toHaveLength(1)
+      expect((await sprintRows()).filter((row) => row.name === "Release")).toHaveLength(1)
+    })
+  }
 
   it("takes an add whose answer was lost as saved once the plan lists a second sprint with its name and days", async () => {
     const { client, sprint } = await setUp()
@@ -665,7 +717,7 @@ describe("a sprint write that failed without saying whether it was saved", () =>
       // The next read shows it saved, which takes the notice and its Retry away.
       if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
       const later = await client.readPlan("default")
-      expect(savedAsRead(ended.reason, client.failedSprint(write), later.sprints)).toBe(true)
+      expect(client.settles(ended.reason, write, later.sprints)).toBe(true)
       expect(await sprintRows()).toEqual([
         expect.objectContaining(
           change === "SprintStart"

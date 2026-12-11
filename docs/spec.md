@@ -731,11 +731,12 @@ deleted instead. An add that failed so says it could not be confirmed and offers
 second add would make a second sprint: the plan reads again and shows the sprint if it was saved,
 and the member adds it again if not. The notice goes away once a read of the plan lists a sprint
 with that name and those days that the page did not know when the member added it, since another
-sprint may have them, and shows not at all when the read before the next write already does. The
-page knew a sprint that the member's add on its way then was saved as. The
-next New sprint dialog of the board starts from that add's name and days, until the member adds a
-sprint or cancels, or a read of the plan lists that sprint. A notice names the sprint as the page
-showed it when the member made the write, so a deleted sprint keeps its name.
+sprint may have them, and that no other add of the member's was saved as, so one sprint settles
+one add. It shows not at all when the read before the next write already lists one, and it goes
+away when the member adds a sprint with that name and those days again. The next New sprint
+dialog of the board starts from that add's name and days, until the member adds a sprint or
+cancels, or a read of the plan shows that add saved. A notice names the sprint as the page showed
+it when the member made the write, so a deleted sprint keeps its name.
 A placement names the list the page showed its issue in, or for a Retry the list its notice names,
 and the page sends it whatever list the member's writes before it left the issue in. The server
 takes it or refuses it by where the issue and the issues it was dropped beside are when it comes

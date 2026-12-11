@@ -709,30 +709,42 @@ export type SprintNotice = {
 }
 
 /** Whether `sprint` has the name and days `fields`. */
-const hasFields = (sprint: Sprint, fields: SprintFields) =>
+const hasFields = (sprint: SprintFields, fields: SprintFields) =>
   sprint.name === fields.name &&
   sprint.startsOn === fields.startsOn &&
   sprint.endsOn === fields.endsOn
 
 /**
- * Whether `sprints`, those of a read of a board's plan, hold one with the name and days of an add
- * whose answer was lost (`unconfirmedAdd`) that the page did not know when the member made the
- * add, which shows that the add was saved. A sprint the page knew may have the same name and days.
+ * The sprint of `sprints`, those of a read of a board's plan, that an add whose answer was lost
+ * (`unconfirmedAdd`) was saved as: one with its name and days that the page did not know when the
+ * member made the add (`known`), and that no other add of the member's was saved as (`taken`). A
+ * sprint the page knew may have the same name and days, and one sprint shows one add saved.
  */
-export const listsAdded = (
+export const addedAs = (
   sprints: ReadonlyArray<Sprint>,
   add: Pick<SprintCreate, "fields" | "known">,
-) => sprints.some((sprint) => !add.known.includes(sprint.id) && hasFields(sprint, add.fields))
+  taken: ReadonlySet<number>,
+) =>
+  sprints.find(
+    (sprint) =>
+      !add.known.includes(sprint.id) && !taken.has(sprint.id) && hasFields(sprint, add.fields),
+  )
 
 /**
  * Whether a read of the plan made after a sprint write failed without saying it was not saved
- * (`failedRequestAs`) shows that the server saved it: it lists the added sprint (`listsAdded`),
- * the started one active, the changed one with the change's name and days at a later version than
- * the change named, or no longer the deleted one.
+ * (`failedRequestAs`) shows that the server saved it: it lists a sprint the add was saved as
+ * (`addedAs`, beside the sprints the member's other adds were saved as, `taken`), the started one
+ * active, the changed one with the change's name and days at a later version than the change named,
+ * or no longer the deleted one.
  */
-export const savedAsRead = (error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) => {
+export const savedAsRead = (
+  error: Error,
+  write: SprintWrite,
+  sprints: ReadonlyArray<Sprint>,
+  taken: ReadonlySet<number>,
+) => {
   if (failedRequestAs(error) !== "unknown") return false
-  if (write._tag === "SprintCreate") return listsAdded(sprints, write)
+  if (write._tag === "SprintCreate") return addedAs(sprints, write, taken) !== undefined
   const read = sprints.find((sprint) => sprint.id === write.sprint)
   switch (write._tag) {
     case "SprintStart":
@@ -743,6 +755,30 @@ export const savedAsRead = (error: Error, write: SprintWrite, sprints: ReadonlyA
       return read === undefined
   }
 }
+
+/**
+ * How a read of the plan settles a sprint write that failed without saying it was not saved: not
+ * at all when it does not show it saved (`savedAsRead`); otherwise with the ids of the sprints the
+ * member's adds were saved as (`taken`), and the sprint this add was saved as among them, so the
+ * read settles no other add by it.
+ */
+export const settledAsRead = (
+  error: Error,
+  write: SprintWrite,
+  sprints: ReadonlyArray<Sprint>,
+  taken: ReadonlySet<number>,
+): ReadonlySet<number> | undefined => {
+  if (!savedAsRead(error, write, sprints, taken)) return undefined
+  const sprint = write._tag === "SprintCreate" ? addedAs(sprints, write, taken) : undefined
+  return sprint === undefined ? taken : new Set([...taken, sprint.id])
+}
+
+/**
+ * Whether the member adds `fields` again after `write`, an add whose answer was lost with the same
+ * name and days: the new add stands in for it, so its warning goes.
+ */
+export const addsAgain = (write: SprintWrite, fields: SprintFields) =>
+  write._tag === "SprintCreate" && hasFields(write.fields, fields)
 
 /**
  * What the plan says once a sprint's deletion is saved, naming the sprint as the page showed it
