@@ -46,6 +46,7 @@ import {
   pointsLabel,
   pointsStep,
   resolvePlace,
+  savedAsRead,
   sprintDeletedNotice,
   sprintDraftErrors,
   sprintFailedNotice,
@@ -1183,6 +1184,31 @@ describe("sprintFailedNotice", () => {
     expect(answers.map(([error]) => failedRequestAs(error))).toEqual(
       answers.map(([, outcome]) => outcome),
     )
+  })
+
+  it("knows an add or deletion that failed without saying so was saved by a read made after it", () => {
+    const fields = { name: "December release", startsOn: "2026-12-01", endsOn: "2026-12-14" }
+    const write = madeSprint("acme", "default", fields)
+    const sprint = (id: number, rest: Partial<Sprint> = {}): Sprint => ({
+      id,
+      board: "default",
+      name: `Sprint ${id}`,
+      startsOn: "2026-12-01",
+      endsOn: "2026-12-14",
+      state: "planned",
+      version: 1,
+      ...rest,
+    })
+    const saved = [sprint(4, fields)]
+    expect(savedAsRead(badGateway, write, saved)).toBe(true)
+    expect(savedAsRead(offline, write, [])).toBe(false)
+    // Tabulo said it was not saved, whatever a read shows.
+    const forgejo = new RequestFailed("Forgejo did not respond", 502, "forgejo_failed")
+    expect(savedAsRead(forgejo, write, saved)).toBe(false)
+    const deletion = change("SprintDelete")
+    expect(savedAsRead(badGateway, deletion, [])).toBe(true)
+    expect(savedAsRead(badGateway, deletion, [sprint(4)])).toBe(false)
+    expect(savedAsRead(badGateway, change("SprintStart"), [])).toBe(false)
   })
 
   it("knows an add whose answer was lost was saved once a read lists a sprint with its name and days", () => {

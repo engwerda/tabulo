@@ -707,6 +707,17 @@ export const listsAdded = (sprints: ReadonlyArray<Sprint>, fields: SprintFields)
   )
 
 /**
+ * Whether a read of the plan made after an add or deletion failed without saying it was not saved
+ * (`failedRequestAs`) shows that the server saved it: it lists a sprint with the add's name and
+ * days (`listsAdded`), or no longer lists the deleted sprint.
+ */
+export const savedAsRead = (error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) =>
+  failedRequestAs(error) === "unknown" &&
+  (write._tag === "SprintCreate"
+    ? listsAdded(sprints, write.fields)
+    : write._tag === "SprintDelete" && !sprints.some((sprint) => sprint.id === write.sprint))
+
+/**
  * What the plan says once a sprint's deletion is saved, naming the sprint as the page showed it
  * when the member deleted it (`name`): that its issues are back in the backlog, unless it held
  * none, a Retry's deletion included.

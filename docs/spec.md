@@ -715,11 +715,13 @@ error, says nothing of whether the write was saved, and it may have been. Before
 goes, the page then reads again every board and plan that it shows or that a write on its way was
 made on, so it shows what the server has; when that read fails, the board or plan stays as it was
 and the next write goes all the same. A save or start that failed so says so and offers Retry as
-well. A deletion that failed so says the page could
-not confirm it, offers Retry, and goes away once the plan reads itself again without the sprint. An
-add that failed so says it could not be confirmed and offers no Retry, since a second add would make
-a second sprint: the plan reads again, as after every write, and shows the sprint if it was saved,
-and the member adds it again if not. The next New sprint dialog of the board starts from that add's
+well. A deletion that failed so says the page could not confirm it, offers Retry, and goes away
+once the plan reads itself again without the sprint; when the read before the next write already
+shows the sprint gone, the page says it was deleted instead. An add that failed so says it could not
+be confirmed and offers no Retry, since a second add would make a second sprint: the plan reads
+again and shows the sprint if it was saved, and the member adds it again if not. The notice goes
+away once a read of the plan lists a sprint with that name and those days, and shows not at all
+when the read before the next write already does. The next New sprint dialog of the board starts from that add's
 name and days, until the member adds a sprint or cancels, or a read of the plan lists a sprint with
 that name and those days. A notice names the sprint as the page showed it when the member made the
 write, so a deleted sprint keeps its name.

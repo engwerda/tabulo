@@ -24,6 +24,8 @@ import {
   listsAdded,
   nextSprintDraft,
   type PlanLists,
+  planQueryKey,
+  savedAsRead,
   sprintDeletedNotice,
   sprintFailedNotice,
   sprintIssues,
@@ -58,6 +60,16 @@ const sprintNames = new WeakMap<SprintWrite, string>()
  */
 const unconfirmedAdds = new Map<string, SprintFields>()
 const addKey = (org: string, board: string) => `${org}/${board}`
+
+/**
+ * By board, the notices of adds that failed on its way, each with the add's fields and what
+ * dismisses it once a read of the board's plan lists a sprint with those fields, which the add
+ * saved. A notice outlives the add dialog's draft, which the member's next add or cancel forgets.
+ */
+const unconfirmedAddNotices = new Map<
+  string,
+  Array<{ readonly fields: SprintFields; readonly dismiss: () => void }>
+>()
 
 /**
  * By board, the notices of deletions whose answer was lost, by sprint, each with what dismisses it
@@ -140,6 +152,15 @@ export const useSprintWrites = (
     const key = addKey(org, board)
     const added = unconfirmedAdds.get(key)
     if (added !== undefined && listsAdded(read.sprints, added)) unconfirmedAdds.delete(key)
+    const adding = unconfirmedAddNotices.get(key) ?? []
+    const saved = adding.filter(({ fields }) => listsAdded(read.sprints, fields))
+    for (const { dismiss } of saved) dismiss()
+    if (saved.length > 0) {
+      unconfirmedAddNotices.set(
+        key,
+        adding.filter((each) => !saved.includes(each)),
+      )
+    }
     const deleting = unconfirmedDeletes.get(key)
     for (const [id, dismiss] of deleting ?? []) {
       if (read.sprints.some((sprint) => sprint.id === id)) continue
@@ -168,11 +189,26 @@ export const useSprintWrites = (
     // The page shows the sprint as the plan has it again, as the write leaves the queue.
     onError: (error, write) => {
       const name = sprintNames.get(write) ?? ""
-      const add = unconfirmedAdd(error, write)
-      if (add !== undefined) unconfirmedAdds.set(addKey(add.org, add.board), add.fields)
+      // The plan read itself again before the write ended, and may show it saved.
+      const read = queryClient.getQueryData<Plan>(planQueryKey(write.org, write.board))
+      if (read !== undefined && savedAsRead(error, write, read.sprints)) {
+        if (!isSprintDelete(write)) return
+        storeSprintDeleted(queryClient, org, write.sprint)
+        toast(sprintDeletedNotice(write, name))
+        return
+      }
       const dismiss = toast(
         sprintFailedNotice(error, write, name, () => sendSprint({ ...write }, name)),
       )
+      const add = unconfirmedAdd(error, write)
+      if (add !== undefined) {
+        const key = addKey(add.org, add.board)
+        unconfirmedAdds.set(key, add.fields)
+        unconfirmedAddNotices.set(key, [
+          ...(unconfirmedAddNotices.get(key) ?? []),
+          { fields: add.fields, dismiss },
+        ])
+      }
       if (write._tag === "SprintDelete" && failedRequestAs(error) === "unknown") {
         const key = addKey(write.org, write.board)
         const deleting = unconfirmedDeletes.get(key) ?? new Map<number, () => void>()
