@@ -48,6 +48,7 @@ import {
   type CardMove,
   cardLanding,
 } from "../src/client/board/board-view.ts"
+import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
 import { shownIssue } from "../src/client/board/projection.ts"
 import {
   boardMove,
@@ -67,11 +68,9 @@ import {
   type PlaceWrite,
   type PointsWrite,
   placedAgain,
-  placementOutcome,
   planPlacement,
   retryEstimate,
   retryMove,
-  retryWithheld,
   type SprintCreate,
   type SprintFields,
   type SprintWrite,

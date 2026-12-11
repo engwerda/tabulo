@@ -206,7 +206,8 @@ major version.
   the same list at the same count are taken as either, by design. The projection asks for every
   placement on its way once per run (`known`). `orgQueue` keeps how each deletion of a sprint ended,
   its answer included (`deletions`), as long as it keeps the writes that ended. `placementOutcome`
-  is the one rule for Retry, which sends the request that failed again, from the lists it named, or
+  in `src/client/board/placement-outcome.ts` is the one rule for a failed placement's notice and
+  Retry, which sends the request that failed again, from the lists it named, or
   nothing: only once Tabulo said it was not saved (`failedRequestAs`), since the server could take
   one that may have been saved twice, and never after a refusal it would give again
   (`FINAL_REFUSALS`: `plan_changed`, `neighbour_moved`, `rank_tie`, `sprint_closed`, the board,

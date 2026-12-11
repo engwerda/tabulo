@@ -52,6 +52,7 @@ import {
   withAnswers,
   withCardPlan,
 } from "./board-view.ts"
+import type { SprintNow } from "./placement-outcome.ts"
 import {
   newestBoardSettings,
   newestCards,
@@ -73,7 +74,6 @@ import {
   refusal,
   type SavedAnswer,
   type SprintDelete,
-  type SprintNow,
   type SprintWrite,
   sentCreate,
   sentEstimate,

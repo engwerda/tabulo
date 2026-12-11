@@ -3,13 +3,11 @@ import { failedRequestAs, RequestFailed } from "../api.ts"
 import type { NoticeTitle } from "../board/move-notices.ts"
 import {
   type EarlierFailure,
-  type IssuePlacement,
-  NeighbourNotSaved,
-  notSavedBeside,
   type PlacementOutcome,
   retryWithheld,
   type SprintNow,
-} from "../board/writes.ts"
+} from "../board/placement-outcome.ts"
+import { type IssuePlacement, NeighbourNotSaved, notSavedBeside } from "../board/writes.ts"
 import { sentence } from "../format.ts"
 import { listName } from "./plan-view.ts"
 

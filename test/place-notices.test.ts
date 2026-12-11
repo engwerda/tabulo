@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { type Ended, namedLists, placedFrom } from "../src/client/board/placed-from.ts"
+import { placementOutcome, type SprintNow } from "../src/client/board/placement-outcome.ts"
 import {
   endedAs,
   madePlacement,
@@ -9,9 +10,7 @@ import {
   type OrgQueue,
   type OrgWrite,
   type PlaceWrite,
-  placementOutcome,
   type SprintDelete,
-  type SprintNow,
   sentPlacement,
 } from "../src/client/board/writes.ts"
 import { placementFailedNotice, retryWithheldNotice } from "../src/client/plan/place-notices.ts"

@@ -29,6 +29,7 @@ import {
   useNow,
   useOnline,
 } from "../board/page-parts.tsx"
+import { placementOutcome, retryWithheld } from "../board/placement-outcome.ts"
 import { shownIssue } from "../board/projection.ts"
 import { useOrgViews } from "../board/use-org-views.ts"
 import {
@@ -45,10 +46,8 @@ import {
   type PlaceWrite,
   type PointsWrite,
   placedAgain,
-  placementOutcome,
   planPlacement,
   retryEstimate,
-  retryWithheld,
   writtenKey,
 } from "../board/writes.ts"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
