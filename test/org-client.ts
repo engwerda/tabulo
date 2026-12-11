@@ -386,10 +386,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     onError: (error: Error, write: PlaceWrite) => {
       if (placedAgain(write, pendingWrites(queryClient, org))) return
       const queue = orgQueue(queryClient, org)
+      const listed = sprintListed(queryClient, org)
       const { retry } = placementFailedNotice(
-        placementOutcome({ write, error }, queue.failed, queue.created),
+        placementOutcome({ write, error }, queue.failed, queue.created, listed),
         [],
-        sprintListed(queryClient, org),
+        listed,
       )
       if (retry !== undefined) placeRetries.set(write, retry)
     },

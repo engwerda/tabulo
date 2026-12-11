@@ -358,10 +358,11 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
       const queue = orgQueue(queryClient, org)
+      const listed = sprintListed(queryClient, org)
       const { retry, ...notice } = placementFailedNotice(
-        placementOutcome({ write, error }, queue.failed, queue.created),
+        placementOutcome({ write, error }, queue.failed, queue.created, listed),
         shownPlan()?.sprints ?? [],
-        sprintListed(queryClient, org),
+        listed,
       )
       placeFailed(write.shown, {
         ...moveToast({ ...notice, key: aboutIssue(write.shown) }),

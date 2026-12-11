@@ -669,12 +669,19 @@ silences the notice of the one before it: this one's reason first when the two d
 not saved: Forgejo did not answer." When that one got no answer from Tabulo, the notice says it may
 not have been saved after the placement's own reason, such as "Forgejo did not answer. Its move to
 Sprint 1 may not have been saved."
-The server refuses a Retry when the issue is in another list than it names, as when the placement
-before it was not saved, and the member then places the issue again from where the page shows it. A
-placement the server refused with `plan_changed` offers no Retry, since it would be refused again,
-and neither does one refused for its board, repository, closed issue, or deleted sprint. A Retry
-into or out of a sprint that the plans no longer list, as once someone deleted it, is not offered,
-and when the sprint goes after the notice showed, Retry sends nothing and says so.
+Retry goes only once Tabulo said the placement was not saved. A placement that got no answer from
+Tabulo, as when a gateway lost the answer, may have been saved, and another member may have moved
+the issue back since, so the server would take it twice: its notice offers no Retry and says the
+move could not be confirmed, such as "Could not confirm the move of api#1. Upstream response lost.
+The plan reads itself again to show where api#1 is now." The server refuses a Retry when the issue
+is in another list than it names, so a placement offers none once Tabulo said the member's placement
+that put the issue in that list was not saved, unless the server refused that one with
+`plan_changed`, having found the issue elsewhere, maybe in that list. The plan reads itself again,
+and the member places the issue from where the page shows it. A placement the server refused with
+`plan_changed` offers no Retry, since it would be refused again, and neither does one refused for
+its board, repository, closed issue, or deleted sprint. A Retry into or out of a sprint that the
+plans no longer list, as once someone deleted it, is not offered, and when the sprint goes after the
+notice showed, Retry sends nothing and says so.
 
 A sprint's header names it, says whether it is active or planned, and gives its days, such as
 Dec 11 – 24, with the years only when they are not all this year's, and its days left, such as 13

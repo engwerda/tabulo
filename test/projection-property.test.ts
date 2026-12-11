@@ -1109,6 +1109,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /** The key each saved new issue got, by the key it showed under before. */
   const saved = new Map<string, string>()
   const failedWrites: Array<MoveWrite | PlaceWrite | PointsWrite> = []
+  /** Why each write the member may click Retry on failed, as the client saw it. */
+  const failedAs = new Map<OrgWrite, Error>()
   /** The last event at which each board's stored settings changed, or a save of them ended. */
   const settingsAt = new Map<string, number>()
   /** The boards whose settings changed, which list by other settings from then on. */
@@ -1948,6 +1950,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       count("lost")
       rejected.add(write)
       if (write._tag !== "Create") failedWrites.push(write)
+      if (settled.status === "rejected") failedAs.set(write, settled.reason as Error)
       if (random(2) === 0) followUps.push(ROLL.retry)
     }
     const reason = settled.status === "rejected" ? settled.reason : undefined
@@ -1976,6 +1979,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         count("failed")
         expect(failure.status, label).toBe(502)
         if (write._tag !== "Create") failedWrites.push(write)
+        failedAs.set(write, failure)
         // Often the member clicks Retry on its notice.
         if (random(2) === 0) followUps.push(ROLL.retry)
         return { settled, except: null }
@@ -2798,8 +2802,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
           return undefined
         })
         if (retried !== undefined) retryOf.set(retried, retryOf.get(write) ?? write)
-        // A placement's Retry sends the request the failed placement sent, never another.
+        // A placement's Retry sends the request the failed placement sent, never another, and only
+        // once Tabulo said that one was not saved, since the server may take it twice otherwise.
         if (retried?._tag === "Place") {
+          expect(
+            failedRequestAs(failedAs.get(write)),
+            `event ${event}: Retry of a placement that may have been saved`,
+          ).toBe("notSaved")
           expect(
             [...client.sent, ...client.failedRequests].flatMap(({ path, body }) =>
               path === "/api/plan/place" ? [body] : [],

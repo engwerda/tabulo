@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { RequestFailed } from "../src/client/api.ts"
+import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import {
   madePlacement,
   NeighbourNotSaved,
@@ -104,17 +104,23 @@ describe("placementOutcome", () => {
       { write, error },
       new Map(firstError === undefined ? [] : [[first, firstError]]),
       NO_KEYS,
+      listed,
     )
-  const retried = [offline, forgejo, gateway, full]
+  // Tabulo said it was not saved, and would not say so again.
+  const retried = [forgejo, full]
+  // It may have been saved with its answer lost.
+  const unconfirmed = [offline, gateway]
   const final = [planChanged, offBoard, boardGone, closed, sprintGone]
   const neighbour = new NeighbourNotSaved(first, "failed")
   const earlierEndings = [undefined, offline, forgejo, gateway, planChanged, full, neighbour]
 
-  it("retries only the placement that failed, as it was made, whatever became of the one before it", () => {
-    for (const error of [...retried, ...final, neighbour]) {
+  it("retries only a placement Tabulo said was not saved, as it was made, whatever became of the one before it", () => {
+    for (const error of [...retried, ...unconfirmed, ...final, neighbour]) {
       for (const firstError of earlierEndings) {
         const { retry } = outcomeOf(error, firstError)
         if (retry === undefined) continue
+        expect(failedRequestAs(error)).toBe("notSaved")
+        expect(error).not.toBeInstanceOf(NeighbourNotSaved)
         expect(sentPlacement(madePlacement(retry, NOTHING_AHEAD), NO_KEYS)).toEqual(
           sentPlacement(failing, NO_KEYS),
         )
@@ -122,13 +128,36 @@ describe("placementOutcome", () => {
     }
   })
 
-  it("offers Retry after a failure on its way or a refusal it may not earn again, and none after one it would, or beside a write not saved", () => {
-    for (const firstError of earlierEndings) {
+  it("offers Retry after a failure Tabulo said was not saved, and none after one that may have been saved, a refusal it would earn again, or beside a write not saved", () => {
+    for (const firstError of [undefined, offline, gateway, planChanged]) {
       for (const error of retried) expect(outcomeOf(error, firstError).retry).toBeDefined()
-      for (const error of [...final, neighbour]) {
+      for (const error of [...unconfirmed, ...final, neighbour]) {
         expect(outcomeOf(error, firstError).retry).toBeUndefined()
       }
     }
+  })
+
+  it("offers none once Tabulo said the placement that put the issue in the list it names was not saved, which left the issue where it was", () => {
+    for (const firstError of [forgejo, full, neighbour]) {
+      for (const error of [...retried, ...unconfirmed, ...final, neighbour]) {
+        expect(outcomeOf(error, firstError).retry).toBeUndefined()
+      }
+    }
+    // The server found the issue elsewhere than that one named, maybe where this one names.
+    expect(outcomeOf(forgejo, planChanged).retry).toBeDefined()
+  })
+
+  it("offers it once that placement only reordered the issue in its list, or took it out of a sprint deleted since", () => {
+    const outcomeAfter = (earlier: PlaceWrite, write: PlaceWrite, shown = listed) =>
+      placementOutcome({ write, error: forgejo }, new Map([[earlier, forgejo]]), NO_KEYS, shown)
+    const reorder = placing(1, 1)
+    expect(outcomeAfter(reorder, placing(1, 2, [reorder])).retry).toBeDefined()
+    // A deletion of Sprint 3 returned the issue to the backlog, which this one names.
+    const out = placing(3, null)
+    const fromBacklog = placing(null, 2, [out])
+    expect(fromBacklog.earlier).toBe(out)
+    expect(outcomeAfter(out, fromBacklog).retry).toBeUndefined()
+    expect(outcomeAfter(out, fromBacklog, (sprint) => sprint !== 3).retry).toBeDefined()
   })
 
   it("tells the failure of the member's placement that put the issue in the list it named, and whether Tabulo said it was not saved", () => {
@@ -161,9 +190,10 @@ describe("placementOutcome", () => {
     }
     expect(
       placementOutcome(
-        { write: beside, error: offline },
+        { write: beside, error: forgejo },
         new Map(),
         new Map([["new:1", "acme/api#9"]]),
+        listed,
       ).retry?.placement,
     ).toEqual({
       key: "acme/api#2",
@@ -176,22 +206,26 @@ describe("placementOutcome", () => {
 describe("placementFailedNotice", () => {
   const first = placing(null, 1)
   const failing = placing(1, 2, [first])
-  const notice = (error: Error, firstError?: Error, shown = SPRINTS) =>
-    placementFailedNotice(
+  const notice = (error: Error, firstError?: Error, shown = SPRINTS) => {
+    const shownListed = (sprint: number) => shown.some((each) => each.id === sprint)
+    return placementFailedNotice(
       placementOutcome(
         { write: failing, error },
         new Map(firstError === undefined ? [] : [[first, firstError]]),
         NO_KEYS,
+        shownListed,
       ),
       shown,
-      (sprint) => shown.some((each) => each.id === sprint),
+      shownListed,
     )
+  }
   const issue = { repo: "api", number: 2 }
   const title = { before: "Could not move ", issue, after: " to Sprint 2" }
   const asMade = expect.objectContaining({ fromSprint: 1, placement: failing.placement })
   const readsAgain = "The plan reads itself again to show it as it is now."
+  const showsWhere = "The plan reads itself again to show where api#2 is now."
 
-  it("says why the placement before it, which put the issue in the list it named, was not saved, and offers Retry as made unless the server would refuse it again", () => {
+  it("says why the placement before it, which put the issue in the list it named, was not saved, and offers no Retry, which the server would refuse", () => {
     expect(notice(planChanged, forgejo)).toEqual({
       tone: "warning",
       title,
@@ -199,23 +233,14 @@ describe("placementFailedNotice", () => {
     })
     // One reason, when both failed for it.
     expect(notice(forgejo, forgejo)).toEqual({
-      tone: "error",
+      tone: "warning",
       title,
-      detail: "Its move to Sprint 1 was not saved: Forgejo did not answer.",
-      retry: asMade,
+      detail: `Its move to Sprint 1 was not saved: Forgejo did not answer. ${readsAgain}`,
     })
-    expect(notice(offline, forgejo)).toEqual({
-      tone: "error",
+    expect(notice(full, forgejo)).toEqual({
+      tone: "warning",
       title,
-      detail: "Failed to fetch. Its move to Sprint 1 was not saved: Forgejo did not answer.",
-      retry: asMade,
-    })
-    expect(notice(gateway, planChanged)).toEqual({
-      tone: "error",
-      title,
-      detail:
-        "Upstream response lost. Its move to Sprint 1 was not saved: The plan changed since it was loaded.",
-      retry: asMade,
+      detail: `A sprint holds at most 200 issues. Its move to Sprint 1 was not saved: Forgejo did not answer. ${readsAgain}`,
     })
     expect(notice(planChanged, planChanged)).toEqual({
       tone: "warning",
@@ -227,11 +252,22 @@ describe("placementFailedNotice", () => {
       { write: placing(1, 2, [added]), error: planChanged },
       new Map([[added, full]]),
       NO_KEYS,
+      listed,
     )
     expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not add ", issue, after: " to Sprint 2" },
       detail: `The plan changed since it was loaded. It was not added to Sprint 1: A sprint holds at most 200 issues. ${readsAgain}`,
+    })
+  })
+
+  it("offers Retry as made once the server found the issue elsewhere than the placement before it named", () => {
+    expect(notice(forgejo, planChanged)).toEqual({
+      tone: "error",
+      title,
+      detail:
+        "Forgejo did not answer. Its move to Sprint 1 was not saved: The plan changed since it was loaded.",
+      retry: asMade,
     })
   })
 
@@ -250,15 +286,65 @@ describe("placementFailedNotice", () => {
     })
     const added = placing("new", 1)
     const outcome = placementOutcome(
-      { write: placing(1, 2, [added]), error: offline },
+      { write: placing(1, 2, [added]), error: forgejo },
       new Map([[added, gateway]]),
       NO_KEYS,
+      listed,
     )
     expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
       tone: "error",
       title: { before: "Could not add ", issue, after: " to Sprint 2" },
-      detail: "Failed to fetch. It may not have been added to Sprint 1.",
+      detail: "Forgejo did not answer. It may not have been added to Sprint 1.",
       retry: expect.objectContaining({ fromSprint: 1 }),
+    })
+  })
+
+  it("says a placement that may have been saved could not be confirmed, offers no Retry, and shows where the issue is once the plan reads itself again", () => {
+    for (const error of [offline, gateway]) {
+      expect(notice(error)).toEqual({
+        tone: "warning",
+        title: { before: "Could not confirm the move of ", issue, after: "" },
+        detail: `${error.message}. ${showsWhere}`,
+      })
+    }
+    expect(notice(gateway, forgejo)).toEqual({
+      tone: "warning",
+      title: { before: "Could not confirm the move of ", issue, after: " to Sprint 2" },
+      detail: `Upstream response lost. Its move to Sprint 1 was not saved: Forgejo did not answer. ${showsWhere}`,
+    })
+    expect(notice(offline, gateway)).toEqual({
+      tone: "warning",
+      title: { before: "Could not confirm the move of ", issue, after: " to Sprint 2" },
+      detail: `Failed to fetch. Its move to Sprint 1 may not have been saved. ${showsWhere}`,
+    })
+    const adding = placing("new", 1)
+    expect(
+      placementFailedNotice(
+        placementOutcome({ write: adding, error: gateway }, new Map(), NO_KEYS, listed),
+        SPRINTS,
+        listed,
+      ),
+    ).toEqual({
+      tone: "warning",
+      title: { before: "Could not confirm that ", issue, after: " was added to Sprint 1" },
+      detail: `Upstream response lost. ${showsWhere}`,
+    })
+    const added = placing("new", 1)
+    expect(
+      placementFailedNotice(
+        placementOutcome(
+          { write: placing(1, 2, [added]), error: offline },
+          new Map([[added, gateway]]),
+          NO_KEYS,
+          listed,
+        ),
+        SPRINTS,
+        listed,
+      ),
+    ).toEqual({
+      tone: "warning",
+      title: { before: "Could not confirm that ", issue, after: " was added to Sprint 2" },
+      detail: `Failed to fetch. It may not have been added to Sprint 1. ${showsWhere}`,
     })
   })
 
@@ -268,6 +354,7 @@ describe("placementFailedNotice", () => {
       { write: fromBacklog, error: planChanged },
       new Map([[first, forgejo]]),
       NO_KEYS,
+      listed,
     )
     expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
@@ -276,13 +363,13 @@ describe("placementFailedNotice", () => {
     })
   })
 
-  it("offers no Retry of a bare plan_changed, and Retry as made of a failure on its way", () => {
+  it("offers no Retry of a bare plan_changed, and Retry as made of a failure Tabulo said was not saved", () => {
     expect(notice(planChanged)).toEqual({
       tone: "warning",
       title: "The plan changed before the move could be saved",
       detail: `api#2 did not move. ${readsAgain}`,
     })
-    for (const error of [offline, forgejo, gateway]) {
+    for (const error of [forgejo, full]) {
       expect(notice(error)).toEqual({
         tone: "error",
         title: { before: "Could not move ", issue, after: "" },
@@ -295,23 +382,28 @@ describe("placementFailedNotice", () => {
   it("offers no Retry into or out of a sprint the plans no longer list", () => {
     const gone = "Someone deleted the sprint meanwhile, so Retry would change nothing."
     const withoutTwo = SPRINTS.filter((each) => each.id !== 2)
-    expect(notice(offline, undefined, withoutTwo)).toEqual({
+    expect(notice(forgejo, undefined, withoutTwo)).toEqual({
       tone: "error",
       title: { before: "Could not move ", issue, after: "" },
-      detail: `Failed to fetch. ${gone}`,
+      detail: `Forgejo did not answer. ${gone}`,
     })
-    expect(notice(forgejo, forgejo, withoutTwo)).toEqual({
+    expect(notice(forgejo, gateway, withoutTwo)).toEqual({
       tone: "warning",
       title: { before: "Could not move ", issue, after: " to a sprint" },
-      detail: `Its move to Sprint 1 was not saved: Forgejo did not answer. ${gone}`,
+      detail: `Forgejo did not answer. Its move to Sprint 1 may not have been saved. ${gone}`,
     })
     const withoutOne = SPRINTS.filter((each) => each.id !== 1)
-    expect(notice(offline, undefined, withoutOne)).not.toHaveProperty("retry")
-    expect(notice(forgejo, forgejo, withoutOne)).not.toHaveProperty("retry")
+    expect(notice(forgejo, undefined, withoutOne)).not.toHaveProperty("retry")
+    expect(notice(forgejo, gateway, withoutOne)).not.toHaveProperty("retry")
   })
 
   it("says a sprint deleted since sent nothing when the member chooses Retry", () => {
-    const { retry } = placementOutcome({ write: failing, error: offline }, new Map(), NO_KEYS)
+    const { retry } = placementOutcome(
+      { write: failing, error: forgejo },
+      new Map(),
+      NO_KEYS,
+      listed,
+    )
     if (retry === undefined) throw new Error("no Retry")
     expect(retrySprintGoneNotice(retry)).toEqual({
       tone: "warning",

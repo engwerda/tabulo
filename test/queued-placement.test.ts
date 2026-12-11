@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed, Unauthenticated } from "../src/client/api.ts"
+import { sprintListed } from "../src/client/board/board-sync.ts"
 import { columnCards } from "../src/client/board/board-view.ts"
 import {
   madeSprint,
@@ -205,6 +206,74 @@ const storedList = async (number: number) => {
 
 const BOTTOM = { _tag: "End", end: "bottom" } as const
 
+/**
+ * The notice the Plan page shows for `write`, which ended as `ended`, after the member's placements
+ * before it ended as `before` says.
+ */
+const noticeOf = (
+  client: OrgClient,
+  write: PlaceWrite,
+  ended: Settled,
+  before: ReadonlyArray<readonly [PlaceWrite, Settled]> = [],
+) => {
+  const reason = (settled: Settled) => {
+    if (settled.status === "rejected" && settled.reason instanceof Error) return settled.reason
+    throw new Error("saved")
+  }
+  const listed = sprintListed(client.queryClient, "acme")
+  return placementFailedNotice(
+    placementOutcome(
+      { write, error: reason(ended) },
+      new Map(before.map(([earlier, settled]) => [earlier, reason(settled)])),
+      new Map(),
+      listed,
+    ),
+    client.views().plans.get("default")?.sprints ?? [],
+    listed,
+  )
+}
+
+describe("a placement saved with its answer lost", () => {
+  for (const fromBacklog of [false, true]) {
+    it(`offers no Retry, says the move could not be confirmed, and leaves another member's return of the issue to ${fromBacklog ? "the backlog" : "the sprint it came from"}`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      const from = fromBacklog ? null : a.id
+      const to = fromBacklog ? a.id : b.id
+      expect((await post("/api/plan/place", sprintPlacement("api", 1, from))).status).toBe(200)
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.readPlan("default")
+      const key = "acme/api#1"
+      const write = client.place("default", { key, toSprint: to, target: BOTTOM })
+      const lost = await client.lose()
+      expect(client.lostAnswers.at(-1)?.status).toBe(200)
+      // The plan read itself again, and shows api#1 where the server put it, as the notice says.
+      expect(listOf(client.views().plans.get("default"), key)).toBe(to)
+      expect(noticeOf(client, write, lost)).toEqual({
+        tone: "warning",
+        title: {
+          before: "Could not confirm the move of ",
+          issue: { repo: "api", number: 1 },
+          after: "",
+        },
+        detail: "Upstream response lost. The plan reads itself again to show where api#1 is now.",
+      })
+      const back = sprintPlacement("api", 1, from, { fromSprint: to })
+      expect((await post("/api/plan/place", back, cookies.grace)).status).toBe(200)
+
+      // A Retry would send ada's move again, which the server would take now that api#1 is back.
+      expect(client.retry(write)).toBeNull()
+      expect(client.queued()).toEqual([])
+      expect(client.sent).toHaveLength(1)
+      expect(await storedList(1)).toBe(from)
+    })
+  }
+})
+
 describe("a placement after the member's placement of its issue was refused", () => {
   const endings = {
     fail: "Tabulo said the second was not saved",
@@ -213,7 +282,7 @@ describe("a placement after the member's placement of its issue was refused", ()
   } as const
   for (const ending of ["fail", "failAtGateway", "lose"] as const) {
     for (const returned of [false, true]) {
-      it(`offers Retry as made once ${endings[ending]}${returned ? ", which the server refuses once someone moved the issue on" : ""}`, async () => {
+      it(`${ending === "fail" ? "offers Retry as made" : "offers no Retry"} once ${endings[ending]}${returned ? ", and leaves someone's move of the issue on" : ""}`, async () => {
         const { post, cookies, forgejo } = await session()
         const a = await addSprint(post, { name: "Sprint A" })
         const b = await addSprint(post, { name: "Sprint B" })
@@ -242,9 +311,16 @@ describe("a placement after the member's placement of its issue was refused", ()
         expect(await storedList(1)).toBe(at)
         if (returned) expect((await grace(at, null)).status).toBe(200)
 
+        if (ending !== "fail") {
+          // It may have been saved, and the server would take it again once api#1 is back in A.
+          expect(client.retry(onward)).toBeNull()
+          expect(client.queued()).toEqual([])
+          expect(await storedList(1)).toBe(returned ? null : at)
+          return
+        }
         const retry = client.retry(onward) as PlaceWrite
         expect(retry.fromSprint).toBe(a.id)
-        if (returned || ending === "lose") await refusedOnce(client)
+        if (returned) await refusedOnce(client)
         else expect(await client.step()).toMatchObject({ status: "fulfilled" })
         expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: a.id, toSprint: b.id })
         expect(await storedList(1)).toBe(returned ? null : b.id)
@@ -303,7 +379,7 @@ describe("a placement's Retry after placements of its issue made before it faile
       const last = put(c.id)
       expect(last.fromSprint).toBeNull()
       await refusedOnce(client)
-      expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+      expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
       if (grace) {
         const into = sprintPlacement("api", 2, a.id)
         expect((await post("/api/plan/place", into, cookies.grace)).status).toBe(200)
@@ -334,7 +410,7 @@ describe("a placement's Retry after placements of its issue made before it faile
     const last = put(c.id)
     expect(last.fromSprint).toBeNull()
     await refusedOnce(client)
-    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+    expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
 
     expect((client.retry(last) as PlaceWrite).fromSprint).toBeNull()
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
@@ -343,7 +419,7 @@ describe("a placement's Retry after placements of its issue made before it faile
     await showsServer(client)
   })
 
-  it("goes as made once the second was saved and its answer lost after Tabulo said the first was not saved, which the server refuses once someone moved the issue on", async () => {
+  it("offers none once the second was saved and its answer lost after Tabulo said the first was not saved, and leaves someone's move of the issue on", async () => {
     const { post, cookies, forgejo } = await session()
     const a = await addSprint(post, { name: "Sprint A" })
     const b = await addSprint(post, { name: "Sprint B" })
@@ -362,9 +438,8 @@ describe("a placement's Retry after placements of its issue made before it faile
     expect(await storedList(1)).toBe(b.id)
     expect((await grace(b.id, null)).status).toBe(200)
 
-    expect((client.retry(last) as PlaceWrite).fromSprint).toBe(a.id)
-    await refusedOnce(client)
-    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: a.id, toSprint: b.id })
+    expect(client.retry(last)).toBeNull()
+    expect(client.queued()).toEqual([])
     expect(await storedList(1)).toBeNull()
   })
 })
@@ -453,7 +528,7 @@ describe("a placement's Retry, which sends the placement that failed again as ma
   }
 
   for (const ending of ["fail", "failAtGateway"] as const) {
-    it(`is sent once and refused, changing nothing, once ${ending === "fail" ? "Tabulo said" : "a gateway said before the worker"} that both placements failed`, async () => {
+    it(`offers no Retry once ${ending === "fail" ? "Tabulo said" : "a gateway said before the worker"} that both placements failed, and a placement from where the page shows the issue saves`, async () => {
       const { post, cookies, forgejo } = await session()
       const a = await addSprint(post, { name: "Sprint A" })
       const b = await addSprint(post, { name: "Sprint B" })
@@ -465,18 +540,36 @@ describe("a placement's Retry, which sends the placement that failed again as ma
       await client.readPlan("default")
       const put = (toSprint: number) =>
         client.place("default", { key: "acme/api#2", toSprint, target: BOTTOM })
-      put(a.id)
+      const first = put(a.id)
       const onward = put(b.id)
-      expect(await client[ending]()).toMatchObject({ status: "rejected" })
-      expect(await client[ending]()).toMatchObject({ status: "rejected" })
-
-      // The page cannot tell where the server has api#2 without a read, so Retry goes as made.
-      const retry = client.retry(onward) as PlaceWrite
-      expect(retry.fromSprint).toBe(a.id)
-      await refusedOnce(client)
+      const firstEnded = await client[ending]()
+      const ended = await client[ending]()
       expect(await storedList(2)).toBeNull()
-      expect(client.retry(retry)).toBeNull()
+
+      // Retry would name A, where the first placement never put api#2.
+      const issue = { repo: "api", number: 2 }
+      expect(noticeOf(client, onward, ended, [[first, firstEnded]])).toEqual(
+        ending === "fail"
+          ? {
+              tone: "warning",
+              title: { before: "Could not move ", issue, after: " to Sprint B" },
+              detail:
+                "Its move to Sprint A was not saved: Forgejo did not answer. The plan reads itself again to show it as it is now.",
+            }
+          : {
+              tone: "warning",
+              title: { before: "Could not confirm the move of ", issue, after: " to Sprint B" },
+              detail:
+                "Bad gateway. Its move to Sprint A may not have been saved. The plan reads itself again to show where api#2 is now.",
+            },
+      )
+      expect(client.retry(onward)).toBeNull()
+      expect(client.queued()).toEqual([])
       await showsServer(client)
+      const again = put(b.id)
+      expect(again.fromSprint).toBeNull()
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect(await storedList(2)).toBe(b.id)
     })
   }
 })
@@ -503,29 +596,6 @@ describe("a placement after the member's placement of its issue whose outcome th
     return { client, post, cookies, a, b, key, first, onward }
   }
 
-  /** The notice the Plan page shows for `onward`, which failed after `first` did. */
-  const noticeOf = (
-    client: OrgClient,
-    first: PlaceWrite,
-    firstEnded: Settled,
-    onward: PlaceWrite,
-    ended: Settled,
-  ) => {
-    const reason = (settled: Settled) => {
-      if (settled.status === "rejected" && settled.reason instanceof Error) return settled.reason
-      throw new Error("saved")
-    }
-    return placementFailedNotice(
-      placementOutcome(
-        { write: onward, error: reason(ended) },
-        new Map([[first, reason(firstEnded)]]),
-        new Map(),
-      ),
-      client.views().plans.get("default")?.sprints ?? [],
-      () => true,
-    )
-  }
-
   for (const grace of [false, true]) {
     it(`offers Retry as made once the first's answer was lost after it was saved${grace ? ", which the server refuses once someone moved the issue back" : ", which the server takes"}`, async () => {
       const { client, post, cookies, a, b, key, first, onward } = await onToB()
@@ -534,7 +604,7 @@ describe("a placement after the member's placement of its issue whose outcome th
       const failed = await client.fail()
       // The plan read itself again after the lost answer, and shows api#2 where the server has it.
       expect(listOf(client.views().plans.get("default"), key)).toBe(a.id)
-      expect(noticeOf(client, first, lost, onward, failed)).toEqual({
+      expect(noticeOf(client, onward, failed, [[first, lost]])).toEqual({
         tone: "error",
         title: {
           before: "Could not move ",
@@ -569,7 +639,7 @@ describe("a placement after the member's placement of its issue whose outcome th
     const lost = await client.lose()
     const failed = await client.fail()
     expect(listOf(client.views().plans.get("default"), key)).toBe(a.id)
-    expect(noticeOf(client, first, lost, onward, failed)).toEqual({
+    expect(noticeOf(client, onward, failed, [[first, lost]])).toEqual({
       tone: "error",
       title: { before: "Could not add ", issue: { repo: "api", number: 1 }, after: " to Sprint B" },
       detail: "Forgejo did not answer. It may not have been added to Sprint A.",
@@ -590,7 +660,7 @@ describe("a placement after the member's placement of its issue whose outcome th
     const refused = await client.step()
     expect(refused).toMatchObject(PLAN_CHANGED)
     expect(await planRows()).toEqual(rows)
-    expect(noticeOf(client, first, gateway, onward, refused)).toEqual({
+    expect(noticeOf(client, onward, refused, [[first, gateway]])).toEqual({
       tone: "warning",
       title: { before: "Could not add ", issue: { repo: "api", number: 1 }, after: " to Sprint B" },
       detail:

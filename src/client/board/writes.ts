@@ -547,35 +547,60 @@ export type PlacementOutcome = FailedPlacement & {
 }
 
 /**
+ * Whether Tabulo said the member's placement that put the issue in the list `write` names
+ * (`earlier`) was not saved, for another reason than finding the issue elsewhere than it named
+ * (`plan_changed`), and took the issue out of another list: the issue stays in that list, or in the
+ * backlog once that sprint is gone (`listed`), so the server takes `write` again only once someone
+ * else moved the issue into the list it names.
+ */
+const leftWhereItWas = (
+  write: PlaceWrite,
+  earlier: EarlierFailure | undefined,
+  listed: (sprint: number) => boolean,
+) => {
+  if (earlier === undefined || !earlier.notSaved) return false
+  if (earlier.error instanceof RequestFailed && earlier.error.code === "plan_changed") return false
+  const from = earlier.write.fromSprint
+  return (from !== null && !listed(from) ? null : from) !== write.fromSprint
+}
+
+/**
  * How `failure` ended, with the writes that `failed` before it. Retry sends the placement that
  * failed again, as the member made it: from the list it named, to the same place. No other list is
  * safe, since the server takes a placement only from the list the issue is in, and only it knows
- * where that is once another member may have moved the issue. So when the placement before it was
- * not saved, the server refuses the Retry, and the member places the issue again from where the
- * page shows it. A placement the server refused for a reason it would give again offers none, and
- * neither does a drop beside a write that was not saved. Made as the placement fails, since the
- * queue lets go of the failed writes and the keys new issues got (`created`) once no write is
- * pending.
+ * where that is once another member may have moved the issue. It goes only once Tabulo said the
+ * placement was not saved (`failedRequestAs`): one that may have been saved goes nowhere again,
+ * since another member may have moved the issue back to the list it names since, which the server
+ * would take it from twice. So the plan reads itself again and shows where the issue is. A
+ * placement the server refused for a reason it would give again offers none, and neither does one
+ * named after a placement of its issue that left the issue in another list (`leftWhereItWas`) or a
+ * drop beside a write that was not saved. Made as the placement fails, since the queue lets go of
+ * the failed writes and the keys new issues got (`created`) once no write is pending, and by the
+ * sprints the plans list then (`listed`).
  */
 export const placementOutcome = (
   { write, error }: FailedPlacement,
   failed: ReadonlyMap<OrgWrite, Error>,
   created: ReadonlyMap<string, string>,
+  listed: (sprint: number) => boolean,
 ): PlacementOutcome => {
   const earlierError = write.earlier === undefined ? undefined : failed.get(write.earlier)
+  const earlier =
+    write.earlier === undefined || earlierError === undefined
+      ? undefined
+      : { write: write.earlier, error: earlierError, notSaved: notSaved(earlierError) }
   const code = error instanceof RequestFailed ? error.code : undefined
   const { org, board, shown, fromSprint, placement } = savedPlacement(write, created)
   return {
     write,
     error,
-    earlier:
-      write.earlier === undefined || earlierError === undefined
-        ? undefined
-        : { write: write.earlier, error: earlierError, notSaved: notSaved(earlierError) },
+    earlier,
     retry:
-      error instanceof NeighbourNotSaved || FINAL_REFUSALS.has(code)
-        ? undefined
-        : { org, board, shown, fromSprint, placement },
+      failedRequestAs(error) === "notSaved" &&
+      !FINAL_REFUSALS.has(code) &&
+      !leftWhereItWas(write, earlier, listed)
+        ? { org, board, shown, fromSprint, placement }
+        : undefined,
   }
 }
 
