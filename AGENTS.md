@@ -162,7 +162,8 @@ major version.
   (`sendingFrom`), and a created issue clears the title only while the composer still holds it
   (`draftAfterCreate`). `refusal` is the one rule for a write that is not sent: a move made on the
   board after a failed move of its card (`MoveSkipped`), a placement made after the member's failed
-  placement of the same issue (`PlacementSkipped`), whose Retry goes from the list the issue is in,
+  placement of the same issue into the list it names as the one the issue is in (`listRest`,
+  `PlacementSkipped`), whose Retry goes from the list the issue is in,
   and a write dropped beside an issue when a write it rests on failed or was saved without its place
   (`NeighbourNotSaved`): the last write on its way that put the issue in its column, the last
   placement that took it to another list (`PlacedBy.list`), and the last that ranked it, on a board
@@ -200,7 +201,8 @@ major version.
   the list it was made from, as the server refuses it otherwise. A sprint write shows on its board's
   plans where the member made it among the writes (`projectSprint`): a new sprint under an id below 0
   until the server gives it one, and a delete returns the sprint's issues to the backlog on every
-  board and plan, where their list rests on no placement any more (`placedBy.list`). The views also say which write on its way,
+  board and plan, where their list rests on what put them in the list that the placement into the
+  sprint took them from (`placedBy.list`). The views also say which write on its way,
   as the member made it, put each issue in its column and which ranked it there (`placedBy`), which
   a drop rests on (`rests`): a write ranks its issue only where the server does (`givesRank`), so
   one to an end of a list where no other issue is planned leaves the rank to the write before it. A

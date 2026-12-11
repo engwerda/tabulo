@@ -67,7 +67,8 @@ export type PlacedBy = {
   readonly rank?: OrgWrite
   /**
    * The last placement that took the issue to another of its plan's lists, a sprint or the
-   * backlog, than the one it was in.
+   * backlog, than the one it was in. Once a deletion returns the issue from that placement's
+   * sprint to the backlog, the placement that took it to the list that placement took it from.
    */
   readonly list?: OrgWrite
 }
@@ -363,7 +364,8 @@ export type PlaceWrite = {
   /**
    * The organization's writes on their way when the member made it that put the issues it was
    * placed beside on the plan, by opening them, in the list and at the rank the page showed them,
-   * and that put its own issue in the list the page showed it in (`PlacedBy`), in the order made.
+   * and that put its own issue in the list it names as the one the issue is in (`listRest`), in
+   * the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
 }
@@ -399,6 +401,16 @@ export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement 
   return { org: plan.org, board: plan.board.id, shown, placement }
 }
 
+/**
+ * The write on its way that a placement of an issue from the list `from`, a sprint or the backlog,
+ * rests on for that list: the last placement that took the issue to another list (`PlacedBy.list`)
+ * when it took it to `from`. A Retry names the list from its notice, so a placement on its way that
+ * took the issue to another list is not what put it there: the server takes the Retry, or refuses
+ * it, by where the issue is when it comes.
+ */
+const listRest = (list: OrgWrite | undefined, from: number | null) =>
+  list?._tag === "Place" && list.placement.toSprint === from ? list : undefined
+
 /** The placement a member makes while the organization's writes `ahead` are on their way. */
 export const madePlacement = (placement: IssuePlacement, ahead: Ahead): PlaceWrite => ({
   _tag: "Place",
@@ -407,12 +419,18 @@ export const madePlacement = (placement: IssuePlacement, ahead: Ahead): PlaceWri
     ahead,
     placement.placement.target,
     ["column", "rank", "list"],
-    ahead.placedBy.get(placement.placement.key)?.list,
+    listRest(
+      ahead.placedBy.get(placement.placement.key)?.list,
+      placement.shown.plan?.sprint ?? null,
+    ),
   ),
 })
 
-/** The member's earlier placement of the same issue that `write` rests on: the one that put it in its list. */
-const earlierPlacement = (write: PlaceWrite) =>
+/**
+ * The member's earlier placement of the same issue that `write` rests on: the one that put it in
+ * the list `write` takes it from (`listRest`).
+ */
+export const earlierPlacement = (write: PlaceWrite) =>
   write.rests.find(
     (earlier): earlier is PlaceWrite =>
       earlier._tag === "Place" && earlier.placement.key === write.placement.key,

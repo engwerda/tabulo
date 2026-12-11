@@ -31,6 +31,7 @@ import {
 } from "./board-view.ts"
 import {
   type CreateWrite,
+  earlierPlacement,
   type MoveWrite,
   type OrgQueue,
   type OrgWrite,
@@ -525,10 +526,12 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
     const backlog = { ...itemPlan, sprint: null }
     const card = cards.get(key)
     plans.set(key, backlog)
-    // The deletion puts the issue in the backlog whether or not the placement that took it to the
-    // sprint is saved, so its list rests on that placement no more; its rank still does.
-    const { list: _list, ...placed } = projecting.placedBy.get(key) ?? {}
-    projecting.placedBy.set(key, placed)
+    // The deletion puts the issue in the backlog once the placement that took it to the sprint is
+    // saved, and leaves it where that placement found it otherwise, so its list rests on what put
+    // it there; its rank still rests on the placement.
+    const { list, ...placed } = projecting.placedBy.get(key) ?? {}
+    const before = list?._tag === "Place" ? earlierPlacement(list) : undefined
+    projecting.placedBy.set(key, before === undefined ? placed : { ...placed, list: before })
     if (card === undefined) continue
     const returned = { ...card, plan: backlog }
     cards.set(key, returned)

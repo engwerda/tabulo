@@ -518,6 +518,12 @@ const SPRINT_SEEDS = [
   // A placement from the backlog of an issue that the member's deletion of its sprint returned
   // there, after their placement into that sprint failed.
   3324870,
+  // A Retry from the backlog, made while the member's placement of its issue into a sprint was on
+  // its way, after that placement failed.
+  11262157,
+  // A placement from the backlog of an issue that the member's deletion of its sprint returned
+  // there, after the placement that took it to the backlog before that sprint failed.
+  7434442,
 ]
 
 /**
