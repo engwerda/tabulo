@@ -460,6 +460,91 @@ describe("GET /api/plan with sprints", () => {
     ).toEqual(["closed"])
   })
 
+  describe("when an issue changes state between its repository's listings in the same second", () => {
+    const TIED = "2026-11-07T09:00:00Z"
+
+    /**
+     * Reads the plan as ada while acme/api#1 changes to `then` in the second it last changed in,
+     * after the listing of its state `first` answers and before the other one; `reread`, when
+     * given, answers the read of the issue alone in Forgejo's place.
+     */
+    const readWhileChanging = async (
+      first: "open" | "closed",
+      reread?: () => Promise<Response>,
+    ) => {
+      const { post, cookies, forgejo } = await session()
+      const sprint = await addSprint(post)
+      await sprintOf(
+        await post("/api/sprints/start", { org: "acme", sprint: sprint.id, version: 1 }),
+      )
+      await placeInto(post, "api", 1, sprint.id)
+      const issue = forgejo.issue("acme", "api", 1)
+      const state = (to: "open" | "closed") =>
+        Object.assign(issue ?? {}, {
+          state: to,
+          closed_at: to === "closed" ? TIED : null,
+          updated_at: TIED,
+        })
+      state(first)
+      let listedFirst = () => {}
+      const answered = new Promise<void>((resolve) => {
+        listedFirst = resolve
+      })
+      const call = tabulo(
+        async (request) => {
+          const url = new URL(request.url)
+          if (url.pathname === "/api/v1/repos/acme/api/issues/1" && reread !== undefined) {
+            return reread()
+          }
+          if (url.pathname !== "/api/v1/repos/acme/api/issues") return forgejo.fetch(request)
+          if (url.searchParams.get("state") !== first) await answered
+          const response = await forgejo.fetch(request)
+          if (url.searchParams.get("state") === first) {
+            state(first === "open" ? "closed" : "open")
+            listedFirst()
+          }
+          return response
+        },
+        { clock: createFakeClock().clock },
+      )
+      const before = forgejo.requests.length
+      const response = await call("/api/plan?org=acme", { headers: { cookie: cookies.ada } })
+      expect(response.status).toBe(200)
+      const answer = (await response.json()) as Plan
+      const reads = forgejo.requests
+        .slice(before)
+        .filter((request) => request.path === "/api/v1/repos/acme/api/issues/1")
+      return { answer, reads: reads.length }
+    }
+
+    const statesOf = (answer: Plan) =>
+      answer.items.filter((item) => item.key === "acme/api#1").map((item) => item.state)
+
+    it("keeps the issue closed when it closes after its open listing, as a read of it says", async () => {
+      const { answer, reads } = await readWhileChanging("open")
+      expect(statesOf(answer)).toEqual(["closed"])
+      expect(reads).toBe(1)
+    })
+
+    it("keeps the issue open when it reopens after its closed listing, as a read of it says", async () => {
+      const { answer, reads } = await readWhileChanging("closed")
+      expect(statesOf(answer)).toEqual(["open"])
+      expect(sprintProgress(planLists(answer).active?.items ?? []).issues).toEqual({
+        done: 0,
+        total: 1,
+      })
+      expect(reads).toBe(1)
+    })
+
+    it("fails the repository's listing when the read of the issue fails", async () => {
+      const { answer } = await readWhileChanging("closed", async () =>
+        Response.json({ message: "Temporarily unavailable" }, { status: 503 }),
+      )
+      expect(answer.items.filter((item) => item.repo === "api")).toEqual([])
+      expect(answer.failedRepos.map((failure) => failure.repo)).toEqual(["api"])
+    })
+  })
+
   it("lists the sprint's issues closed within the Done window, and counts the others in unlisted", async () => {
     const { get, post, forgejo } = await session()
     const sprint = await addSprint(post)

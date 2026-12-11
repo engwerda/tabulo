@@ -391,7 +391,9 @@ organization but it has no such board. It reads the
 board, the organization's labels, and whether the user is a member, then for each of the
 board's repositories the repository, its open issues, and the issues closed since the start of
 the Done window. An issue that closes or reopens between the two listings is in both, and is a
-card once, as the listing that Forgejo updated it in last has it. A repository the user cannot
+card once, as the listing that Forgejo updated it in last has it. Forgejo keeps that time to the
+second, so when both listings have the same time and differ in state, the issue is read once more,
+and that read decides; when it fails, the repository fails to load. A repository the user cannot
 read is left out, unnamed, and so is one whose
 issue listings list an issue of another repository than its own read answered, and two whose
 own reads answered the same repository, because a rename between the reads moved a name. Another

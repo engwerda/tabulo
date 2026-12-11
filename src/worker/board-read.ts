@@ -1,5 +1,10 @@
 import { Effect, Result } from "effect"
-import { describeForgejoError, type ForgejoError, type ForgejoUnauthorized } from "./errors.ts"
+import {
+  describeForgejoError,
+  FORGEJO_READ_ERRORS,
+  type ForgejoError,
+  type ForgejoUnauthorized,
+} from "./errors.ts"
 import { type AccessToken, ForgejoClient, type Listing } from "./forgejo/client.ts"
 import type { ForgejoRepo, ForgejoRepoIssue } from "./forgejo/schemas.ts"
 
@@ -34,17 +39,32 @@ const TOO_MANY_CLOSED = "Too many recently closed issues for Tabulo to read in o
 
 /**
  * Each issue of the two listings once: one that closes or reopens between them is in both, and
- * the representation Forgejo updated last is the newer.
+ * the representation Forgejo updated last is the newer. Forgejo keeps the update time to the
+ * second, so two representations of one second in different states name no newer one: `reread`
+ * reads such an issue once more, and its answer decides.
  */
-const eachOnce = (issues: ReadonlyArray<ForgejoRepoIssue>) => {
+const eachOnce = <E>(
+  issues: ReadonlyArray<ForgejoRepoIssue>,
+  reread: (number: number) => Effect.Effect<ForgejoRepoIssue, E>,
+) => {
   const byNumber = new Map<number, ForgejoRepoIssue>()
+  const tied = new Set<number>()
   for (const issue of issues) {
     const seen = byNumber.get(issue.number)
-    if (seen === undefined || Date.parse(issue.updated_at) >= Date.parse(seen.updated_at)) {
+    const newer =
+      seen === undefined ? 1 : Date.parse(issue.updated_at) - Date.parse(seen.updated_at)
+    if (newer === 0 && seen !== undefined && seen.state !== issue.state) tied.add(issue.number)
+    else if (newer >= 0) {
       byNumber.set(issue.number, issue)
+      tied.delete(issue.number)
     }
   }
-  return [...byNumber.values()]
+  return Effect.forEach(tied, reread, { concurrency: 1 }).pipe(
+    Effect.map((fresh) => {
+      for (const issue of fresh) byNumber.set(issue.number, issue)
+      return [...byNumber.values()]
+    }),
+  )
 }
 
 const isIssueOf = (repo: ForgejoRepo, issue: ForgejoRepoIssue) =>
@@ -109,7 +129,25 @@ export const readBoardRepos = (
                 message: openIssues.complete ? TOO_MANY_CLOSED : TOO_MANY_OPEN,
               })
             }
-            return Effect.succeed({ _tag: "Loaded", repo: forgejoRepo, issues: eachOnce(issues) })
+            // A read of an issue that fails fails the listing, as a listing that fails does.
+            return eachOnce(issues, (number) => forgejo.issue(token, ref, number)).pipe(
+              Effect.map(
+                (each): RepoRead =>
+                  each.some((issue) => !isIssueOf(forgejoRepo, issue))
+                    ? { _tag: "Unreadable" }
+                    : { _tag: "Loaded", repo: forgejoRepo, issues: each },
+              ),
+              Effect.catchTag(FORGEJO_READ_ERRORS, (failure) =>
+                Effect.sync((): RepoRead => {
+                  console.warn(`Board repository ${org}/${name} failed`, failure)
+                  return {
+                    _tag: "ListingFailed",
+                    repo: forgejoRepo,
+                    message: describeForgejoError(failure),
+                  }
+                }),
+              ),
+            )
           }
           const failure = reads.failure
           // A 404 or 403 on the repository's own read means the user cannot read it. A listing
