@@ -242,7 +242,7 @@ const cardPlanIn = (plans: ReadonlyMap<string, StoredPlan>, issue: ForgejoRepoIs
   return plan === undefined ? null : toCardPlan(plan)
 }
 
-/** The cards of the issues, each with its stored plan or null, read with one `plansOf`. */
+/** Each issue with its card, which carries its stored plan or null, read with one `plansOf`. */
 export const plannedCards = (
   layout: BoardLayout,
   org: string,
@@ -255,12 +255,13 @@ export const plannedCards = (
     ),
   ).pipe(
     Effect.map((plans) =>
-      issues.map(
-        ({ repo, issue }): BoardCard => ({
+      issues.map(({ repo, issue }) => ({
+        issue,
+        card: {
           ...toBoardCard(layout, org, repo, issue),
           plan: cardPlanIn(plans, issue),
-        }),
-      ),
+        } satisfies BoardCard,
+      })),
     ),
   )
 
@@ -565,7 +566,7 @@ export const loadBoard = (
       viewerCanArrange,
       columns: layout.columns.filter((column) => !layout.hidden.has(column.key)),
       allColumns: layout.columns,
-      cards: cards.sort(compareCardOrder),
+      cards: cards.map(({ card }) => card).sort(compareCardOrder),
       failedRepos,
       closedSince: updatedSince,
     } satisfies Board

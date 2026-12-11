@@ -109,9 +109,8 @@ export const loadPlan = (
       card.plan?.sprint != null && sprintIds.has(card.plan.sprint)
     const items: Array<BoardCard> = []
     const itemIssues = new Set<string>()
-    for (const [index, card] of cards.entries()) {
-      const issue = read[index]?.issue
-      if (issue === undefined || (card.state === "closed" && !inOpenSprint(card))) continue
+    for (const { issue, card } of cards) {
+      if (card.state === "closed" && !inOpenSprint(card)) continue
       items.push(card)
       itemIssues.add(planKey(planIssueOf(issue)))
     }
