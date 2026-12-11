@@ -544,6 +544,9 @@ const SPRINT_SEEDS = [
   // the member's placement on its way to the bottom of that sprint ranks after the issue's older
   // rank once that read answers 404.
   25390990,
+  // A Retry into a sprint that the member's deletion, saved after the failed placement and before
+  // the Retry, removed, which the server refuses.
+  74420986,
 ]
 
 /**
@@ -1058,6 +1061,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /** The sprint deletions on their way when each write was made, and those that were not saved. */
   const sprintDeletesAhead = new Map<OrgWrite, ReadonlyArray<SprintWrite>>()
   const sprintDeletesRejected = new Set<SprintWrite>()
+  /** The event at which each sprint the member deleted was deleted, by its id. */
+  const sprintDeletedAt = new Map<number, number>()
   /**
    * The placements and sprint deletions the server refused because the plan changed since the
    * reads they were made on, after which the client cannot know where their issue is.
@@ -1305,17 +1310,22 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
 
   /**
    * Whether `write` is a Retry of a placement into or out of a sprint that a deletion of the
-   * member's, on its way when the member clicked Retry, removed: Retry goes from and to the lists
-   * the failed write named, so the server refuses it once that sprint is gone.
+   * member's removed: one saved after the member made the drop it sends again, or one on its way
+   * when the member clicked Retry. Retry goes from and to the lists the failed write named, so the
+   * server refuses it once that sprint is gone.
    */
-  const sprintGoneSinceDrop = (write: OrgWrite) =>
-    retryOf.has(write) &&
-    write._tag === "Place" &&
-    (sprintDeletesAhead.get(write) ?? []).some(
-      (each) =>
-        !sprintDeletesRejected.has(each) &&
-        (each.sprint === write.placement.toSprint || each.sprint === write.fromSprint),
-    )
+  const sprintGoneSinceDrop = (write: OrgWrite) => {
+    const origin = retryOf.get(write)
+    if (origin === undefined || write._tag !== "Place") return false
+    const since = madeAt.get(origin) ?? event
+    const gone = (sprint: number | null) =>
+      sprint !== null &&
+      ((sprintDeletedAt.get(sprint) ?? -1) >= since ||
+        (sprintDeletesAhead.get(write) ?? []).some(
+          (each) => !sprintDeletesRejected.has(each) && each.sprint === sprint,
+        ))
+    return gone(write.placement.toSprint) || gone(write.fromSprint)
+  }
 
   /**
    * Whether `write` is an Undo and its card moved after the move it takes back was saved, by a
@@ -1781,6 +1791,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         : ((settled.reason as RequestFailed).code ?? "failed")
     ended.push(`${write._tag} ${outcome}`)
     count(settled.status === "fulfilled" ? "sprint saved" : "sprint refused")
+    if (settled.status === "fulfilled" && write._tag === "SprintDelete") {
+      sprintDeletedAt.set(write.sprint, event)
+    }
     if (settled.status === "rejected" && write._tag === "SprintDelete") {
       sprintDeletesRejected.add(write)
       const { code } = settled.reason as Partial<RequestFailed>
