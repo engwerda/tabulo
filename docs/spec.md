@@ -695,13 +695,16 @@ no count of those it leaves out, and its deletion's confirmation says its issues
 backlog without a number. A sprint write goes in turn with the organization's other writes.
 When the server refuses one, as after someone deleted or changed the sprint, or started another
 sprint of the board, a notice says what happened and the plan shows the sprint as it is now; the
-page never sends the write again. A save, start, or deletion that failed on its way, offline or on a
-server error, says so and offers Retry, which sends it again behind the writes made since. An add
-that failed on its way may have been saved with its answer lost, and a second add would make a
-second sprint, so its notice says the add could not be confirmed and offers no Retry: the plan reads
-again, as after every write, and shows the sprint if it was saved, and the member adds it again if
-not. The next New sprint dialog of the board starts from that add's name and days, until the member
-adds a sprint or cancels. A notice names the sprint as the page showed it when the member made the
+page never sends the write again. A sprint write that failed on an error Tabulo names, as on a
+server error, says so and offers Retry, which sends it again behind the writes made since. A write
+that got no answer from Tabulo, offline or through a gateway's error, may have been saved. A save or
+start that got none says so and offers Retry as well. A deletion that got none says the page could
+not confirm it, offers Retry, and goes away once the plan reads itself again without the sprint. An
+add that got none says it could not be confirmed and offers no Retry, since a second add would make
+a second sprint: the plan reads again, as after every write, and shows the sprint if it was saved,
+and the member adds it again if not. The next New sprint dialog of the board starts from that add's
+name and days, until the member adds a sprint or cancels, or a read of the plan lists a sprint with
+that name and those days. A notice names the sprint as the page showed it when the member made the
 write, so a deleted sprint keeps its name.
 A placement names the list the page showed its issue in, or for a Retry the list its notice names.
 When its turn comes, the page replays the member's placements of the issue and deletions of sprints

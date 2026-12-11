@@ -137,8 +137,8 @@ major version.
 - `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
   moves, new issues, Plan page placements, and estimates (`OrgWrite`), and sprint writes
   (`SprintWrite`: add, update, start, delete), which wait in the queue as settings saves do
-  (`sprinting`) and whose refusal shows and is never sent again, nor an add that failed on its way,
-  which may have been saved (`sprintFailedNotice`). A placement names its list and the list
+  (`sprinting`) and whose refusal shows and is never sent again, nor an add that got no answer from
+  Tabulo, which may have been saved (`sprintFailedNotice`). A placement names its list and the list
   the page showed the issue in (`fromSprint`). A write keeps only the member's intent, such as a
   drop's neighbours or the top of a column, the board it was made on, the writes on their way when
   it was made (`ahead`), and of those the ones that put its neighbours where the page showed them
@@ -322,8 +322,10 @@ major version.
   `SprintDialog.tsx` the add, edit, start, and delete dialogs. `useSprintWrites` in
   `src/client/plan/use-sprint-writes.tsx` holds the rest for `PlanPage`: the sprint mutation, its
   notices, the dialogs' state, the fields of an add that failed on its way, which the board's next
-  add dialog starts from until the member adds or cancels, and where focus goes once a sprint write
-  shows. The worker tsconfig
+  add dialog starts from until the member adds or cancels or a read of the plan lists that sprint
+  (`listsAdded`), the notice of a deletion whose answer was lost, which goes once a read of the
+  plan no longer lists the sprint, and where focus goes once a sprint write shows. The worker
+  tsconfig
   includes the client's pure modules so tests can import them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`

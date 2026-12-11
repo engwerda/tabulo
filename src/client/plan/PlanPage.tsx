@@ -507,6 +507,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   const today = localDay(now)
   const sprintPage = useSprintWrites(org, boardId, {
+    read: plan.data,
     plan: data,
     lists,
     changing: queue.changing,

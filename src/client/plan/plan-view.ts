@@ -16,9 +16,9 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { listedSince } from "../../shared/closed-window.ts"
-import { RequestFailed } from "../api.ts"
+import { failedRequestAs, RequestFailed } from "../api.ts"
 import { boardWriteKey, everyBoardQueryKey, readsRepo, withAnswers } from "../board/board-view.ts"
-import type { SprintDelete, SprintWrite } from "../board/writes.ts"
+import type { SprintDelete, SprintFields, SprintWrite } from "../board/writes.ts"
 import { sentence } from "../format.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
@@ -695,6 +695,18 @@ export type SprintNotice = {
 }
 
 /**
+ * Whether `sprints`, those of a read of a board's plan, hold one with the name and days of an add
+ * whose answer was lost (`unconfirmedAdd`), which shows that the add was saved.
+ */
+export const listsAdded = (sprints: ReadonlyArray<Sprint>, fields: SprintFields) =>
+  sprints.some(
+    (sprint) =>
+      sprint.name === fields.name &&
+      sprint.startsOn === fields.startsOn &&
+      sprint.endsOn === fields.endsOn,
+  )
+
+/**
  * What the plan says once a sprint's deletion is saved, naming the sprint as the page showed it
  * when the member deleted it (`name`): that its issues are back in the backlog, unless it held
  * none, a Retry's deletion included.
@@ -710,11 +722,12 @@ export const sprintDeletedNotice = (write: SprintDelete, name: string) => ({
 const isRefusal = (error: Error) => error instanceof RequestFailed && error.status < 500
 
 /**
- * The add `write` was, when it failed on its way, offline or on a server error: the server may have
- * saved it and lost its answer, so the page cannot tell whether the sprint exists.
+ * The add `write` was, when no answer from Tabulo said how it went (`failedRequestAs`), as offline
+ * or behind a gateway's error: the server may have saved it and lost its answer, so the page cannot
+ * tell whether the sprint exists.
  */
 export const unconfirmedAdd = (error: Error, write: SprintWrite) =>
-  write._tag === "SprintCreate" && !isRefusal(error) ? write : undefined
+  write._tag === "SprintCreate" && failedRequestAs(error) === "unknown" ? write : undefined
 
 /**
  * What the plan says about a sprint write that ended without being saved, naming the sprint as the
@@ -722,7 +735,9 @@ export const unconfirmedAdd = (error: Error, write: SprintWrite) =>
  * once again, so only a write that failed on its way, offline or on a server error, offers Retry,
  * which `retry` makes. An add that failed on its way may have been saved with its answer lost
  * (`unconfirmedAdd`), and a second add makes a second sprint, so it offers none: the plan reads
- * again as every write ends, and shows the sprint if it was saved.
+ * again as every write ends, and shows the sprint if it was saved. A deletion whose answer may
+ * have been lost says it could not be confirmed, and offers Retry, which deletes the sprint if it
+ * is still there.
  */
 export const sprintFailedNotice = (
   error: Error,
@@ -738,6 +753,15 @@ export const sprintFailedNotice = (
       title: `Could not confirm that ${name} was added`,
       detail: `${sentence(error.message)} If it was saved, the plan shows it once it reloads; if not, add it again.`,
       key,
+    }
+  }
+  if (write._tag === "SprintDelete" && failedRequestAs(error) === "unknown") {
+    return {
+      tone: "error",
+      title: `Could not confirm that ${name} was deleted`,
+      detail: `${sentence(error.message)} If it was, the plan no longer shows it once it reloads.`,
+      key,
+      action: { label: "Retry", run: retry },
     }
   }
   const what =

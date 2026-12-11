@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import type { Plan, Sprint } from "../../shared/api.ts"
-import { createSprint, deleteSprint, startSprint, updateSprint } from "../api.ts"
+import { createSprint, deleteSprint, failedRequestAs, startSprint, updateSprint } from "../api.ts"
 import { sprintWrites, storeSprint, storeSprintDeleted } from "../board/board-sync.ts"
 import {
   type BoardChange,
@@ -13,6 +13,7 @@ import {
 import { useToast } from "../ui/toast.tsx"
 import { sectionHeadingId } from "./PlanSection.tsx"
 import {
+  listsAdded,
   nextSprintDraft,
   type PlanLists,
   sprintDeletedNotice,
@@ -44,10 +45,17 @@ const sprintNames = new WeakMap<SprintWrite, string>()
 
 /**
  * By board, the fields of the member's last add that failed on its way (`unconfirmedAdd`), which
- * the next add dialog of the board starts from until the member adds a sprint or cancels.
+ * the next add dialog of the board starts from until the member adds a sprint or cancels, or a read
+ * of the board's plan lists a sprint with that name and those days, which the add saved.
  */
 const unconfirmedAdds = new Map<string, SprintFields>()
 const addKey = (org: string, board: string) => `${org}/${board}`
+
+/**
+ * By board, the notices of deletions whose answer was lost, by sprint, each with what dismisses it
+ * once a read of the board's plan no longer lists the sprint, which the deletion removed.
+ */
+const unconfirmedDeletes = new Map<string, Map<number, () => void>>()
 
 /**
  * Where focus goes when the page, as it shows a write the member just made, takes away the element
@@ -84,6 +92,8 @@ const useFocusFallback = () => {
 
 /** What the Plan page tells its sprint writes each time it renders. */
 export type SprintPage = {
+  /** The plan as the server last answered it, which shows whether a write whose answer was lost was saved. */
+  readonly read: Plan | undefined
   /** The plan as the page shows it, with the organization's writes on their way. */
   readonly plan: Plan | undefined
   readonly lists: PlanLists | undefined
@@ -113,8 +123,22 @@ export const useSprintWrites = (
 } => {
   const queryClient = useQueryClient()
   const toast = useToast()
-  const { plan, lists, changing, today, offlineNotice } = page
+  const { read, plan, lists, changing, today, offlineNotice } = page
   const focusFallback = useFocusFallback()
+
+  // A read of the plan says whether an add or a deletion whose answer was lost was saved.
+  useEffect(() => {
+    if (read === undefined) return
+    const key = addKey(org, board)
+    const added = unconfirmedAdds.get(key)
+    if (added !== undefined && listsAdded(read.sprints, added)) unconfirmedAdds.delete(key)
+    const deleting = unconfirmedDeletes.get(key)
+    for (const [id, dismiss] of deleting ?? []) {
+      if (read.sprints.some((sprint) => sprint.id === id)) continue
+      dismiss()
+      deleting?.delete(id)
+    }
+  }, [read, org, board])
 
   const sprintWrite = useMutation({
     // In the one queue with the organization's other writes, so a placement made after a sprint
@@ -138,7 +162,14 @@ export const useSprintWrites = (
       const name = sprintNames.get(write) ?? ""
       const add = unconfirmedAdd(error, write)
       if (add !== undefined) unconfirmedAdds.set(addKey(add.org, add.board), add.fields)
-      toast(sprintFailedNotice(error, write, name, () => sendSprint({ ...write }, name)))
+      const dismiss = toast(
+        sprintFailedNotice(error, write, name, () => sendSprint({ ...write }, name)),
+      )
+      if (write._tag === "SprintDelete" && failedRequestAs(error) === "unknown") {
+        const key = addKey(write.org, write.board)
+        const deleting = unconfirmedDeletes.get(key) ?? new Map<number, () => void>()
+        unconfirmedDeletes.set(key, deleting.set(write.sprint, dismiss))
+      }
     },
   })
 

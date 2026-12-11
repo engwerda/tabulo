@@ -30,6 +30,7 @@ import {
   findPlanPreview,
   isNewSprint,
   listName,
+  listsAdded,
   localDay,
   moveEnd,
   moveTargets,
@@ -1140,9 +1141,25 @@ describe("sprintFailedNotice", () => {
         expect(notice).toMatchObject({ tone: "error", action: { label: "Retry", run: retry } })
       }
     }
+    // A gateway's answer may come after the server deleted the sprint.
     expect(sprintFailedNotice(badGateway, change("SprintDelete"), "Sprint 4", retry)).toMatchObject(
-      { title: "Could not delete Sprint 4", detail: "Bad gateway." },
+      {
+        title: "Could not confirm that Sprint 4 was deleted",
+        detail: "Bad gateway. If it was, the plan no longer shows it once it reloads.",
+      },
     )
+    // Tabulo's own answer says it was not.
+    const forgejo = new RequestFailed("Forgejo did not respond", 502, "forgejo_failed")
+    expect(sprintFailedNotice(forgejo, change("SprintDelete"), "Sprint 4", retry)).toMatchObject({
+      title: "Could not delete Sprint 4",
+      detail: "Forgejo did not respond.",
+      action: { label: "Retry", run: retry },
+    })
+    expect(sprintFailedNotice(forgejo, add, "December release", retry)).toMatchObject({
+      title: "Could not add December release",
+      action: { label: "Retry", run: retry },
+    })
+    expect(unconfirmedAdd(forgejo, add)).toBeUndefined()
   })
 
   it("knows a write that failed was not saved only when Tabulo said why", () => {
@@ -1160,6 +1177,24 @@ describe("sprintFailedNotice", () => {
     expect(answers.map(([error]) => failedAs(error))).toEqual(answers.map(([, outcome]) => outcome))
     const skipped = new NeighbourNotSaved("acme/api#1", undefined, "failed")
     expect(failedAs(skipped)).toBe("notSaved")
+  })
+
+  it("knows an add whose answer was lost was saved once a read lists a sprint with its name and days", () => {
+    const fields = { name: "Testing custom fields", startsOn: "2027-03-08", endsOn: "2027-03-22" }
+    const read = (sprints: ReadonlyArray<Partial<Sprint>>): ReadonlyArray<Sprint> =>
+      sprints.map((each, index) => ({
+        id: index + 1,
+        board: "default",
+        name: `Sprint ${index + 1}`,
+        startsOn: "2026-12-01",
+        endsOn: "2026-12-14",
+        state: "planned",
+        version: 1,
+        ...each,
+      }))
+    expect(listsAdded(read([{ name: "Sprint 1" }]), fields)).toBe(false)
+    expect(listsAdded(read([{ ...fields, endsOn: "2027-03-21" }]), fields)).toBe(false)
+    expect(listsAdded(read([{ name: "Sprint 1" }, fields]), fields)).toBe(true)
   })
 
   it("says that a deleted sprint's issues are back in the backlog unless it held none, after a Retry too", () => {
