@@ -9,6 +9,7 @@ import {
   PlanNotFound,
   SprintClosed,
   SprintFull,
+  SprintGone,
 } from "./errors.ts"
 
 const RepoIdNumber = Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.brand("RepoId"))
@@ -261,7 +262,7 @@ export class PlanStore extends Context.Service<
     /**
      * Stores the issue's rank and sprint while it is in one of the stays `placement.from` names
      * (P6), counting a change of list, and answers its plan. PlanChanged when it is in none;
-     * PlanNotFound or SprintClosed when `placement.to` is gone or closed (P7); SprintFull when it
+     * SprintGone or SprintClosed when `placement.to` is gone or closed (P7); SprintFull when it
      * holds 200 other issues (P8).
      */
     readonly place: (
@@ -269,7 +270,7 @@ export class PlanStore extends Context.Service<
       issue: PlanIssue,
       placement: Placement,
       updatedBy: string,
-    ) => Effect.Effect<StoredPlan, PlanChanged | PlanNotFound | SprintClosed | SprintFull>
+    ) => Effect.Effect<StoredPlan, PlanChanged | SprintGone | SprintClosed | SprintFull>
     /**
      * Stores the issue's estimate and answers its plan. An issue without a plan gets one, in the
      * backlog at `newRank`.
@@ -575,7 +576,7 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
         // reads tell them apart, so that only a stale `from` says someone else moved the issue.
         if (placement.to === null) return yield* new PlanChanged()
         const to = yield* sprintById(org, placement.to)
-        if (to === undefined) return yield* new PlanNotFound({ what: "sprint" })
+        if (to === undefined) return yield* new SprintGone()
         if (to.state === "closed") return yield* new SprintClosed()
         const held = yield* sprintIssuesOf(org, [to.id])
         const others = held.filter((each) => planKey(each) !== planKey(issue))

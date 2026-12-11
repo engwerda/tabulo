@@ -219,7 +219,7 @@ describe("POST /api/plan/place", () => {
     body: { error: "An issue it was dropped beside is no longer there", code: "neighbour_moved" },
   }
   const NO_SPRINT = {
-    status: 404,
+    status: 409,
     body: { error: "There is no such sprint", code: "sprint_not_found" },
   }
 
@@ -342,7 +342,7 @@ describe("POST /api/plan/place", () => {
       place: { _tag: "Between", afterKey: "acme/flaky#1", beforeKey: null },
     })
 
-    expect(response.status).toBe(404)
+    expect(response.status).toBe(409)
     expect(await response.json()).toMatchObject({ code: "sprint_not_found" })
     expect(await storedRows()).toEqual(before)
   })
@@ -542,7 +542,7 @@ describe("POST /api/plan/place into a sprint", () => {
   })
 
   it.each([
-    ["a sprint deleted since", "api", 1, {}, true, [404, "sprint_not_found"]],
+    ["a sprint deleted since", "api", 1, {}, true, [409, "sprint_not_found"]],
     [
       "an issue of the sprint that the placement names in the backlog",
       "api",
@@ -617,7 +617,7 @@ describe("POST /api/plan/place into a sprint", () => {
 
     const full = await place("web", 9, { toSprint: sprint.id })
 
-    expect(full.status).toBe(409)
+    expect(full.status).toBe(400)
     expect(await full.json()).toEqual({
       error: "A sprint holds at most 200 issues",
       code: "sprint_full",

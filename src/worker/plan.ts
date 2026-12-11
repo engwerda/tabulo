@@ -36,10 +36,10 @@ import {
   NeighbourMoved,
   OffBoard,
   PlanChanged,
-  PlanNotFound,
   RankTie,
   RepoRenamed,
   SprintClosed,
+  SprintGone,
 } from "./errors.ts"
 import { type AccessToken, ForgejoClient, type RepoRef } from "./forgejo/client.ts"
 import {
@@ -229,15 +229,15 @@ const readNeighbour = (token: AccessToken, key: string, closedSince: number | nu
 const toSprintId = Schema.decodeUnknownSync(Schema.NullOr(SprintIdNumber))
 
 /**
- * The planned or active sprint a placement puts an issue in: PlanNotFound when the organization
- * has none by that id, and SprintClosed when it closed.
+ * The planned or active sprint a placement puts an issue in: SprintGone when the organization has
+ * none by that id, and SprintClosed when it closed.
  */
 const openSprint = (org: string, id: SprintId) =>
   Effect.flatMap(
     PlanStore.use((store) => store.sprint(org, id)),
-    (sprint): Effect.Effect<SprintRecord, PlanNotFound | SprintClosed> =>
+    (sprint): Effect.Effect<SprintRecord, SprintGone | SprintClosed> =>
       sprint === undefined
-        ? Effect.fail(new PlanNotFound({ what: "sprint" }))
+        ? Effect.fail(new SprintGone())
         : sprint.state === "closed"
           ? Effect.fail(new SprintClosed())
           : Effect.succeed(sprint),

@@ -925,7 +925,7 @@ writes:
    placed issue's; a neighbour answers as step 4 says.
 4. Answers 409 with the code `plan_changed` and changes nothing when the issue is in none of the
    lists `from` names at the count it has there; 409 `sprint_closed` when `toSprint` is closed, and
-   404 `sprint_not_found` when it is gone, before it reads a neighbour; and 409 `neighbour_moved`
+   409 `sprint_not_found` when it is gone, before it reads a neighbour; and 409 `neighbour_moved`
    when `afterKey` or `beforeKey` names an issue that is not in the target list or that the user
    cannot read, or when `beforeKey` sorts before `afterKey`. A neighbour in the backlog is open; one in a sprint is
    open or closed within the plan's window of the sprint's board, as the plan lists the sprint, so a
@@ -937,7 +937,7 @@ writes:
    user cannot read answers as one that is not in the list, so the answer does not tell which issues
    the user cannot read exist.
 5. Answers 400 and changes nothing when `toSprint` belongs to a board that does not list the
-   issue's repository, which may be another board than `board`, and 409 `sprint_full` when
+   issue's repository, which may be another board than `board`, and 400 `sprint_full` when
    `toSprint` holds 200 other issues, closed ones included. A full sprint still reorders its own
    issues.
 6. For an end, reads the board's repositories as `GET /api/plan` does and takes the first or last

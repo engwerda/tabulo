@@ -86,6 +86,12 @@ export class RankTie extends Schema.TaggedError<RankTie>()("RankTie", {}) {}
 /** The sprint a placement puts an issue in closed since the page listed it. */
 export class SprintClosed extends Schema.TaggedError<SprintClosed>()("SprintClosed", {}) {}
 
+/**
+ * The sprint a placement puts an issue in is gone: deleted since the page listed it, or never the
+ * organization's. A conflict with the plan the member saw, unlike a sprint write's PlanNotFound.
+ */
+export class SprintGone extends Schema.TaggedError<SprintGone>()("SprintGone", {}) {}
+
 /** The sprint a placement puts an issue in holds `MAX_SPRINT_ISSUES` other issues. */
 export class SprintFull extends Schema.TaggedError<SprintFull>()("SprintFull", {
   message: Schema.String,

@@ -76,6 +76,7 @@ import {
   type SessionNotFound,
   type SprintClosed,
   type SprintFull,
+  type SprintGone,
 } from "./errors.ts"
 import {
   type AccessToken,
@@ -133,6 +134,7 @@ type AppError =
   | SessionNotFound
   | SprintClosed
   | SprintFull
+  | SprintGone
 
 type AppContext = Context<{ Bindings: Env }>
 
@@ -198,7 +200,9 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "SprintClosed":
       return c.json({ error: "The sprint is closed", code: "sprint_closed" }, 409)
     case "SprintFull":
-      return c.json({ error: error.message, code: "sprint_full" }, 409)
+      return c.json({ error: error.message, code: "sprint_full" }, 400)
+    case "SprintGone":
+      return c.json({ error: "There is no such sprint", code: "sprint_not_found" }, 409)
     case "PlanNotFound":
       return c.json({ error: "There is no such sprint", code: "sprint_not_found" }, 404)
     case "PlanLimitReached":

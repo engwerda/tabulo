@@ -752,6 +752,8 @@ In `src/worker/errors.ts`, mapped in `errorResponse` only:
 |---|---|
 | `PlanChanged` | 409 `{ error: "The plan changed since it was loaded", code: "plan_changed" }` |
 | `PlanNotFound { what: "sprint" \| "epic" }` | 404 `{ error, code: "sprint_not_found" \| "epic_not_found" }` |
+| `SprintGone` (a placement's sprint is gone) | 409 `{ error, code: "sprint_not_found" }` |
+| `SprintFull { message }` | 400 `{ error: message, code: "sprint_full" }` |
 | `PlanLimitReached { message }` | 400 `{ error: message }` |
 | `BoardHasSprints` | 409 `{ error: "Close or delete this board's sprints first", code: "board_has_sprints" }` |
 

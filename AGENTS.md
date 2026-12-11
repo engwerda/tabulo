@@ -83,8 +83,9 @@ major version.
   membership (`requireMember`) before `readPlanIssue`. Every Forgejo read comes before the one D1
   write. A placement says who refused it: 409 `plan_changed` only when the issue is in none of the
   lists `from` names, `neighbour_moved` when a neighbour is not in the target list or the two are out
-  of order, `rank_tie` when no rank fits between them, `sprint_closed` and 404 `sprint_not_found`
-  for its sprint, and `sprint_full` (`PlanStore.place` tells the causes of a refused write apart).
+  of order, `rank_tie` when no rank fits between them, `sprint_closed` and `sprint_not_found`
+  (`SprintGone`) for its sprint, and 400 `sprint_full` (`PlanStore.place` tells the causes of a
+  refused write apart). A sprint write answers 404 `sprint_not_found` (`PlanNotFound`).
   `placementRank` in `src/worker/plan-store.ts` is the one rule that ranks a drop, for plan
   placements and board moves alike, and `readShownIssue` in `src/worker/board.ts` is the one read of
   a drop's neighbour.

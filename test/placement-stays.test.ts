@@ -666,7 +666,7 @@ describe("the notice of a placement someone else's change refused after the memb
   /** What the server answers for each cause, and what the notice says of it. */
   const refusals = {
     targetDeleted: {
-      reason: { status: 404, code: "sprint_not_found" },
+      reason: { status: 409, code: "sprint_not_found" },
       title: "The sprint was deleted before the move could be saved",
       said: "Someone deleted it meanwhile",
       readsAgain: false,

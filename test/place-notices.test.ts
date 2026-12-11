@@ -133,11 +133,11 @@ const refused = new RequestFailed("Gateway refused the request", 403, "proxy_ref
 const forgejo = new RequestFailed("Forgejo did not answer", 502, "forgejo_failed")
 const gateway = new RequestFailed("Upstream response lost", 502, "UPSTREAM_TIMEOUT")
 const planChanged = new RequestFailed("The plan changed since it was loaded", 409, "plan_changed")
-const full = new RequestFailed("A sprint holds at most 200 issues", 409, "sprint_full")
+const full = new RequestFailed("A sprint holds at most 200 issues", 400, "sprint_full")
 const offBoard = new RequestFailed("The board no longer shows api", 409, "off_board")
 const boardGone = new RequestFailed("There is no such board", 404, "board_not_found")
 const closed = new RequestFailed("acme/api#2 is closed", 409, "issue_closed")
-const sprintGone = new RequestFailed("There is no such sprint", 404, "sprint_not_found")
+const sprintGone = new RequestFailed("There is no such sprint", 409, "sprint_not_found")
 /** What became of each sprint once the plans list `sprints` and the member deletes `deleting`. */
 const nowIn =
   (sprints: ReadonlyArray<Sprint>, deleting: ReadonlyArray<number> = []) =>
@@ -1010,7 +1010,7 @@ describe("placementFailedNotice", () => {
       title: { before: "", issue, after: " is closed" },
       detail: "It was closed after the plan listed it, so it did not move.",
     })
-    expect(notice(new RequestFailed("There is no such sprint", 404, "sprint_not_found"))).toEqual({
+    expect(notice(new RequestFailed("There is no such sprint", 409, "sprint_not_found"))).toEqual({
       tone: "warning",
       title: "The sprint was deleted before the move could be saved",
       detail: "Someone deleted it meanwhile, so api#2 did not move.",

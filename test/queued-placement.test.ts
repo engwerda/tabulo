@@ -363,7 +363,7 @@ describe("a placement after the member's placement of its issue was refused", ()
     // else. The first was not saved, so the one after it goes from the backlog, where api#2 still is.
     expect(await client.step()).toMatchObject({
       status: "rejected",
-      reason: { status: 404, code: "sprint_not_found" },
+      reason: { status: 409, code: "sprint_not_found" },
     })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(client.sent.at(-1)?.body).toMatchObject({
