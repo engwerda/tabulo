@@ -629,7 +629,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       change === "SprintStart"
         ? { ...named, _tag: change }
         : change === "SprintDelete"
-          ? { ...named, _tag: change, issues: null }
+          ? { ...named, _tag: change }
           : { ...named, _tag: "SprintUpdate", fields: change },
     )
   }

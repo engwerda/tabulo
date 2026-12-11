@@ -695,11 +695,6 @@ export type SprintWrite =
       readonly board: string
       readonly sprint: number
       readonly version: number
-      /**
-       * How many issues the sprint held as the page showed it when the member deleted it, or null
-       * when the page could not count them (`sprintIssues`), which its notice says.
-       */
-      readonly issues: number | null
     }
 
 /** An add of a sprint on its way. */

@@ -340,7 +340,6 @@ export const useSprintWrites = (
                 board: deleting.board,
                 sprint: deleting.id,
                 version: deleting.version,
-                issues: sprintIssues(lists, deleting.id),
               },
               deleting.name,
             )

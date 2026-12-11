@@ -797,9 +797,10 @@ export const addsAgain = (write: SprintWrite, fields: SprintFields) =>
 
 /**
  * What the plan says once a sprint's deletion is saved, naming the sprint as the page showed it
- * when the member deleted it (`name`): that its issues are back in the backlog, unless its answer
- * returned none, since someone may have moved them out first, or, when its answer was lost, the
- * page showed it holding none, a Retry's deletion included.
+ * when the member deleted it (`name`): that its issues are back in the backlog when its answer
+ * returned some. One that returned none returned no issue, as when someone moved them out first,
+ * and one whose answer was lost says only that the sprint was deleted, since the page cannot tell
+ * which issues it returned.
  */
 export const sprintDeletedNotice = (
   write: SprintDelete,
@@ -808,7 +809,7 @@ export const sprintDeletedNotice = (
 ) => ({
   tone: "success" as const,
   title: `Deleted ${name}`,
-  ...((answer === undefined ? write.issues : answer.returned.length) === 0
+  ...(answer === undefined || answer.returned.length === 0
     ? {}
     : { detail: "Its issues are back in the backlog, in their order." }),
   key: `sprint:${write.sprint}`,

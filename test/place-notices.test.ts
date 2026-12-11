@@ -74,7 +74,6 @@ const deleting = (sprint: number): SprintDelete => ({
   board: "default",
   sprint,
   version: 1,
-  issues: null,
 })
 
 /**
