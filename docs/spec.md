@@ -662,16 +662,17 @@ was made.
 
 A placement's Retry goes from where the server has the issue, as far as the page can tell. The page
 showed the issue in the list the placement names, and a placement of the member's on its way may
-have put it there. When that one failed, Tabulo said of it and of this one that it was not saved,
-as a refusal or Tabulo's own error before its write, and the server did not refuse that one because
-it found the issue elsewhere (`plan_changed`), neither moved the issue, so one notice says both,
-such as "Could not move api#2 to Sprint 2. Its move to Sprint 1 was not saved: Forgejo did not
-answer.", and its Retry goes from the list that one named, or from the list the first named of the
-placements that put the issue there in turn and failed so. Otherwise Retry goes from the list the
-placement named, as the member made it, since it or the one that put the issue there may have been
-saved, or that one found the issue elsewhere, where someone else may have put it. When that one got
-no answer from Tabulo, the notice says it may not have been saved after the placement's own reason,
-such as "Forgejo did not answer. Its move to Sprint 1 may not have been saved."
+have put it there. When that one failed, Tabulo said of it and of this one that it was not saved, as
+a refusal or Tabulo's own error before its write, and the server did not refuse that one because it
+found the issue elsewhere (`plan_changed`), neither moved the issue, so one notice says both, this
+one's reason first when the two differ, such as "Could not move api#2 to Sprint 2. The plan changed
+since it was loaded. Its move to Sprint 1 was not saved: Forgejo did not answer.", and its Retry
+goes from the list that one named, or from the list the first named of the placements that put the
+issue there in turn and failed so. Otherwise Retry goes from the list the placement named, as the
+member made it, since it or the one that put the issue there may have been saved, or that one found
+the issue elsewhere, where someone else may have put it. When that one got no answer from Tabulo,
+the notice says it may not have been saved after the placement's own reason, such as "Forgejo did
+not answer. Its move to Sprint 1 may not have been saved."
 Either Retry names a list the page showed the issue in, and the server refuses it when the issue is
 in another. A placement the server refused with `plan_changed` offers no Retry as made, since it
 would be refused again, and neither does one refused for its board, repository, closed issue, or

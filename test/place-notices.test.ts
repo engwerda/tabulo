@@ -216,6 +216,14 @@ describe("placementFailedNotice", () => {
     expect(notice(planChanged, forgejo)).toEqual({
       tone: "error",
       title: { before: "Could not move ", issue, after: " to Sprint 2" },
+      detail:
+        "The plan changed since it was loaded. Its move to Sprint 1 was not saved: Forgejo did not answer.",
+      retry: expect.objectContaining({ fromSprint: null }),
+    })
+    // One reason, when both failed for it.
+    expect(notice(forgejo, forgejo)).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: " to Sprint 2" },
       detail: "Its move to Sprint 1 was not saved: Forgejo did not answer.",
       retry: expect.objectContaining({ fromSprint: null }),
     })
@@ -223,7 +231,14 @@ describe("placementFailedNotice", () => {
     expect(notice(offline, forgejo)).toEqual({
       tone: "error",
       title: { before: "Could not move ", issue, after: " to Sprint 2" },
-      detail: "Its move to Sprint 1 was not saved: Forgejo did not answer.",
+      detail: "Failed to fetch. Its move to Sprint 1 was not saved: Forgejo did not answer.",
+      retry: expect.objectContaining({ fromSprint: 1, placement: failing.placement }),
+    })
+    expect(notice(gateway, planChanged)).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: " to Sprint 2" },
+      detail:
+        "Upstream response lost. Its move to Sprint 1 was not saved: The plan changed since it was loaded.",
       retry: expect.objectContaining({ fromSprint: 1, placement: failing.placement }),
     })
     // The first found the issue elsewhere, and the server would refuse this one again.
@@ -242,7 +257,8 @@ describe("placementFailedNotice", () => {
     expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
       tone: "error",
       title: { before: "Could not add ", issue, after: " to Sprint 2" },
-      detail: "It was not added to Sprint 1: A sprint holds at most 200 issues.",
+      detail:
+        "The plan changed since it was loaded. It was not added to Sprint 1: A sprint holds at most 200 issues.",
       retry: expect.objectContaining({ fromSprint: null }),
     })
   })
@@ -303,7 +319,7 @@ describe("placementFailedNotice", () => {
     expect(notice(planChanged, forgejo, withoutTwo)).toEqual({
       tone: "warning",
       title: { before: "Could not move ", issue, after: " to a sprint" },
-      detail: `Its move to Sprint 1 was not saved: Forgejo did not answer. ${gone}`,
+      detail: `The plan changed since it was loaded. Its move to Sprint 1 was not saved: Forgejo did not answer. ${gone}`,
     })
     // Out of Sprint 1, as made; from the backlog, where the run found api#2, it still goes.
     const withoutOne = SPRINTS.filter((each) => each.id !== 1)

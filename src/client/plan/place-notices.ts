@@ -30,10 +30,10 @@ const SPRINT_GONE = "Someone deleted the sprint meanwhile, so Retry would change
 /**
  * What the Plan page says about a placement that was not saved, `outcome` as `placementOutcome`
  * says it ended, naming lists as the page shows `sprints`, with the Retry the outcome offers. When
- * placements of the issue failed directly before it, which put the issue in the list it named, one
- * notice says both: that it failed, and that the first of them was not saved, or that one may not
- * have been, with its own reason. A Retry into or out of a sprint that the plans no longer list
- * (`listed`) is not offered.
+ * placements of the issue that put it in the list it named failed (`run`), one notice says both:
+ * its own reason, unless the first of them failed for the same, and that the first was not saved
+ * and why, or that the one that put the issue there may not have been. A Retry into or out of a
+ * sprint that the plans no longer list (`listed`) is not offered.
  */
 export const placementFailedNotice = (
   outcome: PlacementOutcome,
@@ -116,10 +116,11 @@ const placementWording = (
       earlier.error instanceof NeighbourNotSaved
         ? notSavedBeside(earlier.error)
         : sentence(earlier.error.message)
+    const own = sentence(error.message)
     return {
       tone: offered ? "error" : "warning",
       title,
-      detail: `${earlierAdding ? `It was not added to ${earlierTarget}` : `Its move to ${earlierTarget} was not saved`}: ${why}${after}`,
+      detail: `${own === why ? "" : `${own} `}${earlierAdding ? `It was not added to ${earlierTarget}` : `Its move to ${earlierTarget} was not saved`}: ${why}${after}`,
     }
   }
   // The same placement would answer 409 again, as with two neighbours that share a rank, so the
