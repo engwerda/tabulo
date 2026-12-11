@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers"
 import { generateNKeysBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { PlaceIssueRequest, PlanItem } from "../src/shared/api.ts"
+import { MAX_FROM_LISTS, type PlaceIssueRequest, type PlanItem } from "../src/shared/api.ts"
 import { compareCardOrder } from "../src/shared/card-order.ts"
 import type { FakeIssue } from "./fake-forgejo.ts"
 import { boardIssue, boardRepo } from "./fixtures.ts"
@@ -390,6 +390,38 @@ describe("POST /api/plan/place", () => {
     const response = await place(repo, number, fields, cookies[user])
 
     expect(response.status).toBe(status)
+    expect(await storedRows()).toEqual(before)
+  })
+
+  /** `count` stays of the backlog, at 0 to `count - 1` list changes. */
+  const backlogStays = (count: number) =>
+    Array.from({ length: count }, (_, listChanges) => stay(null, listChanges))
+
+  it.each([
+    ["no list", [], 400],
+    [`${MAX_FROM_LISTS} lists`, backlogStays(MAX_FROM_LISTS), 200],
+    [`${MAX_FROM_LISTS + 1} lists`, backlogStays(MAX_FROM_LISTS + 1), 400],
+    ["a negative count", [stay(null, -1)], 400],
+    ["a count that is not whole", [stay(null, 0.5)], 400],
+    ["a list twice", [stay(null, 0), stay(null, 0)], 200],
+  ] as const)("answers a placement that names %s with %i", async (_, from, status) => {
+    const { post } = await session()
+    const before = await storedRows()
+
+    const response = await post("/api/plan/place", sprintPlacement("api", 1, null, { from }))
+
+    expect(response.status).toBe(status)
+    if (status === 400) expect(await storedRows()).toEqual(before)
+  })
+
+  it("answers 400 to a placement that names the list it goes from as fromSprint, as before the counts", async () => {
+    const { post } = await session()
+    const { from: _, ...placement } = sprintPlacement("api", 1, null)
+    const before = await storedRows()
+
+    const response = await post("/api/plan/place", { ...placement, fromSprint: null })
+
+    expect(response.status).toBe(400)
     expect(await storedRows()).toEqual(before)
   })
 })

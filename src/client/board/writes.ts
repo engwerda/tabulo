@@ -683,7 +683,7 @@ export type PlacementOutcome = FailedPlacement & {
 
 /**
  * How `failure` ended, with the organization's writes as `queue` has them then. Retry sends the
- * request that failed again: from the lists it named (`placedFrom`), to the same place. No other
+ * request that failed again: from the lists it named (`placedFrom`, `namedLists`), to the same place. No other
  * list is safe, since the server takes a placement only from the list and count the issue has, and
  * only it knows them once another member may have moved the issue. It goes only once Tabulo said
  * the placement was not saved (`failedRequestAs`): one that may have been saved goes nowhere again,
@@ -720,7 +720,7 @@ export const placementOutcome = (
     capped: capped(write),
     retry:
       failedRequestAs(error) === "notSaved" && !FINAL_REFUSALS.has(code)
-        ? { org, board, shown, sprints, from: named, placement }
+        ? { org, board, shown, sprints, from: namedLists(named), placement }
         : undefined,
   }
 }

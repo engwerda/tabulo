@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
-import { type Ended, placedFrom } from "../src/client/board/placed-from.ts"
+import { type Ended, namedLists, placedFrom } from "../src/client/board/placed-from.ts"
 import {
   endedAs,
   madePlacement,
@@ -17,6 +17,7 @@ import {
 import { placementFailedNotice, retryWithheldNotice } from "../src/client/plan/place-notices.ts"
 import {
   type InList,
+  MAX_FROM_LISTS,
   type PlanItem,
   planList,
   type Sprint,
@@ -389,6 +390,28 @@ describe("placedFrom", () => {
         returns ? [stay(null, 2)] : [stay(null, 0), stay(1, 1)],
       )
     }
+  })
+
+  it("takes a placement whose end the client cannot tell to have moved the issue only from the lists its request named", () => {
+    // The earlier placement may find api#2 in one more list than a request names, and its request
+    // leaves out the one with the fewest list changes.
+    const earlier: PlaceWrite = {
+      ...first,
+      from: Array.from({ length: MAX_FROM_LISTS + 1 }, (_, listChanges) => stay(null, listChanges)),
+    }
+    const onward = (from: InList): PlaceWrite => ({ ...second, from: [from], before: [earlier] })
+    expect(placedFrom(onward(stay(null, 0)), ends([]))).toEqual([stay(null, 0)])
+    expect(placedFrom(onward(stay(null, 5)), ends([]))).toEqual([stay(null, 5), stay(1, 6)])
+  })
+
+  it("names the lists with the most list changes when there are more than a request names", () => {
+    const lists = Array.from({ length: MAX_FROM_LISTS + 2 }, (_, listChanges) =>
+      stay(listChanges % 2 === 0 ? null : 7, listChanges),
+    )
+    const named = namedLists(lists)
+    expect(named).toHaveLength(MAX_FROM_LISTS)
+    expect(Math.min(...named.map((list) => list.listChanges))).toBe(2)
+    expect(namedLists(lists.slice(0, MAX_FROM_LISTS))).toEqual(lists.slice(0, MAX_FROM_LISTS))
   })
 
   it("orders the member's deletions among their placements as they made them", () => {

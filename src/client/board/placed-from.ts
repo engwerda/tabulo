@@ -33,7 +33,8 @@ const withLists = (lists: ReadonlyArray<InList>, more: ReadonlyArray<InList>) =>
  *   changes, which it then made after that save. A deletion that did not return the issue did not
  *   move it, since it was no longer in that sprint.
  * - A write that was not saved changed nothing.
- * - A placement that may have been saved moved the issue from each list it named, or left it.
+ * - A placement that may have been saved moved the issue from each list its request named, which
+ *   are at most `MAX_FROM_LISTS` of them (`namedLists`), or left it.
  * - A deletion that may have been saved returned the issue from that sprint to the backlog, one
  *   list change later, or left it.
  *
@@ -60,7 +61,7 @@ export const placedFrom = (
       continue
     }
     if (earlier._tag === "Place") {
-      const named = placedFrom(earlier, ended, known)
+      const named = namedLists(placedFrom(earlier, ended, known))
       const taken = lists.filter((each) => named.some((list) => sameList(list, each)))
       lists = withLists(
         lists,

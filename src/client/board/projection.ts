@@ -33,7 +33,7 @@ import {
   withCardPlan,
   withCards,
 } from "./board-view.ts"
-import { type Ended, placedFrom } from "./placed-from.ts"
+import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
   type CreateWrite,
   endedAs,
@@ -499,10 +499,11 @@ const placePlan = (
  * an issue of a repository the board no longer reads goes too, beside the issue as the placement
  * kept it when no read lists it (`neighbourOf`); one beside an issue shown in another list, or that
  * a newer read leaves out, shows nowhere, as the server refuses it. `made` is the placement as the
- * member made it, which ranked the issue there. It names the list the member's writes before it
- * leave the issue in (`placedFrom`), each as it ends so far (`endsAs`), so one from another list
- * than the issue is in so far on the plan it was made on shows nowhere: the server refuses it, as
- * it refuses one of an issue that is closed so far, which a Retry may still name.
+ * member made it, which ranked the issue there. It names the lists the member's writes before it
+ * may leave the issue in (`placedFrom`), each as it ends so far (`endsAs`), as many as its request
+ * names (`namedLists`), so one from another list than the issue is in so far on the plan it was
+ * made on shows nowhere: the server refuses it, as it refuses one of an issue that is closed so far,
+ * which a Retry may still name.
  */
 const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: PlaceWrite) => {
   const { plans, cards, lists } = projecting
@@ -514,7 +515,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
   if (place === undefined || item === undefined || item.state === "closed") return
   const from = planList(item.plan)
-  const named = placedFrom(made, projecting.endsAs, projecting.named)
+  const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
   if (!named.some((list) => sameList(list, from))) return
   const after = neighbourRanked(projecting, place.afterKey)
   const before = neighbourRanked(projecting, place.beforeKey)

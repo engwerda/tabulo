@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { orgQueue } from "../src/client/board/board-sync.ts"
 import { endedAs, isSprintDelete, type PlaceWrite } from "../src/client/board/writes.ts"
-import type { Plan, SavedBoard } from "../src/shared/api.ts"
+import {
+  type InList,
+  MAX_FROM_LISTS,
+  type Plan,
+  type SavedBoard,
+  type Sprint,
+} from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { tabulo } from "./harness.ts"
 import { orgClient } from "./org-client.ts"
@@ -362,6 +368,61 @@ describe("a placement's notice after a gateway's answer", () => {
     expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
     const plan = await client.fetchPlan("default")
     expect(plan.sprints.map((each) => each.id)).toContain(sprint.id)
+  })
+})
+
+describe("a placement after the member's placements whose request named only some of the lists", () => {
+  /**
+   * ada moves api#2 from the backlog through Sprints 1 to 17, and a gateway fails the first sixteen
+   * before the worker, so the move into Sprint 17 may find api#2 in many lists and names only the
+   * `MAX_FROM_LISTS` with the most list changes: not the backlog, where api#2 still is.
+   */
+  const trimmed = async (count: number) => {
+    const { post, cookies, forgejo } = await session()
+    const sprints: Array<Sprint> = []
+    for (let n = 1; n <= count; n += 1) sprints.push(await addSprint(post, { name: `Sprint ${n}` }))
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    const put = (sprint: Sprint) =>
+      client.place("default", { key: "acme/api#2", toSprint: sprint.id, target: BOTTOM })
+    const writes = sprints.slice(0, 17).map(put)
+    for (let turn = 0; turn < 16; turn += 1) {
+      expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+    }
+    return { client, post, cookies, sprints, writes, put }
+  }
+
+  it("says the member's own earlier moves may explain the refusal of the one that named only some", async () => {
+    const { client, writes } = await trimmed(17)
+
+    await refusedOnce(client)
+    const sent = client.sent.at(-1)?.body as { from: ReadonlyArray<InList> }
+    expect(sent.from).toHaveLength(MAX_FROM_LISTS)
+    expect(sent.from).not.toContainEqual(stay(null, 0))
+    expect(client.notice(writes[16] as PlaceWrite)?.detail).toBe(
+      `The plan changed meanwhile, by someone else or by your own earlier moves of the issue. Its move to Sprint 16 may not have been saved. ${READS_AGAIN}`,
+    )
+  })
+
+  it("takes the earlier one, whose answer was lost, to have moved the issue only from the lists it named, so it is refused, and grace's move stays, once grace moved the issue from a list that one did not name", async () => {
+    const { client, post, cookies, sprints, put } = await trimmed(18)
+    const last = put(sprints[17] as Sprint)
+    expect(last.before).toHaveLength(1)
+
+    // The server refuses the move into Sprint 17, which does not name the backlog, and the answer
+    // is lost.
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    const earlier = client.sent.at(-1)?.body as { from: ReadonlyArray<InList> }
+    expect(earlier.from).not.toContainEqual(stay(null, 0))
+    const into17 = sprintPlacement("api", 2, (sprints[16] as Sprint).id)
+    expect((await post("/api/plan/place", into17, cookies.grace)).status).toBe(200)
+
+    await refusedOnce(client)
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 0)] })
+    const plan = await client.fetchPlan("default")
+    expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(
+      stay((sprints[16] as Sprint).id, 1),
+    )
   })
 })
 
