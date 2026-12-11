@@ -211,7 +211,8 @@ the board.
     moved or closed since.
   - **Writes on their way.** The board sends a member's moves and new issues one at a time with
     their Plan page placements, estimates, and sprint changes, saves of board settings, and
-    deletions of boards, in the order the member made them. Until the server answers, every board and plan of the organization that the
+    deletions of boards, in the order the member made them. Until the server answers, every board
+    and plan of the organization that the
     page holds shows them as it will show the answers, in the same order on every board and plan: a
     moved card in its column on a board that shows that column and its repository, also one that did
     not show the card before, and off a board that hides the column. A new issue on its way shows
@@ -443,7 +444,8 @@ The server makes every check before it writes anything:
    a placement does.
 3. Checks that the user's board is current. If the issue read names another repository id than
    the repository read, because another repository was renamed into the name between the two
-   reads, if Forgejo has the card in another column than `fromColumn`, if `afterKey` or `beforeKey` has no plan, is not in the destination column, or
+   reads, if Forgejo has the card in another column than `fromColumn`, if `afterKey` or
+   `beforeKey` has no plan, is not in the destination column, or
    names an issue the user cannot read, or if `beforeKey` sorts before `afterKey`, it answers
    409 with the code `board_changed` and changes nothing in Forgejo or in the plan. It answers
    the same when another plan has the rank of the neighbour the drop starts from, or `rank`
@@ -597,7 +599,8 @@ Beneath that, **Points** shows the issue's estimate, and a member sets it there:
 typed whole number from 0 to 100 with Enter or its return button, or one of the common estimates
 0, 1, 2, 3, 5, 8, 13, 20, 40, and 100 with one press, and Clear estimate removes it. Enter on an
 empty field clears it too. Anything else typed, such as 2.5, 101, or a word, keeps the picker open
-with a hint that an estimate is a whole number, and sends nothing. The arrow keys move from the field through the common estimates, and down from
+with a hint that an estimate is a whole number, and sends nothing.
+The arrow keys move from the field through the common estimates, and down from
 the last row to Clear estimate when there is one. A digit pressed on the closed picker opens it with
 the digit typed, and one pressed on a common estimate goes on in the field after what was typed. On
 a touch screen the picker opens on the chosen estimate, or the first, so no keyboard covers them.
@@ -826,7 +829,8 @@ writes:
    closed earlier answers 409. An end of a sprint counts the same issues. A neighbour counts by its
    plan and by the user's read of its issue, whether or not the board still reads its repository.
    It answers the same when another plan has the rank of the neighbour the drop starts from,
-   because no rank fits between equal ranks; placing either tied issue elsewhere ends the tie. A neighbour the user cannot read answers as one that is not in the
+   because no rank fits between equal ranks; placing either tied issue elsewhere ends the tie.
+   A neighbour the user cannot read answers as one that is not in the
    list, so the answer does not tell which issues the user cannot read exist.
 5. Answers 400 and changes nothing when `toSprint` belongs to a board that does not list the
    issue's repository, which may be another board than `board`, and when `toSprint` holds 200
