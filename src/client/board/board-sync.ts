@@ -51,6 +51,7 @@ import {
   withCardPlan,
 } from "./board-view.ts"
 import {
+  listedIn,
   newestBoardSettings,
   type OrgReads,
   type OrgViews,
@@ -61,6 +62,8 @@ import {
   type Ahead,
   type BoardChange,
   type CreateWrite,
+  isSprintDelete,
+  type ListChange,
   type MoveWrite,
   type OrgQueue,
   type OrgWrite,
@@ -295,9 +298,10 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
 }
 
 /**
- * How long a card move, new issue, placement, or estimate stays in the mutation cache once it ends:
- * until the organization's last pending write ends (`syncBoardsWithWrites`). A write on its way
- * rests on how each write made before it ended (`orgQueue`), however long it waits, as offline.
+ * How long a card move, new issue, placement, estimate, or sprint write stays in the mutation cache
+ * once it ends: until the organization's last pending write ends (`syncBoardsWithWrites`). A write
+ * on its way rests on how each write made before it ended (`orgQueue`), however long it waits, as
+ * offline.
  */
 const KEPT_WRITES = { gcTime: Number.POSITIVE_INFINITY } as const
 
@@ -311,6 +315,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const pending: Array<OrgWrite> = []
   const changing: Array<BoardChange> = []
   const failed = new Map<OrgWrite, Error>()
+  const saved = new Set<ListChange>()
   const unplaced: Array<OrgWrite> = []
   const created = new Map<string, string>()
   const settings = hashKey(settingsMutationKey(org))
@@ -327,19 +332,23 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
         after: pending.length,
       })
     }
-    if (status === "pending" && key !== undefined && hashKey(key) === sprints) {
-      changing.push({ _tag: "Sprint", write: write as SprintWrite, after: pending.length })
+    if (key !== undefined && hashKey(key) === sprints) {
+      const sprint = write as SprintWrite
+      if (status === "pending")
+        changing.push({ _tag: "Sprint", write: sprint, after: pending.length })
+      if (status === "success" && isSprintDelete(sprint)) saved.add(sprint)
     }
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
     if (status === "error" && error !== null) failed.set(write, error)
     if (status !== "success") continue
+    if (write._tag === "Place") saved.add(write)
     const answer = state.data as { readonly orderSaved?: boolean; readonly card?: BoardCard }
     if (answer.orderSaved === false) unplaced.push(write)
     if (write._tag === "Create" && answer.card !== undefined)
       created.set(write.key, answer.card.key)
   }
-  return { pending, changing, failed, unplaced, created }
+  return { pending, changing, failed, saved, unplaced, created }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -387,12 +396,19 @@ export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), orgQueue(queryClient, org))
 
 /**
- * The organization's writes on their way as the member makes a write now, and which of them put
- * each issue where the pages show it, which a drop made now rests on.
+ * The organization's writes on their way as the member makes a write now, which of them put each
+ * issue where the pages show it, which a drop made now rests on, and where the reads show each
+ * issue, which a placement's turn replays the member's writes from.
  */
 export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
+  const reads = orgReads(queryClient, org)
   const queue = orgQueue(queryClient, org)
-  return { writes: queue.pending, placedBy: project(orgReads(queryClient, org), queue).placedBy }
+  return {
+    writes: queue.pending,
+    changing: queue.changing,
+    placedBy: project(reads, queue).placedBy,
+    listed: listedIn(reads),
+  }
 }
 
 /**
@@ -494,8 +510,9 @@ export const moveWrites = (
 /**
  * What every placement of the organization shares: it waits for the writes made before it, the
  * board's moves among them, then sends what the member made, never read from a cache
- * (`sentPlacement`). It is not sent when it was dropped beside an issue whose move or placement
- * made before it was not saved (`NeighbourNotSaved`).
+ * (`sentPlacement`). It is not sent when its issue is in another list than the one it names, as
+ * the member's saved writes left it (`PlacementSkipped`), or when it was dropped beside an issue
+ * whose move or placement made before it was not saved (`NeighbourNotSaved`).
  */
 export const placeWrites = (
   queryClient: QueryClient,
@@ -578,10 +595,13 @@ const sendSprint = (write: SprintWrite, sends: SprintSends): Promise<Sprint | nu
  * Its answer, the sprint as stored or null for a delete, is stored (`storeSprint`,
  * `storeSprintDeleted`, in the page's `onSuccess`) before the next write starts. A refusal is shown
  * and never sent again, and a board that is gone has its cached reads dropped (`dropBoardReads`).
+ * Once it ends, it stays in the cache while writes wait (`KEPT_WRITES`): a placement's turn replays
+ * a deletion that was saved.
  */
 export const sprintWrites = (queryClient: QueryClient, org: string, sends: SprintSends) => ({
   mutationKey: sprintMutationKey(org),
   scope: placeScope(org),
+  ...KEPT_WRITES,
   mutationFn: (write: SprintWrite) => sendTo(queryClient, write, () => sendSprint(write, sends)),
 })
 

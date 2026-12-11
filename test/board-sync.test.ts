@@ -29,6 +29,7 @@ import {
   type MoveWrite,
   madeCreate,
   madeMove,
+  NOTHING_AHEAD,
   type OrgWrite,
   type PlaceWrite,
   type PointsWrite,
@@ -341,7 +342,7 @@ const moveOn = (
   const move = boardMove(board, cardMove)
   if (move === undefined) throw new Error(`no card ${cardMove.key}`)
   return madeMove(move, {
-    ahead: { writes: ahead, placedBy: viewsWith(board, ahead).placedBy },
+    ahead: { ...NOTHING_AHEAD, writes: ahead, placedBy: viewsWith(board, ahead).placedBy },
     origin: "board",
     madeAt: "2026-11-09T12:00:00Z",
   })

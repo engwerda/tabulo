@@ -31,6 +31,8 @@ import {
 } from "./board-view.ts"
 import {
   type CreateWrite,
+  isSprintDelete,
+  type ListChange,
   type MoveWrite,
   type OrgQueue,
   type OrgWrite,
@@ -113,6 +115,24 @@ const goneIssues = (reads: OrgReads, newest: ReadonlyMap<string, Read<BoardCard>
   for (const read of reads.plans.values()) leftOut(read, read.data.items, listsCard)
   return gone
 }
+
+/** Each issue as the newest read that lists it has it, but those a newer read leaves out. */
+const shownCards = (reads: OrgReads) => {
+  const newest = newestCards(reads)
+  const gone = goneIssues(reads, newest)
+  const shown = new Map(
+    [...newest].flatMap(([key, { data }]) => (gone.has(key) ? [] : [[key, data] as const])),
+  )
+  return { newest, gone, shown }
+}
+
+/**
+ * Each issue's list as the reads show it, before the writes on their way, by key: a sprint's id, or
+ * null for the backlog and New. An issue that no read lists, or that a newer read leaves out, has
+ * none.
+ */
+export const listedIn = (reads: OrgReads): ReadonlyMap<string, number | null> =>
+  new Map([...shownCards(reads).shown].map(([key, card]) => [key, card.plan?.sprint ?? null]))
 
 /** A board's settings as a read of the board or its plan, or a save of them, has them. */
 type Settings = {
@@ -368,14 +388,14 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
 
 /**
  * Puts the plan of `card` on every plan and board as the server's answer will (`placedPlan`,
- * `withCardPlan`), which `by.rank`, when given, ranked, and the last write of `by.lists` took to
- * its list, and an earlier write or a read otherwise.
+ * `withCardPlan`), which `by.rank`, when given, ranked, and `by.list`, when given, took to its
+ * list, and an earlier write or a read otherwise.
  */
 const placePlan = (
   { plans, cards, boards, lists, placedBy }: Projecting,
   card: BoardCard,
   plan: CardPlan | null,
-  by: Pick<PlacedBy, "rank" | "lists">,
+  by: Pick<PlacedBy, "rank" | "list">,
 ) => {
   placedBy.set(card.key, { ...placedBy.get(card.key), ...by })
   plans.set(card.key, plan)
@@ -388,37 +408,35 @@ const placePlan = (
  * A placement, with its neighbours as the plan it was made on shows them so far, ranked among
  * every plan, and its plan placed on every plan and board as the server's answer will be
  * (`placePlan`). `made` is the placement as the member made it, which ranked the issue there and
- * took it to its list. It names the list the member saw the issue in, so one from another list
- * than the issue is in so far shows nowhere: the server refuses it, as it refuses one of an issue
- * that is closed so far, which a Retry may still name.
+ * took it to its list. It names the list the issue is in, so one from another list than the issue
+ * is in so far shows nowhere: the server refuses it, as it refuses one of an issue that is closed
+ * so far, which a Retry may still name. Whether it showed.
  */
 const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWrite) => {
   const { plans, cards, lists } = projecting
   const madeOn = lists.get(write.board)
   const place = madeOn === undefined ? undefined : resolvePlace(madeOn, write.placement)
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
-  if (place === undefined || item === undefined || item.state === "closed") return
+  if (place === undefined || item === undefined || item.state === "closed") return false
   const from = item.plan?.sprint ?? null
-  if (from !== (write.shown.plan?.sprint ?? null)) return
+  if (from !== write.fromSprint) return false
   const after = rankedIn(plans, place.afterKey)
   const before = rankedIn(plans, place.beforeKey)
-  if (after === undefined || before === undefined) return
+  if (after === undefined || before === undefined) return false
   const named = { after, before, at: null }
   const rank = projectedRank(plans, item.key, named)
-  if (rank === undefined) return
+  if (rank === undefined) return false
   const plan = {
     rank,
     sprint: write.placement.toSprint,
     points: item.plan?.points ?? null,
     epic: item.plan?.epic ?? null,
   }
-  const { toSprint } = write.placement
   placePlan(projecting, cards.get(item.key) ?? item, plan, {
     ...(givesRank(plans, item.key, named) ? { rank: made } : {}),
-    ...(from !== toSprint
-      ? { lists: new Map(projecting.placedBy.get(item.key)?.lists).set(toSprint, made) }
-      : {}),
+    ...(from !== write.placement.toSprint ? { list: made } : {}),
   })
+  return true
 }
 
 /**
@@ -484,12 +502,12 @@ const withSprints = (plan: Plan, sprints: ReadonlyArray<Sprint>): Plan => ({
  * redate; a start, unless the plan shows another active sprint; or a delete, which returns the
  * sprint's issues to the backlog on every plan and board, at their ranks, so a plan lists its
  * closed ones no more. A change that names another version than the sprint's so far, or a sprint
- * that is not there, changes nothing, as the server refuses it.
+ * that is not there, changes nothing, as the server refuses it. Whether it showed.
  */
-const projectSprint = (projecting: Projecting, write: SprintWrite) => {
+const projectSprint = (projecting: Projecting, write: SprintWrite): boolean => {
   const { lists, cards, plans } = projecting
   const plan = lists.get(write.board)
-  if (plan === undefined) return
+  if (plan === undefined) return false
   if (write._tag === "SprintCreate") {
     const sprint: Sprint = {
       id: write.sprint,
@@ -502,24 +520,26 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
       ...withSprints(plan, [...plan.sprints, sprint]),
       unlisted: { ...plan.unlisted, [sprint.id]: 0 },
     })
-    return
+    return true
   }
   const known = plan.sprints.find(
     (sprint) =>
       sprint.id === write.sprint && sprint.version === write.version && sprint.state !== "closed",
   )
-  if (known === undefined) return
+  if (known === undefined) return false
   const others = plan.sprints.filter((sprint) => sprint !== known)
   if (write._tag === "SprintUpdate") {
     const changed = { ...known, ...write.fields, version: known.version + 1 }
     lists.set(write.board, withSprints(plan, [...others, changed]))
-    return
+    return true
   }
   if (write._tag === "SprintStart") {
-    if (known.state !== "planned" || others.some((sprint) => sprint.state === "active")) return
+    if (known.state !== "planned" || others.some((sprint) => sprint.state === "active")) {
+      return false
+    }
     const started = { ...known, state: "active" as const, version: known.version + 1 }
     lists.set(write.board, withSprints(plan, [...others, started]))
-    return
+    return true
   }
   const { [known.id]: _, ...unlisted } = plan.unlisted
   lists.set(write.board, { ...withSprints(plan, others), unlisted })
@@ -536,6 +556,7 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
       projecting.boards.set(id, withCardPlan(board, key, backlog))
     }
   }
+  return true
 }
 
 /**
@@ -618,11 +639,7 @@ const withUnlistedOff = (
  * rests on it.
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
-  const newest = newestCards(reads)
-  const gone = goneIssues(reads, newest)
-  const shown = new Map(
-    [...newest].flatMap(([key, { data }]) => (gone.has(key) ? [] : [[key, data] as const])),
-  )
+  const { newest, gone, shown } = shownCards(reads)
   const settings = newestSettings(reads)
   const boards = new Map<string, Board>()
   for (const [id, { data }] of reads.boards) {
@@ -638,6 +655,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   }
   const plans = new Map([...newest].map(([key, { data }]) => [key, data.plan] as const))
   const projecting = { plans, cards: new Map(shown), settings, boards, lists, placedBy: new Map() }
+  // A placement's turn replays the member's placements of its issue and deletions of sprints that
+  // were saved: here, those that ended saved and those on their way that show.
+  const saved = new Set<ListChange>(queue.saved)
   let changed = 0
   /** Shows the changes of boards the member made before the first `count` writes, in turn. */
   const changeBefore = (count: number) => {
@@ -645,7 +665,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       if (change.after > count) return
       changed += 1
       if (change._tag === "Settings") projectSave(projecting, change.request)
-      else projectSprint(projecting, change.write)
+      else if (projectSprint(projecting, change.write) && isSprintDelete(change.write)) {
+        saved.add(change.write)
+      }
     }
   }
   // A write refused at its turn has failed by the turns of the writes after it, so a write that
@@ -653,7 +675,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const failed = new Map(queue.failed)
   for (const [index, made] of queue.pending.entries()) {
     changeBefore(index)
-    const refused = refusal(made, { ...queue, failed })
+    const refused = refusal(made, { ...queue, failed, saved })
     if (refused !== undefined) {
       failed.set(made, refused)
       continue
@@ -662,8 +684,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     // A drop rests on the write as the member made it, not on the copy that names saved keys.
     if (write._tag === "Move") projectMove(projecting, write, made)
     else if (write._tag === "Create") projectCreate(projecting, write)
-    else if (write._tag === "Place") projectPlacement(projecting, write, made)
-    else projectPoints(projecting, write)
+    else if (write._tag === "Place") {
+      if (made._tag === "Place" && projectPlacement(projecting, write, made)) saved.add(made)
+    } else projectPoints(projecting, write)
   }
   changeBefore(queue.pending.length)
   for (const [id, view] of projecting.lists) {

@@ -16,6 +16,7 @@ import {
   madeCreate,
   madeMove,
   movedAgain,
+  NOTHING_AHEAD,
   type OrgWrite,
   refusal,
   sentCreate,
@@ -114,7 +115,7 @@ const writeOn = (
   if (move === undefined) throw new Error(`${board.board.id} does not show ${cardMove.key}`)
   const writes = made.ahead ?? []
   return madeMove(move, {
-    ahead: { writes, placedBy: viewsWith(board, writes).placedBy },
+    ahead: { ...NOTHING_AHEAD, writes, placedBy: viewsWith(board, writes).placedBy },
     origin: made.origin ?? "board",
     madeAt: NOW,
   })

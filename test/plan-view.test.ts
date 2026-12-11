@@ -5,6 +5,7 @@ import {
   madePlacement,
   madeSprint,
   type NeighbourNotSaved,
+  NOTHING_AHEAD,
   type OrgWrite,
   type PlaceWrite,
   placedAgain,
@@ -164,8 +165,13 @@ const placeWrite = (
       board,
       placement,
       shown: item(Number(placement.key.split("#")[1]), null),
+      fromSprint: null,
     },
-    { writes: ahead, placedBy: queuedViews(new Map([[board, backlog]]), ahead).placedBy },
+    {
+      ...NOTHING_AHEAD,
+      writes: ahead,
+      placedBy: queuedViews(new Map([[board, backlog]]), ahead).placedBy,
+    },
   )
 
 /** `plan` as it shows once the placement `drop`, made on it, is on its way. */

@@ -687,17 +687,20 @@ that failed on its way may have been saved with its answer lost, and a second ad
 second sprint, so its notice says the add could not be confirmed and offers no Retry: the plan reads
 again, as after every write, and shows the sprint if it was saved, and the member adds it again if
 not. A notice names the sprint as the page showed it when the member made the write, so a deleted
-sprint keeps its name. A placement made after the member's earlier placement of the same issue into
-another list is not sent when the server did not save the earlier one, since the issue is not in
-the list the page showed it in; one notice names both lists and offers Retry from where the issue
-is. A placement waits in this way only on the member's last placement on its way that took the
-issue to the list it names as the one the issue is in. A Retry names that list from its notice, so
-the member's placement of the issue into another list, on its way meanwhile, does not hold it back:
-the server takes or refuses it by where the issue is. So does a placement from the backlog of an
-issue that a deletion on its way returns there: it waits on the member's last placement on its way
-that took the issue to the backlog, if there is one. Once a write fails, the
-page no longer shows the writes that will not be sent for its sake, nor those that will not be sent
-for theirs, so a Retry or a drop made then goes from where the server has the issue.
+sprint keeps its name. A placement names the list the page showed its issue in, or for a Retry the
+list its notice names. When its turn comes, the page replays the member's placements of the issue
+and deletions of sprints that were on their way when the member made it, from where the reads
+showed the issue then, in the order made: each one the server saved takes the issue to its list,
+and a deletion returns the issue to the backlog when the issue is in that sprint. One that failed,
+was not sent, or was refused changes nothing. When the issue ends in another list than the one the
+placement names, the placement is not sent: one notice says so, naming the member's earlier
+placement of the issue that was not saved when saving it would have left the issue there, or else
+the list the issue is in, and offers Retry from that list. A placement of an issue that no read
+listed goes, and the server takes or refuses it by where the issue is. The page shows a placement
+only when the same replay, with the writes on their way as the page shows them, puts its issue in
+the list it names. Once a write fails, the page no longer shows the writes that will not be sent
+for its sake, nor those that will not be sent for theirs, so a Retry or a drop made then goes from
+where the server has the issue.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.

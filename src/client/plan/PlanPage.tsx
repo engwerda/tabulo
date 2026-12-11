@@ -362,11 +362,13 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         didNotMove(shown, error)
         return
       }
-      // The member's earlier placement of the issue, which the plan showed this one after, was
-      // not saved, so this one was not sent; its notice told nothing, as this one tells both.
+      // The issue was in another list at its turn, as the member's saved writes left it: most
+      // often their earlier placement of it, which the plan showed this one after, was not saved,
+      // and its notice told nothing, as this one tells both.
       if (error instanceof PlacementSkipped) {
         const sprints = shownPlan()?.sprints ?? []
-        const { after, reason } = error
+        const { after, reason, from } = error
+        const to = listName(sprints, write.placement.toSprint)
         placeFailed(shown, {
           tone: "error",
           title: (
@@ -374,11 +376,16 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
               Could not move <IssueRef repo={shown.repo} number={shown.number} />
             </>
           ),
-          detail: [
-            `Its move to ${listName(sprints, after.placement.toSprint)} failed,`,
-            `so its move to ${listName(sprints, write.placement.toSprint)} was not sent.`,
-            sentence(reason.message),
-          ].join(" "),
+          detail: (after === undefined
+            ? [`It is in ${listName(sprints, from)}, so its move to ${to} was not sent.`]
+            : [
+                `Its move to ${listName(sprints, after.placement.toSprint)} failed,`,
+                `so its move to ${to} was not sent.`,
+                reason === undefined ? "" : sentence(reason.message),
+              ]
+          )
+            .filter((part) => part !== "")
+            .join(" "),
           key: aboutIssue(shown),
           action: { label: "Retry", run: () => sendPlacement(again) },
         })

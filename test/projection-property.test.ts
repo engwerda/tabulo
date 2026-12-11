@@ -981,8 +981,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const aheadOf = new Map<OrgWrite, ReadonlyArray<OrgWrite>>()
   /** The event each write was made at, and the last event someone else changed each issue at. */
   const madeAt = new Map<OrgWrite, number>()
-  /** The list each placement's plan showed its issue in as the member made it (`made`). */
-  const shownInWhenMade = new Map<OrgWrite, number | null | undefined>()
+  /** Whether a read the pages held listed each placement's issue as the member made it (`made`). */
+  const listedWhenMade = new Map<OrgWrite, boolean>()
   const changedAt = new Map<string, number>()
   /** The column and rank each issue had once someone else last changed it (`factsOf`). */
   const changedFacts = new Map<string, string>()
@@ -1227,7 +1227,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     (sprintDeletesAhead.get(write) ?? []).some(
       (each) =>
         !sprintDeletesRejected.has(each) &&
-        (each.sprint === write.placement.toSprint || each.sprint === write.shown.plan?.sprint),
+        (each.sprint === write.placement.toSprint || each.sprint === write.fromSprint),
     )
 
   /**
@@ -1308,17 +1308,20 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /**
-   * Records the writes on their way as `make` makes a write, and for a placement, the list its plan
-   * showed its issue in then, or undefined when it did not show it.
+   * Records the writes on their way as `make` makes a write, and for a placement, whether a read
+   * the pages held listed its issue then.
    */
   const made = <W extends OrgWrite | undefined>(make: () => W): W => {
     const ahead = queuedWrites()
-    const plans = client.views().plans
+    const reads = orgReads(client.queryClient, "acme")
     const write = make()
     if (write !== undefined) noteMade(write, ahead)
     if (write?._tag === "Place") {
-      const item = plans.get(write.board)?.items.find((each) => each.key === write.placement.key)
-      shownInWhenMade.set(write, item === undefined ? undefined : (item.plan?.sprint ?? null))
+      const key = write.placement.key
+      const listed = [...reads.boards.values(), ...reads.plans.values()].some(({ data }) =>
+        ("cards" in data ? data.cards : data.items).some((each) => each.key === key),
+      )
+      listedWhenMade.set(write, listed)
     }
     return write
   }
@@ -1380,26 +1383,35 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     )
 
   /**
-   * Whether the spec says `write` is not sent because the member's earlier placement of its issue,
-   * on its way when it was made, took the issue to the list `write` names as where it is and was
-   * not saved. One the pages already knew would not be saved showed nowhere, and so did one made
-   * from another list than the plan showed its issue in, as a Retry of one may be.
+   * Whether the client cannot know which list `write`'s issue is in when its turn comes: someone
+   * else changed the issue, or no read the pages held listed it as the member made `write`.
    */
-  const skipsPlacement = (write: OrgWrite) => {
-    if (write._tag !== "Place") return false
-    const from = write.shown.plan?.sprint ?? null
-    const made = madeAt.get(write) ?? event
-    const earlier = (aheadOf.get(write) ?? []).findLast(
-      (each): each is PlaceWrite =>
-        each._tag === "Place" &&
-        each.placement.key === write.placement.key &&
-        each.placement.toSprint === from &&
-        (each.shown.plan?.sprint ?? null) !== from &&
-        (!shownInWhenMade.has(each) ||
-          shownInWhenMade.get(each) === (each.shown.plan?.sprint ?? null)) &&
-        (refusedAt.get(each) ?? made) >= made,
+  const listUnknown = (write: PlaceWrite) =>
+    changedFor(write, write.placement.key) ||
+    missing.has(write.placement.key) ||
+    listedWhenMade.get(write) !== true
+
+  /** The list the server has `key` in: a sprint's id, or null for the backlog and New. */
+  const serverList = async (key: string) => {
+    const [, repo = "", number = ""] = /^acme\/(.+)#(\d+)$/.exec(key) ?? []
+    const row = await env.DB.prepare(
+      "SELECT sprint_id FROM issue_plans WHERE org = 'acme' AND repo_id = ? AND number = ?",
     )
-    return earlier !== undefined && rejected.has(earlier)
+      .bind(forgejo.issue("acme", repo, Number(number))?.repository.id ?? 0, Number(number))
+      .first<{ readonly sprint_id: number | null }>()
+    return row?.sprint_id ?? null
+  }
+
+  /**
+   * Whether the spec says `write` is not sent because its issue is in another list than the one it
+   * names when its turn comes: then only the member's writes made before it changed the issue, so
+   * the server has it where they left it. Undefined when the client cannot know (`listUnknown`):
+   * it may skip the placement, or send it and the server decide.
+   */
+  const skipsPlacement = async (write: OrgWrite) => {
+    if (write._tag !== "Place") return false
+    if (listUnknown(write)) return undefined
+    return (await serverList(write.placement.key)) !== write.fromSprint
   }
 
   /**
@@ -1699,7 +1711,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const write = next
     const label = `event ${event}: ${write._tag} of ${writtenKey(write)}`
     const afterFailedMove = skipsMove(write)
-    const afterFailedPlacement = skipsPlacement(write)
+    const afterFailedPlacement = await skipsPlacement(write)
     const was =
       write._tag === "Move" && write.origin !== "undo"
         ? await serverPlace(write.board, write.cardMove.key)
@@ -1749,17 +1761,19 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     )
     const reason = settled.status === "rejected" ? settled.reason : undefined
     expect(reason instanceof MoveSkipped, `${label}: skipped`).toBe(afterFailedMove)
-    expect(reason instanceof PlacementSkipped, `${label}: skipped`).toBe(afterFailedPlacement)
+    if (afterFailedPlacement !== undefined) {
+      expect(reason instanceof PlacementSkipped, `${label}: skipped`).toBe(afterFailedPlacement)
+    }
     if (reason instanceof NeighbourNotSaved) expectRefusedBeside(write, reason, label)
     const created = createdKey(settled)
     if (settled.status === "rejected") {
       rejected.add(write)
       const cause =
-        settled.reason instanceof MoveSkipped || settled.reason instanceof PlacementSkipped
+        (settled.reason instanceof MoveSkipped || settled.reason instanceof PlacementSkipped
           ? settled.reason.after
           : settled.reason instanceof NeighbourNotSaved
             ? settled.reason.neighbour
-            : write
+            : write) ?? write
       refusedAt.set(write, refusedAt.get(cause) ?? event)
       if (skipped(settled.reason)) {
         count("skipped")
@@ -1828,9 +1842,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         // own write the page showed by settings that changed after it was made. A Retry names the
         // neighbours of the drop it sends again, which may have moved since, and an Undo the
         // column the move it takes back left the card in, and a Retry into a sprint the list its
-        // drop named, which the member's deletion on its way since removed. A placement made while
-        // the member's deletion of a sprint was on its way showed the sprint's issues in the
-        // backlog, where they stay when the server refuses the deletion.
+        // drop named, which the member's deletion on its way since removed. A placement whose
+        // issue's list the client could not know goes, and the server decides (`listUnknown`). A
+        // placement made while the member's deletion of a sprint was on its way showed the
+        // sprint's issues in the backlog, where they stay when the server refuses the deletion, so
+        // one dropped beside them names neighbours the backlog does not hold.
         count("conflict")
         expect(failure.status, refused).toBe(409)
         const named = namedIssues(request)
@@ -1839,6 +1855,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             movedSinceDrop(write, named) ||
             movedSinceUndone(write) ||
             sprintGoneSinceDrop(write) ||
+            (write._tag === "Place" && listUnknown(write)) ||
             (sprintDeletesAhead.get(write) ?? []).some((each) => sprintDeletesRejected.has(each)) ||
             (aheadOf.get(write) ?? []).some(
               (earlier) =>
