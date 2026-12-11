@@ -343,7 +343,8 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
         after: pending.length,
       })
     }
-    if (key !== undefined && hashKey(key) === sprints) {
+    // A mutation the cache has just added is idle, and has no write yet.
+    if (key !== undefined && hashKey(key) === sprints && status !== "idle") {
       const sprint = write as SprintWrite
       if (status === "pending")
         changing.push({ _tag: "Sprint", write: sprint, after: pending.length })

@@ -247,6 +247,22 @@ describe("a drop beside an issue that a placement took into an empty sprint", ()
 })
 
 describe("a sprint on its way", () => {
+  it("leaves the organization's queue readable at every change of the mutation cache as a page reads it", async () => {
+    const { client, sprint } = await setUp()
+    const failures: Array<string> = []
+    const stop = client.queryClient.getMutationCache().subscribe((event) => {
+      try {
+        orgQueue(client.queryClient, "acme")
+      } catch (error) {
+        failures.push(`${event.type}: ${String(error)}`)
+      }
+    })
+    client.changeSprint("default", sprint.id, "SprintStart")
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    stop()
+    expect(failures).toEqual([])
+  })
+
   it("shows at once under an id of its own, and as the server answers it once saved", async () => {
     const { client } = await setUp()
     client.addSprint("default", { name: "Sprint 2", startsOn: "2026-11-23", endsOn: "2026-12-04" })
