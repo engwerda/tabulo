@@ -178,13 +178,17 @@ type Sequences = ReturnType<typeof sequences>
 /**
  * That every column and list shows the same keys in the same order as before, leaving out
  * `except` and keys that no list showed before, with each new issue that `saved` names under the
- * key the server gave it. An issue that `arriving` passes, of a repository the member gained
- * access to, may join a list that did not show it, once a read of that list brings it.
+ * key the server gave it. The keys `reordered` may take another place in a list, but stay in the
+ * same lists. An issue that `arriving` passes, of a repository the member gained access to, may
+ * join a list that did not show it, once a read of that list brings it.
  */
 const expectUnchanged = (
   before: Sequences,
   after: Sequences,
-  except: ReadonlySet<string>,
+  {
+    except,
+    reordered,
+  }: { readonly except: ReadonlySet<string>; readonly reordered: ReadonlySet<string> },
   saved: ReadonlyMap<string, string>,
   step: string,
   settingsChanged: ReadonlySet<string>,
@@ -193,6 +197,8 @@ const expectUnchanged = (
   const known = new Set([...before.values()].flat().map((key) => saved.get(key) ?? key))
   const kept = (keys: ReadonlyArray<string>) =>
     keys.map((key) => saved.get(key) ?? key).filter((key) => !except.has(key) && known.has(key))
+  const inOrder = (keys: ReadonlyArray<string>) => keys.filter((key) => !reordered.has(key))
+  const moving = (keys: ReadonlyArray<string>) => keys.filter((key) => reordered.has(key)).sort()
   // A board whose settings changed lists by other settings once a read or save brings them.
   const changed = (name: string) =>
     [...settingsChanged].some(
@@ -203,10 +209,11 @@ const expectUnchanged = (
     if (now !== undefined && !changed(name)) {
       const was = kept(keys)
       const joined = (key: string) => arriving(key) && !was.includes(key)
-      expect(
-        kept(now).filter((key) => !joined(key)),
-        `${step}: ${name}`,
-      ).toEqual(was)
+      const is = kept(now).filter((key) => !joined(key))
+      expect(inOrder(is), `${step}: ${name}`).toEqual(inOrder(was))
+      expect(moving(is), `${step}: ${name}, the issues that may take another place`).toEqual(
+        moving(was),
+      )
     }
   }
 }
@@ -1114,15 +1121,30 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /**
-   * The issues of the writes on their way that rank their issue at an end of a list, new issues and
-   * estimates among them, and of those dropped beside one of them, once an event let the pages go
-   * of the newer facts of the issues `forgotten`: the pages find each end among the issues as they
-   * hold them now, so it may be another issue, or the same issue at an older rank.
+   * The issues of the writes on their way that rank their issue at an end of a list, and of those
+   * dropped beside one of them, once an event let the pages go of the newer facts of the issues
+   * `forgotten`: the pages find each end among the issues as they hold them now, so it may be
+   * another issue, or the same issue at an older rank. Only the writes whose list holds such an
+   * issue, as the pages showed it `before` the event or show it `after`, count: a move or new issue
+   * the column it goes to, a placement the list it goes to, and an estimate that gives its issue a
+   * plan after every plan the lists it shows in. An estimate of an issue that has a plan ranks
+   * nothing. These issues may take another place in their lists, but stay in the same ones.
    */
-  const rankedAtEnds = (forgotten: ReadonlyArray<string>) => {
+  const rankedAtEnds = (forgotten: ReadonlyArray<string>, before: Sequences, after: Sequences) => {
     const keys = new Set<string>()
     if (forgotten.length === 0) return keys
+    const holdsForgotten = (name: string) =>
+      [before.get(name) ?? [], after.get(name) ?? []].some((keys) =>
+        keys.some((key) => forgotten.includes(saved.get(key) ?? key)),
+      )
+    const listsOf = (key: string) =>
+      [...new Set([...before.keys(), ...after.keys()])].filter((name) =>
+        [before.get(name) ?? [], after.get(name) ?? []].some((keys) =>
+          keys.some((each) => (saved.get(each) ?? each) === key),
+        ),
+      )
     for (const write of queuedWrites()) {
+      const key = saved.get(writtenKey(write)) ?? writtenKey(write)
       const target =
         write._tag === "Move"
           ? write.cardMove.target
@@ -1131,12 +1153,27 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             : null
       const beside =
         target?._tag === "Between" ? [target.afterKey, target.beforeKey] : ([] as const)
+      const endOf =
+        write._tag === "Points"
+          ? write.fromNew
+            ? listsOf(key)
+            : []
+          : write._tag === "Create"
+            ? [`board ${write.board} ${write.column}`]
+            : target?._tag !== "End"
+              ? []
+              : write._tag === "Move"
+                ? [`board ${write.board} ${write.cardMove.toColumn}`]
+                : write._tag === "Place"
+                  ? [
+                      `plan ${write.board} ${write.placement.toSprint === null ? "backlog" : `sprint ${write.placement.toSprint}`}`,
+                    ]
+                  : []
       if (
-        target === null ||
-        target._tag === "End" ||
-        beside.some((key) => key !== null && keys.has(saved.get(key) ?? key))
+        endOf.some(holdsForgotten) ||
+        beside.some((each) => each !== null && keys.has(saved.get(each) ?? each))
       ) {
-        keys.add(saved.get(writtenKey(write)) ?? writtenKey(write))
+        keys.add(key)
       }
     }
     return keys
@@ -1146,25 +1183,30 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * The issues an event may move besides `except`: those someone else changed that no read has
    * brought; those a read showed gone, which show again as an older read has them once the pages
    * let go of that read, as with a deleted board, until a read shows where they went; those whose
-   * facts the pages let go of (`forgottenSince`), with the writes ranked at an end among them
-   * (`rankedAtEnds`), and those whose last change by someone else no read held as the event began,
-   * which the pages show as an older read has them until a read brings that change again
-   * (`forgottenIn`); and those of writes on a deleted board.
+   * facts the pages let go of (`forgottenSince`), and those whose last change by someone else no
+   * read held as the event began, which the pages show as an older read has them until a read
+   * brings that change again (`forgottenIn`); and those of writes on a deleted board. The writes
+   * ranked at an end among the issues whose facts the pages let go of may take another place in
+   * their lists, but stay in them (`reordered`, `rankedAtEnds`).
    */
   const mayMove = (
     except: ReadonlySet<string>,
     factsBefore: ReadonlyMap<string, ReadonlySet<string>>,
+    before: Sequences,
+    after: Sequences,
   ) => {
     const forgotten = forgottenSince(factsBefore)
-    return new Set([
-      ...except,
-      ...foreign,
-      ...missing,
-      ...forgotten,
-      ...rankedAtEnds(forgotten),
-      ...forgottenIn(factsBefore),
-      ...onDeletedBoards(),
-    ])
+    return {
+      except: new Set([
+        ...except,
+        ...foreign,
+        ...missing,
+        ...forgotten,
+        ...forgottenIn(factsBefore),
+        ...onDeletedBoards(),
+      ]),
+      reordered: rankedAtEnds(forgotten, before, after),
+    }
   }
 
   /**
@@ -2821,11 +2863,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     expectAgreement(after, `event ${event}`)
     noteForgotten()
     if (except !== null) {
-      const exempt = mayMove(except, factsBefore)
+      const shown = sequences(after)
       expectUnchanged(
         before,
-        sequences(after),
-        exempt,
+        shown,
+        mayMove(except, factsBefore, before, shown),
         saved,
         `event ${event}`,
         settingsChanged,
@@ -2845,11 +2887,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     expectAgreement(client.views(), `event ${event}`)
     noteForgotten()
     if (except !== null) {
-      const exempt = mayMove(except, factsBefore)
+      const shown = sequences(client.views())
       expectUnchanged(
         before,
-        sequences(client.views()),
-        exempt,
+        shown,
+        mayMove(except, factsBefore, before, shown),
         saved,
         `event ${event}`,
         settingsChanged,
