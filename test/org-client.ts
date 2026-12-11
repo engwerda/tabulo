@@ -284,8 +284,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * worker; or at the worker, whose answer a gateway replaces with its 502.
    */
   let ending: "worker" | "forgejo" | "gateway" | "lost" = "worker"
-  /** A gateway's 502, which carries no code of Tabulo's. */
-  const gatewayAnswer = (error: string) => new Response(JSON.stringify({ error }), { status: 502 })
+  /** A gateway's 502, which carries no code of Tabulo's, though it may carry one of its own. */
+  const gatewayAnswer = (body: { readonly error: string; readonly code?: string }) =>
+    new Response(JSON.stringify(body), { status: 502 })
   let next = 0
   /** What undoes the turn hook of the write whose turn it is, until its request goes. */
   let endTurnHook: (() => void) | null = null
@@ -312,7 +313,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
                 JSON.stringify({ error: "Forgejo did not answer", code: "forgejo_failed" }),
                 { status: 502 },
               )
-            : gatewayAnswer(how === "lost" ? "Upstream response lost" : "Bad gateway")
+            : gatewayAnswer(
+                how === "lost"
+                  ? { error: "Upstream response lost", code: "UPSTREAM_TIMEOUT" }
+                  : { error: "Bad gateway" },
+              )
       hooks.answered?.()
       const json = (await response.json()) as { error?: string; code?: string }
       if (response.status !== 200) {
@@ -620,8 +625,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    */
   const failAtGateway = () => endAs("gateway")
   /**
-   * Lets the next write go to the worker, and replaces the worker's answer with a gateway's 502: the
-   * client cannot tell whether it was saved.
+   * Lets the next write go to the worker, and replaces the worker's answer with a gateway's 502 that
+   * carries a code of the gateway's own: the client cannot tell whether it was saved.
    */
   const lose = () => endAs("lost")
   /**

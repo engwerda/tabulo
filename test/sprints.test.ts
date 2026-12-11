@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { planLists, sprintProgress } from "../src/client/plan/plan-view.ts"
-import type { Board, Plan, Sprint } from "../src/shared/api.ts"
+import { type Board, type Plan, type Sprint, UNSAVED_ERRORS } from "../src/shared/api.ts"
 import { PLAN_SQL } from "../src/worker/plan-store.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { acme, boardRepo } from "./fixtures.ts"
+import { acme, boardRepo, label } from "./fixtures.ts"
 import { tabulo } from "./harness.ts"
 import {
   addSprint,
@@ -14,6 +14,7 @@ import {
   session,
   sprintPlacement,
   sprintRequest,
+  storedRows,
 } from "./plan-session.ts"
 
 beforeEach(clearPlanTables)
@@ -301,6 +302,82 @@ describe("the sprint writes", () => {
       ),
     )
     expect(await sprintRows()).toEqual([])
+  })
+})
+
+describe("a plan write that Tabulo fails with its own error of 500 and above", () => {
+  /** Every row a plan write could change. */
+  const everyRow = async () => [await sprintRows(), ...(await storedRows())]
+
+  it("answers forgejo_failed to a placement and every sprint write when Forgejo fails, and changes nothing", async () => {
+    let failing = false
+    const { post } = await session({
+      intercept: (method) =>
+        failing && method === "GET" ? new Response("unavailable", { status: 503 }) : undefined,
+    })
+    const sprint = await addSprint(post)
+    const other = await addSprint(post, { name: "Sprint 2" })
+    await sprintOf(await post("/api/sprints/start", { org: "acme", sprint: other.id, version: 1 }))
+    expect((await post("/api/plan/place", sprintPlacement("api", 1, sprint.id))).status).toBe(200)
+    const rows = await everyRow()
+    failing = true
+
+    const answers = [
+      await post("/api/plan/place", sprintPlacement("api", 1, null, { fromSprint: sprint.id })),
+      await post("/api/sprints", sprintRequest({ name: "Sprint 3" })),
+      await post("/api/sprints/update", {
+        ...sprintRequest({ name: "Renamed" }),
+        sprint: sprint.id,
+        version: 1,
+      }),
+      await post("/api/sprints/start", { org: "acme", sprint: sprint.id, version: 1 }),
+      await post("/api/sprints/delete", { org: "acme", sprint: sprint.id, version: 1 }),
+    ]
+
+    for (const answer of answers) {
+      expect(await errorOf(answer)).toMatchObject({
+        status: UNSAVED_ERRORS.forgejo_failed,
+        code: "forgejo_failed",
+      })
+    }
+    expect(await everyRow()).toEqual(rows)
+  })
+
+  it("answers board_read_failed to a placement at an end of a list whose repository fails to list, and changes nothing", async () => {
+    const { forgejo, post } = await session()
+    const sprint = await addSprint(post)
+    const rows = await everyRow()
+    forgejo.repo("acme", "web").failIssueListing = true
+
+    const answer = await post("/api/plan/place", sprintPlacement("api", 1, sprint.id))
+
+    expect(await errorOf(answer)).toMatchObject({
+      status: UNSAVED_ERRORS.board_read_failed,
+      code: "board_read_failed",
+    })
+    expect(await everyRow()).toEqual(rows)
+  })
+
+  it("answers page_budget_exhausted to a placement when the labels need too many pages, and changes nothing", async () => {
+    // At two labels a page, 201 labels need more than the 100 pages one label read may take.
+    const org = planOrg()
+    org.labels = [
+      ...org.labels,
+      ...Array.from({ length: 201 - org.labels.length }, (_, index) =>
+        label(1000 + index, `Area/${index}`, "ededed", false),
+      ),
+    ]
+    const { post } = await session({ orgs: [org], maxPageSize: 2 })
+    const sprint = await addSprint(post)
+    const rows = await everyRow()
+
+    const answer = await post("/api/plan/place", sprintPlacement("api", 1, sprint.id))
+
+    expect(await errorOf(answer)).toMatchObject({
+      status: UNSAVED_ERRORS.page_budget_exhausted,
+      code: "page_budget_exhausted",
+    })
+    expect(await everyRow()).toEqual(rows)
   })
 })
 

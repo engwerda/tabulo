@@ -1114,11 +1114,13 @@ describe("sprintFailedNotice", () => {
         ? { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2 }
         : { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2, issues: 3 }
   const badGateway = new RequestFailed("Bad gateway", 502, undefined)
+  // A gateway may answer JSON with a code of its own, which is none of Tabulo's.
+  const codedGateway = new RequestFailed("Upstream response lost", 502, "UPSTREAM_TIMEOUT")
   const offline = new TypeError("Failed to fetch")
   const retry = () => {}
 
   it("offers no Retry of an add that may have been saved, and says the plan shows it if it was", () => {
-    for (const error of [badGateway, offline]) {
+    for (const error of [badGateway, codedGateway, offline]) {
       const notice = sprintFailedNotice(error, add, "December release", retry)
       expect(notice).toEqual({
         tone: "warning",
@@ -1161,15 +1163,19 @@ describe("sprintFailedNotice", () => {
     expect(unconfirmedAdd(forgejo, add)).toBeUndefined()
   })
 
-  it("knows a write that failed was not saved only when Tabulo said why", () => {
+  it("knows a write that failed was not saved only on a refusal or an error Tabulo answers before it saves", () => {
     const answers = [
-      [new RequestFailed("The plan changed", 409, "plan_changed"), "stale"],
-      [new RequestFailed("There is no such sprint", 404, "sprint_not_found"), "stale"],
+      [new RequestFailed("The plan changed", 409, "plan_changed"), "notSaved"],
+      [new RequestFailed("There is no such sprint", 404, "sprint_not_found"), "notSaved"],
       [new RequestFailed("The board no longer shows api", 409, "off_board"), "notSaved"],
       [new RequestFailed("Not a member", 403, undefined), "notSaved"],
       [new RequestFailed("Forgejo did not respond", 502, "forgejo_failed"), "notSaved"],
       [new RequestFailed("Could not read api", 503, "board_read_failed"), "notSaved"],
+      [new RequestFailed("Too many Forgejo pages", 503, "page_budget_exhausted"), "notSaved"],
       [badGateway, "unknown"],
+      [new RequestFailed("Upstream response lost", 502, "UPSTREAM_TIMEOUT"), "unknown"],
+      [new RequestFailed("Forgejo did not respond", 503, "forgejo_failed"), "unknown"],
+      [new RequestFailed("Applied in part", 502, "move_partly_applied"), "unknown"],
       [new RequestFailed("Internal error", 500, undefined), "unknown"],
       [offline, "unknown"],
     ] as const

@@ -2,7 +2,13 @@ import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { orgQueue } from "../src/client/board/board-sync.ts"
 import type { PlaceWrite } from "../src/client/board/writes.ts"
-import { planLists, sprintLists } from "../src/client/plan/plan-view.ts"
+import {
+  listsAdded,
+  planLists,
+  sprintFailedNotice,
+  sprintLists,
+  unconfirmedAdd,
+} from "../src/client/plan/plan-view.ts"
 import type { Plan, PlanResult, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
@@ -554,6 +560,29 @@ describe("a sprint on its way", () => {
       "Sprint",
     ])
     expect(await client.settle()).toMatchObject(Array(3).fill({ status: "fulfilled" }))
+  })
+
+  it("offers no Retry of an add whose answer a gateway replaced with a coded 502 of its own, and the read shows the one sprint saved", async () => {
+    const { client } = await setUp()
+    const fields = { name: "Sprint 2", startsOn: "2026-11-23", endsOn: "2026-12-04" }
+    const add = client.addSprint("default", fields)
+
+    const lost = await client.lose()
+    expect(lost).toMatchObject({
+      status: "rejected",
+      reason: { status: 502, code: "UPSTREAM_TIMEOUT" },
+    })
+    if (lost.status !== "rejected" || !(lost.reason instanceof Error)) {
+      throw new Error("the add was not lost")
+    }
+    expect(unconfirmedAdd(lost.reason, add)).toBe(add)
+    expect(sprintFailedNotice(lost.reason, add, fields.name, () => {})).not.toHaveProperty("action")
+    const rows = await env.DB.prepare("SELECT name FROM sprints WHERE name = ?")
+      .bind(fields.name)
+      .all()
+    expect(rows.results).toHaveLength(1)
+    const read = await client.readPlan("default")
+    expect(listsAdded(read.sprints, fields)).toBe(true)
   })
 
   it("leaves a start the server refuses for another active sprint unsent again, as it was", async () => {

@@ -102,6 +102,7 @@ const PAGE_READ = /\/labels$|\/issues(\/\d+)?$|\/timeline$/
 
 const TOO_MANY_PAGES = {
   error: "Too many Forgejo pages for one request; choose fewer repositories",
+  code: "page_budget_exhausted",
 }
 
 /** Plain labels that fill an organization's label list up to `count`. */

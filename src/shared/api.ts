@@ -447,6 +447,19 @@ export const Sprint = Schema.Struct({
 })
 export type Sprint = typeof Sprint.Type
 
+/**
+ * The errors of 500 and above that Tabulo answers, by code, while a plan placement, estimate, or
+ * sprint write still reads Forgejo: a request that failed, a repository it could not read, or too
+ * many pages to read. Such a write's one D1 write comes after every Forgejo read, so these answers
+ * say it was not saved. Any other answer of 500 and above, a gateway's among them, says nothing of
+ * whether it was.
+ */
+export const UNSAVED_ERRORS = {
+  forgejo_failed: 502,
+  board_read_failed: 503,
+  page_budget_exhausted: 503,
+} as const
+
 /** What a sprint write answers: the sprint as stored, without reading Forgejo again. */
 export const SprintResult = Schema.Struct({ sprint: Sprint })
 export type SprintResult = typeof SprintResult.Type

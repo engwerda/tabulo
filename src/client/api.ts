@@ -38,6 +38,7 @@ import {
   type Sprint,
   SprintResult,
   type SprintVersionRequest,
+  UNSAVED_ERRORS,
   type UpdateBoardRequest,
   type UpdateSprintRequest,
   User,
@@ -64,17 +65,20 @@ export class RequestFailed extends Error {
 
 export const isNotFound = (error: unknown) => error instanceof RequestFailed && error.status === 404
 
+const unsavedStatus = new Map<string, number>(Object.entries(UNSAVED_ERRORS))
+
 /**
- * What a write's failed request says of whether the server saved it. Not saved: Tabulo answered
- * why, a refusal below 500 or an error with its code, and each write's one D1 write comes last.
- * Stale: not saved, because the plan changed since the reads the member made the write on
- * (`plan_changed`, `sprint_not_found`). Unknown: no answer from Tabulo said how it went, as after a
- * network error or a gateway's answer, which may come after the server saved the write.
+ * What a plan or sprint write's failed request says of whether the server saved it. Not saved: a
+ * refusal below 500, or one of Tabulo's own errors that it answers before the write's one D1 write
+ * (`UNSAVED_ERRORS`). Unknown: anything else, as a network error or a gateway's answer, whatever its
+ * code, which may come after the server saved the write.
  */
-export const failedRequestAs = (error: unknown): "notSaved" | "stale" | "unknown" => {
+export const failedRequestAs = (error: unknown): "notSaved" | "unknown" => {
   if (!(error instanceof RequestFailed)) return "unknown"
-  if (error.code === "plan_changed" || error.code === "sprint_not_found") return "stale"
-  return error.status < 500 || error.code !== undefined ? "notSaved" : "unknown"
+  if (error.status < 500) return "notSaved"
+  return error.code !== undefined && unsavedStatus.get(error.code) === error.status
+    ? "notSaved"
+    : "unknown"
 }
 
 const decodeUser = Schema.decodeUnknownPromise(User)

@@ -237,6 +237,7 @@ describe("GET /api/board", () => {
     const { forgejo, call, cookie, move } = await boardSession({ orgs: [org], maxPageSize: 2 })
     const tooManyPages = {
       error: "Too many Forgejo pages for one request; choose fewer repositories",
+      code: "page_budget_exhausted",
     }
 
     const board = await call("/api/board?org=acme", { headers: { cookie } })

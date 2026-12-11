@@ -137,8 +137,8 @@ major version.
 - `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
   moves, new issues, Plan page placements, and estimates (`OrgWrite`), and sprint writes
   (`SprintWrite`: add, update, start, delete), which wait in the queue as settings saves do
-  (`sprintSaving`) and whose refusal shows and is never sent again, nor an add that got no answer from
-  Tabulo, which may have been saved (`sprintFailedNotice`). A placement names its list and the list
+  (`sprintSaving`) and whose refusal shows and is never sent again, nor an add whose failure does not
+  say it was not saved, which it may have been (`sprintFailedNotice`, `failedRequestAs`). A placement names its list and the list
   the page showed the issue in (`fromSprint`). A write keeps only the member's intent, such as a
   drop's neighbours or the top of a column, the board it was made on, the writes on their way when
   it was made (`ahead`), and of those the ones that put its neighbours where the page showed them
@@ -350,6 +350,10 @@ major version.
   Forgejo data, with no Effect services; `src/worker/load-insights.ts` only reads. The client's
   charts in `src/client/charts/` are hand-built SVG and color from the `--chart-*` tokens.
 - `src/shared/api.ts` holds the API payload schemas. The client decodes responses with them.
+  `UNSAVED_ERRORS` there pairs each error of 500 and above that Tabulo answers before a plan or
+  sprint write's one D1 write with its status: `errorResponse` answers them, and `failedRequestAs`
+  in `src/client/api.ts` takes a failure as not saved only for a refusal below 500 or one of them.
+  Any other failure, a gateway's 502 with a code of its own among them, may follow a saved write.
 - Deployment values (hosts, the OAuth client ID, the D1 `database_id`) go in the gitignored
   `wrangler.deploy.jsonc`, never in `wrangler.jsonc`, which is the public template.
   `vite.config.ts` merges it into the build.

@@ -86,7 +86,11 @@ browser; a tab whose session changes to another user reloads.
   Forgejo responses are decoded with Effect Schema at the boundary.
 - When Forgejo fails, does not answer, or answers what Tabulo cannot decode, Tabulo answers 502
   with the code `forgejo_failed`. Every error Tabulo answers on purpose carries its message, and
-  most a code, so the client tells Tabulo's 502 from a gateway's, which may follow a saved write.
+  most a code. Of the answers of 500 and above, three say a plan placement, estimate, or sprint
+  write was not saved, since Tabulo answers them while the write still reads Forgejo, before its
+  one D1 write: 502 `forgejo_failed`, 503 `board_read_failed`, and 503 `page_budget_exhausted`
+  (`UNSAVED_ERRORS` in `src/shared/api.ts`). The client takes any other answer of 500 and above,
+  a gateway's among them whatever its code, as no word on whether the write was saved.
 - D1 (SQLite) stores sessions, boards, and plans, and caches later. D1 is strongly
   consistent, so a refreshed token is never read stale. A Docker build with a SQLite file can
   replace D1 later through the same storage service.
@@ -409,8 +413,8 @@ closed. When the repository's own read fails, the user can read it only if the o
 repository listing shows it. If that listing fails too, the board answers with
 the listing's error instead of guessing. The columns depend on every label, so when the labels
 need more than 100 pages, the board and `POST /api/board/move` answer HTTP 503 with
-`{ error: "Too many Forgejo pages for one request; choose fewer repositories" }` instead of
-using part of them. It then reads the plans of the cards it answers. Each card carries its
+`{ error: "Too many Forgejo pages for one request; choose fewer repositories", code:
+"page_budget_exhausted" }` instead of using part of them. It then reads the plans of the cards it answers. Each card carries its
 `plan`, as the Plan section describes it, or null for a New issue, and the cards come in the
 order **Card order** gives. A board read writes nothing, and hiding a column changes no plan.
 Moves and new issues name the board they were made on; card edits do not. A move changes the
@@ -693,12 +697,13 @@ no count of those it leaves out, and its deletion's confirmation says its issues
 backlog without a number. A sprint write goes in turn with the organization's other writes.
 When the server refuses one, as after someone deleted or changed the sprint, or started another
 sprint of the board, a notice says what happened and the plan shows the sprint as it is now; the
-page never sends the write again. A sprint write that failed on an error Tabulo names, as on a
-server error, says so and offers Retry, which sends it again behind the writes made since. A write
-that got no answer from Tabulo, offline or through a gateway's error, may have been saved. A save or
-start that got none says so and offers Retry as well. A deletion that got none says the page could
+page never sends the write again. A sprint write that failed on an error Tabulo answers before it
+saves anything, as when Forgejo failed, says so and offers Retry, which sends it again behind the
+writes made since. Any other failure, offline, through a gateway's error, or on another server
+error, says nothing of whether the write was saved, and it may have been. A save or start that
+failed so says so and offers Retry as well. A deletion that failed so says the page could
 not confirm it, offers Retry, and goes away once the plan reads itself again without the sprint. An
-add that got none says it could not be confirmed and offers no Retry, since a second add would make
+add that failed so says it could not be confirmed and offers no Retry, since a second add would make
 a second sprint: the plan reads again, as after every write, and shows the sprint if it was saved,
 and the member adds it again if not. The next New sprint dialog of the board starts from that add's
 name and days, until the member adds a sprint or cancels, or a read of the plan lists a sprint with
@@ -1036,7 +1041,8 @@ epics closed within `BOARD_DONE_DAYS`; pull requests cannot themselves be epics.
   retry after a token refresh reads only the pages the first attempt left, and it reads the labels
   again first. The columns depend on every label, so when the labels do not fit in the pages left,
   the request fails with HTTP 503 and
-  `{ error: "Too many Forgejo pages for one request; choose fewer repositories" }`. A repository
+  `{ error: "Too many Forgejo pages for one request; choose fewer repositories", code:
+  "page_budget_exhausted" }`. A repository
   takes an equal share of the pages left when it starts and gives back what it does not use. Then
   one page is set aside for each listed child reference that the listings did not resolve, up to
   200, so the lookups keep the pages they had before timelines were read. The timelines take one
