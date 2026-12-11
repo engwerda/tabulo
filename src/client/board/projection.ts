@@ -1,5 +1,4 @@
 import type {
-  BacklogPlace,
   Board,
   BoardCard,
   BoardColumn,
@@ -39,6 +38,7 @@ import {
   type PlaceWrite,
   type PointsWrite,
   refusal,
+  type SeenCard,
   type SprintWrite,
   withSavedKeys,
 } from "./writes.ts"
@@ -80,8 +80,8 @@ export const shownIssue = (views: OrgViews, key: string): BoardCard | undefined 
 }
 
 /** Each issue as the newest read that lists it has it, and when; a tie keeps the read met first. */
-const newestCards = (reads: OrgReads) => {
-  const newest = new Map<string, Read<BoardCard>>()
+export const newestCards = (reads: OrgReads) => {
+  const newest = new Map<string, SeenCard>()
   const take = (cards: ReadonlyArray<BoardCard>, readAt: number) => {
     for (const card of cards) {
       const known = newest.get(card.key)
@@ -91,6 +91,40 @@ const newestCards = (reads: OrgReads) => {
   for (const { data, readAt } of reads.boards.values()) take(data.cards, readAt)
   for (const { data, readAt } of reads.plans.values()) take(data.items, readAt)
   return newest
+}
+
+/**
+ * The issues the moves and placements on their way were dropped beside (`beside`) that no read
+ * lists any more, as once a read under settings without their repository replaced the only one
+ * that did: each as the newest read had it when the member made the drop, with the server's answers
+ * to the writes the drop rests on that were saved since, which that read lost too. The server reads
+ * a neighbour itself, wherever its repository is, so the drop still finds its place beside them.
+ * They show on no board or plan.
+ */
+const keptNeighbours = ({ pending, answers }: OrgQueue, newest: ReadonlyMap<string, SeenCard>) => {
+  const kept = new Map<string, SeenCard>()
+  for (const write of pending) {
+    if (write._tag !== "Move" && write._tag !== "Place") continue
+    for (const seen of write.beside) {
+      const known = kept.get(seen.data.key)
+      if (newest.has(seen.data.key) || (known !== undefined && known.readAt >= seen.readAt)) {
+        continue
+      }
+      kept.set(seen.data.key, seen)
+    }
+    for (const rest of write.rests) {
+      const answer = answers.get(rest)
+      if (answer === undefined) continue
+      const key = "card" in answer ? answer.card.key : answer.key
+      const known = kept.get(key)
+      if (newest.has(key)) continue
+      if ("card" in answer) kept.set(key, { data: answer.card, readAt: known?.readAt ?? 0 })
+      else if (known !== undefined) {
+        kept.set(key, { ...known, data: { ...known.data, plan: answer.plan } })
+      }
+    }
+  }
+  return kept
 }
 
 /**
@@ -237,12 +271,25 @@ type Projecting = {
   readonly plans: Map<string, CardPlan | null>
   /** Every issue that shows, as the writes so far leave it. */
   readonly cards: Map<string, BoardCard>
+  /** The issues the writes were dropped beside that show nowhere (`keptNeighbours`). */
+  readonly kept: ReadonlyMap<string, BoardCard>
   /** Each board's settings, as the saves so far leave them. */
   readonly settings: Map<string, Settings>
   readonly boards: Map<string, Board>
   readonly lists: Map<string, Plan>
   /** The writes so far that put each issue where it shows. */
   readonly placedBy: Map<string, PlacedBy>
+}
+
+/**
+ * An issue a write names as a neighbour: as it shows, or else as the write kept it
+ * (`keptNeighbours`), in the plan the writes so far leave it.
+ */
+const neighbourOf = ({ cards, kept, plans }: Projecting, key: string): BoardCard | undefined => {
+  const shown = cards.get(key)
+  if (shown !== undefined) return shown
+  const card = kept.get(key)
+  return card === undefined ? undefined : { ...card, plan: plans.get(key) ?? null }
 }
 
 /** What an estimate names: no neighbour and no rank. */
@@ -305,9 +352,10 @@ const showsColumn = (board: Board, column: string) =>
  * read of it has it. The server checks only that the board reads the card's repository and shows
  * the column it goes to, and that each neighbour is in that column, so a move from a column the
  * board hides since it was made goes too, and so does one beside an issue of a repository the
- * board no longer reads. An Undo or Retry goes from the column its notice names, so one from another
- * column than the card is in so far shows nowhere: the server refuses it, as when someone closed
- * the card since. `made` is the move as the member made it, which put the card there.
+ * board no longer reads, which the move keeps when no read lists it (`neighbourOf`). An Undo or
+ * Retry goes from the column its notice names, so one from another column than the card is in so
+ * far shows nowhere: the server refuses it, as when someone closed the card since. `made` is the
+ * move as the member made it, which put the card there.
  */
 const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) => {
   const { plans, boards, cards } = projecting
@@ -316,7 +364,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) =
   if (madeOn === undefined || card === undefined || !readsRepo(madeOn, card.repo)) return
   if (!showsColumn(madeOn, write.cardMove.toColumn)) return
   if (write.origin !== "board" && write.fromColumn !== card.column) return
-  const place = moveNeighbours(madeOn.cards, write.cardMove, (key) => cards.get(key))
+  const place = moveNeighbours(madeOn.cards, write.cardMove, (key) => neighbourOf(projecting, key))
   const rank = place === undefined ? undefined : projectedRank(plans, card.key, place)
   if (place === undefined || rank === undefined) return
   const fields = { ...card, plan: plans.get(card.key) ?? null }
@@ -386,42 +434,24 @@ const placePlan = (
 }
 
 /**
- * `target` without the neighbours it names that show nowhere, as once a read under settings that
- * leave out their repository replaced the only copy the page had. The server reads a neighbour
- * itself and takes it where it is, so the issue shows beside the other, or at the end of the list
- * the drop faced when neither shows: the top when it named no issue above it, the bottom otherwise.
- */
-const besideShown = (target: BacklogPlace, shows: (key: string) => boolean): BacklogPlace => {
-  if (target._tag !== "Between") return target
-  const shown = (key: string | null) => (key !== null && shows(key) ? key : null)
-  const afterKey = shown(target.afterKey)
-  const beforeKey = shown(target.beforeKey)
-  if (afterKey === target.afterKey && beforeKey === target.beforeKey) return target
-  return afterKey === null && beforeKey === null
-    ? { _tag: "End", end: target.afterKey === null ? "top" : "bottom" }
-    : { _tag: "Between", afterKey, beforeKey }
-}
-
-/**
  * A placement, with an end of its list as the plan it was made on shows it so far and the
  * neighbours it names as the pages show them, ranked among every plan, and its plan placed on every
  * plan and board as the server's answer will be (`placePlan`). The server checks only that each
  * neighbour is in the list the issue goes to, whatever board reads its repository, so a drop beside
- * an issue of a repository the board no longer reads goes too, and one beside an issue that shows
- * nowhere shows beside the other (`besideShown`); one beside an issue shown in another list shows
- * nowhere, as the server refuses it. `made` is the placement as the member made it, which ranked
- * the issue there. It names the list the issue is in, so one from another list than the issue is in
- * so far on the plan it was made on shows nowhere: the server refuses it, as it refuses one of an
- * issue that is closed so far, which a Retry may still name.
+ * an issue of a repository the board no longer reads goes too, beside the issue as the placement
+ * kept it when no read lists it (`neighbourOf`); one beside an issue shown in another list, or that
+ * a newer read leaves out, shows nowhere, as the server refuses it. `made` is the placement as the
+ * member made it, which ranked the issue there. It names the list the issue is in, so one from
+ * another list than the issue is in so far on the plan it was made on shows nowhere: the server
+ * refuses it, as it refuses one of an issue that is closed so far, which a Retry may still name.
  */
 const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWrite) => {
   const { plans, cards, lists } = projecting
   const madeOn = lists.get(write.board)
-  const target = besideShown(write.placement.target, (key) => cards.has(key))
   const place =
     madeOn === undefined
       ? undefined
-      : resolvePlace(madeOn, { ...write.placement, target }, (key) => cards.get(key))
+      : resolvePlace(madeOn, write.placement, (key) => neighbourOf(projecting, key))
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
   if (place === undefined || item === undefined || item.state === "closed") return
   if ((item.plan?.sprint ?? null) !== write.fromSprint) return
@@ -631,7 +661,8 @@ const withUnlistedOff = (
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newest = newestCards(reads)
-  const gone = goneIssues(reads, newest)
+  const keptRead = keptNeighbours(queue, newest)
+  const gone = goneIssues(reads, new Map([...newest, ...keptRead]))
   const shown = new Map(
     [...newest].flatMap(([key, { data }]) => (gone.has(key) ? [] : [[key, data] as const])),
   )
@@ -648,8 +679,21 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     const plan = planWith(items === data.items ? data : { ...data, items }, settings.get(id))
     lists.set(id, withBoardCards(plan, shown))
   }
-  const plans = new Map([...newest].map(([key, { data }]) => [key, data.plan] as const))
-  const projecting = { plans, cards: new Map(shown), settings, boards, lists, placedBy: new Map() }
+  const plans = new Map(
+    [...newest, ...keptRead].map(([key, { data }]) => [key, data.plan] as const),
+  )
+  const kept = new Map(
+    [...keptRead].flatMap(([key, { data }]) => (gone.has(key) ? [] : [[key, data] as const])),
+  )
+  const projecting = {
+    plans,
+    cards: new Map(shown),
+    kept,
+    settings,
+    boards,
+    lists,
+    placedBy: new Map(),
+  }
   let changed = 0
   /** Shows the changes of boards the member made before the first `count` writes, in turn. */
   const changeBefore = (count: number) => {

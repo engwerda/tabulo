@@ -53,7 +53,17 @@ export type OrgQueue = {
   readonly created: ReadonlyMap<string, string>
   /** The id each saved new sprint got, by the id below 0 it showed under before. */
   readonly addedSprints: ReadonlyMap<number, number>
+  /** What the server answered each saved write it still keeps (`KEPT_WRITES`). */
+  readonly answers: ReadonlyMap<OrgWrite, SavedAnswer>
 }
+
+/** The server's answer to a saved write: the card of a move or new issue, or an issue's plan. */
+export type SavedAnswer =
+  | { readonly card: BoardCard }
+  | { readonly key: string; readonly plan: BoardCard["plan"] }
+
+/** An issue as a read had it, and when the server answered that read. */
+export type SeenCard = { readonly data: BoardCard; readonly readAt: number }
 
 /**
  * The writes on their way that put an issue where the pages show it (`project`): the last that set
@@ -71,16 +81,31 @@ export type PlacedBy = {
 }
 
 /**
- * The organization's writes on their way as the member makes a write, in the order made, and which
- * of them put each issue where the pages show it then, by key.
+ * The organization's writes on their way as the member makes a write, in the order made, which of
+ * them put each issue where the pages show it then, and each issue as the newest read that lists
+ * it has it then, by key.
  */
 export type Ahead = {
   readonly writes: ReadonlyArray<OrgWrite>
   readonly placedBy: ReadonlyMap<string, PlacedBy>
+  readonly read: ReadonlyMap<string, SeenCard>
 }
 
 /** No write on its way, as when Undo and the Retries that wait make theirs. */
-export const NOTHING_AHEAD: Ahead = { writes: [], placedBy: new Map() }
+export const NOTHING_AHEAD: Ahead = { writes: [], placedBy: new Map(), read: new Map() }
+
+/**
+ * The issues a drop names (`target`) as the newest read of each had them when the member made the
+ * drop, which the page keeps while the write is on its way (`project`): a read stored meanwhile may
+ * no longer list them, as under settings without their repository, which the server does not ask.
+ */
+const besideAs = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<SeenCard> =>
+  target._tag !== "Between"
+    ? []
+    : [target.afterKey, target.beforeKey].flatMap((key) => {
+        const seen = key === null ? undefined : ahead.read.get(key)
+        return seen === undefined ? [] : [seen]
+      })
 
 /**
  * The writes among `ahead` that put the issues a drop names (`target`) where the page showed them,
@@ -165,6 +190,8 @@ export type MoveWrite = {
    * place the board showed them (`PlacedBy`), in the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
+  /** The cards it was dropped beside, as the newest read of each had them then (`besideAs`). */
+  readonly beside: ReadonlyArray<SeenCard>
 }
 
 /**
@@ -230,6 +257,7 @@ export const madeMove = (
   origin: made.origin,
   ahead: made.ahead.writes,
   rests: restsOn(made.ahead, move.cardMove.target, ["column", "rank"]),
+  beside: besideAs(made.ahead, move.cardMove.target),
 })
 
 /**
@@ -368,6 +396,8 @@ export type PlaceWrite = {
    * in the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
+  /** The issues it was dropped beside, as the newest read of each had them then (`besideAs`). */
+  readonly beside: ReadonlyArray<SeenCard>
   /**
    * The member's last placement of the same issue on its way when the member made this one, when
    * it put the issue in the list this one names (`fromSprint`). A later placement of an issue
@@ -430,6 +460,7 @@ export const madePlacement = (placement: IssuePlacement, ahead: Ahead): PlaceWri
     _tag: "Place",
     ...placement,
     rests: restsOn(ahead, placement.placement.target, ["column", "rank"]),
+    beside: besideAs(ahead, placement.placement.target),
     earlier: last?.placement.toSprint === placement.fromSprint ? last : undefined,
   }
 }

@@ -52,6 +52,7 @@ import {
 } from "./board-view.ts"
 import {
   newestBoardSettings,
+  newestCards,
   type OrgReads,
   type OrgViews,
   project,
@@ -67,6 +68,7 @@ import {
   type PlaceWrite,
   type PointsWrite,
   refusal,
+  type SavedAnswer,
   type SprintWrite,
   sentCreate,
   sentEstimate,
@@ -325,6 +327,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const unplaced: Array<OrgWrite> = []
   const created = new Map<string, string>()
   const addedSprints = new Map<number, number>()
+  const answers = new Map<OrgWrite, SavedAnswer>()
   const settings = hashKey(settingsMutationKey(org))
   const sprints = hashKey(sprintMutationKey(org))
   for (const { options, state } of queryClient
@@ -351,12 +354,12 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     if (status === "pending") pending.push(write)
     if (status === "error" && error !== null) failed.set(write, error)
     if (status !== "success") continue
-    const answer = state.data as { readonly orderSaved?: boolean; readonly card?: BoardCard }
+    const answer = state.data as SavedAnswer & { readonly orderSaved?: boolean }
+    answers.set(write, answer)
     if (answer.orderSaved === false) unplaced.push(write)
-    if (write._tag === "Create" && answer.card !== undefined)
-      created.set(write.key, answer.card.key)
+    if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card.key)
   }
-  return { pending, changing, failed, unplaced, created, addedSprints }
+  return { pending, changing, failed, unplaced, created, addedSprints, answers }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -404,12 +407,18 @@ export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), orgQueue(queryClient, org))
 
 /**
- * The organization's writes on their way as the member makes a write now, and which of them put
- * each issue where the pages show it, which a drop made now rests on.
+ * The organization's writes on their way as the member makes a write now, which of them put each
+ * issue where the pages show it, which a drop made now rests on, and each issue as the newest read
+ * that lists it has it, which a drop made now keeps of its neighbours.
  */
 export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
   const queue = orgQueue(queryClient, org)
-  return { writes: queue.pending, placedBy: project(orgReads(queryClient, org), queue).placedBy }
+  const reads = orgReads(queryClient, org)
+  return {
+    writes: queue.pending,
+    placedBy: project(reads, queue).placedBy,
+    read: newestCards(reads),
+  }
 }
 
 /**

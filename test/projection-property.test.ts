@@ -10,7 +10,7 @@ import {
   isNewIssue,
   readsRepo,
 } from "../src/client/board/board-view.ts"
-import { type OrgViews, project } from "../src/client/board/projection.ts"
+import { type OrgViews, project, shownIssue } from "../src/client/board/projection.ts"
 import {
   EstimateOvertaken,
   type IssueMove,
@@ -568,6 +568,11 @@ const LOST_SEEDS = [
   // than the page showed, and with it a placement to the top of a sprint that a deletion on its
   // way since returns to the backlog, which was ranked beside it.
   373787489,
+  // Someone else takes the repository of the issues a placement on its way was dropped beside off
+  // the default board, and the reads after a lost answer list them nowhere: the placement keeps
+  // them (`keptNeighbours`).
+  948131150,
+  587897460,
 ]
 
 /**
@@ -604,6 +609,7 @@ const ROLL = {
   close: 78,
   land: 85,
   gap: 90,
+  foreignSettings: 105,
   again: 136,
   alone: 148,
 } as const
@@ -660,6 +666,7 @@ type EventKind =
   | "sprint refused"
   | "retry offers none"
   | "lost"
+  | "kept neighbour"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -1456,6 +1463,48 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     }
   }
 
+  /**
+   * That each move or placement on its way that shows between the issues it names shows beside
+   * issues the page knows, never at a place it guessed: as the pages show them, in the column or
+   * list it goes to, or as the write kept them once no read lists them (`keptNeighbours`).
+   */
+  const expectKnownNeighbours = (step: string) => {
+    const reads = orgReads(client.queryClient, "acme")
+    const queue = orgQueue(client.queryClient, "acme")
+    for (const [index, write] of queue.pending.entries()) {
+      if (write._tag !== "Move" && write._tag !== "Place") continue
+      const named = besideOf(write)
+      if (named.length === 0) continue
+      const views = project(reads, {
+        ...queue,
+        pending: queue.pending.slice(0, index + 1),
+        changing: queue.changing.filter((change) => change.after <= index),
+      })
+      if (views.placedBy.get(writtenKey(write))?.rank !== write) continue
+      const kept = new Set([
+        ...write.beside.map((seen) => seen.data.key),
+        ...write.rests.flatMap((rest) => {
+          const answer = queue.answers.get(rest)
+          return answer === undefined ? [] : ["card" in answer ? answer.card.key : answer.key]
+        }),
+      ])
+      for (const madeKey of named) {
+        if (madeKey === null) continue
+        const key = queue.created.get(madeKey) ?? madeKey
+        const shown = shownIssue(views, key)
+        const where = `${step}: ${writtenKey(write)} beside ${key}`
+        if (shown === undefined) {
+          expect(kept.has(key), where).toBe(true)
+          count("kept neighbour")
+        } else if (write._tag === "Place") {
+          expect(shown.plan?.sprint ?? null, where).toBe(write.placement.toSprint)
+        } else {
+          expect(shown.column, where).toBe(write.cardMove.toColumn)
+        }
+      }
+    }
+  }
+
   /** The issues a write was dropped beside, which name its place. */
   const besideOf = (write: OrgWrite) => {
     const target =
@@ -1645,6 +1694,16 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     expect(at, label).toBe(expected)
   }
 
+  /** The column Forgejo has an issue in, whichever boards read its repository. */
+  const columnOf = (key: string) => {
+    const [, repo = "", number = ""] = /^acme\/(.+)#(\d+)$/.exec(key) ?? []
+    const issue = forgejo.issue("acme", repo, Number(number))
+    if (issue === undefined) return undefined
+    if (issue.state === "closed") return "done"
+    const names = new Set(issue.labels.map((label) => label.name))
+    return [backlog, inProgress, review].find((label) => names.has(label.name))?.name ?? "todo"
+  }
+
   /**
    * Checks that the server saved a move or new issue beside planned cards of its column only, as
    * it refuses one beside a card that left the column, whoever moved it.
@@ -1652,11 +1711,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const expectBesideInColumn = async (write: OrgWrite, body: unknown) => {
     if (write._tag === "Place" || write._tag === "Points" || body === undefined) return
     const request = body as { readonly toColumn?: string; readonly column?: string }
-    const cards = (await client.fetchBoard("default")).cards
     for (const key of neighboursOf(body)) {
       if (key == null) continue
-      const card = cards.find((each) => each.key === key)
-      expect(card?.column, `event ${event}: ${writtenKey(write)} saved beside ${key}`).toBe(
+      expect(columnOf(key), `event ${event}: ${writtenKey(write)} saved beside ${key}`).toBe(
         request.toColumn ?? request.column,
       )
     }
@@ -2521,11 +2578,31 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return true
   }
 
-  /** Someone else saves new settings of a board. */
+  /**
+   * `repos` without the repository of an issue that a move or placement on its way was dropped
+   * beside, when one is and another repository stays; otherwise without one at random.
+   */
+  const withoutNeighbour = (repos: ReadonlyArray<string>) => {
+    const named = queuedWrites().flatMap((write) => besideOf(write))
+    const repoOf = (key: string | null) => /^acme\/(.+)#\d+$/.exec(key ?? "")?.[1]
+    const neighbour = pick(
+      random,
+      repos.filter((repo) => named.some((key) => repoOf(key) === repo)),
+    )
+    const off = neighbour ?? pick(random, repos)
+    const kept = repos.filter((repo) => repo !== off)
+    return kept.length > 0 ? kept : [...repos]
+  }
+
+  /**
+   * Someone else saves new settings of a board. In the lost seeds that board may be the default
+   * one, which then stops reading the repository of an issue a drop on its way names: the reads
+   * after a lost answer can leave the drop beside issues that no read lists.
+   */
   const settingsElsewhere = async (board: string) => {
-    if (!changeable(board)) return false
+    if (!changeable(board) && !(board === "default" && rolls === "lost")) return false
     const current = (await client.fetchBoard(board)).board
-    const change = newSettings()
+    const change = board === "default" ? { repos: withoutNeighbour(current.repos) } : newSettings()
     const response = await postJson(call, cookie, "/api/boards/update", {
       org: "acme",
       board,
@@ -2594,6 +2671,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       } else if (rolls === "ends" && placing && random(2) === 0) {
         followUps.push(ROLL.alone)
         followBoard = board
+      } else if (rolls === "lost" && writing && random(4) === 0) {
+        // Someone else then takes the repository of an issue the drop names off the default board,
+        // and the reads after a lost answer of a write ahead of it no longer list that issue.
+        followUps.push(ROLL.foreignSettings, ROLL.step)
+        followBoard = "default"
       }
     }
     /** A read landed or a page opened, which may bring what someone else changed. */
@@ -2901,6 +2983,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const after = client.views()
     noteSprints()
     expectAgreement(after, `event ${event}`)
+    expectKnownNeighbours(`event ${event}`)
     noteForgotten()
     if (except !== null) {
       const shown = sequences(after)
@@ -2925,6 +3008,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const factsBefore = heldFacts()
     const { except } = await endTurn("step")
     expectAgreement(client.views(), `event ${event}`)
+    expectKnownNeighbours(`event ${event}`)
     noteForgotten()
     if (except !== null) {
       const shown = sequences(client.views())
@@ -2987,10 +3071,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const unread =
     gained === null
       ? []
-      : [
-          ...(await client.fetchBoard("default")).cards,
-          ...(await client.fetchPlan("default")).items,
-        ].flatMap((card) => (card.repo === gained ? [card.key] : []))
+      : forgejo.repo("acme", gained).issues.map((issue) => `acme/${gained}#${issue.number}`)
   // A change of someone else's that only reads the pages no longer hold had brought shows nowhere
   // until a page reads again: the pages drop a gone board's reads, a newer read may no longer list
   // the issue, and the others show the issue as their older reads have it.
@@ -3027,11 +3108,14 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
   await landAll()
   // A page the member closed reads again when it opens, so it may still miss a repository the
-  // member gained access to, or settings someone else saved.
+  // member gained access to, settings someone else saved, or a change to an issue that only its
+  // read lists once the default board no longer reads the issue's repository.
   await expectSaved(
     new Set(),
     "after the reads",
-    (view) => unopened.some(sameView(view)) && (gained !== null || settingsChanged.has(view.board)),
+    (view) =>
+      unopened.some(sameView(view)) &&
+      (gained !== null || settingsChanged.has(view.board) || settingsChanged.has("default")),
   )
   // A deleted board that a page shows reads 404, so the page shows it gone.
   const open = views.filter((each) => !unopened.some(sameView(each)))
@@ -3207,6 +3291,7 @@ describe("the projection of an organization's writes on their way", () => {
       "sprint saved",
       "sprint refused",
       "lost",
+      "kept neighbour",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   })

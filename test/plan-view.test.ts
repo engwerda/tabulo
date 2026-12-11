@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
+import { columnCards } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
+  madeMove,
   madePlacement,
   madeSprint,
   type NeighbourNotSaved,
@@ -59,7 +61,7 @@ import {
   uncontradicted,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
-import type { Board, CardPlan, Plan, PlanItem, Sprint } from "../src/shared/api.ts"
+import type { Board, BoardCard, CardPlan, Plan, PlanItem, Sprint } from "../src/shared/api.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const planned = (rank: string, rest: Partial<CardPlan> = {}): CardPlan => ({
@@ -639,6 +641,156 @@ describe("queuedPlans and resolvePlace", () => {
       afterKey: "acme/api#3",
       beforeKey: null,
     })
+  })
+})
+
+describe("a drop beside an issue that no read lists any more", () => {
+  const SPRINT: Sprint = {
+    id: 7,
+    board: "default",
+    name: "Sprint 7",
+    startsOn: "2026-11-02",
+    endsOn: "2026-11-13",
+    state: "planned",
+    version: 1,
+  }
+  const web = (plan: CardPlan | null): PlanItem => ({
+    ...item(9, plan),
+    key: "acme/web#9",
+    repo: "web",
+    url: "https://forgejo.example/acme/web/issues/9",
+  })
+  const inSprint = planned("a2", { sprint: 7 })
+  /** The plan of a board that reads `repos`, listing `items`, read at `readAt`. */
+  const readOf = (repos: ReadonlyArray<string>, items: ReadonlyArray<PlanItem>, readAt: number) => {
+    const base = planOf(items)
+    return { data: { ...base, board: { ...base.board, repos }, sprints: [SPRINT] }, readAt }
+  }
+  // The member saw web#9 and api#1 in Sprint 7, and api#2 in the backlog, on a board that read
+  // api and web, and dropped api#2 between them.
+  const seen = readOf(
+    ["api", "web"],
+    [web(planned("a1", { sprint: 7 })), item(1, inSprint), item(2, planned("a3"))],
+    1,
+  )
+  const dropBy = (read: typeof seen) =>
+    madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        fromSprint: null,
+        placement: {
+          key: "acme/api#2",
+          toSprint: 7,
+          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+        },
+      },
+      {
+        ...NOTHING_AHEAD,
+        read: new Map(
+          read.data.items.map((each) => [each.key, { data: each, readAt: read.readAt }]),
+        ),
+      },
+    )
+  const drop = dropBy(seen)
+  const viewsOf = (read: typeof seen, write = drop) =>
+    project(
+      { boards: new Map(), plans: new Map([["default", read]]), saved: new Map() },
+      { ...NO_WRITES, pending: [write] },
+    )
+  const sprintOf = (views: ReturnType<typeof viewsOf>) =>
+    keys(planLists(views.plans.get("default") as Plan).planned[0]?.items ?? [])
+
+  it("shows it beside the issue as the drop kept it, once a read under settings without its repository replaced the only one that listed it", () => {
+    const views = viewsOf(readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 2))
+    expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(drop)
+    // The issue it was dropped beside shows on no plan.
+    expect(views.plans.get("default")?.items.map((each) => each.key)).not.toContain("acme/web#9")
+  })
+
+  it("shows it nowhere once a newer read that reads the issue's repository leaves the issue out", () => {
+    const views = viewsOf(readOf(["api", "web"], [item(1, inSprint), item(2, planned("a3"))], 2))
+    expect(sprintOf(views)).toEqual(["acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
+  it("takes the issue as a read that lists it has it over what the drop kept", () => {
+    // The member saw web#9 in the backlog; a read since lists it in the sprint.
+    const before = readOf(
+      ["api", "web"],
+      [web(planned("a0")), item(1, inSprint), item(2, planned("a3"))],
+      1,
+    )
+    const views = viewsOf(
+      readOf(
+        ["api", "web"],
+        [web(planned("a1", { sprint: 7 })), item(1, inSprint), item(2, planned("a3"))],
+        2,
+      ),
+      dropBy(before),
+    )
+    expect(sprintOf(views)).toEqual(["acme/web#9", "acme/api#2", "acme/api#1"])
+    // Kept alone, the issue would be in the backlog, and the drop shows nowhere.
+    const lost = viewsOf(
+      readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 2),
+      dropBy(before),
+    )
+    expect(sprintOf(lost)).toEqual(["acme/api#1"])
+  })
+
+  it("resolves a board move beside the card as the move kept it", () => {
+    const card = (number: number, rank: string, column: string): BoardCard => ({
+      ...item(number, planned(rank)),
+      column,
+    })
+    const webCard = { ...web(planned("a1")), column: "todo" }
+    const boardRead = (repos: ReadonlyArray<string>, cards: ReadonlyArray<BoardCard>): Board => ({
+      org: "acme",
+      board: { ...backlog.board, repos },
+      viewerCanArrange: true,
+      columns: backlog.columns,
+      allColumns: backlog.columns,
+      cards,
+      failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
+    })
+    const move = madeMove(
+      {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number: 3,
+        fromColumn: "done",
+        cardMove: {
+          key: "acme/api#3",
+          toColumn: "todo",
+          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+        },
+      },
+      {
+        ahead: { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: webCard, readAt: 1 }]]) },
+        origin: "board",
+        madeAt: "2026-11-09T12:00:00Z",
+      },
+    )
+    const views = project(
+      {
+        boards: new Map([
+          [
+            "default",
+            { data: boardRead(["api"], [card(1, "a2", "todo"), card(3, "a5", "done")]), readAt: 2 },
+          ],
+        ]),
+        plans: new Map(),
+        saved: new Map(),
+      },
+      { ...NO_WRITES, pending: [move] },
+    )
+    const todo = columnCards(views.boards.get("default")?.cards ?? [], "todo")
+    expect(todo.map((each) => each.key)).toEqual(["acme/api#3", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#3")?.rank).toBe(move)
   })
 })
 
