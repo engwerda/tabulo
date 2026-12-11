@@ -656,9 +656,10 @@ since it would undo that estimate, and the page says the issue keeps the later o
 estimate takes back every earlier notice that one failed, a notice that its Retry waits included.
 After a 409 the page reads the plan again and says so, and it never sends a refused placement again
 by itself, because the same placement can answer 409 again. A refused placement says nothing while a
-later placement of the same issue is on its way, which decides where the issue ends, and a stored
-placement takes back an earlier notice that its issue did not move, on whichever board's plan either
-was made.
+later placement of the same issue is on its way, which decides where the issue ends, and a placement
+the member makes takes back an earlier notice that its issue did not move, with its Retry, on
+whichever board's plan either was made. A Retry chosen after the member placed its issue again sends
+nothing, since that placement decides where the issue ends.
 
 A placement's Retry sends the request that failed again: from the list it named, to the same place.
 Only the server knows where the issue is once another member may have moved it, so no other list is
@@ -673,10 +674,16 @@ refused it for its board, its closed issue, or a deleted sprint, or the page did
 a write that was not saved, such as "It was closed after the plan listed it, so it did not move. Its
 move to Sprint 1 was not saved: Forgejo did not answer." A notice tells only that placement's
 failure, not those of the member's placements before it. A placement names every list the member's
-own writes can have left its issue in, so the server refuses it with `plan_changed` only for someone
+own writes can have left its issue in, so the server refuses it with `plan_changed` for someone
 else's change, and its notice says so, also after a placement of the member's that may not have been
 saved, such as "Could not move api#2 to Sprint 2. Someone else changed the plan meanwhile. Its move
-to Sprint 1 may not have been saved. The plan reads itself again to show it as it is now." A notice
+to Sprint 1 may not have been saved. The plan reads itself again to show it as it is now." When the
+request could not name every such list (below), the notice says "The plan changed meanwhile, by
+someone else or by your own earlier moves of the issue." The server says, and the notice with it,
+when an issue the placement was dropped beside moved ("An issue it was dropped beside moved
+meanwhile."), when the issues around the drop share a place in the order, and when the sprint it
+goes to closed ("Sprint 2 closed meanwhile.") or is full ("Sprint 2 is full. A sprint holds at most
+200 issues."). A notice
 names a sprint deleted since as the page showed it when the member made the move it tells. Retry
 goes only once Tabulo said the placement was not saved. A placement that got no answer from Tabulo,
 as when a gateway lost the answer, may have been saved, and another member may have moved the issue
@@ -685,8 +692,9 @@ not be confirmed, such as "Could not confirm the move of api#1. Upstream respons
 reads itself again to show where api#1 is now." It says so whatever code the answer carries, since a
 gateway may answer any status with any code. The server refuses a Retry when the issue is in none of
 the lists it names, as once someone else moved it. A placement the server refused with
-`plan_changed` offers no Retry, since it would be refused again, and neither does one refused for
-its board, repository, closed issue, or deleted sprint. A Retry into or out of a sprint that the
+`plan_changed` offers no Retry, since it would be refused again, and neither does one refused because
+an issue it was dropped beside moved or shares its place, or for its board, repository, closed issue,
+or closed or deleted sprint. One refused because its sprint is full offers Retry. A Retry into or out of a sprint that the
 plans no longer list, as once someone deleted it, or that a deletion of the member's on its way
 removes, is not offered, and the notice says which: "The sprint was deleted meanwhile, so Retry
 would change nothing." or "The sprint is being deleted, so Retry would change nothing." When the
@@ -761,22 +769,25 @@ writes can have left its issue in when its turn comes. It starts from the list a
 read had the issue in when the member made the placement, and follows the member's own placements
 of the issue and deletions of sprints that were on their way then, by how each ended. The writes go
 one at a time, so each of them has ended by then. A saved placement put the issue where its answer
-says, unless the read counts more list changes, which it then made after that save. One that Tabulo
-said was not saved changed nothing. One that got no answer from Tabulo, as when a gateway lost the
-answer, may have moved the issue from each list it named or left it, so the placement names both. A
-saved deletion returned its sprint's issues to the backlog, one list change later; one that was not
-saved changed nothing, and one that may have been saved did either. A deletion the server refused
-because the sprint was already gone counts as saved, since its issues are back in the backlog either
-way, but only when Tabulo itself answered 404 with `sprint_not_found`: a gateway's error may carry
-any code, and says nothing of whether the deletion was saved. So whether the page showed an earlier
-write decides nothing a placement sends. A list repeats when someone moves the issue away and back,
-and the count does not, so the server refuses a placement with `plan_changed` only when someone else
-moved the issue since the newest answer the page had about it, or when an issue around the drop is
-in another list, and never for the member's own writes. When a write of the member's whose end the
+says. A saved deletion answers each issue it returned to the backlog with its count of list changes,
+and moved only those: an issue it does not name was no longer in the sprint. Either counts unless the
+read counts more list changes, which it then made after that save. One the server refused below
+500 changed nothing, and so did a deletion Tabulo refused with 404 `sprint_not_found` because
+someone else deleted the sprint first, whose deletion then returned the issues. Any other failure,
+offline, through a gateway's error, or with an error of 500 and above, Tabulo's own among them, since
+a gateway may answer the same after the server saved the write, may have moved the issue one list
+change on or left it: a placement from each list its request named, a deletion from that sprint to
+the backlog. So the placement names both, and whether the page showed an earlier write decides
+nothing it sends. A list repeats when someone moves the issue away and back, and the count does not,
+so the server refuses a placement with `plan_changed` when someone else moved the issue since the
+newest answer the page had about it. It refuses one because of the member's own writes only when
+the request names only some of the lists (`plan_changed`, which the notice words so), or when an
+issue around the drop is elsewhere because of a write of the member's whose end the page could not
+tell when the member made the drop (`neighbour_moved`). When a write of the member's whose end the
 page cannot tell and another member's single move left the issue in the same list at the same count,
 the server takes the placement, since either may have put it there. A placement names at most 128
-lists, those with the most list changes. A Retry sends the request that failed again, from the lists
-it named. A placement whose failure says nothing of whether it was saved
+lists, those with the most list changes, and a placement after it takes it to have moved the issue
+only from those. A Retry sends the request that failed again, from the lists it named. A placement whose failure says nothing of whether it was saved
 reads the boards and plans again before the next write, as a sprint write does. The page shows a
 placement only while it has the issue in a list the placement names and no issue around the drop
 in another list. The server checks only that those issues are in the drop's list, so the page finds
@@ -788,7 +799,10 @@ its repository replaced the newest copy the page had, the drop shows beside it a
 and the issue itself shows as those reads have it, or nowhere when none lists it. A newer read of
 the drop's board under the settings the page showed then that no longer names the issue's repository
 says the member can no longer read it, so the drop shows nowhere. These rules decide only what the
-page shows while a drop waits, never what a later placement of its issue names. Once a write fails,
+page shows while a drop waits, never what a later placement of its issue names. Reads may land in
+another order than they were made, so the page shows each issue's plan as the read with the most
+list changes of it has it, the newest read on a tie, and an answer the page stores never replaces a
+plan with one of fewer list changes. Once a write fails,
 the page shows the placements of its issue made on top of it from where the issue is.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
@@ -876,6 +890,11 @@ server reads no issue and:
    delete. A new sprint starts at version 1, and every change adds 1.
 4. Answers 400 to a 21st planned or active sprint of a board.
 
+A deletion reads the organization's repositories as the user before it writes, and answers
+`{ returned: [{ key, listChanges }] }`: each issue it returned to the backlog whose repository the
+user can read, with its count of list changes. An issue that was no longer in the sprint is not
+named.
+
 `POST /api/boards/delete` answers 409 with the code `board_has_sprints` and changes nothing when
 the board has a planned or active sprint.
 
@@ -907,20 +926,22 @@ writes:
    someone closed it since the page listed it: a plan places only open issues. The rule is the
    placed issue's; a neighbour answers as step 4 says.
 4. Answers 409 with the code `plan_changed` and changes nothing when the issue is in none of the
-   lists `from` names at the count it has there, when `toSprint` is closed or gone, when `afterKey`
-   or `beforeKey` names an issue that is not in the target list or that the user cannot read, or
-   when `beforeKey` sorts before `afterKey`. A neighbour in the backlog is open; one in a sprint is
+   lists `from` names at the count it has there; 409 `sprint_closed` when `toSprint` is closed, and
+   404 `sprint_not_found` when it is gone, before it reads a neighbour; and 409 `neighbour_moved`
+   when `afterKey` or `beforeKey` names an issue that is not in the target list or that the user
+   cannot read, or when `beforeKey` sorts before `afterKey`. A neighbour in the backlog is open; one in a sprint is
    open or closed within the plan's window of the sprint's board, as the plan lists the sprint, so a
    drop beside a finished issue of a sprint places the issue there, and one beside an issue that
    closed earlier answers 409. An end of a sprint counts the same issues. A neighbour counts by its
    plan and by the user's read of its issue, whether or not the board still reads its repository. It
-   answers the same when another plan has the rank of the neighbour the drop starts from, because no
-   rank fits between equal ranks; placing either tied issue elsewhere ends the tie. A neighbour the
+   answers 409 `rank_tie` when another plan has the rank of the neighbour the drop starts from,
+   because no rank fits between equal ranks; placing either tied issue elsewhere ends the tie. A neighbour the
    user cannot read answers as one that is not in the list, so the answer does not tell which issues
    the user cannot read exist.
 5. Answers 400 and changes nothing when `toSprint` belongs to a board that does not list the
-   issue's repository, which may be another board than `board`, and when `toSprint` holds 200
-   other issues, closed ones included. A full sprint still reorders its own issues.
+   issue's repository, which may be another board than `board`, and 409 `sprint_full` when
+   `toSprint` holds 200 other issues, closed ones included. A full sprint still reorders its own
+   issues.
 6. For an end, reads the board's repositories as `GET /api/plan` does and takes the first or last
    issue of the target list, leaving out the placed issue, and answers 503 with the code
    `board_read_failed` when a repository's listing fails or needs more than 100 pages.

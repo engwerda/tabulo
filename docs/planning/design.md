@@ -701,12 +701,15 @@ export class PlanStore extends Context.Service<
       SprintRecord & { readonly done: SprintTotals },
       PlanChanged | PlanNotFound | PlanLimitReached
     >
-    /** One batch: `sprint-delete-1.sql`, then `sprint-delete-2.sql`. */
+    /**
+     * One batch: `sprint-delete-1.sql`, then `sprint-delete-2.sql`. Answers each issue it returned
+     * to the backlog, with its count of list changes.
+     */
     readonly deleteSprint: (
       org: string,
       current: Versioned<SprintId>,
       updatedBy: string,
-    ) => Effect.Effect<void, PlanChanged | PlanNotFound>
+    ) => Effect.Effect<ReadonlyArray<PlanIssue & { readonly listChanges: number }>, PlanChanged | PlanNotFound>
 
     // Plan writes. `newRank` is the rank an issue without a plan gets.
     readonly place: (
@@ -714,7 +717,7 @@ export class PlanStore extends Context.Service<
       issue: PlanIssue,
       placement: Placement,
       updatedBy: string,
-    ) => Effect.Effect<StoredPlan, PlanChanged | PlanLimitReached>
+    ) => Effect.Effect<StoredPlan, PlanChanged | PlanNotFound | SprintClosed | SprintFull>
     readonly setPoints: (
       org: string,
       issue: PlanIssue,

@@ -740,18 +740,18 @@ const withUnlistedOff = (
  * number, and a write dropped beside it names the number once the server has answered. An estimate
  * names no neighbour: it sets the points of the issue's plan, and gives an issue without one a plan
  * in the backlog after every plan the client knows (`projectPoints`). A placement puts its issue in
- * the list it goes to, a sprint's or the backlog, and shows nowhere once the issue is in another
- * list than the one it names as the one the issue is in (`placedFrom`), with each write of the
- * member's still on its way taken as saved when it shows and as not saved otherwise (`endsAs`). A
- * write of a sprint shows from where the member made it among the writes (`projectSprint`): a new
- * sprint under an id of its own, a change at the version it names, and a deletion that puts the
- * sprint's issues back in the backlog at their ranks. A projected rank is only ever
- * compared with ranks of the same projection, and never leaves it: no request, Undo, cache, or held
- * board carries one. A write whose board or plan is not cached, that will not be sent (`refusal`),
- * or that the server will refuse, leaves its issue where it is until the server answers. Without
- * writes, and with reads that agree, each board and plan is the one read. The views also say which
- * write put each issue where they show it (`placedBy`): a drop the member makes beside the issue
- * rests on it.
+ * the list it goes to, a sprint's or the backlog, and shows nowhere once the issue is in none of the
+ * lists it names (`placedFrom`), with each write of the member's still on its way taken as saved
+ * where it shows, and as one that may have been saved where it does not (`endsAs`), since a read
+ * may already have it saved. A write of a sprint shows from where the member made it among the
+ * writes (`projectSprint`): a new sprint under an id of its own, a change at the version it names,
+ * and a deletion that puts the sprint's issues back in the backlog at their ranks. A projected rank
+ * is only ever compared with ranks of the same projection, and never leaves it: no request, Undo,
+ * cache, or held board carries one. A write whose board or plan is not cached, that will not be
+ * sent (`refusal`), or that the server will refuse, leaves its issue where it is until the server
+ * answers. Without writes, and with reads that agree, each board and plan is the one read. The
+ * views also say which write put each issue where they show it (`placedBy`): a drop the member
+ * makes beside the issue rests on it.
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newest = newestCards(reads)

@@ -81,14 +81,21 @@ major version.
   them. A sprint takes only issues of its own board's repositories, which may be another board than
   the one the placement names (`sprintTakes`). An estimate names no board, so `setPoints` checks
   membership (`requireMember`) before `readPlanIssue`. Every Forgejo read comes before the one D1
-  write. `placementRank` in `src/worker/plan-store.ts` is the one rule that ranks a drop, for plan
+  write. A placement says who refused it: 409 `plan_changed` only when the issue is in none of the
+  lists `from` names, `neighbour_moved` when a neighbour is not in the target list or the two are out
+  of order, `rank_tie` when no rank fits between them, `sprint_closed` and 404 `sprint_not_found`
+  for its sprint, and `sprint_full` (`PlanStore.place` tells the causes of a refused write apart).
+  `placementRank` in `src/worker/plan-store.ts` is the one rule that ranks a drop, for plan
   placements and board moves alike, and `readShownIssue` in `src/worker/board.ts` is the one read of
   a drop's neighbour.
 - `src/worker/sprints.ts` holds the sprint writes: add, update, start, and delete. They read no
   issue: each checks its fields, then the organization and membership (`requireVisibleMember`), and
   makes one `PlanStore` write, whose statement decides the version, the state, the one active sprint
-  of a board, and the limit of open sprints. `BoardStore`'s delete refuses a board with a planned or
-  active sprint (`BoardHasSprints`, 409 `board_has_sprints`).
+  of a board, and the limit of open sprints. A deletion first reads the organization's repositories
+  as the user, and answers each issue it returned to the backlog that the user can read, with its
+  count of list changes (`SprintDeleted`, `sprint-delete-1.sql`'s `RETURNING`). `BoardStore`'s
+  delete refuses a board with a planned or active sprint (`BoardHasSprints`, 409
+  `board_has_sprints`).
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
   `readBoardRepos` in `src/worker/board-read.ts` makes a board's per-repository reads, so every
   reader of a board treats renamed, unreadable, and failed repositories alike. A listing cut
@@ -177,42 +184,46 @@ major version.
   ranking only an issue it put in the backlog. A drop rests on no write that failed before it was
   made, since the page then showed the issue where the writes after it put it. A write to an end, a
   new issue, and an estimate rest on nothing, so they still go. `placedFrom` in
-  `src/client/board/placed-from.ts` is the one rule for the lists a placement names as the ones its
-  issue may be in, decided when its turn comes by how the member's earlier writes ended, not by
-  whether the page showed them: the list and count the newest read had the issue in when the member
-  made the placement, or the page showed it in when none of the member's writes that may move it was
-  on its way (`from`), as the member's writes on their way then left it (`before`: their placements
-  of the issue and their deletions of sprints, in the order made), by how each ended (`endedAs`,
-  `Ended`). The writes go one at a time, so every one of them has ended by then. A saved placement
-  put the issue where its answer says, unless the read counts more list changes, which it then made
-  after that save; one Tabulo said was not saved changed nothing; one that may have been saved
-  moved the issue from each list it named, one list change later, or left it, so the placement names
-  both. A saved deletion returned its sprint's issues to the backlog, one list change later; one not
-  saved changed nothing; one that may have been saved did either. A deletion refused because its
-  sprint is gone counts as saved only on the Worker's 404 `sprint_not_found`, since a gateway's
-  error may carry any code. A list repeats when someone moves the issue away and back, and a count
-  never does, so the server refuses a placement with 409 `plan_changed` only when someone else moved
-  the issue since the newest answer the client had about it, or when an issue it was dropped beside
-  is in another list, never for the member's own writes. A write of the member's whose end the
-  client cannot tell and another member's single move that leave the issue in the same list at the
-  same count are taken as either, by design. A request names at most `MAX_FROM_LISTS` lists, those
-  with the most list changes (`namedLists`). The projection asks for every placement on its way once
-  per run (`known`). `orgQueue` keeps how each deletion of a sprint ended (`deletions`) for this, as
-  long as it keeps the writes that ended. `placementOutcome` is the one rule for its Retry, which
-  sends the request that failed again, from the lists it named (`placedFrom`), or nothing: only once
-  Tabulo said it was not saved (`failedRequestAs`), since the server could take one that may have
-  been saved twice, and none after a `plan_changed`, a drop beside a write not saved, or a refusal
-  for the board, repository, closed issue, or deleted sprint. A Retry rests on no write before it
-  (`PlaceOrigin`). A placement keeps the member's last placement of its issue on its way when it was
-  made (`earlier`), wherever the page showed the issue, so its notice also tells that one's failure,
-  which `placedAgain` silences, whatever this one failed for, and no earlier one's. A placement that
-  may have been saved says it could not be confirmed, whatever code its answer carries, and the plan
-  reads itself again to show where the issue is. One the server refused with `plan_changed` says
-  that someone else changed the plan. `placementFailedNotice` in `src/client/plan/place-notices.ts`
-  takes that outcome, says why, names a sprint gone since as the page showed it when the member made
-  the placements it tells (`PlaceWrite.sprints`), and offers no Retry into or out of a sprint that
-  the cached plans no longer list or that a deletion of the member's on its way removes
-  (`retryWithheld` of `sprintNow`), saying which (`SprintNow`: "was deleted" or "is being deleted").
+  `src/client/board/placed-from.ts` is the one rule for the lists a placement names, decided when
+  its turn comes by how the member's earlier writes ended (`endedAs`, `Ended`), not by whether the
+  page showed them. It starts from the list and count the newest read had the issue in when the
+  member made the placement, or the page showed it in when none of the member's writes that may move
+  it was on its way (`from`), and follows those writes on their way then (`before`: their placements
+  of the issue and deletions of sprints, in the order made, each ended by its turn). A saved write
+  put the issue where its answer says, a deletion only the issues it returned (`SprintDeleted`),
+  unless the read counts more list changes, which it then made after that save. One refused below
+  500, or never sent, changed nothing, and so did a deletion the Worker refused with 404
+  `sprint_not_found`. Any other failure, Tabulo's own errors of 500 and above among them, since a
+  gateway may answer the same after a save, may have moved the issue one list change on or left it:
+  a placement from each list its request named (`namedLists`, at most `MAX_FROM_LISTS`, those with
+  the most list changes), a deletion from its sprint. A list repeats when someone moves the issue
+  away and back, and a count never does, so the server refuses with 409 `plan_changed` when someone
+  else moved the issue since the newest answer the client had about it. It refuses for the member's
+  own writes only in two cases: `plan_changed` when the request could not name every list, which
+  the notice says (`capped`), and `neighbour_moved` when a neighbour is elsewhere because of a write
+  of the member's whose end the client could not tell when they made the drop. A write of the
+  member's whose end the client cannot tell and another member's single move that leave the issue in
+  the same list at the same count are taken as either, by design. The projection asks for every
+  placement on its way once per run (`known`). `orgQueue` keeps how each deletion of a sprint ended,
+  its answer included (`deletions`), as long as it keeps the writes that ended. `placementOutcome`
+  is the one rule for Retry, which sends the request that failed again, from the lists it named, or
+  nothing: only once Tabulo said it was not saved (`failedRequestAs`), since the server could take
+  one that may have been saved twice, and never after a refusal it would give again
+  (`FINAL_REFUSALS`: `plan_changed`, `neighbour_moved`, `rank_tie`, `sprint_closed`, the board,
+  repository, closed issue, or deleted sprint) or a drop beside a write not saved. A Retry rests on
+  no write before it (`PlaceOrigin`), and sends nothing once the member placed its issue again,
+  whose placement also takes back the notice (`lastPlacements` in `PlanPage.tsx`). A placement keeps
+  the member's last placement of its issue on its way when it was made (`earlier`), wherever the
+  page showed the issue, so its notice also tells that one's failure, which `placedAgain` silences,
+  whatever this one failed for, and no earlier one's. A placement that may have been saved says it
+  could not be confirmed, whatever code its answer carries, and the plan reads itself again to show
+  where the issue is. `placementFailedNotice` in `src/client/plan/place-notices.ts` takes that
+  outcome and says why in the server's terms: `plan_changed` that someone else changed the plan, or
+  either when the request was capped, and each other code its own words. It names a sprint gone
+  since as the page showed it when the member made the placements it tells (`PlaceWrite.sprints`),
+  and offers no Retry into or out of a sprint that the cached plans no longer list or that a
+  deletion of the member's on its way removes (`retryWithheld` of `sprintNow`), saying which
+  (`SprintNow`: "was deleted" or "is being deleted").
   Every other refusal is the server's, which is never sent again. A write dropped beside a new issue
   on its way sends the number the server gave it, and so does its Retry after a failure
   (`retryMove`, `placementOutcome`), which the page makes as the write fails, since the queue lets
@@ -233,18 +244,20 @@ major version.
   not loaded yet (`unloadedColumns`). Nothing a write sends comes from the projection's rules but
   where the page showed the issue, which a move made on the board names (`seenFrom`) and a placement
   made while none of the member's writes that may move its issue is on its way (`from`): a display
-  rule that is wrong
-  shows a wrong picture until the next read, or the write earns a refusal. Each
+  rule that is wrong shows a wrong picture until the next read, or the write earns a refusal. Each
   issue shows on every board and plan as the newest read that lists it has it, placed by the rules
-  that place an answer (`withCards`, `withBoardCards`): fields, plan, column, and whether it shows
-  at all. An issue that a newer read would show there but leaves out shows nowhere until a read
+  that place an answer (`withCards`, `withBoardCards`): fields, column, and whether it shows at all,
+  and its plan as the read with the latest plan has it (`newestCards`, `laterPlan`: the most list
+  changes, the newest read on a tie), since reads may land in another order than they were made. An
+  issue that a newer read would show there but leaves out shows nowhere until a read
   lists it (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made,
   names its neighbours on the board or plan it was made on, is ranked once among every plan the
   client knows, and goes on every board and plan by the functions that place an answer (`withCard`,
   `withBoardCard`, `placedPlan`, `withCardPlan`). An estimate sets the points of its issue's plan,
   and gives an issue without one a plan after every plan the client knows (`projectPoints`), as the
   server ranks it after every plan of the organization. A placement shows in its list while the
-  page has its issue in a list it names (`placedFrom`), beside the issues it names as they show,
+  page has its issue in a list its request names (`placedFrom`, `namedLists`), beside the issues it
+  names as they show,
   and nowhere once one of them shows in another list, as the server refuses it then. The server
   reads a neighbour itself, wherever its repository is, so a move or placement keeps the newest read
   of each issue it names as of when the member made it (`beside`), and the server's answers to the
@@ -256,11 +269,12 @@ major version.
   repository leaves out is gone, and so is one whose repository the member lost access to: a newer
   read of the write's board under the settings version it was made on (`seenOn`) names the
   repository no more (`accessLost`). These rules decide only what shows while a write waits: the
-  projection hides a placement by the list `placedFrom` names, with a write still on its way taken
-  as saved when it shows and as not saved otherwise (`endsAs`). A sprint write shows on its board's
-  plans where the member made it among the writes (`projectSprint`): a new sprint under an id below
-  0 until the server gives it one, and a delete returns the sprint's issues to the backlog on every
-  board and plan. A plan counts its sprints' issues it leaves out as the server will once a settings
+  projection hides a placement by the lists `placedFrom` names, with a write still on its way taken
+  as saved where it shows, and as one that may have been saved where it does not, since a read may
+  already have it saved (`endsAs`). A sprint write shows on its board's plans where the member made
+  it among the writes (`projectSprint`): a new sprint under an id below 0 until the server gives it
+  one, and a delete returns the issues the plans show in the sprint to the backlog on every board
+  and plan, as its answer will name them (`deleting`). A plan counts its sprints' issues it leaves out as the server will once a settings
   save on its way takes a repository off its board, and leaves out the count of a sprint whose
   issues of a repository the save puts back its read counted, until a read under those settings
   counts them (`withUnlistedOff`). The views also say which write on its way, as the member made it,
@@ -292,12 +306,13 @@ major version.
   the board's newest settings show it, so a read keeps every card its own settings show, which
   `goneIssues` counts on, and a board holds a card of a repository that only its newest settings
   read. The plan the server stored for a placement or an estimate (`storePlan`) and a comment's
-  count (`storeComment`) go on them too. Each store runs in `onSuccess`, before the next write
-  starts, since every board and plan shows an issue as its newest read has it. Moves, new issues,
-  placements, and estimates start again the reads in flight, whose answers predate the write. A
-  saved sprint goes on every cached plan of its board (`storeSprint`), and a deleted one leaves
-  every cached plan, its issues back in the backlog at their ranks on every board and plan
-  (`storeSprintDeleted`).
+  count (`storeComment`) go on them too. No store replaces a cached plan with one of fewer list
+  changes (`laterPlan`): that read was made after the answer, and a move's answer takes the rest.
+  Each store runs in `onSuccess`, before the next write starts, since every board and plan shows an
+  issue as its newest read has it. Moves, new issues, placements, and estimates start again the
+  reads in flight, whose answers predate the write. A saved sprint goes on every cached plan of its
+  board (`storeSprint`), and a deleted one leaves every cached plan, the issues its answer names
+  back in the backlog at their ranks and counts on every board and plan (`storeSprintDeleted`).
   `editCached` keeps a cache's `dataUpdatedAt`, so the newest read stays known, and the stores leave
   a board or plan that answered 404 alone, which would otherwise count as current again. A settings
   save, a column drag's among them, stores the server's answer apart from the board's read
@@ -419,8 +434,10 @@ major version.
 - `src/shared/api.ts` holds the API payload schemas. The client decodes responses with them.
   `UNSAVED_ERRORS` there pairs each error of 500 and above that Tabulo answers before a plan or
   sprint write's one D1 write with its status: `errorResponse` answers them, and `failedRequestAs`
-  in `src/client/api.ts` takes a failure as not saved only for a refusal below 500 or one of them.
-  Any other failure, a gateway's 502 with a code of its own among them, may follow a saved write.
+  in `src/client/api.ts` takes a failure as not saved only for a refusal below 500 or one of them,
+  for a write's notice and Retry. Any other failure, a gateway's 502 with a code of its own among
+  them, may follow a saved write, and so may one of them, which a gateway can answer too, for the
+  lists a later placement names (`endedAs`).
 - Deployment values (hosts, the OAuth client ID, the D1 `database_id`) go in the gitignored
   `wrangler.deploy.jsonc`, never in `wrangler.jsonc`, which is the public template.
   `vite.config.ts` merges it into the build.
