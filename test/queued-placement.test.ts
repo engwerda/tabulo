@@ -1562,6 +1562,66 @@ describe("the member's next move of an issue dropped beside an issue whose estim
   }
 })
 
+describe("a placement after the member's deletion of its issue's sprint ended", () => {
+  /**
+   * api#2 in Sprint A. ada deletes A, then moves api#2 on to B from the backlog the deletion shows
+   * it in, then on to C from B. The deletion ends as `deleted` answers; Tabulo then says the move
+   * to B was not saved, and grace moves api#2 out of A, if A is still there, into the backlog.
+   */
+  const deletedFirst = async (
+    deleted: (path: string) => Response | undefined,
+    graceDeletes = false,
+  ) => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    const c = await addSprint(post, { name: "Sprint C" })
+    expect((await post("/api/plan/place", sprintPlacement("api", 2, a.id))).status).toBe(200)
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const client = orgClient(async (path, init) => deleted(path) ?? worker(path, init), cookies.ada)
+    await client.readPlan("default")
+    client.changeSprint("default", a.id, "SprintDelete")
+    const put = (toSprint: number) =>
+      client.place("default", { key: "acme/api#2", toSprint, target: BOTTOM })
+    expect([put(b.id).fromSprint, put(c.id).fromSprint]).toEqual([null, b.id])
+    if (graceDeletes) {
+      const gone = { org: "acme", sprint: a.id, version: a.version }
+      expect((await post("/api/sprints/delete", gone, cookies.grace)).status).toBe(200)
+    }
+    const deletion = await client.step()
+    expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+    if (!graceDeletes) {
+      const out = sprintPlacement("api", 2, null, { fromSprint: a.id })
+      expect((await post("/api/plan/place", out, cookies.grace)).status).toBe(200)
+    }
+    return { client, deletion, c: c.id }
+  }
+
+  for (const code of ["sprint_not_found", "UPSTREAM_TIMEOUT"]) {
+    it(`is refused once a gateway failed the deletion before the worker with ${code}, and someone's move of the issue to the backlog stays`, async () => {
+      const { client, deletion } = await deletedFirst((path) =>
+        path === "/api/sprints/delete"
+          ? Response.json({ error: "Bad gateway", code }, { status: 502 })
+          : undefined,
+      )
+      expect(deletion).toMatchObject({ status: "rejected", reason: { status: 502, code } })
+      await refusedOnce(client)
+      expect(await storedList(2)).toBeNull()
+    })
+  }
+
+  it("goes from the backlog once the worker answered that someone deleted the sprint first, and the server takes it", async () => {
+    const { client, deletion, c } = await deletedFirst(() => undefined, true)
+    expect(deletion).toMatchObject({
+      status: "rejected",
+      reason: { status: 404, code: "sprint_not_found" },
+    })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: null, toSprint: c })
+    expect(await storedList(2)).toBe(c)
+  })
+})
+
 describe("a placement made after the member's deletion of its sprint", () => {
   it("is sent and refused once someone renamed the sprint and the deletion was refused", async () => {
     const { client, sprint, ok } = await setUp()

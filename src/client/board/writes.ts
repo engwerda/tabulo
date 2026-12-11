@@ -559,7 +559,8 @@ export type Ended = "saved" | "notSaved" | "unknown"
 /**
  * How the member's write `earlier`, a placement or a deletion of a sprint, ended as `queue` has it.
  * A deletion the server refused because the sprint is gone counts as saved: its issues are in the
- * backlog either way. A write the client keeps no end of may have been saved.
+ * backlog either way. Only the worker's 404 says so (`failedRequestAs`): a gateway's 502 may carry
+ * any code. A write the client keeps no end of may have been saved.
  */
 export const endedAs =
   ({ answers, failed, deletions }: Pick<OrgQueue, "answers" | "failed" | "deletions">) =>
@@ -572,8 +573,10 @@ export const endedAs =
     const error = deletions.get(earlier)
     if (error === undefined) return "unknown"
     if (error === null) return "saved"
-    if (error instanceof RequestFailed && error.code === "sprint_not_found") return "saved"
-    return failedRequestAs(error) === "notSaved" ? "notSaved" : "unknown"
+    if (failedRequestAs(error) === "unknown") return "unknown"
+    return error instanceof RequestFailed && error.code === "sprint_not_found"
+      ? "saved"
+      : "notSaved"
   }
 
 /**

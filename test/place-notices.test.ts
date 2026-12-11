@@ -325,6 +325,9 @@ describe("placedFrom", () => {
     expect(endedAs(queueWith([], [], [[gone, null]]))(gone)).toBe("saved")
     expect(endedAs(queueWith([], [], [[gone, refused]]))(gone)).toBe("notSaved")
     expect(endedAs(queueWith([], [], [[gone, gateway]]))(gone)).toBe("unknown")
+    // Only the worker's 404 says the sprint is gone; a gateway's 502 may carry any code.
+    const gatewayCoded = new RequestFailed("Bad gateway", 502, "sprint_not_found")
+    expect(endedAs(queueWith([], [], [[gone, gatewayCoded]]))(gone)).toBe("unknown")
     expect(endedAs(queueWith([[first, new NeighbourNotSaved(second, "failed")]]))(first)).toBe(
       "notSaved",
     )
