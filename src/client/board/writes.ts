@@ -13,7 +13,7 @@ import type {
   Sprint,
   UpdateBoardRequest,
 } from "../../shared/api.ts"
-import { RequestFailed } from "../api.ts"
+import { failedRequestAs, RequestFailed } from "../api.ts"
 import { type Placement, resolvePlace } from "../plan/plan-view.ts"
 import { type CardMove, isNewIssue, NEW_ISSUE_PREFIX } from "./board-view.ts"
 
@@ -369,7 +369,7 @@ export type PlaceWrite = {
   /**
    * The member's placements of the same issue on their way when the member made it, in the order
    * made, which put the issue in the list the page showed it in: none for a Retry, which names the
-   * list its notice names (`firstFailedBefore`).
+   * list its notice names (`placementOutcome`).
    */
   readonly earlier: ReadonlyArray<PlaceWrite>
 }
@@ -483,28 +483,43 @@ export const retryMove = (
 export type FailedPlacement = { readonly write: PlaceWrite; readonly error: Error }
 
 /**
- * Whether `error` says the server refused a write, which it would refuse again. Any other failure,
- * a drop beside a write that was not saved among them, ended the write on its way.
+ * Whether `error` says a placement was not saved: it was never sent, as beside a write that was not
+ * saved, or Tabulo said so (`failedRequestAs`). Any other failure may follow a saved placement.
  */
-const refused = (error: Error) => error instanceof RequestFailed && error.status < 500
+const notSaved = (error: Error) =>
+  error instanceof NeighbourNotSaved || failedRequestAs(error) === "notSaved"
 
 /**
- * The first of the unbroken run of the member's placements of `write`'s issue that failed directly
- * before it, as `failed` says each ended, or undefined when the one directly before it was saved or
- * there is none (`earlier`). The page showed the issue where that run put it, so `write` named a
- * list the server need not have the issue in.
+ * The unbroken run of the member's placements of an issue that failed directly before a placement
+ * of it, which the page showed the issue where they put it. None of them moved the issue
+ * (`NotSaved`), so the server has it where the first of them found it; or one may have
+ * (`MaybeSaved`), the first such, since no answer from Tabulo said how it went.
  */
-export const firstFailedBefore = (
+export type FailedRun =
+  | { readonly _tag: "NotSaved"; readonly first: FailedPlacement }
+  | { readonly _tag: "MaybeSaved"; readonly placement: FailedPlacement }
+
+/**
+ * The run of the member's placements of `write`'s issue that failed directly before it, as `failed`
+ * says each ended, or undefined when the one directly before it was saved or there is none
+ * (`earlier`).
+ */
+const failedRunBefore = (
   write: PlaceWrite,
   failed: ReadonlyMap<OrgWrite, Error>,
-): FailedPlacement | undefined => {
-  let first: FailedPlacement | undefined
+): FailedRun | undefined => {
+  const run: Array<FailedPlacement> = []
   for (const earlier of [...write.earlier].reverse()) {
     const error = failed.get(earlier)
     if (error === undefined) break
-    first = { write: earlier, error }
+    run.unshift({ write: earlier, error })
   }
-  return first
+  const first = run[0]
+  if (first === undefined) return undefined
+  const maybe = run.find(({ error }) => !notSaved(error))
+  return maybe === undefined
+    ? { _tag: "NotSaved", first }
+    : { _tag: "MaybeSaved", placement: maybe }
 }
 
 /** Refusals that a placement's Retry would earn again, whatever list it went from. */
@@ -516,31 +531,51 @@ const FINAL_REFUSALS: ReadonlySet<string | undefined> = new Set([
 ])
 
 /**
- * What Retry of a placement that failed makes again, as `retryMove` does for a move, or undefined
- * when its notice offers none. When the first of the member's placements of the issue that failed
- * directly before it (`firstFailedBefore`) failed on its way, none of them moved the issue, so
- * Retry goes from the list that first one named. Otherwise it goes as made, from the list the
- * failed placement named, unless the server refused that with `plan_changed`, which it would do
- * again. A drop beside a write that was not saved, a board or repository that changed, a closed
- * issue, and a deleted sprint offer none. Made as the placement fails, since the queue lets go of
- * the run and the keys new issues got once no write is pending.
+ * What became of a placement that was not saved: why, the run of the member's placements of its
+ * issue that failed directly before it (`run`), and what Retry makes again, as `retryMove` does
+ * for a move, or undefined when its notice offers none. This is the one rule for whether it offers
+ * Retry and from which list.
  */
-export const retryPlacement = (
+export type PlacementOutcome = FailedPlacement & {
+  readonly run: FailedRun | undefined
+  readonly retry: IssuePlacement | undefined
+}
+
+/**
+ * How `failure` ended, with the member's placements of its issue that `failed` before it. When
+ * none of the run before it moved the issue (`NotSaved`), Retry goes from the list the first of
+ * them named, where the server has the issue. Otherwise it goes as made, from the list the failed
+ * placement named, which an earlier placement that may have been saved put the issue in, unless the
+ * server refused that with `plan_changed`, which it would do again. A drop beside a write that was
+ * not saved, a board or repository that changed, a closed issue, and a deleted sprint offer none.
+ * Made as the placement fails, since the queue lets go of the run and the keys new issues got
+ * (`created`) once no write is pending.
+ */
+export const placementOutcome = (
   { write, error }: FailedPlacement,
-  first: FailedPlacement | undefined,
+  failed: ReadonlyMap<OrgWrite, Error>,
   created: ReadonlyMap<string, string>,
-): IssuePlacement | undefined => {
-  if (error instanceof NeighbourNotSaved) return undefined
-  if (error instanceof RequestFailed && FINAL_REFUSALS.has(error.code)) return undefined
+): PlacementOutcome => {
+  const run = failedRunBefore(write, failed)
+  const code = error instanceof RequestFailed ? error.code : undefined
   const from =
-    first !== undefined && !refused(first.error)
-      ? first.write
-      : error instanceof RequestFailed && error.code === "plan_changed"
-        ? undefined
-        : write
-  if (from === undefined) return undefined
+    error instanceof NeighbourNotSaved || FINAL_REFUSALS.has(code)
+      ? undefined
+      : run?._tag === "NotSaved"
+        ? run.first.write
+        : code === "plan_changed"
+          ? undefined
+          : write
   const { org, board, shown, placement } = savedPlacement(write, created)
-  return { org, board, shown, fromSprint: from.fromSprint, placement }
+  return {
+    write,
+    error,
+    run,
+    retry:
+      from === undefined
+        ? undefined
+        : { org, board, shown, fromSprint: from.fromSprint, placement },
+  }
 }
 
 /**

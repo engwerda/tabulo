@@ -34,7 +34,6 @@ import { useOrgViews } from "../board/use-org-views.ts"
 import {
   EstimateOvertaken,
   estimatedAgain,
-  firstFailedBefore,
   type IssueEstimate,
   type IssuePlacement,
   itemEstimate,
@@ -44,10 +43,10 @@ import {
   notSavedBeside,
   type PointsWrite,
   placedAgain,
+  placementOutcome,
   planPlacement,
   retryEstimate,
   retryIntoGoneSprint,
-  retryPlacement,
   writtenKey,
 } from "../board/writes.ts"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
@@ -358,13 +357,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     onError: (error, write) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
-      const failure = { write, error }
       const queue = orgQueue(queryClient, org)
-      const first = firstFailedBefore(write, queue.failed)
       const { retry, ...notice } = placementFailedNotice(
-        failure,
-        first,
-        retryPlacement(failure, first, queue.created),
+        placementOutcome({ write, error }, queue.failed, queue.created),
         shownPlan()?.sprints ?? [],
         sprintListed(queryClient, org),
       )

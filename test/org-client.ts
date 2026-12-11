@@ -53,7 +53,6 @@ import {
   boardMove,
   type CreateWrite,
   EstimateOvertaken,
-  firstFailedBefore,
   type IssueMove,
   type IssuePlacement,
   itemEstimate,
@@ -68,11 +67,11 @@ import {
   type PlaceWrite,
   type PointsWrite,
   placedAgain,
+  placementOutcome,
   planPlacement,
   retryEstimate,
   retryIntoGoneSprint,
   retryMove,
-  retryPlacement,
   type SprintFields,
   type SprintWrite,
   writtenKey,
@@ -385,13 +384,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     // the same issue on its way decides.
     onError: (error: Error, write: PlaceWrite) => {
       if (placedAgain(write, pendingWrites(queryClient, org))) return
-      const failure = { write, error }
       const queue = orgQueue(queryClient, org)
-      const first = firstFailedBefore(write, queue.failed)
       const { retry } = placementFailedNotice(
-        failure,
-        first,
-        retryPlacement(failure, first, queue.created),
+        placementOutcome({ write, error }, queue.failed, queue.created),
         [],
         sprintListed(queryClient, org),
       )

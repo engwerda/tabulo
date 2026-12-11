@@ -2,10 +2,10 @@ import type { Sprint } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import type { NoticeTitle } from "../board/move-notices.ts"
 import {
-  type FailedPlacement,
   type IssuePlacement,
   NeighbourNotSaved,
   notSavedBeside,
+  type PlacementOutcome,
   retryIntoGoneSprint,
 } from "../board/writes.ts"
 import { sentence } from "../format.ts"
@@ -28,18 +28,31 @@ const READS_AGAIN = "The plan reads itself again to show it as it is now."
 const SPRINT_GONE = "Someone deleted the sprint meanwhile, so Retry would change nothing."
 
 /**
- * What the Plan page says about the placement `failure`, naming lists as the page shows `sprints`,
- * and the Retry it offers, `retry` as `retryPlacement` makes it. When the first of the member's
- * placements of the issue that failed directly before it (`first`) put the issue in the list the
- * placement named, one notice says both: that the placement failed and why the first was not
- * saved. A Retry into or out of a sprint that the plans no longer list (`listed`) is not offered.
+ * What the Plan page says about a placement that was not saved, `outcome` as `placementOutcome`
+ * says it ended, naming lists as the page shows `sprints`, with the Retry the outcome offers. When
+ * placements of the issue failed directly before it, which put the issue in the list it named, one
+ * notice says both: that it failed, and that the first of them was not saved, or that one may not
+ * have been, with its own reason. A Retry into or out of a sprint that the plans no longer list
+ * (`listed`) is not offered.
  */
 export const placementFailedNotice = (
-  { write, error }: FailedPlacement,
-  first: FailedPlacement | undefined,
-  retry: IssuePlacement | undefined,
+  outcome: PlacementOutcome,
   sprints: ReadonlyArray<Sprint>,
   listed: (sprint: number) => boolean,
+): PlacementNotice => {
+  const { retry } = outcome
+  const offered = retry !== undefined && !retryIntoGoneSprint(retry, listed) ? retry : undefined
+  const withheld = retry !== undefined && offered === undefined
+  const notice = placementWording(outcome, sprints, offered !== undefined, withheld)
+  return offered === undefined ? notice : { ...notice, retry: offered }
+}
+
+/** What a placement's notice says, whether it offers Retry (`offered`) or withholds it (`withheld`). */
+const placementWording = (
+  { write, error, run }: PlacementOutcome,
+  sprints: ReadonlyArray<Sprint>,
+  offered: boolean,
+  withheld: boolean,
 ): PlacementNotice => {
   const { shown } = write
   const issue = { repo: shown.repo, number: shown.number }
@@ -82,25 +95,31 @@ export const placementFailedNotice = (
       detail: `Someone deleted it meanwhile, so ${ref} ${outcome}.`,
     }
   }
-  const offered = retry !== undefined && !retryIntoGoneSprint(retry, listed) ? retry : undefined
-  const withheld = retry !== undefined && offered === undefined
-  const after = withheld ? ` ${SPRINT_GONE}` : offered === undefined ? ` ${READS_AGAIN}` : ""
-  if (first !== undefined) {
-    const firstAdding = first.write.shown.plan === null
-    const firstTarget = listName(sprints, first.write.placement.toSprint)
+  const after = withheld ? ` ${SPRINT_GONE}` : offered ? "" : ` ${READS_AGAIN}`
+  if (run !== undefined) {
+    const earlier = run._tag === "NotSaved" ? run.first : run.placement
+    const earlierAdding = earlier.write.shown.plan === null
+    const earlierTarget = listName(sprints, earlier.write.placement.toSprint)
+    const title = {
+      before: earlierAdding ? "Could not add " : "Could not move ",
+      issue,
+      after: ` to ${target}`,
+    }
+    if (run._tag === "MaybeSaved") {
+      return {
+        tone: offered ? "error" : "warning",
+        title,
+        detail: `${sentence(error.message)} ${earlierAdding ? `It may not have been added to ${earlierTarget}` : `Its move to ${earlierTarget} may not have been saved`}.${after}`,
+      }
+    }
     const why =
-      first.error instanceof NeighbourNotSaved
-        ? notSavedBeside(first.error)
-        : sentence(first.error.message)
+      earlier.error instanceof NeighbourNotSaved
+        ? notSavedBeside(earlier.error)
+        : sentence(earlier.error.message)
     return {
-      tone: offered === undefined ? "warning" : "error",
-      title: {
-        before: firstAdding ? "Could not add " : "Could not move ",
-        issue,
-        after: ` to ${target}`,
-      },
-      detail: `${firstAdding ? `It was not added to ${firstTarget}` : `Its move to ${firstTarget} was not saved`}: ${why}${after}`,
-      ...(offered === undefined ? {} : { retry: offered }),
+      tone: offered ? "error" : "warning",
+      title,
+      detail: `${earlierAdding ? `It was not added to ${earlierTarget}` : `Its move to ${earlierTarget} was not saved`}: ${why}${after}`,
     }
   }
   // The same placement would answer 409 again, as with two neighbours that share a rank, so the
@@ -120,7 +139,6 @@ export const placementFailedNotice = (
       ? { before: "Could not add ", issue, after: ` to ${target}` }
       : { before: "Could not move ", issue, after: "" },
     detail: `${sentence(error.message)}${withheld ? ` ${SPRINT_GONE}` : ""}`,
-    ...(offered === undefined ? {} : { retry: offered }),
   }
 }
 
