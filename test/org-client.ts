@@ -160,8 +160,12 @@ export type TurnHooks = {
   readonly turn?: () => () => void
   /** Runs as a write's request goes, after what `turn` returned. */
   readonly sending?: () => void
-  /** Runs once the server answered a request a write sent. */
-  readonly answered?: () => void
+  /**
+   * Runs once the request a write sent was answered, with the answer's status, and holds the
+   * answer until what it returned settles, as a slow network does: the write is still on its way
+   * meanwhile.
+   */
+  readonly answered?: (status: number) => void | Promise<void>
 }
 
 /**
@@ -332,7 +336,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
                   ? { error: "Upstream response lost", code: "UPSTREAM_TIMEOUT" }
                   : { error: "Bad gateway" },
               )
-      hooks.answered?.()
+      await hooks.answered?.(response.status)
       const json = (await response.json()) as { error?: string; code?: string }
       if (response.status !== 200) {
         throw new RequestFailed(json.error ?? path, response.status, json.code)

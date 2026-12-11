@@ -55,6 +55,7 @@ import { defaultBoardRepos, postJson, refusingD1, signIn, tabulo } from "./harne
 import {
   type OrgClient,
   orgClient,
+  type QueuedWrite,
   type Settled,
   type TurnHooks,
   type ViewId,
@@ -583,9 +584,26 @@ const LOST_SEEDS = [
 ]
 
 /**
+ * Seeds that plan sprints as the lost seeds do, with rolls of their own above the sprints', in which
+ * someone else moves an issue to another list of the default board's plan while the member's writes
+ * wait, sometimes after the server saved the member's placement of it and before the member's page
+ * has the answer, which then waits while the member drops the issue on from where a read shows it.
+ */
+const LIST_SEEDS = [
+  // 6218, 24239, and 30246 among these drop an issue on from the list a read shows, where someone
+  // moved it after the server saved the member's placement of it whose answer then waited.
+  ...Array.from({ length: 8 }, (_, index) => index * 6007 + 211),
+  // A placement that the client names by its best guess, since the placement saved before it, on
+  // its way when it was made, named its list by one whose request ended at a gateway, and the
+  // client cannot tell whether its read came before that end, so the server refuses it.
+  216463,
+]
+
+/**
  * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
- * estimates, then writing an issue again, then moving it to a lone end. Each adds rolls of its own
- * at the top, so the seeds of a narrower range keep their events.
+ * estimates, then writing an issue again, then moving it to a lone end, then planning sprints, then
+ * someone else moving an issue to another list of a plan. Each adds rolls of its own at the top, so
+ * the seeds of a narrower range keep their events.
  */
 const ROLLS = {
   moves: 112,
@@ -594,6 +612,7 @@ const ROLLS = {
   ends: 152,
   sprints: 200,
   lost: 200,
+  lists: 208,
 } as const
 type Rolls = keyof typeof ROLLS
 
@@ -675,6 +694,8 @@ type EventKind =
   | "lost"
   | "kept neighbour"
   | "list unknown"
+  | "foreign list"
+  | "held answer"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -721,8 +742,9 @@ const placeBetween = (afterKey: string | null, beforeKey: string | null): MovePl
     ? { _tag: "End", end: "bottom" }
     : { _tag: "Between", afterKey, beforeKey }
 
-/** What a read says of where an issue is: its column and rank. */
-const factsOf = (card: BoardCard) => `${card.column} ${card.plan?.rank ?? "-"}`
+/** What a read says of where an issue is: its column, rank, and sprint. */
+const factsOf = (card: BoardCard) =>
+  `${card.column} ${card.plan?.rank ?? "-"} ${card.plan?.sprint ?? "-"}`
 
 /** The rank a board or plan of `views` shows `key` at, if one shows it with a plan. */
 const rankIn = (views: OrgViews, key: string) =>
@@ -856,6 +878,14 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    */
   let failingListing: string | null = null
   let listingFor: string | null = null
+  /**
+   * What happens while the answer to the request of the write whose turn it is waits, once the
+   * server saved it (`TurnHooks.answered`); that write is still on its way meanwhile (`turning`).
+   */
+  let holdAnswer: (() => Promise<void>) | null = null
+  let turning: OrgWrite | undefined
+  /** The issue someone else moved on while the answer to the member's placement of it waited. */
+  let movedWhileHeld: string | null = null
   /** The repository the member gained access to, whose issues show once a page reads them. */
   let gained: string | null = null
   /** Whether `key` is an issue of the repository the member gained access to. */
@@ -916,8 +946,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     sending: () => {
       failingListing = listingFor
     },
-    answered: () => {
+    answered: async (status) => {
       failingListing = null
+      const hold = holdAnswer
+      holdAnswer = null
+      if (status === 200) await hold?.()
     },
     ...(corrupt
       ? {
@@ -962,7 +995,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       }
     }
   }
-  if (rolls === "sprints" || rolls === "lost") {
+  if (rolls === "sprints" || rolls === "lost" || rolls === "lists") {
     // The default board and the first other one start with sprints, the first often active, each
     // with some of the board's planned issues.
     for (const board of boards.slice(0, 2)) {
@@ -1003,12 +1036,25 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   ])
   const sameView = (a: ViewId) => (b: ViewId) => a.kind === b.kind && a.board === b.board
   const unopened = [...views]
+  /**
+   * In the list seeds, the default board, which shows every issue, stays unread until the answer to
+   * a placement waits (`holdsAnswer`): a page reads only as it opens while writes wait, so its first
+   * read is the one that brings where someone else moved the issue meanwhile.
+   */
+  const reserved: ViewId | undefined =
+    rolls === "lists" ? { kind: "board", board: "default" } : undefined
+  let reservedRead = false
+  /** Whether a page may open `view` now. */
+  const openable = (view: ViewId) =>
+    reserved === undefined || reservedRead || !sameView(reserved)(view)
   const openView = async (view: ViewId) => {
     unopened.splice(unopened.findIndex(sameView(view)), 1)
+    if (reserved !== undefined && sameView(reserved)(view)) reservedRead = true
     await client.open(view)
   }
   // The default board and plan are open and read; the others open now or later.
   for (const view of views) {
+    if (!openable(view)) continue
     if (view.board === "default" || random(2) === 0) await openView(view)
   }
   while (client.reading().length > 0) await client.land(client.reading()[0] as ViewId)
@@ -1049,7 +1095,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /** The event each write was made at, and the last event someone else changed each issue at. */
   const madeAt = new Map<OrgWrite, number>()
   const changedAt = new Map<string, number>()
-  /** The column and rank each issue had once someone else last changed it (`factsOf`). */
+  /** The column, rank, and sprint each issue had once someone else last changed it (`factsOf`). */
   const changedFacts = new Map<string, string>()
   /**
    * The issues whose last change by someone else no read the pages held had when each write was
@@ -1112,6 +1158,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    */
   const listUnknown = new Map<string, Array<{ readonly write: PlaceWrite; readonly at: number }>>()
   const placeSavedAt = new Map<string, number>()
+  /**
+   * The list the server had the issue of each placement the client knows was saved in as its turn
+   * came (`from`), and the event of that turn (`at`).
+   */
+  const placedOut = new Map<PlaceWrite, { readonly from: number | null; readonly at: number }>()
   type Offer = {
     readonly board: string
     readonly undo: IssueMove
@@ -1474,7 +1525,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
 
   /** Records the writes on their way as `make` makes a write. */
   const made = <W extends OrgWrite | undefined>(make: () => W): W => {
-    const ahead = queuedWrites()
+    const ahead = [...(turning === undefined ? [] : [turning]), ...queuedWrites()]
     const write = make()
     if (write !== undefined) noteMade(write, ahead)
     return write
@@ -1624,21 +1675,52 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /**
-   * Whether the client could not tell which list a placement's issue was in as its turn came. No
-   * one else moves an issue to another list here, so only the member's own writes do: a placement
+   * Whether the newest read the member had when they made `write` showed its issue in the list that
+   * an earlier placement of theirs, on its way then, took it from, and someone else moved the issue
+   * after the server saved that one: the read may have come before that save, so the client takes
+   * the issue to be where that placement put it, and cannot tell that someone moved it back.
+   */
+  const readMayPredateSave = (write: PlaceWrite) => {
+    const { key } = write.placement
+    return (aheadOf.get(write) ?? []).some((earlier) => {
+      const out =
+        earlier._tag === "Place" && earlier.placement.key === key
+          ? placedOut.get(earlier)
+          : undefined
+      return out !== undefined && out.from === write.readIn && (changedAt.get(key) ?? -1) >= out.at
+    })
+  }
+
+  /**
+   * Whether the client could not tell which list a placement's issue was in as its turn came:
+   * someone else moved the issue after the newest read the pages held when the member made the
+   * placement, or after they made it. A placement names the list as of when it was made, so a
+   * change the pages forgot since, as under the answer to an earlier write of the issue that came
+   * after a read brought the change, leaves it right. Or a write of the member's did: a placement
    * of the issue whose request ended at a gateway, which may have been saved or not, made before
    * the read the placement was made from (`readAt`) and with no placement of the issue that the
-   * client knows was saved since, either of which shows the list; a deletion of the sprint the
+   * client knows was saved since, either of which shows the list, or on its way when an earlier
+   * placement of the issue on its way was made, which named its list by how that one ended, and
+   * the client cannot tell whether its read came before that end; a deletion of the sprint the
    * server has the issue in (`at`), on its way when the member made the placement, that was not
    * saved, so the page showed the issue in the backlog it never returned to; and, for a Retry,
    * which names the list the failed request named, a write that moved the issue since.
    */
   const ownListUnknown = (write: PlaceWrite, at: number | null) =>
+    readMayPredateSave(write) ||
+    forgottenWhenMade.get(write)?.has(write.placement.key) === true ||
+    (changedAt.get(write.placement.key) ?? -1) >= (madeAt.get(write) ?? event) ||
     (listUnknown.get(write.placement.key) ?? []).some(
       (unknown) =>
         unknown.write !== write &&
-        unknown.at > (write.readAt ?? Number.NEGATIVE_INFINITY) &&
-        unknown.at > (placeSavedAt.get(write.placement.key) ?? Number.NEGATIVE_INFINITY),
+        ((unknown.at > (write.readAt ?? Number.NEGATIVE_INFINITY) &&
+          unknown.at > (placeSavedAt.get(write.placement.key) ?? Number.NEGATIVE_INFINITY)) ||
+          (aheadOf.get(write) ?? []).some(
+            (earlier) =>
+              earlier._tag === "Place" &&
+              earlier.placement.key === write.placement.key &&
+              (aheadOf.get(earlier) ?? []).includes(unknown.write),
+          )),
     ) ||
     (sprintDeletesAhead.get(write) ?? []).some(
       (each) => sprintDeletesRejected.has(each) && each.sprint === at,
@@ -2025,8 +2107,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     // The server stores an estimate whatever the plan holds, so only a placement's or move's plan
     // can be refused.
     if (how === "refuse" && write._tag !== "Points") d1.arm()
+    const listBefore = write._tag === "Place" ? await serverList(write.placement.key) : null
+    const turnEvent = event
     const turnAt = Date.now()
-    const settled = await endAs(how)
+    turning = write
+    const settled = await endAs(how).finally(() => {
+      turning = undefined
+    })
     d1.disarm()
     listingFor = null
     failingListing = null
@@ -2191,6 +2278,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     savedAt.set(created ?? writtenKey(write), event)
     if (write._tag === "Place" && lostAnswer === undefined) {
       placeSavedAt.set(write.placement.key, turnAt)
+      placedOut.set(write, { from: listBefore, at: turnEvent })
+    }
+    // Someone else moved the issue on while the answer waited, so the server has it where they put
+    // it, and the member's next placement of it is judged instead.
+    if (movedWhileHeld !== null && movedWhileHeld === keyOf(write)) {
+      movedWhileHeld = null
+      return { settled, except: null }
     }
     if (write._tag === "Move" || write._tag === "Create") {
       cardSavedAt.set(created ?? writtenKey(write), event)
@@ -2434,10 +2528,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /**
-   * The member drops an open issue of the plan of `board` into one of its sprints, or one of a
-   * sprint's into another list: beside the issues the list shows, closed ones too, or at an end.
+   * The member drops an open issue of the plan of `board` (`wanted`, or any) into one of its
+   * sprints, or one of a sprint's into another list: beside the issues the list shows, closed ones
+   * too, or at an end.
    */
-  const sprintPlaceOn = (board: string) => {
+  const sprintPlaceOn = (board: string, wanted?: string) => {
     const plan = client.views().plans.get(board)
     if (plan === undefined) return undefined
     const lists = planLists(plan)
@@ -2445,12 +2540,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       .filter((list) => takesPlacement(plan, list.sprint.id))
       .map((list) => ({ sprint: list.sprint.id as number | null, items: list.items }))
     const inSprints = sprints.flatMap((list) => list.items)
-    const item = pick(
-      random,
-      movable([...lists.backlog, ...lists.fresh, ...inSprints]).filter(
-        (each) => each.state === "open",
-      ),
+    const open = movable([...lists.backlog, ...lists.fresh, ...inSprints]).filter(
+      (each) => each.state === "open",
     )
+    const item =
+      wanted === undefined ? pick(random, open) : open.find((each) => each.key === wanted)
     if (item === undefined) return undefined
     const targets =
       item.plan?.sprint == null ? sprints : [...sprints, { sprint: null, items: lists.backlog }]
@@ -2553,15 +2647,58 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     queuedWrites().some((later) => later !== write && besideOf(later).includes(writtenKey(write)))
 
   /**
-   * Someone else re-ranks an issue, moves it to another column, or closes it. Then one page of the
-   * member's often reads it, when no write or read is on its way.
+   * Someone else re-ranks an issue, moves it to another column or, on the plan of the default board,
+   * to another list (`wanted`, or often one a placement of the member's on its way places), or
+   * closes it. Then one page of the member's often reads it (`reads`, or any), when no write or read
+   * is on its way.
    */
-  const changeElsewhere = async (kind: "foreign" | "foreign move" | "foreign close") => {
+  const changeElsewhere = async (
+    kind: "foreign" | "foreign move" | "foreign close" | "foreign list",
+    wanted?: string,
+    reads?: ViewId,
+  ) => {
     let key: string | undefined
     let repoName = ""
     /** The column the issue was in, where the member's next write often goes. */
     let from: string | null = null
-    if (kind === "foreign") {
+    if (kind === "foreign list") {
+      const plan = await client.fetchPlan("default")
+      const lists = planLists(plan)
+      const sprints = plan.sprints.filter((sprint) => sprint.state !== "closed")
+      const items = [...lists.backlog, ...sprintLists(lists).flatMap((list) => list.items)].filter(
+        (item) => item.state === "open",
+      )
+      const placing = new Set(
+        queuedWrites().flatMap((write) => (write._tag === "Place" ? [write.placement.key] : [])),
+      )
+      const placed = items.filter((item) => placing.has(item.key))
+      const item =
+        wanted !== undefined
+          ? items.find((each) => each.key === wanted)
+          : pick(random, placed.length > 0 && random(2) === 0 ? placed : items)
+      const at = item?.plan?.sprint ?? null
+      const to = pick(
+        random,
+        [null, ...sprints.map((sprint) => sprint.id)].filter((list) => list !== at),
+      )
+      if (item === undefined || to === undefined) return undefined
+      const response = await postJson(call, cookie, "/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: item.repo,
+        number: item.number,
+        fromSprint: at,
+        toSprint: to,
+        place: { _tag: "End", end: random(2) === 0 ? "top" : "bottom" },
+      })
+      if (response.status === 200) {
+        key = item.key
+        repoName = item.repo
+        from = item.column
+        const { plan: placedPlan } = (await response.json()) as PlanResult
+        changedFacts.set(item.key, factsOf({ ...item, plan: placedPlan }))
+      }
+    } else if (kind === "foreign") {
       const backlogNow = planLists(await client.fetchPlan("default")).backlog
       const item = pick(random, backlogNow)
       const others = backlogNow.filter((each) => each.key !== item?.key)
@@ -2626,13 +2763,16 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     // A read in flight took its answer before the change. While writes wait, a page reads only as
     // it opens.
     const writing = client.waiting().length > 0
-    const readable = writing ? unopened : views.filter((each) => !unopened.some(sameView(each)))
+    const readable = writing
+      ? unopened.filter(openable)
+      : views.filter((each) => !unopened.some(sameView(each)))
     // A plan lists every open issue of its repositories, so its read shows a close as one leaves out.
     const plans = readable.filter((each) => each.kind === "plan")
     const view =
-      client.reading().length > 0 || random(4) === 0
+      reads ??
+      (client.reading().length > 0 || random(4) === 0
         ? undefined
-        : pick(random, kind === "foreign close" && plans.length > 0 ? plans : readable)
+        : pick(random, kind === "foreign close" && plans.length > 0 ? plans : readable))
     if (view === undefined) {
       foreign.add(key)
       if (random(2) === 0) {
@@ -2769,6 +2909,32 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     settingsChanged.add(board)
     changedElsewhere.add(board)
     count("delete")
+    return true
+  }
+
+  /**
+   * In the list seeds, the answer to a placement the server saves often waits, while someone else
+   * moves its issue on to another list and a page of the member's often reads that, and the member
+   * then drops the issue on from where the page shows it. Answers whether the answer waits.
+   */
+  const holdsAnswer = (write: QueuedWrite | undefined) => {
+    if (rolls !== "lists" || write === undefined || !("_tag" in write) || write._tag !== "Place") {
+      return false
+    }
+    if (random(2) !== 0) return false
+    holdAnswer = async () => {
+      const key = await changeElsewhere(
+        "foreign list",
+        write.placement.key,
+        reservedRead ? undefined : reserved,
+      )
+      if (key === undefined) return
+      count("held answer")
+      movedWhileHeld = key
+      // The member drops it after the change, which a read may have brought.
+      event += 1
+      if (sprintPlaceOn("default", key) !== undefined) count("sprint place")
+    }
     return true
   }
 
@@ -2984,13 +3150,18 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         const lostHow =
           rolls === "lost" && (sprint || write?._tag === "Place")
             ? ([undefined, "gateway", "lose", "lose"] as const)[random(4)]
-            : undefined
+            : rolls === "lists" && (sprint || write?._tag === "Place")
+              ? ([undefined, undefined, undefined, "gateway", "lose", "lose"] as const)[random(6)]
+              : undefined
+        const held = lostHow === undefined && (how ?? "step") === "step" && holdsAnswer(write)
         except = (await endTurn(lostHow ?? how ?? "step")).except
+        holdAnswer = null
+        if (held) except = null
         // The member then waits, offline, longer than TanStack Query keeps a write that ended.
         if (rested && random(3) !== 0) followUps.push(ROLL.gap)
       }
     } else if (roll < 78) {
-      const view = pick(random, unopened)
+      const view = pick(random, unopened.filter(openable))
       if (view !== undefined) {
         count(writing ? "open while writing" : "open")
         await openView(view)
@@ -3054,6 +3225,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       }
     } else if (roll < 109) {
       if (await deleteOne(board)) except = null
+    } else if (roll >= ROLLS.sprints) {
+      // Someone else moves an issue to another list of the default board's plan while the member's
+      // writes wait, often one a placement of the member's on its way places.
+      const key = await changeElsewhere("foreign list")
+      if (key !== undefined) except = new Set([key, ...queuedWrites().map(writtenKey)])
     } else if (roll >= ROLLS.ends) {
       // The member plans sprints on the Plan page: places an issue into or out of a sprint, or
       // adds, changes, or deletes a sprint. Only a delete moves issues: back to the backlog.
@@ -3138,11 +3314,14 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     event += 1
     const before = sequences(client.views())
     const factsBefore = heldFacts()
+    const next = client.queued()[0]
+    const held = holdsAnswer(next !== undefined && "_tag" in next ? next : undefined)
     const { except } = await endTurn("step")
+    holdAnswer = null
     expectAgreement(client.views(), `event ${event}`)
     expectKnownNeighbours(`event ${event}`)
     noteForgotten()
-    if (except !== null) {
+    if (except !== null && !held) {
       const shown = sequences(client.views())
       expectUnchanged(
         before,
@@ -3308,6 +3487,7 @@ describe("the projection of an organization's writes on their way", () => {
       ...ENDS_SEEDS.map((seed) => ({ seed, rolls: "ends" as const })),
       ...SPRINT_SEEDS.map((seed) => ({ seed, rolls: "sprints" as const })),
       ...LOST_SEEDS.map((seed) => ({ seed, rolls: "lost" as const })),
+      ...LIST_SEEDS.map((seed) => ({ seed, rolls: "lists" as const })),
     ]
     for (const { seed, rolls } of runs) {
       try {
@@ -3367,6 +3547,14 @@ describe("the projection of an organization's writes on their way", () => {
     },
   )
 
+  it.each(LIST_SEEDS)(
+    "matches the server at every step when someone else moves issues between lists, whatever the caches hold (seed %i)",
+    (seed) => {
+      const outcome = outcomes.get(runName(seed, "lists"))
+      if (outcome !== undefined) throw outcome
+    },
+  )
+
   it("covers different boards and every kind of event across its seeds", () => {
     const shapes = [
       ...SEEDS,
@@ -3375,6 +3563,7 @@ describe("the projection of an organization's writes on their way", () => {
       ...ENDS_SEEDS,
       ...SPRINT_SEEDS,
       ...LOST_SEEDS,
+      ...LIST_SEEDS,
     ].flatMap((seed) => boardShapes(randomFrom(seed)))
     expect(new Set(shapes.map((shape) => shape.repos.join())).size).toBeGreaterThanOrEqual(8)
     expect(new Set(shapes.map((shape) => shape.hidden.join())).size).toBeGreaterThanOrEqual(6)
@@ -3425,6 +3614,8 @@ describe("the projection of an organization's writes on their way", () => {
       "lost",
       "kept neighbour",
       "list unknown",
+      "foreign list",
+      "held answer",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   })
