@@ -544,7 +544,7 @@ const SPRINT_SEEDS = [
   // rank once that read answers 404.
   25390990,
   // A Retry into a sprint that the member's deletion, saved after the failed placement and before
-  // the Retry, removed, which the server refuses.
+  // the Retry, removed, which the page no longer offers.
   74420986,
 ]
 
@@ -622,6 +622,7 @@ type EventKind =
   | "sprint delete"
   | "sprint saved"
   | "sprint refused"
+  | "retry offers none"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -1051,8 +1052,6 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /** The sprint deletions on their way when each write was made, and those that were not saved. */
   const sprintDeletesAhead = new Map<OrgWrite, ReadonlyArray<SprintWrite>>()
   const sprintDeletesRejected = new Set<SprintWrite>()
-  /** The event at which each sprint the member deleted was deleted, by its id. */
-  const sprintDeletedAt = new Map<number, number>()
   type Offer = {
     readonly board: string
     readonly undo: IssueMove
@@ -1295,22 +1294,17 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
 
   /**
    * Whether `write` is a Retry of a placement into or out of a sprint that a deletion of the
-   * member's removed: one saved after the member made the drop it sends again, or one on its way
-   * when the member clicked Retry. Retry goes from and to the lists the failed write named, so the
-   * server refuses it once that sprint is gone.
+   * member's, on its way when the member clicked Retry, removed: Retry goes from and to the lists
+   * the failed write named, so the server refuses it once that sprint is gone.
    */
-  const sprintGoneSinceDrop = (write: OrgWrite) => {
-    const origin = retryOf.get(write)
-    if (origin === undefined || write._tag !== "Place") return false
-    const since = madeAt.get(origin) ?? event
-    const gone = (sprint: number | null) =>
-      sprint !== null &&
-      ((sprintDeletedAt.get(sprint) ?? -1) >= since ||
-        (sprintDeletesAhead.get(write) ?? []).some(
-          (each) => !sprintDeletesRejected.has(each) && each.sprint === sprint,
-        ))
-    return gone(write.placement.toSprint) || gone(write.fromSprint)
-  }
+  const sprintGoneSinceDrop = (write: OrgWrite) =>
+    retryOf.has(write) &&
+    write._tag === "Place" &&
+    (sprintDeletesAhead.get(write) ?? []).some(
+      (each) =>
+        !sprintDeletesRejected.has(each) &&
+        (each.sprint === write.placement.toSprint || each.sprint === write.fromSprint),
+    )
 
   /**
    * Whether `write` is an Undo and its card moved after the move it takes back was saved, by a
@@ -1733,9 +1727,6 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         : ((settled.reason as RequestFailed).code ?? "failed")
     ended.push(`${write._tag} ${outcome}`)
     count(settled.status === "fulfilled" ? "sprint saved" : "sprint refused")
-    if (settled.status === "fulfilled" && write._tag === "SprintDelete") {
-      sprintDeletedAt.set(write.sprint, event)
-    }
     if (settled.status === "rejected" && write._tag === "SprintDelete") {
       sprintDeletesRejected.add(write)
     }
@@ -2633,14 +2624,23 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         // Retry of an estimate sends nothing once a later estimate of its issue was saved, which
         // took the failed one's notice back.
         let overtaken: EstimateOvertaken | undefined
+        // A placement's notice offers no Retry, or one into or out of a sprint gone since sends
+        // nothing.
+        let offersNone = false
         const retried = made(() => {
           const again = client.retry(write)
+          if (again === null) {
+            offersNone = true
+            return undefined
+          }
           if (!(again instanceof EstimateOvertaken)) return again
           overtaken = again
           return undefined
         })
         if (retried !== undefined) retryOf.set(retried, retryOf.get(write) ?? write)
-        if (overtaken !== undefined) {
+        if (offersNone) {
+          count("retry offers none")
+        } else if (overtaken !== undefined) {
           expect(writtenKey(overtaken.later), `event ${event}: Retry overtaken`).toBe(key)
         } else if (retried === undefined) {
           // Retry of an Undo or an estimate waits, as Undo does, and its notice offers it again.

@@ -177,6 +177,7 @@ const placeWrite = (
       writes: ahead,
       placedBy: queuedViews(new Map([[board, backlog]]), ahead).placedBy,
     },
+    "plan",
   )
 
 /** `plan` as it shows once the placement `drop`, made on it, is on its way. */

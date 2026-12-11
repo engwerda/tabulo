@@ -295,6 +295,16 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
 }
 
 /**
+ * Whether a cached read of a plan of the organization lists a sprint: once none does, someone
+ * deleted it, or the server saved the member's deletion of it (`storeSprintDeleted`).
+ */
+export const sprintListed = (queryClient: QueryClient, org: string) => {
+  const plans = [...orgReads(queryClient, org).plans.values()]
+  return (sprint: number) =>
+    plans.some(({ data }) => data.sprints.some((each) => each.id === sprint))
+}
+
+/**
  * How long a card move, new issue, placement, or estimate stays in the mutation cache once it ends:
  * until the organization's last pending write ends (`syncBoardsWithWrites`). A write on its way
  * rests on how each write made before it ended (`orgQueue`), however long it waits, as offline.

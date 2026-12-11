@@ -658,6 +658,17 @@ later placement of the same issue is on its way, which decides where the issue e
 placement takes back an earlier notice that its issue did not move, on whichever board's plan either
 was made.
 
+A placement's Retry goes from where the server has the issue, as far as the page can tell. When the
+member's placements of the same issue made just before it, and on their way when they made it, all
+failed, the page showed the issue where those put it. If the first of them failed on its way, none
+moved the issue, so one notice says both, such as "Could not move api#2 to Sprint 2. Its move to
+Sprint 1 was not saved: Forgejo did not answer.", and its Retry goes from the list that first
+placement named. Otherwise Retry goes from the list the placement named, as the member made it, and
+a placement the server refused with `plan_changed` offers none, since it would be refused again.
+Neither does one refused for its board, repository, closed issue, or deleted sprint. A Retry into or
+out of a sprint that the plans no longer list, as once someone deleted it, is not offered, and when
+the sprint goes after the notice showed, Retry sends nothing and says so.
+
 A sprint's header names it, says whether it is active or planned, and gives its days, such as
 Dec 11 – 24, with the years only when they are not all this year's, and its days left, such as 13
 days left, Starts in 14 days, Last day, or Ended 2 days ago, counted from the browser's date. A

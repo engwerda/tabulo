@@ -10,6 +10,7 @@ import {
   pendingWrites,
   placeWrites,
   pointsWrites,
+  sprintListed,
   storeComment,
   storePlan,
   undoWhenSaved,
@@ -17,6 +18,7 @@ import {
   writingBoards,
 } from "../board/board-sync.ts"
 import { boardWriteKey } from "../board/board-view.ts"
+import { moveToast } from "../board/card-notices.tsx"
 import {
   BoardNotFound,
   EmptyBoard,
@@ -32,17 +34,19 @@ import { useOrgViews } from "../board/use-org-views.ts"
 import {
   EstimateOvertaken,
   estimatedAgain,
+  firstFailedBefore,
   type IssueEstimate,
   type IssuePlacement,
   itemEstimate,
   madeEstimate,
   madePlacement,
-  NeighbourNotSaved,
+  type NeighbourNotSaved,
   notSavedBeside,
   type PointsWrite,
   placedAgain,
   planPlacement,
   retryEstimate,
+  retryIntoGoneSprint,
   retryPlacement,
   writtenKey,
 } from "../board/writes.ts"
@@ -66,6 +70,7 @@ import { RepoPaletteProvider } from "../ui/repo-palette.tsx"
 import { type ToastInput, useToast } from "../ui/toast.tsx"
 import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections } from "./PlanSections.tsx"
+import { placementFailedNotice, retrySprintGoneNotice } from "./place-notices.ts"
 import {
   type BacklogEnd,
   type EstimateNews,
@@ -353,74 +358,21 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     onError: (error, write) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
-      const { shown } = write
-      const again = retryPlacement(write, orgQueue(queryClient, org).created)
-      // Where a New issue was going, which its notices name.
-      const target = listName(shownPlan()?.sprints ?? [], write.placement.toSprint)
-      if (error instanceof NeighbourNotSaved) {
-        didNotMove(shown, error)
-        return
-      }
-      // A settings save took the issue's repository off the board, or someone deleted the board,
-      // after the member placed it.
-      if (
-        error instanceof RequestFailed &&
-        (error.code === "off_board" || error.code === "board_not_found")
-      ) {
-        const adding = shown.plan === null
-        placeFailed(shown, {
-          tone: "warning",
-          title: adding
-            ? "The board changed before the issue could be added"
-            : "The board changed before the move could be saved",
-          detail: `${error.code === "off_board" ? sentence(error.message) : "Someone deleted this board meanwhile."} ${shown.repo}#${shown.number} ${adding ? `was not added to ${target}` : "did not move"}.`,
-          key: aboutIssue(shown),
-        })
-        return
-      }
-      // Someone closed the issue after the plan listed it, and a plan places only open issues.
-      if (error instanceof RequestFailed && error.code === "issue_closed") {
-        placeFailed(shown, {
-          tone: "warning",
-          title: (
-            <>
-              <IssueRef repo={shown.repo} number={shown.number} /> is closed
-            </>
-          ),
-          detail: `It was closed after the plan listed it, so it ${shown.plan === null ? `was not added to ${target}` : "did not move"}.`,
-          key: aboutIssue(shown),
-        })
-        return
-      }
-      // The same placement would answer 409 again, as with two neighbours that share a rank, so
-      // the plan reads itself again, once no write is on its way, and the member places the issue
-      // anew.
-      if (error instanceof RequestFailed && error.code === "plan_changed") {
-        const adding = shown.plan === null
-        placeFailed(shown, {
-          tone: "warning",
-          title: adding
-            ? "The plan changed before the issue could be added"
-            : "The plan changed before the move could be saved",
-          detail: `${shown.repo}#${shown.number} ${adding ? `was not added to ${target}` : "did not move"}. The plan reads itself again to show it as it is now.`,
-          key: aboutIssue(shown),
-        })
-        return
-      }
-      const name = <IssueRef repo={shown.repo} number={shown.number} />
-      placeFailed(shown, {
-        tone: "error",
-        title:
-          shown.plan === null ? (
-            <>
-              Could not add {name} to {target}
-            </>
-          ) : (
-            <>Could not move {name}</>
-          ),
-        detail: error.message,
-        key: aboutIssue(shown),
-        action: { label: "Retry", run: () => sendPlacement(again) },
+      const failure = { write, error }
+      const queue = orgQueue(queryClient, org)
+      const first = firstFailedBefore(write, queue.failed)
+      const { retry, ...notice } = placementFailedNotice(
+        failure,
+        first,
+        retryPlacement(failure, first, queue.created),
+        shownPlan()?.sprints ?? [],
+        sprintListed(queryClient, org),
+      )
+      placeFailed(write.shown, {
+        ...moveToast({ ...notice, key: aboutIssue(write.shown) }),
+        ...(retry === undefined
+          ? {}
+          : { action: { label: "Retry", run: () => retryPlacementNow(retry) } }),
       })
     },
   })
@@ -586,12 +538,23 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
    * can, and a refusal puts the issue back. Retry names its issue, so it goes whether or not the
    * plan lists it, and the server decides.
    */
-  const sendPlacement = (made: IssuePlacement) => {
+  const sendPlacement = (made: IssuePlacement, origin: "plan" | "retry" = "plan") => {
     const { repo, number } = made.shown
     if (!navigator.onLine) {
       offlineNotice(`${repo}#${number} takes its place in the plan once you are back online.`)
     }
-    place.mutate(madePlacement(made, writesAhead(queryClient, org)))
+    place.mutate(madePlacement(made, writesAhead(queryClient, org), origin))
+  }
+
+  /** Retry of a failed placement, which sends nothing once a sprint it names is gone. */
+  const retryPlacementNow = (retry: IssuePlacement) => {
+    if (retryIntoGoneSprint(retry, sprintListed(queryClient, org))) {
+      placeFailed(retry.shown, {
+        ...moveToast({ ...retrySprintGoneNotice(retry), key: aboutIssue(retry.shown) }),
+      })
+      return
+    }
+    sendPlacement(retry, "retry")
   }
 
   /**

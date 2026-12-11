@@ -13,6 +13,7 @@ import type {
   Sprint,
   UpdateBoardRequest,
 } from "../../shared/api.ts"
+import { RequestFailed } from "../api.ts"
 import { type Placement, resolvePlace } from "../plan/plan-view.ts"
 import { type CardMove, isNewIssue, NEW_ISSUE_PREFIX } from "./board-view.ts"
 
@@ -365,6 +366,12 @@ export type PlaceWrite = {
    * in the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
+  /**
+   * The member's placements of the same issue on their way when the member made it, in the order
+   * made, which put the issue in the list the page showed it in: none for a Retry, which names the
+   * list its notice names (`firstFailedBefore`).
+   */
+  readonly earlier: ReadonlyArray<PlaceWrite>
 }
 
 /**
@@ -407,11 +414,25 @@ export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement 
   }
 }
 
-/** The placement a member makes while the organization's writes `ahead` are on their way. */
-export const madePlacement = (placement: IssuePlacement, ahead: Ahead): PlaceWrite => ({
+/**
+ * The placement a member makes while the organization's writes `ahead` are on their way: on the
+ * plan, or with a Retry, which names the list its notice names.
+ */
+export const madePlacement = (
+  placement: IssuePlacement,
+  ahead: Ahead,
+  origin: "plan" | "retry",
+): PlaceWrite => ({
   _tag: "Place",
   ...placement,
   rests: restsOn(ahead, placement.placement.target, ["column", "rank"]),
+  earlier:
+    origin === "retry"
+      ? []
+      : ahead.writes.filter(
+          (write): write is PlaceWrite =>
+            write._tag === "Place" && write.placement.key === placement.placement.key,
+        ),
 })
 
 /** `write` naming the keys new issues got, where it was dropped beside one before it had one. */
@@ -458,14 +479,76 @@ export const retryMove = (
   return { org, board, repo, number, fromColumn: from, cardMove }
 }
 
-/** What Retry of a failed placement makes again, as `retryMove` does for a move. */
-export const retryPlacement = (
+/** A placement that was not saved, and why. */
+export type FailedPlacement = { readonly write: PlaceWrite; readonly error: Error }
+
+/**
+ * Whether `error` says the server refused a write, which it would refuse again. Any other failure,
+ * a drop beside a write that was not saved among them, ended the write on its way.
+ */
+const refused = (error: Error) => error instanceof RequestFailed && error.status < 500
+
+/**
+ * The first of the unbroken run of the member's placements of `write`'s issue that failed directly
+ * before it, as `failed` says each ended, or undefined when the one directly before it was saved or
+ * there is none (`earlier`). The page showed the issue where that run put it, so `write` named a
+ * list the server need not have the issue in.
+ */
+export const firstFailedBefore = (
   write: PlaceWrite,
-  created: ReadonlyMap<string, string>,
-): IssuePlacement => {
-  const { org, board, shown, fromSprint, placement } = savedPlacement(write, created)
-  return { org, board, shown, fromSprint, placement }
+  failed: ReadonlyMap<OrgWrite, Error>,
+): FailedPlacement | undefined => {
+  let first: FailedPlacement | undefined
+  for (const earlier of [...write.earlier].reverse()) {
+    const error = failed.get(earlier)
+    if (error === undefined) break
+    first = { write: earlier, error }
+  }
+  return first
 }
+
+/** Refusals that a placement's Retry would earn again, whatever list it went from. */
+const FINAL_REFUSALS: ReadonlySet<string | undefined> = new Set([
+  "off_board",
+  "board_not_found",
+  "issue_closed",
+  "sprint_not_found",
+])
+
+/**
+ * What Retry of a placement that failed makes again, as `retryMove` does for a move, or undefined
+ * when its notice offers none. When the first of the member's placements of the issue that failed
+ * directly before it (`firstFailedBefore`) failed on its way, none of them moved the issue, so
+ * Retry goes from the list that first one named. Otherwise it goes as made, from the list the
+ * failed placement named, unless the server refused that with `plan_changed`, which it would do
+ * again. A drop beside a write that was not saved, a board or repository that changed, a closed
+ * issue, and a deleted sprint offer none. Made as the placement fails, since the queue lets go of
+ * the run and the keys new issues got once no write is pending.
+ */
+export const retryPlacement = (
+  { write, error }: FailedPlacement,
+  first: FailedPlacement | undefined,
+  created: ReadonlyMap<string, string>,
+): IssuePlacement | undefined => {
+  if (error instanceof NeighbourNotSaved) return undefined
+  if (error instanceof RequestFailed && FINAL_REFUSALS.has(error.code)) return undefined
+  const from =
+    first !== undefined && !refused(first.error)
+      ? first.write
+      : error instanceof RequestFailed && error.code === "plan_changed"
+        ? undefined
+        : write
+  if (from === undefined) return undefined
+  const { org, board, shown, placement } = savedPlacement(write, created)
+  return { org, board, shown, fromSprint: from.fromSprint, placement }
+}
+
+/**
+ * Whether Retry of `retry` would go into or out of a sprint that the plans no longer list
+ * (`listed`), as once someone deleted it: the server would refuse it.
+ */
+export const retryIntoGoneSprint = (retry: IssuePlacement, listed: (sprint: number) => boolean) =>
+  [retry.fromSprint, retry.placement.toSprint].some((sprint) => sprint !== null && !listed(sprint))
 
 /** A sprint's name and days. */
 export type SprintFields = Pick<Sprint, "name" | "startsOn" | "endsOn">

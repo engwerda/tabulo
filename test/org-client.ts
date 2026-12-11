@@ -31,6 +31,7 @@ import {
   pointsWrites,
   type SprintSends,
   settingsWrites,
+  sprintListed,
   sprintWrites,
   storeBoardCard,
   storePlan,
@@ -52,6 +53,7 @@ import {
   boardMove,
   type CreateWrite,
   EstimateOvertaken,
+  firstFailedBefore,
   type IssueMove,
   type IssuePlacement,
   itemEstimate,
@@ -65,14 +67,17 @@ import {
   type OrgWrite,
   type PlaceWrite,
   type PointsWrite,
+  placedAgain,
   planPlacement,
   retryEstimate,
+  retryIntoGoneSprint,
   retryMove,
   retryPlacement,
   type SprintFields,
   type SprintWrite,
   writtenKey,
 } from "../src/client/board/writes.ts"
+import { placementFailedNotice } from "../src/client/plan/place-notices.ts"
 import { type Placement, planQueryKey } from "../src/client/plan/plan-view.ts"
 import {
   Board,
@@ -367,8 +372,22 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const placements = {
     ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult), reads),
     onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
-    onError: (_: Error, write: PlaceWrite) =>
-      placeRetries.set(write, retryPlacement(write, orgQueue(queryClient, org).created)),
+    // The Retry the page's notice offers, which it offers for no placement a later placement of
+    // the same issue on its way decides.
+    onError: (error: Error, write: PlaceWrite) => {
+      if (placedAgain(write, pendingWrites(queryClient, org))) return
+      const failure = { write, error }
+      const queue = orgQueue(queryClient, org)
+      const first = firstFailedBefore(write, queue.failed)
+      const { retry } = placementFailedNotice(
+        failure,
+        first,
+        retryPlacement(failure, first, queue.created),
+        [],
+        sprintListed(queryClient, org),
+      )
+      if (retry !== undefined) placeRetries.set(write, retry)
+    },
   }
   const estimates = {
     ...pointsWrites(org, sending("/api/plan/points", PlanResult)),
@@ -476,7 +495,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     if (shown === undefined) throw new Error(`the plan of ${board} is not cached`)
     const made = planPlacement(shown, placement)
     if (made === undefined) throw new Error(`the placement of ${placement.key} does not fit`)
-    return enqueue(placements, madePlacement(made, writesAhead(queryClient, org)))
+    return enqueue(placements, madePlacement(made, writesAhead(queryClient, org), "plan"))
   }
 
   /**
@@ -495,19 +514,22 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * Retry of a move, placement, or estimate that failed, made as its notice makes it, whether or
    * not its board or plan shows the issue. Retry of an Undo or of an estimate waits as Undo does,
    * until no write of the organization is pending, and answers undefined meanwhile. Retry of an
-   * estimate makes nothing once a later estimate of its issue was saved, and answers why.
+   * estimate makes nothing once a later estimate of its issue was saved, and answers why. A
+   * placement whose notice offers no Retry, or whose Retry would go into or out of a sprint the
+   * plans no longer list, makes nothing and answers null.
    */
   const retry = (
     write: MoveWrite | PlaceWrite | PointsWrite,
-  ): OrgWrite | EstimateOvertaken | undefined => {
+  ): OrgWrite | EstimateOvertaken | undefined | null => {
     if (write._tag === "Move") {
       const again = moveRetries.get(write)
       if (again !== undefined) return write.origin === "undo" ? undo(again) : send(again, "retry")
     } else if (write._tag === "Place") {
       const again = placeRetries.get(write)
-      if (again !== undefined) {
-        return enqueue(placements, madePlacement(again, writesAhead(queryClient, org)))
+      if (again === undefined || retryIntoGoneSprint(again, sprintListed(queryClient, org))) {
+        return null
       }
+      return enqueue(placements, madePlacement(again, writesAhead(queryClient, org), "retry"))
     } else {
       const savedSince = estimateRetries.get(write)
       if (savedSince === undefined) throw new Error(`no Retry of ${writtenKey(write)} was offered`)

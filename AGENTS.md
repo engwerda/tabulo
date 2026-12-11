@@ -170,7 +170,13 @@ major version.
   new issue, and an estimate rest on nothing, so they still go. A placement goes whatever list the
   member's writes before it left its issue in: it names the list the page showed the issue in
   (`fromSprint`), and the server refuses it with 409 `plan_changed` when the issue, or an issue it
-  was dropped beside, is in another list, so the client keeps no copy of where an issue is. Every
+  was dropped beside, is in another list, so the client keeps no copy of where an issue is. A
+  placement keeps the member's placements of its issue on their way when it was made (`earlier`);
+  `firstFailedBefore` finds the first of the run of those that failed directly before it, and
+  `retryPlacement` sends its Retry from the list that one named when it failed on its way, and
+  otherwise as made, or offers none after a `plan_changed`. `placementFailedNotice` in
+  `src/client/plan/place-notices.ts` says why, and offers no Retry into or out of a sprint that
+  the cached plans no longer list (`retryIntoGoneSprint`, `sprintListed`). Every
   other refusal is the server's, which is never sent again. A write dropped beside a new issue on
   its way sends the number the server gave it, and so does its Retry after a failure (`retryMove`,
   `retryPlacement`), which the page makes as the write fails, since the queue lets go of that
