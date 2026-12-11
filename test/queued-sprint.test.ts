@@ -639,6 +639,38 @@ describe("a sprint write that failed without saying whether it was saved", () =>
     ])
   })
 
+  for (const change of ["SprintStart", "rename"] as const) {
+    it(`takes a ${change === "SprintStart" ? "start" : "rename"} whose answer was lost as saved once a later read of the plan shows it, though the read before the next write failed`, async () => {
+      const { client, sprint, reading } = await setUp()
+      const write = client.changeSprint(
+        "default",
+        sprint.id,
+        change === "SprintStart" ? change : { ...FIELDS, name: "Launch" },
+      )
+
+      reading.fails = true
+      const ended = await client.lose()
+      reading.fails = false
+      expect(client.lostAnswers.at(-1)?.status).toBe(200)
+      // The page still shows the sprint as it was, and says the write failed, with Retry.
+      expect(noticeOf(client, write, ended, sprint.name)).toMatchObject({
+        title: `Could not ${change === "SprintStart" ? "start" : "save"} Sprint 1`,
+        action: { label: "Retry" },
+      })
+      // The next read shows it saved, which takes the notice and its Retry away.
+      if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
+      const later = await client.readPlan("default")
+      expect(savedAsRead(ended.reason, client.failedSprint(write), later.sprints)).toBe(true)
+      expect(await sprintRows()).toEqual([
+        expect.objectContaining(
+          change === "SprintStart"
+            ? { state: "active", version: 2 }
+            : { name: "Launch", version: 2 },
+        ),
+      ])
+    })
+  }
+
   it("offers Retry of a start a gateway failed before the worker, which the server takes", async () => {
     const { client, sprint } = await setUp()
     const start = client.changeSprint("default", sprint.id, "SprintStart")

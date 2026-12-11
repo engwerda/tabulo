@@ -64,20 +64,15 @@ const unconfirmedAdds = new Map<string, SprintCreate>()
 const addKey = (org: string, board: string) => `${org}/${board}`
 
 /**
- * By board, the notices of adds that failed on its way, each with the add and what dismisses it
- * once a read of the board's plan lists the sprint it added (`listsAdded`). A notice outlives the
- * add dialog's draft, which the member's next add or cancel forgets.
+ * By board, the notices of sprint writes that failed without saying whether they were saved
+ * (`failedRequestAs`), each with the write as the page judges a read by it (`knowingAdded`), why
+ * it failed, and what dismisses it once a read of the board's plan shows it saved (`savedAsRead`).
+ * A notice outlives the add dialog's draft, which the member's next add or cancel forgets.
  */
-const unconfirmedAddNotices = new Map<
+const unconfirmedNotices = new Map<
   string,
-  Array<{ readonly add: SprintCreate; readonly dismiss: () => void }>
+  Array<{ readonly write: SprintWrite; readonly error: Error; readonly dismiss: () => void }>
 >()
-
-/**
- * By board, the notices of deletions whose answer was lost, by sprint, each with what dismisses it
- * once a read of the board's plan no longer lists the sprint, which the deletion removed.
- */
-const unconfirmedDeletes = new Map<string, Map<number, () => void>>()
 
 /**
  * Where focus goes when the page, as it shows a write the member just made, takes away the element
@@ -148,26 +143,20 @@ export const useSprintWrites = (
   const { read, plan, lists, changing, today, offlineNotice } = page
   const focusFallback = useFocusFallback()
 
-  // A read of the plan says whether an add or a deletion whose answer was lost was saved.
+  // Each read of the plan says whether a sprint write whose answer was lost was saved.
   useEffect(() => {
     if (read === undefined) return
     const key = addKey(org, board)
     const added = unconfirmedAdds.get(key)
     if (added !== undefined && listsAdded(read.sprints, added)) unconfirmedAdds.delete(key)
-    const adding = unconfirmedAddNotices.get(key) ?? []
-    const saved = adding.filter(({ add }) => listsAdded(read.sprints, add))
+    const waiting = unconfirmedNotices.get(key) ?? []
+    const saved = waiting.filter(({ write, error }) => savedAsRead(error, write, read.sprints))
     for (const { dismiss } of saved) dismiss()
     if (saved.length > 0) {
-      unconfirmedAddNotices.set(
+      unconfirmedNotices.set(
         key,
-        adding.filter((each) => !saved.includes(each)),
+        waiting.filter((each) => !saved.includes(each)),
       )
-    }
-    const deleting = unconfirmedDeletes.get(key)
-    for (const [id, dismiss] of deleting ?? []) {
-      if (read.sprints.some((sprint) => sprint.id === id)) continue
-      dismiss()
-      deleting?.delete(id)
     }
   }, [read, org, board])
 
@@ -205,18 +194,13 @@ export const useSprintWrites = (
         sprintFailedNotice(error, write, name, () => sendSprint({ ...write }, name)),
       )
       const add = unconfirmedAdd(error, write)
-      if (add !== undefined) {
-        const key = addKey(add.org, add.board)
-        unconfirmedAdds.set(key, add)
-        unconfirmedAddNotices.set(key, [
-          ...(unconfirmedAddNotices.get(key) ?? []),
-          { add, dismiss },
-        ])
-      }
-      if (write._tag === "SprintDelete" && failedRequestAs(error) === "unknown") {
+      if (add !== undefined) unconfirmedAdds.set(addKey(add.org, add.board), add)
+      if (failedRequestAs(error) === "unknown") {
         const key = addKey(write.org, write.board)
-        const deleting = unconfirmedDeletes.get(key) ?? new Map<number, () => void>()
-        unconfirmedDeletes.set(key, deleting.set(write.sprint, dismiss))
+        unconfirmedNotices.set(key, [
+          ...(unconfirmedNotices.get(key) ?? []),
+          { write, error, dismiss },
+        ])
       }
     },
   })

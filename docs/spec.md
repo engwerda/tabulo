@@ -726,7 +726,8 @@ goes, the page then reads again every board and plan that it shows or that a wri
 made on, so it shows what the server has; when that read fails, the board or plan stays as it was
 and the next write goes all the same. A save or start that failed so says so and offers Retry as
 well, unless the read before the next write already shows it saved: the sprint active, or with the
-save's name and days at a later version, when the page says nothing. A deletion that failed so says
+save's name and days at a later version, when the page says nothing. The notice goes away once a
+later read of the plan shows it so. A deletion that failed so says
 the page could not confirm it, offers Retry, and goes away once the plan reads itself again without
 the sprint; when the read before the next write already shows the sprint gone, the page says it was
 deleted instead. An add that failed so says it could not be confirmed and offers no Retry, since a
