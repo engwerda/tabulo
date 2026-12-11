@@ -996,49 +996,149 @@ describe("a drop beside an issue of a repository a settings save took off the bo
   })
 })
 
-describe("a drop beside an issue someone closed since", () => {
-  it("shows nowhere once a read leaves the issue out, and the member's next move goes from where the page shows the issue", async () => {
-    const { post, cookies, forgejo } = await session()
-    const a = await addSprint(post, { name: "Sprint A" })
-    const b = await addSprint(post, { name: "Sprint B" })
-    const c = await addSprint(post, { name: "Sprint C" })
-    for (const [repo, number] of [
-      ["api", 1],
-      ["web", 9],
-    ] as const) {
-      expect((await post("/api/plan/place", sprintPlacement(repo, number, null))).status).toBe(200)
-    }
-    expect((await post("/api/plan/place", sprintPlacement("api", 2, a.id))).status).toBe(200)
-    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
-    await client.readPlan("default")
-    const key = "acme/api#2"
-    client.changeSprint("default", c.id, "SprintStart")
-    client.place("default", {
-      key,
-      toSprint: null,
-      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
-    })
-    expect(listOf(client.views().plans.get("default"), key)).toBeNull()
-    // grace closes web#9, which the plan lists no more once it reads itself again.
-    Object.assign(forgejo.issue("acme", "web", 9) ?? {}, {
-      state: "closed",
-      closed_at: "2026-11-06T09:00:00Z",
-      updated_at: "2026-11-06T09:00:00Z",
-    })
-    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
-    expect(listOf(client.views().plans.get("default"), key)).toBe(a.id)
+describe("a drop beside an issue someone closed or deleted since, or whose repository the member can no longer read", () => {
+  const leaves = {
+    closed: "someone closed it",
+    deleted: "someone deleted it",
+    unreadable: "the member lost access to its repository",
+  } as const
+  for (const how of ["closed", "deleted", "unreadable"] as const) {
+    it(`shows nowhere once a read leaves the issue out, as ${leaves[how]}, and the member's next move goes from where the page shows the issue`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      const c = await addSprint(post, { name: "Sprint C" })
+      for (const [repo, number] of [
+        ["api", 1],
+        ["web", 9],
+      ] as const) {
+        expect((await post("/api/plan/place", sprintPlacement(repo, number, null))).status).toBe(
+          200,
+        )
+      }
+      expect((await post("/api/plan/place", sprintPlacement("api", 2, a.id))).status).toBe(200)
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.readPlan("default")
+      const key = "acme/api#2"
+      client.changeSprint("default", c.id, "SprintStart")
+      client.place("default", {
+        key,
+        toSprint: null,
+        target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+      })
+      expect(listOf(client.views().plans.get("default"), key)).toBeNull()
+      // web#9 leaves, and the plan lists it no more once it reads itself again.
+      const web = forgejo.repo("acme", "web")
+      if (web === undefined) throw new Error("no web")
+      if (how === "closed") {
+        Object.assign(forgejo.issue("acme", "web", 9) ?? {}, {
+          state: "closed",
+          closed_at: "2026-11-06T09:00:00Z",
+          updated_at: "2026-11-06T09:00:00Z",
+        })
+      } else if (how === "deleted") {
+        web.issues.splice(
+          web.issues.findIndex((issue) => issue.number === 9),
+          1,
+        )
+      } else {
+        Object.assign(web, { hiddenFrom: ["ada"] })
+      }
+      expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+      const read = client.views().plans.get("default")
+      if (how === "unreadable") {
+        // The default board, whose settings were never saved, reads every repository ada can read.
+        expect(read?.board).toMatchObject({ version: 0, repos: ["api", "secret"] })
+      }
+      expect(listOf(read, key)).toBe(a.id)
 
-    const onward = client.place("default", {
-      key,
-      toSprint: b.id,
-      target: { _tag: "End", end: "bottom" },
+      const onward = client.place("default", {
+        key,
+        toSprint: b.id,
+        target: { _tag: "End", end: "bottom" },
+      })
+      expect(onward.fromSprint).toBe(a.id)
+      await refusedOnce(client)
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect(listOf(await client.fetchPlan("default"), key)).toBe(b.id)
+      await showsServer(client)
     })
-    expect(onward.fromSprint).toBe(a.id)
-    await refusedOnce(client)
-    expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect(listOf(await client.fetchPlan("default"), key)).toBe(b.id)
-    await showsServer(client)
-  })
+  }
+
+  for (const kept of ["access", "settings"] as const) {
+    it(`${kept === "access" ? "shows nowhere" : "shows"} a drop between two issues of a repository ${kept === "access" ? "the member can no longer read" : "a settings save took off the board"}, though the board's newer read no longer lists them, and the server ${kept === "access" ? "refuses" : "saves"} it`, async () => {
+      const { post, cookies, forgejo } = await session({
+        orgs: [
+          acme([
+            boardRepo("api", { issues: [boardIssue("api", 1)] }),
+            boardRepo("web", { issues: [boardIssue("web", 9), boardIssue("web", 10)] }),
+          ]),
+        ],
+      })
+      const created = await post("/api/boards", {
+        org: "acme",
+        name: "Delivery",
+        repos: ["api", "web"],
+      })
+      const { board } = (await created.json()) as { board: SavedBoard }
+      const a = await addSprint(post, { name: "Sprint A", board: board.id })
+      const b = await addSprint(post, { name: "Sprint B", board: board.id })
+      for (const [repo, number, sprint] of [
+        ["web", 9, a.id],
+        ["web", 10, a.id],
+        ["api", 1, null],
+      ] as const) {
+        const placed = sprintPlacement(repo, number, sprint, { board: board.id })
+        expect((await post("/api/plan/place", placed)).status).toBe(200)
+      }
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.readPlan(board.id)
+      const key = "acme/api#1"
+      client.changeSprint(board.id, b.id, "SprintStart")
+      client.place(board.id, {
+        key,
+        toSprint: a.id,
+        target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/web#10" },
+      })
+      expect(listOf(client.views().plans.get(board.id), key)).toBe(a.id)
+      if (kept === "access") {
+        Object.assign(forgejo.repo("acme", "web") ?? {}, { hiddenFrom: ["ada"] })
+      } else {
+        const update = {
+          org: "acme",
+          board: board.id,
+          version: board.version,
+          name: board.name,
+          repos: ["api"],
+          columns: [],
+          hidden: [],
+          dropUnreadable: false,
+        }
+        expect((await post("/api/boards/update", update, cookies.grace)).status).toBe(200)
+      }
+      expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+      const read = client.views().plans.get(board.id)
+      // The newer read names api alone either way; only a lost access counts web unreadable.
+      expect(read?.board).toMatchObject(
+        kept === "access"
+          ? { version: board.version, repos: ["api"], unreadableRepos: 1 }
+          : { version: board.version + 1, repos: ["api"], unreadableRepos: 0 },
+      )
+      expect(listOf(read, key)).toBe(kept === "access" ? null : a.id)
+
+      if (kept === "access") await refusedOnce(client)
+      else expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      const server = await client.fetchPlan(board.id)
+      expect(listOf(server, key)).toBe(kept === "access" ? null : a.id)
+      expect(listsOf(client.views().plans.get(board.id))).toEqual(listsOf(server))
+    })
+  }
 })
 
 describe("a placement made after the member's deletion of its sprint", () => {

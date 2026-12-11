@@ -102,27 +102,54 @@ export const newestCards = (reads: OrgReads) => {
  * repository is, so the drop still finds its place beside them. They show on no board or plan.
  */
 const keptNeighbours = ({ pending, answers }: OrgQueue, newest: ReadonlyMap<string, SeenCard>) => {
-  const kept = new Map<string, SeenCard>()
-  for (const write of pending) {
-    if (write._tag !== "Move" && write._tag !== "Place") continue
-    for (const seen of write.beside) {
+  const kept = new Map<string, KeptCard>()
+  for (const by of pending) {
+    if (by._tag !== "Move" && by._tag !== "Place") continue
+    for (const seen of by.beside) {
       const { key } = seen.data
       const known = kept.get(key) ?? newest.get(key)
-      if (known === undefined || known.readAt < seen.readAt) kept.set(key, seen)
+      if (known === undefined || known.readAt < seen.readAt) kept.set(key, { ...seen, by })
     }
-    for (const rest of write.rests) {
+    for (const rest of by.rests) {
       const answer = answers.get(rest)
       if (answer === undefined) continue
       const key = "card" in answer ? answer.card.key : answer.key
       const known = kept.get(key)
       if (known === undefined && newest.has(key)) continue
-      if ("card" in answer) kept.set(key, { data: answer.card, readAt: known?.readAt ?? 0 })
-      else if (known !== undefined) {
+      if ("card" in answer) {
+        kept.set(key, { data: answer.card, readAt: known?.readAt ?? 0, by: known?.by ?? by })
+      } else if (known !== undefined) {
         kept.set(key, { ...known, data: { ...known.data, plan: answer.plan } })
       }
     }
   }
   return kept
+}
+
+/** An issue a move or placement kept (`keptNeighbours`), and the write that kept it (`by`). */
+type KeptCard = SeenCard & { readonly by: MoveWrite | PlaceWrite }
+
+/**
+ * Whether the member lost read access to the repository of the issue `kept` since its write kept
+ * it: a read of the board the write was made on, or of its plan, newer than the issue's, under the
+ * settings version the page showed then (`seenOn`), no longer names the repository, which those
+ * settings named, and counts more repositories the member cannot read, or the board's settings were
+ * never saved, so it reads every repository the member can. A save that took the repository off the
+ * board changes the version, and the server still reads the issue then.
+ */
+const accessLost = (reads: OrgReads, { data, readAt, by }: KeptCard) => {
+  const seen = by.seenOn
+  const repo = data.repo.toLowerCase()
+  const names = (repos: ReadonlyArray<string>) => repos.some((each) => each.toLowerCase() === repo)
+  if (seen === undefined || !names(seen.repos)) return false
+  return [reads.boards.get(by.board), reads.plans.get(by.board)].some(
+    (read) =>
+      read !== undefined &&
+      read.readAt > readAt &&
+      read.data.board.version === seen.version &&
+      !names(read.data.board.repos) &&
+      (seen.version === 0 || read.data.board.unreadableRepos > seen.unreadableRepos),
+  )
 }
 
 /**
@@ -698,7 +725,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     ),
   )
   const kept = new Map(
-    [...keptRead].flatMap(([key, { data }]) => (keptGone.has(key) ? [] : [[key, data] as const])),
+    [...keptRead].flatMap(([key, card]) =>
+      keptGone.has(key) || accessLost(reads, card) ? [] : [[key, card.data] as const],
+    ),
   )
   const projecting = {
     plans,

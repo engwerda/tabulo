@@ -9,6 +9,7 @@ import type {
   PlaceIssueRequest,
   Plan,
   PlanItem,
+  SavedBoard,
   SetPointsRequest,
   Sprint,
   UpdateBoardRequest,
@@ -87,10 +88,30 @@ export type Ahead = {
   readonly writes: ReadonlyArray<OrgWrite>
   readonly placedBy: ReadonlyMap<string, PlacedBy>
   readonly read: ReadonlyMap<string, SeenCard>
+  /** Each board's settings as the pages show them, by board id. */
+  readonly settings: ReadonlyMap<string, SeenSettings>
 }
 
+/**
+ * A board's settings as the page showed them when the member made a write on it: the version, the
+ * repositories they named, and how many the member could not read. A newer read of the board under
+ * that version that names fewer and counts more says the member lost access to a repository.
+ */
+export type SeenSettings = Pick<SavedBoard, "version" | "repos" | "unreadableRepos">
+
 /** No write on its way, as when Undo and the Retries that wait make theirs. */
-export const NOTHING_AHEAD: Ahead = { writes: [], placedBy: new Map(), read: new Map() }
+export const NOTHING_AHEAD: Ahead = {
+  writes: [],
+  placedBy: new Map(),
+  read: new Map(),
+  settings: new Map(),
+}
+
+/** The settings of `board` as `ahead` saw them, which a move or placement made on it keeps. */
+const seenSettings = (ahead: Ahead, board: string): SeenSettings | undefined => {
+  const seen = ahead.settings.get(board)
+  return seen && { version: seen.version, repos: seen.repos, unreadableRepos: seen.unreadableRepos }
+}
 
 /**
  * The issues a drop names (`target`) as the newest read of each had them when the member made the
@@ -190,6 +211,8 @@ export type MoveWrite = {
   readonly rests: ReadonlyArray<OrgWrite>
   /** The cards it was dropped beside, as the newest read of each had them then (`besideAs`). */
   readonly beside: ReadonlyArray<SeenCard>
+  /** The settings of its board as the page showed them then (`SeenSettings`). */
+  readonly seenOn: SeenSettings | undefined
 }
 
 /**
@@ -256,6 +279,7 @@ export const madeMove = (
   ahead: made.ahead.writes,
   rests: restsOn(made.ahead, move.cardMove.target, ["column", "rank"]),
   beside: besideAs(made.ahead, move.cardMove.target),
+  seenOn: seenSettings(made.ahead, move.board),
 })
 
 /**
@@ -396,6 +420,8 @@ export type PlaceWrite = {
   readonly rests: ReadonlyArray<OrgWrite>
   /** The issues it was dropped beside, as the newest read of each had them then (`besideAs`). */
   readonly beside: ReadonlyArray<SeenCard>
+  /** The settings of its board as the page showed them then (`SeenSettings`). */
+  readonly seenOn: SeenSettings | undefined
   /**
    * The member's last placement of the same issue on its way when the member made this one, when
    * it put the issue in the list this one names (`fromSprint`). A later placement of an issue
@@ -459,6 +485,7 @@ export const madePlacement = (placement: IssuePlacement, ahead: Ahead): PlaceWri
     ...placement,
     rests: restsOn(ahead, placement.placement.target, ["column", "rank"]),
     beside: besideAs(ahead, placement.placement.target),
+    seenOn: seenSettings(ahead, placement.board),
     earlier: last?.placement.toSprint === placement.fromSprint ? last : undefined,
   }
 }

@@ -219,7 +219,10 @@ major version.
   writes it rests on saved since (`OrgQueue.answers`). When that is newer than every cached read
   that lists a neighbour, the projection finds the neighbour there, for that write's place alone,
   and it shows on no board or plan as kept (`keptNeighbours`); one a newer read that reads its
-  repository leaves out is gone. A sprint write
+  repository leaves out is gone, and so is one whose repository the member lost access to: a newer
+  read of the write's board under the settings version it was made on (`seenOn`) names the
+  repository no more and counts more the member cannot read, or the board's settings were never
+  saved (`accessLost`). A sprint write
   shows on its board's plans where the member made it among the writes (`projectSprint`): a new
   sprint under an id below 0 until the server gives it one, and a delete returns the sprint's
   issues to the backlog on every board and plan. A plan

@@ -407,10 +407,14 @@ export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
 export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
   const queue = orgQueue(queryClient, org)
   const reads = orgReads(queryClient, org)
+  const views = project(reads, queue)
   return {
     writes: queue.pending,
-    placedBy: project(reads, queue).placedBy,
+    placedBy: views.placedBy,
     read: newestCards(reads),
+    settings: new Map(
+      [...views.boards, ...views.plans].map(([id, view]) => [id, view.board] as const),
+    ),
   }
 }
 
