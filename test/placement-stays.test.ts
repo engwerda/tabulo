@@ -1,0 +1,405 @@
+import { beforeEach, describe, expect, it } from "vitest"
+import { orgQueue } from "../src/client/board/board-sync.ts"
+import { endedAs, isSprintDelete, type PlaceWrite } from "../src/client/board/writes.ts"
+import type { Plan, SavedBoard } from "../src/shared/api.ts"
+import { createFakeClock } from "./fake-clock.ts"
+import { tabulo } from "./harness.ts"
+import { orgClient } from "./org-client.ts"
+import { clearQueuedPlan, PLAN_CHANGED, refusedOnce, setUp, shownIn } from "./plan-client.ts"
+import { addSprint, session, sprintPlacement, stay } from "./plan-session.ts"
+
+// Where a placement says its issue is, against another member's moves, a gateway's answers, and the
+// member's own writes whose end the client cannot tell: each sequence a review found, ending where
+// the server has the issue and what the page says.
+
+beforeEach(clearQueuedPlan)
+
+const BOTTOM = { _tag: "End", end: "bottom" } as const
+const READS_AGAIN = "The plan reads itself again to show it as it is now."
+
+/** The list the plan has `key` in: a sprint's id, null for the backlog, undefined for none. */
+const listOf = (plan: Plan | undefined, key: string) =>
+  plan?.items.find((item) => item.key === key)?.plan?.sprint
+
+describe("a placement from a read newer than the member's drop of its issue on its way", () => {
+  const KEY = "acme/api#2"
+
+  /**
+   * ada's board Delivery, which reads api and web, has Sprint A, and the default board Sprint C.
+   * api#2 is in the backlog, and api#1 and web#9 in A. ada drops api#2 into A between them on
+   * Delivery's plan, and the drop waits: after the server saved it, with its answer held back, or
+   * before it reaches the server (`saved`), until the test lets it go (`release`). Meanwhile ada
+   * opens the default board's plan, which she had not loaded, and moves api#2 on to C (`onward`).
+   */
+  const heldDrop = async (saved: boolean) => {
+    const { post, cookies, forgejo, readNow } = await session()
+    const created = await post("/api/boards", {
+      org: "acme",
+      name: "Delivery",
+      repos: ["api", "web"],
+    })
+    const delivery = ((await created.json()) as { board: SavedBoard }).board.id
+    const a = await addSprint(post, { name: "Sprint A", board: delivery })
+    const c = await addSprint(post, { name: "Sprint C" })
+    expect((await post("/api/plan/place", sprintPlacement("api", 2, null))).status).toBe(200)
+    for (const [repo, number] of [
+      ["api", 1],
+      ["web", 9],
+    ] as const) {
+      expect((await post("/api/plan/place", sprintPlacement(repo, number, a.id))).status).toBe(200)
+    }
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    let reach = () => {}
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve
+    })
+    let release = () => {}
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let holding = true
+    const client = orgClient(async (path, init) => {
+      const held = holding && path === "/api/plan/place"
+      if (held) holding = false
+      if (held && !saved) {
+        reach()
+        await released
+      }
+      const response = await worker(path, init)
+      if (held && saved) {
+        expect(response.status).toBe(200)
+        reach()
+        await released
+      }
+      return response
+    }, cookies.ada)
+    await client.readPlan(delivery)
+    /** grace moves `repo#number` from the list it is in, `inSprint`, to `toSprint`. */
+    const grace = async (
+      repo: string,
+      number: number,
+      inSprint: number | null,
+      toSprint: number | null,
+    ) => {
+      const from = await readNow(repo, number, inSprint)
+      const placement = sprintPlacement(repo, number, toSprint, { from })
+      expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+    }
+    client.place(delivery, {
+      key: KEY,
+      toSprint: a.id,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+    })
+    const first = client.step()
+    await reached
+    const onward = async () => {
+      const view = { kind: "plan", board: "default" } as const
+      await client.open(view)
+      await client.land(view)
+      return client.place("default", { key: KEY, toSprint: c.id, target: BOTTOM })
+    }
+    return {
+      client,
+      post,
+      cookies,
+      grace,
+      a: a.id,
+      version: a.version,
+      c: c.id,
+      first,
+      release,
+      onward,
+    }
+  }
+
+  for (const back of [false, true]) {
+    it(`goes from the backlog the read has the issue in after someone returned it there${back ? ", and is refused once they moved it back into A, whose move stays" : ", and the server takes it"}`, async () => {
+      const { client, grace, a, c, first, release, onward } = await heldDrop(true)
+      let second: PlaceWrite | undefined
+      try {
+        await grace("api", 2, a, null)
+        // grace also takes a neighbour of the drop out of A, so the page shows the drop nowhere.
+        await grace("web", 9, a, null)
+        second = await onward()
+        // The read counts two changes of list, more than the drop's answer will.
+        expect([shownIn(second), second.from]).toEqual([null, [stay(null, 2)]])
+        if (back) await grace("api", 2, null, a)
+      } finally {
+        release()
+      }
+      expect(await first).toMatchObject({ status: "fulfilled" })
+      const ended = await client.step()
+      expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 2)], toSprint: c })
+      if (back) {
+        expect(ended).toMatchObject(PLAN_CHANGED)
+        expect(client.notice(second)).toEqual({
+          tone: "warning",
+          title: "The plan changed before the move could be saved",
+          detail: `Someone else changed the plan meanwhile, so api#2 did not move. ${READS_AGAIN}`,
+        })
+      } else {
+        expect(ended).toMatchObject({ status: "fulfilled" })
+      }
+      expect(listOf(await client.fetchPlan("default"), KEY)).toBe(back ? a : c)
+    })
+  }
+
+  it("goes from A once the drop, held before the server, is saved there after someone took its neighbour out of A and back", async () => {
+    const { client, grace, a, c, first, release, onward } = await heldDrop(false)
+    let second: PlaceWrite | undefined
+    try {
+      await grace("web", 9, a, null)
+      second = await onward()
+      expect([shownIn(second), second.from]).toEqual([null, [stay(null, 0)]])
+      await grace("web", 9, null, a)
+    } finally {
+      release()
+    }
+    expect(await first).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a, 1)], toSprint: c })
+    expect(listOf(await client.fetchPlan("default"), KEY)).toBe(c)
+  })
+
+  it("goes from the backlog the read has the issue in after someone deleted the sprint the saved drop put it in", async () => {
+    const { client, post, cookies, a, version, c, first, release, onward } = await heldDrop(true)
+    try {
+      const deleted = await post(
+        "/api/sprints/delete",
+        { org: "acme", sprint: a, version },
+        cookies.grace,
+      )
+      expect(deleted.status).toBe(200)
+      const second = await onward()
+      expect([shownIn(second), second.from]).toEqual([null, [stay(null, 2)]])
+    } finally {
+      release()
+    }
+    expect(await first).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 2)], toSprint: c })
+    expect(listOf(await client.fetchPlan("default"), KEY)).toBe(c)
+  })
+})
+
+describe("a placement after the member's deletion of its sprint that a gateway refused", () => {
+  for (const code of ["proxy_refusal", "sprint_not_found"]) {
+    it(`takes a 403 with ${code} as not saved, so the placement names the sprint alone and is refused once someone moved the issue to the backlog`, async () => {
+      const { post, cookies, forgejo, readNow } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      const c = await addSprint(post, { name: "Sprint C" })
+      expect((await post("/api/plan/place", sprintPlacement("api", 2, a.id))).status).toBe(200)
+      const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+      const client = orgClient(
+        async (path, init) =>
+          path === "/api/sprints/delete"
+            ? Response.json(
+                { error: "Gateway could not complete the request", code },
+                { status: 403 },
+              )
+            : worker(path, init),
+        cookies.ada,
+      )
+      await client.readPlan("default")
+      const deletion = client.changeSprint("default", a.id, "SprintDelete")
+      if (!isSprintDelete(deletion)) throw new Error("not a deletion")
+      const put = (toSprint: number) =>
+        client.place("default", { key: "acme/api#2", toSprint, target: BOTTOM })
+      const previous = put(b.id)
+      const last = put(c.id)
+      expect([shownIn(previous), shownIn(last)]).toEqual([null, b.id])
+
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { status: 403, code },
+      })
+      expect(endedAs(orgQueue(client.queryClient, "acme"))(deletion)).toEqual({ _tag: "notSaved" })
+      expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+      const out = sprintPlacement("api", 2, null, { from: await readNow("api", 2, a.id) })
+      expect((await post("/api/plan/place", out, cookies.grace)).status).toBe(200)
+
+      await refusedOnce(client)
+      expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a.id, 1)], toSprint: c.id })
+      const plan = await client.fetchPlan("default")
+      expect(listOf(plan, "acme/api#2")).toBeNull()
+      expect(plan.sprints.map((sprint) => sprint.id)).toContain(a.id)
+    })
+  }
+})
+
+describe("a placement's notice after a gateway's answer", () => {
+  for (const code of ["sprint_not_found", "UPSTREAM_TIMEOUT"]) {
+    it(`says a placement saved behind a gateway's 502 with ${code} could not be confirmed`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      expect((await post("/api/plan/place", sprintPlacement("api", 2, null))).status).toBe(200)
+      const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+      let placed = 0
+      const client = orgClient(async (path, init) => {
+        const response = await worker(path, init)
+        if (path !== "/api/plan/place" || ++placed !== 2) return response
+        expect(response.status).toBe(200)
+        return Response.json({ error: "Gateway lost the upstream response", code }, { status: 502 })
+      }, cookies.ada)
+      await client.readPlan("default")
+      const put = (toSprint: number) =>
+        client.place("default", { key: "acme/api#2", toSprint, target: BOTTOM })
+      put(a.id)
+      const onward = put(b.id)
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { status: 502, code },
+      })
+      expect(client.notice(onward)).toEqual({
+        tone: "warning",
+        title: {
+          before: "Could not confirm the move of ",
+          issue: { repo: "api", number: 2 },
+          after: "",
+        },
+        detail:
+          "Gateway lost the upstream response. The plan reads itself again to show where api#2 is now.",
+      })
+      const plan = await client.fetchPlan("default")
+      expect(listOf(plan, "acme/api#2")).toBe(b.id)
+    })
+  }
+
+  it("says the sprint is being deleted when it withholds Retry into a sprint the member's deletion on its way removes, which may still fail", async () => {
+    const { client, sprint } = await setUp()
+    const into = client.place("default", { key: "acme/api#2", toSprint: sprint.id, target: BOTTOM })
+    client.changeSprint("default", sprint.id, "SprintDelete")
+    expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+    expect(client.notice(into)).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue: { repo: "api", number: 2 }, after: "" },
+      detail: "Forgejo did not answer. The sprint is being deleted, so Retry would change nothing.",
+    })
+    expect(client.retry(into)).toBeNull()
+    expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+    const plan = await client.fetchPlan("default")
+    expect(plan.sprints.map((each) => each.id)).toContain(sprint.id)
+  })
+})
+
+describe("a Retry of a placement after the member's write before it ended", () => {
+  for (const cause of ["deletion", "placement"] as const) {
+    it(`sends the request that failed again, which the server saves, after the member's ${cause === "deletion" ? "deletion of the issue's sprint that was not saved" : "placement a gateway failed"}`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      const start = cause === "deletion" ? a.id : null
+      expect((await post("/api/plan/place", sprintPlacement("api", 2, start))).status).toBe(200)
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.readPlan("default")
+      const place = (toSprint: number) =>
+        client.place("default", { key: "acme/api#2", toSprint, target: BOTTOM })
+      if (cause === "deletion") client.changeSprint("default", a.id, "SprintDelete")
+      else place(a.id)
+      const onward = place(b.id)
+      if (cause === "deletion") {
+        expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+      } else {
+        expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+      }
+      expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+      // The deletion left api#2 in A; the placement may have moved it there from the backlog.
+      const from = cause === "deletion" ? [stay(a.id, 1)] : [stay(null, 0), stay(a.id, 1)]
+      expect(client.failedRequests.at(-1)?.body).toMatchObject({ from, toSprint: b.id })
+      expect(client.notice(onward)?.retry).toMatchObject({ from })
+
+      const retry = client.retry(onward) as PlaceWrite
+      expect(retry).toMatchObject({ _tag: "Place", from })
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect(client.sent.at(-1)?.body).toMatchObject({ from, toSprint: b.id })
+      expect(client.notice(retry)).toBeUndefined()
+      expect(listOf(await client.fetchPlan("default"), "acme/api#2")).toBe(b.id)
+    })
+  }
+})
+
+describe("the notice of a placement someone else's change refused after the member's placement before it", () => {
+  const causes = {
+    targetDeleted: "deleted the sprint it goes to",
+    movedBack: "moved the issue back",
+    neighbourMoved: "moved the issue it was dropped beside",
+  } as const
+  for (const firstEnd of ["step", "lose"] as const) {
+    for (const cause of ["targetDeleted", "movedBack", "neighbourMoved"] as const) {
+      it(`says someone else changed the plan once they ${causes[cause]}, after the member's placement before it ${firstEnd === "step" ? "was saved" : "was saved and its answer lost"}`, async () => {
+        const { post, cookies, forgejo, readNow } = await session()
+        const x = await addSprint(post, { name: "Sprint X" })
+        const a = await addSprint(post, {
+          name: "Sprint A",
+          startsOn: "2026-11-23",
+          endsOn: "2026-12-04",
+        })
+        const c = await addSprint(post, {
+          name: "Sprint C",
+          startsOn: "2026-12-07",
+          endsOn: "2026-12-18",
+        })
+        expect((await post("/api/plan/place", sprintPlacement("api", 1, x.id))).status).toBe(200)
+        expect((await post("/api/plan/place", sprintPlacement("api", 2, c.id))).status).toBe(200)
+        const client = orgClient(
+          tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+          cookies.ada,
+        )
+        await client.readPlan("default")
+        const key = "acme/api#1"
+        client.place("default", { key, toSprint: a.id, target: BOTTOM })
+        const onward = client.place("default", {
+          key,
+          toSprint: c.id,
+          target:
+            cause === "neighbourMoved"
+              ? { _tag: "Between", afterKey: "acme/api#2", beforeKey: null }
+              : BOTTOM,
+        })
+        expect(await client[firstEnd]()).toMatchObject({
+          status: firstEnd === "step" ? "fulfilled" : "rejected",
+        })
+        if (cause === "targetDeleted") {
+          const version = (await client.fetchPlan("default")).sprints.find(
+            (each) => each.id === c.id,
+          )?.version
+          const deleted = { org: "acme", sprint: c.id, version }
+          expect((await post("/api/sprints/delete", deleted, cookies.grace)).status).toBe(200)
+        } else {
+          const [repo, number, inSprint, toSprint] =
+            cause === "movedBack"
+              ? (["api", 1, a.id, x.id] as const)
+              : (["api", 2, c.id, null] as const)
+          const from = await readNow(repo, number, inSprint)
+          const placement = sprintPlacement(repo, number, toSprint, { from })
+          expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+        }
+
+        expect(await client.step()).toMatchObject(PLAN_CHANGED)
+        expect(client.notice(onward)).toEqual(
+          firstEnd === "step"
+            ? {
+                tone: "warning",
+                title: "The plan changed before the move could be saved",
+                detail: `Someone else changed the plan meanwhile, so api#1 did not move. ${READS_AGAIN}`,
+              }
+            : {
+                tone: "warning",
+                title: {
+                  before: "Could not move ",
+                  issue: { repo: "api", number: 1 },
+                  after: " to Sprint C",
+                },
+                detail: `Someone else changed the plan meanwhile. Its move to Sprint A may not have been saved. ${READS_AGAIN}`,
+              },
+        )
+      })
+    }
+  }
+})
