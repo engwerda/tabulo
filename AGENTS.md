@@ -178,10 +178,11 @@ major version.
   write not saved, or a refusal for the board, repository, closed issue, or deleted sprint. No other
   list is safe, since only the server knows where the issue is. A placement keeps the member's last
   placement of its issue on its way when it was made, when that one put the issue in the list it
-  names (`earlier`), so its notice also tells that one's failure, which `placedAgain` silences, and
-  offers no Retry once Tabulo said that one was not saved and left the issue in another list
-  (`leftWhereItWas`). A placement that may have been saved says it could not be confirmed, and the
-  plan reads itself again to show where the issue is. `placementFailedNotice`
+  names (`earlier`), so its notice also tells that one's failure, which `placedAgain` silences, or
+  that of the first placement before it by the same links that failed for another reason than
+  `plan_changed` (`cause`), and offers no Retry once Tabulo said that one was not saved and left the
+  issue in another list (`leftWhereItWas`). A placement that may have been saved says it could not
+  be confirmed, and the plan reads itself again to show where the issue is. `placementFailedNotice`
   in `src/client/plan/place-notices.ts` takes that outcome, says why, and offers no Retry into or
   out of a sprint that the cached plans no longer list (`retryIntoGoneSprint`, `sprintListed`).
   Every other refusal is the server's, which is never sent again. A write dropped beside a new

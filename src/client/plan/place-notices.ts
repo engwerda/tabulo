@@ -33,7 +33,9 @@ const SPRINT_GONE = "Someone deleted the sprint meanwhile, so Retry would change
  * says it ended, naming lists as the page shows `sprints`, with the Retry the outcome offers. When
  * the member's placement that put the issue in the list it named failed too (`earlier`), whose own
  * notice this one silences, one notice says both: its own reason, unless that one failed for the
- * same, and that that one was not saved and why, or may not have been. One that may have been
+ * same, and that that one was not saved and why, or may not have been. When the server refused that
+ * one because the one before it was not saved, it names the first of them that failed for another
+ * reason, and why (`cause`). One that may have been
  * saved says it could not be confirmed, as the plan, which reads itself again, may show it saved. A
  * Retry into or out of a sprint that the plans no longer list (`listed`) is not offered.
  */
@@ -51,7 +53,7 @@ export const placementFailedNotice = (
 
 /** What a placement's notice says, whether it offers Retry (`offered`) or withholds it (`withheld`). */
 const placementWording = (
-  { write, error, earlier }: PlacementOutcome,
+  { write, error, cause }: PlacementOutcome,
   sprints: ReadonlyArray<Sprint>,
   offered: boolean,
   withheld: boolean,
@@ -101,7 +103,7 @@ const placementWording = (
   // It may have been saved with its answer lost, so the plan, which reads itself again, may show it
   // where it went.
   if (failedRequestAs(error) === "unknown") {
-    const added = earlier === undefined ? adding : earlier.write.shown.plan === null
+    const added = cause === undefined ? adding : cause.write.shown.plan === null
     return {
       tone: "warning",
       title: added
@@ -109,14 +111,14 @@ const placementWording = (
         : {
             before: "Could not confirm the move of ",
             issue,
-            after: earlier === undefined ? "" : ` to ${target}`,
+            after: cause === undefined ? "" : ` to ${target}`,
           },
-      detail: `${own} ${earlier === undefined ? "" : `${earlierSaid(earlier, sprints).said} `}The plan reads itself again to show where ${ref} is now.`,
+      detail: `${own} ${cause === undefined ? "" : `${causeSaid(cause, sprints).said} `}The plan reads itself again to show where ${ref} is now.`,
     }
   }
   const after = withheld ? ` ${SPRINT_GONE}` : offered ? "" : ` ${READS_AGAIN}`
-  if (earlier !== undefined) {
-    const { added, said, why } = earlierSaid(earlier, sprints)
+  if (cause !== undefined) {
+    const { added, said, why } = causeSaid(cause, sprints)
     return {
       tone: offered ? "error" : "warning",
       title: {
@@ -148,14 +150,14 @@ const placementWording = (
 }
 
 /**
- * What a placement's notice says of the member's placement before it that put the issue in the list
- * it named, which failed too (`earlier`): whether it added the issue (`added`), that it was not
- * saved and why (`why`), or that it may not have been.
+ * What a placement's notice says of the member's placement before it whose failure says why it
+ * failed too (`PlacementOutcome.cause`): whether it added the issue (`added`), that it was not saved
+ * and why (`why`), or that it may not have been.
  */
-const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<Sprint>) => {
-  const added = earlier.write.shown.plan === null
-  const target = listName(sprints, earlier.write.placement.toSprint)
-  if (!earlier.notSaved) {
+const causeSaid = (cause: EarlierFailure, sprints: ReadonlyArray<Sprint>) => {
+  const added = cause.write.shown.plan === null
+  const target = listName(sprints, cause.write.placement.toSprint)
+  if (!cause.notSaved) {
     return {
       added,
       said: added
@@ -165,9 +167,9 @@ const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<Sprint>) =>
     }
   }
   const why =
-    earlier.error instanceof NeighbourNotSaved
-      ? notSavedBeside(earlier.error)
-      : sentence(earlier.error.message)
+    cause.error instanceof NeighbourNotSaved
+      ? notSavedBeside(cause.error)
+      : sentence(cause.error.message)
   return {
     added,
     said: `${added ? `It was not added to ${target}` : `Its move to ${target} was not saved`}: ${why}`,

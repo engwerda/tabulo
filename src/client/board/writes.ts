@@ -570,7 +570,36 @@ const FINAL_REFUSALS: ReadonlySet<string | undefined> = new Set([
  */
 export type PlacementOutcome = FailedPlacement & {
   readonly earlier: EarlierFailure | undefined
+  /**
+   * The failure its notice tells as why `earlier` was not saved: `earlier`'s own, or once the
+   * server refused that one with `plan_changed` because Tabulo said the member's placement before
+   * it, by the same link, was not saved, that one's, back to the first that failed for another
+   * reason.
+   */
+  readonly cause: EarlierFailure | undefined
   readonly retry: IssuePlacement | undefined
+}
+
+/** Whether `error` is the server's refusal of a placement that found its issue elsewhere. */
+const isPlanChanged = (error: Error) =>
+  error instanceof RequestFailed && error.code === "plan_changed"
+
+/**
+ * The failure a notice tells as why `earlier` was not saved (`PlacementOutcome.cause`), with the
+ * writes that `failed`.
+ */
+const causeOf = (
+  earlier: EarlierFailure | undefined,
+  failed: ReadonlyMap<OrgWrite, Error>,
+): EarlierFailure | undefined => {
+  let cause = earlier
+  while (cause !== undefined && isPlanChanged(cause.error)) {
+    const before = cause.write.earlier
+    const error = before === undefined ? undefined : failed.get(before)
+    if (before === undefined || error === undefined || !notSaved(error)) break
+    cause = { write: before, error, notSaved: true }
+  }
+  return cause !== undefined && isPlanChanged(cause.error) ? earlier : cause
 }
 
 /**
@@ -585,8 +614,7 @@ const leftWhereItWas = (
   earlier: EarlierFailure | undefined,
   listed: (sprint: number) => boolean,
 ) => {
-  if (earlier === undefined || !earlier.notSaved) return false
-  if (earlier.error instanceof RequestFailed && earlier.error.code === "plan_changed") return false
+  if (earlier === undefined || !earlier.notSaved || isPlanChanged(earlier.error)) return false
   const from = earlier.write.fromSprint
   return (from !== null && !listed(from) ? null : from) !== write.fromSprint
 }
@@ -622,6 +650,7 @@ export const placementOutcome = (
     write,
     error,
     earlier,
+    cause: causeOf(earlier, failed),
     retry:
       failedRequestAs(error) === "notSaved" &&
       !FINAL_REFUSALS.has(code) &&

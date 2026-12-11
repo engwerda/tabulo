@@ -261,6 +261,39 @@ describe("placementFailedNotice", () => {
     })
   })
 
+  it("says why the first of a chain of placements was not saved, when the server refused the ones after it for that", () => {
+    // api#2 was New; the member added it to Sprint 1, then moved it to Sprint 2, then to Sprint 3.
+    const added = placing("new", 1)
+    const moved = placing(1, 2, [added])
+    const last = placing(2, 3, [added, moved])
+    expect([last.earlier, moved.earlier]).toEqual([moved, added])
+    const chain = (addedError: Error) =>
+      placementFailedNotice(
+        placementOutcome(
+          { write: last, error: planChanged },
+          new Map<OrgWrite, Error>([
+            [added, addedError],
+            [moved, planChanged],
+          ]),
+          NO_KEYS,
+          listed,
+        ),
+        SPRINTS,
+        listed,
+      )
+    expect(chain(forgejo)).toEqual({
+      tone: "warning",
+      title: { before: "Could not add ", issue, after: " to Sprint 3" },
+      detail: `The plan changed since it was loaded. It was not added to Sprint 1: Forgejo did not answer. ${readsAgain}`,
+    })
+    // The first may have been saved, so the move after it says only its own reason.
+    expect(chain(gateway)).toEqual({
+      tone: "warning",
+      title: { before: "Could not move ", issue, after: " to Sprint 3" },
+      detail: `Its move to Sprint 2 was not saved: The plan changed since it was loaded. ${readsAgain}`,
+    })
+  })
+
   it("offers Retry as made once the server found the issue elsewhere than the placement before it named", () => {
     expect(notice(forgejo, planChanged)).toEqual({
       tone: "error",

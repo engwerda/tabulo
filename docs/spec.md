@@ -668,7 +668,10 @@ silences the notice of the one before it: this one's reason first when the two d
 "Could not move api#2 to Sprint 2. The plan changed since it was loaded. Its move to Sprint 1 was
 not saved: Forgejo did not answer." When that one got no answer from Tabulo, the notice says it may
 not have been saved after the placement's own reason, such as "Forgejo did not answer. Its move to
-Sprint 1 may not have been saved."
+Sprint 1 may not have been saved." When the server refused that one because the member's placement
+before it was not saved, and so on, the notice names the first of them that failed for another
+reason, such as "Could not add api#1 to Sprint C. The plan changed since it was loaded. It was not
+added to Sprint A: Forgejo did not answer."
 Retry goes only once Tabulo said the placement was not saved. A placement that got no answer from
 Tabulo, as when a gateway lost the answer, may have been saved, and another member may have moved
 the issue back since, so the server would take it twice: its notice offers no Retry and says the

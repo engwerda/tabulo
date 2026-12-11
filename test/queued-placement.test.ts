@@ -233,6 +233,42 @@ const noticeOf = (
   )
 }
 
+describe("the last of three placements of an issue made at once", () => {
+  it("says the first was not added because Forgejo did not answer, once the server refused the two after it, and offers no Retry", async () => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    const c = await addSprint(post, { name: "Sprint C" })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    const put = (toSprint: number) =>
+      client.place("default", { key: "acme/api#1", toSprint, target: BOTTOM })
+    const first = put(a.id)
+    const second = put(b.id)
+    const last = put(c.id)
+    const firstEnded = await client.fail()
+    const secondEnded = await client.step()
+    expect(secondEnded).toMatchObject(PLAN_CHANGED)
+    const lastEnded = await client.step()
+    expect(lastEnded).toMatchObject(PLAN_CHANGED)
+
+    expect(
+      noticeOf(client, last, lastEnded, [
+        [first, firstEnded],
+        [second, secondEnded],
+      ]),
+    ).toEqual({
+      tone: "warning",
+      title: { before: "Could not add ", issue: { repo: "api", number: 1 }, after: " to Sprint C" },
+      detail:
+        "The plan changed since it was loaded. It was not added to Sprint A: Forgejo did not answer. The plan reads itself again to show it as it is now.",
+    })
+    expect(client.retry(last)).toBeNull()
+    expect(await storedList(1)).toBeUndefined()
+    await showsServer(client)
+  })
+})
+
 describe("a placement saved with its answer lost", () => {
   for (const fromBacklog of [false, true]) {
     it(`offers no Retry, says the move could not be confirmed, and leaves another member's return of the issue to ${fromBacklog ? "the backlog" : "the sprint it came from"}`, async () => {
