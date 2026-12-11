@@ -944,6 +944,37 @@ describe("sprints on the Plan page", () => {
     })
   })
 
+  it("finds the issues a drop names as it is told, as the server does, a closed one only in a sprint whose plan lists it", () => {
+    const into = (afterKey: string, toSprint: number | null): Placement => ({
+      key: "acme/api#3",
+      toSprint,
+      target: { _tag: "Between", afterKey, beforeKey: null },
+    })
+    // web#9 is in sprint 1, of a repository the plan does not list; #8 closed before the window
+    // of the plan's closed issues, and #6, in the backlog, closed within it.
+    const web: PlanItem = {
+      ...item(9, planned("a05", { sprint: 1 })),
+      key: "acme/web#9",
+      repo: "web",
+    }
+    const old = { ...closed(8, planned("a06", { sprint: 1 })), closedAt: "2026-10-01T09:00:00Z" }
+    const shown = new Map<string, PlanItem>(
+      [...sprinted.items, web, old, closed(6, planned("a35"))].map((each) => [each.key, each]),
+    )
+    const find = (key: string) => shown.get(key)
+
+    expect(resolvePlace(sprinted, into("acme/web#9", 1))).toBeUndefined()
+    expect(resolvePlace(sprinted, into("acme/web#9", 1), find)).toEqual({
+      key: "acme/api#3",
+      afterKey: "acme/web#9",
+      beforeKey: null,
+    })
+    expect(resolvePlace(sprinted, into("acme/api#7", 1), find)).toEqual(place(3, 7, null))
+    expect(resolvePlace(sprinted, into("acme/api#8", 1), find)).toBeUndefined()
+    expect(resolvePlace(sprinted, into("acme/api#6", null), find)).toBeUndefined()
+    expect(resolvePlace(sprinted, into("acme/web#9", 2), find)).toBeUndefined()
+  })
+
   it("lists a closed card a board answers only in a sprint of the plan's board", () => {
     const card = (sprintId: number | null) => closed(3, planned("a3", { sprint: sprintId }))
 

@@ -275,22 +275,35 @@ export const replaceItem = (plan: Plan, key: string, change: (item: PlanItem) =>
 const withItemPlan = (plan: Plan, key: string, itemPlan: CardPlan | null): Plan =>
   replaceItem(plan, key, (item) => ({ ...item, plan: itemPlan }))
 
+/** How a placement finds an issue it names as a neighbour, by key. */
+type FindIssue = (key: string) => PlanItem | undefined
+
 /**
  * The issue's plan after a placement in the list of `toSprint`, ranked by `optimisticRank` among
- * the plans the page has. Undefined when the placement does not fit `plan`, as the server then
- * answers 409: an issue the plan does not list, a neighbour outside the target list, or no rank
- * that fits.
+ * the plans the page has, with the neighbours it names as `find` has them. Undefined when the
+ * placement does not fit `plan`, as the server then answers 409: an issue the plan does not list,
+ * a neighbour outside the target list, or no rank that fits. As the server, it takes a neighbour
+ * that is closed only in a sprint, and only when the plan lists it (`listedSince`).
  */
 const placedItemPlan = (
   plan: Plan,
   place: PlannedPlace,
   toSprint: number | null,
+  find: FindIssue,
 ): CardPlan | undefined => {
   const moved = plan.items.find((item) => item.key === place.key)
   if (moved === undefined) return undefined
   const others = plan.items.filter(isPlanned).filter((item) => item.key !== place.key)
-  const neighbour = (key: string | null) =>
-    key === null ? null : others.find((item) => item.key === key && item.plan.sprint === toSprint)
+  const neighbour = (key: string | null) => {
+    if (key === null) return null
+    const item = key === place.key ? undefined : find(key)
+    return item !== undefined &&
+      isPlanned(item) &&
+      item.plan.sprint === toSprint &&
+      (item.state === "open" || (toSprint !== null && listedSince(item, plan.closedSince)))
+      ? item
+      : undefined
+  }
   const after = neighbour(place.afterKey)
   const before = neighbour(place.beforeKey)
   if (after === undefined || before === undefined) return undefined
@@ -319,13 +332,14 @@ export const takesPlacement = (plan: Pick<Plan, "sprints">, sprint: number | nul
 
 /**
  * The neighbours a placement names in `plan`: an end of its target list without the issue itself,
- * or the issues the member saw around a drop. Undefined when the placement does not fit `plan`, as
- * when a neighbour went back to New because a placement made before it failed, or its sprint is
- * gone or still on its way.
+ * or the issues the member saw around a drop, as `find` has them, which looks them up in `plan`
+ * unless given. Undefined when the placement does not fit `plan`, as when a neighbour went back to
+ * New because a placement made before it failed, or its sprint is gone or still on its way.
  */
 export const resolvePlace = (
   plan: Plan,
   { key, toSprint, target }: Placement,
+  find: FindIssue = (named) => plan.items.find((item) => item.key === named),
 ): PlannedPlace | undefined => {
   if (!takesPlacement(plan, toSprint)) return undefined
   const others = () => listOf(plan.items, toSprint).filter((item) => item.key !== key)
@@ -335,7 +349,7 @@ export const resolvePlace = (
       : target.end === "top"
         ? { key, afterKey: null, beforeKey: others()[0]?.key ?? null }
         : { key, afterKey: others().at(-1)?.key ?? null, beforeKey: null }
-  return placedItemPlan(plan, place, toSprint) === undefined ? undefined : place
+  return placedItemPlan(plan, place, toSprint, find) === undefined ? undefined : place
 }
 
 /** The plan with the server's answer to a placement. */

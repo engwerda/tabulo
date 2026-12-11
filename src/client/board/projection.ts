@@ -384,17 +384,22 @@ const placePlan = (
 }
 
 /**
- * A placement, with its neighbours as the plan it was made on shows them so far, ranked among
- * every plan, and its plan placed on every plan and board as the server's answer will be
- * (`placePlan`). `made` is the placement as the member made it, which ranked the issue there. It
- * names the list the issue is in, so one from another list than the issue is in so far shows
- * nowhere: the server refuses it, as it refuses one of an issue that is closed so far, which a
- * Retry may still name.
+ * A placement, with an end of its list as the plan it was made on shows it so far and the
+ * neighbours it names as the pages show them, ranked among every plan, and its plan placed on every
+ * plan and board as the server's answer will be (`placePlan`). The server checks only that each
+ * neighbour is in the list the issue goes to, whatever board reads its repository, so a drop beside
+ * an issue of a repository the board no longer reads goes too. `made` is the placement as the
+ * member made it, which ranked the issue there. It names the list the issue is in, so one from
+ * another list than the issue is in so far on the plan it was made on shows nowhere: the server
+ * refuses it, as it refuses one of an issue that is closed so far, which a Retry may still name.
  */
 const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWrite) => {
   const { plans, cards, lists } = projecting
   const madeOn = lists.get(write.board)
-  const place = madeOn === undefined ? undefined : resolvePlace(madeOn, write.placement)
+  const place =
+    madeOn === undefined
+      ? undefined
+      : resolvePlace(madeOn, write.placement, (key) => cards.get(key))
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
   if (place === undefined || item === undefined || item.state === "closed") return
   if ((item.plan?.sprint ?? null) !== write.fromSprint) return

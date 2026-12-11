@@ -738,8 +738,10 @@ that was not saved changes nothing, and the page keeps no copy of where an issue
 whose failure says nothing of whether it was saved reads the boards and plans again before the next
 write, as a sprint write does. The page shows
 a placement only while it has the issue in the list the placement names and the issues around the
-drop where the member saw them. Once a write fails, the page no longer shows the writes made on top
-of it, so a Retry or a drop made then goes from where the server has the issue.
+drop where the member saw them. The server checks only that those issues are in the drop's list, so
+the page finds them among every issue it shows, and a drop beside an issue of a repository the board
+no longer reads still shows. Once a write fails, the page no longer shows the writes made on top of
+it, so a Retry or a drop made then goes from where the server has the issue.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.

@@ -9,7 +9,7 @@ import {
 } from "../src/client/board/writes.ts"
 import { placementFailedNotice } from "../src/client/plan/place-notices.ts"
 import { sprintFailedNotice } from "../src/client/plan/plan-view.ts"
-import type { Plan, Sprint } from "../src/shared/api.ts"
+import type { Plan, SavedBoard, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { tabulo } from "./harness.ts"
 import { type OrgClient, orgClient, type Settled } from "./org-client.ts"
@@ -373,6 +373,77 @@ describe("a placement after the member's placement of its issue whose outcome th
     expect(client.queued()).toEqual([])
     expect(listOf(await client.fetchPlan("default"), key)).toBeUndefined()
     await showsServer(client)
+  })
+})
+
+describe("a drop beside an issue of a repository a settings save took off the board since", () => {
+  it("shows in the sprint once a read brings those settings, and the member's next move goes from there", async () => {
+    const { post, cookies, forgejo } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const created = await post("/api/boards", {
+      org: "acme",
+      name: "Delivery",
+      repos: ["api", "web"],
+    })
+    const { board } = (await created.json()) as { board: SavedBoard }
+    const a = await addSprint(post, { name: "Sprint A", board: board.id })
+    const b = await addSprint(post, { name: "Sprint B", board: board.id })
+    for (const [repo, number] of [
+      ["web", 9],
+      ["api", 1],
+    ] as const) {
+      const placed = await post(
+        "/api/plan/place",
+        sprintPlacement(repo, number, a.id, { board: board.id }),
+      )
+      expect(placed.status).toBe(200)
+    }
+    await client.readPlan("default")
+    await client.readPlan(board.id)
+    const key = "acme/api#2"
+    const shownIn = () => listOf(client.views().plans.get(board.id), key)
+    client.changeSprint(board.id, b.id, "SprintStart")
+    const drop = client.place(board.id, {
+      key,
+      toSprint: a.id,
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+    })
+    expect(shownIn()).toBe(a.id)
+    // grace takes web off Delivery, and the plan reads itself again after the start's lost answer.
+    const saved = await post(
+      "/api/boards/update",
+      {
+        org: "acme",
+        board: board.id,
+        version: board.version,
+        name: board.name,
+        repos: ["api"],
+        columns: [],
+        hidden: [],
+        dropUnreadable: false,
+      },
+      cookies.grace,
+    )
+    expect(saved.status).toBe(200)
+    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+    expect(client.views().plans.get(board.id)?.board.repos).toEqual(["api"])
+    expect(shownIn()).toBe(a.id)
+
+    const onward = client.place(board.id, {
+      key,
+      toSprint: b.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    expect(onward.fromSprint).toBe(a.id)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.slice(-2).map(({ body }) => body)).toEqual([
+      expect.objectContaining({ fromSprint: null, toSprint: a.id, place: drop.placement.target }),
+      expect.objectContaining({ fromSprint: a.id, toSprint: b.id }),
+    ])
+    const server = await client.fetchPlan(board.id)
+    expect(listOf(server, key)).toBe(b.id)
+    expect(listsOf(client.views().plans.get(board.id))).toEqual(listsOf(server))
   })
 })
 
