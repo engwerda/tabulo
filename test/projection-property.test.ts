@@ -554,6 +554,10 @@ const SPRINT_SEEDS = [
   1572762068,
   // A board deletion whose 404 refetch, unawaited, landed in the next event's projection.
   760699936,
+  // A placement to the top of the backlog whose rank rests on an earlier one that someone else's
+  // unread change put elsewhere, and a move on another board, made after it, of an issue into the
+  // backlog by ranks, so the page showed that issue above it where the server has it below.
+  477620897,
 ]
 
 /**
@@ -1253,6 +1257,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     }
   }
 
+  /** The key of the issue a write writes, under the one the server gave a new issue. */
+  const keyOf = (write: OrgWrite) => saved.get(writtenKey(write)) ?? writtenKey(write)
+
   /**
    * Whether `key` is the issue of a write, on its way when `write` was made, that ended without
    * being saved or was saved without its place, so `write` saw it where it is not. A drop that
@@ -1277,40 +1284,65 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     )
 
   /**
+   * Whether `end`, a write to an end on its way when `write` was made, got a rank the page `write`
+   * was made on could not know: the server ranks it beside the end of its own list as it has it, a
+   * column of its board or the backlog of its plan, and a write made before it, still on its way
+   * then, ended without being saved or was saved without its place, so that end was another issue
+   * than the page showed, or was a write to an end that landed elsewhere, so that end had another
+   * rank. A write to an end where neither the page nor the server had another planned issue kept
+   * its issue's rank, so where the page showed the issue rests on the writes before it, not on an
+   * end.
+   */
+  const endRankUnknown = (write: OrgWrite, end: OrgWrite) => {
+    if (end._tag === "Points") return false
+    // A new issue goes to the top of its column.
+    const target =
+      end._tag === "Move" ? end.cardMove.target : end._tag === "Place" ? end.placement.target : null
+    if (target !== null && target._tag !== "End") return false
+    // With no other planned issue at that end on the page or on the server, the issue kept the
+    // rank the writes before it gave it, which the checks of those writes cover.
+    if (endsWhenMade.get(write)?.get(end) === null && endFound.get(end) === null) return false
+    const ahead = aheadOf.get(write) ?? []
+    return (aheadOf.get(end) ?? []).some(
+      (earlier) =>
+        ahead.includes(earlier) &&
+        (rejected.has(earlier) || unplaced.has(earlier) || endedElsewhere.has(earlier)),
+    )
+  }
+
+  /**
    * Whether `key` is the issue of a write to an end, on its way when `write` was made, whose rank
-   * the page `write` was made on could not know: the server ranks it beside the end of its own list
-   * as it has it, a column of its board or the backlog of its plan, and a write made before it,
-   * still on its way then, ended without being saved or was saved without its place, so that end
-   * was another issue than the page showed, or was a write to an end that landed elsewhere, so that
-   * end had another rank. The end of its own list holds it alike; every other list, as a plan for a
-   * new issue or a move to a column's top, shows it among other lists' issues by that rank. A write
-   * to an end where neither the page nor the server had another planned issue kept its issue's rank,
-   * so where the page showed the issue rests on the writes before it, not on an end.
+   * the page `write` was made on could not know (`endRankUnknown`). The end of its own list holds
+   * it alike; every other list, as a plan for a new issue or a move to a column's top, shows it
+   * among other lists' issues by that rank.
    */
   const endUnknown = (write: OrgWrite, key: string) => {
     const view = seenAt.get(write)?.view
-    const ahead = aheadOf.get(write) ?? []
-    return ahead.some((end) => {
-      if (end._tag === "Points" || (saved.get(writtenKey(end)) ?? writtenKey(end)) !== key) {
-        return false
-      }
-      // A new issue goes to the top of its column.
-      const target =
-        end._tag === "Move"
-          ? end.cardMove.target
-          : end._tag === "Place"
-            ? end.placement.target
-            : null
-      if (target !== null && target._tag !== "End") return false
+    return (aheadOf.get(write) ?? []).some((end) => {
+      if (end._tag === "Points" || keyOf(end) !== key) return false
       const own = end._tag === "Place" ? "plan" : "board"
       if (view?.kind === own && view.board === end.board) return false
-      // With no other planned issue at that end on the page or on the server, the issue kept the
-      // rank the writes before it gave it, which the checks of those writes cover.
-      if (endsWhenMade.get(write)?.get(end) === null && endFound.get(end) === null) return false
-      return (aheadOf.get(end) ?? []).some(
-        (earlier) =>
-          ahead.includes(earlier) &&
-          (rejected.has(earlier) || unplaced.has(earlier) || endedElsewhere.has(earlier)),
+      return endRankUnknown(write, end)
+    })
+  }
+
+  /**
+   * Whether the page could not know on which side of `named`, an issue `write` was dropped beside,
+   * it showed `seen`: a write to an end of one of them, on its way when `write` was made, got a
+   * rank the page could not know (`endRankUnknown`), and a write of the other, made after that one
+   * and also on its way then, ranked it among issues by their ranks, as a move on another board
+   * does. The end of its own list holds the first alike, but not at the rank the second was ranked
+   * against.
+   */
+  const rankedAgainstUnknownEnd = (write: OrgWrite, seen: string, named: string) => {
+    const ahead = aheadOf.get(write) ?? []
+    return ahead.some((end) => {
+      const key = keyOf(end)
+      const other = key === seen ? named : key === named ? seen : undefined
+      return (
+        other !== undefined &&
+        endRankUnknown(write, end) &&
+        ahead.some((later) => keyOf(later) === other && (aheadOf.get(later) ?? []).includes(end))
       )
     })
   }
@@ -1328,7 +1360,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     endUnknown(write, key) ||
     (aheadOf.get(write) ?? []).some(
       (earlier) =>
-        (saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) === key &&
+        keyOf(earlier) === key &&
         besideOf(earlier).some(
           (each) => each !== null && placeUnknown(earlier, saved.get(each) ?? each),
         ),
@@ -1622,11 +1654,12 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * beside the issues it names, so it stays on the side the member saw of every issue they saw
    * around it, unless the run explains why the page showed that issue where the server does not
    * have it: the client could not know its place (`placeUnknown`), or its own write made before the
-   * drop failed or was saved without its place. A drop the client sent beside such an issue lands
-   * where the member saw it only when a later write of the issue put it back there, so this judges
-   * which drops the client may send. Where the client could not know where a neighbour the drop
-   * names is, or the page showed a Retry nowhere, only `expectBesideNamed` judges it. A write to an
-   * end, or an estimate, is checked against the issues directly around it.
+   * drop failed or was saved without its place, or the page could not know on which side of an
+   * issue the drop names it was (`rankedAgainstUnknownEnd`). A drop the client sent beside such an
+   * issue lands where the member saw it only when a later write of the issue put it back there, so
+   * this judges which drops the client may send. Where the client could not know where a neighbour
+   * the drop names is, or the page showed a Retry nowhere, only `expectBesideNamed` judges it. A
+   * write to an end, or an estimate, is checked against the issues directly around it.
    */
   /**
    * Whether the server has `key` in a sprint whose deletion by the member was on its way when they
@@ -1677,6 +1710,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         if (
           placeUnknown(write, neighbour) ||
           notSavedAhead(write, neighbour) ||
+          named.some((each) => rankedAgainstUnknownEnd(write, neighbour, each)) ||
           !order.includes(neighbour)
         ) {
           continue
