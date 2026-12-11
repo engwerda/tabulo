@@ -625,8 +625,8 @@ export const dayRange = (sprint: Pick<Sprint, "startsOn" | "endsOn">, today: str
 }
 
 /**
- * The first day of a sprint that has not come by `today`, as Start asks about it before it starts the
- * sprint early, with the year only when it is not `today`'s; undefined once that day has come.
+ * The first day of a sprint that has not come by `today`, as Start asks about it before it starts
+ * the sprint early, with the year only when it is not `today`'s; undefined once that day has come.
  */
 export const startsLater = (sprint: Pick<Sprint, "startsOn">, today: string) =>
   sprint.startsOn <= today

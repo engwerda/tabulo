@@ -670,7 +670,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   /**
    * Lets the next write go, and makes the request it sends, if it sends one, answer Tabulo's 502
-   * without reaching the worker, as when Forgejo does not answer: the client knows it was not saved.
+   * without reaching the worker, as when Forgejo does not answer: the client knows it was not
+   * saved.
    */
   const fail = () => endAs("forgejo")
   /**
@@ -679,8 +680,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    */
   const failAtGateway = () => endAs("gateway")
   /**
-   * Lets the next write go to the worker, and replaces the worker's answer with a gateway's 502 that
-   * carries a code of the gateway's own: the client cannot tell whether it was saved.
+   * Lets the next write go to the worker, and replaces the worker's answer with a gateway's 502
+   * that carries a code of the gateway's own: the client cannot tell whether it was saved.
    */
   const lose = () => endAs("lost")
   /**

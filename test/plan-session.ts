@@ -197,7 +197,9 @@ export const addSprint = async (
   return ((await response.json()) as { sprint: Sprint }).sprint
 }
 
-/** A placement of `repo#number` into `toSprint`, at the bottom of it unless `fields` say otherwise. */
+/**
+ * A placement of `repo#number` into `toSprint`, at the bottom of it unless `fields` say otherwise.
+ */
 export const sprintPlacement = (
   repo: string,
   number: number,

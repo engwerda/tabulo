@@ -70,8 +70,8 @@ const unsavedStatus = new Map<string, number>(Object.entries(UNSAVED_ERRORS))
 /**
  * What a plan or sprint write's failed request says of whether the server saved it. Not saved: a
  * refusal below 500, or one of Tabulo's own errors that it answers before the write's one D1 write
- * (`UNSAVED_ERRORS`). Unknown: anything else, as a network error or a gateway's answer, whatever its
- * code, which may come after the server saved the write.
+ * (`UNSAVED_ERRORS`). Unknown: anything else, as a network error or a gateway's answer, whatever
+ * its code, which may come after the server saved the write.
  */
 export const failedRequestAs = (error: unknown): "notSaved" | "unknown" => {
   if (!(error instanceof RequestFailed)) return "unknown"

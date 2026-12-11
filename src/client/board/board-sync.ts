@@ -480,11 +480,11 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
 }
 
 /**
- * Sends a placement or sprint write with `send`. When it fails in a way that does not say the server
- * did not save it (`failedRequestAs`), as offline or on a gateway's error, the server may have saved
- * it, so the boards and plans are read again (`readBoardsAgain`) before the write queued behind it
- * starts, and the pages show what the server has. A read that fails leaves its board or plan as it
- * was, and the queue goes on.
+ * Sends a placement or sprint write with `send`. When it fails in a way that does not say the
+ * server did not save it (`failedRequestAs`), as offline or on a gateway's error, the server may
+ * have saved it, so the boards and plans are read again (`readBoardsAgain`) before the write queued
+ * behind it starts, and the pages show what the server has. A read that fails leaves its board or
+ * plan as it was, and the queue goes on.
  */
 const readAgainUnlessNotSaved = async <A>(
   queryClient: QueryClient,

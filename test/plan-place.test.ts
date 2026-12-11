@@ -503,7 +503,8 @@ describe("POST /api/plan/place into a sprint", () => {
     const sprint = await addSprint(post, { board: apiOnly, name: "API sprint" })
     const before = await storedRows()
 
-    // The unchanged default board, which the placement names, reads acme/web; the sprint's does not.
+    // The unchanged default board, which the placement names, reads acme/web; the sprint's board
+    // does not.
     const response = await place("web", 9, { toSprint: sprint.id })
 
     expect(response.status).toBe(400)

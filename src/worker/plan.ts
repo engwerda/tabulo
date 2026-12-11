@@ -236,7 +236,9 @@ const openSprint = (org: string, id: SprintId) =>
         : Effect.succeed(sprint),
   )
 
-/** Since when the plan of `sprint`'s board lists its sprints' closed issues (`sprintWindowStart`). */
+/**
+ * Since when the plan of `sprint`'s board lists its sprints' closed issues (`sprintWindowStart`).
+ */
 const sprintListedSince = (org: string, sprint: SprintRecord) =>
   sprint.state === "active"
     ? sprintWindowStart(sprint)

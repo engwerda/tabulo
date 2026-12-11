@@ -101,9 +101,9 @@ export type PlannedList =
  * `moved`: in a column, the issues the board shows there, those closed within the Done window in
  * Done, whatever their sprint; in the backlog, the open issues whose plan is in no sprint; in a
  * sprint, its open issues and those closed since the list's `closedSince`, as the board's plan
- * lists them. Null when the list has no planned issue. A repository of the board whose listing fails or
- * is cut short answers BoardReadFailed, since the end may be among its issues; repositories the
- * user cannot read do not count.
+ * lists them. Null when the list has no planned issue. A repository of the board whose listing
+ * fails or is cut short answers BoardReadFailed, since the end may be among its issues;
+ * repositories the user cannot read do not count.
  */
 export const plannedEnd = (
   token: AccessToken,

@@ -2847,8 +2847,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
                 : roll < 69
                   ? "fail"
                   : "refuse"
-        // In the lost seeds, a placement's or sprint write's request often ends at a gateway: before
-        // the server, or after it, with the server's answer lost.
+        // In the lost seeds, a placement's or sprint write's request often ends at a gateway:
+        // before the server, or after it, with the server's answer lost.
         const lostHow =
           rolls === "lost" && (sprint || write?._tag === "Place")
             ? ([undefined, "gateway", "lose", "lose"] as const)[random(4)]
