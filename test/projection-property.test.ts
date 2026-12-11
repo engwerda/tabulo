@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers"
 import type { QueryClient } from "@tanstack/react-query"
 import { beforeAll, describe, expect, it, vi } from "vitest"
-import { RequestFailed } from "../src/client/api.ts"
+import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { orgQueue, orgReads } from "../src/client/board/board-sync.ts"
 import {
   boardQueryKey,
@@ -546,6 +546,27 @@ const SPRINT_SEEDS = [
   // A Retry into a sprint that the member's deletion, saved after the failed placement and before
   // the Retry, removed, which the page no longer offers.
   74420986,
+  // A plan read lands while the member writes and is the first to list the issues of a repository
+  // that a board's settings took on since its own read, so a move on its way to the top of a column
+  // there finds the end the server will, and its issue takes another place in its sprint.
+  1572762068,
+]
+
+/**
+ * Seeds that plan sprints as the sprint seeds do, and whose placements and sprint writes often end
+ * at a gateway: before they reach the server, or after it saved or refused them, with an answer of
+ * the gateway's own in place of the server's.
+ */
+const LOST_SEEDS = [
+  ...Array.from({ length: 8 }, (_, index) => index * 7919 + 4099),
+  // The read after a lost placement brings someone else's settings, which take the repository of
+  // an issue that a board move on its way was dropped beside off that board; the server takes the
+  // move all the same.
+  1201029128,
+  // A board whose settings someone else saved unread puts a move at the top of a column elsewhere
+  // than the page showed, and with it a placement to the top of a sprint that a deletion on its
+  // way since returns to the backlog, which was ranked beside it.
+  373787489,
 ]
 
 /**
@@ -553,8 +574,22 @@ const SPRINT_SEEDS = [
  * estimates, then writing an issue again, then moving it to a lone end. Each adds rolls of its own
  * at the top, so the seeds of a narrower range keep their events.
  */
-const ROLLS = { moves: 112, estimates: 128, again: 144, ends: 152, sprints: 200 } as const
+const ROLLS = {
+  moves: 112,
+  estimates: 128,
+  again: 144,
+  ends: 152,
+  sprints: 200,
+  lost: 200,
+} as const
 type Rolls = keyof typeof ROLLS
+
+/**
+ * How a write's turn ends: as the server answers it, failed with Tabulo's 502, refused by the
+ * server's plan store, failed at a gateway before the server, or saved or refused by the server
+ * with its answer lost at a gateway.
+ */
+type Ending = "step" | "fail" | "refuse" | "gateway" | "lose"
 
 /** The rolls that make an event of a kind happen, for the events that follow another. */
 const ROLL = {
@@ -623,6 +658,7 @@ type EventKind =
   | "sprint saved"
   | "sprint refused"
   | "retry offers none"
+  | "lost"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -910,7 +946,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       }
     }
   }
-  if (rolls === "sprints") {
+  if (rolls === "sprints" || rolls === "lost") {
     // The default board and the first other one start with sprints, the first often active, each
     // with some of the board's planned issues.
     for (const board of boards.slice(0, 2)) {
@@ -1048,6 +1084,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const cardSavedAt = new Map<string, number>()
   /** The writes that ended without being saved, and those saved without their place. */
   const rejected = new Set<OrgWrite>()
+  /**
+   * The writes whose answer a gateway lost after the server saved or refused them, which the client
+   * took as failed: it may have read the plans again, and offer Retry.
+   */
+  const lost = new Set<OrgWrite>()
   const unplaced = new Set<OrgWrite>()
   /** The sprint deletions on their way when each write was made, and those that were not saved. */
   const sprintDeletesAhead = new Map<OrgWrite, ReadonlyArray<SprintWrite>>()
@@ -1293,6 +1334,16 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /**
+   * Whether `write` is a Retry of a placement whose answer a gateway lost, or of one made while
+   * such a placement of its issue was on its way: the server may have saved that placement, so the
+   * Retry may name a list the server took the issue out of.
+   */
+  const afterLost = (write: OrgWrite) => {
+    const origin = retryOf.get(write)
+    return origin?._tag === "Place" && [origin, ...origin.earlier].some((each) => lost.has(each))
+  }
+
+  /**
    * Whether `write` is a Retry of a placement into or out of a sprint that a deletion of the
    * member's, on its way when the member clicked Retry, removed: Retry goes from and to the lists
    * the failed write named, so the server refuses it once that sprint is gone.
@@ -1344,7 +1395,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
 
   /**
    * The issue each write to an end among `ahead` was ranked beside on its own list, as the page
-   * ranks it now: on the board or plan it was made on, with the writes up to it (`besideEnd`).
+   * ranks it now: on the board or plan it was made on, with the writes up to it (`besideEnd`), and
+   * the settings saves and sprint writes made before it, so a sprint deleted after it holds it.
    */
   const endsRanked = (ahead: ReadonlyArray<OrgWrite>) => {
     const reads = orgReads(client.queryClient, "acme")
@@ -1357,9 +1409,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       const upTo = {
         ...queue,
         pending: queue.pending.slice(0, index + 1),
-        changing: queue.changing.filter(
-          (change) => change._tag !== "Settings" || change.after <= index,
-        ),
+        changing: queue.changing.filter((change) => change.after <= index),
       }
       ends.set(end, besideEnd(project(reads, upTo), end, side))
     }
@@ -1715,34 +1765,48 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     }
   }
 
+  /** Lets the next write go, ending as `how` says. */
+  const endAs = (how: Ending) =>
+    how === "fail"
+      ? client.fail()
+      : how === "gateway"
+        ? client.failAtGateway()
+        : how === "lose"
+          ? client.lose()
+          : client.step()
+
+  /** What the server answered the request of the write that just ended, when a gateway lost it. */
+  const lostAnswerOf = (how: Ending) => (how === "lose" ? client.lostAnswers.at(-1) : undefined)
+
   /**
    * The turn of a sprint write. Only a delete moves issues, back to the backlog; a write the server
    * refuses changes nothing.
    */
-  const sprintTurn = async (write: SprintWrite, how: "step" | "fail" | "refuse") => {
-    const settled = how === "fail" ? await client.fail() : await client.step()
+  const sprintTurn = async (write: SprintWrite, how: Ending) => {
+    const settled = await endAs(how)
     const outcome =
       settled.status === "fulfilled"
         ? "saved"
         : ((settled.reason as RequestFailed).code ?? "failed")
     ended.push(`${write._tag} ${outcome}`)
-    count(settled.status === "fulfilled" ? "sprint saved" : "sprint refused")
-    if (settled.status === "rejected" && write._tag === "SprintDelete") {
-      sprintDeletesRejected.add(write)
-    }
+    // The server saved it, whatever answer reached the client.
+    const savedThere = settled.status === "fulfilled" || lostAnswerOf(how)?.status === 200
+    count(savedThere ? "sprint saved" : "sprint refused")
+    if (how === "lose") count("lost")
+    if (!savedThere && write._tag === "SprintDelete") sprintDeletesRejected.add(write)
     noteSprints()
+    // A write whose answer says nothing of whether it was saved reads every plan again, which
+    // brings what someone else changed too.
+    const unknown = settled.status === "rejected" && failedRequestAs(settled.reason) === "unknown"
     return {
       settled,
-      except: write._tag === "SprintDelete" ? null : new Set<string>(),
+      except: write._tag === "SprintDelete" || unknown ? null : new Set<string>(),
     }
   }
 
   /** The turn of a settings save or a board deletion, which changes what the board shows. */
-  const settingsTurn = async (
-    request: UpdateBoardRequest | DeleteBoardRequest,
-    how: "step" | "fail" | "refuse",
-  ) => {
-    const settled = how === "fail" ? await client.fail() : await client.step()
+  const settingsTurn = async (request: UpdateBoardRequest | DeleteBoardRequest, how: Ending) => {
+    const settled = await endAs(how)
     settingsAt.set(request.board, event)
     settingsChanged.add(request.board)
     const outcome =
@@ -1759,7 +1823,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return { settled, except: null }
   }
 
-  const endTurn = async (how: "step" | "fail" | "refuse") => {
+  const endTurn = async (how: Ending) => {
     const next = client.queued()[0] as
       | OrgWrite
       | UpdateBoardRequest
@@ -1811,7 +1875,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     // The server stores an estimate whatever the plan holds, so only a placement's or move's plan
     // can be refused.
     if (how === "refuse" && write._tag !== "Points") d1.arm()
-    const settled = how === "fail" ? await client.fail() : await client.step()
+    const settled = await endAs(how)
     d1.disarm()
     listingFor = null
     failingListing = null
@@ -1820,6 +1884,30 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         ? `${write._tag} ${fullySaved(settled) ? "saved" : "unplaced"}`
         : `${write._tag} ${(settled.reason as Partial<RequestFailed>).code ?? (settled.reason as Error).name}`,
     )
+    // The server saved or refused a write whose answer a gateway lost as its own answer says, which
+    // the checks below judge. The client took it as failed: it read the plans again, and its notice
+    // may offer Retry.
+    const lostAnswer = client.sent.length > sentBefore ? lostAnswerOf(how) : undefined
+    const judged: Settled =
+      lostAnswer === undefined
+        ? settled
+        : lostAnswer.status === 200
+          ? { status: "fulfilled", value: lostAnswer.json }
+          : {
+              status: "rejected",
+              reason: new RequestFailed(
+                lostAnswer.json.error ?? "",
+                lostAnswer.status,
+                lostAnswer.json.code,
+              ),
+            }
+    if (lostAnswer !== undefined) {
+      count("lost")
+      lost.add(write)
+      rejected.add(write)
+      if (write._tag !== "Create") failedWrites.push(write)
+      if (random(2) === 0) followUps.push(ROLL.retry)
+    }
     const reason = settled.status === "rejected" ? settled.reason : undefined
     expect(reason instanceof MoveSkipped, `${label}: skipped`).toBe(afterFailedMove)
     if (reason instanceof NeighbourNotSaved) expectRefusedBeside(write, reason, label)
@@ -1830,16 +1918,16 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         client.sent.length + client.failedRequests.length,
         `${label}: sent although its lists differ`,
       ).toBe(sentBefore + failedBefore + 1)
-      expect(settled.status, `${label}: refused, its lists differ`).toBe("rejected")
+      expect(judged.status, `${label}: refused, its lists differ`).toBe("rejected")
     }
-    const created = createdKey(settled)
-    if (settled.status === "rejected") {
+    const created = createdKey(judged)
+    if (judged.status === "rejected") {
       rejected.add(write)
-      if (skipped(settled.reason)) {
+      if (skipped(judged.reason)) {
         count("skipped")
         return { settled, except: null }
       }
-      const { reason } = settled
+      const { reason } = judged
       expect(reason, label).toBeInstanceOf(RequestFailed)
       const failure = reason as RequestFailed
       if (client.failedRequests.length > failedBefore) {
@@ -1913,6 +2001,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             movedSinceDrop(write, named) ||
             movedSinceUndone(write) ||
             sprintGoneSinceDrop(write) ||
+            afterLost(write) ||
             differ ||
             (aheadOf.get(write) ?? []).some(
               (earlier) =>
@@ -1925,7 +2014,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       }
       return { settled, except: null }
     }
-    if (!fullySaved(settled)) {
+    if (!fullySaved(judged)) {
       unplaced.add(write)
       count("place refused")
       // It moved its issue all the same, in Forgejo.
@@ -1999,7 +2088,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     }
     const undone = undoOf.get(write)
     if (undone !== undefined && !besideChanged) await expectUndone(undone, writtenKey(write))
-    const value = settled.value as Partial<MoveCardResult> & {
+    const value = judged.value as Partial<MoveCardResult> & {
       readonly request?: { readonly fromColumn: string; readonly toColumn: string }
     }
     if (write._tag === "Move" && was !== undefined && value.was !== undefined) {
@@ -2021,6 +2110,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     // It lands beside that issue as the server has it, and so do the writes on their way beside it.
     // So does a write whose board's settings the pages did not know: they may have shown it
     // nowhere, as by settings that do not take it, and so every write on its way beside it.
+    // The client read the boards and plans again after a lost answer, which brings what someone
+    // else changed too.
+    if (lostAnswer !== undefined) return { settled, except: null }
     return {
       settled,
       except: new Set(
@@ -2524,13 +2616,15 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const brought = () => {
       // A write on its way beside an issue someone else changed shows where the server will put
       // it once a read brings the change. So does a write to an end of a list, and every write
-      // after it, once a read lists there issues of the repository the member gained access to,
-      // one of which may be that end now, or brings settings of its board that someone else
-      // saved, since the server finds the end among the issues the board shows by those.
+      // after it, once a read lists there issues no list showed there before, one of which may be
+      // that end now: of the repository the member gained access to, of one whose listing failed,
+      // or of one the board's settings took on since its own read listed its cards. So does one
+      // once a read brings settings of its board that someone else saved, since the server finds
+      // the end among the issues the board shows by those.
       const shownNow = client.views()
       const listedBefore = sequences(shownBefore)
       const joined = [...sequences(shownNow)].some(([name, keys]) =>
-        keys.some((key) => arriving(key) && !listedBefore.get(name)?.includes(key)),
+        keys.some((key) => !listedBefore.get(name)?.includes(key)),
       )
       const queued = queuedWrites()
       if (foreign.size > 0) {
@@ -2678,7 +2772,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
                 : roll < 69
                   ? "fail"
                   : "refuse"
-        except = (await endTurn(how ?? "step")).except
+        // In the lost seeds, a placement's or sprint write's request often ends at a gateway: before
+        // the server, or after it, with the server's answer lost.
+        const lostHow =
+          rolls === "lost" && (sprint || write?._tag === "Place")
+            ? ([undefined, "gateway", "lose", "lose"] as const)[random(4)]
+            : undefined
+        except = (await endTurn(lostHow ?? how ?? "step")).except
         // The member then waits, offline, longer than TanStack Query keeps a write that ended.
         if (rested && random(3) !== 0) followUps.push(ROLL.gap)
       }
@@ -2998,6 +3098,7 @@ describe("the projection of an organization's writes on their way", () => {
       ...AGAIN_SEEDS.map((seed) => ({ seed, rolls: "again" as const })),
       ...ENDS_SEEDS.map((seed) => ({ seed, rolls: "ends" as const })),
       ...SPRINT_SEEDS.map((seed) => ({ seed, rolls: "sprints" as const })),
+      ...LOST_SEEDS.map((seed) => ({ seed, rolls: "lost" as const })),
     ]
     for (const { seed, rolls } of runs) {
       try {
@@ -3049,6 +3150,14 @@ describe("the projection of an organization's writes on their way", () => {
     },
   )
 
+  it.each(LOST_SEEDS)(
+    "matches the server at every step when a gateway loses answers, whatever the caches hold (seed %i)",
+    (seed) => {
+      const outcome = outcomes.get(runName(seed, "lost"))
+      if (outcome !== undefined) throw outcome
+    },
+  )
+
   it("covers different boards and every kind of event across its seeds", () => {
     const shapes = [
       ...SEEDS,
@@ -3056,6 +3165,7 @@ describe("the projection of an organization's writes on their way", () => {
       ...AGAIN_SEEDS,
       ...ENDS_SEEDS,
       ...SPRINT_SEEDS,
+      ...LOST_SEEDS,
     ].flatMap((seed) => boardShapes(randomFrom(seed)))
     expect(new Set(shapes.map((shape) => shape.repos.join())).size).toBeGreaterThanOrEqual(8)
     expect(new Set(shapes.map((shape) => shape.hidden.join())).size).toBeGreaterThanOrEqual(6)
@@ -3103,6 +3213,7 @@ describe("the projection of an organization's writes on their way", () => {
       "sprint delete",
       "sprint saved",
       "sprint refused",
+      "lost",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   })

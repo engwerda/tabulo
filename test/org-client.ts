@@ -283,6 +283,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const sent: Array<{ readonly path: string; readonly body: unknown }> = []
   /** Every request each write sent that answered 502 before it reached the worker, in order. */
   const failedRequests: Array<{ readonly path: string; readonly body: unknown }> = []
+  /** What the worker answered each request whose answer a gateway lost (`lose`), in order. */
+  const lostAnswers: Array<{
+    readonly path: string
+    readonly status: number
+    readonly json: { readonly error?: string; readonly code?: string }
+  }> = []
   /**
    * How the next request a write sends ends: at the worker; with Tabulo's 502 as when Forgejo does
    * not answer, before the worker writes anything; with a gateway's 502 before it reaches the
@@ -310,6 +316,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       const reaches = how === "worker" || how === "lost"
       ;(reaches ? sent : failedRequests).push({ path, body })
       const answer = reaches ? await postJson(call, cookie, path, body) : undefined
+      if (how === "lost" && answer !== undefined) {
+        lostAnswers.push({ path, status: answer.status, json: await answer.clone().json() })
+      }
       const response =
         answer !== undefined && how === "worker"
           ? answer
@@ -708,6 +717,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     queued,
     sent,
     failedRequests,
+    lostAnswers,
     passTime,
   }
 }
