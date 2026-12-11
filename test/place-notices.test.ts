@@ -437,37 +437,6 @@ describe("placementFailedNotice", () => {
     })
   })
 
-  it("says why the first of a chain of placements was not saved, when the server refused the ones after it for that", () => {
-    // api#2 was New; the member added it to Sprint 1, then moved it to Sprint 2, then to Sprint 3.
-    const added = placing("new", 1)
-    const moved = placing(1, 2, [added])
-    const last = placing(2, 3, [added, moved])
-    expect([last.earlier, moved.earlier]).toEqual([moved, added])
-    const chain = (addedError: Error) =>
-      placementFailedNotice(
-        placementOutcome(
-          { write: last, error: planChanged },
-          queueWith([
-            [added, addedError],
-            [moved, planChanged],
-          ]),
-        ),
-        SPRINTS,
-        listed,
-      )
-    expect(chain(forgejo)).toEqual({
-      tone: "warning",
-      title: { before: "Could not add ", issue, after: " to Sprint 3" },
-      detail: `The plan changed since it was loaded. It was not added to Sprint 1: Forgejo did not answer. ${readsAgain}`,
-    })
-    // The first may have been saved, so the move after it says only its own reason.
-    expect(chain(gateway)).toEqual({
-      tone: "warning",
-      title: { before: "Could not move ", issue, after: " to Sprint 3" },
-      detail: `Its move to Sprint 2 was not saved: The plan changed since it was loaded. ${readsAgain}`,
-    })
-  })
-
   it("offers Retry from the list the issue stayed in once Tabulo said neither was saved", () => {
     // One reason, when both failed for it.
     expect(notice(forgejo, forgejo)).toEqual({
@@ -643,5 +612,46 @@ describe("placementFailedNotice", () => {
       title: "The sprint was deleted before the move could be saved",
       detail: "Someone deleted it meanwhile, so api#2 did not move.",
     })
+  })
+
+  it("tells that the placement before it failed too when the server refuses it for the board, the issue, or the sprint", () => {
+    // That one's own notice is silenced, so this is the only one that can say it.
+    expect(notice(closed, forgejo)).toEqual({
+      tone: "warning",
+      title: { before: "", issue, after: " is closed" },
+      detail:
+        "It was closed after the plan listed it, so it did not move. Its move to Sprint 1 was not saved: Forgejo did not answer.",
+    })
+    expect(notice(offBoard, gateway).detail).toBe(
+      "The board no longer shows api. api#2 did not move. Its move to Sprint 1 may not have been saved.",
+    )
+    expect(notice(boardGone, forgejo).detail).toBe(
+      "Someone deleted this board meanwhile. api#2 did not move. Its move to Sprint 1 was not saved: Forgejo did not answer.",
+    )
+    expect(notice(sprintGone, forgejo).detail).toBe(
+      "Someone deleted it meanwhile, so api#2 did not move. Its move to Sprint 1 was not saved: Forgejo did not answer.",
+    )
+  })
+
+  it("tells that the placement before it failed too when it was not sent beside a write not saved, and a reason they share once", () => {
+    const other = placing(null, 1)
+    const beside = new NeighbourNotSaved(
+      {
+        ...other,
+        shown: { ...other.shown, number: 3 },
+        placement: { ...other.placement, key: "acme/api#3" },
+      },
+      "failed",
+    )
+    expect(notice(beside, forgejo)).toEqual({
+      tone: "warning",
+      title: { before: "", issue, after: " did not move" },
+      detail:
+        "It was placed next to api#3, which could not be saved. Its move to Sprint 1 was not saved: Forgejo did not answer.",
+    })
+    expect(notice(beside, beside).detail).toBe(
+      "Its move to Sprint 1 was not saved: It was placed next to api#3, which could not be saved.",
+    )
+    expect(notice(beside).detail).toBe("It was placed next to api#3, which could not be saved.")
   })
 })

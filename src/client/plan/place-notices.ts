@@ -31,13 +31,12 @@ const SPRINT_GONE = "Someone deleted the sprint meanwhile, so Retry would change
 /**
  * What the Plan page says about a placement that was not saved, `outcome` as `placementOutcome`
  * says it ended, naming lists as the page shows `sprints`, with the Retry the outcome offers. When
- * the member's placement that put the issue in the list it named failed too (`earlier`), whose own
- * notice this one silences, one notice says both: its own reason, unless that one failed for the
- * same, and that that one was not saved and why, or may not have been. When the server refused that
- * one because the one before it was not saved, it names the first of them that failed for another
- * reason, and why (`cause`). One that may have been
- * saved says it could not be confirmed, as the plan, which reads itself again, may show it saved. A
- * Retry into or out of a sprint that the plans no longer list (`listed`) is not offered.
+ * the member's placement that put the issue in the list the page showed it in failed too
+ * (`earlier`), whose own notice this one silences, one notice says both: its own reason, unless
+ * that one failed for the same, and that that one was not saved and why, or may not have been. One
+ * that may have been saved says it could not be confirmed, as the plan, which reads itself again,
+ * may show it saved. A Retry into or out of a sprint that the plans no longer list (`listed`) is
+ * not offered.
  */
 export const placementFailedNotice = (
   outcome: PlacementOutcome,
@@ -56,7 +55,7 @@ export const placementFailedNotice = (
  * (`withheld`).
  */
 const placementWording = (
-  { write, error, cause }: PlacementOutcome,
+  { write, error, earlier }: PlacementOutcome,
   sprints: ReadonlyArray<Sprint>,
   offered: boolean,
   withheld: boolean,
@@ -67,11 +66,16 @@ const placementWording = (
   const target = listName(sprints, write.placement.toSprint)
   const adding = shown.plan === null
   const outcome = adding ? `was not added to ${target}` : "did not move"
+  // The member's placement before it failed too, and its own notice is silenced, so this one tells
+  // both, whatever this one failed for, and a reason they share once.
+  const told = earlier === undefined ? undefined : earlierSaid(earlier, sprints)
+  const both = (own: string) =>
+    told === undefined ? own : `${own === told.why ? "" : `${own} `}${told.said}`
   if (error instanceof NeighbourNotSaved) {
     return {
       tone: "warning",
       title: { before: "", issue, after: " did not move" },
-      detail: notSavedBeside(error),
+      detail: both(notSavedBeside(error)),
     }
   }
   const code = error instanceof RequestFailed ? error.code : undefined
@@ -82,7 +86,9 @@ const placementWording = (
       title: adding
         ? "The board changed before the issue could be added"
         : "The board changed before the move could be saved",
-      detail: `${code === "off_board" ? sentence(error.message) : "Someone deleted this board meanwhile."} ${ref} ${outcome}.`,
+      detail: both(
+        `${code === "off_board" ? sentence(error.message) : "Someone deleted this board meanwhile."} ${ref} ${outcome}.`,
+      ),
     }
   }
   // Someone closed the issue after the plan listed it, and a plan places only open issues.
@@ -90,7 +96,7 @@ const placementWording = (
     return {
       tone: "warning",
       title: { before: "", issue, after: " is closed" },
-      detail: `It was closed after the plan listed it, so it ${outcome}.`,
+      detail: both(`It was closed after the plan listed it, so it ${outcome}.`),
     }
   }
   if (code === "sprint_not_found") {
@@ -99,14 +105,14 @@ const placementWording = (
       title: adding
         ? "The sprint was deleted before the issue could be added"
         : "The sprint was deleted before the move could be saved",
-      detail: `Someone deleted it meanwhile, so ${ref} ${outcome}.`,
+      detail: both(`Someone deleted it meanwhile, so ${ref} ${outcome}.`),
     }
   }
   const own = sentence(error.message)
   // It may have been saved with its answer lost, so the plan, which reads itself again, may show it
   // where it went.
   if (failedRequestAs(error) === "unknown") {
-    const added = cause === undefined ? adding : cause.write.shown.plan === null
+    const added = told?.added ?? adding
     return {
       tone: "warning",
       title: added
@@ -114,22 +120,21 @@ const placementWording = (
         : {
             before: "Could not confirm the move of ",
             issue,
-            after: cause === undefined ? "" : ` to ${target}`,
+            after: told === undefined ? "" : ` to ${target}`,
           },
-      detail: `${own} ${cause === undefined ? "" : `${causeSaid(cause, sprints).said} `}The plan reads itself again to show where ${ref} is now.`,
+      detail: `${both(own)} The plan reads itself again to show where ${ref} is now.`,
     }
   }
   const after = withheld ? ` ${SPRINT_GONE}` : offered ? "" : ` ${READS_AGAIN}`
-  if (cause !== undefined) {
-    const { added, said, why } = causeSaid(cause, sprints)
+  if (told !== undefined) {
     return {
       tone: offered ? "error" : "warning",
       title: {
-        before: added ? "Could not add " : "Could not move ",
+        before: told.added ? "Could not add " : "Could not move ",
         issue,
         after: ` to ${target}`,
       },
-      detail: `${own === why ? "" : `${own} `}${said}${after}`,
+      detail: `${both(own)}${after}`,
     }
   }
   // The same placement would answer 409 again, as with two neighbours that share a rank, so the
@@ -153,14 +158,14 @@ const placementWording = (
 }
 
 /**
- * What a placement's notice says of the member's placement before it whose failure says why it
- * failed too (`PlacementOutcome.cause`): whether it added the issue (`added`), that it was not
- * saved and why (`why`), or that it may not have been.
+ * What a placement's notice says of the member's placement before it that failed too
+ * (`PlacementOutcome.earlier`): whether it added the issue (`added`), that it was not saved and why
+ * (`why`), or that it may not have been.
  */
-const causeSaid = (cause: EarlierFailure, sprints: ReadonlyArray<Sprint>) => {
-  const added = cause.write.shown.plan === null
-  const target = listName(sprints, cause.write.placement.toSprint)
-  if (!cause.notSaved) {
+const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<Sprint>) => {
+  const added = earlier.write.shown.plan === null
+  const target = listName(sprints, earlier.write.placement.toSprint)
+  if (!earlier.notSaved) {
     return {
       added,
       said: added
@@ -170,9 +175,9 @@ const causeSaid = (cause: EarlierFailure, sprints: ReadonlyArray<Sprint>) => {
     }
   }
   const why =
-    cause.error instanceof NeighbourNotSaved
-      ? notSavedBeside(cause.error)
-      : sentence(cause.error.message)
+    earlier.error instanceof NeighbourNotSaved
+      ? notSavedBeside(earlier.error)
+      : sentence(earlier.error.message)
   return {
     added,
     said: `${added ? `It was not added to ${target}` : `Its move to ${target} was not saved`}: ${why}`,
