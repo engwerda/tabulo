@@ -244,8 +244,9 @@ the board.
     repository the board no longer reads, or to a column it no longer shows, changes nothing, and a
     notice says what the board no longer shows. A move or new issue to such a column shows nowhere
     while it waits. A move from a column the board hides since it was made goes, and shows where it
-    will land, and so does a move beside an issue of a repository the board no longer reads. One on a board that someone deleted changes nothing; a notice says so, the page shows
-    the board missing, and the deleted board's other pages let go of what they had read.
+    will land, and so does a move beside an issue of a repository the board no longer reads. One on
+    a board that someone deleted changes nothing; a notice says so, the page shows the board
+    missing, and the deleted board's other pages let go of what they had read.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan or
     at the top with no planned card below it, Move to top or bottom on the Plan page, a move to
     another list from an issue's menu or its preview, a drag to the top or bottom of the backlog or
@@ -414,9 +415,10 @@ repository listing shows it. If that listing fails too, the board answers with
 the listing's error instead of guessing. The columns depend on every label, so when the labels
 need more than 100 pages, the board and `POST /api/board/move` answer HTTP 503 with
 `{ error: "Too many Forgejo pages for one request; choose fewer repositories", code:
-"page_budget_exhausted" }` instead of using part of them. It then reads the plans of the cards it answers. Each card carries its
-`plan`, as the Plan section describes it, or null for a New issue, and the cards come in the
-order **Card order** gives. A board read writes nothing, and hiding a column changes no plan.
+"page_budget_exhausted" }` instead of using part of them. It then reads the plans of the cards it
+answers. Each card carries its `plan`, as the Plan section describes it, or null for a New issue,
+and the cards come in the order **Card order** gives. A board read writes nothing, and hiding a
+column changes no plan.
 Moves and new issues name the board they were made on; card edits do not. A move changes the
 issue's column on every board.
 
