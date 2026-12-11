@@ -824,10 +824,9 @@ export const unconfirmedAdd = (error: Error, write: SprintWrite): SprintCreate |
  * (`unconfirmedAdd`), and a second add makes a second sprint, so it offers none: the plan reads
  * again as every write ends, and shows the sprint if it was saved. When the plan lists a sprint
  * with its name and days that another add of the member's was saved as (`another`,
- * `listedForAnotherAdd`), it says that one is listed and this second may not have been saved. A
- * deletion whose answer may
- * have been lost says it could not be confirmed, and offers Retry, which deletes the sprint if it
- * is still there.
+ * `listedForAnotherAdd`), it says that such a sprint is listed already, however many are, and that
+ * this add may not have been saved. A deletion whose answer may have been lost says it could not be
+ * confirmed, and offers Retry, which deletes the sprint if it is still there.
  */
 export const sprintFailedNotice = (
   error: Error,
@@ -841,8 +840,8 @@ export const sprintFailedNotice = (
   if (unconfirmedAdd(error, write) !== undefined && another) {
     return {
       tone: "warning",
-      title: `Could not confirm a second ${name} sprint`,
-      detail: `One ${name} sprint is listed. The second add may not have been saved: ${sentence(error.message)} Add it again if you need another.`,
+      title: `Could not confirm another ${name} sprint`,
+      detail: `The plan already lists ${name} with these days. This add may not have been saved: ${sentence(error.message)} Add it again if you need another.`,
       key,
     }
   }

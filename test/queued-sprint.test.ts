@@ -601,9 +601,9 @@ describe("a sprint write that failed without saying whether it was saved", () =>
     // answer took.
     expect(noticeOf(client, second, ended, fields.name)).toEqual({
       tone: "warning",
-      title: "Could not confirm a second Sprint 2 sprint",
+      title: "Could not confirm another Sprint 2 sprint",
       detail:
-        "One Sprint 2 sprint is listed. The second add may not have been saved: Bad gateway. Add it again if you need another.",
+        "The plan already lists Sprint 2 with these days. This add may not have been saved: Bad gateway. Add it again if you need another.",
       key: `sprint:${second.sprint}`,
     })
     // A later read of the plan does not take it as saved either.
@@ -638,7 +638,7 @@ describe("a sprint write that failed without saying whether it was saved", () =>
     expect(client.settles(failed, second, readSprints(client))).toBe(false)
     const another = listedForAnotherAdd(second, readSprints(client), client.addedSprints("default"))
     expect(sprintFailedNotice(failed, second, fields.name, () => {}, another)).toMatchObject({
-      title: "Could not confirm a second Release sprint",
+      title: "Could not confirm another Release sprint",
     })
   })
 

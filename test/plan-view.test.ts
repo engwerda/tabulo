@@ -1350,7 +1350,7 @@ describe("sprintFailedNotice", () => {
     expect(unconfirmedAdd(badGateway, change("SprintDelete"))).toBeUndefined()
   })
 
-  it("says a second add with the name and days of a sprint another add was saved as could not be confirmed", () => {
+  it("says an add with the name and days of a sprint another add was saved as could not be confirmed, however many such sprints are listed", () => {
     const saved: Sprint = {
       id: 9,
       board: "default",
@@ -1363,11 +1363,14 @@ describe("sprintFailedNotice", () => {
     expect(listedForAnotherAdd(add, [saved], new Set())).toBe(false)
     expect(listedForAnotherAdd(add, [{ ...saved, endsOn: "2026-12-15" }], new Set([9]))).toBe(false)
     expect(listedForAnotherAdd(change("SprintStart"), [saved], new Set([9]))).toBe(false)
+    // A third add of the same sprint, with two listed, is another add's too, and the notice counts
+    // none.
+    expect(listedForAnotherAdd(add, [saved, { ...saved, id: 10 }], new Set([9, 10]))).toBe(true)
     expect(sprintFailedNotice(badGateway, add, "December release", retry, true)).toEqual({
       tone: "warning",
-      title: "Could not confirm a second December release sprint",
+      title: "Could not confirm another December release sprint",
       detail:
-        "One December release sprint is listed. The second add may not have been saved: Bad gateway. Add it again if you need another.",
+        "The plan already lists December release with these days. This add may not have been saved: Bad gateway. Add it again if you need another.",
       key: `sprint:${add.sprint}`,
     })
     expect(sprintFailedNotice(badGateway, add, "December release", retry, false)).toMatchObject({
