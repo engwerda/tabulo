@@ -24,7 +24,7 @@ import type {
   UpdateBoardRequest,
   UpdateSprintRequest,
 } from "../../shared/api.ts"
-import { isNotFound, RequestFailed } from "../api.ts"
+import { failedRequestAs, isNotFound, RequestFailed } from "../api.ts"
 import {
   compareSprints,
   everyPlanQueryKey,
@@ -418,25 +418,30 @@ export type BoardReads = {
 
 /**
  * Reads again the organization's cached boards and plans that a page shows or that a write on its
- * way was made on, and stores the answers: what the member sees, and what the writes on their way
- * show over. Every other board and plan reads itself again when a page shows it, once no write is
- * pending. The reads go past the query cache, so a write that starts meanwhile, which stops the
- * organization's reads, does not stop these. A read that fails leaves its board or plan as it was.
+ * way was made on, a sprint write's plan among them, and stores the answers: what the member sees,
+ * and what the writes on their way show over. Every other board and plan reads itself again when a
+ * page shows it, once no write is pending. The reads go past the query cache, so a write that
+ * starts meanwhile, which stops the organization's reads, does not stop these. A read that fails
+ * leaves its board or plan as it was.
  */
 const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardReads) => {
   readAgainInFlight(queryClient, org)
+  const { pending, changing } = orgQueue(queryClient, org)
   const madeOn = new Set(
-    pendingWrites(queryClient, org).flatMap((write) =>
-      write._tag === "Points"
-        ? []
-        : [
-            hashKey(
+    [
+      ...pending.flatMap((write) =>
+        write._tag === "Points"
+          ? []
+          : [
               write._tag === "Place"
                 ? planQueryKey(org, write.board)
                 : boardQueryKey(org, write.board),
-            ),
-          ],
-    ),
+            ],
+      ),
+      ...changing.flatMap((change) =>
+        change._tag === "Sprint" ? [planQueryKey(org, change.write.board)] : [],
+      ),
+    ].map(hashKey),
   )
   const cache = queryClient.getQueryCache()
   const needed = (query: Query) => query.getObserversCount() > 0 || madeOn.has(query.queryHash)
@@ -453,6 +458,27 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
   return Promise.allSettled(
     reading.map(async ({ query, read }) => queryClient.setQueryData(query.queryKey, await read())),
   )
+}
+
+/**
+ * Sends a placement or sprint write with `send`. When it fails in a way that does not say the server
+ * did not save it (`failedRequestAs`), as offline or on a gateway's error, the server may have saved
+ * it, so the boards and plans are read again (`readBoardsAgain`) before the write queued behind it
+ * starts, and the pages show what the server has. A read that fails leaves its board or plan as it
+ * was, and the queue goes on.
+ */
+const readAgainUnlessNotSaved = async <A>(
+  queryClient: QueryClient,
+  org: string,
+  reads: BoardReads,
+  send: () => Promise<A>,
+) => {
+  try {
+    return await send()
+  } catch (error) {
+    if (failedRequestAs(error) === "unknown") await readBoardsAgain(queryClient, org, reads)
+    throw error
+  }
 }
 
 /**
@@ -497,12 +523,14 @@ export const moveWrites = (
  * (`sentPlacement`). It names the list the page showed its issue in, and goes whatever list the
  * member's writes before it left the issue in, so the server takes or refuses it by where the
  * issue is. It is not sent when it was dropped beside an issue whose move or placement made before
- * it was not saved (`NeighbourNotSaved`).
+ * it was not saved (`NeighbourNotSaved`). One that may have been saved is read again with `reads`
+ * before the write queued behind it starts (`readAgainUnlessNotSaved`).
  */
 export const placeWrites = (
   queryClient: QueryClient,
   org: string,
   send: (request: PlaceIssueRequest) => Promise<PlanResult>,
+  reads: BoardReads,
 ) => ({
   mutationKey: placeMutationKey(org),
   scope: placeScope(org),
@@ -511,7 +539,9 @@ export const placeWrites = (
     const queue = orgQueue(queryClient, org)
     const refused = refusal(write, queue)
     if (refused !== undefined) throw refused
-    return sendTo(queryClient, write, () => send(sentPlacement(write, queue.created)))
+    return readAgainUnlessNotSaved(queryClient, org, reads, () =>
+      sendTo(queryClient, write, () => send(sentPlacement(write, queue.created))),
+    )
   },
 })
 
@@ -580,11 +610,21 @@ const sendSprint = (write: SprintWrite, sends: SprintSends): Promise<Sprint | nu
  * Its answer, the sprint as stored or null for a delete, is stored (`storeSprint`,
  * `storeSprintDeleted`, in the page's `onSuccess`) before the next write starts. A refusal is shown
  * and never sent again, and a board that is gone has its cached reads dropped (`dropBoardReads`).
+ * One that may have been saved is read again with `reads` before the next write starts
+ * (`readAgainUnlessNotSaved`).
  */
-export const sprintWrites = (queryClient: QueryClient, org: string, sends: SprintSends) => ({
+export const sprintWrites = (
+  queryClient: QueryClient,
+  org: string,
+  sends: SprintSends,
+  reads: BoardReads,
+) => ({
   mutationKey: sprintMutationKey(org),
   scope: placeScope(org),
-  mutationFn: (write: SprintWrite) => sendTo(queryClient, write, () => sendSprint(write, sends)),
+  mutationFn: (write: SprintWrite) =>
+    readAgainUnlessNotSaved(queryClient, org, reads, () =>
+      sendTo(queryClient, write, () => sendSprint(write, sends)),
+    ),
 })
 
 /**

@@ -256,7 +256,9 @@ major version.
   waits; `syncBoardsWithWrites` then lets them go. Undo, its Retry, and an estimate's Retry start only once no write is pending
   (`undoWhenSaved`). After a move that Forgejo applied in part, `moveWrites` reads again, before
   the next write, each cached board and plan that a page shows or that a write on its way was made
-  on. The others read themselves when a page shows them.
+  on (`readBoardsAgain`), and so do `placeWrites` and `sprintWrites` after a write that may have
+  been saved (`failedRequestAs`, `readAgainUnlessNotSaved`). A read that fails leaves its board or
+  plan as it was, and the queue goes on. The others read themselves when a page shows them.
 - `src/client/board/move-notices.ts` owns what the board says about a move that is saved or not, and
   `card-notices.tsx` shows it as a toast.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:

@@ -2,7 +2,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
 import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type Plan, type PlanItem } from "../../shared/api.ts"
-import { fetchOrgs, fetchPlan, placeIssue, RequestFailed, setPoints } from "../api.ts"
+import { fetchBoard, fetchOrgs, fetchPlan, placeIssue, RequestFailed, setPoints } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
   orgQueue,
@@ -330,7 +330,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // One at a time with the board's writes, in the order the member made them: a placement can
     // name an issue that the one before it put in the backlog, and a later move of the same issue
     // must land last.
-    ...placeWrites(queryClient, org, placeIssue),
+    ...placeWrites(queryClient, org, placeIssue, { board: fetchBoard, plan: fetchPlan }),
     onSuccess: (result, { shown, placement }) => {
       failedNotices.get(placement.key)?.()
       failedNotices.delete(placement.key)

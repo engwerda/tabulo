@@ -700,8 +700,11 @@ sprint of the board, a notice says what happened and the plan shows the sprint a
 page never sends the write again. A sprint write that failed on an error Tabulo answers before it
 saves anything, as when Forgejo failed, says so and offers Retry, which sends it again behind the
 writes made since. Any other failure, offline, through a gateway's error, or on another server
-error, says nothing of whether the write was saved, and it may have been. A save or start that
-failed so says so and offers Retry as well. A deletion that failed so says the page could
+error, says nothing of whether the write was saved, and it may have been. Before the next write
+goes, the page then reads again every board and plan that it shows or that a write on its way was
+made on, so it shows what the server has; when that read fails, the board or plan stays as it was
+and the next write goes all the same. A save or start that failed so says so and offers Retry as
+well. A deletion that failed so says the page could
 not confirm it, offers Retry, and goes away once the plan reads itself again without the sprint. An
 add that failed so says it could not be confirmed and offers no Retry, since a second add would make
 a second sprint: the plan reads again, as after every write, and shows the sprint if it was saved,
@@ -713,7 +716,9 @@ A placement names the list the page showed its issue in, or for a Retry the list
 and the page sends it whatever list the member's writes before it left the issue in. The server
 takes it or refuses it by where the issue and the issues it was dropped beside are when it comes
 (`plan_changed`), so a placement made on top of the member's earlier placement or sprint deletion
-that was not saved changes nothing, and the page keeps no copy of where an issue is. The page shows
+that was not saved changes nothing, and the page keeps no copy of where an issue is. A placement
+whose failure says nothing of whether it was saved reads the boards and plans again before the next
+write, as a sprint write does. The page shows
 a placement only while it has the issue in the list the placement names and the issues around the
 drop where the member saw them. Once a write fails, the page no longer shows the writes made on top
 of it, so a Retry or a drop made then goes from where the server has the issue.

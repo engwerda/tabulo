@@ -365,7 +365,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       moveRetries.set(write, retryMove(write, error, orgQueue(queryClient, org).created)),
   }
   const placements = {
-    ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult)),
+    ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult), reads),
     onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
     onError: (_: Error, write: PlaceWrite) =>
       placeRetries.set(write, retryPlacement(write, orgQueue(queryClient, org).created)),
@@ -398,7 +398,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     },
   }
   const sprints = {
-    ...sprintWrites(queryClient, org, sprintSends),
+    ...sprintWrites(queryClient, org, sprintSends, reads),
     onSuccess: (sprint: Sprint | null, write: SprintWrite) =>
       sprint === null
         ? storeSprintDeleted(queryClient, org, write.sprint)

@@ -68,10 +68,19 @@ const setUp = async () => {
     board: "default",
     ...FIELDS,
   })
-  const client = orgClient(call, cookie)
+  // What the client asks of the worker, in order, and whether a gateway fails its reads.
+  const requests: Array<string> = []
+  const reading = { fails: false }
+  const client = orgClient(async (path, init) => {
+    const method = init?.method ?? "GET"
+    requests.push(`${method} ${path.split("?")[0]}`)
+    return method === "GET" && reading.fails
+      ? Response.json({ error: "Bad gateway" }, { status: 502 })
+      : call(path, init)
+  }, cookie)
   await client.readBoard("default")
   await client.readPlan("default")
-  return { client, sprint, ok }
+  return { client, sprint, ok, requests, reading }
 }
 
 const short = (key: string) => key.replace("acme/", "")
@@ -562,7 +571,7 @@ describe("a sprint on its way", () => {
     expect(await client.settle()).toMatchObject(Array(3).fill({ status: "fulfilled" }))
   })
 
-  it("offers no Retry of an add whose answer a gateway replaced with a coded 502 of its own, and the read shows the one sprint saved", async () => {
+  it("offers no Retry of an add whose answer a gateway replaced with a coded 502 of its own, and reads the plan again, which lists the one sprint saved", async () => {
     const { client } = await setUp()
     const fields = { name: "Sprint 2", startsOn: "2026-11-23", endsOn: "2026-12-04" }
     const add = client.addSprint("default", fields)
@@ -581,8 +590,8 @@ describe("a sprint on its way", () => {
       .bind(fields.name)
       .all()
     expect(rows.results).toHaveLength(1)
-    const read = await client.readPlan("default")
-    expect(listsAdded(read.sprints, fields)).toBe(true)
+    // The plan read itself again before the add ended, and lists the sprint.
+    expect(listsAdded(client.views().plans.get("default")?.sprints ?? [], fields)).toBe(true)
   })
 
   it("leaves a start the server refuses for another active sprint unsent again, as it was", async () => {
@@ -754,7 +763,7 @@ describe("a placement's turn after a write whose outcome the client does not kno
    * of api#1 from there to the bottom of Sprint 2.
    */
   const deletingItsSprint = async () => {
-    const { client, sprint, ok } = await setUp()
+    const { client, sprint, ok, requests, reading } = await setUp()
     const { sprint: second } = await ok<{ sprint: Sprint }>("/api/sprints", {
       org: "acme",
       board: "default",
@@ -770,8 +779,72 @@ describe("a placement's turn after a write whose outcome the client does not kno
       target: { _tag: "End", end: "bottom" },
     })
     expect(onward.fromSprint).toBeNull()
-    return { client, sprint, second, onward }
+    return { client, sprint, second, onward, requests, reading }
   }
+
+  it("reads the plan again before the next write once the deletion's answer was lost, and shows the placement as made", async () => {
+    const { client, requests } = await deletingItsSprint()
+    const asked = requests.length
+
+    expect(await client.lose()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    expect(listsOf(client.views().plans.get("default"))).toEqual({
+      sprints: [["Sprint 2", ["api#1"]]],
+      backlog: ["api#2", "api#3"],
+    })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    // The plan the writes were made on; no page shows the board, which reads itself when one does.
+    expect(requests.slice(asked)).toEqual([
+      "POST /api/sprints/delete",
+      "GET /api/plan",
+      "POST /api/plan/place",
+    ])
+  })
+
+  it("lets the next write go when the read after a lost answer fails, and the server takes it", async () => {
+    const { client, second, reading } = await deletingItsSprint()
+
+    reading.fails = true
+    expect(await client.lose()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    reading.fails = false
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: null, toSprint: second.id })
+    expect(listsOf(await client.fetchPlan("default"))).toEqual({
+      sprints: [["Sprint 2", ["api#1"]]],
+      backlog: ["api#2", "api#3"],
+    })
+  })
+
+  it("reads the plan again before the next write once a placement's answer was lost", async () => {
+    const { client, sprint, requests } = await setUp()
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: sprint.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    const asked = requests.length
+
+    expect(await client.lose()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    expect(requests.slice(asked)).toEqual(["POST /api/plan/place", "GET /api/plan"])
+    expect(listsOf(client.views().plans.get("default"))).toEqual({
+      sprints: [["Sprint 1", ["api#2"]]],
+      backlog: ["api#1", "api#3"],
+    })
+  })
+
+  it("reads nothing again once Tabulo said a write was not saved", async () => {
+    const { client, sprint, requests } = await setUp()
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: sprint.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    client.changeSprint("default", sprint.id, "SprintStart")
+    const asked = requests.length
+
+    expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    expect(await client.fail()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    expect(requests.slice(asked)).toEqual([])
+  })
 
   it("sends a placement from the backlog once the deletion of the issue's sprint was saved and its answer lost, and the server saves it", async () => {
     const { client, second } = await deletingItsSprint()

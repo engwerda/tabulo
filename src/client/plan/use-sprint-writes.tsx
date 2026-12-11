@@ -1,7 +1,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import type { Plan, Sprint } from "../../shared/api.ts"
-import { createSprint, deleteSprint, failedRequestAs, startSprint, updateSprint } from "../api.ts"
+import {
+  createSprint,
+  deleteSprint,
+  failedRequestAs,
+  fetchBoard,
+  fetchPlan,
+  startSprint,
+  updateSprint,
+} from "../api.ts"
 import { sprintWrites, storeSprint, storeSprintDeleted } from "../board/board-sync.ts"
 import {
   type BoardChange,
@@ -143,12 +151,12 @@ export const useSprintWrites = (
   const sprintWrite = useMutation({
     // In the one queue with the organization's other writes, so a placement made after a sprint
     // was added, started, or deleted reaches the server after it.
-    ...sprintWrites(queryClient, org, {
-      create: createSprint,
-      update: updateSprint,
-      start: startSprint,
-      delete: deleteSprint,
-    }),
+    ...sprintWrites(
+      queryClient,
+      org,
+      { create: createSprint, update: updateSprint, start: startSprint, delete: deleteSprint },
+      { board: fetchBoard, plan: fetchPlan },
+    ),
     onSuccess: (saved, write) => {
       if (saved !== null) {
         storeSprint(queryClient, org, saved)
