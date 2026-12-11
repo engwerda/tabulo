@@ -598,6 +598,7 @@ type EventKind =
   | "closed"
   | "read failed"
   | "end checked"
+  | "unlisted checked"
   | "corrupted"
   | "sprint place"
   | "sprint add"
@@ -1060,6 +1061,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const settingsAt = new Map<string, number>()
   /** The boards whose settings changed, which list by other settings from then on. */
   const settingsChanged = new Set<string>()
+  /** The boards whose settings someone else changed, or that someone else deleted. */
+  const changedElsewhere = new Set<string>()
   const deleted = new Set<string>()
   /** How each write ended, which a run with corrupted caches must match. */
   const ended: Array<string> = []
@@ -2386,6 +2389,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     if (response.status !== 200) return false
     settingsAt.set(board, event)
     settingsChanged.add(board)
+    changedElsewhere.add(board)
     return true
   }
 
@@ -2409,6 +2413,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     deleted.add(board)
     settingsAt.set(board, event)
     settingsChanged.add(board)
+    changedElsewhere.add(board)
     count("delete")
     return true
   }
@@ -2814,12 +2819,20 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   // until a page reads again: the pages drop a gone board's reads, a newer read may no longer list
   // the issue, and the others show the issue as their older reads have it.
   const forgotten = await forgottenChanges()
+  const except = new Set([...foreign, ...missing, ...unread, ...forgotten])
   // A board whose settings someone else changed shows them once a page reads it.
-  await expectSaved(
-    new Set([...foreign, ...missing, ...unread, ...forgotten]),
-    "after the last write",
-    (view) => settingsChanged.has(view.board),
-  )
+  await expectSaved(except, "after the last write", (view) => settingsChanged.has(view.board))
+  // A plan whose repositories only the member changed counts its sprints' issues as the server
+  // does once it shows every issue the server lists, which a read of another board may bring.
+  for (const [id, plan] of client.views().plans) {
+    if (except.size > 0 || deleted.has(id) || changedElsewhere.has(id)) continue
+    if (!settingsChanged.has(id)) continue
+    const fresh = await client.fetchPlan(id)
+    const keys = new Set(plan.items.map((item) => item.key))
+    if (fresh.items.some((item) => !keys.has(item.key))) continue
+    count("unlisted checked")
+    expect(plan.unlisted, `after the last write: plan ${id} unlisted`).toEqual(fresh.unlisted)
+  }
   // The reads in flight land, and every page reads again within seconds. A page's first read is
   // not started again, so it may have answered before someone else's change.
   const landAll = async () => {
@@ -2992,6 +3005,7 @@ describe("the projection of an organization's writes on their way", () => {
       "board gone",
       "read failed",
       "end checked",
+      "unlisted checked",
       "corrupted",
       "sprint place",
       "sprint add",
