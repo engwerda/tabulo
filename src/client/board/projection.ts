@@ -556,7 +556,6 @@ const projectPoints = (projecting: Projecting, write: PointsWrite) => {
     ...planList(plan),
     points: write.points,
     epic: plan?.epic ?? null,
-    listChanges: plan?.listChanges ?? 0,
   }
   placePlan(projecting, card, points, givesRank(plans, card.key, NOWHERE) ? { rank: write } : {})
 }

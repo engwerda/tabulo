@@ -12,4 +12,4 @@ WHERE (?5 IS NULL
             WHERE org = ?1 AND epic_id = ?5 AND NOT (repo_id = ?2 AND number = ?3)) < 200)
 ON CONFLICT (org, repo_id, number) DO UPDATE SET epic_id = excluded.epic_id,
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
-RETURNING rank, sprint_id, points, epic_id;
+RETURNING rank, sprint_id, points, epic_id, list_changes;

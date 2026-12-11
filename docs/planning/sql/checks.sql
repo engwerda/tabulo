@@ -985,7 +985,7 @@ WHERE org = 'acme' AND repo_id = 12 AND number = 300;
 INSERT INTO result SELECT 'P11 removing a planned issue from its epic clears the epic and keeps its plan',
   (SELECT epic_id IS NULL AND rank = 'c200' AND updated_at = 9100
    FROM issue_plans WHERE org = 'acme' AND repo_id = 12 AND number = 300)
-  AND trim(readfile('epic-cleared.tmp'), char(10)) = 'c200|||'
+  AND trim(readfile('epic-cleared.tmp'), char(10)) = 'c200||||1'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 11
 
