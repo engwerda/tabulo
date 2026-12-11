@@ -329,8 +329,8 @@ export const SprintSection = ({
         unlisted > 0 && (
           <SectionNote>
             {unlisted === 1
-              ? "1 more issue in this sprint is not listed here: it closed too long ago for the plan to list, or its repository is one this board does not show you."
-              : `${unlisted} more issues in this sprint are not listed here: they closed too long ago for the plan to list, or their repositories are ones this board does not show you.`}
+              ? "1 more issue in this sprint is not listed here: it closed too long ago for the plan to list, or its repository failed to load or is one this board does not show you."
+              : `${unlisted} more issues in this sprint are not listed here: they closed too long ago for the plan to list, or their repositories failed to load or are ones this board does not show you.`}
           </SectionNote>
         )
       }
