@@ -85,7 +85,7 @@ import {
   sprintLists,
   uncontradicted,
 } from "./plan-view.ts"
-import { BoardSprints, NewSprintButton } from "./SprintSection.tsx"
+import { BoardSprints, NewSprintButton, OPEN_BOARD_LINK } from "./SprintSection.tsx"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
 import { useSprintWrites } from "./use-sprint-writes.tsx"
 
@@ -722,6 +722,18 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const orgTitle =
     orgs.data?.find((candidate) => candidate.name.toLowerCase() === org.toLowerCase())?.fullName ||
     org
+  // The board's sprints, with their menus, whatever else the page shows instead of its lists, so a
+  // member can always manage what keeps the board from being deleted.
+  const boardSprints = lists !== undefined && data !== undefined && (
+    <BoardSprints
+      sprints={sprintLists(lists)}
+      activeSprint={lists.active?.sprint ?? null}
+      today={today}
+      arrangeable={data.viewerCanArrange}
+      saving={sprintPage.saving}
+      actions={sprintPage.actions}
+    />
+  )
   const failures = data?.failedRepos ?? []
   const failureId = failures.map((failure) => `${failure.repo}:${failure.message}`).join("|")
   const allFailed =
@@ -833,17 +845,23 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
               <PlanSkeleton />
             )
           ) : allFailed ? (
-            <ErrorNotice
-              title={
-                failures.length === 1
-                  ? `Could not load ${failures[0]?.repo}`
-                  : "Could not load any of the repositories"
-              }
-              onRetry={refresh}
-              retrying={plan.isFetching}
-            >
-              <FailedRepos failures={failures} named={failures.length === 1} />
-            </ErrorNotice>
+            <>
+              <ErrorNotice
+                title={
+                  failures.length === 1
+                    ? `Could not load ${failures[0]?.repo}`
+                    : "Could not load any of the repositories"
+                }
+                onRetry={refresh}
+                retrying={plan.isFetching}
+              >
+                <FailedRepos failures={failures} named={failures.length === 1} />
+              </ErrorNotice>
+              {data.viewerCanArrange && (
+                <div className="flex justify-center">{newSprint(buttonClass.secondary)}</div>
+              )}
+              <div className="mt-6">{boardSprints}</div>
+            </>
           ) : data.board.repos.length === 0 ? (
             <>
               {data.board.unreadableRepos > 0 ? (
@@ -863,6 +881,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
                   action={
                     data.viewerCanArrange && (
                       <Link
+                        id={OPEN_BOARD_LINK}
                         href={boardViewHref("board", org, boardId)}
                         className={`${buttonClass.primary} mt-6`}
                       >
@@ -876,14 +895,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
                     : `A member of ${orgTitle} can choose its repositories.`}
                 </EmptyBoard>
               )}
-              <BoardSprints
-                sprints={sprintLists(lists)}
-                activeSprint={lists.active?.sprint ?? null}
-                today={today}
-                arrangeable={data.viewerCanArrange}
-                saving={sprintPage.saving}
-                actions={sprintPage.actions}
-              />
+              {boardSprints}
             </>
           ) : data.items.length === 0 && data.sprints.length === 0 ? (
             <EmptyBoard

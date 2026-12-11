@@ -33,7 +33,8 @@ export const Section = ({
   icon: ReactNode
   /** The icon's colors, when not the quiet ones. */
   iconClass?: string | undefined
-  count: number
+  /** How many issues the list shows, or undefined to show no count. */
+  count: number | undefined
   highlighted: boolean
   /** Whether a dragged issue drops here; nothing returns an issue to New. */
   droppable: boolean
@@ -81,10 +82,12 @@ export const Section = ({
           </h2>
           <p className="text-xs text-pretty text-zinc-500 dark:text-zinc-400">{description}</p>
         </div>
-        <span className="min-w-6 rounded-full bg-zinc-100 px-2 text-center text-xs leading-5 font-medium text-zinc-600 tabular-nums dark:bg-zinc-800 dark:text-zinc-300">
-          {count}
-          <span className="sr-only">{count === 1 ? " issue" : " issues"}</span>
-        </span>
+        {count !== undefined && (
+          <span className="min-w-6 rounded-full bg-zinc-100 px-2 text-center text-xs leading-5 font-medium text-zinc-600 tabular-nums dark:bg-zinc-800 dark:text-zinc-300">
+            {count}
+            <span className="sr-only">{count === 1 ? " issue" : " issues"}</span>
+          </span>
+        )}
         {tools}
       </header>
       {banner}

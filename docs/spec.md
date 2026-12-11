@@ -591,11 +591,11 @@ button when the server refuses the add. Beneath it, **Sprint** shows the issue's
 one or the board has sprints, and a member picks another sprint or the backlog there, which puts
 the issue at the bottom of a sprint, and at the top of the backlog, or its bottom for a New issue,
 whose picker marks no choice as its own, so None puts it in the backlog as Add to backlog does.
-Beneath that, **Points** shows the issue's estimate, and a member sets it there: a picker takes a typed whole number from 0 to 100 with Enter
-or its return button, or one of the common estimates 0, 1, 2, 3, 5, 8, 13, 20, 40, and 100 with one
-press, and Clear estimate removes it. Enter on an empty field clears it too. Anything else typed,
-such as 2.5, 101, or a word, keeps the picker open with a hint that an estimate is a whole number,
-and sends nothing. The arrow keys move from the field through the common estimates, and down from
+Beneath that, **Points** shows the issue's estimate, and a member sets it there: a picker takes a
+typed whole number from 0 to 100 with Enter or its return button, or one of the common estimates
+0, 1, 2, 3, 5, 8, 13, 20, 40, and 100 with one press, and Clear estimate removes it. Enter on an
+empty field clears it too. Anything else typed, such as 2.5, 101, or a word, keeps the picker open
+with a hint that an estimate is a whole number, and sends nothing. The arrow keys move from the field through the common estimates, and down from
 the last row to Clear estimate when there is one. A digit pressed on the closed picker opens it with
 the digit typed, and one pressed on a common estimate goes on in the field after what was typed. On
 a touch screen the picker opens on the chosen estimate, or the first, so no keyboard covers them.
@@ -650,37 +650,43 @@ Dec 11 – 24, with the years only when they are not all this year's, and its da
 days left, Starts in 14 days, Last day, or Ended 2 days ago, counted from the browser's date. A
 planned sprint's header adds its points, and an active sprint with issues shows its progress below
 the header: its listed issues done and in all, and their points. A closed issue in a sprint shows as
-done and keeps its place: it neither drags nor moves from its menu, and a drop beside it counts it as
-a neighbour. A member adds a sprint with New sprint in the backlog's header, which a board with 20
-planned or active sprints no longer offers, saying why. A plan with no issues to list, as when the
-member can read none of the board's repositories or the board has no open issues, says so and
-offers New sprint below, and shows the board's sprints with their menus beneath, each saying how
-many issues it holds that the plan does not list. The dialog proposes the next number after
-the board's sprints, such as Sprint 3, from the day after the last of them ends for as many days, or
-from today for 14 days when the board has none. It says what is wrong with the name or a day once
-the member tries to save, and focuses that field; an edit that changes nothing sends nothing. A
-sprint's menu starts it while the board has no active sprint, and otherwise says which sprint is
-active, so no other starts; before the sprint's first day, Start asks first, focused on Not yet
-("Sprint 3 starts Jan 8. Start it now?"), and a sprint started early keeps its days. The menu edits
-the sprint's name and days, and deletes the sprint after a confirmation, focused on Keep it, that
-says how many issues go back to the backlog in their order and that this cannot be undone. A new
-sprint shows at once, marked Saving, and takes no issues until the server answers; a change, start,
-or deletion of a sprint shows at once too, and while it is on its way the sprint is marked Saving
-and its menu offers no other change. Focus stays on the sprint's menu after a start or a save, and
-on New sprint after an add; after a deletion it goes to the heading of the list below. A sprint whose issues the plan leaves out, as when they closed
-before the plan's window or their repository is not on the board, says how many. A settings save on
-its way that takes a repository off the board counts the sprint's issues there at once; one that
-puts a repository on the board lists its issues only once the plan reads itself again, and counts
-them until then. A sprint write goes in turn with the organization's other writes. When the server
-refuses one, as after someone deleted or changed the sprint, or started another sprint of the board,
-a notice says what happened and the plan shows the sprint as it is now; the page never sends the
-write again. A save, start, or deletion that failed on its way, offline or on a server error, says
-so and offers Retry, which sends it again behind the writes made since. An add that failed on its
-way may have been saved with its answer lost, and a second add would make a second sprint, so its
-notice says the add could not be confirmed and offers no Retry: the plan reads again, as after
-every write, and shows the sprint if it was saved, and the member adds it again if not. A
-notice names the sprint as the page showed it when the member made the write, so a deleted sprint
-keeps its name. A placement made after the member's earlier placement of the same issue into
+done and keeps its place: it neither drags nor moves from its menu, and a drop beside it counts it
+as a neighbour. A member adds a sprint with New sprint in the backlog's header, which a board with
+20 planned or active sprints no longer offers, saying why. Whatever else the page shows, it shows
+the sprints the plan answers with their menus, and New sprint, so a member can always clear what
+keeps the board from being deleted. A plan with no issues to list, as when the member can read none
+of the board's repositories or the board has no open issues, says so and offers New sprint below,
+and shows the board's sprints beneath, each saying how many issues it holds that the plan does not
+list; a sprint that lists none of its issues shows no count in its header. A plan whose
+repositories all failed to load shows the error with Retry, New sprint, and the board's sprints in
+the same way. A board with no repositories at all offers Open the board instead of New sprint, as
+its plan has no issues to put in a sprint, and still shows its sprints. The dialog proposes the
+next number after the board's sprints, such as Sprint 3, from the day after the last of them ends
+for as many days, or from today for 14 days when the board has none. It says what is wrong with the
+name or a day once the member tries to save, and focuses that field; an edit that changes nothing
+sends nothing. A sprint's menu starts it while the board has no active sprint, and otherwise says
+which sprint is active, so no other starts; before the sprint's first day, Start asks first, focused
+on Not yet ("Sprint 3 starts Jan 8. Start it now?"), and a sprint started early keeps its days. The
+menu edits the sprint's name and days, and deletes the sprint after a confirmation, focused on Keep
+it, that says how many issues go back to the backlog in their order and that this cannot be undone.
+A new sprint shows at once, marked Saving, and takes no issues until the server answers; a change,
+start, or deletion of a sprint shows at once too, and while it is on its way the sprint is marked
+Saving and its menu offers no other change. Focus stays on the sprint's menu after a start or a
+save, and on New sprint after an add; after a deletion it goes to the heading of the list below, or
+to New sprint or Open the board when no list is below. A sprint whose issues the plan leaves out, as
+when they closed before the plan's window or their repository is not on the board, says how many. A
+settings save on its way that takes a repository off the board counts the sprint's issues there at
+once; one that puts a repository on the board lists its issues only once the plan reads itself
+again, and counts them until then. A sprint write goes in turn with the organization's other writes.
+When the server refuses one, as after someone deleted or changed the sprint, or started another
+sprint of the board, a notice says what happened and the plan shows the sprint as it is now; the
+page never sends the write again. A save, start, or deletion that failed on its way, offline or on a
+server error, says so and offers Retry, which sends it again behind the writes made since. An add
+that failed on its way may have been saved with its answer lost, and a second add would make a
+second sprint, so its notice says the add could not be confirmed and offers no Retry: the plan reads
+again, as after every write, and shows the sprint if it was saved, and the member adds it again if
+not. A notice names the sprint as the page showed it when the member made the write, so a deleted
+sprint keeps its name. A placement made after the member's earlier placement of the same issue into
 another list is not sent when the server did not save the earlier one, since the issue is not in
 the list the page showed it in; one notice names both lists and offers Retry from where the issue
 is. A placement waits in this way only on the placement that put its issue in the list it names as
@@ -688,9 +694,9 @@ the one the issue is in. A Retry names that list from its notice, so the member'
 issue into another list, on its way meanwhile, does not hold it back: the server takes or refuses
 it by where the issue is. When a deletion returns an issue to the backlog, a placement from there
 waits on whatever put the issue in the list that the placement into the deleted sprint took it
-from, since the issue is in the backlog only if that placement was saved. Once a write fails, the page no longer shows the writes that will not be sent for its sake, nor
-those that will not be sent for theirs, so a Retry or a drop made then goes from where the server
-has the issue.
+from, since the issue is in the backlog only if that placement was saved. Once a write fails, the
+page no longer shows the writes that will not be sent for its sake, nor those that will not be sent
+for theirs, so a Retry or a drop made then goes from where the server has the issue.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.

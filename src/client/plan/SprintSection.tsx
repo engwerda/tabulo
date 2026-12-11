@@ -30,6 +30,9 @@ export const sprintMenuId = (sprint: number) => `sprint-${sprint}-actions`
 /** The id of the New sprint button, which the page shows once. */
 export const NEW_SPRINT_BUTTON = "plan-new-sprint"
 
+/** The id of the link to the board that a plan without repositories shows in their place. */
+export const OPEN_BOARD_LINK = "plan-open-board"
+
 /** Opens the add dialog while the board has fewer open sprints than it may. */
 export const NewSprintButton = ({
   openSprints,
@@ -299,7 +302,8 @@ export const SprintSection = ({
           ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400"
           : undefined
       }
-      count={items.length}
+      // A sprint the page lists none of the issues of says how many it holds in its note alone.
+      count={items.length === 0 && unlisted > 0 ? undefined : items.length}
       highlighted={over}
       droppable={!isNewSprint(sprint.id)}
       tools={

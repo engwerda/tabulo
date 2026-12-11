@@ -25,7 +25,12 @@ import {
   type SprintDialogMode,
   SprintStartDialog,
 } from "./SprintDialog.tsx"
-import { NEW_SPRINT_BUTTON, type SprintActions, sprintMenuId } from "./SprintSection.tsx"
+import {
+  NEW_SPRINT_BUTTON,
+  OPEN_BOARD_LINK,
+  type SprintActions,
+  sprintMenuId,
+} from "./SprintSection.tsx"
 
 /**
  * The name each sprint write's notices call its sprint by: the one the page showed when the member
@@ -205,6 +210,7 @@ export const useSprintWrites = (
               ...(below === undefined ? [] : [sectionHeadingId(sprintListId(below))]),
               sectionHeadingId("backlog"),
               NEW_SPRINT_BUTTON,
+              OPEN_BOARD_LINK,
             ])
             sendSprint(
               {
