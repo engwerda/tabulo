@@ -327,8 +327,9 @@ major version.
   notices, the dialogs' state, the fields of an add that failed on its way, which the board's next
   add dialog starts from until the member adds or cancels or a read of the plan lists that sprint
   (`listsAdded`: one with its name and days that the page did not know when the member made the
-  add, `known`), the notices of an add and a deletion whose answer was lost, each of which goes
-  once a read of the plan shows it saved: the add's sprint listed, the deleted one not
+  add, `known`, the sprints its adds on their way then were saved as among them, `knowingAdded`
+  of `OrgQueue.addedSprints`), the notices of an add and a deletion whose answer was lost, each of
+  which goes once a read of the plan shows it saved: the add's sprint listed, the deleted one not
   (`savedAsRead`), and none shows when the read made before the write ended shows it so already,
   as for a start that read shows active and a save it shows made, and where focus goes once a
   sprint write shows. The worker tsconfig includes the client's pure modules so tests can import

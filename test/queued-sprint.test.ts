@@ -542,9 +542,10 @@ describe("a sprint write that failed without saying whether it was saved", () =>
       ).all()
     ).results
 
-  /** The notice the Plan page shows for `write`, or none once the plan's read shows it saved. */
-  const noticeOf = (client: OrgClient, write: SprintWrite, ended: Settled, name: string) => {
+  /** The notice the Plan page shows for `made`, or none once the plan's read shows it saved. */
+  const noticeOf = (client: OrgClient, made: SprintWrite, ended: Settled, name: string) => {
     if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
+    const write = client.failedSprint(made)
     const read = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
     return read !== undefined && savedAsRead(ended.reason, write, read.sprints)
       ? undefined
@@ -571,6 +572,32 @@ describe("a sprint write that failed without saying whether it was saved", () =>
         .plans.get("default")
         ?.sprints.map((each) => each.id),
     ).toEqual([sprint.id])
+  })
+
+  it("warns that the second of two identical adds could not be confirmed once a gateway failed it before the worker, though the plan lists the first", async () => {
+    const { client } = await setUp()
+    const fields = { ...FIELDS, name: "Sprint 2" }
+    const first = client.addSprint("default", fields)
+    const second = client.addSprint("default", fields)
+    expect(second.known).toContain(first.sprint)
+
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    const ended = await client.failAtGateway()
+    expect(client.failedRequests.map(({ path }) => path)).toEqual(["/api/sprints"])
+    const rows = await sprintRows()
+    expect(rows.filter((row) => row.name === "Sprint 2")).toHaveLength(1)
+    // The plan read itself again, and lists the sprint the first add was saved as, which the
+    // second knew under the id it showed with.
+    expect(noticeOf(client, second, ended, fields.name)).toEqual({
+      tone: "warning",
+      title: "Could not confirm that Sprint 2 was added",
+      detail: expect.stringContaining("If it was saved, the plan shows it once it reloads"),
+      key: `sprint:${second.sprint}`,
+    })
+    // A later read of the plan does not take it as saved either.
+    if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
+    const later = await client.fetchPlan("default")
+    expect(savedAsRead(ended.reason, client.failedSprint(second), later.sprints)).toBe(false)
   })
 
   it("takes an add whose answer was lost as saved once the plan lists a second sprint with its name and days", async () => {

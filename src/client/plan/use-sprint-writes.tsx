@@ -10,10 +10,11 @@ import {
   startSprint,
   updateSprint,
 } from "../api.ts"
-import { sprintWrites, storeSprint, storeSprintDeleted } from "../board/board-sync.ts"
+import { orgQueue, sprintWrites, storeSprint, storeSprintDeleted } from "../board/board-sync.ts"
 import {
   type BoardChange,
   isSprintDelete,
+  knowingAdded,
   madeSprint,
   type SprintCreate,
   type SprintFields,
@@ -188,8 +189,9 @@ export const useSprintWrites = (
       if (isSprintDelete(write)) toast(sprintDeletedNotice(write, sprintNames.get(write) ?? ""))
     },
     // The page shows the sprint as the plan has it again, as the write leaves the queue.
-    onError: (error, write) => {
-      const name = sprintNames.get(write) ?? ""
+    onError: (error, made) => {
+      const name = sprintNames.get(made) ?? ""
+      const write = knowingAdded(made, orgQueue(queryClient, org).addedSprints)
       // The plan read itself again before the write ended, and may show it saved, which then
       // needs no notice but a deletion's.
       const read = queryClient.getQueryData<Plan>(planQueryKey(write.org, write.board))

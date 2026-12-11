@@ -305,9 +305,10 @@ export const sprintListed = (queryClient: QueryClient, org: string) => {
 }
 
 /**
- * How long a card move, new issue, placement, or estimate stays in the mutation cache once it ends:
- * until the organization's last pending write ends (`syncBoardsWithWrites`). A write on its way
- * rests on how each write made before it ended (`orgQueue`), however long it waits, as offline.
+ * How long a card move, new issue, placement, estimate, or sprint write stays in the mutation cache
+ * once it ends: until the organization's last pending write ends (`syncBoardsWithWrites`). A write
+ * on its way rests on how each write made before it ended (`orgQueue`), however long it waits, as
+ * offline.
  */
 const KEPT_WRITES = { gcTime: Number.POSITIVE_INFINITY } as const
 
@@ -323,6 +324,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const failed = new Map<OrgWrite, Error>()
   const unplaced: Array<OrgWrite> = []
   const created = new Map<string, string>()
+  const addedSprints = new Map<number, number>()
   const settings = hashKey(settingsMutationKey(org))
   const sprints = hashKey(sprintMutationKey(org))
   for (const { options, state } of queryClient
@@ -337,8 +339,13 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
         after: pending.length,
       })
     }
-    if (status === "pending" && key !== undefined && hashKey(key) === sprints) {
-      changing.push({ _tag: "Sprint", write: write as SprintWrite, after: pending.length })
+    if (key !== undefined && hashKey(key) === sprints) {
+      const sprint = write as SprintWrite
+      if (status === "pending")
+        changing.push({ _tag: "Sprint", write: sprint, after: pending.length })
+      if (status === "success" && sprint._tag === "SprintCreate") {
+        addedSprints.set(sprint.sprint, (state.data as Sprint).id)
+      }
     }
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
@@ -349,7 +356,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     if (write._tag === "Create" && answer.card !== undefined)
       created.set(write.key, answer.card.key)
   }
-  return { pending, changing, failed, unplaced, created }
+  return { pending, changing, failed, unplaced, created, addedSprints }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -631,6 +638,7 @@ export const sprintWrites = (
 ) => ({
   mutationKey: sprintMutationKey(org),
   scope: placeScope(org),
+  ...KEPT_WRITES,
   mutationFn: (write: SprintWrite) =>
     readAgainUnlessNotSaved(queryClient, org, reads, () =>
       sendTo(queryClient, write, () => sendSprint(write, sends)),

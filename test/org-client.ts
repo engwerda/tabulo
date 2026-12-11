@@ -56,6 +56,7 @@ import {
   type IssueMove,
   type IssuePlacement,
   itemEstimate,
+  knowingAdded,
   type MoveOrigin,
   type MoveWrite,
   madeCreate,
@@ -421,13 +422,19 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       await sending("/api/sprints/delete", Schema.Unknown)(request)
     },
   }
+  // Each failed sprint write as the Plan page judges a read by it as it fails (`knowingAdded`).
+  const failedSprints = new Map<SprintWrite, SprintWrite>()
   const sprints = {
     ...sprintWrites(queryClient, org, sprintSends, reads),
     onSuccess: (sprint: Sprint | null, write: SprintWrite) =>
       sprint === null
         ? storeSprintDeleted(queryClient, org, write.sprint)
         : storeSprint(queryClient, org, sprint),
+    onError: (_: Error, write: SprintWrite) =>
+      failedSprints.set(write, knowingAdded(write, orgQueue(queryClient, org).addedSprints)),
   }
+  /** A sprint write that failed as the Plan page judges a read by it (`knowingAdded`). */
+  const failedSprint = (write: SprintWrite) => failedSprints.get(write) ?? write
   const deleteRequest = sending("/api/boards/delete", Schema.Unknown)
   const deletes = {
     ...boardDeletes(queryClient, org, async (request: DeleteBoardRequest) => {
@@ -709,6 +716,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     deleteBoard,
     addSprint,
     changeSprint,
+    failedSprint,
     step,
     fail,
     failAtGateway,

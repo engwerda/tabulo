@@ -734,6 +734,7 @@ second add would make a second sprint: the plan reads again and shows the sprint
 and the member adds it again if not. The notice goes away once a read of the plan lists a sprint
 with that name and those days that the page did not know when the member added it, since another
 sprint may have them, and shows not at all when the read before the next write already does. The
+page knew a sprint that the member's add on its way then was saved as. The
 next New sprint dialog of the board starts from that add's name and days, until the member adds a
 sprint or cancels, or a read of the plan lists that sprint. A notice names the sprint as the page
 showed it when the member made the write, so a deleted sprint keeps its name.

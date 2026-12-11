@@ -7,4 +7,5 @@ export const NO_WRITES: OrgQueue = {
   failed: new Map(),
   unplaced: [],
   created: new Map(),
+  addedSprints: new Map(),
 }

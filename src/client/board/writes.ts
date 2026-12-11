@@ -51,6 +51,8 @@ export type OrgQueue = {
   readonly unplaced: ReadonlyArray<OrgWrite>
   /** The key each saved new issue got, by the key it showed under before. */
   readonly created: ReadonlyMap<string, string>
+  /** The id each saved new sprint got, by the id below 0 it showed under before. */
+  readonly addedSprints: ReadonlyMap<number, number>
 }
 
 /**
@@ -674,6 +676,20 @@ export const madeSprint = (
     known: known.map((sprint) => sprint.id),
   }
 }
+
+/**
+ * `write` knowing, among the sprints it knew, the ids the server gave those that were adds on their
+ * way when the member made it (`added`, by the id each showed under), so a read that lists one of
+ * them does not show it saved (`listsAdded`). Made as the write fails, since the queue lets go of
+ * those ids once no write is pending.
+ */
+export const knowingAdded = (
+  write: SprintWrite,
+  added: ReadonlyMap<number, number>,
+): SprintWrite =>
+  write._tag === "SprintCreate"
+    ? { ...write, known: write.known.map((id) => added.get(id) ?? id) }
+    : write
 
 /** Whether a write of the sprint `id` is on its way, so the page offers no other until it ends. */
 export const sprintSaving = (changing: ReadonlyArray<BoardChange>, id: number) =>
