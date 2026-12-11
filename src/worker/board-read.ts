@@ -11,7 +11,7 @@ export type RepoIssues =
   | {
       readonly _tag: "Loaded"
       readonly repo: ForgejoRepo
-      /** Every open issue, then every closed issue updated since `closedSince`. */
+      /** Every open issue, then every closed issue updated since `closedSince`, each once. */
       readonly issues: ReadonlyArray<ForgejoRepoIssue>
     }
   | { readonly _tag: "Failed"; readonly name: string; readonly message: string }
@@ -31,6 +31,21 @@ const NO_ISSUES: Listing<ForgejoRepoIssue> = { items: [], complete: true }
 
 const TOO_MANY_OPEN = "Too many open issues for Tabulo to read in one request"
 const TOO_MANY_CLOSED = "Too many recently closed issues for Tabulo to read in one request"
+
+/**
+ * Each issue of the two listings once: one that closes or reopens between them is in both, and
+ * the representation Forgejo updated last is the newer.
+ */
+const eachOnce = (issues: ReadonlyArray<ForgejoRepoIssue>) => {
+  const byNumber = new Map<number, ForgejoRepoIssue>()
+  for (const issue of issues) {
+    const seen = byNumber.get(issue.number)
+    if (seen === undefined || Date.parse(issue.updated_at) >= Date.parse(seen.updated_at)) {
+      byNumber.set(issue.number, issue)
+    }
+  }
+  return [...byNumber.values()]
+}
 
 const isIssueOf = (repo: ForgejoRepo, issue: ForgejoRepoIssue) =>
   issue.repository.id === repo.id &&
@@ -94,7 +109,7 @@ export const readBoardRepos = (
                 message: openIssues.complete ? TOO_MANY_CLOSED : TOO_MANY_OPEN,
               })
             }
-            return Effect.succeed({ _tag: "Loaded", repo: forgejoRepo, issues })
+            return Effect.succeed({ _tag: "Loaded", repo: forgejoRepo, issues: eachOnce(issues) })
           }
           const failure = reads.failure
           // A 404 or 403 on the repository's own read means the user cannot read it. A listing

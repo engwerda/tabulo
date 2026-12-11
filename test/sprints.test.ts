@@ -1,9 +1,11 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { planLists, sprintProgress } from "../src/client/plan/plan-view.ts"
-import type { Plan, Sprint } from "../src/shared/api.ts"
+import type { Board, Plan, Sprint } from "../src/shared/api.ts"
 import { PLAN_SQL } from "../src/worker/plan-store.ts"
+import { createFakeClock } from "./fake-clock.ts"
 import { acme, boardRepo } from "./fixtures.ts"
+import { tabulo } from "./harness.ts"
 import {
   addSprint,
   clearPlanTables,
@@ -405,6 +407,57 @@ describe("GET /api/plan with sprints", () => {
     expect(answer.sprints).toEqual([])
     expect(answer.unlisted).toEqual({})
     expect(answer.items.find((item) => item.key === "acme/api#1")?.plan?.sprint).toBe(sprint.id)
+  })
+
+  it("lists an issue once when it closes between its repository's open and closed listings", async () => {
+    const { post, cookies, forgejo } = await session()
+    const sprint = await addSprint(post)
+    await sprintOf(await post("/api/sprints/start", { org: "acme", sprint: sprint.id, version: 1 }))
+    await placeInto(post, "api", 1, sprint.id)
+    const issue = forgejo.issue("acme", "api", 1)
+    /** Reads `path` as ada while acme/api#1 closes once its open listing answers, before its closed one. */
+    const readWhileClosing = async (path: string) => {
+      Object.assign(issue ?? {}, { state: "open", closed_at: null })
+      let listedOpen = () => {}
+      const opened = new Promise<void>((resolve) => {
+        listedOpen = resolve
+      })
+      const call = tabulo(
+        async (request) => {
+          const url = new URL(request.url)
+          if (url.pathname !== "/api/v1/repos/acme/api/issues") return forgejo.fetch(request)
+          if (url.searchParams.get("state") === "closed") await opened
+          const response = await forgejo.fetch(request)
+          if (url.searchParams.get("state") === "open") {
+            Object.assign(issue ?? {}, {
+              state: "closed",
+              closed_at: "2026-11-07T09:00:00Z",
+              updated_at: "2026-11-07T09:00:00Z",
+            })
+            listedOpen()
+          }
+          return response
+        },
+        { clock: createFakeClock().clock },
+      )
+      const response = await call(path, { headers: { cookie: cookies.ada } })
+      expect(response.status).toBe(200)
+      return response.json()
+    }
+
+    const answer = (await readWhileClosing("/api/plan?org=acme")) as Plan
+    const board = (await readWhileClosing("/api/board?org=acme")) as Board
+
+    expect(
+      answer.items.filter((item) => item.key === "acme/api#1").map((item) => item.state),
+    ).toEqual(["closed"])
+    expect(sprintProgress(planLists(answer).active?.items ?? []).issues).toEqual({
+      done: 1,
+      total: 1,
+    })
+    expect(
+      board.cards.filter((card) => card.key === "acme/api#1").map((card) => card.state),
+    ).toEqual(["closed"])
   })
 
   it("lists the sprint's issues closed within the Done window, and counts the others in unlisted", async () => {

@@ -390,7 +390,9 @@ to the user, and `GET /api/board` also, with the code `board_not_found`, when Fo
 organization but it has no such board. It reads the
 board, the organization's labels, and whether the user is a member, then for each of the
 board's repositories the repository, its open issues, and the issues closed since the start of
-the Done window. A repository the user cannot read is left out, unnamed, and so is one whose
+the Done window. An issue that closes or reopens between the two listings is in both, and is a
+card once, as the listing that Forgejo updated it in last has it. A repository the user cannot
+read is left out, unnamed, and so is one whose
 issue listings list an issue of another repository than its own read answered, and two whose
 own reads answered the same repository, because a rename between the reads moved a name. Another
 repository that fails to load is listed in `failedRepos` with a message, and the other
