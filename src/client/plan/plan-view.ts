@@ -18,7 +18,7 @@ import {
 import { listedSince } from "../../shared/closed-window.ts"
 import { RequestFailed } from "../api.ts"
 import { boardWriteKey, everyBoardQueryKey, readsRepo, withAnswers } from "../board/board-view.ts"
-import type { SprintWrite } from "../board/writes.ts"
+import type { SprintDelete, SprintWrite } from "../board/writes.ts"
 import { sentence } from "../format.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
@@ -693,6 +693,18 @@ export type SprintNotice = {
   readonly key: string
   readonly action?: { readonly label: string; readonly run: () => void }
 }
+
+/**
+ * What the plan says once a sprint's deletion is saved, naming the sprint as the page showed it
+ * when the member deleted it (`name`): that its issues are back in the backlog, unless it held
+ * none, a Retry's deletion included.
+ */
+export const sprintDeletedNotice = (write: SprintDelete, name: string) => ({
+  tone: "success" as const,
+  title: `Deleted ${name}`,
+  ...(write.issues === 0 ? {} : { detail: "Its issues are back in the backlog, in their order." }),
+  key: `sprint:${write.sprint}`,
+})
 
 /** Whether the server refused a write, which it would refuse again. */
 const isRefusal = (error: Error) => error instanceof RequestFailed && error.status < 500

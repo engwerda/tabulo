@@ -5,6 +5,7 @@ import { createSprint, deleteSprint, startSprint, updateSprint } from "../api.ts
 import { sprintWrites, storeSprint, storeSprintDeleted } from "../board/board-sync.ts"
 import {
   type BoardChange,
+  isSprintDelete,
   madeSprint,
   type SprintFields,
   type SprintWrite,
@@ -14,6 +15,7 @@ import { sectionHeadingId } from "./PlanSection.tsx"
 import {
   nextSprintDraft,
   type PlanLists,
+  sprintDeletedNotice,
   sprintFailedNotice,
   sprintIssues,
   sprintListId,
@@ -39,12 +41,6 @@ import {
  * made it, since a deletion or a rename shows at once and the sprint may be gone when they appear.
  */
 const sprintNames = new WeakMap<SprintWrite, string>()
-
-/**
- * How many issues each deletion's sprint held as the page showed it when the member deleted it
- * (`sprintIssues`), so the notice of a sprint that held none says only that it is gone.
- */
-const deletedIssues = new WeakMap<SprintWrite, number | null>()
 
 /**
  * By board, the fields of the member's last add that failed on its way (`unconfirmedAdd`), which
@@ -135,14 +131,7 @@ export const useSprintWrites = (
         return
       }
       storeSprintDeleted(queryClient, org, write.sprint)
-      toast({
-        tone: "success",
-        title: `Deleted ${sprintNames.get(write)}`,
-        ...(deletedIssues.get(write) === 0
-          ? {}
-          : { detail: "Its issues are back in the backlog, in their order." }),
-        key: `sprint:${write.sprint}`,
-      })
+      if (isSprintDelete(write)) toast(sprintDeletedNotice(write, sprintNames.get(write) ?? ""))
     },
     // The page shows the sprint as the plan has it again, as the write leaves the queue.
     onError: (error, write) => {
@@ -235,15 +224,17 @@ export const useSprintWrites = (
               NEW_SPRINT_BUTTON,
               OPEN_BOARD_LINK,
             ])
-            const write: SprintWrite = {
-              _tag: "SprintDelete",
-              org,
-              board: deleting.board,
-              sprint: deleting.id,
-              version: deleting.version,
-            }
-            deletedIssues.set(write, sprintIssues(lists, deleting.id))
-            sendSprint(write, deleting.name)
+            sendSprint(
+              {
+                _tag: "SprintDelete",
+                org,
+                board: deleting.board,
+                sprint: deleting.id,
+                version: deleting.version,
+                issues: sprintIssues(lists, deleting.id),
+              },
+              deleting.name,
+            )
           }}
           onClose={() => setDeleting(null)}
         />

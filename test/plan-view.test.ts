@@ -11,6 +11,7 @@ import {
   type PlaceWrite,
   placedAgain,
   refusal,
+  type SprintDelete,
   type SprintWrite,
   sentPlacement,
 } from "../src/client/board/writes.ts"
@@ -45,6 +46,7 @@ import {
   pointsLabel,
   pointsStep,
   resolvePlace,
+  sprintDeletedNotice,
   sprintDraftErrors,
   sprintFailedNotice,
   sprintIssues,
@@ -1020,7 +1022,7 @@ describe("sprints on the Plan page", () => {
 
   it("returns a deleted sprint's issues to the backlog at their ranks and drops its closed ones", () => {
     const deleted = sprintWrites([
-      { _tag: "SprintDelete", org: "acme", board: "default", sprint: 1, version: 1 },
+      { _tag: "SprintDelete", org: "acme", board: "default", sprint: 1, version: 1, issues: 2 },
     ])
 
     expect(deleted.sprints.map((each) => each.id)).toEqual([2])
@@ -1108,7 +1110,9 @@ describe("sprintFailedNotice", () => {
           version: 2,
           fields: { name: "Sprint 4", startsOn: "2026-12-01", endsOn: "2026-12-14" },
         }
-      : { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2 }
+      : tag === "SprintStart"
+        ? { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2 }
+        : { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2, issues: 3 }
   const badGateway = new RequestFailed("Bad gateway", 502, undefined)
   const offline = new TypeError("Failed to fetch")
   const retry = () => {}
@@ -1156,6 +1160,20 @@ describe("sprintFailedNotice", () => {
     expect(answers.map(([error]) => failedAs(error))).toEqual(answers.map(([, outcome]) => outcome))
     const skipped = new NeighbourNotSaved("acme/api#1", undefined, "failed")
     expect(failedAs(skipped)).toBe("notSaved")
+  })
+
+  it("says that a deleted sprint's issues are back in the backlog unless it held none, after a Retry too", () => {
+    const deletion = (issues: number | null) =>
+      ({ ...change("SprintDelete"), issues }) as SprintDelete
+    const back = "Its issues are back in the backlog, in their order."
+    expect(sprintDeletedNotice(deletion(0), "Empty")).toEqual({
+      tone: "success",
+      title: "Deleted Empty",
+      key: "sprint:4",
+    })
+    expect(sprintDeletedNotice({ ...deletion(0) }, "Empty")).not.toHaveProperty("detail")
+    expect(sprintDeletedNotice(deletion(2), "Sprint 4").detail).toBe(back)
+    expect(sprintDeletedNotice(deletion(null), "Sprint 4").detail).toBe(back)
   })
 
   it("offers no Retry of a write the server refused, an add included", () => {

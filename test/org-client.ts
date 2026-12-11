@@ -567,9 +567,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     const named = { org, board, sprint: id, version: shown.version }
     return enqueue(
       sprints,
-      typeof change === "string"
+      change === "SprintStart"
         ? { ...named, _tag: change }
-        : { ...named, _tag: "SprintUpdate", fields: change },
+        : change === "SprintDelete"
+          ? { ...named, _tag: change, issues: null }
+          : { ...named, _tag: "SprintUpdate", fields: change },
     )
   }
 

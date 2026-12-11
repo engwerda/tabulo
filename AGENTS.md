@@ -308,7 +308,8 @@ major version.
   left, and progress from an injected today (`dayRange`, `daysLeftLabel`, `sprintProgress`), the
   add dialog's defaults and checks (`nextSprintDraft`, `sprintDraftErrors`), whether Start asks
   first (`startsLater`), what a sprint write that was not saved says and whether it offers Retry
-  (`sprintFailedNotice`, `unconfirmedAdd`), what `?item=` names (`findPlanPreview`), the estimate
+  (`sprintFailedNotice`, `unconfirmedAdd`), and what a saved deletion says (`sprintDeletedNotice`,
+  from the issues the `SprintDelete` names), what `?item=` names (`findPlanPreview`), the estimate
   picker's rules (`COMMON_POINTS`,
   `parsePoints`, `pointsStep`), and what a screen reader hears of an estimate (`estimateSaid`),
   which the page says from the estimate's outcome in that issue's preview, so the picker and Retry
