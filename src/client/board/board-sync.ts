@@ -299,12 +299,20 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
 }
 
 /**
- * Whether a cached read of a plan of the organization lists a sprint: once none does, someone
- * deleted it, or the server saved the member's deletion of it (`storeSprintDeleted`).
+ * Whether a cached read of a plan of the organization lists a sprint that no deletion of the
+ * member's on its way removes: once none does, someone deleted it, the server saved the member's
+ * deletion of it (`storeSprintDeleted`), or the member's deletion of it waits before any write made
+ * now.
  */
 export const sprintListed = (queryClient: QueryClient, org: string) => {
   const plans = [...orgReads(queryClient, org).plans.values()]
+  const deleting = new Set(
+    orgQueue(queryClient, org).changing.flatMap((change) =>
+      change._tag === "Sprint" && isSprintDelete(change.write) ? [change.write.sprint] : [],
+    ),
+  )
   return (sprint: number) =>
+    !deleting.has(sprint) &&
     plans.some(({ data }) => data.sprints.some((each) => each.id === sprint))
 }
 

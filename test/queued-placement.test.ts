@@ -1689,6 +1689,22 @@ describe("a placement made after the member's deletion of its sprint", () => {
     expect(client.queued()).toEqual([])
     expect(client.sent).toHaveLength(sent)
   })
+
+  it("offers no Retry into a sprint the member's deletion on its way removes", async () => {
+    const { client, sprint } = await setUp()
+    const into = client.place("default", {
+      key: "acme/api#2",
+      toSprint: sprint.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+    client.changeSprint("default", sprint.id, "SprintDelete")
+
+    expect(client.retry(into)).toBeNull()
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.queued()).toEqual([])
+    expect(listOf(await client.fetchPlan("default"), "acme/api#2")).toBeNull()
+  })
 })
 
 describe("a drop beside an issue whose placement on its way was not saved, or whose answer was lost", () => {
