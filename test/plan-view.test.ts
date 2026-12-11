@@ -51,6 +51,7 @@ import {
   sprintProgress,
   startsLater,
   tabStop,
+  unconfirmedAdd,
   uncontradicted,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
@@ -1117,10 +1118,14 @@ describe("sprintFailedNotice", () => {
       expect(notice).toEqual({
         tone: "warning",
         title: "Could not confirm that December release was added",
-        detail: `${error.message}. The plan shows it once it reloads if it was saved. If it does not, add it again.`,
+        detail: `${error.message}. If it was saved, the plan shows it once it reloads; if not, add it again.`,
         key: `sprint:${add.sprint}`,
       })
+      expect(unconfirmedAdd(error, add)).toBe(add)
     }
+    const refused = new RequestFailed("Too many sprints", 409, "too_many_sprints")
+    expect(unconfirmedAdd(refused, add)).toBeUndefined()
+    expect(unconfirmedAdd(badGateway, change("SprintDelete"))).toBeUndefined()
   })
 
   it("offers Retry of a save, start, or deletion that failed on its way", () => {

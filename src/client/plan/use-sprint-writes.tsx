@@ -19,6 +19,7 @@ import {
   sprintListId,
   sprintLists,
   startsLater,
+  unconfirmedAdd,
 } from "./plan-view.ts"
 import {
   SprintDeleteDialog,
@@ -38,6 +39,19 @@ import {
  * made it, since a deletion or a rename shows at once and the sprint may be gone when they appear.
  */
 const sprintNames = new WeakMap<SprintWrite, string>()
+
+/**
+ * How many issues each deletion's sprint held as the page showed it when the member deleted it
+ * (`sprintIssues`), so the notice of a sprint that held none says only that it is gone.
+ */
+const deletedIssues = new WeakMap<SprintWrite, number | null>()
+
+/**
+ * By board, the fields of the member's last add that failed on its way (`unconfirmedAdd`), which
+ * the next add dialog of the board starts from until the member adds a sprint or cancels.
+ */
+const unconfirmedAdds = new Map<string, SprintFields>()
+const addKey = (org: string, board: string) => `${org}/${board}`
 
 /**
  * Where focus goes when the page, as it shows a write the member just made, takes away the element
@@ -124,13 +138,17 @@ export const useSprintWrites = (
       toast({
         tone: "success",
         title: `Deleted ${sprintNames.get(write)}`,
-        detail: "Its issues are back in the backlog, in their order.",
+        ...(deletedIssues.get(write) === 0
+          ? {}
+          : { detail: "Its issues are back in the backlog, in their order." }),
         key: `sprint:${write.sprint}`,
       })
     },
     // The page shows the sprint as the plan has it again, as the write leaves the queue.
     onError: (error, write) => {
       const name = sprintNames.get(write) ?? ""
+      const add = unconfirmedAdd(error, write)
+      if (add !== undefined) unconfirmedAdds.set(addKey(add.org, add.board), add.fields)
       toast(sprintFailedNotice(error, write, name, () => sendSprint({ ...write }, name)))
     },
   })
@@ -153,7 +171,12 @@ export const useSprintWrites = (
     )
   }
   const actions: SprintActions = {
-    add: () => setSprintDialog({ _tag: "Add", draft: nextSprintDraft(plan?.sprints ?? [], today) }),
+    add: () =>
+      setSprintDialog({
+        _tag: "Add",
+        draft:
+          unconfirmedAdds.get(addKey(org, board)) ?? nextSprintDraft(plan?.sprints ?? [], today),
+      }),
     edit: (sprint) => setSprintDialog({ _tag: "Edit", sprint }),
     start: (sprint) => {
       const startsOn = startsLater(sprint, today)
@@ -165,6 +188,7 @@ export const useSprintWrites = (
   const saveSprint = (fields: SprintFields) => {
     if (sprintDialog === null) return
     if (sprintDialog._tag === "Add") {
+      unconfirmedAdds.delete(addKey(org, board))
       focusFallback([NEW_SPRINT_BUTTON])
       sendSprint(madeSprint(org, board, fields), fields.name)
       return
@@ -191,7 +215,10 @@ export const useSprintWrites = (
           boardName={plan.board.name}
           mode={sprintDialog}
           onSave={saveSprint}
-          onClose={() => setSprintDialog(null)}
+          onClose={() => {
+            if (sprintDialog._tag === "Add") unconfirmedAdds.delete(addKey(org, board))
+            setSprintDialog(null)
+          }}
         />
       )}
       {deleting !== null && (
@@ -208,16 +235,15 @@ export const useSprintWrites = (
               NEW_SPRINT_BUTTON,
               OPEN_BOARD_LINK,
             ])
-            sendSprint(
-              {
-                _tag: "SprintDelete",
-                org,
-                board: deleting.board,
-                sprint: deleting.id,
-                version: deleting.version,
-              },
-              deleting.name,
-            )
+            const write: SprintWrite = {
+              _tag: "SprintDelete",
+              org,
+              board: deleting.board,
+              sprint: deleting.id,
+              version: deleting.version,
+            }
+            deletedIssues.set(write, sprintIssues(lists, deleting.id))
+            sendSprint(write, deleting.name)
           }}
           onClose={() => setDeleting(null)}
         />

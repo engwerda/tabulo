@@ -297,7 +297,8 @@ major version.
   left, and progress from an injected today (`dayRange`, `daysLeftLabel`, `sprintProgress`), the
   add dialog's defaults and checks (`nextSprintDraft`, `sprintDraftErrors`), whether Start asks
   first (`startsLater`), what a sprint write that was not saved says and whether it offers Retry
-  (`sprintFailedNotice`), what `?item=` names (`findPlanPreview`), the estimate picker's rules (`COMMON_POINTS`,
+  (`sprintFailedNotice`, `unconfirmedAdd`), what `?item=` names (`findPlanPreview`), the estimate
+  picker's rules (`COMMON_POINTS`,
   `parsePoints`, `pointsStep`), and what a screen reader hears of an estimate (`estimateSaid`),
   which the page says from the estimate's outcome in that issue's preview, so the picker and Retry
   alike are heard, and of a saved one only while the issue shows its points; `PlanPage` keeps that
@@ -308,7 +309,9 @@ major version.
   and the sprints a plan with no issues to list still shows (`BoardSprints`), and
   `SprintDialog.tsx` the add, edit, start, and delete dialogs. `useSprintWrites` in
   `src/client/plan/use-sprint-writes.tsx` holds the rest for `PlanPage`: the sprint mutation, its
-  notices, the dialogs' state, and where focus goes once a sprint write shows. The worker tsconfig
+  notices, the dialogs' state, the fields of an add that failed on its way, which the board's next
+  add dialog starts from until the member adds or cancels, and where focus goes once a sprint write
+  shows. The worker tsconfig
   includes the client's pure modules so tests can import them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`

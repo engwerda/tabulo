@@ -694,13 +694,23 @@ export type SprintNotice = {
   readonly action?: { readonly label: string; readonly run: () => void }
 }
 
+/** Whether the server refused a write, which it would refuse again. */
+const isRefusal = (error: Error) => error instanceof RequestFailed && error.status < 500
+
+/**
+ * The add `write` was, when it failed on its way, offline or on a server error: the server may have
+ * saved it and lost its answer, so the page cannot tell whether the sprint exists.
+ */
+export const unconfirmedAdd = (error: Error, write: SprintWrite) =>
+  write._tag === "SprintCreate" && !isRefusal(error) ? write : undefined
+
 /**
  * What the plan says about a sprint write that ended without being saved, naming the sprint as the
  * page showed it when the member made the write (`name`). The server refuses a write it refused
  * once again, so only a write that failed on its way, offline or on a server error, offers Retry,
- * which `retry` makes. An add that failed on its way may have been saved with its answer lost, and
- * a second add makes a second sprint, so it offers none: the plan reads again as every write ends,
- * and shows the sprint if it was saved.
+ * which `retry` makes. An add that failed on its way may have been saved with its answer lost
+ * (`unconfirmedAdd`), and a second add makes a second sprint, so it offers none: the plan reads
+ * again as every write ends, and shows the sprint if it was saved.
  */
 export const sprintFailedNotice = (
   error: Error,
@@ -709,12 +719,12 @@ export const sprintFailedNotice = (
   retry: () => void,
 ): SprintNotice => {
   const key = `sprint:${write.sprint}`
-  const refused = error instanceof RequestFailed && error.status < 500
-  if (write._tag === "SprintCreate" && !refused) {
+  const refused = isRefusal(error)
+  if (unconfirmedAdd(error, write) !== undefined) {
     return {
       tone: "warning",
       title: `Could not confirm that ${name} was added`,
-      detail: `${sentence(error.message)} The plan shows it once it reloads if it was saved. If it does not, add it again.`,
+      detail: `${sentence(error.message)} If it was saved, the plan shows it once it reloads; if not, add it again.`,
       key,
     }
   }

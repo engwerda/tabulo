@@ -670,7 +670,8 @@ sends nothing. A sprint's menu starts it while the board has no active sprint, a
 which sprint is active, so no other starts; before the sprint's first day, Start asks first, focused
 on Not yet ("Sprint 3 starts Jan 8. Start it now?"), and a sprint started early keeps its days. The
 menu edits the sprint's name and days, and deletes the sprint after a confirmation, focused on Keep
-it, that says how many issues go back to the backlog in their order and that this cannot be undone.
+it, that says how many issues go back to the backlog in their order and that this cannot be undone;
+once deleted, a notice says so, and that its issues are back in the backlog unless it held none.
 A new sprint shows at once, marked Saving, and takes no issues until the server answers; a change,
 start, or deletion of a sprint shows at once too, and while it is on its way the sprint is marked
 Saving and its menu offers no other change. Focus stays on the sprint's menu after a start or a
@@ -690,8 +691,10 @@ server error, says so and offers Retry, which sends it again behind the writes m
 that failed on its way may have been saved with its answer lost, and a second add would make a
 second sprint, so its notice says the add could not be confirmed and offers no Retry: the plan reads
 again, as after every write, and shows the sprint if it was saved, and the member adds it again if
-not. A notice names the sprint as the page showed it when the member made the write, so a deleted
-sprint keeps its name. A placement names the list the page showed its issue in, or for a Retry the
+not. The next New sprint dialog of the board starts from that add's name and days, until the member
+adds a sprint or cancels. A notice names the sprint as the page showed it when the member made the
+write, so a deleted sprint keeps its name.
+A placement names the list the page showed its issue in, or for a Retry the
 list its notice names. When its turn comes, the page replays the member's placements of the issue
 and deletions of sprints that were on their way when the member made it, from where the reads
 showed the issue then, in the order made: each one the server saved takes the issue to its list,
