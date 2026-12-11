@@ -184,14 +184,16 @@ const MAX_SPRINT_WINDOW_DAYS = 90
  * Since when a board's plan lists the closed issues of its planned and active sprints, in epoch
  * milliseconds, given the board's active sprint: the earlier of the Done window's start and the
  * active sprint's first day (UTC), so the sprint's finished work stays in it, though never more
- * than 90 days back, so a sprint with a wrong year does not list a year of closed issues.
+ * than 90 days back, so neither a sprint with a wrong year nor a long Done window lists a year of
+ * closed issues.
  */
 export const sprintWindowStart = (active: { readonly startsOn: string } | undefined) =>
   Effect.gen(function* () {
     const done = yield* doneWindowStart
-    if (active === undefined) return done
     const oldest = (yield* Clock.currentTimeMillis) - MAX_SPRINT_WINDOW_DAYS * DAY_MS
-    return Math.min(done, Math.max(Date.parse(`${active.startsOn}T00:00:00Z`), oldest))
+    const earliest =
+      active === undefined ? done : Math.min(done, Date.parse(`${active.startsOn}T00:00:00Z`))
+    return Math.max(earliest, oldest)
   })
 
 /** Whether a board shows the issue: open, or closed since `windowStart` (`listedSince`). */

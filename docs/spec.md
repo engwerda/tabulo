@@ -572,9 +572,10 @@ A board's plan is its New issues, its backlog, and its sprints. The Plan page li
 of the board's repositories, whatever columns the board hides, and the issues of its planned and
 active sprints that closed within the plan's window: since the earlier of the Done window's start
 and the active sprint's first day (UTC), so the sprint's finished work stays in it, and never more
-than 90 days back, so a sprint with a wrong year does not list a year of closed issues. The board's
-sprints, the active one first and then the planned ones by first day, sit above the backlog in plan
-order, beside New on a wide screen and above it on a narrow one. An issue in another board's sprint
+than 90 days back, so neither a sprint with a wrong year nor a long Done window lists a year of
+closed issues; the board's Done column keeps its own window. The board's sprints, the active one
+first and then the planned ones by first day, sit above the backlog in plan order, beside New on a
+wide screen and above it on a narrow one. An issue in another board's sprint
 is in none of the lists, and a line below the backlog says how many there are. A member drags an
 issue from New into the backlog or a sprint, or within or between them, to place it there, by
 pointer or by keyboard; the arrow keys move it through the rows of every list in turn, and the

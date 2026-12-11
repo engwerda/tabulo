@@ -483,6 +483,45 @@ describe("GET /api/plan with sprints", () => {
     expect(answer.unlisted).toEqual({ [sprint.id]: 1 })
   })
 
+  it("reads closed issues back at most 90 days when the Done window holds more", async () => {
+    // Today is 2026-11-07, and the Done window holds 365 days.
+    const { get, post, forgejo } = await session({}, { BOARD_DONE_DAYS: "365" })
+    const sprint = await addSprint(post, { startsOn: "2026-01-05", endsOn: "2026-12-18" })
+    await sprintOf(await post("/api/sprints/start", { org: "acme", sprint: sprint.id, version: 1 }))
+    await placeInto(post, "api", 1, sprint.id)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, {
+      state: "closed",
+      closed_at: "2026-06-01T09:00:00Z",
+      updated_at: "2026-06-01T09:00:00Z",
+    })
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    const since = forgejo.requests
+      .filter(({ query }) => query.get("state") === "closed")
+      .map(({ query }) => query.get("since"))
+    expect(new Set(since)).toEqual(new Set(["2026-08-09T09:00:00.000Z"]))
+    expect(answer.closedSince).toBe("2026-08-09T09:00:00.000Z")
+    expect(answer.items.map((item) => item.key)).not.toContain("acme/api#1")
+    expect(answer.unlisted).toEqual({ [sprint.id]: 1 })
+    // The board's own Done column keeps its 365 days.
+    const board = (await (await get("/api/board?org=acme")).json()) as { closedSince: string }
+    expect(board.closedSince).toBe("2025-11-07T09:00:00.000Z")
+  })
+
+  it("reads closed issues back at most 90 days without an active sprint when the Done window holds more", async () => {
+    const { get, post, forgejo } = await session({}, { BOARD_DONE_DAYS: "365" })
+    await addSprint(post, { startsOn: "2026-10-18", endsOn: "2026-11-13" })
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+
+    const since = forgejo.requests
+      .filter(({ query }) => query.get("state") === "closed")
+      .map(({ query }) => query.get("since"))
+    expect(new Set(since)).toEqual(new Set(["2026-08-09T09:00:00.000Z"]))
+    expect(answer.closedSince).toBe("2026-08-09T09:00:00.000Z")
+  })
+
   it("reads closed issues back to the Done window while no sprint of the board is active", async () => {
     const { get, post, forgejo } = await session()
     await addSprint(post, { startsOn: "2026-10-18", endsOn: "2026-11-13" })
