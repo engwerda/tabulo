@@ -66,11 +66,10 @@ export type PlacedBy = {
   readonly column?: OrgWrite
   readonly rank?: OrgWrite
   /**
-   * The last placement that took the issue to another of its plan's lists, a sprint or the
-   * backlog, than the one it was in. Once a deletion returns the issue from that placement's
-   * sprint to the backlog, the placement that took it to the list that placement took it from.
+   * By list of its plan, a sprint's id or null for the backlog, the last placement that took the
+   * issue to that list from another one.
    */
-  readonly list?: OrgWrite
+  readonly lists?: ReadonlyMap<number | null, OrgWrite>
 }
 
 /**
@@ -93,15 +92,13 @@ export const NOTHING_AHEAD: Ahead = { writes: [], placedBy: new Map() }
 const restsOn = (
   ahead: Ahead,
   target: MovePlace | BacklogPlace,
-  parts: ReadonlyArray<keyof PlacedBy>,
+  parts: (placed: PlacedBy | undefined) => ReadonlyArray<OrgWrite | undefined>,
   also?: OrgWrite,
 ): ReadonlyArray<OrgWrite> => {
   const named = target._tag === "Between" ? [target.afterKey, target.beforeKey] : []
   const placers = new Set([
     also,
-    ...named.flatMap((key) =>
-      key === null ? [] : parts.map((part) => ahead.placedBy.get(key)?.[part]),
-    ),
+    ...named.flatMap((key) => (key === null ? [] : parts(ahead.placedBy.get(key)))),
   ])
   return ahead.writes.filter((write) => placers.has(write))
 }
@@ -234,7 +231,7 @@ export const madeMove = (
   madeAt: made.madeAt,
   origin: made.origin,
   ahead: made.ahead.writes,
-  rests: restsOn(made.ahead, move.cardMove.target, ["column", "rank"]),
+  rests: restsOn(made.ahead, move.cardMove.target, (placed) => [placed?.column, placed?.rank]),
 })
 
 /**
@@ -364,8 +361,7 @@ export type PlaceWrite = {
   /**
    * The organization's writes on their way when the member made it that put the issues it was
    * placed beside on the plan, by opening them, in the list and at the rank the page showed them,
-   * and that put its own issue in the list it names as the one the issue is in (`listRest`), in
-   * the order made.
+   * and that put its own issue in the list it names as the one the issue is in, in the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
 }
@@ -402,35 +398,32 @@ export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement 
 }
 
 /**
- * The write on its way that a placement of an issue from the list `from`, a sprint or the backlog,
- * rests on for that list: the last placement that took the issue to another list (`PlacedBy.list`)
- * when it took it to `from`. A Retry names the list from its notice, so a placement on its way that
- * took the issue to another list is not what put it there: the server takes the Retry, or refuses
- * it, by where the issue is when it comes.
+ * The placement a member makes while the organization's writes `ahead` are on their way. It rests
+ * on what put each issue it was placed beside in its column, at its rank, and in the list it goes
+ * to, and on the last placement that took its own issue to the list it names as the one the issue
+ * is in (`PlacedBy.lists`). A placement that took the issue to another list since is not what put
+ * it there, so a Retry, which names that list from its notice, does not rest on one: the server
+ * takes it, or refuses it, by where the issue is when it comes.
  */
-const listRest = (list: OrgWrite | undefined, from: number | null) =>
-  list?._tag === "Place" && list.placement.toSprint === from ? list : undefined
-
-/** The placement a member makes while the organization's writes `ahead` are on their way. */
-export const madePlacement = (placement: IssuePlacement, ahead: Ahead): PlaceWrite => ({
-  _tag: "Place",
-  ...placement,
-  rests: restsOn(
-    ahead,
-    placement.placement.target,
-    ["column", "rank", "list"],
-    listRest(
-      ahead.placedBy.get(placement.placement.key)?.list,
-      placement.shown.plan?.sprint ?? null,
+export const madePlacement = (placement: IssuePlacement, ahead: Ahead): PlaceWrite => {
+  const { key, toSprint, target } = placement.placement
+  return {
+    _tag: "Place",
+    ...placement,
+    rests: restsOn(
+      ahead,
+      target,
+      (placed) => [placed?.column, placed?.rank, placed?.lists?.get(toSprint)],
+      ahead.placedBy.get(key)?.lists?.get(placement.shown.plan?.sprint ?? null),
     ),
-  ),
-})
+  }
+}
 
 /**
  * The member's earlier placement of the same issue that `write` rests on: the one that put it in
- * the list `write` takes it from (`listRest`).
+ * the list `write` takes it from.
  */
-export const earlierPlacement = (write: PlaceWrite) =>
+const earlierPlacement = (write: PlaceWrite) =>
   write.rests.find(
     (earlier): earlier is PlaceWrite =>
       earlier._tag === "Place" && earlier.placement.key === write.placement.key,

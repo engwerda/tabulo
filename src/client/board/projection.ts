@@ -31,7 +31,6 @@ import {
 } from "./board-view.ts"
 import {
   type CreateWrite,
-  earlierPlacement,
   type MoveWrite,
   type OrgQueue,
   type OrgWrite,
@@ -369,14 +368,14 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
 
 /**
  * Puts the plan of `card` on every plan and board as the server's answer will (`placedPlan`,
- * `withCardPlan`), which `by.rank`, when given, ranked, and `by.list` took to its list, and an
- * earlier write or a read otherwise.
+ * `withCardPlan`), which `by.rank`, when given, ranked, and the last write of `by.lists` took to
+ * its list, and an earlier write or a read otherwise.
  */
 const placePlan = (
   { plans, cards, boards, lists, placedBy }: Projecting,
   card: BoardCard,
   plan: CardPlan | null,
-  by: Pick<PlacedBy, "rank" | "list">,
+  by: Pick<PlacedBy, "rank" | "lists">,
 ) => {
   placedBy.set(card.key, { ...placedBy.get(card.key), ...by })
   plans.set(card.key, plan)
@@ -413,9 +412,12 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWr
     points: item.plan?.points ?? null,
     epic: item.plan?.epic ?? null,
   }
+  const { toSprint } = write.placement
   placePlan(projecting, cards.get(item.key) ?? item, plan, {
     ...(givesRank(plans, item.key, named) ? { rank: made } : {}),
-    ...(from !== write.placement.toSprint ? { list: made } : {}),
+    ...(from !== toSprint
+      ? { lists: new Map(projecting.placedBy.get(item.key)?.lists).set(toSprint, made) }
+      : {}),
   })
 }
 
@@ -526,12 +528,6 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
     const backlog = { ...itemPlan, sprint: null }
     const card = cards.get(key)
     plans.set(key, backlog)
-    // The deletion puts the issue in the backlog once the placement that took it to the sprint is
-    // saved, and leaves it where that placement found it otherwise, so its list rests on what put
-    // it there; its rank still rests on the placement.
-    const { list, ...placed } = projecting.placedBy.get(key) ?? {}
-    const before = list?._tag === "Place" ? earlierPlacement(list) : undefined
-    projecting.placedBy.set(key, before === undefined ? placed : { ...placed, list: before })
     if (card === undefined) continue
     const returned = { ...card, plan: backlog }
     cards.set(key, returned)

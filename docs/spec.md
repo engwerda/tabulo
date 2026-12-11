@@ -690,12 +690,12 @@ not. A notice names the sprint as the page showed it when the member made the wr
 sprint keeps its name. A placement made after the member's earlier placement of the same issue into
 another list is not sent when the server did not save the earlier one, since the issue is not in
 the list the page showed it in; one notice names both lists and offers Retry from where the issue
-is. A placement waits in this way only on the placement that put its issue in the list it names as
-the one the issue is in. A Retry names that list from its notice, so the member's placement of the
-issue into another list, on its way meanwhile, does not hold it back: the server takes or refuses
-it by where the issue is. When a deletion returns an issue to the backlog, a placement from there
-waits on whatever put the issue in the list that the placement into the deleted sprint took it
-from, since the issue is in the backlog only if that placement was saved. Once a write fails, the
+is. A placement waits in this way only on the member's last placement on its way that took the
+issue to the list it names as the one the issue is in. A Retry names that list from its notice, so
+the member's placement of the issue into another list, on its way meanwhile, does not hold it back:
+the server takes or refuses it by where the issue is. So does a placement from the backlog of an
+issue that a deletion on its way returns there: it waits on the member's last placement on its way
+that took the issue to the backlog, if there is one. Once a write fails, the
 page no longer shows the writes that will not be sent for its sake, nor those that will not be sent
 for theirs, so a Retry or a drop made then goes from where the server has the issue.
 
