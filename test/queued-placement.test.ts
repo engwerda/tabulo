@@ -497,6 +497,29 @@ describe("a placement's Retry after placements of its issue made before it faile
 })
 
 describe("a placement's Retry, which sends the request that failed again", () => {
+  it("rests on no write of its neighbour the member made after the placement that failed, and goes when that one fails", async () => {
+    const { client } = await setUp()
+    const drop = client.place("default", {
+      key: "acme/api#4",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+    })
+    expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+    const failed = client.failedRequests.at(-1)?.body
+    // The member moves api#1 to the bottom of the backlog, then chooses Retry of the drop.
+    client.place("default", { key: "acme/api#1", toSprint: null, target: BOTTOM })
+    expect(client.retry(drop)).not.toBeNull()
+    expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toEqual(failed)
+    expect(listsOf(await client.fetchPlan("default"))?.backlog).toEqual([
+      "api#1",
+      "api#4",
+      "api#2",
+      "api#3",
+    ])
+  })
+
   it("goes on from the list a saved placement before it left the issue in, after the first of three failed, and the server takes it", async () => {
     const { post, cookies, forgejo } = await session()
     const a = await addSprint(post, { name: "Sprint A" })

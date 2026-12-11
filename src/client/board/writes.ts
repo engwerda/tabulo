@@ -522,8 +522,8 @@ export type PlaceOrigin = "plan" | "retry"
 
 /**
  * The placement a member makes while the organization's writes `ahead` are on their way: on the
- * plan, or with a Retry, which names the list the failed placement named, whatever writes wait
- * before it.
+ * plan, or with a Retry, which names the list the failed placement named and rests on none of the
+ * writes that wait before it, whatever they are.
  */
 export const madePlacement = (
   placement: IssuePlacement,
@@ -546,7 +546,8 @@ export const madePlacement = (
         : (read.data.plan?.sprint ?? null),
     readAt: read?.readAt,
     before,
-    rests: restsOn(ahead, placement.placement.target, ["column", "rank"]),
+    // A Retry sends the request that failed again, which the member made before these writes.
+    rests: origin === "retry" ? [] : restsOn(ahead, placement.placement.target, ["column", "rank"]),
     beside: besideAs(ahead, placement.placement.target),
     seenOn: seenSettings(ahead, placement.board),
     earlier: last,
