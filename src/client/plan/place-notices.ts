@@ -7,7 +7,8 @@ import {
   NeighbourNotSaved,
   notSavedBeside,
   type PlacementOutcome,
-  retryIntoGoneSprint,
+  retryWithheld,
+  type SprintNow,
 } from "../board/writes.ts"
 import { sentence } from "../format.ts"
 import { listName } from "./plan-view.ts"
@@ -28,8 +29,31 @@ const READS_AGAIN = "The plan reads itself again to show it as it is now."
 /** A sprint as a notice names it. */
 type SprintName = Pick<Sprint, "id" | "name">
 
-/** What a placement's Retry says when the sprint it would go into or out of is gone, whoever deleted it. */
-const SPRINT_GONE = "The sprint was deleted meanwhile, so Retry would change nothing."
+/**
+ * What a placement's Retry says when the sprint it would go into or out of is gone, whoever deleted
+ * it, or is being deleted by the member's deletion on its way.
+ */
+const WITHHELD: Record<Exclude<SprintNow, "listed">, string> = {
+  gone: "The sprint was deleted meanwhile, so Retry would change nothing.",
+  deleting: "The sprint is being deleted, so Retry would change nothing.",
+}
+
+/**
+ * Why the server refused a placement, or the member's placement before it, as a notice says it. A
+ * placement names every list the member's own writes can have left its issue in, so the server
+ * answers `plan_changed` once someone else moved the issue, an issue it was dropped beside, or
+ * closed the sprint it goes to.
+ */
+const reasonOf = (error: Error) => {
+  if (error instanceof NeighbourNotSaved) return notSavedBeside(error)
+  // Only the Worker's 409: a gateway may answer any status with any code.
+  if (error instanceof RequestFailed && error.status === 409 && error.code === "plan_changed") {
+    return PLAN_CHANGED
+  }
+  return sentence(error.message)
+}
+
+const PLAN_CHANGED = "Someone else changed the plan meanwhile."
 
 /**
  * What the Plan page says about a placement that was not saved, `outcome` as `placementOutcome`
@@ -39,18 +63,19 @@ const SPRINT_GONE = "The sprint was deleted meanwhile, so Retry would change not
  * whose own notice this one silences, one notice says both: its own reason, unless that one failed
  * for the same, and that that one was not saved and why, or may not have been. A placement names
  * every list the member's own writes can have left its issue in (`placedFrom`), so a refusal of
- * those says that someone changed the plan. One that may have been saved says it
- * could not be confirmed, as the plan, which reads itself again, may show it saved. A Retry into or
- * out of a sprint that the plans no longer list (`listed`) is not offered.
+ * those says that someone else changed the plan. One that may have been saved says it could not be
+ * confirmed, as the plan, which reads itself again, may show it saved. A Retry into or out of a
+ * sprint that the plans no longer list, or that a deletion of the member's on its way removes, is
+ * not offered, and the notice says which (`now`).
  */
 export const placementFailedNotice = (
   outcome: PlacementOutcome,
   sprints: ReadonlyArray<SprintName>,
-  listed: (sprint: number) => boolean,
+  now: (sprint: number) => SprintNow,
 ): PlacementNotice => {
   const { retry } = outcome
-  const offered = retry !== undefined && !retryIntoGoneSprint(retry, listed) ? retry : undefined
-  const withheld = retry !== undefined && offered === undefined
+  const withheld = retry === undefined ? undefined : retryWithheld(retry, now)
+  const offered = withheld === undefined ? retry : undefined
   const named = namedSprints(sprints, outcome)
   const notice = placementWording(outcome, named, offered !== undefined, withheld)
   return offered === undefined ? notice : { ...notice, retry: offered }
@@ -74,14 +99,14 @@ const namedSprints = (
 }
 
 /**
- * What a placement's notice says, whether it offers Retry (`offered`) or withholds it
+ * What a placement's notice says, whether it offers Retry (`offered`) or withholds it, and why
  * (`withheld`).
  */
 const placementWording = (
   { write, error, earlier }: PlacementOutcome,
   sprints: ReadonlyArray<SprintName>,
   offered: boolean,
-  withheld: boolean,
+  withheld: Exclude<SprintNow, "listed"> | undefined,
 ): PlacementNotice => {
   const { shown } = write
   const issue = { repo: shown.repo, number: shown.number }
@@ -101,7 +126,7 @@ const placementWording = (
       detail: both(notSavedBeside(error)),
     }
   }
-  const own = sentence(error.message)
+  const own = reasonOf(error)
   // Before any refusal by its code: a gateway's answer may carry any code, and says nothing of
   // whether the server saved the placement.
   // It may have been saved with its answer lost, so the plan, which reads itself again, may show it
@@ -150,7 +175,7 @@ const placementWording = (
       detail: both(`Someone deleted it meanwhile, so ${ref} ${outcome}.`),
     }
   }
-  const after = withheld ? ` ${SPRINT_GONE}` : offered ? "" : ` ${READS_AGAIN}`
+  const after = withheld !== undefined ? ` ${WITHHELD[withheld]}` : offered ? "" : ` ${READS_AGAIN}`
   if (told !== undefined) {
     return {
       tone: offered ? "error" : "warning",
@@ -170,7 +195,7 @@ const placementWording = (
       title: adding
         ? "The plan changed before the issue could be added"
         : "The plan changed before the move could be saved",
-      detail: `${ref} ${outcome}. ${READS_AGAIN}`,
+      detail: `Someone else changed the plan meanwhile, so ${ref} ${outcome}. ${READS_AGAIN}`,
     }
   }
   return {
@@ -178,7 +203,7 @@ const placementWording = (
     title: adding
       ? { before: "Could not add ", issue, after: ` to ${target}` }
       : { before: "Could not move ", issue, after: "" },
-    detail: `${sentence(error.message)}${withheld ? ` ${SPRINT_GONE}` : ""}`,
+    detail: `${own}${withheld === undefined ? "" : ` ${WITHHELD[withheld]}`}`,
   }
 }
 
@@ -199,24 +224,24 @@ const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<SprintName>
       why: undefined,
     }
   }
-  const why =
-    earlier.error instanceof NeighbourNotSaved
-      ? notSavedBeside(earlier.error)
-      : sentence(earlier.error.message)
+  const why = reasonOf(earlier.error)
   const said = added ? `It was not added to ${target}` : `Its move to ${target} was not saved`
   return { added, said: `${said}: ${why}`, why }
 }
 
 /**
- * What the Plan page says when the member chooses Retry of `retry` after someone deleted the sprint
- * it would go into or out of, so Retry sends nothing.
+ * What the Plan page says when the member chooses Retry of `retry` once the sprint it would go into
+ * or out of is gone or being deleted (`withheld`), so Retry sends nothing.
  */
-export const retrySprintGoneNotice = (retry: IssuePlacement): PlacementNotice => ({
+export const retryWithheldNotice = (
+  retry: IssuePlacement,
+  withheld: Exclude<SprintNow, "listed">,
+): PlacementNotice => ({
   tone: "warning",
   title: {
     before: "",
     issue: { repo: retry.shown.repo, number: retry.shown.number },
     after: " did not move",
   },
-  detail: SPRINT_GONE,
+  detail: WITHHELD[withheld],
 })

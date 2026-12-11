@@ -705,12 +705,28 @@ export const placementOutcome = (
 }
 
 /**
- * Whether Retry of `retry` would go into or out of a sprint that the plans no longer list
- * (`listed`), as once someone deleted it: the server would refuse it.
+ * A sprint as the client holds it now: listed by a cached read of a plan, being deleted by a
+ * deletion of the member's on its way, or gone, as once someone deleted it or the server saved the
+ * member's deletion of it.
  */
-export const retryIntoGoneSprint = (retry: IssuePlacement, listed: (sprint: number) => boolean) => {
-  const gone = (sprint: number | null) => sprint !== null && !listed(sprint)
-  return gone(retry.placement.toSprint) || retry.from.every((each) => gone(each.sprint))
+export type SprintNow = "listed" | "deleting" | "gone"
+
+/**
+ * Why Retry of `retry` is withheld, if it is: it would go into a sprint the plans no longer list,
+ * or out of none but such sprints, which the server would refuse; `now` says what became of each.
+ * A sprint being deleted decides only when no sprint it names is gone.
+ */
+export const retryWithheld = (
+  retry: IssuePlacement,
+  now: (sprint: number) => SprintNow,
+): Exclude<SprintNow, "listed"> | undefined => {
+  const states = (sprints: ReadonlyArray<number | null>) =>
+    sprints.map((sprint) => (sprint === null ? "listed" : now(sprint)))
+  const into = states([retry.placement.toSprint])
+  const out = states(retry.from.map((each) => each.sprint))
+  const withheld = into[0] !== "listed" ? into : out.every((state) => state !== "listed") ? out : []
+  if (withheld.length === 0) return undefined
+  return withheld.includes("gone") ? "gone" : "deleting"
 }
 
 /** A sprint's name and days. */

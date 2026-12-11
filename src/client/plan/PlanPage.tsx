@@ -10,7 +10,7 @@ import {
   pendingWrites,
   placeWrites,
   pointsWrites,
-  sprintListed,
+  sprintNow,
   storeComment,
   storePlan,
   undoWhenSaved,
@@ -47,7 +47,7 @@ import {
   placementOutcome,
   planPlacement,
   retryEstimate,
-  retryIntoGoneSprint,
+  retryWithheld,
   writtenKey,
 } from "../board/writes.ts"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
@@ -70,7 +70,7 @@ import { RepoPaletteProvider } from "../ui/repo-palette.tsx"
 import { type ToastInput, useToast } from "../ui/toast.tsx"
 import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections } from "./PlanSections.tsx"
-import { placementFailedNotice, retrySprintGoneNotice } from "./place-notices.ts"
+import { placementFailedNotice, retryWithheldNotice } from "./place-notices.ts"
 import {
   type BacklogEnd,
   type EstimateNews,
@@ -359,11 +359,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
       const queue = orgQueue(queryClient, org)
-      const listed = sprintListed(queryClient, org)
       const { retry, ...notice } = placementFailedNotice(
         placementOutcome({ write, error }, queue),
         shownPlan()?.sprints ?? [],
-        listed,
+        sprintNow(queryClient, org),
       )
       placeFailed(write.shown, {
         ...moveToast({ ...notice, key: aboutIssue(write.shown) }),
@@ -543,11 +542,12 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     place.mutate(madePlacement(made, writesAhead(queryClient, org), origin))
   }
 
-  /** Retry of a failed placement, which sends nothing once a sprint it names is gone. */
+  /** Retry of a failed placement, which sends nothing once a sprint it names is gone or going. */
   const retryPlacementNow = (retry: IssuePlacement) => {
-    if (retryIntoGoneSprint(retry, sprintListed(queryClient, org))) {
+    const withheld = retryWithheld(retry, sprintNow(queryClient, org))
+    if (withheld !== undefined) {
       placeFailed(retry.shown, {
-        ...moveToast({ ...retrySprintGoneNotice(retry), key: aboutIssue(retry.shown) }),
+        ...moveToast({ ...retryWithheldNotice(retry, withheld), key: aboutIssue(retry.shown) }),
       })
       return
     }

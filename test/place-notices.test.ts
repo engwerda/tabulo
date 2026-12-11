@@ -11,9 +11,10 @@ import {
   type PlaceWrite,
   placementOutcome,
   type SprintDelete,
+  type SprintNow,
   sentPlacement,
 } from "../src/client/board/writes.ts"
-import { placementFailedNotice, retrySprintGoneNotice } from "../src/client/plan/place-notices.ts"
+import { placementFailedNotice, retryWithheldNotice } from "../src/client/plan/place-notices.ts"
 import { type InList, type PlanItem, planList, type Sprint } from "../src/shared/api.ts"
 import { NO_WRITES } from "./org-queue.ts"
 import { stay } from "./plan-session.ts"
@@ -126,7 +127,14 @@ const offBoard = new RequestFailed("The board no longer shows api", 409, "off_bo
 const boardGone = new RequestFailed("There is no such board", 404, "board_not_found")
 const closed = new RequestFailed("acme/api#2 is closed", 409, "issue_closed")
 const sprintGone = new RequestFailed("There is no such sprint", 404, "sprint_not_found")
-const listed = (sprint: number) => SPRINTS.some((each) => each.id === sprint)
+/** What became of each sprint once the plans list `sprints` and the member deletes `deleting`. */
+const nowIn =
+  (sprints: ReadonlyArray<Sprint>, deleting: ReadonlyArray<number> = []) =>
+  (sprint: number): SprintNow => {
+    if (deleting.includes(sprint)) return "deleting"
+    return sprints.some((each) => each.id === sprint) ? "listed" : "gone"
+  }
+const listed = nowIn(SPRINTS)
 
 describe("madePlacement", () => {
   it("names the member's last placement of its issue on its way, whose notice this one silences", () => {
@@ -521,14 +529,19 @@ describe("placementOutcome", () => {
 describe("placementFailedNotice", () => {
   const first = placing(null, 1)
   const failing = placing(1, 2, [first])
-  const notice = (error: Error, firstError?: Error, shown = SPRINTS) =>
+  const notice = (
+    error: Error,
+    firstError?: Error,
+    shown: ReadonlyArray<Sprint> = SPRINTS,
+    deleting: ReadonlyArray<number> = [],
+  ) =>
     placementFailedNotice(
       placementOutcome(
         { write: failing, error },
         queueWith(firstError === undefined ? [] : [[first, firstError]]),
       ),
       shown,
-      (sprint: number) => shown.some((each) => each.id === sprint),
+      nowIn(shown, deleting),
     )
   const issue = { repo: "api", number: 2 }
   const title = { before: "Could not move ", issue, after: " to Sprint 2" }
@@ -549,12 +562,12 @@ describe("placementFailedNotice", () => {
     expect(notice(planChanged, forgejo)).toEqual({
       tone: "warning",
       title,
-      detail: `The plan changed since it was loaded. Its move to Sprint 1 was not saved: Forgejo did not answer. ${readsAgain}`,
+      detail: `Someone else changed the plan meanwhile. Its move to Sprint 1 was not saved: Forgejo did not answer. ${readsAgain}`,
     })
     expect(notice(planChanged, planChanged)).toEqual({
       tone: "warning",
       title,
-      detail: `Its move to Sprint 1 was not saved: The plan changed since it was loaded. ${readsAgain}`,
+      detail: `Its move to Sprint 1 was not saved: Someone else changed the plan meanwhile. ${readsAgain}`,
     })
     const added = placing("new", 1)
     const outcome = placementOutcome(
@@ -564,7 +577,7 @@ describe("placementFailedNotice", () => {
     expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not add ", issue, after: " to Sprint 2" },
-      detail: `The plan changed since it was loaded. It was not added to Sprint 1: A sprint holds at most 200 issues. ${readsAgain}`,
+      detail: `Someone else changed the plan meanwhile. It was not added to Sprint 1: A sprint holds at most 200 issues. ${readsAgain}`,
     })
   })
 
@@ -591,13 +604,13 @@ describe("placementFailedNotice", () => {
       expect(refused(deleted)).toEqual({
         tone: "warning",
         title: "The plan changed before the move could be saved",
-        detail: `api#2 did not move. ${readsAgain}`,
+        detail: `Someone else changed the plan meanwhile, so api#2 did not move. ${readsAgain}`,
       })
     }
     expect(refused(forgejo, gateway)).toEqual({
       tone: "warning",
       title,
-      detail: `The plan changed since it was loaded. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
+      detail: `Someone else changed the plan meanwhile. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
     })
     // The placement before it was refused for the same reason this one was.
     const second = placing(1, 2, [first])
@@ -612,7 +625,7 @@ describe("placementFailedNotice", () => {
     expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not move ", issue, after: " to Sprint 3" },
-      detail: `Its move to Sprint 2 was not saved: The plan changed since it was loaded. ${readsAgain}`,
+      detail: `Its move to Sprint 2 was not saved: Someone else changed the plan meanwhile. ${readsAgain}`,
     })
   })
 
@@ -635,7 +648,7 @@ describe("placementFailedNotice", () => {
       tone: "error",
       title,
       detail:
-        "Forgejo did not answer. Its move to Sprint 1 was not saved: The plan changed since it was loaded.",
+        "Forgejo did not answer. Its move to Sprint 1 was not saved: Someone else changed the plan meanwhile.",
       retry: fromBacklog,
     })
   })
@@ -652,7 +665,7 @@ describe("placementFailedNotice", () => {
     expect(notice(planChanged, offline)).toEqual({
       tone: "warning",
       title,
-      detail: `The plan changed since it was loaded. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
+      detail: `Someone else changed the plan meanwhile. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
     })
     const added = placing("new", 1)
     const outcome = placementOutcome(
@@ -723,7 +736,7 @@ describe("placementFailedNotice", () => {
     expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title,
-      detail: `The plan changed since it was loaded. Its move to Sprint 1 was not saved: Forgejo did not answer. ${readsAgain}`,
+      detail: `Someone else changed the plan meanwhile. Its move to Sprint 1 was not saved: Forgejo did not answer. ${readsAgain}`,
     })
   })
 
@@ -732,7 +745,7 @@ describe("placementFailedNotice", () => {
     expect(placementFailedNotice(alone, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: "The plan changed before the move could be saved",
-      detail: `api#2 did not move. ${readsAgain}`,
+      detail: `Someone else changed the plan meanwhile, so api#2 did not move. ${readsAgain}`,
     })
     for (const error of [forgejo, full]) {
       expect(notice(error)).toEqual({
@@ -757,7 +770,7 @@ describe("placementFailedNotice", () => {
     expect(placementFailedNotice(outcome, renamed, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not move ", issue, after: " to Sprint Three" },
-      detail: `The plan changed since it was loaded. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
+      detail: `Someone else changed the plan meanwhile. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
     })
   })
 
@@ -780,7 +793,7 @@ describe("placementFailedNotice", () => {
     const outOfOne = placementFailedNotice(
       placementOutcome({ write: failing, error: forgejo }, queueWith([], [[first, stay(1, 1)]])),
       withoutOne,
-      (sprint: number) => withoutOne.some((each) => each.id === sprint),
+      nowIn(withoutOne),
     )
     expect(outOfOne).toEqual({
       tone: "error",
@@ -793,13 +806,46 @@ describe("placementFailedNotice", () => {
     }
   })
 
-  it("says a sprint deleted since sent nothing when the member chooses Retry", () => {
+  it("says the member's deletion on its way of the sprint it would go into or out of, not that the sprint was deleted", () => {
+    const deleting = "The sprint is being deleted, so Retry would change nothing."
+    expect(notice(forgejo, undefined, SPRINTS, [2])).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: "" },
+      detail: `Forgejo did not answer. ${deleting}`,
+    })
+    const outOfOne = placementFailedNotice(
+      placementOutcome({ write: failing, error: forgejo }, queueWith([], [[first, stay(1, 1)]])),
+      SPRINTS,
+      nowIn(SPRINTS, [1]),
+    )
+    expect(outOfOne).toMatchObject({ detail: `Forgejo did not answer. ${deleting}` })
+    expect(outOfOne).not.toHaveProperty("retry")
+    // A sprint it names that is gone decides, whatever else is being deleted.
+    expect(
+      notice(
+        forgejo,
+        undefined,
+        SPRINTS.filter((each) => each.id !== 2),
+        [1],
+      ),
+    ).toMatchObject({
+      detail:
+        "Forgejo did not answer. The sprint was deleted meanwhile, so Retry would change nothing.",
+    })
+  })
+
+  it("says a sprint deleted since, or being deleted, sent nothing when the member chooses Retry", () => {
     const { retry } = placementOutcome({ write: failing, error: forgejo }, queueWith())
     if (retry === undefined) throw new Error("no Retry")
-    expect(retrySprintGoneNotice(retry)).toEqual({
+    expect(retryWithheldNotice(retry, "gone")).toEqual({
       tone: "warning",
       title: { before: "", issue, after: " did not move" },
       detail: "The sprint was deleted meanwhile, so Retry would change nothing.",
+    })
+    expect(retryWithheldNotice(retry, "deleting")).toEqual({
+      tone: "warning",
+      title: { before: "", issue, after: " did not move" },
+      detail: "The sprint is being deleted, so Retry would change nothing.",
     })
   })
 

@@ -72,6 +72,7 @@ import {
   refusal,
   type SavedAnswer,
   type SprintDelete,
+  type SprintNow,
   type SprintWrite,
   sentCreate,
   sentEstimate,
@@ -309,21 +310,24 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
 }
 
 /**
- * Whether a cached read of a plan of the organization lists a sprint that no deletion of the
- * member's on its way removes: once none does, someone deleted it, the server saved the member's
- * deletion of it (`storeSprintDeleted`), or the member's deletion of it waits before any write made
- * now.
+ * What became of a sprint of the organization as the client holds it now (`SprintNow`): a deletion
+ * of the member's on its way removes it, which waits before any write made now; no cached read of a
+ * plan lists it, as once someone deleted it or the server saved the member's deletion of it
+ * (`storeSprintDeleted`); or a cached read lists it.
  */
-export const sprintListed = (queryClient: QueryClient, org: string) => {
+export const sprintNow = (queryClient: QueryClient, org: string) => {
   const plans = [...orgReads(queryClient, org).plans.values()]
   const deleting = new Set(
     orgQueue(queryClient, org).changing.flatMap((change) =>
       change._tag === "Sprint" && isSprintDelete(change.write) ? [change.write.sprint] : [],
     ),
   )
-  return (sprint: number) =>
-    !deleting.has(sprint) &&
-    plans.some(({ data }) => data.sprints.some((each) => each.id === sprint))
+  return (sprint: number): SprintNow => {
+    if (deleting.has(sprint)) return "deleting"
+    return plans.some(({ data }) => data.sprints.some((each) => each.id === sprint))
+      ? "listed"
+      : "gone"
+  }
 }
 
 /**

@@ -31,7 +31,7 @@ import {
   pointsWrites,
   type SprintSends,
   settingsWrites,
-  sprintListed,
+  sprintNow,
   sprintWrites,
   storeBoardCard,
   storePlan,
@@ -70,8 +70,8 @@ import {
   placementOutcome,
   planPlacement,
   retryEstimate,
-  retryIntoGoneSprint,
   retryMove,
+  retryWithheld,
   type SprintCreate,
   type SprintFields,
   type SprintWrite,
@@ -392,13 +392,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     onError: (error: Error, write: PlaceWrite) => {
       if (placedAgain(write, pendingWrites(queryClient, org))) return
       const queue = orgQueue(queryClient, org)
-      const listed = sprintListed(queryClient, org)
+      const now = sprintNow(queryClient, org)
       const sprints = views().plans.get(write.board)?.sprints ?? []
-      const notice = placementFailedNotice(
-        placementOutcome({ write, error }, queue),
-        sprints,
-        listed,
-      )
+      const notice = placementFailedNotice(placementOutcome({ write, error }, queue), sprints, now)
       placeNotices.set(write, notice)
       if (notice.retry !== undefined) placeRetries.set(write, notice.retry)
     },
@@ -563,7 +559,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       if (again !== undefined) return write.origin === "undo" ? undo(again) : send(again, "retry")
     } else if (write._tag === "Place") {
       const again = placeRetries.get(write)
-      if (again === undefined || retryIntoGoneSprint(again, sprintListed(queryClient, org))) {
+      if (again === undefined || retryWithheld(again, sprintNow(queryClient, org)) !== undefined) {
         return null
       }
       return enqueue(placements, madePlacement(again, writesAhead(queryClient, org), "retry"))
