@@ -13,6 +13,7 @@ import type {
   Sprint,
   UpdateBoardRequest,
 } from "../../shared/api.ts"
+import { failedRequestAs } from "../api.ts"
 import { type Placement, resolvePlace } from "../plan/plan-view.ts"
 import { type CardMove, isNewIssue, NEW_ISSUE_PREFIX } from "./board-view.ts"
 
@@ -46,8 +47,13 @@ export type OrgQueue = {
   readonly changing: ReadonlyArray<BoardChange>
   /** The writes that ended without being saved, with why. */
   readonly failed: ReadonlyMap<OrgWrite, Error>
-  /** The placements and sprint deletions that ended saved, which a placement's turn replays. */
-  readonly saved: ReadonlySet<ListChange>
+  /** The placements and deletions of sprints on their way, in the order the member made them. */
+  readonly listChanges: ReadonlyArray<ListChange>
+  /**
+   * The placements and deletions of sprints that ended, and how as far as the client knows, which a
+   * placement's turn replays.
+   */
+  readonly ended: ReadonlyMap<ListChange, Outcome>
   /** The moves and new issues that were saved without their place in the order. */
   readonly unplaced: ReadonlyArray<OrgWrite>
   /** The key each saved new issue got, by the key it showed under before. */
@@ -67,12 +73,6 @@ export type OrgQueue = {
 export type PlacedBy = {
   readonly column?: OrgWrite
   readonly rank?: OrgWrite
-  /**
-   * The last placement that took the issue to another list of its plan than the one it was in, a
-   * sprint or the backlog. A deletion of that sprint, which returns the issue to the backlog only
-   * once the placement is saved, leaves it.
-   */
-  readonly list?: OrgWrite
 }
 
 /**
@@ -83,6 +83,8 @@ export type Ahead = {
   readonly writes: ReadonlyArray<OrgWrite>
   /** The saves of board settings and writes of sprints on their way, among `writes`. */
   readonly changing: ReadonlyArray<BoardChange>
+  /** The placements and deletions of sprints on their way, in the order made. */
+  readonly listChanges: ReadonlyArray<ListChange>
   readonly placedBy: ReadonlyMap<string, PlacedBy>
   /**
    * Each issue's list as the reads show it, before the writes on their way, by key: a sprint's id,
@@ -96,6 +98,7 @@ export type Ahead = {
 export const NOTHING_AHEAD: Ahead = {
   writes: [],
   changing: [],
+  listChanges: [],
   placedBy: new Map(),
   listed: new Map(),
 }
@@ -381,9 +384,14 @@ export type PlaceWrite = {
   /** Where the issue was as the member made it, which its turn replays (`replayedList`). */
   readonly source: ListSource
   /**
+   * Where each issue it was placed beside was as the member made it, which its turn replays too:
+   * the drop rests on each being in the list it goes to.
+   */
+  readonly beside: ReadonlyArray<ListSource>
+  /**
    * The organization's writes on their way when the member made it that put the issues it was
-   * placed beside on the plan, by opening them, in the list and at the rank the page showed them,
-   * in the order made.
+   * placed beside on the plan, by opening them, in the column and at the rank the page showed
+   * them, in the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
 }
@@ -395,10 +403,12 @@ export type PlaceWrite = {
 export type ListChange = PlaceWrite | SprintDelete
 
 /**
- * Where a placement's issue was as the member made it: its list as the reads showed it before the
+ * Where an issue was as the member made a placement: its list as the reads showed it before the
  * writes on their way, and those of them that can take it to another list.
  */
 export type ListSource = {
+  /** The issue, by the key the page showed it under. */
+  readonly key: string
   /**
    * The issue's list as the reads showed it (`Ahead.listed`), a sprint's id or null for the backlog
    * and New; undefined when no read listed it.
@@ -408,43 +418,70 @@ export type ListSource = {
   readonly changes: ReadonlyArray<ListChange>
 }
 
-/**
- * The writes among `ahead` that can take the issue `key` to another list, in the order the member
- * made them: placements of it, and deletions of sprints, each after the writes made before it.
- */
-const listChanges = (ahead: Ahead, key: string): ReadonlyArray<ListChange> => {
-  const deletes = ahead.changing.flatMap((change) =>
-    change._tag === "Sprint" && isSprintDelete(change.write)
-      ? [{ at: change.after, write: change.write }]
-      : [],
-  )
-  // The write at `index` was made after the first `index` writes, and before a change made after
-  // one more of them.
-  const placements = ahead.writes.flatMap((write, index) =>
-    write._tag === "Place" && write.placement.key === key ? [{ at: index + 0.5, write }] : [],
-  )
-  return [...deletes, ...placements].sort((a, b) => a.at - b.at).map(({ write }) => write)
-}
+/** Where the issue `key` is as the member makes a placement while the writes `ahead` are on their way. */
+const listSource = (ahead: Ahead, key: string): ListSource => ({
+  key,
+  listed: ahead.listed.get(key),
+  changes: ahead.listChanges.filter(
+    (change) => change._tag !== "Place" || change.placement.key === key,
+  ),
+})
 
 /**
- * The list `source` leaves its issue in once the changes among `saved` are replayed from where the
- * reads showed it, in the order made: a placement takes it to the list it names, and a deletion of
- * the sprint it is in then returns it to the backlog. A change that failed, was not sent, or was
- * refused changes nothing. Undefined when no read listed the issue.
+ * How a write that ended went, as far as the client knows: saved; or, for one that failed, as its
+ * request's answer says (`failedRequestAs`), or not saved when the client did not send it
+ * (`refusal`). Stale means not saved because the plan changed since the reads the member made it
+ * on, so what those reads showed of its issue no longer holds; unknown, that the server may have
+ * saved it.
+ */
+export type Outcome = "saved" | ReturnType<typeof failedRequestAs>
+
+/** How a write that ended with `error` went, as far as the client knows (`Outcome`). */
+export const failedAs = (error: Error): Exclude<Outcome, "saved"> =>
+  error instanceof MoveSkipped ||
+  error instanceof PlacementSkipped ||
+  error instanceof NeighbourNotSaved
+    ? "notSaved"
+    : failedRequestAs(error)
+
+/**
+ * The list `source` leaves its issue in once the changes that ended are replayed from where the
+ * reads showed it, in the order made, by how each went (`ended`). A saved placement takes the
+ * issue to the list it names, and a saved deletion of the sprint it is in then returns it to the
+ * backlog. A change that was not saved changes nothing; so does one not in `ended`, which has not
+ * ended. Undefined, unknown, when no read listed the issue, once the server refused a placement of
+ * it because the plan changed since the reads (`stale`), and once a change that would take it to
+ * another list may have been saved: an unknown outcome, or a deletion of its sprint that the
+ * server refused as stale. A saved placement makes it known again.
  */
 export const replayedList = (
   source: ListSource,
-  saved: ReadonlySet<ListChange>,
+  ended: ReadonlyMap<ListChange, Outcome>,
 ): number | null | undefined => {
-  if (source.listed === undefined) return undefined
   let list = source.listed
   for (const change of source.changes) {
-    if (!saved.has(change)) continue
-    if (change._tag === "Place") list = change.placement.toSprint
-    else if (change.sprint === list) list = null
+    const outcome = ended.get(change)
+    if (outcome === undefined || outcome === "notSaved") continue
+    const saved =
+      change._tag === "Place" ? change.placement.toSprint : change.sprint === list ? null : list
+    if (outcome === "saved") list = saved
+    else if ((outcome === "stale" && change._tag === "Place") || saved !== list) list = undefined
   }
   return list
 }
+
+/**
+ * Whether `change`, one of `source`'s, was not saved and, had it been, would have left its issue in
+ * `list`.
+ */
+const wouldLeave = (
+  source: ListSource,
+  ended: ReadonlyMap<ListChange, Outcome>,
+  change: ListChange,
+  list: number | null,
+) =>
+  ended.get(change) !== "saved" &&
+  replayedList(source, new Map([...ended, [change, "saved"]])) === list
 
 /**
  * Whether a later placement of the same issue is on its way, so that one decides where the issue
@@ -488,17 +525,19 @@ export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement 
 
 /**
  * The placement a member makes while the organization's writes `ahead` are on their way. It rests
- * on what put each issue it was placed beside in its column, at its rank, and in its list. Where
- * its own issue is, it keeps as the reads showed it and the member's writes on their way that can
- * take the issue to another list (`ListSource`), which its turn replays (`refusal`).
+ * on what put each issue it was placed beside in its column and at its rank. Where its own issue
+ * and each of those is, it keeps as the reads showed them and the member's writes on their way that
+ * can take them to another list (`ListSource`), which its turn replays (`refusal`).
  */
 export const madePlacement = (placement: IssuePlacement, ahead: Ahead): PlaceWrite => {
   const { key, target } = placement.placement
+  const named = target._tag === "Between" ? [target.afterKey, target.beforeKey] : []
   return {
     _tag: "Place",
     ...placement,
-    source: { listed: ahead.listed.get(key), changes: listChanges(ahead, key) },
-    rests: restsOn(ahead, target, (placed) => [placed?.column, placed?.rank, placed?.list]),
+    source: listSource(ahead, key),
+    beside: named.flatMap((each) => (each === null ? [] : [listSource(ahead, each)])),
+    rests: restsOn(ahead, target, (placed) => [placed?.column, placed?.rank]),
   }
 }
 
@@ -735,7 +774,13 @@ export const writtenKey = (write: OrgWrite) =>
       : write.key
 
 /** What a notice says about a write that was not sent because its neighbour's was not saved. */
-export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
+export const notSavedBeside = ({ neighbour, outcome, key }: NeighbourNotSaved) => {
+  if (neighbour === undefined || neighbour._tag === "SprintDelete") {
+    const issue = key.slice(key.indexOf("/") + 1)
+    return neighbour === undefined
+      ? `It was placed next to ${issue}, which is in another list.`
+      : `It was placed next to ${issue}, whose sprint could not be deleted.`
+  }
   const issue =
     neighbour._tag === "Create"
       ? `the new issue “${neighbour.title}”`
@@ -754,23 +799,28 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
  * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
  * made before it ended. A move made on the board is not sent after an earlier move of its card
  * failed, since the board showed the card where that move put it (`MoveSkipped`); Undo and Retry
- * rest on no earlier move. A placement is not sent when its issue is in another list than the one
- * it names, as the reads showed the issue when the member made it and the member's placements of
- * it and deletions of sprints since, of those that were saved, leave it (`replayedList`): the
- * server would refuse it (`PlacementSkipped`). One whose issue no read listed goes, and the server
- * decides. A move or placement dropped beside an issue is not sent when a write
- * that put the issue where the page showed it as the member made the drop (`rests`) failed or was
- * saved without its place, since the issue may not be there (`NeighbourNotSaved`): the last move
- * or new issue that put it in its column, the last write that ranked it there, and on a plan the
- * last placement that took it to its list. When an earlier write of the issue failed before the
- * drop, the page showed the issue where the writes after it put it, so the drop rests on those. A
- * write to an end, a new issue, and an estimate name no neighbour, so they always go. The
- * projection leaves out what this refuses, so a refused write shows where it stays as soon as the
- * write it rests on ends.
+ * rest on no earlier move.
+ *
+ * A placement replays where its issue is (`replayedList`): from where the reads showed it as the
+ * member made it, through the member's placements of it and deletions of sprints on their way then,
+ * by how each ended. When the replay knows the issue is in another list than the one the placement
+ * names, the server would refuse it, so it is not sent (`PlacementSkipped`). When the replay does
+ * not know, it goes, and the server decides by where the issue is.
+ *
+ * A move or placement dropped beside an issue is not sent when a write that put the issue where the
+ * page showed it as the member made the drop (`rests`) failed or was saved without its place, since
+ * the issue may not be there (`NeighbourNotSaved`): the last move or new issue that put it in its
+ * column, and the last write that ranked it there. When an earlier write of the issue failed before
+ * the drop, the page showed the issue where the writes after it put it, so the drop rests on those.
+ * A placement rests also on each issue it names being in the list it goes to, which the same replay
+ * judges from where that issue was: a replay that knows the issue is in another list refuses it, and
+ * one that does not know sends it. A write to an end, a new issue, and an estimate name no
+ * neighbour, so they always go. The projection leaves out what this refuses, so a refused write
+ * shows where it stays as soon as the write it rests on ends.
  */
 export const refusal = (
   write: OrgWrite,
-  { failed, unplaced, saved }: OrgQueue,
+  { failed, unplaced, ended }: OrgQueue,
 ): Error | undefined => {
   if (write._tag === "Create" || write._tag === "Points") return undefined
   if (write._tag === "Move") {
@@ -779,15 +829,13 @@ export const refusal = (
     if (after !== undefined && reason !== undefined) return new MoveSkipped(after, reason)
   }
   if (write._tag === "Place") {
-    const from = replayedList(write.source, saved)
+    const from = replayedList(write.source, ended)
     if (from !== undefined && from !== write.fromSprint) {
       // The member's last placement of the issue that was not saved and would have left it in the
       // list this one names.
       const after = write.source.changes.findLast(
         (change): change is PlaceWrite =>
-          change._tag === "Place" &&
-          !saved.has(change) &&
-          replayedList(write.source, new Set([...saved, change])) === write.fromSprint,
+          change._tag === "Place" && wouldLeave(write.source, ended, change, write.fromSprint),
       )
       return new PlacementSkipped(from, after, after === undefined ? undefined : failed.get(after))
     }
@@ -795,8 +843,20 @@ export const refusal = (
   const neighbour = write.rests.findLast(
     (earlier) => failed.has(earlier) || unplaced.includes(earlier),
   )
-  if (neighbour === undefined) return undefined
-  return new NeighbourNotSaved(neighbour, failed.has(neighbour) ? "failed" : "unplaced")
+  if (neighbour !== undefined) {
+    const outcome = failed.has(neighbour) ? "failed" : "unplaced"
+    return new NeighbourNotSaved(writtenKey(neighbour), neighbour, outcome)
+  }
+  if (write._tag !== "Place") return undefined
+  const { toSprint } = write.placement
+  for (const source of write.beside) {
+    const list = replayedList(source, ended)
+    if (list === undefined || list === toSprint) continue
+    // The neighbour's last placement or deletion of its sprint that would have left it there.
+    const kept = source.changes.findLast((change) => wouldLeave(source, ended, change, toSprint))
+    return new NeighbourNotSaved(source.key, kept, "failed")
+  }
+  return undefined
 }
 
 /**
@@ -804,13 +864,25 @@ export const refusal = (
  * made before it, was not saved, so the page showed that issue where it is not.
  */
 export class NeighbourNotSaved extends Error {
-  /** The neighbour's write that was not saved. */
-  readonly neighbour: OrgWrite
+  /** The issue it was dropped beside, by the key the page showed it under. */
+  readonly key: string
+  /**
+   * The neighbour's write that was not saved: its move, new issue, placement, or estimate, or the
+   * deletion of the sprint it was in, which would have returned it to the backlog. Undefined when
+   * the neighbour is in another list than the drop's, and no single write of the member's that was
+   * not saved would have left it there.
+   */
+  readonly neighbour: OrgWrite | SprintDelete | undefined
   /** Whether the neighbour's write failed, or was saved without its place in the order. */
   readonly outcome: "failed" | "unplaced"
 
-  constructor(neighbour: OrgWrite, outcome: "failed" | "unplaced") {
+  constructor(
+    key: string,
+    neighbour: OrgWrite | SprintDelete | undefined,
+    outcome: "failed" | "unplaced",
+  ) {
     super("A neighbour's move was not saved")
+    this.key = key
     this.neighbour = neighbour
     this.outcome = outcome
   }

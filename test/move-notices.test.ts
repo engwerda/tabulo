@@ -143,7 +143,7 @@ describe("a move that was not sent after an earlier move of its card", () => {
   })
 
   it("offers nothing when it was dropped beside an issue whose own write failed", () => {
-    const beside = new NeighbourNotSaved(earlier, "failed")
+    const beside = new NeighbourNotSaved(earlier.cardMove.key, earlier, "failed")
 
     expect(moveFailedNotice(beside, later, columnTitle, retry)).toEqual({
       tone: "warning",

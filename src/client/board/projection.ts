@@ -36,10 +36,12 @@ import {
   type MoveWrite,
   type OrgQueue,
   type OrgWrite,
+  type Outcome,
   type PlacedBy,
   type PlaceWrite,
   type PointsWrite,
   refusal,
+  replayedList,
   type SprintWrite,
   withSavedKeys,
 } from "./writes.ts"
@@ -388,14 +390,13 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
 
 /**
  * Puts the plan of `card` on every plan and board as the server's answer will (`placedPlan`,
- * `withCardPlan`), which `by.rank`, when given, ranked, and `by.list`, when given, took to its
- * list, and an earlier write or a read otherwise.
+ * `withCardPlan`), which `by.rank`, when given, ranked, and an earlier write or a read otherwise.
  */
 const placePlan = (
   { plans, cards, boards, lists, placedBy }: Projecting,
   card: BoardCard,
   plan: CardPlan | null,
-  by: Pick<PlacedBy, "rank" | "list">,
+  by: Pick<PlacedBy, "rank">,
 ) => {
   placedBy.set(card.key, { ...placedBy.get(card.key), ...by })
   plans.set(card.key, plan)
@@ -407,19 +408,26 @@ const placePlan = (
 /**
  * A placement, with its neighbours as the plan it was made on shows them so far, ranked among
  * every plan, and its plan placed on every plan and board as the server's answer will be
- * (`placePlan`). `made` is the placement as the member made it, which ranked the issue there and
- * took it to its list. It names the list the issue is in, so one from another list than the issue
- * is in so far shows nowhere: the server refuses it, as it refuses one of an issue that is closed
- * so far, which a Retry may still name. Whether it showed.
+ * (`placePlan`). `made` is the placement as the member made it, which ranked the issue there. It
+ * names the list the issue is in, so one from another list than the issue is in so far shows
+ * nowhere: the server refuses it, as it refuses one of an issue that is closed so far, which a
+ * Retry may still name. When the replay of its turn does not know the issue's list (`known`), as
+ * after a write whose answer was lost, it shows as the member made it, from the list it names.
+ * Whether it showed.
  */
-const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWrite) => {
+const projectPlacement = (
+  projecting: Projecting,
+  write: PlaceWrite,
+  made: OrgWrite,
+  known: boolean,
+) => {
   const { plans, cards, lists } = projecting
   const madeOn = lists.get(write.board)
   const place = madeOn === undefined ? undefined : resolvePlace(madeOn, write.placement)
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
   if (place === undefined || item === undefined || item.state === "closed") return false
   const from = item.plan?.sprint ?? null
-  if (from !== write.fromSprint) return false
+  if (known && from !== write.fromSprint) return false
   const after = rankedIn(plans, place.afterKey)
   const before = rankedIn(plans, place.beforeKey)
   if (after === undefined || before === undefined) return false
@@ -432,10 +440,12 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWr
     points: item.plan?.points ?? null,
     epic: item.plan?.epic ?? null,
   }
-  placePlan(projecting, cards.get(item.key) ?? item, plan, {
-    ...(givesRank(plans, item.key, named) ? { rank: made } : {}),
-    ...(from !== write.placement.toSprint ? { list: made } : {}),
-  })
+  placePlan(
+    projecting,
+    cards.get(item.key) ?? item,
+    plan,
+    givesRank(plans, item.key, named) ? { rank: made } : {},
+  )
   return true
 }
 
@@ -643,9 +653,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   }
   const plans = new Map([...newest].map(([key, { data }]) => [key, data.plan] as const))
   const projecting = { plans, cards: new Map(shown), settings, boards, lists, placedBy: new Map() }
-  // A placement's turn replays the member's placements of its issue and deletions of sprints that
-  // were saved: here, those that ended saved and those on their way that show.
-  const saved = new Set<ListChange>(queue.saved)
+  // A placement's turn replays the member's placements of its issue and deletions of sprints by how
+  // they ended: here, those on their way that show as saved, and the others as not saved.
+  const ended = new Map<ListChange, Outcome>(queue.ended)
   let changed = 0
   /** Shows the changes of boards the member made before the first `count` writes, in turn. */
   const changeBefore = (count: number) => {
@@ -654,7 +664,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       changed += 1
       if (change._tag === "Settings") projectSave(projecting, change.request)
       else if (projectSprint(projecting, change.write) && isSprintDelete(change.write)) {
-        saved.add(change.write)
+        ended.set(change.write, "saved")
       }
     }
   }
@@ -663,7 +673,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const failed = new Map(queue.failed)
   for (const [index, made] of queue.pending.entries()) {
     changeBefore(index)
-    const refused = refusal(made, { ...queue, failed, saved })
+    const refused = refusal(made, { ...queue, failed, ended })
     if (refused !== undefined) {
       failed.set(made, refused)
       continue
@@ -672,9 +682,10 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     // A drop rests on the write as the member made it, not on the copy that names saved keys.
     if (write._tag === "Move") projectMove(projecting, write, made)
     else if (write._tag === "Create") projectCreate(projecting, write)
-    else if (write._tag === "Place") {
-      if (made._tag === "Place" && projectPlacement(projecting, write, made)) saved.add(made)
-    } else projectPoints(projecting, write)
+    else if (write._tag === "Place" && made._tag === "Place") {
+      const known = replayedList(made.source, ended) !== undefined
+      if (projectPlacement(projecting, write, made, known)) ended.set(made, "saved")
+    } else if (write._tag === "Points") projectPoints(projecting, write)
   }
   changeBefore(queue.pending.length)
   for (const [id, view] of projecting.lists) {

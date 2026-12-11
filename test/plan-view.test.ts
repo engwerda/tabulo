@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
+  failedAs,
   madePlacement,
   madeSprint,
-  type NeighbourNotSaved,
+  NeighbourNotSaved,
   NOTHING_AHEAD,
   type OrgWrite,
   type PlaceWrite,
@@ -1138,6 +1139,23 @@ describe("sprintFailedNotice", () => {
     expect(sprintFailedNotice(badGateway, change("SprintDelete"), "Sprint 4", retry)).toMatchObject(
       { title: "Could not delete Sprint 4", detail: "Bad gateway." },
     )
+  })
+
+  it("knows a write that failed was not saved only when Tabulo said why", () => {
+    const answers = [
+      [new RequestFailed("The plan changed", 409, "plan_changed"), "stale"],
+      [new RequestFailed("There is no such sprint", 404, "sprint_not_found"), "stale"],
+      [new RequestFailed("The board no longer shows api", 409, "off_board"), "notSaved"],
+      [new RequestFailed("Not a member", 403, undefined), "notSaved"],
+      [new RequestFailed("Forgejo did not respond", 502, "forgejo_failed"), "notSaved"],
+      [new RequestFailed("Could not read api", 503, "board_read_failed"), "notSaved"],
+      [badGateway, "unknown"],
+      [new RequestFailed("Internal error", 500, undefined), "unknown"],
+      [offline, "unknown"],
+    ] as const
+    expect(answers.map(([error]) => failedAs(error))).toEqual(answers.map(([, outcome]) => outcome))
+    const skipped = new NeighbourNotSaved("acme/api#1", undefined, "failed")
+    expect(failedAs(skipped)).toBe("notSaved")
   })
 
   it("offers no Retry of a write the server refused, an add included", () => {

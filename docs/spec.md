@@ -215,14 +215,13 @@ the board.
   - **Writes on their way.** The board sends a member's moves and new issues one at a time with
     their Plan page placements, estimates, and sprint changes, saves of board settings, and
     deletions of boards, in the order the member made them. Until the server answers, every board
-    and plan of the organization that the
-    page holds shows them as it will show the answers, in the same order on every board and plan: a
-    moved card in its column on a board that shows that column and its repository, also one that did
-    not show the card before, and off a board that hides the column. A new issue on its way shows
-    first in its column, marked Saving, and nothing opens, moves, or changes it until the server
-    answers with its number; a card dropped beside it lands beside the issue it becomes. A board
-    whose read of a repository failed shows no card of it until a read succeeds. A drop on any board
-    or plan saves what the member saw.
+    and plan of the organization that the page holds shows them as it will show the answers, in the
+    same order on every board and plan: a moved card in its column on a board that shows that column
+    and its repository, also one that did not show the card before, and off a board that hides the
+    column. A new issue on its way shows first in its column, marked Saving, and nothing opens,
+    moves, or changes it until the server answers with its number; a card dropped beside it lands
+    beside the issue it becomes. A board whose read of a repository failed shows no card of it
+    until a read succeeds. A drop on any board or plan saves what the member saw.
   - **Newest reads.** Every board and plan shows an issue as the newest read of it has it, also
     one that another page made: its column, its labels, whether it is open, and its place in the
     order. When a newer read leaves out an issue that it would show where the other pages have it,
@@ -633,25 +632,29 @@ someone closed after the page listed it changes nothing, Retry's included, and t
 issue is closed. A drag to the top or bottom of the backlog, beside an issue on one side only, goes
 to that end, as Move to top or bottom does, since the page hides no issue beyond it, and a later
 placement at an end still goes to that end. A drop beside an issue rests on the member's writes on
-their way that put the issue at its place in its list when the member made the drop, as on the
-board: the last board move or new issue that put it in its column, the last placement that took it
-from another list into this one, and the last placement, board move, new issue, or estimate of it
-while New that gave it a rank, since one to an end where no other issue is planned keeps the rank it
-had. When the server does not save one of those
-writes, or saves such a move without its place, the drop is not sent, and the page says the issue
-did not move, naming the issue it was placed next to. A failed estimate says so and that the issue
-keeps the estimate it had, or stays New; it offers Retry, which sends the same estimate again,
-unless the server refused it, and says nothing while a later estimate of the same issue is on its
-way. Retry goes only once none of the member's writes of the organization is on its way; until then
-a notice offers it again, as for Undo. It puts the issue in the backlog, and says so, only when the
-pages show the issue New as it goes, or, when no page shows the issue, when the failed estimate put
-it there. Once a later estimate of the issue was saved, Retry sends nothing, since it would undo
-that estimate, and the page says the issue keeps the later one. A stored estimate takes back every
-earlier notice that one failed, a notice that its Retry waits included. After a 409 the page reads
-the plan again and says so, and it never sends a refused placement again by itself, because the same
-placement can answer 409 again. A refused placement says nothing while a later placement of the same
-issue is on its way, which decides where the issue ends, and a stored placement takes back an
-earlier notice that its issue did not move, on whichever board's plan either was made.
+their way that put the issue at its place when the member made the drop, as on the board: the last
+board move or new issue that put it in its column, and the last placement, board move, new issue, or
+estimate of it while New that gave it a rank, since one to an end where no other issue is planned
+keeps the rank it had. When the server does not save one of those writes, or saves such a move
+without its place, the drop is not sent, and the page says the issue did not move, naming the issue
+it was placed next to. A drop rests also on the issue it names being in the list it goes to, which
+the page judges by the same replay as a placement's own issue, below: when the replay knows the
+issue is in another list, as after the member's placement of it there or deletion of its sprint
+failed, the drop is not sent, and the notice names that placement or says the sprint could not be
+deleted; when the replay does not know, the drop goes, and the server decides. A failed estimate
+says so and that the issue keeps the estimate it had, or stays New; it offers Retry, which sends the
+same estimate again, unless the server refused it, and says nothing while a later estimate of the
+same issue is on its way. Retry goes only once none of the member's writes of the organization is on
+its way; until then a notice offers it again, as for Undo. It puts the issue in the backlog, and
+says so, only when the pages show the issue New as it goes, or, when no page shows the issue, when
+the failed estimate put it there. Once a later estimate of the issue was saved, Retry sends nothing,
+since it would undo that estimate, and the page says the issue keeps the later one. A stored
+estimate takes back every earlier notice that one failed, a notice that its Retry waits included.
+After a 409 the page reads the plan again and says so, and it never sends a refused placement again
+by itself, because the same placement can answer 409 again. A refused placement says nothing while a
+later placement of the same issue is on its way, which decides where the issue ends, and a stored
+placement takes back an earlier notice that its issue did not move, on whichever board's plan either
+was made.
 
 A sprint's header names it, says whether it is active or planned, and gives its days, such as
 Dec 11 – 24, with the years only when they are not all this year's, and its days left, such as 13
@@ -700,20 +703,26 @@ again, as after every write, and shows the sprint if it was saved, and the membe
 not. The next New sprint dialog of the board starts from that add's name and days, until the member
 adds a sprint or cancels. A notice names the sprint as the page showed it when the member made the
 write, so a deleted sprint keeps its name.
-A placement names the list the page showed its issue in, or for a Retry the
-list its notice names. When its turn comes, the page replays the member's placements of the issue
-and deletions of sprints that were on their way when the member made it, from where the reads
-showed the issue then, in the order made: each one the server saved takes the issue to its list,
-and a deletion returns the issue to the backlog when the issue is in that sprint. One that failed,
-was not sent, or was refused changes nothing. When the issue ends in another list than the one the
-placement names, the placement is not sent: one notice says so, naming the member's earlier
-placement of the issue that was not saved when saving it would have left the issue there, or else
-the list the issue is in, and offers Retry from that list. A placement of an issue that no read
-listed goes, and the server takes or refuses it by where the issue is. The page shows a placement
+A placement names the list the page showed its issue in, or for a Retry the list its notice names.
+When its turn comes, the page replays the member's placements of the issue and deletions of sprints
+that were on their way when the member made it, from where the reads showed the issue then, in the
+order made, by what the page knows of how each ended. One the server saved takes the issue to its
+list, and a deletion returns the issue to the backlog when the issue is in that sprint. One that
+was not saved changes nothing: the page did not send it, or Tabulo answered why, with a refusal
+below 500 or an error with its code, and Tabulo writes the plan last, so it saved nothing. When no
+answer from Tabulo came, as offline or when a gateway answers 502 or 504, which it may do after the
+server saved the write, the page does not know where the issue is once that write would have moved
+it, and neither does it once the server refused a placement of the issue because the plan changed
+since the page read it (`plan_changed`, `sprint_not_found`), until a later placement of the issue
+is saved. When the replay knows the issue is in another list than the one the placement names, the
+placement is not sent: one notice says so, naming the member's earlier placement of the issue that
+was not saved when saving it would have left the issue there, or else the list the issue is in, and
+offers Retry from that list. When the replay does not know, as for an issue that no read listed, the
+placement goes, and the server takes or refuses it by where the issue is. The page shows a placement
 only when the same replay, with the writes on their way as the page shows them, puts its issue in
-the list it names. Once a write fails, the page no longer shows the writes that will not be sent
-for its sake, nor those that will not be sent for theirs, so a Retry or a drop made then goes from
-where the server has the issue.
+the list it names, and as the member made it when the replay does not know. Once a write fails, the
+page no longer shows the writes that will not be sent for its sake, nor those that will not be sent
+for theirs, so a Retry or a drop made then goes from where the server has the issue.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.

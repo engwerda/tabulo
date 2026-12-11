@@ -64,6 +64,19 @@ export class RequestFailed extends Error {
 
 export const isNotFound = (error: unknown) => error instanceof RequestFailed && error.status === 404
 
+/**
+ * What a write's failed request says of whether the server saved it. Not saved: Tabulo answered
+ * why, a refusal below 500 or an error with its code, and each write's one D1 write comes last.
+ * Stale: not saved, because the plan changed since the reads the member made the write on
+ * (`plan_changed`, `sprint_not_found`). Unknown: no answer from Tabulo said how it went, as after a
+ * network error or a gateway's answer, which may come after the server saved the write.
+ */
+export const failedRequestAs = (error: unknown): "notSaved" | "stale" | "unknown" => {
+  if (!(error instanceof RequestFailed)) return "unknown"
+  if (error.code === "plan_changed" || error.code === "sprint_not_found") return "stale"
+  return error.status < 500 || error.code !== undefined ? "notSaved" : "unknown"
+}
+
 const decodeUser = Schema.decodeUnknownPromise(User)
 const decodeDashboard = Schema.decodeUnknownPromise(Dashboard)
 const decodeOrgs = Schema.decodeUnknownPromise(Schema.Array(Org))

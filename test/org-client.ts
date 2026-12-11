@@ -165,7 +165,8 @@ export type TurnHooks = {
  * as its page does, through the query cache, and so does every read that the board writes' sync
  * starts: each takes the worker's answer when it starts and holds it until `land` lets it land.
  * Writes wait, as they do offline, until `step` lets the next one go, which then sends what the
- * member made, until `fail` lets it go to a request that answers 502, or
+ * member made, until `fail` lets it go to a request that Tabulo answers 502, `failAtGateway` to
+ * one a gateway answers 502, or `lose` to one whose answer a gateway replaces with its 502, or
  * until `online` lets every one go at once, as TanStack Query does when the browser is back. No
  * page observes a write once it is made, as when the member made another or left the page, so
  * TanStack Query collects a write that ended once `passTime` passes its gcTime, and so a board or
@@ -277,8 +278,14 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const sent: Array<{ readonly path: string; readonly body: unknown }> = []
   /** Every request each write sent that answered 502 before it reached the worker, in order. */
   const failedRequests: Array<{ readonly path: string; readonly body: unknown }> = []
-  /** Whether the next request a write sends answers 502 without reaching the worker. */
-  let failing = false
+  /**
+   * How the next request a write sends ends: at the worker; with Tabulo's 502 as when Forgejo does
+   * not answer, before the worker writes anything; with a gateway's 502 before it reaches the
+   * worker; or at the worker, whose answer a gateway replaces with its 502.
+   */
+  let ending: "worker" | "forgejo" | "gateway" | "lost" = "worker"
+  /** A gateway's 502, which carries no code of Tabulo's. */
+  const gatewayAnswer = (error: string) => new Response(JSON.stringify({ error }), { status: 502 })
   let next = 0
   /** What undoes the turn hook of the write whose turn it is, until its request goes. */
   let endTurnHook: (() => void) | null = null
@@ -292,12 +299,20 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     async (body: unknown): Promise<A> => {
       runEndTurnHook()
       hooks.sending?.()
-      const fails = failing
-      failing = false
-      ;(fails ? failedRequests : sent).push({ path, body })
-      const response = fails
-        ? new Response(JSON.stringify({ error: "Forgejo did not answer" }), { status: 502 })
-        : await postJson(call, cookie, path, body)
+      const how = ending
+      ending = "worker"
+      const reaches = how === "worker" || how === "lost"
+      ;(reaches ? sent : failedRequests).push({ path, body })
+      const answer = reaches ? await postJson(call, cookie, path, body) : undefined
+      const response =
+        answer !== undefined && how === "worker"
+          ? answer
+          : how === "forgejo"
+            ? new Response(
+                JSON.stringify({ error: "Forgejo did not answer", code: "forgejo_failed" }),
+                { status: 502 },
+              )
+            : gatewayAnswer(how === "lost" ? "Upstream response lost" : "Bad gateway")
       hooks.answered?.()
       const json = (await response.json()) as { error?: string; code?: string }
       if (response.status !== 200) {
@@ -582,19 +597,31 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     await answered()
     return settled
   }
-  /**
-   * Lets the next write go, and makes the request it sends, if it sends one, answer 502 without
-   * reaching the worker, as when Forgejo does not answer.
-   */
-  const fail = async () => {
+  /** Lets the next write go, and makes the request it sends, if it sends one, end as `how` says. */
+  const endAs = async (how: typeof ending) => {
     const { write, held } = turn()
-    failing = true
+    ending = how
     held.resolve()
     const settled = await write.result
-    failing = false
+    ending = "worker"
     await answered()
     return settled
   }
+  /**
+   * Lets the next write go, and makes the request it sends, if it sends one, answer Tabulo's 502
+   * without reaching the worker, as when Forgejo does not answer: the client knows it was not saved.
+   */
+  const fail = () => endAs("forgejo")
+  /**
+   * Lets the next write go, and makes the request it sends, if it sends one, answer a gateway's 502
+   * before it reaches the worker: the client cannot tell whether it was saved.
+   */
+  const failAtGateway = () => endAs("gateway")
+  /**
+   * Lets the next write go to the worker, and replaces the worker's answer with a gateway's 502: the
+   * client cannot tell whether it was saved.
+   */
+  const lose = () => endAs("lost")
   /**
    * Lets every write that waits go at once, as TanStack Query resumes every paused write when the
    * browser is back online, and answers how each ended, in the order made, once the reads they
@@ -644,6 +671,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     changeSprint,
     step,
     fail,
+    failAtGateway,
+    lose,
     online,
     settle,
     waiting,

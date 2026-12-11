@@ -62,11 +62,13 @@ import {
   type Ahead,
   type BoardChange,
   type CreateWrite,
+  failedAs,
   isSprintDelete,
   type ListChange,
   type MoveWrite,
   type OrgQueue,
   type OrgWrite,
+  type Outcome,
   type PlaceWrite,
   type PointsWrite,
   refusal,
@@ -310,12 +312,23 @@ const isOrgWrite = (variables: unknown): variables is OrgWrite => {
   return tag === "Move" || tag === "Place" || tag === "Create" || tag === "Points"
 }
 
-/** The organization's writes as the mutation cache holds them, in the order the member made them. */
+/**
+ * The organization's writes as the mutation cache holds them, in the order the member made them,
+ * with how each placement and deletion of a sprint that ended went, as far as the client knows
+ * (`failedAs`).
+ */
 export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const pending: Array<OrgWrite> = []
   const changing: Array<BoardChange> = []
   const failed = new Map<OrgWrite, Error>()
-  const saved = new Set<ListChange>()
+  const listChanges: Array<ListChange> = []
+  const ended = new Map<ListChange, Outcome>()
+  /** Records how a placement or deletion of a sprint is so far: on its way, or how it ended. */
+  const listChange = (change: ListChange, status: string, error: Error | null) => {
+    if (status === "pending") listChanges.push(change)
+    else if (status === "success") ended.set(change, "saved")
+    else if (status === "error" && error !== null) ended.set(change, failedAs(error))
+  }
   const unplaced: Array<OrgWrite> = []
   const created = new Map<string, string>()
   const settings = hashKey(settingsMutationKey(org))
@@ -336,19 +349,19 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
       const sprint = write as SprintWrite
       if (status === "pending")
         changing.push({ _tag: "Sprint", write: sprint, after: pending.length })
-      if (status === "success" && isSprintDelete(sprint)) saved.add(sprint)
+      if (isSprintDelete(sprint)) listChange(sprint, status, error)
     }
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
     if (status === "error" && error !== null) failed.set(write, error)
+    if (write._tag === "Place") listChange(write, status, error)
     if (status !== "success") continue
-    if (write._tag === "Place") saved.add(write)
     const answer = state.data as { readonly orderSaved?: boolean; readonly card?: BoardCard }
     if (answer.orderSaved === false) unplaced.push(write)
     if (write._tag === "Create" && answer.card !== undefined)
       created.set(write.key, answer.card.key)
   }
-  return { pending, changing, failed, saved, unplaced, created }
+  return { pending, changing, failed, listChanges, ended, unplaced, created }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -406,6 +419,7 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
   return {
     writes: queue.pending,
     changing: queue.changing,
+    listChanges: queue.listChanges,
     placedBy: project(reads, queue).placedBy,
     listed: listedIn(reads),
   }
