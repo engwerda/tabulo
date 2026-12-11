@@ -533,6 +533,10 @@ const SPRINT_SEEDS = [
   // A settings save that puts back a repository whose issues in a sprint the plan read counted
   // without naming them, so the page cannot count them until the plan reads itself again.
   36001051,
+  // Someone else deletes the only board whose read holds their change of a sprint's last issue, so
+  // the member's placement on its way to the bottom of that sprint ranks after the issue's older
+  // rank once that read answers 404.
+  25390990,
 ]
 
 /**
@@ -1105,25 +1109,58 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /**
+   * The issues of the writes on their way that rank their issue at an end of a list, new issues and
+   * estimates among them, and of those dropped beside one of them, once an event let the pages go
+   * of the newer facts of the issues `forgotten`: the pages find each end among the issues as they
+   * hold them now, so it may be another issue, or the same issue at an older rank.
+   */
+  const rankedAtEnds = (forgotten: ReadonlyArray<string>) => {
+    const keys = new Set<string>()
+    if (forgotten.length === 0) return keys
+    for (const write of queuedWrites()) {
+      const target =
+        write._tag === "Move"
+          ? write.cardMove.target
+          : write._tag === "Place"
+            ? write.placement.target
+            : null
+      const beside =
+        target?._tag === "Between" ? [target.afterKey, target.beforeKey] : ([] as const)
+      if (
+        target === null ||
+        target._tag === "End" ||
+        beside.some((key) => key !== null && keys.has(saved.get(key) ?? key))
+      ) {
+        keys.add(saved.get(writtenKey(write)) ?? writtenKey(write))
+      }
+    }
+    return keys
+  }
+
+  /**
    * The issues an event may move besides `except`: those someone else changed that no read has
    * brought; those a read showed gone, which show again as an older read has them once the pages
    * let go of that read, as with a deleted board, until a read shows where they went; those whose
-   * facts the pages let go of (`forgottenSince`), and those whose last change by someone else no
-   * read held as the event began, which the pages show as an older read has them until a read
-   * brings that change again (`forgottenIn`); and those of writes on a deleted board.
+   * facts the pages let go of (`forgottenSince`), with the writes ranked at an end among them
+   * (`rankedAtEnds`), and those whose last change by someone else no read held as the event began,
+   * which the pages show as an older read has them until a read brings that change again
+   * (`forgottenIn`); and those of writes on a deleted board.
    */
   const mayMove = (
     except: ReadonlySet<string>,
     factsBefore: ReadonlyMap<string, ReadonlySet<string>>,
-  ) =>
-    new Set([
+  ) => {
+    const forgotten = forgottenSince(factsBefore)
+    return new Set([
       ...except,
       ...foreign,
       ...missing,
-      ...forgottenSince(factsBefore),
+      ...forgotten,
+      ...rankedAtEnds(forgotten),
       ...forgottenIn(factsBefore),
       ...onDeletedBoards(),
     ])
+  }
 
   /**
    * Whether `key` is the issue of a write, on its way when `write` was made, that ended without
