@@ -216,9 +216,10 @@ major version.
   and nowhere once one of them shows in another list, as the server refuses it then. The server
   reads a neighbour itself, wherever its repository is, so a move or placement keeps the newest read
   of each issue it names as of when the member made it (`beside`), and the server's answers to the
-  writes it rests on saved since (`OrgQueue.answers`). Only when no cached read lists a neighbour
-  does the projection find it there, for that write's place alone, and it shows on no board or plan
-  (`keptNeighbours`); one a newer read that reads its repository leaves out is gone. A sprint write
+  writes it rests on saved since (`OrgQueue.answers`). When that is newer than every cached read
+  that lists a neighbour, the projection finds the neighbour there, for that write's place alone,
+  and it shows on no board or plan as kept (`keptNeighbours`); one a newer read that reads its
+  repository leaves out is gone. A sprint write
   shows on its board's plans where the member made it among the writes (`projectSprint`): a new
   sprint under an id below 0 until the server gives it one, and a delete returns the sprint's
   issues to the backlog on every board and plan. A plan

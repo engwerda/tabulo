@@ -675,8 +675,13 @@ describe("a placement after the member's placement of its issue whose outcome th
 })
 
 describe("a drop beside an issue of a repository a settings save took off the board since", () => {
-  for (const alone of [false, true]) {
-    it(`shows in the sprint once a read brings those settings${alone ? " to the only plan the member opened, which no longer lists the issue" : ""}, and the member's next move goes from there`, async () => {
+  const otherPlan = {
+    alone: " to the only plan the member opened, which no longer lists the issue",
+    since: "",
+    before: ", though a read of another plan made before the issue went into the sprint lists it",
+  } as const
+  for (const read of ["since", "alone", "before"] as const) {
+    it(`shows in the sprint once a read brings those settings${otherPlan[read]}, and the member's next move goes from there`, async () => {
       const { post, cookies, forgejo } = await session()
       const client = orgClient(
         tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
@@ -690,6 +695,7 @@ describe("a drop beside an issue of a repository a settings save took off the bo
       const { board } = (await created.json()) as { board: SavedBoard }
       const a = await addSprint(post, { name: "Sprint A", board: board.id })
       const b = await addSprint(post, { name: "Sprint B", board: board.id })
+      if (read === "before") await client.readPlan("default")
       for (const [repo, number] of [
         ["web", 9],
         ["api", 1],
@@ -700,7 +706,7 @@ describe("a drop beside an issue of a repository a settings save took off the bo
         )
         expect(placed.status).toBe(200)
       }
-      if (!alone) await client.readPlan("default")
+      if (read === "since") await client.readPlan("default")
       await client.readPlan(board.id)
       const key = "acme/api#2"
       const shownIn = () => listOf(client.views().plans.get(board.id), key)
@@ -730,7 +736,10 @@ describe("a drop beside an issue of a repository a settings save took off the bo
       expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
       expect(client.views().plans.get(board.id)?.board.repos).toEqual(["api"])
       // The server takes web#9 as a neighbour where it is, though the page no longer shows it.
-      if (alone) expect(client.views().plans.get("default")).toBeUndefined()
+      if (read === "alone") expect(client.views().plans.get("default")).toBeUndefined()
+      // The other plan shows web#9 as its own read has it.
+      if (read === "before")
+        expect(listOf(client.views().plans.get("default"), "acme/web#9")).toBeUndefined()
       expect(shownIn()).toBe(a.id)
 
       const onward = client.place(board.id, {
@@ -804,6 +813,36 @@ describe("a drop beside an issue of a repository a settings save took off the bo
         ?.items.map((item) => item.key)
     return { post, cookies, forgejo, client, board, a, b, placeAs, takeWebOff, sprintA }
   }
+
+  it("shows a drop between two issues of the repository in the sprint, though a read of another plan made before they went into it lists them elsewhere, and the server saves it", async () => {
+    const { client, board, a, b, placeAs, takeWebOff, sprintA } = await delivery([1, 2], [9, 10])
+    await placeAs("web", 9, null)
+    await placeAs("web", 10, null)
+    await placeAs("api", 1, null)
+    await client.readPlan("default")
+    await placeAs("web", 9, a.id)
+    await placeAs("web", 10, a.id)
+    await client.readPlan(board.id)
+    client.changeSprint(board.id, b.id, "SprintStart")
+    client.place(board.id, {
+      key: "acme/api#1",
+      toSprint: a.id,
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/web#10" },
+    })
+    expect(sprintA(client.views().plans.get(board.id))).toEqual([
+      "acme/web#9",
+      "acme/api#1",
+      "acme/web#10",
+    ])
+    await takeWebOff()
+    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+    expect(sprintA(client.views().plans.get(board.id))).toEqual(["acme/api#1"])
+    // The default plan shows web#9 in the backlog, as its read has it.
+    expect(listOf(client.views().plans.get("default"), "acme/web#9")).toBeNull()
+
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(listOf(await client.fetchPlan(board.id), "acme/api#1")).toBe(a.id)
+  })
 
   for (const alone of [false, true]) {
     it(`keeps the gap of a drop between two issues of the repository${alone ? " on the only plan the member opened" : ""}, and a drop into it saves`, async () => {

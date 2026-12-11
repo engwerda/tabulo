@@ -755,9 +755,10 @@ the placement names and no issue around the drop in another list. The server che
 issues are in the drop's list, so the page finds them among every issue it shows, and a drop beside
 an issue of a repository the board no longer reads still shows. A drop keeps what the page knew of
 the issues it was dropped beside when the member made it, and what the server answered since to the
-writes that put them there. When no read the page holds lists such an issue any more, as once a
-read under settings without its repository replaced the only copy the page had, the drop shows
-beside it as the page knew it, and the issue itself shows nowhere. Once a write fails, the page no
+writes that put them there. When that is newer than every read the page holds that lists such an
+issue, as once a read under settings without its repository replaced the newest copy the page had,
+the drop shows beside it as the page knew it, and the issue itself shows as those reads have it, or
+nowhere when none lists it. Once a write fails, the page no
 longer shows the writes made on top of it, so a Retry or a drop made then goes from where the
 server has the issue.
 

@@ -10,7 +10,7 @@ import {
   isNewIssue,
   readsRepo,
 } from "../src/client/board/board-view.ts"
-import { type OrgViews, project, shownIssue } from "../src/client/board/projection.ts"
+import { newestCards, type OrgViews, project, shownIssue } from "../src/client/board/projection.ts"
 import {
   EstimateOvertaken,
   type IssueMove,
@@ -1468,11 +1468,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /**
    * That each move or placement on its way that shows between the issues it names shows beside
    * issues the page knows, never at a place it guessed: as the pages show them, in the column or
-   * list it goes to, or as the write kept them once no read lists them (`keptNeighbours`).
+   * list it goes to, or as the write kept them where that is newer than every read that lists them
+   * (`keptNeighbours`).
    */
   const expectKnownNeighbours = (step: string) => {
     const reads = orgReads(client.queryClient, "acme")
     const queue = orgQueue(client.queryClient, "acme")
+    const newest = newestCards(reads)
     for (const [index, write] of queue.pending.entries()) {
       if (write._tag !== "Move" && write._tag !== "Place") continue
       const named = besideOf(write)
@@ -1495,7 +1497,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         const key = queue.created.get(madeKey) ?? madeKey
         const shown = shownIssue(views, key)
         const where = `${step}: ${writtenKey(write)} beside ${key}`
-        if (shown === undefined) {
+        const keptNewer = write.beside.some(
+          (seen) => seen.data.key === key && seen.readAt > (newest.get(key)?.readAt ?? -1),
+        )
+        if (shown === undefined || keptNewer) {
           expect(kept.has(key), where).toBe(true)
           count("kept neighbour")
         } else if (write._tag === "Place") {

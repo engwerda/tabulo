@@ -745,6 +745,27 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(sprintOf(lost)).toEqual(["acme/api#1"])
   })
 
+  it("takes the issue as the drop kept it over an older read that lists it, which shows it as it has it", () => {
+    // Another board's plan, read before web#9 went into the sprint, lists it in the backlog.
+    const older = readOf(["api", "web"], [web(planned("a0"))], 0)
+    const other = { ...older, data: { ...older.data, board: { ...older.data.board, id: "other" } } }
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map([
+          ["other", other],
+          ["default", readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 2)],
+        ]),
+        saved: new Map(),
+      },
+      { ...NO_WRITES, pending: [drop] },
+    )
+    expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(drop)
+    const shown = views.plans.get("other")?.items.find((each) => each.key === "acme/web#9")
+    expect(shown?.plan).toEqual(planned("a0"))
+  })
+
   it("resolves a board move beside the card as the move kept it", () => {
     const card = (number: number, rank: string, column: string): BoardCard => ({
       ...item(number, planned(rank)),
