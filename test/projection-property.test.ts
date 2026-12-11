@@ -524,6 +524,12 @@ const SPRINT_SEEDS = [
   // A placement from the backlog of an issue that the member's deletion of its sprint returned
   // there, after the placement that took it to the backlog before that sprint failed.
   7434442,
+  // A placement from the backlog, where a read showed the issue, while a Retry that took it there
+  // from a sprint showed nowhere, and failed.
+  12131081,
+  // A Retry from a sprint that the member's deletion on its way since removed, which the server
+  // refuses.
+  13638432,
 ]
 
 /**
@@ -974,6 +980,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const aheadOf = new Map<OrgWrite, ReadonlyArray<OrgWrite>>()
   /** The event each write was made at, and the last event someone else changed each issue at. */
   const madeAt = new Map<OrgWrite, number>()
+  /** The list each placement's plan showed its issue in as the member made it (`made`). */
+  const shownInWhenMade = new Map<OrgWrite, number | null | undefined>()
   const changedAt = new Map<string, number>()
   /** The column and rank each issue had once someone else last changed it (`factsOf`). */
   const changedFacts = new Map<string, string>()
@@ -1206,15 +1214,17 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /**
-   * Whether `write` is a Retry of a placement into a sprint that a deletion of the member's, on its
-   * way when the member clicked Retry, removed: Retry goes to the list the failed write named, so
-   * the server refuses it once that sprint is gone.
+   * Whether `write` is a Retry of a placement into or out of a sprint that a deletion of the
+   * member's, on its way when the member clicked Retry, removed: Retry goes from and to the lists
+   * the failed write named, so the server refuses it once that sprint is gone.
    */
   const sprintGoneSinceDrop = (write: OrgWrite) =>
     retryOf.has(write) &&
     write._tag === "Place" &&
     (sprintDeletesAhead.get(write) ?? []).some(
-      (each) => !sprintDeletesRejected.has(each) && each.sprint === write.placement.toSprint,
+      (each) =>
+        !sprintDeletesRejected.has(each) &&
+        (each.sprint === write.placement.toSprint || each.sprint === write.shown.plan?.sprint),
     )
 
   /**
@@ -1294,11 +1304,19 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     for (const key of forgottenNow()) forgottenAt.set(key, event)
   }
 
-  /** Records the writes on their way as `make` makes a write. */
+  /**
+   * Records the writes on their way as `make` makes a write, and for a placement, the list its plan
+   * showed its issue in then, or undefined when it did not show it.
+   */
   const made = <W extends OrgWrite | undefined>(make: () => W): W => {
     const ahead = queuedWrites()
+    const plans = client.views().plans
     const write = make()
     if (write !== undefined) noteMade(write, ahead)
+    if (write?._tag === "Place") {
+      const item = plans.get(write.board)?.items.find((each) => each.key === write.placement.key)
+      shownInWhenMade.set(write, item === undefined ? undefined : (item.plan?.sprint ?? null))
+    }
     return write
   }
 
@@ -1361,7 +1379,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /**
    * Whether the spec says `write` is not sent because the member's earlier placement of its issue,
    * on its way when it was made, took the issue to the list `write` names as where it is and was
-   * not saved. One the pages already knew would not be saved showed nowhere.
+   * not saved. One the pages already knew would not be saved showed nowhere, and so did one made
+   * from another list than the plan showed its issue in, as a Retry of one may be.
    */
   const skipsPlacement = (write: OrgWrite) => {
     if (write._tag !== "Place") return false
@@ -1373,6 +1392,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         each.placement.key === write.placement.key &&
         each.placement.toSprint === from &&
         (each.shown.plan?.sprint ?? null) !== from &&
+        (!shownInWhenMade.has(each) ||
+          shownInWhenMade.get(each) === (each.shown.plan?.sprint ?? null)) &&
         (refusedAt.get(each) ?? made) >= made,
     )
     return earlier !== undefined && rejected.has(earlier)
