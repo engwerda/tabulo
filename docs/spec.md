@@ -84,6 +84,9 @@ browser; a tab whose session changes to another user reloads.
 - One Cloudflare Worker serves the API and the React single-page app.
 - The server uses Hono for HTTP and Effect for the Forgejo client, storage, and errors.
   Forgejo responses are decoded with Effect Schema at the boundary.
+- When Forgejo fails, does not answer, or answers what Tabulo cannot decode, Tabulo answers 502
+  with the code `forgejo_failed`. Every error Tabulo answers on purpose carries its message, and
+  most a code, so the client tells Tabulo's 502 from a gateway's, which may follow a saved write.
 - D1 (SQLite) stores sessions, boards, and plans, and caches later. D1 is strongly
   consistent, so a refreshed token is never read stale. A Docker build with a SQLite file can
   replace D1 later through the same storage service.

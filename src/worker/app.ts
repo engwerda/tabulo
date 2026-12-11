@@ -215,7 +215,7 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "ForgejoRequestFailed":
     case "ForgejoUnreachable":
     case "ForgejoDecodeFailed":
-      return c.json({ error: describeForgejoError(error) }, 502)
+      return c.json({ error: describeForgejoError(error), code: "forgejo_failed" }, 502)
     case "ForgejoMovePartlyApplied":
       return c.json(
         {
