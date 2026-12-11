@@ -659,10 +659,8 @@ const FINAL_REFUSALS: ReadonlySet<string | undefined> = new Set([
 /**
  * What became of a placement that was not saved: why, the member's last placement of its issue
  * before it when that one failed too (`earlier`), whose notice it silenced and so tells as well,
- * the member's writes before it that left the client unable to tell where the issue was
- * (`unsure`), which say why the server refused the list it named, and what Retry makes again, as
- * `retryMove` does for a move, or undefined when its notice offers none. This is the one rule for
- * whether it offers Retry.
+ * and what Retry makes again, as `retryMove` does for a move, or undefined when its notice offers
+ * none. This is the one rule for whether it offers Retry.
  */
 export type PlacementOutcome = FailedPlacement & {
   readonly earlier: EarlierFailure | undefined
@@ -671,9 +669,9 @@ export type PlacementOutcome = FailedPlacement & {
 
 /**
  * How `failure` ended, with the organization's writes as `queue` has them then. Retry sends the
- * request that failed again: from the list it named (`placedFrom`), to the same place. No other
- * list is safe, since the server takes a placement only from the list the issue is in, and only it
- * knows where that is once another member may have moved the issue. It goes only once Tabulo said
+ * request that failed again: from the lists it named (`placedFrom`), to the same place. No other
+ * list is safe, since the server takes a placement only from the list and count the issue has, and
+ * only it knows them once another member may have moved the issue. It goes only once Tabulo said
  * the placement was not saved (`failedRequestAs`): one that may have been saved goes nowhere again,
  * since another member may have moved the issue back to the list it names since, which the server
  * would take it from twice. So the plan reads itself again and shows where the issue is. A

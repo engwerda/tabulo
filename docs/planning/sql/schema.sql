@@ -1,4 +1,4 @@
--- migrations/0005_plans.sql
+-- migrations/0005_plans.sql, with migrations/0006_list_changes.sql
 --
 -- Tabulo's plan: the epics of an organization, the sprints of a board, and each planned issue's
 -- place in them. Forgejo owns the issues, so no table here holds an issue's title, state, labels,

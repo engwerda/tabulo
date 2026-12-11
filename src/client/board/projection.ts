@@ -107,6 +107,8 @@ export const newestCards = (reads: OrgReads) => {
  * the member made the drop, with the server's answers to the writes the drop rests on that were
  * saved since, which that read lost too. The server reads a neighbour itself, wherever its
  * repository is, so the drop still finds its place beside them. They show on no board or plan.
+ * The map is one for every write on its way, by issue, so a stale copy one write kept can misplace
+ * the picture of another write beside the same issue for one event.
  */
 const keptNeighbours = ({ pending, answers }: OrgQueue, newest: ReadonlyMap<string, SeenCard>) => {
   const kept = new Map<string, KeptCard>()

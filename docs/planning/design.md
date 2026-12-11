@@ -22,7 +22,8 @@ and the last issue deletes this folder.
 
 Files beside this one:
 
-- `sql/schema.sql` is `migrations/0005_plans.sql`.
+- `sql/schema.sql` is `migrations/0005_plans.sql` with `migrations/0006_list_changes.sql`, which
+  adds `issue_plans.list_changes`.
 - `sql/statements/*.sql` is the SQL of `PlanStore` and the changed `BoardStore.remove`, one
   statement per file. An implementer copies them into the stores.
 - `sql/checks.sql` exercises every invariant through those statements. `sql/run-checks.sh` runs
@@ -284,9 +285,10 @@ does not list `repo`."
 > `POST /api/boards/delete` answers 409 with the code `board_has_sprints` and changes nothing when
 > the board has a planned or active sprint.
 >
-> `POST /api/plan/place` takes `{ org, board, repo, number, fromSprint, toSprint, place }`.
-> `board` is the board whose plan the placement was made on. `fromSprint` is the planned or active
-> sprint the client showed the issue in, or null for the backlog and New. `toSprint` is a planned
+> `POST /api/plan/place` takes `{ org, board, repo, number, from, toSprint, place }`.
+> `board` is the board whose plan the placement was made on. `from` names every list the issue may
+> be in, as 1 to 128 pairs `{ sprint, listChanges }`: a planned or active sprint, or null for the
+> backlog and New, and the issue's count of list changes there. `toSprint` is a planned
 > or active sprint of the organization, or null for the backlog. `place` is `Between`, the card
 > keys of the issues shown directly above and below the drop in the target list, either null but
 > not both, or `End`, the `top` or `bottom` of the target list on the board's plan, which the
@@ -296,11 +298,12 @@ does not list `repo`."
 >    unknown board, and 403 unless the user is a member of the organization or when the
 >    repository is archived. Forgejo answers 404 for an issue the user cannot read. It answers
 >    409 `off_board` when the board does not read the issue's repository.
-> 2. Answers 409 with the code `plan_changed` and changes nothing when the issue is no longer
->    where `fromSprint` says, when `afterKey` or `beforeKey` names an issue that is not in the
->    target list or that the user cannot read, when `beforeKey` sorts before `afterKey`, or when
->    `toSprint` is closed or gone. A neighbour the user cannot read answers as one that is not in
->    the list, so the answer does not tell which issues the user cannot read exist.
+> 2. Answers 409 with the code `plan_changed` and changes nothing when the issue is in none of
+>    the lists `from` names at its count, when `afterKey` or `beforeKey` names an issue that is
+>    not in the target list or that the user cannot read, when `beforeKey` sorts before
+>    `afterKey`, or when `toSprint` is closed or gone. A neighbour the user cannot read answers as
+>    one that is not in the list, so the answer does not tell which issues the user cannot read
+>    exist.
 > 3. Answers 400 when `toSprint` belongs to a board that does not list the issue's repository,
 >    and when `toSprint` holds 200 other issues.
 > 4. For an end, reads the board's repositories as `GET /api/plan` does and takes the first or
@@ -418,7 +421,8 @@ does not list `repo`."
 
 ### 2.1 Migration
 
-`migrations/0005_plans.sql` is `sql/schema.sql`, which is the only copy of the SQL; read it there.
+`migrations/0005_plans.sql`, with `migrations/0006_list_changes.sql`, is `sql/schema.sql`, which
+is the only copy of the SQL; read it there.
 It adds three tables:
 
 | Table | One row per | Holds |
@@ -477,11 +481,12 @@ Each row names what enforces it; the ids match the check names that `sql/run-che
 | P3 | A plan's sprint and epic belong to the plan's organization. | `FOREIGN KEY (org, sprint_id)` and `(org, epic_id)` to `UNIQUE (org, id)` |
 | P4 | A rank is a non-empty base-62 key. | `CHECK` on `rank` |
 | P5 | An estimate is a whole number from 0 to 100, or none; ids are whole numbers. | `CHECK` on `points`, `repo_id`, `number` |
-| P6 | A placement does not undo a concurrent one: it applies only while the issue is where the client showed it. | `plan-place.sql`: the `fromSprint` test in the `SELECT` and in `DO UPDATE ... WHERE` |
+| P6 | A placement does not undo a concurrent one: it applies only while the issue is in a list the client names, at the count of list changes it has there. | `plan-place.sql`: the `?6` test in the `SELECT` and in `DO UPDATE ... WHERE` |
 | P7 | An issue joins only a planned or active sprint of its organization. | `plan-place.sql`: `EXISTS (... state <> 'closed')` |
 | P8 | A sprint holds at most 200 issues. | `plan-place.sql` count; `sprint-close-1.sql` count of the target plus the sprint's issues outside `?4` |
 | P9 | An issue joins only an open epic of its organization. | `plan-epic.sql`: `EXISTS (... state = 'open')` |
 | P10 | An epic holds at most 200 issues. | `plan-epic.sql` count; `epic-import-2.sql` per-epic count |
+| L | Every change of an issue's list adds one to its `list_changes`, and nothing else changes it; no statement deletes a plan. | `plan-place.sql`, `sprint-delete-1.sql`, `sprint-close-1.sql`, `sprint-close-3.sql` add one where `sprint_id` changes; no `DELETE FROM issue_plans` |
 | P11 | Clearing an estimate or an epic gives an issue without a plan none; it stays New. | `plan-points.sql`: insert only when the points are not NULL; `plan-points-clear.sql`: an `UPDATE`, which inserts nothing; `plan-epic.sql`: insert only when the value is not NULL or the issue's plan `EXISTS` |
 | S1 | A sprint's board exists. | `sprint-create.sql`: `default` or `EXISTS` in `boards` |
 | S2 | A board has at most 20 planned or active sprints. | `sprint-create.sql` count |
@@ -1047,8 +1052,8 @@ export const BacklogPlace = Schema.Union([Between, End])
 
 export const PlaceIssueRequest = Schema.Struct({
   ...IssueRef,
-  /** The open sprint the client showed the issue in, or null for the backlog and New. */
-  fromSprint: Schema.NullOr(PlanId),
+  /** Every list, with its count of list changes, the member's own writes can have left it in. */
+  from: Schema.Array(InList).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_FROM_LISTS)),
   /** The open sprint to put it in, or null for the backlog. */
   toSprint: Schema.NullOr(PlanId),
   /** The board whose plan the placement was made on (#30). */
@@ -1438,9 +1443,9 @@ The payloads are those of section 4.1 with these first shapes, which later issue
   3. Placing a New issue with no neighbours answers `plan: { sprint: null, points: null }`.
      With backlog issues A and B, placing C with `afterKey` A and `beforeKey` B gives a rank
      between theirs, and sorting with `compareCardOrder` gives A, C, B.
-  4. Each answers 409 `plan_changed` and changes nothing: a `fromSprint` that is not where the
-     issue is, an `afterKey` in another list, an `afterKey` in a repository the user cannot
-     read, a `beforeKey` that sorts before `afterKey`, and a non-null `toSprint`.
+  4. Each answers 409 `plan_changed` and changes nothing: a `from` that names no list where the
+     issue is at its count, an `afterKey` in another list, an `afterKey` in a repository the user
+     cannot read, a `beforeKey` that sorts before `afterKey`, and a non-null `toSprint`.
   5. A non-member answers 403, an archived repository 403, a pull request 400, an issue the user
      cannot read 404, and a key of another organization 400.
   6. After the fake renames the repository and a member saves the board with the new name,
