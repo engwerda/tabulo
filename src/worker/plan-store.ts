@@ -24,6 +24,11 @@ export type StoredPlan = {
   /** The planned or active sprint the issue is in; null in the backlog, also after its sprint closed. */
   readonly sprint: SprintId | null
   readonly points: number | null
+  /**
+   * How many times the issue changed lists, which only grows: a list repeats when someone moves
+   * the issue away and back, and the count does not.
+   */
+  readonly listChanges: number
 }
 
 export type SprintState = "planned" | "active" | "closed"
@@ -69,7 +74,7 @@ export type RankSeek = { readonly above: RankedIssue } | { readonly below: Ranke
 // The single copy of the plan SQL, by the name of its file in docs/planning/sql/statements/.
 // test/plan-sql.test.ts holds each one to its file, and test/plan-queries.test.ts to its query plan.
 export const PLAN_SQL = {
-  "read-plans": `SELECT repo_id, number, rank, points, sprint_id, epic_id
+  "read-plans": `SELECT repo_id, number, rank, points, sprint_id, epic_id, list_changes
 FROM issue_plans
 WHERE org = ?1 AND repo_id = ?2 AND number IN (?3, ?4, ?5);`,
   "read-sprint-states": `SELECT sprints.id, sprints.board_id, sprints.state
@@ -84,9 +89,9 @@ ORDER BY rank LIMIT 1;`,
 WHERE org = ?1 AND rank <= ?2 AND NOT (repo_id = ?3 AND number = ?4)
   AND NOT (repo_id = ?5 AND number = ?6)
 ORDER BY rank DESC LIMIT 1;`,
-  "plan-place": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at,
-  updated_by)
-SELECT ?1, ?2, ?3, ?4, NULL, ?5, NULL, ?7, ?8
+  "plan-place": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, list_changes,
+  updated_at, updated_by)
+SELECT ?1, ?2, ?3, ?4, NULL, ?5, NULL, ?5 IS NOT NULL, ?7, ?8
 WHERE (?6 IS NULL OR EXISTS (SELECT 1 FROM issue_plans
                              WHERE org = ?1 AND repo_id = ?2 AND number = ?3 AND sprint_id = ?6))
   AND (?5 IS NULL OR (
@@ -94,24 +99,25 @@ WHERE (?6 IS NULL OR EXISTS (SELECT 1 FROM issue_plans
     AND (SELECT count(*) FROM issue_plans
          WHERE org = ?1 AND sprint_id = ?5 AND NOT (repo_id = ?2 AND number = ?3)) < 200))
 ON CONFLICT (org, repo_id, number) DO UPDATE SET rank = excluded.rank,
-  sprint_id = excluded.sprint_id, updated_at = excluded.updated_at,
-  updated_by = excluded.updated_by
+  sprint_id = excluded.sprint_id,
+  list_changes = issue_plans.list_changes + (issue_plans.sprint_id IS NOT excluded.sprint_id),
+  updated_at = excluded.updated_at, updated_by = excluded.updated_by
 WHERE issue_plans.sprint_id IS ?6
    OR (?6 IS NULL AND EXISTS (SELECT 1 FROM sprints
                               WHERE sprints.org = issue_plans.org
                                 AND sprints.id = issue_plans.sprint_id
                                 AND sprints.state = 'closed'))
-RETURNING rank, sprint_id, points, epic_id;`,
+RETURNING rank, sprint_id, points, epic_id, list_changes;`,
   "plan-points": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at,
   updated_by)
 SELECT ?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6, ?7
 WHERE ?5 IS NOT NULL
 ON CONFLICT (org, repo_id, number) DO UPDATE SET points = excluded.points,
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
-RETURNING rank, sprint_id, points, epic_id;`,
+RETURNING rank, sprint_id, points, epic_id, list_changes;`,
   "plan-points-clear": `UPDATE issue_plans SET points = NULL, updated_at = ?4, updated_by = ?5
 WHERE org = ?1 AND repo_id = ?2 AND number = ?3
-RETURNING rank, sprint_id, points, epic_id;`,
+RETURNING rank, sprint_id, points, epic_id, list_changes;`,
   "read-open-sprints": `SELECT id, board_id, name, starts_on, ends_on, state, version FROM sprints
 WHERE org = ?1 AND board_id = ?2 AND state IN ('planned', 'active')
 ORDER BY state = 'planned', starts_on, id;`,
@@ -135,7 +141,8 @@ WHERE org = ?1 AND id = ?2 AND version = ?5 AND state = 'planned'
                   WHERE active.org = sprints.org AND active.board_id = sprints.board_id
                     AND active.state = 'active')
 RETURNING id, board_id, name, starts_on, ends_on, state, version;`,
-  "sprint-delete-1": `UPDATE issue_plans SET sprint_id = NULL, updated_at = ?3, updated_by = ?4
+  "sprint-delete-1": `UPDATE issue_plans SET sprint_id = NULL, list_changes = list_changes + 1, updated_at = ?3,
+  updated_by = ?4
 WHERE org = ?1
   AND (repo_id, number) IN (SELECT repo_id, number FROM issue_plans
                             WHERE org = ?1 AND sprint_id = ?2)
@@ -264,6 +271,7 @@ const PlanRow = Schema.Struct({
   rank: Schema.String,
   points: Points,
   sprint_id: SprintRef,
+  list_changes: Schema.Int,
 })
 
 const SprintStateRow = Schema.Struct({
@@ -298,12 +306,22 @@ const SprintIssueRow = Schema.Struct({
 const OPEN_SPRINTS_FULL = `A board can have at most ${MAX_OPEN_SPRINTS} planned or active sprints`
 const SPRINT_FULL = `A sprint holds at most ${MAX_SPRINT_ISSUES} issues`
 
-const PlacedRow = Schema.Struct({ rank: Schema.String, sprint_id: SprintRef, points: Points })
+const PlacedRow = Schema.Struct({
+  rank: Schema.String,
+  sprint_id: SprintRef,
+  points: Points,
+  list_changes: Schema.Int,
+})
 
 /** The plan a write's RETURNING row names. */
 const toStoredPlan = (row: unknown): StoredPlan => {
   const placed = Schema.decodeUnknownSync(PlacedRow)(row)
-  return { rank: placed.rank, sprint: placed.sprint_id, points: placed.points }
+  return {
+    rank: placed.rank,
+    sprint: placed.sprint_id,
+    points: placed.points,
+    listChanges: placed.list_changes,
+  }
 }
 
 // Only this module writes the tables, so a row that does not decode is a defect.
@@ -470,6 +488,7 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
               rank: row.rank,
               sprint: row.sprint_id !== null && open.has(row.sprint_id) ? row.sprint_id : null,
               points: row.points,
+              listChanges: row.list_changes,
             },
           ]),
         )

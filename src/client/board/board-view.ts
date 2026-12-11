@@ -296,7 +296,7 @@ export const plannedMove = (
   return { key, toColumn, target: { _tag: "Between", afterKey, beforeKey: below } }
 }
 
-const NEW_PLAN = { sprint: null, points: null, epic: null } as const
+const NEW_PLAN = { sprint: null, points: null, epic: null, listChanges: 0 } as const
 
 /** The planned cards a move names as its neighbours, with their ranks, and the rank it names. */
 export type MovePlacement = {

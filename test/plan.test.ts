@@ -127,7 +127,13 @@ describe("GET /api/plan", () => {
 
     const { plan: stored } = (await placed.json()) as { plan: Plan["items"][number]["plan"] }
     expect(answer.items.find((item) => item.key === "acme/web#9")?.plan).toEqual(stored)
-    expect(stored).toEqual({ rank: expect.any(String), sprint: null, points: null, epic: null })
+    expect(stored).toEqual({
+      rank: expect.any(String),
+      sprint: null,
+      points: null,
+      epic: null,
+      listChanges: 0,
+    })
   })
 
   it("answers 404 for an organization Forgejo hides and board_not_found for an unknown board", async () => {

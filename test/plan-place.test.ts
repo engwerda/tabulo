@@ -19,7 +19,10 @@ import {
 
 beforeEach(clearPlanTables)
 
-type Placed = { key: string; plan: { rank: string; sprint: number | null; points: number | null } }
+type Placed = {
+  key: string
+  plan: { rank: string; sprint: number | null; points: number | null; listChanges: number }
+}
 
 /**
  * A placement's fields: between `afterKey` and `beforeKey` when it names either, otherwise at
@@ -84,7 +87,7 @@ describe("POST /api/plan/place", () => {
 
     expect(answer).toEqual({
       key: "acme/api#1",
-      plan: { rank: expect.any(String), sprint: null, points: null, epic: null },
+      plan: { rank: expect.any(String), sprint: null, points: null, epic: null, listChanges: 0 },
     })
   })
 
@@ -419,6 +422,28 @@ describe("POST /api/plan/place into a sprint", () => {
 
     await placed(await place("web", 9, { ...within, end: "bottom" }))
     expect(await list(sprint.id)).toEqual(["acme/api#2", "acme/api#1", "acme/web#9"])
+  })
+
+  it("counts each change of the issue's list in its answer, and no move within a list", async () => {
+    const { place, placed, sprint } = await sprinting()
+    const counts = []
+    counts.push((await placed(await place("api", 1))).plan)
+    counts.push((await placed(await place("api", 1, { toSprint: sprint.id }))).plan)
+    counts.push(
+      (
+        await placed(
+          await place("api", 1, { fromSprint: sprint.id, toSprint: sprint.id, end: "top" }),
+        )
+      ).plan,
+    )
+    counts.push((await placed(await place("api", 1, { fromSprint: sprint.id }))).plan)
+
+    expect(counts.map(({ sprint, listChanges }) => [sprint, listChanges])).toEqual([
+      [null, 0],
+      [sprint.id, 1],
+      [sprint.id, 1],
+      [null, 2],
+    ])
   })
 
   it("returns an issue from its sprint to the place in the backlog the drop names", async () => {

@@ -11,6 +11,7 @@
 -- `sprint_id` is the sprint the plan names; the worker reads each named sprint once with
 -- read-sprint-states.sql and treats a plan whose sprint closed as a backlog plan, as
 -- plan-place.sql does. It reads each named epic's title once with read-epic-titles.sql.
-SELECT repo_id, number, rank, points, sprint_id, epic_id
+-- `list_changes` orders two answers about the issue's list.
+SELECT repo_id, number, rank, points, sprint_id, epic_id, list_changes
 FROM issue_plans
 WHERE org = ?1 AND repo_id = ?2 AND number IN (?3, ?4, ?5);

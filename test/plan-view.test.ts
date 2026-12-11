@@ -75,6 +75,7 @@ const planned = (rank: string, rest: Partial<CardPlan> = {}): CardPlan => ({
   sprint: null,
   points: null,
   epic: null,
+  listChanges: rest.sprint === undefined || rest.sprint === null ? 0 : 1,
   ...rest,
 })
 
@@ -355,6 +356,7 @@ describe("a placement on its way", () => {
       sprint: null,
       points: null,
       epic: null,
+      listChanges: 0,
     })
   })
 
@@ -1244,8 +1246,9 @@ describe("sprints on the Plan page", () => {
     expect(deleted.sprints.map((each) => each.id)).toEqual([2])
     expect(deleted.unlisted).toEqual({ 2: 0 })
     expect(numbers(planLists(deleted).backlog)).toEqual([1, 3])
+    // One list change more than in the sprint.
     expect(deleted.items.find((each) => each.number === 1)?.plan).toEqual(
-      planned("a1", { points: 3 }),
+      planned("a1", { points: 3, listChanges: 2 }),
     )
     expect(numbers(deleted.items)).not.toContain(7)
   })

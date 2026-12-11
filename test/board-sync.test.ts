@@ -232,7 +232,7 @@ const issue = (number: number, rank: string | null): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: null,
   column: "todo",
-  plan: rank === null ? null : { rank, sprint: null, points: null, epic: null },
+  plan: rank === null ? null : { rank, sprint: null, points: null, epic: null, listChanges: 0 },
   readOnlyReason: null,
 })
 
@@ -322,7 +322,7 @@ describe("a confirmed write of the one order", () => {
 
     storePlan(queryClient, "Acme", {
       key: "acme/api#2",
-      plan: { rank: "a0V", sprint: null, points: null, epic: null },
+      plan: { rank: "a0V", sprint: null, points: null, epic: null, listChanges: 0 },
     })
 
     const plan = queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
@@ -715,7 +715,7 @@ describe("a confirmed write", () => {
     storeBoardCard(queryClient, "acme", issue(1, "a3"))
     storePlan(queryClient, "acme", {
       key: "acme/api#2",
-      plan: { rank: "a0", sprint: null, points: null, epic: null },
+      plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0 },
     })
 
     const { boards, plans } = orgReads(queryClient, "acme")

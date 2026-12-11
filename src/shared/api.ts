@@ -113,8 +113,37 @@ export const CardPlan = Schema.Struct({
   sprint: Schema.NullOr(Schema.Number),
   points: Schema.NullOr(Schema.Number),
   epic: Schema.NullOr(Schema.Struct({ id: Schema.Number, title: Schema.String })),
+  /**
+   * How many times the issue changed lists: every write that changes its sprint counts one, and
+   * nothing else does. A list repeats when someone moves the issue away and back, and the count
+   * does not, so of two answers about the issue's list, the one with the higher count is newer.
+   */
+  listChanges: Schema.Number,
 })
 export type CardPlan = typeof CardPlan.Type
+
+/**
+ * One stay of an issue in a list: an open sprint, or null for the backlog and New, and how many
+ * times the issue had changed lists by then, 0 for an issue without a plan.
+ */
+export type InList = { readonly sprint: number | null; readonly listChanges: number }
+
+/** The stay a plan has its issue in, or one without a plan in. */
+export const planList = (plan: Pick<CardPlan, "sprint" | "listChanges"> | null): InList => ({
+  sprint: plan?.sprint ?? null,
+  listChanges: plan?.listChanges ?? 0,
+})
+
+/** Whether `a` and `b` are the same stay of an issue in a list. */
+export const sameList = (a: InList, b: InList) =>
+  a.sprint === b.sprint && a.listChanges === b.listChanges
+
+/**
+ * Where a write that puts an issue in `toSprint` leaves one in `from`, as the server counts it: in
+ * the same stay when that is its list, and otherwise one list change later.
+ */
+export const listMoved = (from: InList, toSprint: number | null): InList =>
+  from.sprint === toSprint ? from : { sprint: toSprint, listChanges: from.listChanges + 1 }
 
 export const BoardCard = Schema.Struct({
   /** `owner/repo#number`. */

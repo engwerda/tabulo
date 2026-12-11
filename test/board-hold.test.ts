@@ -25,7 +25,7 @@ const REVIEW: BoardColumn = {
 }
 const DONE: BoardColumn = { _tag: "Done", key: "done", title: "Done" }
 
-const planned = (rank: string) => ({ rank, sprint: null, points: null, epic: null })
+const planned = (rank: string) => ({ rank, sprint: null, points: null, epic: null, listChanges: 0 })
 
 const card = (number: number, column: string, rank: string): BoardCard => ({
   key: `acme/api#${number}`,

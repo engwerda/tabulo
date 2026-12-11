@@ -22,6 +22,16 @@ CREATE TEMP VIEW unchanged AS SELECT
   AND NOT EXISTS (SELECT * FROM snapshot_plans EXCEPT SELECT * FROM issue_plans)
   AND NOT EXISTS (SELECT * FROM sprints EXCEPT SELECT * FROM snapshot_sprints)
   AND NOT EXISTS (SELECT * FROM snapshot_sprints EXCEPT SELECT * FROM sprints) AS ok;
+-- `count_faults` records every update of a plan in this file, by a statement or a fixture, that
+-- breaks the count of list changes: a change of `sprint_id` adds exactly one to `list_changes`,
+-- and any other update leaves it. The last checks of '== List changes' read it.
+CREATE TEMP TABLE count_faults (org TEXT, repo_id INTEGER, number INTEGER, was INTEGER, now INTEGER);
+CREATE TEMP TRIGGER count_one_change AFTER UPDATE ON issue_plans
+WHEN NEW.list_changes IS NOT OLD.list_changes + (NEW.sprint_id IS NOT OLD.sprint_id)
+BEGIN
+  INSERT INTO count_faults
+  VALUES (NEW.org, NEW.repo_id, NEW.number, OLD.list_changes, NEW.list_changes);
+END;
 
 INSERT INTO boards VALUES ('acme', 'team0001', 'Team', '["web"]', '[]', '[]', 1, 0, 'ada');
 INSERT INTO boards VALUES ('acme', 'cap00001', 'Cap', '["web"]', '[]', '[]', 1, 0, 'ada');
@@ -474,7 +484,7 @@ INSERT INTO result SELECT 'P11 clearing the estimate of a New issue gives it no 
 INSERT INTO result SELECT 'P11 clearing the estimate of a planned issue clears it and keeps its plan',
   (SELECT points IS NULL AND rank = 'd0' AND updated_at = 4400
    FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 46)
-  AND trim(readfile('points-cleared.tmp'), char(10)) = 'd0|||'
+  AND trim(readfile('points-cleared.tmp'), char(10)) = 'd0||||0'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 SELECT '== Closing a sprint';
@@ -580,7 +590,8 @@ INSERT INTO result SELECT 'S9 a close with every issue finished and a rollover o
 
 -- Before the close lands, someone moves 11#4 (open) and 11#9 (closed) to the backlog and adds
 -- 11#8 (open, 2 points) to the sprint. The closer read none of that.
-UPDATE issue_plans SET sprint_id = NULL WHERE org = 'acme' AND repo_id = 11 AND number IN (4, 9);
+UPDATE issue_plans SET sprint_id = NULL, list_changes = list_changes + 1
+WHERE org = 'acme' AND repo_id = 11 AND number IN (4, 9);
 INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, updated_at, updated_by)
 SELECT 'acme', 11, 8, 'e8', 2, id, 0, 'ada' FROM sprints WHERE org = 'acme' AND name = 'Sprint 1';
 .parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3')"
@@ -1232,10 +1243,10 @@ SELECT 'acme', 12, 400, 'g0', (SELECT id FROM sprints WHERE org = 'acme' AND nam
 .output stdout
 INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen and none for a New one, with the sprint and epic it names',
   trim(readfile('plans.tmp'), char(10)) =
-    '11|3|e3|5||' || char(10)
-    || '12|300|c200|||' || char(10)
+    '11|3|e3|5|||2' || char(10)
+    || '12|300|c200||||1' || char(10)
     || '12|400|g0||' || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|'
-    || (SELECT id FROM epics WHERE title = 'Checkout redesign')
+    || (SELECT id FROM epics WHERE title = 'Checkout redesign') || '|0'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 11
 .parameter set ?3 3
@@ -1361,6 +1372,185 @@ INSERT INTO result SELECT 'R epicIssues answers each epic''s issues in rank orde
     (SELECT id || '|42|2|a0|5' || char(10) || id || '|41|1|a5|' || char(10) || id || '|41|3|b0|2'
      FROM epics WHERE org = 'ep' AND title = 'Alpha') || char(10)
     || (SELECT id || '|41|9|c0|1' FROM epics WHERE org = 'ep' AND title = 'Beta')
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+SELECT '== List changes';
+-- Organization 'lc': L1 and L3 are planned sprints of the default board, L2 its active one.
+-- 21#1 and 21#2 have no plan yet.
+INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
+VALUES ('lc', 'default', 'L1', '2026-12-01', '2026-12-14', 'planned', 1, 0, 'ada'),
+  ('lc', 'default', 'L2', '2026-11-17', '2026-11-30', 'active', 1, 0, 'ada'),
+  ('lc', 'default', 'L3', '2026-12-15', '2026-12-28', 'planned', 1, 0, 'ada');
+.parameter clear
+.parameter set ?1 "'lc'"
+.parameter set ?2 21
+.parameter set ?3 1
+.parameter set ?4 "'a0'"
+.parameter set ?5 NULL
+.parameter set ?6 NULL
+.parameter set ?7 9500
+.parameter set ?8 "'ada'"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'L a New issue placed in the backlog starts with no list change',
+  sprint_id IS NULL AND list_changes = 0
+  FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 2
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L1')"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'L a New issue placed in a sprint starts with one list change',
+  sprint_id = ?5 AND list_changes = 1
+  FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 1
+.output placed.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'L a placement from the backlog into a sprint counts one list change and answers the count',
+  (SELECT sprint_id = ?5 AND list_changes = 1
+   FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1)
+  AND trim(readfile('placed.tmp'), char(10)) = 'a0|' || ?5 || '|||1'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?4 "'a1'"
+.parameter set ?6 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L1')"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'L a move within a sprint, as a board move makes, counts no list change',
+  sprint_id = ?5 AND rank = 'a1' AND list_changes = 1
+  FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3')"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'L a placement from one sprint to another counts one list change',
+  sprint_id = ?5 AND list_changes = 2
+  FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 NULL
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'L a refused placement counts no list change',
+  sprint_id = (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') AND list_changes = 2
+  FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?6 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3')"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3')"
+.parameter set ?6 NULL
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'L an issue moved away and back is in the same list with a higher count',
+  sprint_id = ?5 AND list_changes = 4
+  FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+.parameter clear
+.parameter set ?1 "'lc'"
+.parameter set ?2 21
+.parameter set ?3 1
+.parameter set ?4 "'z0'"
+.parameter set ?5 3
+.parameter set ?6 9600
+.parameter set ?7 "'ada'"
+.output points.tmp
+.read statements/plan-points.sql
+.parameter set ?3 3
+.read statements/plan-points.sql
+.output stdout
+INSERT INTO result SELECT 'L an estimate counts no list change, gives a New issue none, and answers the count',
+  (SELECT list_changes = 4 AND points = 3
+   FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1)
+  AND (SELECT sprint_id IS NULL AND list_changes = 0
+       FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 3)
+  AND trim(readfile('points.tmp'), char(10)) =
+    'a1|' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || '|3||4' || char(10)
+    || 'z0||3||0'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter clear
+.parameter set ?1 "'lc'"
+.parameter set ?2 21
+.parameter set ?3 1
+.parameter set ?4 9700
+.parameter set ?5 "'ada'"
+.output points.tmp
+.read statements/plan-points-clear.sql
+.output stdout
+INSERT INTO result SELECT 'L clearing an estimate counts no list change and answers the count',
+  (SELECT list_changes = 4 AND points IS NULL
+   FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1)
+  AND trim(readfile('points.tmp'), char(10)) =
+    'a1|' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || '|||4'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- Deleting L1 returns 21#2 to the backlog; 21#1 (in L3) and 21#3 (in the backlog) stay.
+.parameter clear
+.parameter set ?1 "'lc'"
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L1')"
+.parameter set ?3 9800
+.parameter set ?4 "'ada'"
+.parameter set ?5 1
+BEGIN;
+.read statements/sprint-delete-1.sql
+.read statements/sprint-delete-2.sql
+COMMIT;
+INSERT INTO result SELECT 'L deleting a sprint counts one list change for each of its issues and none for others',
+  (SELECT group_concat(issue) FROM (SELECT number || ':' || coalesce(sprint_id, '-') || ':'
+                                             || list_changes AS issue
+                                    FROM issue_plans WHERE org = 'lc' ORDER BY number))
+    = '1:' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || ':4,2:-:2,3:-:0'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- L2 holds 21#4 (open) and 21#5 (closed), written directly; closing it rolls 21#4 over to L3 and
+-- returns 21#5, which it kept, to the backlog.
+INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, list_changes, updated_at,
+  updated_by)
+SELECT 'lc', 21, json_extract(value, '$[0]'), json_extract(value, '$[1]'), sprints.id, 1, 0, 'ada'
+FROM json_each('[[4,"b4"],[5,"b5"]]'), sprints WHERE sprints.org = 'lc' AND sprints.name = 'L2';
+.parameter clear
+.parameter set ?1 "'lc'"
+.parameter set ?2 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L2')"
+.parameter set ?3 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3')"
+.parameter set ?4 "'[[21,5]]'"
+.parameter set ?5 9900
+.parameter set ?6 "'ada'"
+.parameter set ?7 1
+BEGIN;
+.read statements/sprint-close-1.sql
+.output discard.tmp
+.read statements/sprint-close-2.sql
+.output stdout
+.read statements/sprint-close-3.sql
+COMMIT;
+INSERT INTO result SELECT 'L closing a sprint counts one list change for each issue it rolls over or returns to the backlog',
+  (SELECT state FROM sprints WHERE id = ?2) = 'closed'
+  AND (SELECT group_concat(issue) FROM (SELECT number || ':' || coalesce(sprint_id, '-') || ':'
+                                                 || list_changes AS issue
+                                        FROM issue_plans WHERE org = 'lc' AND number IN (4, 5)
+                                        ORDER BY number))
+    = '4:' || ?3 || ':2,5:-:2'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+INSERT INTO result SELECT 'L every update of a plan in this file that changes its sprint counts one list change, and no other changes the count',
+  NOT EXISTS (SELECT 1 FROM count_faults) RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- A statement that deleted a plan and wrote it again would start its count at 0, where a writer
+-- may name it already.
+INSERT INTO result SELECT 'L no statement deletes or replaces a plan, so a count never starts again',
+  count(*) > 0
+  AND total(upper(replace(replace(CAST(data AS TEXT), char(10), ' '), '  ', ' '))
+              GLOB '*DELETE FROM ISSUE_PLANS*'
+            OR upper(CAST(data AS TEXT)) GLOB '*OR REPLACE*'
+            OR upper(CAST(data AS TEXT)) GLOB '*REPLACE INTO*') = 0
+  FROM fsdir('statements') WHERE name GLOB 'statements/*.sql'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 SELECT '== Summary';

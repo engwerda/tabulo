@@ -7,4 +7,4 @@ SELECT ?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6, ?7
 WHERE ?5 IS NOT NULL
 ON CONFLICT (org, repo_id, number) DO UPDATE SET points = excluded.points,
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
-RETURNING rank, sprint_id, points, epic_id;
+RETURNING rank, sprint_id, points, epic_id, list_changes;

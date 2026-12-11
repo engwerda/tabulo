@@ -86,7 +86,7 @@ const pointsOf = (plan: Plan | undefined) =>
 
 const fulfilled = { status: "fulfilled" }
 
-const PLANNED = { rank: "a1", sprint: null, points: 3, epic: null }
+const PLANNED = { rank: "a1", sprint: null, points: 3, epic: null, listChanges: 0 }
 
 describe("retryEstimate", () => {
   const estimateOf = (number: number, points: number | null, fromNew = false): PointsWrite =>

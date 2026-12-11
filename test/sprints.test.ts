@@ -296,9 +296,12 @@ describe("the sprint writes", () => {
     const after = await plan(await get("/api/plan?org=acme"))
     expect(after.sprints).toEqual([])
     expect(after.unlisted).toEqual({})
+    // Each issue of the sprint changed lists once more, and every other issue kept its count.
     expect(after.items).toEqual(
       before.items.map((item) =>
-        item.plan === null ? item : { ...item, plan: { ...item.plan, sprint: null } },
+        item.plan?.sprint === sprint.id
+          ? { ...item, plan: { ...item.plan, sprint: null, listChanges: 2 } }
+          : item,
       ),
     )
     expect(await sprintRows()).toEqual([])

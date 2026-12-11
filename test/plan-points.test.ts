@@ -62,7 +62,7 @@ describe("POST /api/plan/points", () => {
 
     expect(answer).toEqual({
       key: "acme/web#9",
-      plan: { rank: expect.any(String), sprint: null, points: 5, epic: null },
+      plan: { rank: expect.any(String), sprint: null, points: 5, epic: null, listChanges: 0 },
     })
     const { plans, backlog } = await read()
     expect(backlog).toEqual(["acme/api#1", "acme/api#2", "acme/web#9"])
@@ -90,7 +90,7 @@ describe("POST /api/plan/points", () => {
 
     expect(answer).toEqual({
       key: "acme/api#1",
-      plan: { rank, sprint: null, points: 3, epic: null },
+      plan: { rank, sprint: null, points: 3, epic: null, listChanges: 0 },
     })
     expect((await read()).backlog).toEqual(["acme/api#1", "acme/api#2"])
   })
@@ -104,7 +104,7 @@ describe("POST /api/plan/points", () => {
 
     expect(answer).toEqual({
       key: "acme/api#1",
-      plan: { rank, sprint: null, points: null, epic: null },
+      plan: { rank, sprint: null, points: null, epic: null, listChanges: 0 },
     })
     expect((await read()).plans.get("acme/api#1")).toEqual(answer.plan)
   })

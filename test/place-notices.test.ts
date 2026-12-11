@@ -48,7 +48,10 @@ const shownIn = (list: number | null | "new"): PlanItem => ({
   closedAt: null,
   column: "todo",
   readOnlyReason: null,
-  plan: list === "new" ? null : { rank: "a0", sprint: list, points: null, epic: null },
+  plan:
+    list === "new"
+      ? null
+      : { rank: "a0", sprint: list, points: null, epic: null, listChanges: list === null ? 0 : 1 },
 })
 
 /** A deletion of the sprint `sprint` by the member. */

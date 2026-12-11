@@ -2,11 +2,13 @@ import {
   type BacklogPlace,
   type BoardCard,
   type CardPlan,
+  listMoved,
   MAX_POINTS,
   MAX_SPRINT_NAME,
   type Plan,
   type PlanItem,
   type PlanResult,
+  planList,
   type Sprint,
 } from "../../shared/api.ts"
 import {
@@ -315,7 +317,7 @@ const placedItemPlan = (
   if (rank === undefined) return undefined
   return {
     rank,
-    sprint: toSprint,
+    ...listMoved(planList(moved.plan), toSprint),
     points: moved.plan?.points ?? null,
     epic: moved.plan?.epic ?? null,
   }

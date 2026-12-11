@@ -24,6 +24,7 @@ import type {
   UpdateBoardRequest,
   UpdateSprintRequest,
 } from "../../shared/api.ts"
+import { listMoved } from "../../shared/api.ts"
 import { failedRequestAs, isNotFound, RequestFailed } from "../api.ts"
 import {
   compareSprints,
@@ -235,7 +236,9 @@ export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprin
  */
 export const storeSprintDeleted = (queryClient: QueryClient, org: string, sprint: number) => {
   const returned = (card: BoardCard): BoardCard =>
-    card.plan?.sprint === sprint ? { ...card, plan: { ...card.plan, sprint: null } } : card
+    card.plan?.sprint === sprint
+      ? { ...card, plan: { ...card.plan, ...listMoved(card.plan, null) } }
+      : card
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
     const { [sprint]: _, ...unlisted } = plan.unlisted
     const without = {

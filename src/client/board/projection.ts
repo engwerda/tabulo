@@ -8,6 +8,7 @@ import type {
   Sprint,
   UpdateBoardRequest,
 } from "../../shared/api.ts"
+import { listMoved, planList } from "../../shared/api.ts"
 import { optimisticRank, rankOrder } from "../../shared/card-order.ts"
 import {
   compareSprints,
@@ -453,7 +454,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
     updatedAt: write.madeAt,
     closedAt: null,
     column,
-    plan: { rank, sprint: null, points: null, epic: null },
+    plan: { rank, sprint: null, points: null, epic: null, listChanges: 0 },
     readOnlyReason: null,
   }
   placeCard(projecting, card, write, true)
@@ -509,7 +510,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   if (rank === undefined) return
   const plan = {
     rank,
-    sprint: write.placement.toSprint,
+    ...listMoved(planList(item.plan), write.placement.toSprint),
     points: item.plan?.points ?? null,
     epic: item.plan?.epic ?? null,
   }
@@ -539,7 +540,7 @@ const projectPoints = (projecting: Projecting, write: PointsWrite) => {
   if (rank === undefined) return
   const points = {
     rank,
-    sprint: plan?.sprint ?? null,
+    ...planList(plan),
     points: write.points,
     epic: plan?.epic ?? null,
   }
@@ -627,12 +628,12 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   projecting.showing.add(write)
   for (const [key, card] of projecting.kept) {
     if (card.plan?.sprint === known.id) {
-      projecting.kept.set(key, { ...card, plan: { ...card.plan, sprint: null } })
+      projecting.kept.set(key, { ...card, plan: { ...card.plan, ...listMoved(card.plan, null) } })
     }
   }
   for (const [key, itemPlan] of plans) {
     if (itemPlan?.sprint !== known.id) continue
-    const backlog = { ...itemPlan, sprint: null }
+    const backlog = { ...itemPlan, ...listMoved(itemPlan, null) }
     const card = cards.get(key)
     plans.set(key, backlog)
     if (card === undefined) continue

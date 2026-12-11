@@ -53,11 +53,11 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: column === "done" ? "2026-11-08T00:00:00Z" : null,
   column,
-  plan: { rank, sprint: null, points: null, epic: null },
+  plan: { rank, sprint: null, points: null, epic: null, listChanges: 0 },
   readOnlyReason: null,
 })
 
-const planned = (rank: string) => ({ rank, sprint: null, points: null, epic: null })
+const planned = (rank: string) => ({ rank, sprint: null, points: null, epic: null, listChanges: 0 })
 
 const loaded: Board = {
   org: "acme",
@@ -158,6 +158,7 @@ describe("a move on its way ranks the card as the server will", () => {
       sprint: null,
       points: null,
       epic: null,
+      listChanges: 0,
     })
     expect(rankOf(moved, 2) > "a3").toBe(true)
     expect(rankOf(shownWith(loaded, [between(1, "Status/Review", null, null)]), 1)).toBe("a0")

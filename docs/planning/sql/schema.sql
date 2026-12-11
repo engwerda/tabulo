@@ -93,6 +93,9 @@ CREATE TABLE issue_plans (
   epic_id INTEGER,
   updated_at INTEGER NOT NULL,
   updated_by TEXT NOT NULL,
+  -- How many times `sprint_id` changed: migrations/0006_list_changes.sql, which adds it.
+  list_changes INTEGER NOT NULL DEFAULT 0
+    CHECK (typeof(list_changes) = 'integer' AND list_changes >= 0),
   PRIMARY KEY (org, repo_id, number),
   -- An issue's sprint and epic belong to its organization, and neither can be deleted while an
   -- issue names it: PlanStore clears the issues in the same batch as the delete.
