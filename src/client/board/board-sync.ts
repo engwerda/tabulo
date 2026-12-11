@@ -561,11 +561,13 @@ export const moveWrites = (
 /**
  * What every placement of the organization shares: it waits for the writes made before it, the
  * board's moves among them, then sends what the member made, never read from a cache
- * (`sentPlacement`). It names the list the page showed its issue in, and goes whatever list the
- * member's writes before it left the issue in, so the server takes or refuses it by where the
- * issue is. It is not sent when it was dropped beside an issue whose move or placement made before
- * it was not saved (`NeighbourNotSaved`). One that may have been saved is read again with `reads`
- * before the write queued behind it starts (`readAgainUnlessNotSaved`).
+ * (`sentPlacement`). It names the list the newest read had its issue in when the member made it,
+ * as the member's placements of the issue and deletions of sprints on their way then left it by
+ * how each ended (`placedFrom`), and the list the page showed only when the client cannot tell, so
+ * the server takes or refuses it by where the issue is. It is not sent when it was dropped beside
+ * an issue whose move or placement made before it was not saved (`NeighbourNotSaved`). One that
+ * may have been saved is read again with `reads` before the write queued behind it starts
+ * (`readAgainUnlessNotSaved`).
  */
 export const placeWrites = (
   queryClient: QueryClient,

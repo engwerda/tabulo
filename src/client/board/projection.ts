@@ -677,8 +677,10 @@ const withUnlistedOff = (
 /**
  * Every cached board and plan of the organization as it shows: `reads` with `queue`'s writes on
  * their way, in the order the member made them. What a write sends never comes from here
- * (`sentMove`, `sentCreate`, `sentPlacement`, `sentEstimate`): a projection that is wrong shows a wrong picture
- * until the next read, or the write earns a refusal, and nothing is saved from it.
+ * (`sentMove`, `sentCreate`, `sentPlacement`, `sentEstimate`) but where the page showed the issue,
+ * which a move made on the board names (`seenFrom`) and a placement only when the client cannot
+ * tell where the issue is (`placedFrom`): a projection that is wrong shows a wrong picture until
+ * the next read, or the write earns a refusal, and nothing is saved from it.
  *
  * One projection serves every board and plan, so they agree on the issues they share. A board and
  * its plan show by the board's newest settings that a read of either, or the answer to a save,
@@ -700,11 +702,12 @@ const withUnlistedOff = (
  * number, and a write dropped beside it names the number once the server has answered. An estimate
  * names no neighbour: it sets the points of the issue's plan, and gives an issue without one a plan
  * in the backlog after every plan the client knows (`projectPoints`). A placement puts its issue in
- * the list it names, a sprint's or the backlog, and shows nowhere once the issue is in another list
- * than the one it names as where the member saw it. A write of a sprint shows from where the member
- * made it among the writes (`projectSprint`): a new sprint under an id of its own, a change at the
- * version it names, and a deletion that puts the sprint's issues back in the backlog at their
- * ranks. A projected rank is only ever
+ * the list it goes to, a sprint's or the backlog, and shows nowhere once the issue is in another
+ * list than the one it names as the one the issue is in (`placedFrom`), with each write of the
+ * member's still on its way taken as saved when it shows and as not saved otherwise (`endsAs`). A
+ * write of a sprint shows from where the member made it among the writes (`projectSprint`): a new
+ * sprint under an id of its own, a change at the version it names, and a deletion that puts the
+ * sprint's issues back in the backlog at their ranks. A projected rank is only ever
  * compared with ranks of the same projection, and never leaves it: no request, Undo, cache, or held
  * board carries one. A write whose board or plan is not cached, that will not be sent (`refusal`),
  * or that the server will refuse, leaves its issue where it is until the server answers. Without

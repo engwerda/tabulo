@@ -175,28 +175,42 @@ major version.
   (`before`: their placements of the issue and their deletions of sprints, in the order made), by
   how each ended (`endedAs`). The writes go one at a time, so every one of them has ended by then: a
   saved placement put the issue in its list, one Tabulo said was not saved left it where it was, and
-  a saved deletion returned its sprint's issues to the backlog. Only when the client cannot tell,
-  after a placement that may have been saved or a deletion of the issue's sprint that was not saved,
-  does the placement name the list the page showed the issue in (`fromSprint`). So whether the page
-  showed an earlier write of the issue decides no request, and the server refuses a placement with
-  409 `plan_changed` only when someone else moved the issue, when the client could not tell, or when
-  an issue it was dropped beside is in another list. `orgQueue` keeps how each deletion of a sprint
-  ended (`deletions`) for this, as long as it keeps the writes that ended. `placementOutcome` is the
-  one rule for its Retry, which sends the request that failed again, from the list it named
-  (`placedFrom`), or nothing: only once Tabulo said it was not saved (`failedRequestAs`), since the
-  server could take one that may have been saved twice, and none after a `plan_changed`, a drop
-  beside a write not saved, or a refusal for the board, repository, closed issue, or deleted sprint.
-  A Retry rests on no write before it (`PlaceOrigin`). A placement keeps the member's last placement
-  of its issue on its way when it was made, when that one put the issue in the list the page showed
-  (`earlier`), so its notice also tells that one's failure, which `placedAgain` silences, whatever
-  this one failed for, and no earlier one's. A placement that may have been saved says it could not
-  be confirmed, and the plan reads itself again to show where the issue is. `placementFailedNotice`
-  in `src/client/plan/place-notices.ts` takes that outcome, says why, and offers no Retry into or
-  out of a sprint that the cached plans no longer list (`retryIntoGoneSprint`, `sprintListed`).
-  Every other refusal is the server's, which is never sent again. A write dropped beside a new issue
-  on its way sends the number the server gave it, and so does its Retry after a failure
-  (`retryMove`, `placementOutcome`), which the page makes as the write fails, since the queue lets
-  go of that number once no write is pending.
+  a saved deletion returned its sprint's issues to the backlog. A deletion refused because its
+  sprint is gone counts as saved only on the Worker's 404 `sprint_not_found`, since a gateway's
+  error may carry any code. A read newer than the one an earlier placement of the issue was made
+  from (`readAt`, `readSince`) shows where the issue is when it has it where that placement put it,
+  or in neither list that placement named, where someone moved it after that placement was saved,
+  unless the member's writes before that placement left the client unable to tell. So a placement
+  the member drops from the list the page shows once such a read came goes from there. Only when the
+  client cannot tell, after a placement that may have been saved or a deletion of the issue's sprint
+  that was not saved, does the placement name the list the page showed the issue in (`fromSprint`).
+  A placement of the issue after such a write that Tabulo said was not saved left the issue in the
+  list it named, so the next one names that list too, unless the server refused it with
+  `plan_changed` (`Ended`) or a deletion left the client unable to tell. `placedFrom` also answers
+  the member's writes that left it unable to tell (`PlacedList.unsure`), until a placement saved
+  since says where the issue is. So whether the page showed an earlier write of the issue decides no
+  request, and the server refuses a placement with 409 `plan_changed` only when someone else moved
+  the issue, when the client could not tell, or when an issue it was dropped beside is in another
+  list. `orgQueue` keeps how each deletion of a sprint ended (`deletions`) for this, as long as it
+  keeps the writes that ended. `placementOutcome` is the one rule for its Retry, which sends the
+  request that failed again, from the list it named (`placedFrom`), or nothing: only once Tabulo
+  said it was not saved (`failedRequestAs`), since the server could take one that may have been
+  saved twice, and none after a `plan_changed`, a drop beside a write not saved, or a refusal for
+  the board, repository, closed issue, or deleted sprint. A Retry rests on no write before it
+  (`PlaceOrigin`). A placement keeps the member's last placement of its issue on its way when it was
+  made (`earlier`), wherever the page showed the issue, so its notice also tells that one's failure,
+  which `placedAgain` silences, whatever this one failed for, and no earlier one's. A placement that
+  may have been saved says it could not be confirmed, and the plan reads itself again to show where
+  the issue is. One the server refused with `plan_changed` after writes of the member's that left
+  the client unable to tell says those writes (`unsure`), such as that a move to a sprint may not
+  have been saved or that deleting a sprint was not saved and why, not that someone changed the
+  plan. `placementFailedNotice` in `src/client/plan/place-notices.ts` takes that outcome, says why,
+  and offers no Retry into or out of a sprint that the cached plans no longer list or that a
+  deletion of the member's on its way removes (`retryIntoGoneSprint`, `sprintListed`). Every other
+  refusal is the server's, which is never sent again. A write dropped beside a new issue on its way
+  sends the number the server gave it, and so does its Retry after a failure (`retryMove`,
+  `placementOutcome`), which the page makes as the write fails, since the queue lets go of that
+  number once no write is pending.
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
   the board's newest settings, those of the highest version that a read of the board or its plan, or
