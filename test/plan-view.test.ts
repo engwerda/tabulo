@@ -984,11 +984,12 @@ describe("sprints on the Plan page", () => {
   })
 
   it("shows a new sprint at once, planned under an id below 0 that takes no issue", () => {
-    const write = madeSprint("acme", "default", {
-      name: "Sprint 3",
-      startsOn: "2027-02-01",
-      endsOn: "2027-02-14",
-    })
+    const write = madeSprint(
+      "acme",
+      "default",
+      { name: "Sprint 3", startsOn: "2027-02-01", endsOn: "2027-02-14" },
+      sprinted.sprints,
+    )
 
     const shown = sprintWrites([write])
 
@@ -1128,11 +1129,12 @@ describe("sprints on the Plan page", () => {
 })
 
 describe("sprintFailedNotice", () => {
-  const add = madeSprint("acme", "default", {
-    name: "December release",
-    startsOn: "2026-12-01",
-    endsOn: "2026-12-14",
-  })
+  const add = madeSprint(
+    "acme",
+    "default",
+    { name: "December release", startsOn: "2026-12-01", endsOn: "2026-12-14" },
+    [],
+  )
   const change = (tag: "SprintUpdate" | "SprintStart" | "SprintDelete"): SprintWrite =>
     tag === "SprintUpdate"
       ? {
@@ -1217,9 +1219,8 @@ describe("sprintFailedNotice", () => {
     )
   })
 
-  it("knows an add or deletion that failed without saying so was saved by a read made after it", () => {
+  it("knows a sprint write that failed without saying so was saved by a read made after it", () => {
     const fields = { name: "December release", startsOn: "2026-12-01", endsOn: "2026-12-14" }
-    const write = madeSprint("acme", "default", fields)
     const sprint = (id: number, rest: Partial<Sprint> = {}): Sprint => ({
       id,
       board: "default",
@@ -1230,19 +1231,36 @@ describe("sprintFailedNotice", () => {
       version: 1,
       ...rest,
     })
-    const saved = [sprint(4, fields)]
+    const write = madeSprint("acme", "default", fields, [sprint(3)])
+    const saved = [sprint(3), sprint(5, fields)]
     expect(savedAsRead(badGateway, write, saved)).toBe(true)
-    expect(savedAsRead(offline, write, [])).toBe(false)
+    expect(savedAsRead(offline, write, [sprint(3)])).toBe(false)
     // Tabulo said it was not saved, whatever a read shows.
     const forgejo = new RequestFailed("Forgejo did not respond", 502, "forgejo_failed")
     expect(savedAsRead(forgejo, write, saved)).toBe(false)
+    // Sprint 3 had that name and those days when the member added another.
+    const alike = madeSprint("acme", "default", fields, [sprint(3, fields)])
+    expect(savedAsRead(badGateway, alike, [sprint(3, fields)])).toBe(false)
+    expect(savedAsRead(badGateway, alike, [sprint(3, fields), sprint(5, fields)])).toBe(true)
+
     const deletion = change("SprintDelete")
     expect(savedAsRead(badGateway, deletion, [])).toBe(true)
     expect(savedAsRead(badGateway, deletion, [sprint(4)])).toBe(false)
-    expect(savedAsRead(badGateway, change("SprintStart"), [])).toBe(false)
+    // change() names sprint 4 at version 2.
+    const start = change("SprintStart")
+    const started = sprint(4, { state: "active", version: 3 })
+    expect(savedAsRead(badGateway, start, [started])).toBe(true)
+    expect(savedAsRead(badGateway, start, [sprint(4, { version: 2 })])).toBe(false)
+    expect(savedAsRead(badGateway, start, [])).toBe(false)
+    expect(savedAsRead(forgejo, start, [started])).toBe(false)
+    const update = { ...change("SprintUpdate"), fields } as SprintWrite
+    expect(savedAsRead(badGateway, update, [sprint(4, { ...fields, version: 3 })])).toBe(true)
+    // Someone else's change, or the sprint as it was with the same days.
+    expect(savedAsRead(badGateway, update, [sprint(4, { name: "Other", version: 3 })])).toBe(false)
+    expect(savedAsRead(badGateway, update, [sprint(4, { ...fields, version: 2 })])).toBe(false)
   })
 
-  it("knows an add whose answer was lost was saved once a read lists a sprint with its name and days", () => {
+  it("knows an add whose answer was lost was saved once a read lists a sprint with its name and days the page did not know", () => {
     const fields = { name: "Testing custom fields", startsOn: "2027-03-08", endsOn: "2027-03-22" }
     const read = (sprints: ReadonlyArray<Partial<Sprint>>): ReadonlyArray<Sprint> =>
       sprints.map((each, index) => ({
@@ -1255,9 +1273,13 @@ describe("sprintFailedNotice", () => {
         version: 1,
         ...each,
       }))
-    expect(listsAdded(read([{ name: "Sprint 1" }]), fields)).toBe(false)
-    expect(listsAdded(read([{ ...fields, endsOn: "2027-03-21" }]), fields)).toBe(false)
-    expect(listsAdded(read([{ name: "Sprint 1" }, fields]), fields)).toBe(true)
+    const add = { fields, known: [1] }
+    expect(listsAdded(read([{ name: "Sprint 1" }]), add)).toBe(false)
+    expect(listsAdded(read([{ name: "Sprint 1" }, { ...fields, endsOn: "2027-03-21" }]), add)).toBe(
+      false,
+    )
+    expect(listsAdded(read([{ name: "Sprint 1" }, fields]), add)).toBe(true)
+    expect(listsAdded(read([fields]), add)).toBe(false)
   })
 
   it("says that a deleted sprint's issues are back in the backlog unless it held none, after a Retry too", () => {

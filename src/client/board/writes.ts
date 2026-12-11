@@ -605,6 +605,11 @@ export type SprintWrite =
       /** The id below 0 it shows under until the server answers. */
       readonly sprint: number
       readonly fields: SprintFields
+      /**
+       * The ids of the board's sprints the page knew when the member made it, so a read that lists
+       * one of them with the same name and days does not show it saved (`listsAdded`).
+       */
+      readonly known: ReadonlyArray<number>
     }
   | {
       readonly _tag: "SprintUpdate"
@@ -634,6 +639,9 @@ export type SprintWrite =
       readonly issues: number | null
     }
 
+/** An add of a sprint on its way. */
+export type SprintCreate = SprintWrite & { readonly _tag: "SprintCreate" }
+
 /** A deletion of a sprint on its way, which returns the sprint's issues to the backlog. */
 export type SprintDelete = SprintWrite & { readonly _tag: "SprintDelete" }
 
@@ -642,10 +650,25 @@ export const isSprintDelete = (write: SprintWrite): write is SprintDelete =>
 
 let lastNewSprint = 0
 
-/** The sprint a member adds to `board`, under an id of its own until the server answers. */
-export const madeSprint = (org: string, board: string, fields: SprintFields): SprintWrite => {
+/**
+ * The sprint a member adds to `board`, under an id of its own until the server answers, while the
+ * page knows the board's sprints `known`.
+ */
+export const madeSprint = (
+  org: string,
+  board: string,
+  fields: SprintFields,
+  known: ReadonlyArray<Pick<Sprint, "id">>,
+): SprintCreate => {
   lastNewSprint -= 1
-  return { _tag: "SprintCreate", org, board, sprint: lastNewSprint, fields }
+  return {
+    _tag: "SprintCreate",
+    org,
+    board,
+    sprint: lastNewSprint,
+    fields,
+    known: known.map((sprint) => sprint.id),
+  }
 }
 
 /** Whether a write of the sprint `id` is on its way, so the page offers no other until it ends. */

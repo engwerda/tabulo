@@ -571,7 +571,7 @@ describe("what a failed request says of whether a plan or sprint write was saved
     await addSprint(post, fields)
     const notice = sprintFailedNotice(
       new RequestFailed("Upstream response lost", 504, "UPSTREAM_TIMEOUT"),
-      madeSprint("acme", "default", fields),
+      madeSprint("acme", "default", fields, []),
       fields.name,
       () => {},
     )

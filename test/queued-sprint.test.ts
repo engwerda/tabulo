@@ -1,10 +1,12 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { orgQueue } from "../src/client/board/board-sync.ts"
-import type { PlaceWrite } from "../src/client/board/writes.ts"
+import type { PlaceWrite, SprintWrite } from "../src/client/board/writes.ts"
 import {
   listsAdded,
   planLists,
+  planQueryKey,
+  savedAsRead,
   sprintFailedNotice,
   sprintLists,
   unconfirmedAdd,
@@ -12,7 +14,7 @@ import {
 import type { Plan, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { tabulo } from "./harness.ts"
-import { orgClient } from "./org-client.ts"
+import { type OrgClient, orgClient, type Settled } from "./org-client.ts"
 import { clearQueuedPlan, FIELDS, listsOf, refusedOnce, setUp, short } from "./plan-client.ts"
 import { addSprint, session, sprintPlacement } from "./plan-session.ts"
 
@@ -499,7 +501,7 @@ describe("a sprint on its way", () => {
       .all()
     expect(rows.results).toHaveLength(1)
     // The plan read itself again before the add ended, and lists the sprint.
-    expect(listsAdded(client.views().plans.get("default")?.sprints ?? [], fields)).toBe(true)
+    expect(listsAdded(client.views().plans.get("default")?.sprints ?? [], add)).toBe(true)
   })
 
   it("leaves a start the server refuses for another active sprint unsent again, as it was", async () => {
@@ -528,6 +530,100 @@ describe("a sprint on its way", () => {
       ["Sprint 1", "planned"],
     ])
     expect(client.queued()).toEqual([])
+  })
+})
+
+describe("a sprint write that failed without saying whether it was saved", () => {
+  /** The rows D1 stores of the default board's sprints. */
+  const sprintRows = async () =>
+    (
+      await env.DB.prepare(
+        "SELECT id, name, starts_on, ends_on, state, version FROM sprints ORDER BY id",
+      ).all()
+    ).results
+
+  /** The notice the Plan page shows for `write`, or none once the plan's read shows it saved. */
+  const noticeOf = (client: OrgClient, write: SprintWrite, ended: Settled, name: string) => {
+    if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
+    const read = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+    return read !== undefined && savedAsRead(ended.reason, write, read.sprints)
+      ? undefined
+      : sprintFailedNotice(ended.reason, write, name, () => {})
+  }
+
+  it("warns that an add a gateway failed before the worker could not be confirmed, though the plan has a sprint with its name and days", async () => {
+    const { client, sprint } = await setUp()
+    const rows = await sprintRows()
+    const add = client.addSprint("default", FIELDS)
+
+    const ended = await client.failAtGateway()
+    expect(client.failedRequests.map(({ path }) => path)).toEqual(["/api/sprints"])
+    expect(await sprintRows()).toEqual(rows)
+    expect(noticeOf(client, add, ended, FIELDS.name)).toEqual({
+      tone: "warning",
+      title: "Could not confirm that Sprint 1 was added",
+      detail: expect.stringContaining("If it was saved, the plan shows it once it reloads"),
+      key: `sprint:${add.sprint}`,
+    })
+    expect(
+      client
+        .views()
+        .plans.get("default")
+        ?.sprints.map((each) => each.id),
+    ).toEqual([sprint.id])
+  })
+
+  it("takes an add whose answer was lost as saved once the plan lists a second sprint with its name and days", async () => {
+    const { client, sprint } = await setUp()
+    const add = client.addSprint("default", FIELDS)
+
+    const ended = await client.lose()
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+    expect(noticeOf(client, add, ended, FIELDS.name)).toBeUndefined()
+    const shown = client.views().plans.get("default")?.sprints ?? []
+    expect(shown.map((each) => [each.name, each.id === sprint.id])).toEqual([
+      ["Sprint 1", true],
+      ["Sprint 1", false],
+    ])
+    expect(await sprintRows()).toHaveLength(2)
+  })
+
+  it("takes a start whose answer was lost as saved once the plan reads it active, with no notice or Retry", async () => {
+    const { client, sprint } = await setUp()
+    const start = client.changeSprint("default", sprint.id, "SprintStart")
+
+    const ended = await client.lose()
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+    expect(noticeOf(client, start, ended, sprint.name)).toBeUndefined()
+    expect(client.views().plans.get("default")?.sprints).toEqual([
+      { ...sprint, state: "active", version: 2 },
+    ])
+    expect(await sprintRows()).toEqual([expect.objectContaining({ state: "active", version: 2 })])
+  })
+
+  it("takes a rename whose answer was lost as saved once the plan reads it renamed", async () => {
+    const { client, sprint } = await setUp()
+    const fields = { ...FIELDS, name: "Launch" }
+    const rename = client.changeSprint("default", sprint.id, fields)
+
+    expect(noticeOf(client, rename, await client.lose(), sprint.name)).toBeUndefined()
+    expect(client.views().plans.get("default")?.sprints).toEqual([
+      { ...sprint, name: "Launch", version: 2 },
+    ])
+  })
+
+  it("offers Retry of a start a gateway failed before the worker, which the server takes", async () => {
+    const { client, sprint } = await setUp()
+    const start = client.changeSprint("default", sprint.id, "SprintStart")
+
+    const ended = await client.failAtGateway()
+    expect(noticeOf(client, start, ended, sprint.name)).toMatchObject({
+      title: "Could not start Sprint 1",
+      action: { label: "Retry" },
+    })
+    client.changeSprint("default", sprint.id, "SprintStart")
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await sprintRows()).toEqual([expect.objectContaining({ state: "active", version: 2 })])
   })
 })
 

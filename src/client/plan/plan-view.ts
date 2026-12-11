@@ -18,7 +18,7 @@ import {
 import { listedSince } from "../../shared/closed-window.ts"
 import { failedRequestAs, RequestFailed } from "../api.ts"
 import { boardWriteKey, everyBoardQueryKey, readsRepo, withAnswers } from "../board/board-view.ts"
-import type { SprintDelete, SprintFields, SprintWrite } from "../board/writes.ts"
+import type { SprintCreate, SprintDelete, SprintFields, SprintWrite } from "../board/writes.ts"
 import { sentence } from "../format.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
@@ -708,28 +708,41 @@ export type SprintNotice = {
   readonly action?: { readonly label: string; readonly run: () => void }
 }
 
-/**
- * Whether `sprints`, those of a read of a board's plan, hold one with the name and days of an add
- * whose answer was lost (`unconfirmedAdd`), which shows that the add was saved.
- */
-export const listsAdded = (sprints: ReadonlyArray<Sprint>, fields: SprintFields) =>
-  sprints.some(
-    (sprint) =>
-      sprint.name === fields.name &&
-      sprint.startsOn === fields.startsOn &&
-      sprint.endsOn === fields.endsOn,
-  )
+/** Whether `sprint` has the name and days `fields`. */
+const hasFields = (sprint: Sprint, fields: SprintFields) =>
+  sprint.name === fields.name &&
+  sprint.startsOn === fields.startsOn &&
+  sprint.endsOn === fields.endsOn
 
 /**
- * Whether a read of the plan made after an add or deletion failed without saying it was not saved
- * (`failedRequestAs`) shows that the server saved it: it lists a sprint with the add's name and
- * days (`listsAdded`), or no longer lists the deleted sprint.
+ * Whether `sprints`, those of a read of a board's plan, hold one with the name and days of an add
+ * whose answer was lost (`unconfirmedAdd`) that the page did not know when the member made the
+ * add, which shows that the add was saved. A sprint the page knew may have the same name and days.
  */
-export const savedAsRead = (error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) =>
-  failedRequestAs(error) === "unknown" &&
-  (write._tag === "SprintCreate"
-    ? listsAdded(sprints, write.fields)
-    : write._tag === "SprintDelete" && !sprints.some((sprint) => sprint.id === write.sprint))
+export const listsAdded = (
+  sprints: ReadonlyArray<Sprint>,
+  add: Pick<SprintCreate, "fields" | "known">,
+) => sprints.some((sprint) => !add.known.includes(sprint.id) && hasFields(sprint, add.fields))
+
+/**
+ * Whether a read of the plan made after a sprint write failed without saying it was not saved
+ * (`failedRequestAs`) shows that the server saved it: it lists the added sprint (`listsAdded`),
+ * the started one active, the changed one with the change's name and days at a later version than
+ * the change named, or no longer the deleted one.
+ */
+export const savedAsRead = (error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) => {
+  if (failedRequestAs(error) !== "unknown") return false
+  if (write._tag === "SprintCreate") return listsAdded(sprints, write)
+  const read = sprints.find((sprint) => sprint.id === write.sprint)
+  switch (write._tag) {
+    case "SprintStart":
+      return read?.state === "active"
+    case "SprintUpdate":
+      return read !== undefined && read.version > write.version && hasFields(read, write.fields)
+    case "SprintDelete":
+      return read === undefined
+  }
+}
 
 /**
  * What the plan says once a sprint's deletion is saved, naming the sprint as the page showed it
@@ -751,7 +764,7 @@ const isRefusal = (error: Error) => error instanceof RequestFailed && error.stat
  * or behind a gateway's error: the server may have saved it and lost its answer, so the page cannot
  * tell whether the sprint exists.
  */
-export const unconfirmedAdd = (error: Error, write: SprintWrite) =>
+export const unconfirmedAdd = (error: Error, write: SprintWrite): SprintCreate | undefined =>
   write._tag === "SprintCreate" && failedRequestAs(error) === "unknown" ? write : undefined
 
 /**

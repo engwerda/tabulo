@@ -317,12 +317,13 @@ major version.
   `src/client/plan/use-sprint-writes.tsx` holds the rest for `PlanPage`: the sprint mutation, its
   notices, the dialogs' state, the fields of an add that failed on its way, which the board's next
   add dialog starts from until the member adds or cancels or a read of the plan lists that sprint
-  (`listsAdded`), the notices of an add and a deletion whose answer was lost, each of which goes
+  (`listsAdded`: one with its name and days that the page did not know when the member made the
+  add, `known`), the notices of an add and a deletion whose answer was lost, each of which goes
   once a read of the plan shows it saved: the add's sprint listed, the deleted one not
   (`savedAsRead`), and none shows when the read made before the write ended shows it so already,
-  and where focus goes once a sprint write shows. The worker
-  tsconfig
-  includes the client's pure modules so tests can import them.
+  as for a start that read shows active and a save it shows made, and where focus goes once a
+  sprint write shows. The worker tsconfig includes the client's pure modules so tests can import
+  them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
   composes it with the status menu, the pickers, and previous and next; the dashboard's

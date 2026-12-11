@@ -15,6 +15,7 @@ import {
   type BoardChange,
   isSprintDelete,
   madeSprint,
+  type SprintCreate,
   type SprintFields,
   type SprintWrite,
 } from "../board/writes.ts"
@@ -54,21 +55,21 @@ import {
 const sprintNames = new WeakMap<SprintWrite, string>()
 
 /**
- * By board, the fields of the member's last add that failed on its way (`unconfirmedAdd`), which
+ * By board, the member's last add that failed on its way (`unconfirmedAdd`), whose name and days
  * the next add dialog of the board starts from until the member adds a sprint or cancels, or a read
- * of the board's plan lists a sprint with that name and those days, which the add saved.
+ * of the board's plan lists the sprint it added (`listsAdded`).
  */
-const unconfirmedAdds = new Map<string, SprintFields>()
+const unconfirmedAdds = new Map<string, SprintCreate>()
 const addKey = (org: string, board: string) => `${org}/${board}`
 
 /**
- * By board, the notices of adds that failed on its way, each with the add's fields and what
- * dismisses it once a read of the board's plan lists a sprint with those fields, which the add
- * saved. A notice outlives the add dialog's draft, which the member's next add or cancel forgets.
+ * By board, the notices of adds that failed on its way, each with the add and what dismisses it
+ * once a read of the board's plan lists the sprint it added (`listsAdded`). A notice outlives the
+ * add dialog's draft, which the member's next add or cancel forgets.
  */
 const unconfirmedAddNotices = new Map<
   string,
-  Array<{ readonly fields: SprintFields; readonly dismiss: () => void }>
+  Array<{ readonly add: SprintCreate; readonly dismiss: () => void }>
 >()
 
 /**
@@ -153,7 +154,7 @@ export const useSprintWrites = (
     const added = unconfirmedAdds.get(key)
     if (added !== undefined && listsAdded(read.sprints, added)) unconfirmedAdds.delete(key)
     const adding = unconfirmedAddNotices.get(key) ?? []
-    const saved = adding.filter(({ fields }) => listsAdded(read.sprints, fields))
+    const saved = adding.filter(({ add }) => listsAdded(read.sprints, add))
     for (const { dismiss } of saved) dismiss()
     if (saved.length > 0) {
       unconfirmedAddNotices.set(
@@ -189,7 +190,8 @@ export const useSprintWrites = (
     // The page shows the sprint as the plan has it again, as the write leaves the queue.
     onError: (error, write) => {
       const name = sprintNames.get(write) ?? ""
-      // The plan read itself again before the write ended, and may show it saved.
+      // The plan read itself again before the write ended, and may show it saved, which then
+      // needs no notice but a deletion's.
       const read = queryClient.getQueryData<Plan>(planQueryKey(write.org, write.board))
       if (read !== undefined && savedAsRead(error, write, read.sprints)) {
         if (!isSprintDelete(write)) return
@@ -203,10 +205,10 @@ export const useSprintWrites = (
       const add = unconfirmedAdd(error, write)
       if (add !== undefined) {
         const key = addKey(add.org, add.board)
-        unconfirmedAdds.set(key, add.fields)
+        unconfirmedAdds.set(key, add)
         unconfirmedAddNotices.set(key, [
           ...(unconfirmedAddNotices.get(key) ?? []),
-          { fields: add.fields, dismiss },
+          { add, dismiss },
         ])
       }
       if (write._tag === "SprintDelete" && failedRequestAs(error) === "unknown") {
@@ -239,7 +241,8 @@ export const useSprintWrites = (
       setSprintDialog({
         _tag: "Add",
         draft:
-          unconfirmedAdds.get(addKey(org, board)) ?? nextSprintDraft(plan?.sprints ?? [], today),
+          unconfirmedAdds.get(addKey(org, board))?.fields ??
+          nextSprintDraft(plan?.sprints ?? [], today),
       }),
     edit: (sprint) => setSprintDialog({ _tag: "Edit", sprint }),
     start: (sprint) => {
@@ -254,7 +257,11 @@ export const useSprintWrites = (
     if (sprintDialog._tag === "Add") {
       unconfirmedAdds.delete(addKey(org, board))
       focusFallback([NEW_SPRINT_BUTTON])
-      sendSprint(madeSprint(org, board, fields), fields.name)
+      // The sprints the page knew then, the read's too while a deletion of one is on its way.
+      sendSprint(
+        madeSprint(org, board, fields, [...(read?.sprints ?? []), ...(plan?.sprints ?? [])]),
+        fields.name,
+      )
       return
     }
     const { sprint } = sprintDialog

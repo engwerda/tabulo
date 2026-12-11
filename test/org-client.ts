@@ -72,6 +72,7 @@ import {
   retryEstimate,
   retryIntoGoneSprint,
   retryMove,
+  type SprintCreate,
   type SprintFields,
   type SprintWrite,
   writtenKey,
@@ -578,9 +579,15 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const deleteBoard = (board: string): DeleteBoardRequest =>
     enqueue(deletes, { org, board, version: shownBoard(board).board.version })
 
-  /** A sprint the member adds to `board` with the dialog. */
-  const addSprint = (board: string, fields: SprintFields): SprintWrite =>
-    enqueue(sprints, madeSprint(org, board, fields))
+  /** A sprint the member adds to `board` with the dialog, as its plan shows now. */
+  const addSprint = (board: string, fields: SprintFields): SprintCreate => {
+    const read = queryClient.getQueryData<Plan>(planQueryKey(org, board))
+    const shown = views().plans.get(board)
+    return enqueue(
+      sprints,
+      madeSprint(org, board, fields, [...(read?.sprints ?? []), ...(shown?.sprints ?? [])]),
+    )
+  }
 
   /**
    * A change of the sprint `id` as the plan of `board` shows it now, at the version it shows: a
