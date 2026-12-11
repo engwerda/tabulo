@@ -29,8 +29,8 @@ const READS_AGAIN = "The plan reads itself again to show it as it is now."
 /** A sprint as a notice names it. */
 type SprintName = Pick<Sprint, "id" | "name">
 
-/** What a placement's Retry says when the sprint it would go into or out of is gone. */
-const SPRINT_GONE = "Someone deleted the sprint meanwhile, so Retry would change nothing."
+/** What a placement's Retry says when the sprint it would go into or out of is gone, whoever deleted it. */
+const SPRINT_GONE = "The sprint was deleted meanwhile, so Retry would change nothing."
 
 /**
  * What the Plan page says about a placement that was not saved, `outcome` as `placementOutcome`

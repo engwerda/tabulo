@@ -749,7 +749,7 @@ describe("placementFailedNotice", () => {
   })
 
   it("offers no Retry into or out of a sprint the plans no longer list", () => {
-    const gone = "Someone deleted the sprint meanwhile, so Retry would change nothing."
+    const gone = "The sprint was deleted meanwhile, so Retry would change nothing."
     const withoutTwo = SPRINTS.filter((each) => each.id !== 2)
     expect(notice(forgejo, undefined, withoutTwo)).toEqual({
       tone: "error",
@@ -773,7 +773,7 @@ describe("placementFailedNotice", () => {
     expect(retrySprintGoneNotice(retry)).toEqual({
       tone: "warning",
       title: { before: "", issue, after: " did not move" },
-      detail: "Someone deleted the sprint meanwhile, so Retry would change nothing.",
+      detail: "The sprint was deleted meanwhile, so Retry would change nothing.",
     })
   })
 
