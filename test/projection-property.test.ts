@@ -584,6 +584,10 @@ const LOST_SEEDS = [
   // them (`keptNeighbours`).
   948131150,
   587897460,
+  // A move of an issue the member saw above a drop, on its way, went into a column the page's
+  // settings of its board hid, so the page showed it nowhere; the server, under newer settings
+  // someone saved, took it and ranked that issue below the drop (`movedUnderOtherSettings`).
+  234298319,
 ]
 
 /**
@@ -1424,6 +1428,21 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     )
 
   /**
+   * Whether a move or new issue of `key` on its way when `write` was made went on a board whose
+   * settings changed, or a save of them ended, since that write was made: the server judged it by
+   * settings the page may not have had, as one into a column the page's settings hide, which the
+   * page then showed nowhere, so the page may have shown `key` where the server has it not.
+   */
+  const movedUnderOtherSettings = (write: OrgWrite, key: string) =>
+    (aheadOf.get(write) ?? []).some(
+      (earlier) =>
+        (saved.get(writtenKey(earlier)) ?? writtenKey(earlier)) === key &&
+        earlier._tag !== "Points" &&
+        earlier._tag !== "Place" &&
+        (settingsAt.get(earlier.board) ?? -1) >= (madeAt.get(earlier) ?? event),
+    )
+
+  /**
    * Whether `write` is a Retry and an issue among `named` moved after the member made the drop it
    * sends again, by a write of the member's or of someone else's.
    */
@@ -1776,6 +1795,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         if (
           placeUnknown(write, neighbour) ||
           notSavedAhead(write, neighbour) ||
+          // Only an issue the write does not name: the server ranks it beside the ones it names.
+          (!named.includes(neighbour) && movedUnderOtherSettings(write, neighbour)) ||
           named.some((each) => rankedAgainstUnknownEnd(write, neighbour, each)) ||
           !order.includes(neighbour)
         ) {
