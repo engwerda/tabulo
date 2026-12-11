@@ -426,6 +426,11 @@ export type PlaceWrite = {
    */
   readonly readIn: number | null
   /**
+   * When the server answered the newest read that listed the issue as the member made it, which
+   * says whether a later placement of the issue was made from a newer read (`placedFrom`).
+   */
+  readonly readAt: number | undefined
+  /**
    * The member's writes on their way when they made it that may move its issue to another list, in
    * the order made: their placements of the issue, and their deletions of sprints. The page showed
    * the issue as it took them to end; the placement names the list they left it in as they did end
@@ -539,6 +544,7 @@ export const madePlacement = (
       read === undefined || before.length === 0
         ? placement.fromSprint
         : (read.data.plan?.sprint ?? null),
+    readAt: read?.readAt,
     before,
     rests: restsOn(ahead, placement.placement.target, ["column", "rank"]),
     beside: besideAs(ahead, placement.placement.target),
@@ -571,17 +577,28 @@ export const endedAs =
   }
 
 /**
+ * Whether the member made `write` from a newer read of its issue than `earlier`, so the read may
+ * show where the issue went after `earlier` was saved.
+ */
+const readSince = (write: PlaceWrite, earlier: PlaceWrite) =>
+  write.readAt !== undefined && (earlier.readAt === undefined || write.readAt > earlier.readAt)
+
+/**
  * The list a placement names as the one its issue is in, when its turn comes: the list the newest
  * read had the issue in when the member made it (`readIn`), as the member's writes on their way
- * then (`before`) left it, by how each `ended`. A placement of the issue that was saved put it in
- * its list, and one that was not saved left it where it was, so the placement goes from where the
- * issue is whether or not the page showed those placements as they ended. A deletion that was
- * saved returned the issue of its sprint to the backlog. Once the client cannot tell where the
- * issue is, and no placement saved since says so, the placement names the list the page showed the
- * issue in (`fromSprint`), and the server refuses it when the issue is in another: after a
- * placement that may have been saved, and after a deletion of the issue's sprint that was not
- * saved, since the member dragged the issue out of the backlog only that deletion would have
- * returned it to, and the server refused the deletion for a change this placement does not name.
+ * then (`before`) left it, by how each `ended`. A placement of the issue that was saved moved it
+ * from the list it named to its own, and one that was not saved left it where it was, so the
+ * placement goes from where the issue is whether or not the page showed those placements as they
+ * ended. A read newer than the one an earlier placement was made with that has the issue in
+ * another list than those two shows where someone moved it since that placement was saved, as the
+ * server refuses a placement of an issue that is not in the list it names, so the issue stays
+ * there. A deletion that was saved returned the issue of its sprint to the backlog. Once the client
+ * cannot tell where the issue is, and no placement saved since says so, the placement names the
+ * list the page showed the issue in (`fromSprint`), and the server refuses it when the issue is in
+ * another: after a placement that may have been saved, and after a deletion of the issue's sprint
+ * that was not saved, since the member dragged the issue out of the backlog only that deletion
+ * would have returned it to, and the server refused the deletion for a change this placement does
+ * not name.
  */
 export const placedFrom = (
   write: PlaceWrite,
@@ -592,8 +609,15 @@ export const placedFrom = (
   for (const earlier of write.before) {
     const how = ended(earlier)
     if (earlier._tag === "Place") {
-      if (how === "saved") list = earlier.placement.toSprint
-      else if (how === "unknown") list = undefined
+      if (how === "notSaved") continue
+      const to = earlier.placement.toSprint
+      const since =
+        list !== undefined &&
+        readSince(write, earlier) &&
+        (list === to || list !== placedFrom(earlier, ended))
+      // A newer read has the issue where `earlier` put it, or where someone moved it since.
+      if (since) continue
+      list = how === "saved" ? to : undefined
     } else if (list === earlier.sprint) {
       list = how === "saved" ? null : undefined
     }

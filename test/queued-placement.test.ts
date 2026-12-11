@@ -1702,3 +1702,116 @@ describe("what a failed request says of whether a plan or sprint write was saved
     ).toHaveLength(1)
   })
 })
+
+describe("a placement after the member's placement of its issue was saved, made from a read newer than that one's", () => {
+  /**
+   * ada moves api#2 from the backlog into Sprint A on the Delivery board's plan. The server saves
+   * it and holds its answer back. Meanwhile `between` runs, with grace's moves of api#2 at hand,
+   * and then ada opens the default board's plan, which she had not loaded: its first read lands,
+   * and she moves api#2 on to Sprint C from the list it shows, before the first answer arrives.
+   */
+  const heldSave = async (
+    between: (
+      sprints: { readonly a: number; readonly b: number },
+      move: (fromSprint: number | null, toSprint: number | null) => Promise<void>,
+    ) => Promise<void> = async () => {},
+  ) => {
+    const { post, cookies, forgejo } = await session()
+    const created = await post("/api/boards", { org: "acme", name: "Delivery", repos: ["api"] })
+    const delivery = ((await created.json()) as { board: SavedBoard }).board.id
+    const a = await addSprint(post, { name: "Sprint A", board: delivery })
+    const b = await addSprint(post, { name: "Sprint B" })
+    const c = await addSprint(post, { name: "Sprint C" })
+    expect((await post("/api/plan/place", sprintPlacement("api", 2, null))).status).toBe(200)
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    let held = () => {}
+    const saved = new Promise<void>((resolve) => {
+      held = resolve
+    })
+    let deliver = () => {}
+    const delivered = new Promise<void>((resolve) => {
+      deliver = resolve
+    })
+    let holding = true
+    const client = orgClient(async (path, init) => {
+      const response = await worker(path, init)
+      if (holding && path === "/api/plan/place") {
+        holding = false
+        held()
+        await delivered
+      }
+      return response
+    }, cookies.ada)
+    const move = async (fromSprint: number | null, toSprint: number | null) => {
+      const placement = sprintPlacement("api", 2, toSprint, { fromSprint })
+      expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+    }
+    await client.readPlan(delivery)
+    const key = "acme/api#2"
+    client.place(delivery, { key, toSprint: a.id, target: BOTTOM })
+    const first = client.step()
+    await saved
+    const view = { kind: "plan", board: "default" } as const
+    let onward: PlaceWrite | undefined
+    try {
+      await between({ a: a.id, b: b.id }, move)
+      await client.open(view)
+      await client.land(view)
+      onward = client.place("default", { key, toSprint: c.id, target: BOTTOM })
+    } finally {
+      deliver()
+    }
+    expect(await first).toMatchObject({ status: "fulfilled" })
+    return { client, move, a: a.id, b: b.id, c: c.id, key, onward }
+  }
+
+  it("goes from the list that read shows, where someone moved the issue after it was saved, and the server takes it", async () => {
+    const { client, b, c, key, onward } = await heldSave((sprints, move) =>
+      move(sprints.a, sprints.b),
+    )
+    expect([onward?.fromSprint, onward?.readIn]).toEqual([b, b])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: b, toSprint: c })
+    expect(await storedList(2)).toBe(c)
+    expect(listOf(await client.fetchPlan("default"), key)).toBe(c)
+  })
+
+  it("is refused once someone returned the issue to the list the saved one put it in, and their return stays", async () => {
+    const { client, move, a, b } = await heldSave((sprints, grace) => grace(sprints.a, sprints.b))
+    // grace moves api#2 back into Sprint A after ada made her move on from Sprint B.
+    await move(b, a)
+    await refusedOnce(client)
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: b })
+    expect(await storedList(2)).toBe(a)
+  })
+
+  it("goes on from the list the saved one put the issue in when that read shows it there", async () => {
+    const { client, a, c, onward } = await heldSave()
+    expect(onward?.readIn).toBe(a)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: a, toSprint: c })
+    expect(await storedList(2)).toBe(c)
+  })
+
+  it("goes on from the list the saved one put the issue in when that read, made before it was saved, shows the issue where that one took it from", async () => {
+    const { post, forgejo, cookies } = await session()
+    const created = await post("/api/boards", { org: "acme", name: "Delivery", repos: ["api"] })
+    const delivery = ((await created.json()) as { board: SavedBoard }).board.id
+    const a = await addSprint(post, { name: "Sprint A", board: delivery })
+    const c = await addSprint(post, { name: "Sprint C" })
+    expect((await post("/api/plan/place", sprintPlacement("api", 2, null))).status).toBe(200)
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan(delivery)
+    const key = "acme/api#2"
+    client.place(delivery, { key, toSprint: a.id, target: BOTTOM })
+    const view = { kind: "plan", board: "default" } as const
+    await client.open(view)
+    await client.land(view)
+    const onward = client.place("default", { key, toSprint: c.id, target: BOTTOM })
+    expect([onward.readIn, onward.fromSprint]).toEqual([null, a.id])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: a.id, toSprint: c.id })
+    expect(await storedList(2)).toBe(c.id)
+  })
+})

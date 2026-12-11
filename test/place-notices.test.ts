@@ -191,6 +191,33 @@ describe("placedFrom", () => {
     ).toBe(2)
   })
 
+  it("keeps the list a read newer than the member's placement before it shows, unless it shows the issue where that one took it from", () => {
+    // A read that landed after the member moved api#2 into Sprint 1 from the backlog. The page
+    // shows the first while it waits only when the read has api#2 where the first went from.
+    const readSince = (list: number | null) =>
+      madePlacement(
+        { ...first, shown: shownIn(list ?? 1), fromSprint: list ?? 1, placement: second.placement },
+        {
+          ...NOTHING_AHEAD,
+          writes: [first],
+          read: new Map([["acme/api#2", { data: shownIn(list), readAt: 2 }]]),
+        },
+      )
+    // Someone moved the issue to Sprint 3 after the first was saved, or the server would have
+    // refused the first.
+    for (const how of ["saved", "unknown", "notSaved"] as const) {
+      expect(placedFrom(readSince(3), ends([[first, how]]))).toBe(3)
+    }
+    // The read shows the issue where the first put it.
+    for (const how of ["saved", "unknown", "notSaved"] as const) {
+      expect(placedFrom(readSince(1), ends([[first, how]]))).toBe(1)
+    }
+    // The read shows it where the first took it from, which it may have been before the save.
+    expect(placedFrom(readSince(null), ends([[first, "saved"]]))).toBe(1)
+    expect(placedFrom(readSince(null), ends([[first, "notSaved"]]))).toBeNull()
+    expect(placedFrom(readSince(null), ends([[first, "unknown"]]))).toBe(1)
+  })
+
   it("follows a chain of placements by how each ended", () => {
     const third = placing(2, 3, [first, second])
     const from = (one: Ended, two: Ended) =>
