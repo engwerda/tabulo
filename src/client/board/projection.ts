@@ -298,11 +298,12 @@ const showsColumn = (board: Board, column: string) =>
   board.columns.some((each) => each.key === column)
 
 /**
- * A move, with its neighbours as the board it was made on shows them so far, ranked among every
- * plan, and its card placed on every board and plan: its column and plan from the move, the rest
- * as the newest read of it has it. The server checks only that the board reads the card's
- * repository and shows the column it goes to, so a move from a column the board hides since it
- * was made goes too. An Undo or Retry goes from the column its notice names, so one from another
+ * A move, with its neighbours as the pages show them so far, ranked among every plan, and its
+ * card placed on every board and plan: its column and plan from the move, the rest as the newest
+ * read of it has it. The server checks only that the board reads the card's repository and shows
+ * the column it goes to, and that each neighbour is in that column, so a move from a column the
+ * board hides since it was made goes too, and so does one beside an issue of a repository the
+ * board no longer reads. An Undo or Retry goes from the column its notice names, so one from another
  * column than the card is in so far shows nowhere: the server refuses it, as when someone closed
  * the card since. `made` is the move as the member made it, which put the card there.
  */
@@ -313,7 +314,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) =
   if (madeOn === undefined || card === undefined || !readsRepo(madeOn, card.repo)) return
   if (!showsColumn(madeOn, write.cardMove.toColumn)) return
   if (write.origin !== "board" && write.fromColumn !== card.column) return
-  const place = moveNeighbours(madeOn.cards, write.cardMove)
+  const place = moveNeighbours(madeOn.cards, write.cardMove, (key) => cards.get(key))
   const rank = place === undefined ? undefined : projectedRank(plans, card.key, place)
   if (place === undefined || rank === undefined) return
   const fields = { ...card, plan: plans.get(card.key) ?? null }

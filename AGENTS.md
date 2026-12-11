@@ -219,8 +219,9 @@ major version.
   write that `refusal` refuses does not show, nor one that rests on such a write, which has failed
   by its turn, and neither does a move or new issue to a column or repository its board no longer
   takes, which the server refuses, nor an Undo or Retry from another column than the one the card
-  is in so far. A move from a column its board hides since still shows,
-  found among every issue that shows, since the server takes it. A projected rank is compared only
+  is in so far. A move from a column its board hides since still shows, and so does one beside an
+  issue of a repository its board no longer reads, each found among every issue that shows, since
+  the server takes it. A projected rank is compared only
   with ranks of the same run. No request, Undo, cache, or held board carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
