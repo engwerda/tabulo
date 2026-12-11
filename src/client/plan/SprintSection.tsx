@@ -227,8 +227,8 @@ export const EmptySprint = ({
   over,
 }: {
   sprint: Sprint
-  /** How many issues the sprint holds that the page does not list. */
-  unlisted: number
+  /** How many issues the sprint holds that the page does not list; null when it cannot count them. */
+  unlisted: number | null
   /** Whether issues drop into it here. */
   arrangeable: boolean
   over: boolean
@@ -243,9 +243,9 @@ export const EmptySprint = ({
     {isNewSprint(sprint.id)
       ? "Issues go in once the sprint is saved."
       : !arrangeable
-        ? unlisted > 0
-          ? "The plan lists none of its issues."
-          : "No issues in this sprint yet."
+        ? unlisted === 0
+          ? "No issues in this sprint yet."
+          : "The plan lists none of its issues."
         : over
           ? `Drop to add it to ${sprint.name}`
           : "Drag issues here from the backlog or New."}
@@ -302,8 +302,9 @@ export const SprintSection = ({
           ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400"
           : undefined
       }
-      // A sprint the page lists none of the issues of says how many it holds in its note alone.
-      count={items.length === 0 && unlisted > 0 ? undefined : items.length}
+      // A sprint the page lists none of the issues of says how many it holds in its note alone, and
+      // says no number while the page cannot count those it leaves out.
+      count={items.length === 0 && unlisted !== 0 ? undefined : items.length}
       highlighted={over}
       droppable={!isNewSprint(sprint.id)}
       tools={
@@ -326,6 +327,7 @@ export const SprintSection = ({
       }
       banner={active && items.length > 0 && <Progress list={sprintList} />}
       footer={
+        unlisted !== null &&
         unlisted > 0 && (
           <SectionNote>
             {unlisted === 1

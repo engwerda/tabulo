@@ -51,8 +51,12 @@ type PlannedItem = PlanItem & { readonly plan: CardPlan }
 export type SprintList = {
   readonly sprint: Sprint
   readonly items: ReadonlyArray<PlannedItem>
-  /** How many of its issues the plan leaves out (`Plan.unlisted`), which the page only counts. */
-  readonly unlisted: number
+  /**
+   * How many of its issues the plan leaves out (`Plan.unlisted`), which the page only counts; null
+   * when the page cannot count them until the plan reads itself again, as the plan says by leaving
+   * the sprint out of `unlisted`.
+   */
+  readonly unlisted: number | null
 }
 
 /** The Plan page's lists. */
@@ -112,7 +116,7 @@ export const planLists = (plan: Pick<Plan, "items" | "sprints" | "unlisted">): P
     (sprint): SprintList => ({
       sprint,
       items: listOf(plan.items, sprint.id),
-      unlisted: plan.unlisted[sprint.id] ?? 0,
+      unlisted: plan.unlisted[sprint.id] ?? null,
     }),
   )
   const shown = new Set(plan.sprints.map((sprint) => sprint.id))
@@ -130,6 +134,17 @@ export const planLists = (plan: Pick<Plan, "items" | "sprints" | "unlisted">): P
 /** The sprint lists of `lists`, the active one first, as the page shows them. */
 export const sprintLists = (lists: PlanLists): ReadonlyArray<SprintList> =>
   lists.active === null ? lists.planned : [lists.active, ...lists.planned]
+
+/**
+ * How many issues the sprint `id` holds, listed or not, as the page shows it: null when it cannot
+ * count those the plan leaves out (`SprintList.unlisted`), and none when the page lists no sprint
+ * `id`.
+ */
+export const sprintIssues = (lists: PlanLists | undefined, id: number) => {
+  const list = lists && sprintLists(lists).find((each) => each.sprint.id === id)
+  if (list === undefined) return 0
+  return list.unlisted === null ? null : list.items.length + list.unlisted
+}
 
 /** The id `previewSection` gives a list, which focus returns to after a preview. */
 export const planSectionId = (list: PlanListId) =>

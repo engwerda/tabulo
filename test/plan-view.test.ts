@@ -46,6 +46,7 @@ import {
   resolvePlace,
   sprintDraftErrors,
   sprintFailedNotice,
+  sprintIssues,
   sprintListId,
   sprintProgress,
   startsLater,
@@ -202,6 +203,34 @@ describe("planLists", () => {
     )
     expect(numbers(lists.backlog)).toEqual([8, 9])
     expect(numbers(lists.fresh)).toEqual([11, 12])
+  })
+})
+
+describe("sprintIssues", () => {
+  const sprint: Sprint = {
+    id: 4,
+    board: "default",
+    name: "Sprint 4",
+    startsOn: "2026-12-01",
+    endsOn: "2026-12-14",
+    state: "planned",
+    version: 1,
+  }
+  const plan = { ...planOf([item(1, planned("a1", { sprint: 4 }))]), sprints: [sprint] }
+
+  it("counts the issues the plan lists in the sprint and those it leaves out", () => {
+    expect(sprintIssues(planLists({ ...plan, unlisted: { 4: 2 } }), 4)).toBe(3)
+    expect(sprintIssues(planLists({ ...plan, items: [], unlisted: { 4: 0 } }), 4)).toBe(0)
+  })
+
+  it("cannot count them while the plan leaves the sprint's count out", () => {
+    expect(planLists(plan).planned[0]?.unlisted).toBeNull()
+    expect(sprintIssues(planLists(plan), 4)).toBeNull()
+  })
+
+  it("counts none of a sprint the page does not list", () => {
+    expect(sprintIssues(planLists(plan), 5)).toBe(0)
+    expect(sprintIssues(undefined, 4)).toBe(0)
   })
 })
 

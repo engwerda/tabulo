@@ -15,6 +15,7 @@ import {
   nextSprintDraft,
   type PlanLists,
   sprintFailedNotice,
+  sprintIssues,
   sprintListId,
   sprintLists,
   startsLater,
@@ -196,12 +197,7 @@ export const useSprintWrites = (
       {deleting !== null && (
         <SprintDeleteDialog
           sprint={deleting}
-          issues={
-            (lists === undefined
-              ? 0
-              : (sprintLists(lists).find((each) => each.sprint.id === deleting.id)?.items.length ??
-                0)) + (plan?.unlisted[deleting.id] ?? 0)
-          }
+          issues={sprintIssues(lists, deleting.id)}
           onDelete={() => {
             const order =
               lists === undefined ? [] : sprintLists(lists).map((each) => each.sprint.id)

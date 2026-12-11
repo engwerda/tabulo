@@ -227,8 +227,8 @@ export const SprintDeleteDialog = ({
   onClose,
 }: {
   readonly sprint: Sprint
-  /** How many issues the sprint holds, listed or not. */
-  readonly issues: number
+  /** How many issues the sprint holds, listed or not; null when the page cannot count them. */
+  readonly issues: number | null
   readonly onDelete: () => void
   readonly onClose: () => void
 }) => {
@@ -258,7 +258,9 @@ export const SprintDeleteDialog = ({
         >
           {issues === 0
             ? "It holds no issues."
-            : `Its ${issues === 1 ? "issue goes" : `${issues} issues go`} back to the backlog, in ${issues === 1 ? "its place" : "their order"}.`}{" "}
+            : issues === null
+              ? "Its issues go back to the backlog, in their place."
+              : `Its ${issues === 1 ? "issue goes" : `${issues} issues go`} back to the backlog, in ${issues === 1 ? "its place" : "their order"}.`}{" "}
           This cannot be undone.
         </p>
       </div>

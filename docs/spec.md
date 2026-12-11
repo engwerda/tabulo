@@ -678,9 +678,11 @@ save, and on New sprint after an add; after a deletion it goes to the heading of
 to New sprint or Open the board when no list is below. A sprint whose issues the plan leaves out, as
 when they closed before the plan's window or their repository is not on the board, says how many. A
 settings save on its way that takes a repository off the board counts the sprint's issues there at
-once; one that puts a repository on the board lists at once, and counts no more, those of its issues
-that another board's read lists, and lists the others only once the plan reads itself again,
-counting them until then. A sprint write goes in turn with the organization's other writes.
+once. One that puts a repository on the board lists at once those of its issues that another
+board's read lists, and the others once the plan reads itself again. The plan counted that
+repository's issues without naming them, so until that read a sprint it counted any issues of shows
+no count of those it leaves out, and its deletion's confirmation says its issues go back to the
+backlog without a number. A sprint write goes in turn with the organization's other writes.
 When the server refuses one, as after someone deleted or changed the sprint, or started another
 sprint of the board, a notice says what happened and the plan shows the sprint as it is now; the
 page never sends the write again. A save, start, or deletion that failed on its way, offline or on a

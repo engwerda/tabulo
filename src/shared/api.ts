@@ -498,7 +498,10 @@ export const Plan = Schema.Struct({
    * its planned and active sprints closed since `closedSince`.
    */
   items: Schema.Array(PlanItem),
-  /** By sprint id: issues of each open sprint that `items` leaves out, never named. */
+  /**
+   * By sprint id: issues of each open sprint that `items` leaves out, never named. The server
+   * answers every sprint of `sprints`; the page leaves out one whose count it cannot know.
+   */
   unlisted: Schema.Record(Schema.String, Schema.Number),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
   /**

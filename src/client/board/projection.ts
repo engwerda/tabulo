@@ -562,39 +562,27 @@ const projectSprint = (projecting: Projecting, write: SprintWrite): boolean => {
 /**
  * `view`, a plan as it shows, with each sprint's `unlisted` as the server will count it where the
  * board's newest settings, as a save on its way or newer settings have them, read other
- * repositories than its own `read`. Each issue the read lists in one of the board's sprints, as the
- * writes on their way leave its plan (`plans`), in a repository the board no longer reads counts.
- * Each issue the view lists of a repository the board reads anew, which the read counted in a
- * sprint as the newest read that lists it has its plan (`shown`), counts no more. An issue of such
- * a repository that no read lists cannot be known until one does, so it stays counted until then.
+ * repositories than its own `read`. The read counted the issues of a repository the board reads
+ * anew without naming them, so the page cannot tell which of them it lists now: a sprint it counted
+ * any issue of leaves `unlisted` until a read under these settings counts them, and one it counted
+ * none of still has none. Each issue the read lists in one of the board's sprints, as the writes on
+ * their way leave its plan (`plans`), in a repository the board no longer reads counts.
  */
 const withUnlistedOff = (
   view: Plan,
   read: Plan,
   plans: ReadonlyMap<string, CardPlan | null>,
-  shown: ReadonlyMap<string, BoardCard>,
 ): Plan => {
   if (view.board === read.board) return view
-  const unlisted = { ...view.unlisted }
-  let changed = false
+  const enters = view.board.repos.some((repo) => readsRepo(view, repo) && !readsRepo(read, repo))
+  const unlisted = enters
+    ? Object.fromEntries(Object.entries(view.unlisted).filter(([, count]) => count === 0))
+    : { ...view.unlisted }
+  let changed = enters
   for (const item of read.items) {
     const sprint = plans.get(item.key)?.sprint
     if (sprint == null || !Object.hasOwn(unlisted, sprint) || readsRepo(view, item.repo)) continue
     unlisted[sprint] = (unlisted[sprint] ?? 0) + 1
-    changed = true
-  }
-  const listed = new Set(read.items.map((item) => item.key))
-  for (const item of view.items) {
-    const sprint = shown.get(item.key)?.plan?.sprint
-    if (
-      sprint == null ||
-      !Object.hasOwn(unlisted, sprint) ||
-      listed.has(item.key) ||
-      readsRepo(read, item.repo)
-    ) {
-      continue
-    }
-    unlisted[sprint] = Math.max(0, (unlisted[sprint] ?? 0) - 1)
     changed = true
   }
   return changed ? { ...view, unlisted } : view
@@ -692,7 +680,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   for (const [id, view] of projecting.lists) {
     const read = reads.plans.get(id)
     if (read !== undefined) {
-      projecting.lists.set(id, withUnlistedOff(view, read.data, plans, shown))
+      projecting.lists.set(id, withUnlistedOff(view, read.data, plans))
     }
   }
   return { boards: projecting.boards, plans: projecting.lists, placedBy: projecting.placedBy }

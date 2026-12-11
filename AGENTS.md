@@ -207,8 +207,11 @@ major version.
   failed, puts the issue there. A sprint write shows on its board's plans where the member made it
   among the writes (`projectSprint`): a new sprint under an id below 0 until the server gives it
   one, and a delete returns the sprint's issues to the backlog on every board and plan, where a drop
-  beside them still rests on the placement that took them to the sprint. The views also say which
-  write on its way,
+  beside them still rests on the placement that took them to the sprint. A plan counts its sprints'
+  issues it leaves out as the server will once a settings save on its way takes a repository off its
+  board, and leaves out the count of a sprint whose issues of a repository the save puts back its
+  read counted, until a read under those settings counts them (`withUnlistedOff`). The views also
+  say which write on its way,
   as the member made it, put each issue in its column and which ranked it there (`placedBy`), which
   a drop rests on (`rests`): a write ranks its issue only where the server does (`givesRank`), so
   one to an end of a list where no other issue is planned leaves the rank to the write before it. A
@@ -285,7 +288,9 @@ major version.
   `landingSlot`, not at the pointer. The dividers are sortable items that collisions and keyboard
   moves skip. A new issue on its way is a card that nothing opens or drags.
 - `src/client/plan/plan-view.ts` owns the Plan page's pure logic: its lists (`planLists`: the
-  board's sprints, the backlog, New, and how many issues are in other boards' sprints), a drop's
+  board's sprints, the backlog, New, and how many issues are in other boards' sprints), how many
+  issues a sprint holds, or null while the page cannot count those it leaves out (`sprintIssues`),
+  a drop's
   place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`), where a drop
   with a neighbour on one side only names the end of its list, since the page hides no issue
   beyond it, the menu's moves to another list (`moveTargets`, `moveEnd`), a sprint's days, days

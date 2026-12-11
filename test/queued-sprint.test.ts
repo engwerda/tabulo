@@ -9,6 +9,7 @@ import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
 import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
 import { orgClient } from "./org-client.ts"
+import { addSprint, session, sprintPlacement } from "./plan-session.ts"
 
 beforeEach(async () => {
   await env.DB.batch([
@@ -87,6 +88,10 @@ const listsOf = (plan: Plan | undefined) => {
     backlog: lists.backlog.map((item) => short(item.key)),
   }
 }
+
+/** Each sprint of the plan with how many of its issues the page says the plan leaves out. */
+const unlistedOf = (plan: Plan | undefined) =>
+  plan && sprintLists(planLists(plan)).map((each) => [each.sprint.name, each.unlisted])
 
 describe("a placement into a sprint on its way", () => {
   it("shows in the sprint at once, and the server puts it there", async () => {
@@ -502,7 +507,7 @@ describe("a sprint on its way", () => {
     expect((await client.fetchPlan("default")).unlisted).toEqual(shown?.unlisted)
   })
 
-  it("counts no more an issue of a repository a settings save on its way puts back, which another board lists", async () => {
+  it("counts an issue of a repository a settings save on its way puts back only once the plan reads itself again", async () => {
     const { client, sprint, ok } = await setUp()
     await ok("/api/plan/place", {
       org: "acme",
@@ -526,12 +531,15 @@ describe("a sprint on its way", () => {
 
     client.saveSettings("default", { repos: ["api", "web"] })
 
-    // The board API lists api#2, so the plan shows it in the sprint, and counts it no more.
+    // The board API lists api#2, so the plan shows it in the sprint, but the read counted acme/api's
+    // issues of the sprint without naming them, so the page cannot count what it leaves out now.
     const shown = client.views().plans.get("default")
     expect(listsOf(shown)?.sprints).toEqual([["Sprint 1", ["api#2"]]])
-    expect(shown?.unlisted).toEqual({ [sprint.id]: 0 })
+    expect(unlistedOf(shown)).toEqual([["Sprint 1", null]])
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect((await client.fetchPlan("default")).unlisted).toEqual(shown?.unlisted)
+    expect(unlistedOf(client.views().plans.get("default"))).toEqual([["Sprint 1", null]])
+    await client.readPlan("default")
+    expect(unlistedOf(client.views().plans.get("default"))).toEqual([["Sprint 1", 0]])
   })
 
   it("waits with the settings saves in the order the member made them", async () => {
@@ -716,5 +724,88 @@ describe("a placement's turn", () => {
       ],
       backlog: ["api#1", "api#3"],
     })
+  })
+})
+
+describe("a sprint's issues the plan leaves out once a repository comes back to its board", () => {
+  /**
+   * ada's client after a saved settings save that took acme/api and acme/secret off the default
+   * board and a read of its plan, with a board that still reads acme/api, and `sprint`, which holds
+   * `inSprint`.
+   */
+  const offAndBack = async (inSprint: ReadonlyArray<[string, number]>) => {
+    const { post, cookies, forgejo } = await session()
+    const sprint = await addSprint(post)
+    for (const [repo, number] of inSprint) {
+      expect((await post("/api/plan/place", sprintPlacement(repo, number, sprint.id))).status).toBe(
+        200,
+      )
+    }
+    const other = await post("/api/boards", { org: "acme", name: "Shared API", repos: ["api"] })
+    const { board } = (await other.json()) as { board: { id: string } }
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readBoard(board.id)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.saveSettings("default", { repos: ["web"] })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    await client.readPlan("default")
+    return { client, sprint }
+  }
+
+  /** The sprint's count as the page says it and the issues the plan lists in it. */
+  const sprintOf = (plan: Plan | undefined, sprint: Sprint) => {
+    const list = plan && sprintLists(planLists(plan)).find((each) => each.sprint.id === sprint.id)
+    return { unlisted: list?.unlisted, listed: list?.items.map((item) => short(item.key)) }
+  }
+
+  it("counts none after a saved move of the repository's issue out of the sprint once the plan reads itself again", async () => {
+    const { client, sprint } = await offAndBack([["api", 1]])
+    expect(sprintOf(client.views().plans.get("default"), sprint)).toEqual({
+      unlisted: 1,
+      listed: [],
+    })
+    client.saveSettings("default", { repos: ["api", "web"] })
+    client.place("default", {
+      key: "acme/api#1",
+      toSprint: null,
+      target: { _tag: "End", end: "bottom" },
+    })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+    expect(sprintOf(client.views().plans.get("default"), sprint)).toEqual({
+      unlisted: null,
+      listed: [],
+    })
+    await client.readPlan("default")
+    const shown = sprintOf(client.views().plans.get("default"), sprint)
+    expect(shown).toEqual({ unlisted: 0, listed: [] })
+    expect(sprintOf(await client.fetchPlan("default"), sprint)).toEqual(shown)
+  })
+
+  it("keeps counting an issue the board still leaves out after a saved move into the sprint once the plan reads itself again", async () => {
+    const { client, sprint } = await offAndBack([["secret", 4]])
+    expect(sprintOf(client.views().plans.get("default"), sprint)).toEqual({
+      unlisted: 1,
+      listed: [],
+    })
+    client.saveSettings("default", { repos: ["api", "web"] })
+    client.place("default", {
+      key: "acme/api#1",
+      toSprint: sprint.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+    expect(sprintOf(client.views().plans.get("default"), sprint)).toEqual({
+      unlisted: null,
+      listed: ["api#1"],
+    })
+    await client.readPlan("default")
+    const shown = sprintOf(client.views().plans.get("default"), sprint)
+    expect(shown).toEqual({ unlisted: 1, listed: ["api#1"] })
+    expect(sprintOf(await client.fetchPlan("default"), sprint)).toEqual(shown)
   })
 })
