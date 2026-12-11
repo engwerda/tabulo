@@ -660,27 +660,25 @@ later placement of the same issue is on its way, which decides where the issue e
 placement takes back an earlier notice that its issue did not move, on whichever board's plan either
 was made.
 
-A placement's Retry sends the placement that failed again, as the member made it: from the list the
-page showed the issue in, to the same place. Only the server knows where the issue is once another
-member may have moved it, so no other list is safe. When the member's placement on its way that put
-the issue in that list failed too, one notice says both, since a later placement of an issue
-silences the notice of the one before it: this one's reason first when the two differ, such as
-"Could not move api#2 to Sprint 2. The plan changed since it was loaded. Its move to Sprint 1 was
-not saved: Forgejo did not answer." When that one got no answer from Tabulo, the notice says it may
-not have been saved after the placement's own reason, such as "Forgejo did not answer. Its move to
-Sprint 1 may not have been saved." When the server refused that one because the member's placement
-before it was not saved, and so on, the notice names the first of them that failed for another
-reason, such as "Could not add api#1 to Sprint C. The plan changed since it was loaded. It was not
-added to Sprint A: Forgejo did not answer."
+A placement's Retry sends the request that failed again: from the list it named, to the same
+place. Only the server knows where the issue is once another member may have moved it, so no other
+list is safe. When the member's placement on its way that put the issue in the list the page showed
+failed too, one notice says both, since a later placement of an issue silences the notice of the
+one before it: this one's reason first when the two differ, such as "Could not move api#2 to
+Sprint 2. The plan changed since it was loaded. Its move to Sprint 1 was not saved: Forgejo did not
+answer." When that one got no answer from Tabulo, the notice says it may not have been saved after
+the placement's own reason, such as "Forgejo did not answer. Its move to Sprint 1 may not have been
+saved." It says so whatever this one failed for, as when the server refused it for its board, its
+closed issue, or a deleted sprint, or the page did not send it beside a write that was not saved,
+such as "It was closed after the plan listed it, so it did not move. Its move to Sprint 1 was not
+saved: Forgejo did not answer." A notice tells only that placement's failure, not those of the
+member's placements before it.
 Retry goes only once Tabulo said the placement was not saved. A placement that got no answer from
 Tabulo, as when a gateway lost the answer, may have been saved, and another member may have moved
 the issue back since, so the server would take it twice: its notice offers no Retry and says the
 move could not be confirmed, such as "Could not confirm the move of api#1. Upstream response lost.
 The plan reads itself again to show where api#1 is now." The server refuses a Retry when the issue
-is in another list than it names, so a placement offers none once Tabulo said the member's placement
-that put the issue in that list was not saved, unless the server refused that one with
-`plan_changed`, having found the issue elsewhere, maybe in that list. The plan reads itself again,
-and the member places the issue from where the page shows it. A placement the server refused with
+is in another list than it names, as once someone else moved it. A placement the server refused with
 `plan_changed` offers no Retry, since it would be refused again, and neither does one refused for
 its board, repository, closed issue, or deleted sprint. A Retry into or out of a sprint that the
 plans no longer list, as once someone deleted it, is not offered, and when the sprint goes after the
@@ -745,32 +743,37 @@ sprint may have them, and that no other add of the member's was saved as, so one
 one add. It shows not at all when the read before the next write already lists one, and it goes
 away when the member adds a sprint with that name and those days again. When the read before it
 lists a sprint with that name and those days that another add of the member's was saved as, it says
-so, such as "Could not confirm a second Overlap sprint. One Overlap sprint is listed. The second add
-may not have been saved: Bad gateway. Add it again if you need another." The next New sprint
-dialog of the board starts from that add's name and days, until the member adds a sprint or
-cancels, or a read of the plan shows that add saved. A notice names the sprint as the page showed
-it when the member made the write, so a deleted sprint keeps its name.
-A placement names the list the page showed its issue in, or for a Retry the list its notice names,
-and the page sends it whatever list the member's writes before it left the issue in. The server
-takes it or refuses it by where the issue and the issues it was dropped beside are when it comes
-(`plan_changed`), so a placement made on top of the member's earlier placement or sprint deletion
-that was not saved changes nothing, and the page keeps no copy of where an issue is. A placement
-whose failure says nothing of whether it was saved reads the boards and plans again before the next
-write, as a sprint write does. The page shows a placement only while it has the issue in the list
-the placement names and no issue around the drop in another list. The server checks only that those
-issues are in the drop's list, so the page finds them among every issue it shows, and a drop beside
-an issue of a repository the board no longer reads still shows. A drop keeps what the page knew of
-the issues it was dropped beside when the member made it, and what the server answered since to the
-writes that put them there. When that is newer than every read the page holds that lists such an
-issue, as once a read under settings without its repository replaced the newest copy the page had,
-the drop shows beside it as the page knew it, and the issue itself shows as those reads have it, or
-nowhere when none lists it. A newer read of the drop's board under the settings the page showed
-then that no longer names the issue's repository and counts more repositories the member cannot
-read, or that of a board whose settings were never saved, which reads every repository the member
-can, says the member lost access to it: the server can no longer read the issue, so the drop shows
-nowhere. Once a write fails, the page no
-longer shows the writes made on top of it, so a Retry or a drop made then goes from where the
-server has the issue.
+so, however many it lists, such as "Could not confirm another Overlap sprint. The plan already lists
+Overlap with these days. This add may not have been saved: Bad gateway. Add it again if you need
+another." The next New sprint dialog of the board starts from that add's name and days, until the
+member adds a sprint or cancels, or a read of the plan shows that add saved. A notice names the
+sprint as the page showed it when the member made the write, so a deleted sprint keeps its name.
+A placement names the list its issue is in when its turn comes: the list the newest read had the
+issue in when the member made the placement, as the member's own placements of the issue and
+deletions of sprints that were on their way then left it. The writes go one at a time, so each of
+them has ended by then. A saved placement put the issue in its list, one that Tabulo said was not
+saved left it where it was, and a saved deletion returned its sprint's issues to the backlog. So a
+placement made on top of the member's earlier placement that was not saved still goes, from where
+the issue is, whether or not the page showed that earlier placement. Only when the page cannot tell
+where the issue is does the placement name the list the page showed it in: after a placement whose
+failure says nothing of whether it was saved, and after a deletion of the issue's sprint that was
+not saved. A Retry sends the request that failed again, from the list it named. The server takes a
+placement or refuses it by where the issue and the issues it was dropped beside are when it comes
+(`plan_changed`), so it refuses one only when someone else moved the issue, when the page could not
+tell, or when an issue around the drop is in another list. A placement whose failure says nothing of
+whether it was saved reads the boards and plans again before the next write, as a sprint write does.
+The page shows a placement only while it has the issue in the list the placement names and no issue
+around the drop in another list. The server checks only that those issues are in the drop's list, so
+the page finds them among every issue it shows, and a drop beside an issue of a repository the board
+no longer reads still shows. A drop keeps what the page knew of the issues it was dropped beside
+when the member made it, and what the server answered since to the writes that put them there. When
+that is newer than every read the page holds that lists such an issue, as once a read under settings
+without its repository replaced the newest copy the page had, the drop shows beside it as the page
+knew it, and the issue itself shows as those reads have it, or nowhere when none lists it. A newer
+read of the drop's board under the settings the page showed then that no longer names the issue's
+repository says the member can no longer read it, so the drop shows nowhere. These rules decide only
+what the page shows while a drop waits, never what a later placement of its issue names. Once a
+write fails, the page shows the placements of its issue made on top of it from where the issue is.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.
