@@ -448,10 +448,10 @@ export type PlaceWrite = {
   /** The settings of its board as the page showed them then (`SeenSettings`). */
   readonly seenOn: SeenSettings | undefined
   /**
-   * The member's last placement of the same issue on its way when the member made this one, when
-   * it put the issue in the list the page showed it in (`fromSprint`). A later placement of an
-   * issue silences the notice of the one before it (`placedAgain`), so when that one failed, this
-   * one's notice says so too (`placementOutcome`). Nothing this one sends comes from it.
+   * The member's last placement of the same issue on its way when the member made this one. A
+   * later placement of an issue silences the notice of the one before it (`placedAgain`), so when
+   * that one failed, this one's notice says so too (`placementOutcome`), whether or not the page
+   * showed it. Nothing this one sends comes from it.
    */
   readonly earlier: PlaceWrite | undefined
 }
@@ -549,7 +549,7 @@ export const madePlacement = (
     rests: restsOn(ahead, placement.placement.target, ["column", "rank"]),
     beside: besideAs(ahead, placement.placement.target),
     seenOn: seenSettings(ahead, placement.board),
-    earlier: last?.placement.toSprint === placement.fromSprint ? last : undefined,
+    earlier: last,
   }
 }
 
@@ -587,6 +587,18 @@ const readSince = (write: PlaceWrite, earlier: PlaceWrite) =>
   write.readAt !== undefined && (earlier.readAt === undefined || write.readAt > earlier.readAt)
 
 /**
+ * The list a placement names as the one its issue is in (`placedFrom`), and the member's writes
+ * before it that left the client unable to tell where the issue is, in the order made (`unsure`):
+ * a placement of the issue or a deletion of a sprint it may be in whose end the client cannot
+ * tell, and such a deletion that was not saved. With any, the list is the one the page showed, and
+ * they say why the server refused it when the issue is in another (`placementOutcome`).
+ */
+export type PlacedList = {
+  readonly list: number | null
+  readonly unsure: ReadonlyArray<PlaceWrite | SprintDelete>
+}
+
+/**
  * The list a placement names as the one its issue is in, when its turn comes: the list the newest
  * read had the issue in when the member made it (`readIn`), as the member's writes on their way
  * then (`before`) left it, by how each `ended`. A placement of the issue that was saved moved it
@@ -595,37 +607,65 @@ const readSince = (write: PlaceWrite, earlier: PlaceWrite) =>
  * ended. A read newer than the one an earlier placement was made with that has the issue in
  * another list than those two shows where someone moved it since that placement was saved, as the
  * server refuses a placement of an issue that is not in the list it names, so the issue stays
- * there. A deletion that was saved returned the issue of its sprint to the backlog. Once the client
- * cannot tell where the issue is, and no placement saved since says so, the placement names the
- * list the page showed the issue in (`fromSprint`), and the server refuses it when the issue is in
- * another: after a placement that may have been saved, and after a deletion of the issue's sprint
- * that was not saved, since the member dragged the issue out of the backlog only that deletion
- * would have returned it to, and the server refused the deletion for a change this placement does
- * not name.
+ * there, unless writes of the member's before that placement that the client cannot place the
+ * issue by may have moved it first. A deletion that was saved returned the issue of its sprint to
+ * the backlog. Once the client cannot tell where the issue is, and no placement saved since says
+ * so, the placement names the list the page showed the issue in (`fromSprint`), and the server
+ * refuses it when the issue is in another: after a placement that may have been saved, and after a
+ * deletion of the issue's sprint that was not saved, since the member dragged the issue out of the
+ * backlog only that deletion would have returned it to, and the server refused the deletion for a
+ * change this placement does not name. It answers the writes that left it so (`PlacedList`).
  */
 export const placedFrom = (
   write: PlaceWrite,
   ended: (earlier: PlaceWrite | SprintDelete) => Ended,
-): number | null => {
-  // Undefined once the client cannot tell.
+): PlacedList => {
+  // Undefined once the client cannot tell, and then the lists the issue may be in.
   let list: number | null | undefined = write.readIn
+  let maybe = new Set<number | null>()
+  let unsure: ReadonlyArray<PlaceWrite | SprintDelete> = []
+  /** The client cannot tell where the issue is since `writes`, which may have put it in `lists`. */
+  const lost = (
+    writes: ReadonlyArray<PlaceWrite | SprintDelete>,
+    lists: ReadonlyArray<number | null>,
+  ) => {
+    if (list !== undefined) maybe = new Set([list])
+    list = undefined
+    for (const each of lists) maybe.add(each)
+    unsure = [...unsure, ...writes]
+  }
   for (const earlier of write.before) {
     const how = ended(earlier)
     if (earlier._tag === "Place") {
       if (how === "notSaved") continue
       const to = earlier.placement.toSprint
-      const since =
-        list !== undefined &&
-        readSince(write, earlier) &&
-        (list === to || list !== placedFrom(earlier, ended))
-      // A newer read has the issue where `earlier` put it, or where someone moved it since.
-      if (since) continue
-      list = how === "saved" ? to : undefined
-    } else if (list === earlier.sprint) {
-      list = how === "saved" ? null : undefined
+      if (list !== undefined && readSince(write, earlier)) {
+        // A newer read has the issue where `earlier` put it.
+        if (list === to) continue
+        const from = placedFrom(earlier, ended)
+        // Or where someone moved it since `earlier` was saved, unless the member's writes before
+        // `earlier` moved it from there first.
+        if (list !== from.list) {
+          if (from.unsure.length > 0) lost(from.unsure, [from.list, to])
+          continue
+        }
+      }
+      if (how === "unknown") lost([earlier], [to])
+      else {
+        list = to
+        maybe = new Set()
+        unsure = []
+      }
+    } else if (list === earlier.sprint || (list === undefined && maybe.has(earlier.sprint))) {
+      if (how !== "saved") lost([earlier], how === "unknown" ? [null] : [])
+      else if (list !== undefined) list = null
+      else {
+        maybe.delete(earlier.sprint)
+        maybe.add(null)
+      }
     }
   }
-  return list === undefined ? write.fromSprint : list
+  return { list: list === undefined ? write.fromSprint : list, unsure }
 }
 
 /** `write` naming the keys new issues got, where it was dropped beside one before it had one. */
@@ -651,7 +691,7 @@ export const sentPlacement = (
     board: write.board,
     repo: shown.repo,
     number: shown.number,
-    fromSprint: placedFrom(write, endedAs(queue)),
+    fromSprint: placedFrom(write, endedAs(queue)).list,
     toSprint: placement.toSprint,
     place: placement.target,
   }
@@ -684,11 +724,22 @@ const notSaved = (error: Error) =>
   error instanceof NeighbourNotSaved || failedRequestAs(error) === "notSaved"
 
 /**
- * The member's placement that put the issue in the list the page showed it in when they made a
- * failed placement (`earlier`), when it failed too, and whether its failure says it was not saved
- * (`notSaved`) or it may have been.
+ * The member's last placement of the issue on its way when they made a failed placement
+ * (`earlier`), when it failed too, and whether its failure says it was not saved (`notSaved`) or
+ * it may have been.
  */
 export type EarlierFailure = FailedPlacement & { readonly notSaved: boolean }
+
+/**
+ * A write of the member's that left the client unable to tell where a placement's issue was
+ * (`PlacedList.unsure`), whether Tabulo said it was not saved (`notSaved`), and why it failed, when
+ * the client still keeps that.
+ */
+export type UnsureWrite = {
+  readonly write: PlaceWrite | SprintDelete
+  readonly notSaved: boolean
+  readonly error: Error | undefined
+}
 
 /**
  * Refusals that a placement's Retry would earn again: the server found the issue or a neighbour in
@@ -703,13 +754,16 @@ const FINAL_REFUSALS: ReadonlySet<string | undefined> = new Set([
 ])
 
 /**
- * What became of a placement that was not saved: why, the member's placement before it that put
- * its issue in the list the page showed it in when that one failed too (`earlier`), which its
- * notice tells as well, and what Retry makes again, as `retryMove` does for a move, or undefined
- * when its notice offers none. This is the one rule for whether it offers Retry.
+ * What became of a placement that was not saved: why, the member's last placement of its issue
+ * before it when that one failed too (`earlier`), whose notice it silenced and so tells as well,
+ * the member's writes before it that left the client unable to tell where the issue was
+ * (`unsure`), which say why the server refused the list it named, and what Retry makes again, as
+ * `retryMove` does for a move, or undefined when its notice offers none. This is the one rule for
+ * whether it offers Retry.
  */
 export type PlacementOutcome = FailedPlacement & {
   readonly earlier: EarlierFailure | undefined
+  readonly unsure: ReadonlyArray<UnsureWrite>
   readonly retry: IssuePlacement | undefined
 }
 
@@ -736,13 +790,21 @@ export const placementOutcome = (
       : { write: write.earlier, error: earlierError, notSaved: notSaved(earlierError) }
   const code = error instanceof RequestFailed ? error.code : undefined
   const { org, board, shown, placement } = savedPlacement(write, queue.created)
+  const ended = endedAs(queue)
+  const named = placedFrom(write, ended)
   return {
     write,
     error,
     earlier,
+    unsure: named.unsure.map((each) => ({
+      write: each,
+      notSaved: ended(each) === "notSaved",
+      error:
+        (each._tag === "Place" ? queue.failed.get(each) : queue.deletions.get(each)) ?? undefined,
+    })),
     retry:
       failedRequestAs(error) === "notSaved" && !FINAL_REFUSALS.has(code)
-        ? { org, board, shown, fromSprint: placedFrom(write, endedAs(queue)), placement }
+        ? { org, board, shown, fromSprint: named.list, placement }
         : undefined,
   }
 }

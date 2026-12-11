@@ -810,7 +810,7 @@ describe("a placement after the member's placement of its issue whose outcome th
       tone: "warning",
       title: { before: "Could not add ", issue: { repo: "api", number: 1 }, after: " to Sprint B" },
       detail:
-        "The plan changed since it was loaded. It may not have been added to Sprint A. The plan reads itself again to show it as it is now.",
+        "It may not have been added to Sprint A. The plan reads itself again to show it as it is now.",
     })
 
     expect(client.retry(onward)).toBeNull()
@@ -1873,5 +1873,169 @@ describe("a placement after the member's placement of its issue was saved, made 
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: a.id, toSprint: c.id })
     expect(await storedList(2)).toBe(c.id)
+  })
+})
+
+describe("the notice of a placement refused after the member's writes before it", () => {
+  const READS_AGAIN = "The plan reads itself again to show it as it is now."
+
+  for (const lost of [false, true]) {
+    it(`${lost ? "tells the move the page could not show, whose answer was lost" : "says nothing once the move the page could not show was saved"}, when the member moved the issue on`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      for (const [repo, number, to] of [
+        ["api", 2, a.id],
+        ["api", 1, null],
+        ["web", 9, null],
+      ] as const) {
+        expect((await post("/api/plan/place", sprintPlacement(repo, number, to))).status).toBe(200)
+      }
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.readPlan("default")
+      const key = "acme/api#2"
+      client.changeSprint("default", b.id, "SprintStart")
+      const drop = client.place("default", {
+        key,
+        toSprint: null,
+        target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+      })
+      // web is archived, and the read after the start, which a gateway failed, leaves web#9 out,
+      // so the page no longer shows the drop beside it, and shows api#2 in Sprint A.
+      Object.assign(forgejo.repo("acme", "web") ?? {}, { archived: true })
+      await client.failAtGateway()
+      const onward = client.place("default", { key, toSprint: b.id, target: BOTTOM })
+      expect(onward.fromSprint).toBe(a.id)
+
+      expect(await client[lost ? "lose" : "step"]()).toMatchObject({
+        status: lost ? "rejected" : "fulfilled",
+      })
+      expect(client.notice(drop)).toBeUndefined()
+      if (!lost) {
+        expect(await client.step()).toMatchObject({ status: "fulfilled" })
+        expect(await storedList(2)).toBe(b.id)
+        return
+      }
+      await refusedOnce(client)
+      expect(client.notice(onward)).toEqual({
+        tone: "warning",
+        title: {
+          before: "Could not move ",
+          issue: { repo: "api", number: 2 },
+          after: " to Sprint B",
+        },
+        detail: `Its move to the backlog may not have been saved. ${READS_AGAIN}`,
+      })
+      expect(await storedList(2)).toBeNull()
+      await showsServer(client)
+    })
+  }
+
+  /**
+   * api#1 in Sprint X. ada moves it into Sprint A, deletes A, and moves it on to C from the backlog
+   * the deletion shows it in. The move and the deletion end as `endings` say; the client knows how
+   * a write ended only once it was saved or Tabulo said it was not.
+   */
+  const ENDINGS = {
+    saved: "step",
+    notSaved: "fail",
+    lostSaved: "lose",
+    gatewayNotSaved: "failAtGateway",
+  } as const
+  type Ending = keyof typeof ENDINGS
+  const MOVE_TO_A = "Its move to Sprint A may not have been saved."
+  const DELETE = {
+    notSaved: "Deleting Sprint A was not saved: Forgejo did not answer.",
+    unknown: "Deleting Sprint A may not have been saved.",
+  }
+  /** What the notice of the move on to C says, by how the move to A and the deletion ended. */
+  const refusals: Partial<Record<`${Ending} ${Ending}`, ReadonlyArray<string>>> = {
+    "saved notSaved": [DELETE.notSaved],
+    "saved gatewayNotSaved": [DELETE.unknown],
+    "lostSaved notSaved": [MOVE_TO_A, DELETE.notSaved],
+    "lostSaved gatewayNotSaved": [MOVE_TO_A, DELETE.unknown],
+    // The plans no longer list the sprint the member deleted.
+    "gatewayNotSaved saved": ["Its move to a sprint may not have been saved."],
+    "gatewayNotSaved notSaved": [MOVE_TO_A, DELETE.notSaved],
+    // The deletion was saved, so the plan no longer lists Sprint A.
+    "gatewayNotSaved lostSaved": [
+      "Its move to a sprint may not have been saved.",
+      "Deleting a sprint may not have been saved.",
+    ],
+    "gatewayNotSaved gatewayNotSaved": [MOVE_TO_A, DELETE.unknown],
+  }
+  for (const moved of Object.keys(ENDINGS) as Array<Ending>) {
+    for (const deleted of Object.keys(ENDINGS) as Array<Ending>) {
+      const told = refusals[`${moved} ${deleted}`]
+      it(`${told === undefined ? "is saved" : "tells the member's writes the client cannot place the issue by"} once the move into the sprint ended ${moved} and its deletion ${deleted}`, async () => {
+        const { post, cookies, forgejo } = await session()
+        const x = await addSprint(post, { name: "Sprint X" })
+        const a = await addSprint(post, { name: "Sprint A" })
+        const c = await addSprint(post, { name: "Sprint C" })
+        expect((await post("/api/plan/place", sprintPlacement("api", 1, x.id))).status).toBe(200)
+        const client = orgClient(
+          tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+          cookies.ada,
+        )
+        await client.readPlan("default")
+        const key = "acme/api#1"
+        client.place("default", { key, toSprint: a.id, target: BOTTOM })
+        client.changeSprint("default", a.id, "SprintDelete")
+        const onward = client.place("default", { key, toSprint: c.id, target: BOTTOM })
+        expect(onward.fromSprint).toBeNull()
+        await client[ENDINGS[moved]]()
+        await client[ENDINGS[deleted]]()
+        const ended = await client.step()
+        if (told === undefined) {
+          expect(ended).toMatchObject({ status: "fulfilled" })
+          expect(await storedList(1)).toBe(c.id)
+        } else {
+          expect(ended).toMatchObject(PLAN_CHANGED)
+          expect(client.notice(onward)).toEqual({
+            tone: "warning",
+            title: {
+              before: "Could not move ",
+              issue: { repo: "api", number: 1 },
+              after: " to Sprint C",
+            },
+            detail: [...told, READS_AGAIN].join(" "),
+          })
+        }
+        await client.readPlan("default")
+        await showsServer(client)
+      })
+    }
+  }
+
+  it("tells a move whose end the client cannot tell and the one after it that was not saved, not that the plan changed", async () => {
+    const { post, cookies, forgejo } = await session()
+    const x = await addSprint(post, { name: "Sprint X" })
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    const c = await addSprint(post, { name: "Sprint C" })
+    expect((await post("/api/plan/place", sprintPlacement("api", 1, x.id))).status).toBe(200)
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    const put = (toSprint: number) =>
+      client.place("default", { key: "acme/api#1", toSprint, target: BOTTOM })
+    put(a.id)
+    put(b.id)
+    const last = put(c.id)
+    await client.failAtGateway()
+    expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+    await refusedOnce(client)
+    expect(client.notice(last)).toEqual({
+      tone: "warning",
+      title: {
+        before: "Could not move ",
+        issue: { repo: "api", number: 1 },
+        after: " to Sprint C",
+      },
+      detail: `Its move to Sprint A may not have been saved. Its move to Sprint B was not saved: Forgejo did not answer. ${READS_AGAIN}`,
+    })
+    expect(await storedList(1)).toBe(x.id)
   })
 })

@@ -500,7 +500,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
       : resolvePlace(madeOn, write.placement, (key) => neighbourOf(projecting, key))
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
   if (place === undefined || item === undefined || item.state === "closed") return
-  if ((item.plan?.sprint ?? null) !== placedFrom(made, projecting.endsAs)) return
+  if ((item.plan?.sprint ?? null) !== placedFrom(made, projecting.endsAs).list) return
   const after = neighbourRanked(projecting, place.afterKey)
   const before = neighbourRanked(projecting, place.beforeKey)
   if (after === undefined || before === undefined) return
