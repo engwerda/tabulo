@@ -743,12 +743,14 @@ takes it or refuses it by where the issue and the issues it was dropped beside a
 (`plan_changed`), so a placement made on top of the member's earlier placement or sprint deletion
 that was not saved changes nothing, and the page keeps no copy of where an issue is. A placement
 whose failure says nothing of whether it was saved reads the boards and plans again before the next
-write, as a sprint write does. The page shows
-a placement only while it has the issue in the list the placement names and the issues around the
-drop where the member saw them. The server checks only that those issues are in the drop's list, so
-the page finds them among every issue it shows, and a drop beside an issue of a repository the board
-no longer reads still shows. Once a write fails, the page no longer shows the writes made on top of
-it, so a Retry or a drop made then goes from where the server has the issue.
+write, as a sprint write does. The page shows a placement only while it has the issue in the list
+the placement names and no issue around the drop in another list. The server checks only that those
+issues are in the drop's list, so the page finds them among every issue it shows, and a drop beside
+an issue of a repository the board no longer reads still shows. When the page shows such an issue
+nowhere, as once a read under settings without its repository replaced the only copy the page had,
+the placement shows beside the other issue, or at the end of the list the drop faced. Once a write
+fails, the page no longer shows the writes made on top of it, so a Retry or a drop made then goes
+from where the server has the issue.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.

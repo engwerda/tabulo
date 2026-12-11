@@ -1,4 +1,5 @@
 import type {
+  BacklogPlace,
   Board,
   BoardCard,
   BoardColumn,
@@ -386,22 +387,42 @@ const placePlan = (
 }
 
 /**
+ * `target` without the neighbours it names that show nowhere, as once a read under settings that
+ * leave out their repository replaced the only copy the page had. The server reads a neighbour
+ * itself and takes it where it is, so the issue shows beside the other, or at the end of the list
+ * the drop faced when neither shows: the top when it named no issue above it, the bottom otherwise.
+ */
+const besideShown = (target: BacklogPlace, shows: (key: string) => boolean): BacklogPlace => {
+  if (target._tag !== "Between") return target
+  const shown = (key: string | null) => (key !== null && shows(key) ? key : null)
+  const afterKey = shown(target.afterKey)
+  const beforeKey = shown(target.beforeKey)
+  if (afterKey === target.afterKey && beforeKey === target.beforeKey) return target
+  return afterKey === null && beforeKey === null
+    ? { _tag: "End", end: target.afterKey === null ? "top" : "bottom" }
+    : { _tag: "Between", afterKey, beforeKey }
+}
+
+/**
  * A placement, with an end of its list as the plan it was made on shows it so far and the
  * neighbours it names as the pages show them, ranked among every plan, and its plan placed on every
  * plan and board as the server's answer will be (`placePlan`). The server checks only that each
  * neighbour is in the list the issue goes to, whatever board reads its repository, so a drop beside
- * an issue of a repository the board no longer reads goes too. `made` is the placement as the
- * member made it, which ranked the issue there. It names the list the issue is in, so one from
- * another list than the issue is in so far on the plan it was made on shows nowhere: the server
- * refuses it, as it refuses one of an issue that is closed so far, which a Retry may still name.
+ * an issue of a repository the board no longer reads goes too, and one beside an issue that shows
+ * nowhere shows beside the other (`besideShown`); one beside an issue shown in another list shows
+ * nowhere, as the server refuses it. `made` is the placement as the member made it, which ranked
+ * the issue there and put it in its list. It names the list the issue is in, so one from another
+ * list than the issue is in so far on the plan it was made on shows nowhere: the server refuses it,
+ * as it refuses one of an issue that is closed so far, which a Retry may still name.
  */
 const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: PlaceWrite) => {
   const { plans, cards, lists } = projecting
   const madeOn = lists.get(write.board)
+  const target = besideShown(write.placement.target, (key) => cards.has(key))
   const place =
     madeOn === undefined
       ? undefined
-      : resolvePlace(madeOn, write.placement, (key) => cards.get(key))
+      : resolvePlace(madeOn, { ...write.placement, target }, (key) => cards.get(key))
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
   if (place === undefined || item === undefined || item.state === "closed") return
   if ((item.plan?.sprint ?? null) !== write.fromSprint) return
