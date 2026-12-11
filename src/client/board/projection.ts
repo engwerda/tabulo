@@ -282,6 +282,7 @@ const placeCard = (
   plans.set(card.key, card.plan)
   cards.set(card.key, card)
   placedBy.set(card.key, {
+    ...before,
     column: write,
     ...(rank === undefined ? {} : { rank }),
   })
@@ -368,13 +369,14 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
 
 /**
  * Puts the plan of `card` on every plan and board as the server's answer will (`placedPlan`,
- * `withCardPlan`), which `by.rank`, when given, ranked, and an earlier write or a read otherwise.
+ * `withCardPlan`), which `by.rank`, when given, ranked, and an earlier write or a read otherwise,
+ * in the list `by.list`, when given, put it in.
  */
 const placePlan = (
   { plans, cards, boards, lists, placedBy }: Projecting,
   card: BoardCard,
   plan: CardPlan | null,
-  by: Pick<PlacedBy, "rank">,
+  by: Pick<PlacedBy, "rank" | "list">,
 ) => {
   placedBy.set(card.key, { ...placedBy.get(card.key), ...by })
   plans.set(card.key, plan)
@@ -393,7 +395,7 @@ const placePlan = (
  * another list than the issue is in so far on the plan it was made on shows nowhere: the server
  * refuses it, as it refuses one of an issue that is closed so far, which a Retry may still name.
  */
-const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWrite) => {
+const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: PlaceWrite) => {
   const { plans, cards, lists } = projecting
   const madeOn = lists.get(write.board)
   const place =
@@ -415,12 +417,10 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: OrgWr
     points: item.plan?.points ?? null,
     epic: item.plan?.epic ?? null,
   }
-  placePlan(
-    projecting,
-    cards.get(item.key) ?? item,
-    plan,
-    givesRank(plans, item.key, named) ? { rank: made } : {},
-  )
+  placePlan(projecting, cards.get(item.key) ?? item, plan, {
+    list: made,
+    ...(givesRank(plans, item.key, named) ? { rank: made } : {}),
+  })
 }
 
 /**
@@ -485,11 +485,11 @@ const withSprints = (plan: Plan, sprints: ReadonlyArray<Sprint>): Plan => ({
  * server's answer will be: a new sprint, planned at version 1 under its id below 0; a rename or
  * redate; a start, unless the plan shows another active sprint; or a delete, which returns the
  * sprint's issues to the backlog on every plan and board, at their ranks, so a plan lists its
- * closed ones no more. A change that names another version than the sprint's so far, or a sprint
+ * closed ones no more, and no placement on its way put them in their list (`PlacedBy`). A change that names another version than the sprint's so far, or a sprint
  * that is not there, changes nothing, as the server refuses it.
  */
 const projectSprint = (projecting: Projecting, write: SprintWrite) => {
-  const { lists, cards, plans } = projecting
+  const { lists, cards, plans, placedBy } = projecting
   const plan = lists.get(write.board)
   if (plan === undefined) return
   if (write._tag === "SprintCreate") {
@@ -530,6 +530,8 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
     const backlog = { ...itemPlan, sprint: null }
     const card = cards.get(key)
     plans.set(key, backlog)
+    const { list: _, ...by } = placedBy.get(key) ?? {}
+    placedBy.set(key, by)
     if (card === undefined) continue
     const returned = { ...card, plan: backlog }
     cards.set(key, returned)
@@ -652,8 +654,8 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     // A drop rests on the write as the member made it, not on the copy that names saved keys.
     if (write._tag === "Move") projectMove(projecting, write, made)
     else if (write._tag === "Create") projectCreate(projecting, write)
-    else if (write._tag === "Place") projectPlacement(projecting, write, made)
-    else projectPoints(projecting, write)
+    else if (write._tag === "Points") projectPoints(projecting, write)
+    else if (made._tag === "Place") projectPlacement(projecting, write, made)
   }
   changeBefore(queue.pending.length)
   for (const [id, view] of projecting.lists) {

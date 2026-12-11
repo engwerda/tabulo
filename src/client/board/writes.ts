@@ -61,11 +61,13 @@ export type OrgQueue = {
  * without one. One to an end of a list where no other issue is planned keeps the issue's rank, so
  * the write before it that gave that rank stays the one that ranked it. A plan lists only open
  * issues, and the move that took the issue out of a closed column, which put it on the plans, set
- * its column too. None when a read put it there.
+ * its column too. The last placement that put the issue in its list, a sprint's or the backlog,
+ * unless a sprint's deletion returned it to the backlog since. None when a read put it there.
  */
 export type PlacedBy = {
   readonly column?: OrgWrite
   readonly rank?: OrgWrite
+  readonly list?: PlaceWrite
 }
 
 /**
@@ -367,11 +369,12 @@ export type PlaceWrite = {
    */
   readonly rests: ReadonlyArray<OrgWrite>
   /**
-   * The member's placements of the same issue on their way when the member made it, in the order
-   * made, which put the issue in the list the page showed it in: none for a Retry, which names the
-   * list its notice names (`placementOutcome`).
+   * The member's placement of the same issue on its way when the member made it that put the issue
+   * in the list it names (`PlacedBy`): none when a read did, and none for a Retry, which names the
+   * list its notice names. Its Retry may go from where that placement found the issue
+   * (`placementOutcome`).
    */
-  readonly earlier: ReadonlyArray<PlaceWrite>
+  readonly fromPlacement: PlaceWrite | undefined
 }
 
 /**
@@ -426,13 +429,7 @@ export const madePlacement = (
   _tag: "Place",
   ...placement,
   rests: restsOn(ahead, placement.placement.target, ["column", "rank"]),
-  earlier:
-    origin === "retry"
-      ? []
-      : ahead.writes.filter(
-          (write): write is PlaceWrite =>
-            write._tag === "Place" && write.placement.key === placement.placement.key,
-        ),
+  fromPlacement: origin === "retry" ? undefined : ahead.placedBy.get(placement.placement.key)?.list,
 })
 
 /** `write` naming the keys new issues got, where it was dropped beside one before it had one. */
@@ -489,37 +486,41 @@ export type FailedPlacement = { readonly write: PlaceWrite; readonly error: Erro
 const notSaved = (error: Error) =>
   error instanceof NeighbourNotSaved || failedRequestAs(error) === "notSaved"
 
+/** Whether the server refused a placement because the issue or a neighbour was not where it named. */
+const planChanged = (error: Error) =>
+  error instanceof RequestFailed && error.code === "plan_changed"
+
 /**
- * The unbroken run of the member's placements of an issue that failed directly before a placement
- * of it, which the page showed the issue where they put it. None of them moved the issue
- * (`NotSaved`), so the server has it where the first of them found it; or one may have
- * (`MaybeSaved`), the first such, since no answer from Tabulo said how it went.
+ * The member's failed placements of an issue that put it in the list a later placement of it named
+ * (`fromPlacement`), each in the list the one after it named, as the page showed it. None of them
+ * was saved and each found the issue where it named, so the server has it where the first of them
+ * found it (`NotSaved`), unless the server refused that first one with `plan_changed`, which found
+ * the issue elsewhere; or the one that put it there may have been saved (`MaybeSaved`), since no
+ * answer from Tabulo said how it went.
  */
 export type FailedRun =
   | { readonly _tag: "NotSaved"; readonly first: FailedPlacement }
   | { readonly _tag: "MaybeSaved"; readonly placement: FailedPlacement }
 
 /**
- * The run of the member's placements of `write`'s issue that failed directly before it, as `failed`
- * says each ended, or undefined when the one directly before it was saved or there is none
- * (`earlier`).
+ * The failed placements that put `write`'s issue in the list it names, each the list of the one
+ * after it, as `failed` says each ended, back to one that was saved or refused with `plan_changed`
+ * or may have been saved; undefined when none did.
  */
 const failedRunBefore = (
   write: PlaceWrite,
   failed: ReadonlyMap<OrgWrite, Error>,
 ): FailedRun | undefined => {
-  const run: Array<FailedPlacement> = []
-  for (const earlier of [...write.earlier].reverse()) {
-    const error = failed.get(earlier)
+  let run: FailedRun | undefined
+  for (let link = write.fromPlacement; link !== undefined; link = link.fromPlacement) {
+    const error = failed.get(link)
     if (error === undefined) break
-    run.unshift({ write: earlier, error })
+    const failure = { write: link, error }
+    if (!notSaved(error)) return run ?? { _tag: "MaybeSaved", placement: failure }
+    if (planChanged(error)) return run ?? { _tag: "NotSaved", first: failure }
+    run = { _tag: "NotSaved", first: failure }
   }
-  const first = run[0]
-  if (first === undefined) return undefined
-  const maybe = run.find(({ error }) => !notSaved(error))
-  return maybe === undefined
-    ? { _tag: "NotSaved", first }
-    : { _tag: "MaybeSaved", placement: maybe }
+  return run
 }
 
 /** Refusals that a placement's Retry would earn again, whatever list it went from. */
@@ -531,10 +532,10 @@ const FINAL_REFUSALS: ReadonlySet<string | undefined> = new Set([
 ])
 
 /**
- * What became of a placement that was not saved: why, the run of the member's placements of its
- * issue that failed directly before it (`run`), and what Retry makes again, as `retryMove` does
- * for a move, or undefined when its notice offers none. This is the one rule for whether it offers
- * Retry and from which list.
+ * What became of a placement that was not saved: why, the member's failed placements of its issue
+ * that put it in the list it named (`run`), and what Retry makes again, as `retryMove` does for a
+ * move, or undefined when its notice offers none. This is the one rule for whether it offers Retry
+ * and from which list.
  */
 export type PlacementOutcome = FailedPlacement & {
   readonly run: FailedRun | undefined
@@ -543,13 +544,16 @@ export type PlacementOutcome = FailedPlacement & {
 
 /**
  * How `failure` ended, with the member's placements of its issue that `failed` before it. When
- * none of the run before it moved the issue (`NotSaved`), Retry goes from the list the first of
- * them named, where the server has the issue. Otherwise it goes as made, from the list the failed
- * placement named, which an earlier placement that may have been saved put the issue in, unless the
- * server refused that with `plan_changed`, which it would do again. A drop beside a write that was
- * not saved, a board or repository that changed, a closed issue, and a deleted sprint offer none.
- * Made as the placement fails, since the queue lets go of the run and the keys new issues got
- * (`created`) once no write is pending.
+ * Tabulo said it was not saved, `plan_changed` included, and the placements that put the issue in
+ * the list it named each found it where they named (`NotSaved`, its first not refused with
+ * `plan_changed`), Retry goes from the list the first of them named, where the server has the
+ * issue. Otherwise it goes as made, from the list the failed placement named: it or the placement
+ * that put the issue there may have been saved, or that placement found the issue elsewhere, as
+ * when someone else moved it. The server refuses it when the issue is not there, and a placement
+ * it refused with `plan_changed` offers none, since it would refuse it again. A drop beside a write
+ * that was not saved, a board or repository that changed, a closed issue, and a deleted sprint
+ * offer none. Made as the placement fails, since the queue lets go of the run and the keys new
+ * issues got (`created`) once no write is pending.
  */
 export const placementOutcome = (
   { write, error }: FailedPlacement,
@@ -561,9 +565,9 @@ export const placementOutcome = (
   const from =
     error instanceof NeighbourNotSaved || FINAL_REFUSALS.has(code)
       ? undefined
-      : run?._tag === "NotSaved"
+      : notSaved(error) && run?._tag === "NotSaved" && !planChanged(run.first.error)
         ? run.first.write
-        : code === "plan_changed"
+        : planChanged(error)
           ? undefined
           : write
   const { org, board, shown, placement } = savedPlacement(write, created)
