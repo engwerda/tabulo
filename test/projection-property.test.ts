@@ -551,6 +551,8 @@ const SPRINT_SEEDS = [
   // that a board's settings took on since its own read, so a move on its way to the top of a column
   // there finds the end the server will, and its issue takes another place in its sprint.
   1572762068,
+  // A board deletion whose 404 refetch, unawaited, landed in the next event's projection.
+  760699936,
 ]
 
 /**
@@ -1854,6 +1856,23 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     }
   }
 
+  /**
+   * Waits for the reads of a board the member deleted to answer 404, which they do at once. The
+   * sync starts them once TanStack Query, in a task of its own, tells it the deletion ended, so
+   * without the wait they land in the next event, which then shows what the deletion changed.
+   */
+  const deletedBoardAnswered = async (board: string) => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const cache = client.queryClient.getQueryCache()
+    const inFlight = () =>
+      [boardQueryKey("acme", board), planQueryKey("acme", board)].flatMap(
+        (queryKey) => cache.find({ queryKey, exact: true, fetchStatus: "fetching" }) ?? [],
+      )
+    for (let reads = inFlight(); reads.length > 0; reads = inFlight()) {
+      await Promise.allSettled(reads.map((read) => read.promise))
+    }
+  }
+
   /** The turn of a settings save or a board deletion, which changes what the board shows. */
   const settingsTurn = async (request: UpdateBoardRequest | DeleteBoardRequest, how: Ending) => {
     const settled = await endAs(how)
@@ -1865,6 +1884,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         : ((settled.reason as RequestFailed).code ?? "failed")
     ended.push(`${"repos" in request ? "settings" : "delete"} ${outcome}`)
     if (!("repos" in request) && settled.status === "fulfilled") {
+      await deletedBoardAnswered(request.board)
       deleted.add(request.board)
       count("delete")
     } else if ("repos" in request) {
