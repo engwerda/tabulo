@@ -8,4 +8,5 @@ export const NO_WRITES: OrgQueue = {
   unplaced: [],
   created: new Map(),
   answers: new Map(),
+  deletions: new Map(),
 }

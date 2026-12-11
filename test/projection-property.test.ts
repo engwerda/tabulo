@@ -59,6 +59,7 @@ import {
   type TurnHooks,
   type ViewId,
 } from "./org-client.ts"
+import { NO_WRITES } from "./org-queue.ts"
 
 // Random boards over random repositories and hidden columns, and a member who makes every kind of
 // write the pages make on them (drops, filtered drops, moves to a column's top, Plan placements,
@@ -669,6 +670,7 @@ type EventKind =
   | "retry offers none"
   | "lost"
   | "kept neighbour"
+  | "list unknown"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -1098,6 +1100,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /** The sprint deletions on their way when each write was made, and those that were not saved. */
   const sprintDeletesAhead = new Map<OrgWrite, ReadonlyArray<SprintWrite>>()
   const sprintDeletesRejected = new Set<SprintWrite>()
+  /**
+   * The issues a placement of the member's left in a list the client could not tell: its request
+   * ended at a gateway, so it may have been saved or not.
+   */
+  const listUnknown = new Set<string>()
   type Offer = {
     readonly board: string
     readonly undo: IssueMove
@@ -1561,13 +1568,41 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const listsDiffer = async (write: OrgWrite) => {
     if (write._tag !== "Place") return false
     const { key, toSprint, target } = write.placement
-    if ((await serverList(key)) !== write.fromSprint) return true
+    const names = sentPlacement(write, orgQueue(client.queryClient, "acme")).fromSprint
+    if ((await serverList(key)) !== names) return true
     if (target._tag !== "Between") return false
     for (const each of [target.afterKey, target.beforeKey]) {
       if (each !== null && (await serverList(saved.get(each) ?? each)) !== toSprint) return true
     }
     return false
   }
+
+  /**
+   * The list the server has a placement's own issue in as its turn comes (`at`), when that is
+   * another list than the placement names.
+   */
+  const ownListElsewhere = async (write: OrgWrite) => {
+    if (write._tag !== "Place") return undefined
+    const at = await serverList(write.placement.key)
+    const names = sentPlacement(write, orgQueue(client.queryClient, "acme")).fromSprint
+    return at === names ? undefined : { at }
+  }
+
+  /**
+   * Whether the client could not tell which list a placement's issue was in as its turn came. No
+   * one else moves an issue to another list here, so only the member's own writes do: a placement
+   * of the issue whose request ended at a gateway, which may have been saved or not; a deletion of
+   * the sprint the server has the issue in (`at`), on its way when the member made the placement,
+   * that was not saved, so the page showed the issue in the backlog it never returned to; and, for
+   * a Retry, which names the list the failed request named, a write that moved the issue since.
+   */
+  const ownListUnknown = (write: PlaceWrite, at: number | null) =>
+    listUnknown.has(write.placement.key) ||
+    (sprintDeletesAhead.get(write) ?? []).some(
+      (each) => sprintDeletesRejected.has(each) && each.sprint === at,
+    ) ||
+    (retryOf.has(write) &&
+      (movedSinceDrop(write, [write.placement.key]) || sprintGoneSinceDrop(write)))
 
   /**
    * Checks a write the client did not send for a neighbour's sake: it was dropped beside an issue
@@ -1907,6 +1942,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const label = `event ${event}: ${write._tag} of ${writtenKey(write)}`
     const afterFailedMove = skipsMove(write)
     const differ = await listsDiffer(write)
+    const ownElsewhere = await ownListElsewhere(write)
     const was =
       write._tag === "Move" && write.origin !== "undo"
         ? await serverPlace(write.board, write.cardMove.key)
@@ -1979,6 +2015,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       if (random(2) === 0) followUps.push(ROLL.retry)
     }
     const reason = settled.status === "rejected" ? settled.reason : undefined
+    if (write._tag === "Place" && reason !== undefined && failedRequestAs(reason) === "unknown") {
+      listUnknown.add(write.placement.key)
+    }
     expect(reason instanceof MoveSkipped, `${label}: skipped`).toBe(afterFailedMove)
     if (reason instanceof NeighbourNotSaved) expectRefusedBeside(write, reason, label)
     // The client sends a placement whatever list the member's writes before it left its issue in,
@@ -2066,6 +2105,16 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         // another list than it has them in (`listsDiffer`).
         count("conflict")
         expect(failure.status, refused).toBe(409)
+        // A placement names the list its issue is in whenever the client can tell: the list a read
+        // had it in, as the member's writes before it left it by how each ended (`placedFrom`).
+        // So the server finds the issue in another list only when the client could not tell.
+        if (ownElsewhere !== undefined && write._tag === "Place") {
+          count("list unknown")
+          expect(
+            ownListUnknown(write, ownElsewhere.at),
+            `${refused}: its issue was in another list than it named, which the client could tell`,
+          ).toBe(true)
+        }
         const named = namedIssues(request)
         expect(
           named.some((key) => placeUnknown(write, key)) ||
@@ -2839,7 +2888,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
               path === "/api/plan/place" ? [body] : [],
             ),
             `event ${event}: Retry of a placement`,
-          ).toContainEqual(sentPlacement(retried, new Map()))
+          ).toContainEqual(sentPlacement(retried, NO_WRITES))
         }
         if (offersNone) {
           count("retry offers none")
@@ -3326,6 +3375,7 @@ describe("the projection of an organization's writes on their way", () => {
       "sprint refused",
       "lost",
       "kept neighbour",
+      "list unknown",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   })

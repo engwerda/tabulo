@@ -30,6 +30,7 @@ import {
   madeCreate,
   madeMove,
   NOTHING_AHEAD,
+  type OrgQueue,
   type OrgWrite,
   type PlaceWrite,
   type PointsWrite,
@@ -730,7 +731,7 @@ describe("what a write sends", () => {
     expectTypeOf(sentMove).parameters.toEqualTypeOf<[MoveWrite, ReadonlyMap<string, string>]>()
     expectTypeOf(sentCreate).parameters.toEqualTypeOf<[CreateWrite]>()
     expectTypeOf(sentPlacement).parameters.toEqualTypeOf<
-      [PlaceWrite, ReadonlyMap<string, string>]
+      [PlaceWrite, Pick<OrgQueue, "created" | "answers" | "failed" | "deletions">]
     >()
     expectTypeOf(sentEstimate).parameters.toEqualTypeOf<[PointsWrite]>()
   })

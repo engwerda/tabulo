@@ -829,7 +829,7 @@ describe("sentPlacement", () => {
       target: { _tag: "End", end: "top" },
     })
 
-    expect(sentPlacement(write, new Map())).toEqual({
+    expect(sentPlacement(write, NO_WRITES)).toEqual({
       org: "acme",
       board: "default",
       repo: "api",
@@ -847,7 +847,9 @@ describe("sentPlacement", () => {
       target: { _tag: "Between", afterKey: "new:1", beforeKey: "acme/api#1" },
     })
 
-    expect(sentPlacement(write, new Map([["new:1", "acme/api#9"]])).place).toEqual({
+    expect(
+      sentPlacement(write, { ...NO_WRITES, created: new Map([["new:1", "acme/api#9"]]) }).place,
+    ).toEqual({
       _tag: "Between",
       afterKey: "acme/api#9",
       beforeKey: "acme/api#1",
@@ -1115,7 +1117,7 @@ describe("sprints on the Plan page", () => {
 
     const shown = queuedPlans(plans, [placeWrite("default", between)]).get("default") as Plan
     expect(numbers(planLists(shown).active?.items ?? [])).toEqual([7, 3, 1])
-    expect(sentPlacement(placeWrite("default", between), new Map())).toMatchObject({
+    expect(sentPlacement(placeWrite("default", between), NO_WRITES)).toMatchObject({
       fromSprint: null,
       toSprint: 1,
       place: { _tag: "Between", afterKey: "acme/api#7", beforeKey: "acme/api#1" },

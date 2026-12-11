@@ -55,7 +55,7 @@ describe("a placement into a sprint on its way", () => {
 })
 
 describe("a placement made after the member's placement of its issue into another list", () => {
-  it("names that list, and is sent and refused once that placement fails", async () => {
+  it("goes from the list its issue is still in once that placement fails, and the server takes it", async () => {
     const { client, sprint } = await setUp()
     // Offline, api#2 goes into the sprint, and then back to the top of the backlog.
     const into = client.place("default", {
@@ -74,32 +74,24 @@ describe("a placement made after the member's placement of its issue into anothe
     })
 
     expect(await client.fail()).toMatchObject({ status: "rejected" })
-    // The page shows api#2 where the server has it, in the backlog, and the move back nowhere.
+    // api#2 never left the backlog, so the move back goes from there and still shows at its top.
     expect(listsOf(client.views().plans.get("default"))).toEqual({
       sprints: [["Sprint 1", []]],
-      backlog: ["api#1", "api#2", "api#3"],
+      backlog: ["api#2", "api#1", "api#3"],
     })
-    await refusedOnce(client)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(client.sent.map(({ body }) => body)).toMatchObject([
-      { number: 2, fromSprint: sprint.id, toSprint: null, place: { _tag: "End", end: "top" } },
+      { number: 2, fromSprint: null, toSprint: null, place: { _tag: "End", end: "top" } },
     ])
     expect(listsOf(client.views().plans.get("default"))).toEqual(
       listsOf(await client.fetchPlan("default")),
     )
+    expect(listsOf(await client.fetchPlan("default"))?.backlog).toEqual(["api#2", "api#1", "api#3"])
+    // The member made the move back on the page that showed api#2 in the sprint.
     expect(into.fromSprint).toBeNull()
     expect(back.fromSprint).toBe(sprint.id)
-    // The move into the sprint says nothing, since the move back decides. The server would refuse
-    // the move back again, so its notice offers no Retry, and the member drags api#2 again from the
-    // backlog, where the page shows it.
+    // The move into the sprint says nothing, since the move back decided.
     expect(client.retry(into)).toBeNull()
-    expect(client.retry(back)).toBeNull()
-    client.place("default", {
-      key: "acme/api#2",
-      toSprint: null,
-      target: { _tag: "End", end: "top" },
-    })
-    expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect(listsOf(await client.fetchPlan("default"))?.backlog).toEqual(["api#2", "api#1", "api#3"])
   })
 
   it("sends every placement after a failed one, and the server takes those from where the issue is", async () => {
@@ -123,8 +115,8 @@ describe("a placement made after the member's placement of its issue into anothe
     place(second.id)
 
     expect(await client.fail()).toMatchObject({ status: "rejected" })
-    // The move back names the sprint, where api#2 never went, so it shows nowhere; the move into
-    // the second sprint names the backlog, where api#2 still is, so it shows.
+    // api#2 never left the backlog, so the move back and the move into the second sprint both go
+    // from there, and both show.
     expect(listsOf(client.views().plans.get("default"))).toEqual({
       sprints: [
         ["Sprint 1", []],
@@ -134,9 +126,13 @@ describe("a placement made after the member's placement of its issue into anothe
     })
     // A later placement of api#2 on its way decides where it ends, so the page offers no Retry.
     expect(client.retry(into)).toBeNull()
-    await refusedOnce(client)
-    expect(client.retry(back)).toBeNull()
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.map(({ body }) => body)).toMatchObject([
+      { number: 2, fromSprint: null, toSprint: null },
+      { number: 2, fromSprint: null, toSprint: second.id },
+    ])
+    expect(back.fromSprint).toBe(sprint.id)
     expect(listsOf(client.views().plans.get("default"))).toEqual(
       listsOf(await client.fetchPlan("default")),
     )
@@ -333,7 +329,7 @@ describe("a sprint on its way", () => {
     })
   })
 
-  it("sends a placement from where a deletion returned its issue, and the server refuses it once the placement before the one into the sprint failed", async () => {
+  it("sends a placement from where a deletion returned its issue, and the server takes it though the placement before the one into the sprint failed", async () => {
     const { client, sprint, ok } = await setUp()
     const sprintNamed = async (name: string) =>
       (
@@ -369,18 +365,27 @@ describe("a sprint on its way", () => {
     client.changeSprint("default", second.id, "SprintDelete")
     place(third.id)
 
+    // api#2 never left Sprint 1, so the move to Sprint 2 goes from there, and the last from the
+    // backlog, where the deletion of Sprint 2 returned it.
     expect(await client.fail()).toMatchObject({ status: "rejected" })
-    await refusedOnce(client)
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    // api#2 never left Sprint 1, so the server refuses the last placement too.
-    await refusedOnce(client)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.map(({ body }) => body)).toMatchObject([
+      { number: 2, fromSprint: sprint.id, toSprint: second.id },
+      { sprint: second.id },
+      { number: 2, fromSprint: null, toSprint: third.id },
+    ])
     expect(listsOf(client.views().plans.get("default"))).toEqual({
       sprints: [
-        ["Sprint 1", ["api#2"]],
-        ["Sprint 3", []],
+        ["Sprint 1", []],
+        ["Sprint 3", ["api#2"]],
       ],
       backlog: ["api#1", "api#3"],
     })
+    expect(listsOf(client.views().plans.get("default"))).toEqual(
+      listsOf(await client.fetchPlan("default")),
+    )
   })
 
   it("sends a move within the backlog made after a deletion returned its issue there", async () => {
@@ -881,7 +886,9 @@ describe("a placement's turn", () => {
 
     expect(await client.fail()).toMatchObject({ status: "rejected" })
     expect(trip.placement.toSprint).toBe(second.id)
-    await refusedOnce(client)
+    // api#2 never reached Sprint 2, so the move back goes from the backlog.
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: null, toSprint: null })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: null, toSprint: sprint.id })
     expect(listsOf(await client.fetchPlan("default"))).toEqual({
@@ -1051,7 +1058,7 @@ describe("a placement's turn after a write whose outcome the client does not kno
     })
   })
 
-  it("sends a placement that names another list than a saved one left its issue in, after a lost one, and the server refuses it", async () => {
+  it("sends a placement from the list a saved one left its issue in, after a lost one and one that failed, and the server takes it", async () => {
     const { client, sprint, ok } = await setUp()
     const { sprint: second } = await ok<{ sprint: Sprint }>("/api/sprints", {
       org: "acme",
@@ -1072,18 +1079,17 @@ describe("a placement's turn after a write whose outcome the client does not kno
     const again = place(sprint.id)
     expect(again.fromSprint).toBeNull()
 
+    // The client cannot tell whether the first was saved, so the second names the list the page
+    // showed. That one was saved and the third was not, so the last goes from Sprint 2.
     expect(await client.lose()).toMatchObject({ status: "rejected" })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: sprint.id, toSprint: second.id })
     expect(await client.fail()).toMatchObject({ status: "rejected" })
-    await refusedOnce(client)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: second.id, toSprint: sprint.id })
     expect(listsOf(client.views().plans.get("default"))).toEqual(
       listsOf(await client.fetchPlan("default")),
     )
-    // The server would refuse it again, so its notice offers no Retry, and the member drags api#2
-    // again from Sprint 2, where the page shows it.
-    expect(client.retry(again)).toBeNull()
-    place(sprint.id)
-    expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(listsOf(await client.fetchPlan("default"))).toEqual({
       sprints: [
         ["Sprint 1", ["api#2"]],
@@ -1093,7 +1099,7 @@ describe("a placement's turn after a write whose outcome the client does not kno
     })
   })
 
-  it("sends a placement once the server refused the member's placement of the issue before it because someone else placed the issue first", async () => {
+  it("sends a placement from the list the member read its issue in once the server refused their placement before it because someone else placed the issue first, and leaves that member's placement", async () => {
     const { post, cookies, forgejo } = await session()
     const a = await addSprint(post, { name: "Sprint A" })
     const b = await addSprint(post, { name: "Sprint B" })
@@ -1117,12 +1123,14 @@ describe("a placement's turn after a write whose outcome the client does not kno
       status: "rejected",
       reason: { status: 409, code: "plan_changed" },
     })
-    expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: a.id, toSprint: b.id })
+    // ada's own placement never put api#1 in Sprint A, so the one after it names the backlog, and
+    // the server refuses it rather than move api#1 on from where grace put it.
+    await refusedOnce(client)
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: null, toSprint: b.id })
     const lists = sprintLists(planLists(await client.fetchPlan("default")))
     expect(lists.map((each) => [each.sprint.name, each.items.map((item) => item.key)])).toEqual([
-      ["Sprint A", []],
-      ["Sprint B", ["acme/api#1"]],
+      ["Sprint A", ["acme/api#1"]],
+      ["Sprint B", []],
     ])
   })
 })

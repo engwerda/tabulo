@@ -62,6 +62,7 @@ import {
   type Ahead,
   type BoardChange,
   type CreateWrite,
+  isSprintDelete,
   type MoveWrite,
   type OrgQueue,
   type OrgWrite,
@@ -69,6 +70,7 @@ import {
   type PointsWrite,
   refusal,
   type SavedAnswer,
+  type SprintDelete,
   type SprintWrite,
   sentCreate,
   sentEstimate,
@@ -326,6 +328,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const unplaced: Array<OrgWrite> = []
   const created = new Map<string, string>()
   const answers = new Map<OrgWrite, SavedAnswer>()
+  const deletions = new Map<SprintDelete, Error | null>()
   const settings = hashKey(settingsMutationKey(org))
   const sprints = hashKey(sprintMutationKey(org))
   for (const { options, state } of queryClient
@@ -340,8 +343,13 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
         after: pending.length,
       })
     }
-    if (status === "pending" && key !== undefined && hashKey(key) === sprints) {
-      changing.push({ _tag: "Sprint", write: write as SprintWrite, after: pending.length })
+    if (key !== undefined && hashKey(key) === sprints) {
+      const sprint = write as SprintWrite
+      if (status === "pending")
+        changing.push({ _tag: "Sprint", write: sprint, after: pending.length })
+      else if (isSprintDelete(sprint) && (status === "success" || error !== null)) {
+        deletions.set(sprint, status === "success" ? null : error)
+      }
     }
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
@@ -352,7 +360,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     if (answer.orderSaved === false) unplaced.push(write)
     if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card.key)
   }
-  return { pending, changing, failed, unplaced, created, answers }
+  return { pending, changing, failed, unplaced, created, answers, deletions }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -415,6 +423,7 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
     settings: new Map(
       [...views.boards, ...views.plans].map(([id, view]) => [id, view.board] as const),
     ),
+    changing: queue.changing,
   }
 }
 
@@ -563,7 +572,7 @@ export const placeWrites = (
     const refused = refusal(write, queue)
     if (refused !== undefined) throw refused
     return readAgainUnlessNotSaved(queryClient, org, reads, () =>
-      sendTo(queryClient, write, () => send(sentPlacement(write, queue.created))),
+      sendTo(queryClient, write, () => send(sentPlacement(write, queue))),
     )
   },
 })
@@ -644,6 +653,7 @@ export const sprintWrites = (
 ) => ({
   mutationKey: sprintMutationKey(org),
   scope: placeScope(org),
+  ...KEPT_WRITES,
   mutationFn: (write: SprintWrite) =>
     readAgainUnlessNotSaved(queryClient, org, reads, () =>
       sendTo(queryClient, write, () => sendSprint(write, sends)),

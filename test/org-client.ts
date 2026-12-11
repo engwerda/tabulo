@@ -387,11 +387,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       if (placedAgain(write, pendingWrites(queryClient, org))) return
       const queue = orgQueue(queryClient, org)
       const listed = sprintListed(queryClient, org)
-      const { retry } = placementFailedNotice(
-        placementOutcome({ write, error }, queue.failed, queue.created, listed),
-        [],
-        listed,
-      )
+      const { retry } = placementFailedNotice(placementOutcome({ write, error }, queue), [], listed)
       if (retry !== undefined) placeRetries.set(write, retry)
     },
   }
@@ -558,7 +554,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       if (again === undefined || retryIntoGoneSprint(again, sprintListed(queryClient, org))) {
         return null
       }
-      return enqueue(placements, madePlacement(again, writesAhead(queryClient, org)))
+      return enqueue(placements, madePlacement(again, writesAhead(queryClient, org), "retry"))
     } else {
       const savedSince = estimateRetries.get(write)
       if (savedSince === undefined) throw new Error(`no Retry of ${writtenKey(write)} was offered`)
