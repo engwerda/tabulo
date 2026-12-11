@@ -137,7 +137,14 @@ const session = async (
   ) =>
     post(
       "/api/plan/place",
-      { org: "acme", board: "default", fromSprint: null, toSprint: null, place: to, ...body },
+      {
+        org: "acme",
+        board: "default",
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint: null,
+        place: to,
+        ...body,
+      },
       cookie,
     )
   const ok = async <A>(response: Response | Promise<Response>) => {
@@ -697,7 +704,7 @@ describe("a request whose place is malformed", () => {
       board: "default",
       repo: "api",
       number: 1,
-      fromSprint: null,
+      from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place,
     })

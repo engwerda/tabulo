@@ -9,6 +9,7 @@ import {
   type PlanIssue,
   planKey,
   toRepoId,
+  UNPLANNED,
 } from "../src/worker/plan-store.ts"
 
 // Every plan read seeks a key or an index and reads only rows for the issues it is given, so D1's
@@ -235,7 +236,7 @@ describe("plansOf", () => {
       ...planned.map((plan) => ["other", plan] as const),
     ]) {
       rank = generateKeyBetween(rank, null)
-      await Effect.runPromise(store.place(org, plan, { from: null, to: null, rank }, "ada"))
+      await Effect.runPromise(store.place(org, plan, { from: [UNPLANNED], to: null, rank }, "ada"))
     }
     const { db, reads } = measured(env.DB)
 

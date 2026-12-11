@@ -14,6 +14,7 @@ import {
   session,
   sprintPlacement,
   sprintRequest,
+  stay,
   storedRows,
 } from "./plan-session.ts"
 
@@ -326,7 +327,10 @@ describe("a plan write that Tabulo fails with its own error of 500 and above", (
     failing = true
 
     const answers = [
-      await post("/api/plan/place", sprintPlacement("api", 1, null, { fromSprint: sprint.id })),
+      await post(
+        "/api/plan/place",
+        sprintPlacement("api", 1, null, { from: [stay(sprint.id, 1)] }),
+      ),
       await post("/api/sprints", sprintRequest({ name: "Sprint 3" })),
       await post("/api/sprints/update", {
         ...sprintRequest({ name: "Renamed" }),

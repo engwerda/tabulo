@@ -31,6 +31,16 @@ export type StoredPlan = {
   readonly listChanges: number
 }
 
+/**
+ * One stay of an issue in a list: a planned or active sprint, or null for the backlog and New, and
+ * how many times the issue had changed lists by then. The list repeats when someone moves the issue
+ * away and back, and the count does not.
+ */
+export type InList = { readonly sprint: SprintId | null; readonly listChanges: number }
+
+/** Where an issue without a plan is: in no sprint, after no change of list. */
+export const UNPLANNED: InList = { sprint: null, listChanges: 0 }
+
 export type SprintState = "planned" | "active" | "closed"
 
 /** A sprint of a board, as stored. */
@@ -57,8 +67,11 @@ export type SprintIssue = PlanIssue & { readonly sprint: SprintId }
 /** Where a placement puts the issue: a planned or active sprint, or null for the backlog. */
 export type Placement = {
   readonly to: SprintId | null
-  /** Where the client showed it: the compare and swap of P6. */
-  readonly from: SprintId | null
+  /**
+   * The stays the writer may have the issue in, the compare and swap of P6: it is placed only
+   * while it is in one of them.
+   */
+  readonly from: ReadonlyArray<InList>
   readonly rank: string
 }
 
@@ -92,8 +105,10 @@ ORDER BY rank DESC LIMIT 1;`,
   "plan-place": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, list_changes,
   updated_at, updated_by)
 SELECT ?1, ?2, ?3, ?4, NULL, ?5, NULL, ?5 IS NOT NULL, ?7, ?8
-WHERE (?6 IS NULL OR EXISTS (SELECT 1 FROM issue_plans
-                             WHERE org = ?1 AND repo_id = ?2 AND number = ?3 AND sprint_id = ?6))
+WHERE (EXISTS (SELECT 1 FROM issue_plans WHERE org = ?1 AND repo_id = ?2 AND number = ?3)
+       OR EXISTS (SELECT 1 FROM json_each(?6) AS seen
+                  WHERE json_extract(seen.value, '$[0]') = 0
+                    AND json_extract(seen.value, '$[1]') IS NULL))
   AND (?5 IS NULL OR (
     EXISTS (SELECT 1 FROM sprints WHERE org = ?1 AND id = ?5 AND state <> 'closed')
     AND (SELECT count(*) FROM issue_plans
@@ -102,11 +117,14 @@ ON CONFLICT (org, repo_id, number) DO UPDATE SET rank = excluded.rank,
   sprint_id = excluded.sprint_id,
   list_changes = issue_plans.list_changes + (issue_plans.sprint_id IS NOT excluded.sprint_id),
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
-WHERE issue_plans.sprint_id IS ?6
-   OR (?6 IS NULL AND EXISTS (SELECT 1 FROM sprints
-                              WHERE sprints.org = issue_plans.org
-                                AND sprints.id = issue_plans.sprint_id
-                                AND sprints.state = 'closed'))
+WHERE EXISTS (SELECT 1 FROM json_each(?6) AS seen
+              WHERE json_extract(seen.value, '$[0]') = issue_plans.list_changes
+                AND (json_extract(seen.value, '$[1]') IS issue_plans.sprint_id
+                     OR (json_extract(seen.value, '$[1]') IS NULL
+                         AND EXISTS (SELECT 1 FROM sprints
+                                     WHERE sprints.org = issue_plans.org
+                                       AND sprints.id = issue_plans.sprint_id
+                                       AND sprints.state = 'closed'))))
 RETURNING rank, sprint_id, points, epic_id, list_changes;`,
   "plan-points": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at,
   updated_by)
@@ -229,9 +247,10 @@ export class PlanStore extends Context.Service<
       updatedBy: string,
     ) => Effect.Effect<void, PlanChanged | PlanNotFound>
     /**
-     * Stores the issue's rank and sprint while it is where `placement.from` says (P6), and
-     * answers its plan. PlanChanged when it is not, or when `placement.to` is closed or gone (P7);
-     * PlanLimitReached when `placement.to` holds 200 other issues (P8).
+     * Stores the issue's rank and sprint while it is in one of the stays `placement.from` names
+     * (P6), counting a change of list, and answers its plan. PlanChanged when it is in none, or
+     * when `placement.to` is closed or gone (P7); PlanLimitReached when `placement.to` holds 200
+     * other issues (P8).
      */
     readonly place: (
       org: string,
@@ -520,7 +539,7 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
               issue.number,
               placement.rank,
               placement.to,
-              placement.from,
+              JSON.stringify(placement.from.map((seen) => [seen.listChanges, seen.sprint])),
               now,
               updatedBy,
             )

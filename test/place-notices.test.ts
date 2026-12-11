@@ -15,8 +15,9 @@ import {
   sentPlacement,
 } from "../src/client/board/writes.ts"
 import { placementFailedNotice, retrySprintGoneNotice } from "../src/client/plan/place-notices.ts"
-import type { PlanItem, Sprint } from "../src/shared/api.ts"
+import { type InList, type PlanItem, planList, type Sprint } from "../src/shared/api.ts"
 import { NO_WRITES } from "./org-queue.ts"
+import { stay } from "./plan-session.ts"
 
 const SPRINTS = [1, 2, 3].map(
   (id): Sprint => ({
@@ -30,8 +31,14 @@ const SPRINTS = [1, 2, 3].map(
   }),
 )
 
-/** api#2 as the member saw it: New, or planned in a sprint or the backlog. */
-const shownIn = (list: number | null | "new"): PlanItem => ({
+/**
+ * api#2 as the member saw it: New, or planned in a sprint or the backlog after `listChanges`
+ * changes of list, by default none in the backlog and one in a sprint.
+ */
+const shownIn = (
+  list: number | null | "new",
+  listChanges = list === null || list === "new" ? 0 : 1,
+): PlanItem => ({
   key: "acme/api#2",
   repo: "api",
   number: 2,
@@ -48,10 +55,7 @@ const shownIn = (list: number | null | "new"): PlanItem => ({
   closedAt: null,
   column: "todo",
   readOnlyReason: null,
-  plan:
-    list === "new"
-      ? null
-      : { rank: "a0", sprint: list, points: null, epic: null, listChanges: list === null ? 0 : 1 },
+  plan: list === "new" ? null : { rank: "a0", sprint: list, points: null, epic: null, listChanges },
 })
 
 /** A deletion of the sprint `sprint` by the member. */
@@ -67,19 +71,15 @@ const deleting = (sprint: number): SprintDelete => ({
 /**
  * The member's placement of api#2 from the list `from`, where the page showed it, to the bottom of
  * `to`, made while the placements `ahead` were on their way, and their deletions of the sprints
- * `deleted`, made before those. The newest read had api#2 in the list the first write on its way
- * went from, or in `from`.
+ * `deleted`, made before those. The newest read had api#2 where the page showed the first write on
+ * its way, or where the page shows it.
  */
 const placing = (
   from: number | null | "new",
   to: number | null,
   ahead: ReadonlyArray<PlaceWrite> = [],
   deleted: ReadonlyArray<SprintDelete> = [],
-  read: number | null | "new" = ahead[0] === undefined
-    ? from
-    : ahead[0].shown.plan === null
-      ? "new"
-      : ahead[0].fromSprint,
+  read: PlanItem = ahead[0]?.shown ?? shownIn(from),
 ): PlaceWrite =>
   madePlacement(
     {
@@ -87,26 +87,34 @@ const placing = (
       board: "default",
       shown: shownIn(from),
       sprints: SPRINTS,
-      fromSprint: from === "new" ? null : from,
+      from: [planList(shownIn(from).plan)],
       placement: { key: "acme/api#2", toSprint: to, target: { _tag: "End", end: "bottom" } },
     },
     {
       ...NOTHING_AHEAD,
       writes: ahead,
       changing: deleted.map((write) => ({ _tag: "Sprint", write, after: 0 })),
-      read: new Map([["acme/api#2", { data: shownIn(read), readAt: 1 }]]),
+      read: new Map([["acme/api#2", { data: read, readAt: 1 }]]),
     },
   )
 
-/** The organization's writes once those of `failed` ended as it says, and `saved` were saved. */
+/**
+ * The organization's writes once those of `failed` ended as it says, and `saved` were saved, each
+ * answered with its issue at the stay it names.
+ */
 const queueWith = (
   failed: ReadonlyArray<readonly [OrgWrite, Error]> = [],
-  saved: ReadonlyArray<PlaceWrite> = [],
+  saved: ReadonlyArray<readonly [PlaceWrite, InList]> = [],
   deletions: ReadonlyArray<readonly [SprintDelete, Error | null]> = [],
 ): OrgQueue => ({
   ...NO_WRITES,
   failed: new Map(failed),
-  answers: new Map(saved.map((write) => [write, { key: write.placement.key, plan: null }])),
+  answers: new Map(
+    saved.map(([write, at]) => [
+      write,
+      { key: write.placement.key, plan: { rank: "a0", points: null, epic: null, ...at } },
+    ]),
+  ),
   deletions: new Map(deletions),
 })
 
@@ -139,8 +147,15 @@ describe("madePlacement", () => {
   })
 })
 
-/** The list `placedFrom` names. */
-const listFrom = (...args: Parameters<typeof placedFrom>) => placedFrom(...args).list
+/** How a placement of the member's ended: saved, with its issue at the stay its answer names. */
+const savedAt = (sprint: number | null, listChanges: number): Ended => ({
+  _tag: "saved",
+  list: stay(sprint, listChanges),
+})
+/** A deletion of a sprint of the member's that was saved. */
+const DELETED: Ended = { _tag: "saved" }
+const NOT_SAVED: Ended = { _tag: "notSaved" }
+const UNKNOWN: Ended = { _tag: "unknown" }
 
 describe("placedFrom", () => {
   // The newest read had api#2 in the backlog; the member moved it to Sprint 1, then to Sprint 2.
@@ -148,221 +163,204 @@ describe("placedFrom", () => {
   const second = placing(1, 2, [first])
   const ends = (how: ReadonlyArray<readonly [PlaceWrite | SprintDelete, Ended]>) => {
     const ended = new Map(how)
-    return (earlier: PlaceWrite | SprintDelete) => ended.get(earlier) ?? "unknown"
+    return (earlier: PlaceWrite | SprintDelete) => ended.get(earlier) ?? UNKNOWN
   }
 
-  it("names the list the page showed the issue in when no write of the member's that may move it was on its way", () => {
-    expect([first.readIn, first.before]).toEqual([null, []])
-    expect(listFrom(first, ends([]))).toBeNull()
-    expect(listFrom(placing(3, 1), ends([]))).toBe(3)
+  it("names the list and count the page showed the issue at when no write of the member's that may move it was on its way", () => {
+    expect([first.from, first.before]).toEqual([[stay(null, 0)], []])
+    expect(placedFrom(first, ends([]))).toEqual([stay(null, 0)])
+    expect(placedFrom(placing(3, 1), ends([]))).toEqual([stay(3, 1)])
   })
 
-  it("names the list the member's placement before it put the issue in once that one was saved, and the list the read had it in once Tabulo said it was not", () => {
-    expect([second.readIn, second.before]).toEqual([null, [first]])
-    expect(listFrom(second, ends([[first, "saved"]]))).toBe(1)
-    expect(listFrom(second, ends([[first, "notSaved"]]))).toBeNull()
+  it("names where the member's placement before it put the issue once that one was saved, and where the read had it once Tabulo said it was not", () => {
+    expect([second.from, second.before]).toEqual([[stay(null, 0)], [first]])
+    expect(placedFrom(second, ends([[first, savedAt(1, 1)]]))).toEqual([stay(1, 1)])
+    expect(placedFrom(second, ends([[first, NOT_SAVED]]))).toEqual([stay(null, 0)])
   })
 
-  it("names the same list whether or not the page showed the placement before it", () => {
+  it("names the same lists whether or not the page showed the placement before it", () => {
     // The page showed api#2 in the backlog still, as when it could not place the first drop.
     const hidden = placing(null, 2, [first])
-    for (const how of ["saved", "notSaved"] as const) {
-      expect(listFrom(hidden, ends([[first, how]]))).toBe(listFrom(second, ends([[first, how]])))
+    for (const how of [savedAt(1, 1), NOT_SAVED, UNKNOWN]) {
+      expect(placedFrom(hidden, ends([[first, how]]))).toEqual(
+        placedFrom(second, ends([[first, how]])),
+      )
     }
   })
 
-  it("names the list the page showed the issue in once the client cannot tell how a placement before it ended", () => {
-    expect(listFrom(second, ends([[first, "unknown"]]))).toBe(1)
-    expect(listFrom(placing(null, 2, [first]), ends([[first, "unknown"]]))).toBeNull()
+  it("names both where a placement before it found the issue and where it put it once the client cannot tell how that one ended", () => {
+    expect(placedFrom(second, ends([[first, UNKNOWN]]))).toEqual([stay(null, 0), stay(1, 1)])
     // A placement saved after it says where the issue is.
     const third = placing(2, 3, [first, second])
     expect(
-      listFrom(
+      placedFrom(
         third,
         ends([
-          [first, "unknown"],
-          [second, "saved"],
+          [first, UNKNOWN],
+          [second, savedAt(2, 2)],
         ]),
       ),
-    ).toBe(2)
-    // One Tabulo said was not saved since left the issue in the list it named, where the page showed
-    // it, with the first saved.
+    ).toEqual([stay(2, 2)])
+    // One Tabulo said was not saved since changed nothing, whatever the server refused it for.
     expect(
-      listFrom(
+      placedFrom(
         third,
         ends([
-          [first, "unknown"],
-          [second, "notSaved"],
+          [first, UNKNOWN],
+          [second, NOT_SAVED],
         ]),
       ),
-    ).toBe(1)
-    // Unless the server refused it because the issue was elsewhere.
-    expect(
-      listFrom(
-        third,
-        ends([
-          [first, "unknown"],
-          [second, "planChanged"],
-        ]),
-      ),
-    ).toBe(2)
-    // Or a deletion of the issue's sprint left the client unable to tell, as it names the list the
-    // page showed after such a deletion.
+    ).toEqual([stay(null, 0), stay(1, 1)])
+    // A deletion of the issue's sprint that was not saved changed nothing, and one whose end the
+    // client cannot tell may have returned the issue to the backlog.
     // api#2 in Sprint 1, which the member deletes before they move api#2 on from the backlog.
     const gone = deleting(1)
-    const after = placing(null, 2, [], [gone], 1)
-    const onward = placing(2, 3, [after], [gone], 1)
+    const after = placing(null, 2, [], [gone], shownIn(1))
+    const onward = placing(2, 3, [after], [gone], shownIn(1))
     expect([after.before, onward.before]).toEqual([[gone], [gone, after]])
-    for (const how of ["unknown", "notSaved"] as const) {
-      expect(
-        listFrom(
-          onward,
-          ends([
-            [gone, how],
-            [after, "notSaved"],
-          ]),
-        ),
-      ).toBe(2)
-    }
+    expect(
+      placedFrom(
+        onward,
+        ends([
+          [gone, NOT_SAVED],
+          [after, NOT_SAVED],
+        ]),
+      ),
+    ).toEqual([stay(1, 1)])
+    expect(
+      placedFrom(
+        onward,
+        ends([
+          [gone, UNKNOWN],
+          [after, NOT_SAVED],
+        ]),
+      ),
+    ).toEqual([stay(1, 1), stay(null, 2)])
   })
 
-  it("keeps the list a read newer than the member's placement before it shows, unless it shows the issue where that one took it from", () => {
+  it("keeps where a read newer than the member's placement before it has the issue, unless it has the issue where that one took it from", () => {
     // A read that landed after the member moved api#2 into Sprint 1 from the backlog. The page
     // shows the first while it waits only when the read has api#2 where the first went from.
-    const readSince = (list: number | null) =>
+    const fromNewerRead = (list: number | null, listChanges: number) =>
       madePlacement(
-        { ...first, shown: shownIn(list ?? 1), fromSprint: list ?? 1, placement: second.placement },
+        {
+          ...first,
+          shown: shownIn(list ?? 1),
+          from: [stay(list ?? 1, 1)],
+          placement: second.placement,
+        },
         {
           ...NOTHING_AHEAD,
           writes: [first],
-          read: new Map([["acme/api#2", { data: shownIn(list), readAt: 2 }]]),
+          read: new Map([["acme/api#2", { data: shownIn(list, listChanges), readAt: 2 }]]),
         },
       )
     // Someone moved the issue to Sprint 3 after the first was saved, or the server would have
     // refused the first.
-    for (const how of ["saved", "unknown", "notSaved"] as const) {
-      expect(listFrom(readSince(3), ends([[first, how]]))).toBe(3)
+    for (const how of [savedAt(1, 1), UNKNOWN, NOT_SAVED]) {
+      expect(placedFrom(fromNewerRead(3, 2), ends([[first, how]]))).toEqual([stay(3, 2)])
     }
     // The read shows the issue where the first put it.
-    for (const how of ["saved", "unknown", "notSaved"] as const) {
-      expect(listFrom(readSince(1), ends([[first, how]]))).toBe(1)
+    for (const how of [savedAt(1, 1), UNKNOWN, NOT_SAVED]) {
+      expect(placedFrom(fromNewerRead(1, 1), ends([[first, how]]))).toEqual([stay(1, 1)])
     }
     // The read shows it where the first took it from, which it may have been before the save.
-    expect(listFrom(readSince(null), ends([[first, "saved"]]))).toBe(1)
-    expect(listFrom(readSince(null), ends([[first, "notSaved"]]))).toBeNull()
-    expect(listFrom(readSince(null), ends([[first, "unknown"]]))).toBe(1)
+    expect(placedFrom(fromNewerRead(null, 0), ends([[first, savedAt(1, 1)]]))).toEqual([stay(1, 1)])
+    expect(placedFrom(fromNewerRead(null, 0), ends([[first, NOT_SAVED]]))).toEqual([stay(null, 0)])
+    expect(placedFrom(fromNewerRead(null, 0), ends([[first, UNKNOWN]]))).toEqual([
+      stay(null, 0),
+      stay(1, 1),
+    ])
+    // Or after someone moved it back there since the save, which the count tells apart.
+    expect(placedFrom(fromNewerRead(null, 2), ends([[first, savedAt(1, 1)]]))).toEqual([
+      stay(null, 2),
+    ])
   })
 
   it("follows a chain of placements by how each ended", () => {
     const third = placing(2, 3, [first, second])
     const from = (one: Ended, two: Ended) =>
-      listFrom(
+      placedFrom(
         third,
         ends([
           [first, one],
           [second, two],
         ]),
       )
-    expect(from("saved", "saved")).toBe(2)
-    expect(from("saved", "notSaved")).toBe(1)
-    expect(from("notSaved", "saved")).toBe(2)
-    expect(from("notSaved", "notSaved")).toBeNull()
+    expect(from(savedAt(1, 1), savedAt(2, 2))).toEqual([stay(2, 2)])
+    expect(from(savedAt(1, 1), NOT_SAVED)).toEqual([stay(1, 1)])
+    expect(from(NOT_SAVED, savedAt(2, 1))).toEqual([stay(2, 1)])
+    expect(from(NOT_SAVED, NOT_SAVED)).toEqual([stay(null, 0)])
+    expect(from(savedAt(1, 1), UNKNOWN)).toEqual([stay(1, 1), stay(2, 2)])
+    expect(from(UNKNOWN, UNKNOWN)).toEqual([stay(null, 0), stay(1, 1), stay(2, 1), stay(2, 2)])
   })
 
-  it("names the backlog once the member's deletion of the sprint the issue was left in was saved, and the list the page showed once it was not", () => {
+  it("returns the issue to the backlog one change of list later once the member's deletion of its sprint was saved, and leaves it where it was once it was not, whatever the page showed", () => {
     const gone = deleting(1)
     // The page showed api#2 in the backlog, where the deletion on its way returned it.
-    const after = placing(null, 2, [first], [], null)
+    const after = placing(null, 2, [first], [], shownIn(null))
     const returned: PlaceWrite = { ...after, before: [first, gone] }
-    const from = (one: Ended, two: Ended) =>
-      listFrom(
-        returned,
-        ends([
-          [first, one],
-          [gone, two],
-        ]),
-      )
-    expect(from("saved", "saved")).toBeNull()
-    expect(from("notSaved", "saved")).toBeNull()
-    expect(from("notSaved", "notSaved")).toBeNull()
-    // The issue is still in Sprint 1, where the page did not show it when the member dragged it, so
-    // the list the page showed decides, and the server refuses the placement.
-    const shown: PlaceWrite = { ...returned, fromSprint: 3 }
-    const shownFrom = (how: Ended | undefined) =>
-      listFrom(
-        shown,
-        ends(
-          how === undefined
-            ? [[first, "saved"]]
-            : [
-                [first, "saved"],
-                [gone, how],
-              ],
-        ),
-      )
-    expect(shownFrom("saved")).toBeNull()
-    expect(shownFrom("notSaved")).toBe(3)
-    // The client cannot tell whether Sprint 1 is gone.
-    expect(shownFrom("unknown")).toBe(3)
-    expect(shownFrom(undefined)).toBe(3)
+    // Or in Sprint 3, as a read may have had it.
+    const shown: PlaceWrite = { ...returned, shown: shownIn(3) }
+    for (const write of [returned, shown]) {
+      const from = (one: Ended, two?: Ended) =>
+        placedFrom(
+          write,
+          ends(
+            two === undefined
+              ? [[first, one]]
+              : [
+                  [first, one],
+                  [gone, two],
+                ],
+          ),
+        )
+      expect(from(savedAt(1, 1), DELETED)).toEqual([stay(null, 2)])
+      expect(from(NOT_SAVED, DELETED)).toEqual([stay(null, 0)])
+      expect(from(NOT_SAVED, NOT_SAVED)).toEqual([stay(null, 0)])
+      expect(from(savedAt(1, 1), NOT_SAVED)).toEqual([stay(1, 1)])
+      // The client cannot tell whether Sprint 1 is gone.
+      expect(from(savedAt(1, 1), UNKNOWN)).toEqual([stay(1, 1), stay(null, 2)])
+      expect(from(savedAt(1, 1))).toEqual([stay(1, 1), stay(null, 2)])
+    }
     // A deletion of another sprint than the issue is in changes nothing.
-    expect(listFrom({ ...second, before: [first, deleting(3)] }, ends([[first, "saved"]]))).toBe(1)
+    for (const how of [DELETED, NOT_SAVED, UNKNOWN]) {
+      const other = deleting(3)
+      expect(
+        placedFrom(
+          { ...second, before: [first, other] },
+          ends([
+            [first, savedAt(1, 1)],
+            [other, how],
+          ]),
+        ),
+      ).toEqual([stay(1, 1)])
+    }
   })
 
-  it("answers the member's writes that left it unable to tell where the issue is, until a placement saved since says so", () => {
-    const third = placing(2, 3, [first, second])
-    const unsure = (
-      write: PlaceWrite,
-      how: ReadonlyArray<readonly [PlaceWrite | SprintDelete, Ended]>,
-    ) => placedFrom(write, ends(how)).unsure
-    expect(unsure(second, [[first, "saved"]])).toEqual([])
-    expect(unsure(second, [[first, "notSaved"]])).toEqual([])
-    expect(unsure(second, [[first, "unknown"]])).toEqual([first])
-    expect(
-      unsure(third, [
-        [first, "unknown"],
-        [second, "saved"],
-      ]),
-    ).toEqual([])
-    expect(
-      unsure(third, [
-        [first, "unknown"],
-        [second, "unknown"],
-      ]),
-    ).toEqual([first, second])
-    // A deletion of the sprint the issue may be in, and not of another.
-    for (const [sprint, told] of [
+  it("names the backlog a deletion of a sprint may have returned the issue to only from the sprint the issue may be in", () => {
+    for (const [sprint, returns] of [
       [1, true],
       [3, false],
     ] as const) {
       const gone = deleting(sprint)
       const after: PlaceWrite = { ...second, before: [first, gone] }
-      expect(
-        unsure(after, [
-          [first, "unknown"],
-          [gone, "notSaved"],
-        ]),
-      ).toEqual(told ? [first, gone] : [first])
-      expect(
-        unsure(after, [
-          [first, "unknown"],
-          [gone, "unknown"],
-        ]),
-      ).toEqual(told ? [first, gone] : [first])
-      expect(
-        unsure(after, [
-          [first, "unknown"],
-          [gone, "saved"],
-        ]),
-      ).toEqual([first])
+      const from = (deleted: Ended) =>
+        placedFrom(
+          after,
+          ends([
+            [first, UNKNOWN],
+            [gone, deleted],
+          ]),
+        )
+      expect(from(NOT_SAVED)).toEqual([stay(null, 0), stay(1, 1)])
+      expect(from(UNKNOWN)).toEqual(
+        returns ? [stay(null, 0), stay(1, 1), stay(null, 2)] : [stay(null, 0), stay(1, 1)],
+      )
+      expect(from(DELETED)).toEqual(
+        returns ? [stay(null, 0), stay(null, 2)] : [stay(null, 0), stay(1, 1)],
+      )
     }
-    const gone = deleting(1)
-    expect(
-      unsure({ ...second, before: [first, gone] }, [
-        [first, "saved"],
-        [gone, "notSaved"],
-      ]),
-    ).toEqual([gone])
   })
 
   it("orders the member's deletions among their placements as they made them", () => {
@@ -373,7 +371,7 @@ describe("placedFrom", () => {
         board: "default",
         shown: shownIn(null),
         sprints: SPRINTS,
-        fromSprint: null,
+        from: [stay(null, 0)],
         placement: { key: "acme/api#2", toSprint: 2, target: { _tag: "End", end: "bottom" } },
       },
       {
@@ -387,19 +385,18 @@ describe("placedFrom", () => {
     expect(placing(null, 2, [first], [gone]).before).toEqual([gone, first])
   })
 
-  it("takes a Retry from the list it names, whatever writes are on their way", () => {
+  it("takes a Retry from the lists it names, whatever writes are on their way", () => {
     const retry = madePlacement(
-      { ...second, fromSprint: 3 },
+      { ...second, from: [stay(3, 1), stay(null, 2)] },
       { ...NOTHING_AHEAD, writes: [first] },
       "retry",
     )
     expect(retry.before).toEqual([])
-    expect(listFrom(retry, ends([[first, "saved"]]))).toBe(3)
+    expect(placedFrom(retry, ends([[first, savedAt(1, 1)]]))).toEqual([stay(3, 1), stay(null, 2)])
   })
 
   it("reads how a write ended from the queue", () => {
     const gone = deleting(1)
-    const refused = new RequestFailed("The plan changed since it was loaded", 409, "plan_changed")
     const ended = endedAs(
       queueWith(
         [
@@ -410,22 +407,26 @@ describe("placedFrom", () => {
         [[gone, sprintGone]],
       ),
     )
-    expect([ended(first), ended(second), ended(gone)]).toEqual(["notSaved", "unknown", "saved"])
-    expect(endedAs(queueWith([], [first], [[gone, null]]))(first)).toBe("saved")
-    expect(endedAs(queueWith([], [], [[gone, null]]))(gone)).toBe("saved")
-    expect(endedAs(queueWith([], [], [[gone, refused]]))(gone)).toBe("notSaved")
-    expect(endedAs(queueWith([], [], [[gone, gateway]]))(gone)).toBe("unknown")
-    // Only the worker's 404 says the sprint is gone; a gateway's 502 may carry any code.
+    expect([ended(first), ended(second), ended(gone)]).toEqual([NOT_SAVED, UNKNOWN, DELETED])
+    expect(endedAs(queueWith([], [[first, stay(1, 1)]], [[gone, null]]))(first)).toEqual(
+      savedAt(1, 1),
+    )
+    expect(endedAs(queueWith([], [], [[gone, null]]))(gone)).toEqual(DELETED)
+    expect(endedAs(queueWith([], [], [[gone, planChanged]]))(gone)).toEqual(NOT_SAVED)
+    expect(endedAs(queueWith([], [], [[gone, gateway]]))(gone)).toEqual(UNKNOWN)
+    // A placement the server refused, whatever for, changed nothing.
+    expect(endedAs(queueWith([[first, planChanged]]))(first)).toEqual(NOT_SAVED)
+    // Only the worker's 404 says the sprint is gone; a gateway's 502 may carry any code, and a 403
+    // refused the deletion.
     const gatewayCoded = new RequestFailed("Bad gateway", 502, "sprint_not_found")
-    expect(endedAs(queueWith([], [], [[gone, gatewayCoded]]))(gone)).toBe("unknown")
-    expect(endedAs(queueWith([[first, new NeighbourNotSaved(second, "failed")]]))(first)).toBe(
-      "notSaved",
+    expect(endedAs(queueWith([], [], [[gone, gatewayCoded]]))(gone)).toEqual(UNKNOWN)
+    const forbidden = new RequestFailed("Forbidden", 403, "sprint_not_found")
+    expect(endedAs(queueWith([], [], [[gone, forbidden]]))(gone)).toEqual(NOT_SAVED)
+    expect(endedAs(queueWith([[first, new NeighbourNotSaved(second, "failed")]]))(first)).toEqual(
+      NOT_SAVED,
     )
     // A write the client keeps no end of may have been saved.
-    expect([endedAs(queueWith())(first), endedAs(queueWith())(gone)]).toEqual([
-      "unknown",
-      "unknown",
-    ])
+    expect([endedAs(queueWith())(first), endedAs(queueWith())(gone)]).toEqual([UNKNOWN, UNKNOWN])
   })
 })
 
@@ -460,18 +461,17 @@ describe("placementOutcome", () => {
     }
   })
 
-  it("retries from the list the issue stayed in once Tabulo said the placement before it was not saved", () => {
+  it("retries from where the issue stayed once Tabulo said the placement before it was not saved, from where that one may have put it too once the client cannot tell, and from where it put it once it was saved", () => {
     for (const firstError of [forgejo, full, planChanged, neighbour]) {
-      expect(outcomeOf(forgejo, firstError).retry?.fromSprint).toBeNull()
+      expect(outcomeOf(forgejo, firstError).retry?.from).toEqual([stay(null, 0)])
     }
-    // The first may have been saved, so the request named the list the page showed.
     for (const firstError of [undefined, offline, gateway]) {
-      expect(outcomeOf(forgejo, firstError).retry?.fromSprint).toBe(1)
+      expect(outcomeOf(forgejo, firstError).retry?.from).toEqual([stay(null, 0), stay(1, 1)])
     }
     expect(
-      placementOutcome({ write: failing, error: forgejo }, queueWith([], [first])).retry
-        ?.fromSprint,
-    ).toBe(1)
+      placementOutcome({ write: failing, error: forgejo }, queueWith([], [[first, stay(1, 1)]]))
+        .retry?.from,
+    ).toEqual([stay(1, 1)])
   })
 
   it("tells the failure of the member's placement that put the issue in the list the page showed, and whether Tabulo said it was not saved", () => {
@@ -533,8 +533,16 @@ describe("placementFailedNotice", () => {
     )
   const issue = { repo: "api", number: 2 }
   const title = { before: "Could not move ", issue, after: " to Sprint 2" }
-  const asShown = expect.objectContaining({ fromSprint: 1, placement: failing.placement })
-  const fromBacklog = expect.objectContaining({ fromSprint: null, placement: failing.placement })
+  // The first may have been saved, so the request named both where it found the issue and where
+  // it put it.
+  const fromBoth = expect.objectContaining({
+    from: [stay(null, 0), stay(1, 1)],
+    placement: failing.placement,
+  })
+  const fromBacklog = expect.objectContaining({
+    from: [stay(null, 0)],
+    placement: failing.placement,
+  })
   const readsAgain = "The plan reads itself again to show it as it is now."
   const showsWhere = "The plan reads itself again to show where api#2 is now."
 
@@ -561,9 +569,10 @@ describe("placementFailedNotice", () => {
     })
   })
 
-  it("says the member's writes that left it unable to tell where the issue was when the server refused the list it named, not that the plan changed", () => {
+  it("says the plan changed when the server refused the lists it named after the member's writes whose end the client cannot tell, and tells only the placement before it", () => {
     const gone = deleting(1)
     const after: PlaceWrite = { ...placing(null, 2, [first]), before: [first, gone] }
+    // It named every list those writes may have left the issue in, so someone else moved it.
     const refused = (deleted: Error | null, firstError?: Error) =>
       placementFailedNotice(
         placementOutcome(
@@ -571,24 +580,26 @@ describe("placementFailedNotice", () => {
           {
             ...queueWith(
               firstError === undefined ? [] : [[first, firstError]],
-              firstError === undefined ? [first] : [],
+              firstError === undefined ? [[first, stay(1, 1)]] : [],
             ),
             deletions: new Map([[gone, deleted]]),
           },
         ),
         SPRINTS,
         listed,
-      ).detail
-    expect(refused(forgejo)).toBe(
-      `Deleting Sprint 1 was not saved: Forgejo did not answer. ${readsAgain}`,
-    )
-    expect(refused(gateway)).toBe(`Deleting Sprint 1 may not have been saved. ${readsAgain}`)
-    expect(
-      refused(new RequestFailed("The plan changed since it was loaded", 409, "plan_changed")),
-    ).toBe(`Deleting Sprint 1 was not saved: Someone changed it meanwhile. ${readsAgain}`)
-    expect(refused(forgejo, gateway)).toBe(
-      `Its move to Sprint 1 may not have been saved. Deleting Sprint 1 was not saved: Forgejo did not answer. ${readsAgain}`,
-    )
+      )
+    for (const deleted of [forgejo, gateway, planChanged]) {
+      expect(refused(deleted)).toEqual({
+        tone: "warning",
+        title: "The plan changed before the move could be saved",
+        detail: `api#2 did not move. ${readsAgain}`,
+      })
+    }
+    expect(refused(forgejo, gateway)).toEqual({
+      tone: "warning",
+      title,
+      detail: `The plan changed since it was loaded. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
+    })
     // The placement before it was refused for the same reason this one was.
     const second = placing(1, 2, [first])
     const third = placing(2, 3, [first, second])
@@ -602,7 +613,7 @@ describe("placementFailedNotice", () => {
     expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not move ", issue, after: " to Sprint 3" },
-      detail: `Its move to Sprint 1 may not have been saved. Its move to Sprint 2 was not saved. ${readsAgain}`,
+      detail: `Its move to Sprint 2 was not saved: The plan changed since it was loaded. ${readsAgain}`,
     })
   })
 
@@ -630,19 +641,19 @@ describe("placementFailedNotice", () => {
     })
   })
 
-  it("says the placement before it may not have been saved, with its own reason, and Retry from the list the page showed", () => {
+  it("says the placement before it may not have been saved, with its own reason, and Retry from where that one may have left the issue", () => {
     expect(notice(forgejo, gateway)).toEqual({
       tone: "error",
       title,
       detail: "Forgejo did not answer. Its move to Sprint 1 may not have been saved.",
-      retry: asShown,
+      retry: fromBoth,
     })
-    // The server refused it as sent, which it would do again, since the client could not tell
-    // where the issue was, not since someone changed the plan.
+    // The server refused it though it named both lists the first may have left the issue in, so
+    // someone else changed the plan.
     expect(notice(planChanged, offline)).toEqual({
       tone: "warning",
       title,
-      detail: `Its move to Sprint 1 may not have been saved. ${readsAgain}`,
+      detail: `The plan changed since it was loaded. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
     })
     const added = placing("new", 1)
     const outcome = placementOutcome(
@@ -653,7 +664,7 @@ describe("placementFailedNotice", () => {
       tone: "error",
       title: { before: "Could not add ", issue, after: " to Sprint 2" },
       detail: "Forgejo did not answer. It may not have been added to Sprint 1.",
-      retry: expect.objectContaining({ fromSprint: 1 }),
+      retry: expect.objectContaining({ from: [stay(null, 0), stay(1, 1)] }),
     })
   })
 
@@ -729,7 +740,7 @@ describe("placementFailedNotice", () => {
         tone: "error",
         title: { before: "Could not move ", issue, after: "" },
         detail: `${error.message}.`,
-        retry: asShown,
+        retry: fromBoth,
       })
     }
   })
@@ -747,7 +758,7 @@ describe("placementFailedNotice", () => {
     expect(placementFailedNotice(outcome, renamed, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not move ", issue, after: " to Sprint Three" },
-      detail: `Its move to Sprint 1 may not have been saved. ${readsAgain}`,
+      detail: `The plan changed since it was loaded. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
     })
   })
 
@@ -765,9 +776,22 @@ describe("placementFailedNotice", () => {
       title: { before: "Could not move ", issue, after: " to Sprint 2" },
       detail: `Forgejo did not answer. Its move to Sprint 1 may not have been saved. ${gone}`,
     })
+    // Out of a sprint gone since: every list it names is that sprint.
     const withoutOne = SPRINTS.filter((each) => each.id !== 1)
-    expect(notice(forgejo, undefined, withoutOne)).not.toHaveProperty("retry")
-    expect(notice(forgejo, gateway, withoutOne)).not.toHaveProperty("retry")
+    const outOfOne = placementFailedNotice(
+      placementOutcome({ write: failing, error: forgejo }, queueWith([], [[first, stay(1, 1)]])),
+      withoutOne,
+      (sprint: number) => withoutOne.some((each) => each.id === sprint),
+    )
+    expect(outOfOne).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: "" },
+      detail: `Forgejo did not answer. ${gone}`,
+    })
+    // Not when it may be in a list that is still there: the first may not have been saved.
+    for (const firstError of [undefined, gateway]) {
+      expect(notice(forgejo, firstError, withoutOne)).toHaveProperty("retry", fromBoth)
+    }
   })
 
   it("says a sprint deleted since sent nothing when the member chooses Retry", () => {

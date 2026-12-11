@@ -181,7 +181,7 @@ const placeWrite = (
       placement,
       shown: item(Number(placement.key.split("#")[1]), null),
       sprints: [],
-      fromSprint: null,
+      from: [{ sprint: null, listChanges: 0 }],
     },
     {
       ...NOTHING_AHEAD,
@@ -689,7 +689,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         board: "default",
         shown: item(2, planned("a3")),
         sprints: [],
-        fromSprint: null,
+        from: [{ sprint: null, listChanges: 0 }],
         placement: {
           key: "acme/api#2",
           toSprint: 7,
@@ -838,7 +838,7 @@ describe("sentPlacement", () => {
       board: "default",
       repo: "api",
       number: 3,
-      fromSprint: null,
+      from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "End", end: "top" },
     })
@@ -1122,7 +1122,7 @@ describe("sprints on the Plan page", () => {
     const shown = queuedPlans(plans, [placeWrite("default", between)]).get("default") as Plan
     expect(numbers(planLists(shown).active?.items ?? [])).toEqual([7, 3, 1])
     expect(sentPlacement(placeWrite("default", between), NO_WRITES)).toMatchObject({
-      fromSprint: null,
+      from: [{ sprint: null, listChanges: 0 }],
       toSprint: 1,
       place: { _tag: "Between", afterKey: "acme/api#7", beforeKey: "acme/api#1" },
     })

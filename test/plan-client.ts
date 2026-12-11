@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers"
 import { expect } from "vitest"
+import type { PlaceWrite } from "../src/client/board/writes.ts"
 import { planLists, sprintLists } from "../src/client/plan/plan-view.ts"
 import type { Plan, PlanResult, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -7,6 +8,7 @@ import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
 import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
 import { type OrgClient, orgClient } from "./org-client.ts"
+import { readStays } from "./plan-session.ts"
 
 // The organization the tests of the Plan page's queued writes share, and how they read its plan.
 
@@ -53,7 +55,7 @@ export const setUp = async () => {
       board: "default",
       repo: "api",
       number,
-      fromSprint: null,
+      from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "End", end: "bottom" },
     })
@@ -75,10 +77,13 @@ export const setUp = async () => {
   }, cookie)
   await client.readBoard("default")
   await client.readPlan("default")
-  return { client, sprint, ok, requests, reading }
+  return { client, sprint, ok, requests, reading, readNow: readStays(forgejo) }
 }
 
 export const short = (key: string) => key.replace("acme/", "")
+
+/** The list the page showed a placement's issue in as the member made it: a sprint, or null. */
+export const shownIn = (write: PlaceWrite) => write.shown.plan?.sprint ?? null
 
 /** Every plan D1 stores, in a stable order. */
 export const planRows = async () =>

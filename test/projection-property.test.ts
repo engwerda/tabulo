@@ -47,6 +47,7 @@ import type {
   Sprint,
   UpdateBoardRequest,
 } from "../src/shared/api.ts"
+import { planList as stayOf } from "../src/shared/api.ts"
 import { compareCardOrder, compareRanks } from "../src/shared/card-order.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeIssue } from "./fake-forgejo.ts"
@@ -1022,7 +1023,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             board,
             repo: item.repo,
             number: item.number,
-            fromSprint: null,
+            from: [stayOf(item.plan)],
             toSprint: sprint.id,
             place: { _tag: "End", end: "bottom" },
           })
@@ -1446,7 +1447,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     (sprintDeletesAhead.get(write) ?? []).some(
       (each) =>
         !sprintDeletesRejected.has(each) &&
-        (each.sprint === write.placement.toSprint || each.sprint === write.fromSprint),
+        (each.sprint === write.placement.toSprint ||
+          write.from.every((list) => list.sprint === each.sprint)),
     )
 
   /**
@@ -1647,17 +1649,35 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return row?.sprint_id ?? null
   }
 
+  /** The list the server has `key` in, with its count of list changes (`InList`). */
+  const serverInList = async (key: string) => {
+    const [, repo = "", number = ""] = /^acme\/(.+)#(\d+)$/.exec(key) ?? []
+    const row = await env.DB.prepare(
+      "SELECT sprint_id, list_changes FROM issue_plans WHERE org = 'acme' AND repo_id = ? AND number = ?",
+    )
+      .bind(forgejo.issue("acme", repo, Number(number))?.repository.id ?? 0, Number(number))
+      .first<{ readonly sprint_id: number | null; readonly list_changes: number }>()
+    return { sprint: row?.sprint_id ?? null, listChanges: row?.list_changes ?? 0 }
+  }
+
+  /** Whether the server has a placement's issue in one of the lists it names, at that count. */
+  const namesServerList = async (write: PlaceWrite) => {
+    const at = await serverInList(write.placement.key)
+    return sentPlacement(write, orgQueue(client.queryClient, "acme")).from.some(
+      (list) => list.sprint === at.sprint && list.listChanges === at.listChanges,
+    )
+  }
+
   /**
-   * Whether the server has a placement's issue in another list than the one it names as its turn
-   * comes, or an issue it was dropped beside in another list than the one it goes to, as after the
-   * member's earlier placement of either, or deletion of a sprint, was not saved. The client sends
-   * it all the same, and the server refuses it and changes nothing.
+   * Whether the server has a placement's issue at none of the stays it names as its turn comes, as
+   * after someone else moved it, or an issue it was dropped beside in another list than the one it
+   * goes to, as after the member's earlier placement of that one, or deletion of a sprint, was not
+   * saved. The client sends it all the same, and the server refuses it and changes nothing.
    */
   const listsDiffer = async (write: OrgWrite) => {
     if (write._tag !== "Place") return false
-    const { key, toSprint, target } = write.placement
-    const names = sentPlacement(write, orgQueue(client.queryClient, "acme")).fromSprint
-    if ((await serverList(key)) !== names) return true
+    const { toSprint, target } = write.placement
+    if (!(await namesServerList(write))) return true
     if (target._tag !== "Between") return false
     for (const each of [target.afterKey, target.beforeKey]) {
       if (each !== null && (await serverList(saved.get(each) ?? each)) !== toSprint) return true
@@ -1665,68 +1685,20 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return false
   }
 
-  /**
-   * The list the server has a placement's own issue in as its turn comes (`at`), when that is
-   * another list than the placement names.
-   */
-  const ownListElsewhere = async (write: OrgWrite) => {
-    if (write._tag !== "Place") return undefined
-    const at = await serverList(write.placement.key)
-    const names = sentPlacement(write, orgQueue(client.queryClient, "acme")).fromSprint
-    return at === names ? undefined : { at }
-  }
+  /** Whether the server has a placement's own issue at none of the stays it names as its turn comes. */
+  const ownListElsewhere = async (write: OrgWrite) =>
+    write._tag === "Place" && !(await namesServerList(write))
 
   /**
-   * Whether the newest read the member had when they made `write` showed its issue in the list that
-   * an earlier placement of theirs, on its way then, took it from, and someone else moved the issue
-   * after the server saved that one: the read may have come before that save, so the client takes
-   * the issue to be where that placement put it, and cannot tell that someone moved it back.
+   * Whether someone else moved a placement's issue where its request could not name it: after the
+   * newest read the pages held when the member made the placement, or after they made it. A
+   * placement names every list the member's own writes can have left its issue in, each at its
+   * count of list changes, so none of those writes excuses a refusal, however it ended. A Retry
+   * names the stays the failed request named, so a write that moved the issue since, or a deletion
+   * of the sprint it was dropped in, excuses one too.
    */
-  const readMayPredateSave = (write: PlaceWrite) => {
-    const { key } = write.placement
-    return (aheadOf.get(write) ?? []).some((earlier) => {
-      const out =
-        earlier._tag === "Place" && earlier.placement.key === key
-          ? placedOut.get(earlier)
-          : undefined
-      return out !== undefined && out.from === write.readIn && (changedAt.get(key) ?? -1) >= out.at
-    })
-  }
-
-  /**
-   * Whether the client could not tell which list a placement's issue was in as its turn came:
-   * someone else moved the issue after the newest read the pages held when the member made the
-   * placement, or after they made it. A placement names the list as of when it was made, so a
-   * change the pages forgot since, as under the answer to an earlier write of the issue that came
-   * after a read brought the change, leaves it right. Or a write of the member's did: a placement
-   * of the issue whose request ended at a gateway, which may have been saved or not, made before
-   * the read the placement was made from (`readAt`) and with no placement of the issue that the
-   * client knows was saved since, either of which shows the list, or on its way when an earlier
-   * placement of the issue on its way was made, which named its list by how that one ended, and
-   * the client cannot tell whether its read came before that end; a deletion of the sprint the
-   * server has the issue in (`at`), on its way when the member made the placement, that was not
-   * saved, so the page showed the issue in the backlog it never returned to; and, for a Retry,
-   * which names the list the failed request named, a write that moved the issue since.
-   */
-  const ownListUnknown = (write: PlaceWrite, at: number | null) =>
-    readMayPredateSave(write) ||
-    forgottenWhenMade.get(write)?.has(write.placement.key) === true ||
-    (changedAt.get(write.placement.key) ?? -1) >= (madeAt.get(write) ?? event) ||
-    (listUnknown.get(write.placement.key) ?? []).some(
-      (unknown) =>
-        unknown.write !== write &&
-        ((unknown.at > (write.readAt ?? Number.NEGATIVE_INFINITY) &&
-          unknown.at > (placeSavedAt.get(write.placement.key) ?? Number.NEGATIVE_INFINITY)) ||
-          (aheadOf.get(write) ?? []).some(
-            (earlier) =>
-              earlier._tag === "Place" &&
-              earlier.placement.key === write.placement.key &&
-              (aheadOf.get(earlier) ?? []).includes(unknown.write),
-          )),
-    ) ||
-    (sprintDeletesAhead.get(write) ?? []).some(
-      (each) => sprintDeletesRejected.has(each) && each.sprint === at,
-    ) ||
+  const ownListUnknown = (write: PlaceWrite) =>
+    changedFor(write, write.placement.key) ||
     (retryOf.has(write) &&
       (movedSinceDrop(write, [write.placement.key]) || sprintGoneSinceDrop(write)))
 
@@ -2240,13 +2212,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         // another list than it has them in (`listsDiffer`).
         count("conflict")
         expect(failure.status, refused).toBe(409)
-        // A placement names the list its issue is in whenever the client can tell: the list a read
-        // had it in, as the member's writes before it left it by how each ended (`placedFrom`).
-        // So the server finds the issue in another list only when the client could not tell.
-        if (ownElsewhere !== undefined && write._tag === "Place") {
+        // A placement names every stay the member's own writes can have left its issue at
+        // (`placedFrom`), so the server finds the issue at none of them only when someone else
+        // moved it.
+        if (ownElsewhere && write._tag === "Place") {
           count("list unknown")
           expect(
-            ownListUnknown(write, ownElsewhere.at),
+            ownListUnknown(write),
             `${refused}: its issue was in another list than it named, which the client could tell`,
           ).toBe(true)
         }
@@ -2689,7 +2661,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         board: "default",
         repo: item.repo,
         number: item.number,
-        fromSprint: at,
+        from: [stayOf(item.plan)],
         toSprint: to,
         place: { _tag: "End", end: random(2) === 0 ? "top" : "bottom" },
       })
@@ -2712,7 +2684,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         board: "default",
         repo: item.repo,
         number: item.number,
-        fromSprint: null,
+        from: [stayOf(item.plan)],
         toSprint: null,
         place: placeBetween(others[at - 1]?.key ?? null, others[at]?.key ?? null),
       })
@@ -3105,7 +3077,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
               path === "/api/plan/place" ? [body] : [],
             ),
             `event ${event}: Retry of a placement`,
-          ).toContainEqual(sentPlacement(retried, NO_WRITES))
+          ).toContainEqual(expect.objectContaining(sentPlacement(retried, NO_WRITES)))
         }
         if (offersNone) {
           count("retry offers none")
@@ -3443,7 +3415,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     boards
       .reduce((out, id, index) => (index === 0 ? out : out.replaceAll(id, `board-${index}`)), text)
       .replace(
-        /"(toSprint|fromSprint|sprint)":(\d+)/g,
+        /"(toSprint|sprint)":(\d+)/g,
         (whole, field: string, id: string) =>
           `"${field}":${JSON.stringify(sprintNames.get(Number(id)) ?? whole)}`,
       )

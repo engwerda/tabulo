@@ -1,14 +1,17 @@
-import type {
-  Board,
-  BoardCard,
-  BoardColumn,
-  CardPlan,
-  Plan,
-  SavedBoard,
-  Sprint,
-  UpdateBoardRequest,
+import {
+  type Board,
+  type BoardCard,
+  type BoardColumn,
+  type CardPlan,
+  type InList,
+  listMoved,
+  type Plan,
+  planList,
+  type SavedBoard,
+  type Sprint,
+  sameList,
+  type UpdateBoardRequest,
 } from "../../shared/api.ts"
-import { listMoved, planList } from "../../shared/api.ts"
 import { optimisticRank, rankOrder } from "../../shared/card-order.ts"
 import {
   compareSprints,
@@ -312,13 +315,19 @@ type Projecting = {
   readonly lists: Map<string, Plan>
   /** The writes so far that put each issue where it shows. */
   readonly placedBy: Map<string, PlacedBy>
-  /** The placements and deletions of sprints on their way so far that show. */
-  readonly showing: Set<PlaceWrite | SprintDelete>
+  /**
+   * The placements and deletions of sprints on their way so far that show, each as the server will
+   * answer it: saved, a placement with the list it shows its issue in.
+   */
+  readonly showing: Map<PlaceWrite | SprintDelete, Ended>
   /**
    * How the member's write `earlier` ends as the projection has it so far: as it did once it ended,
-   * and for one still on its way, saved when it shows and not saved otherwise.
+   * and for one still on its way, saved as it shows, or unknown when it does not show: a read may
+   * have it saved already, or the server refuses it.
    */
   readonly endsAs: (earlier: PlaceWrite | SprintDelete) => Ended
+  /** The lists each placement so far names (`placedFrom`). */
+  readonly named: Map<PlaceWrite, ReadonlyArray<InList>>
 }
 
 /**
@@ -501,25 +510,28 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
       : resolvePlace(madeOn, write.placement, (key) => neighbourOf(projecting, key))
   const item = madeOn?.items.find((each) => each.key === write.placement.key)
   if (place === undefined || item === undefined || item.state === "closed") return
-  if ((item.plan?.sprint ?? null) !== placedFrom(made, projecting.endsAs).list) return
+  const from = planList(item.plan)
+  const named = placedFrom(made, projecting.endsAs, projecting.named)
+  if (!named.some((list) => sameList(list, from))) return
   const after = neighbourRanked(projecting, place.afterKey)
   const before = neighbourRanked(projecting, place.beforeKey)
   if (after === undefined || before === undefined) return
-  const named = { after, before, at: null }
-  const rank = projectedRank(plans, item.key, named)
+  const beside = { after, before, at: null }
+  const rank = projectedRank(plans, item.key, beside)
   if (rank === undefined) return
+  const to = listMoved(from, write.placement.toSprint)
   const plan = {
     rank,
-    ...listMoved(planList(item.plan), write.placement.toSprint),
+    ...to,
     points: item.plan?.points ?? null,
     epic: item.plan?.epic ?? null,
   }
-  projecting.showing.add(made)
+  projecting.showing.set(made, { _tag: "saved", list: to })
   placePlan(
     projecting,
     cards.get(item.key) ?? item,
     plan,
-    givesRank(plans, item.key, named) ? { rank: made } : {},
+    givesRank(plans, item.key, beside) ? { rank: made } : {},
   )
 }
 
@@ -543,6 +555,7 @@ const projectPoints = (projecting: Projecting, write: PointsWrite) => {
     ...planList(plan),
     points: write.points,
     epic: plan?.epic ?? null,
+    listChanges: plan?.listChanges ?? 0,
   }
   placePlan(projecting, card, points, givesRank(plans, card.key, NOWHERE) ? { rank: write } : {})
 }
@@ -625,7 +638,7 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   }
   const { [known.id]: _, ...unlisted } = plan.unlisted
   lists.set(write.board, { ...withSprints(plan, others), unlisted })
-  projecting.showing.add(write)
+  projecting.showing.set(write, { _tag: "saved" })
   for (const [key, card] of projecting.kept) {
     if (card.plan?.sprint === known.id) {
       projecting.kept.set(key, { ...card, plan: { ...card.plan, ...listMoved(card.plan, null) } })
@@ -751,7 +764,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     ...queue.pending,
     ...queue.changing.flatMap((change) => (change._tag === "Sprint" ? [change.write] : [])),
   ])
-  const showing = new Set<PlaceWrite | SprintDelete>()
+  const showing = new Map<PlaceWrite | SprintDelete, Ended>()
   const ended = endedAs(queue)
   const projecting: Projecting = {
     plans,
@@ -763,7 +776,8 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     placedBy: new Map(),
     showing,
     endsAs: (earlier) =>
-      onTheirWay.has(earlier) ? (showing.has(earlier) ? "saved" : "notSaved") : ended(earlier),
+      onTheirWay.has(earlier) ? (showing.get(earlier) ?? { _tag: "unknown" }) : ended(earlier),
+    named: new Map(),
   }
   let changed = 0
   /** Shows the changes of boards the member made before the first `count` writes, in turn. */

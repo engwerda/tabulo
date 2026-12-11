@@ -14,6 +14,7 @@ import {
   saveDefault,
   session,
   sprintPlacement,
+  stay,
   storedRows,
 } from "./plan-session.ts"
 
@@ -206,7 +207,8 @@ describe("POST /api/plan/place", () => {
   })
 
   it.each([
-    ["a fromSprint the issue is not in", "api", 1, { fromSprint: 3 }],
+    ["a stay the issue is not in", "api", 1, { from: [stay(3, 0)] }],
+    ["the issue's list at a count it does not have", "api", 1, { from: [stay(null, 1)] }],
     [
       "an afterKey of a New issue, which is not in the backlog",
       "api",
@@ -394,7 +396,8 @@ describe("POST /api/plan/place into a sprint", () => {
       sprint,
       list,
       closeIssue,
-      within: { fromSprint: sprint.id, toSprint: sprint.id },
+      // Where an issue placed into the sprint from New is, and stays when it moves within it.
+      within: { from: [stay(sprint.id, 1)], toSprint: sprint.id },
     }
   }
 
@@ -432,11 +435,11 @@ describe("POST /api/plan/place into a sprint", () => {
     counts.push(
       (
         await placed(
-          await place("api", 1, { fromSprint: sprint.id, toSprint: sprint.id, end: "top" }),
+          await place("api", 1, { from: [stay(sprint.id, 1)], toSprint: sprint.id, end: "top" }),
         )
       ).plan,
     )
-    counts.push((await placed(await place("api", 1, { fromSprint: sprint.id }))).plan)
+    counts.push((await placed(await place("api", 1, { from: [stay(sprint.id, 1)] }))).plan)
 
     expect(counts.map(({ sprint, listChanges }) => [sprint, listChanges])).toEqual([
       [null, 0],
@@ -444,6 +447,26 @@ describe("POST /api/plan/place into a sprint", () => {
       [sprint.id, 1],
       [null, 2],
     ])
+  })
+
+  it("answers plan_changed to a placement from the issue's list at the count it had before it left and came back", async () => {
+    const { place, placed, sprint } = await sprinting()
+    await placed(await place("api", 1, { toSprint: sprint.id }))
+    await placed(await place("api", 1, { from: [stay(sprint.id, 1)] }))
+    await placed(await place("api", 1, { from: [stay(null, 2)], toSprint: sprint.id }))
+    const before = await storedRows()
+
+    const stale = await place("api", 1, { from: [stay(sprint.id, 1)] })
+
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({ code: "plan_changed" })
+    expect(await storedRows()).toEqual(before)
+    // Any one of the stays it names that the issue is in places it.
+    const named = [stay(sprint.id, 1), stay(null, 2), stay(sprint.id, 3)]
+    expect((await placed(await place("api", 1, { from: named }))).plan).toMatchObject({
+      sprint: null,
+      listChanges: 4,
+    })
   })
 
   it("returns an issue from its sprint to the place in the backlog the drop names", async () => {
@@ -454,7 +477,7 @@ describe("POST /api/plan/place into a sprint", () => {
 
     await placed(
       await place("api", 1, {
-        fromSprint: sprint.id,
+        from: [stay(sprint.id, 1)],
         afterKey: "acme/api#2",
         beforeKey: "acme/web#9",
       }),
@@ -466,7 +489,7 @@ describe("POST /api/plan/place into a sprint", () => {
 
   it.each([
     ["a sprint deleted since", "api", 1, {}, true],
-    ["an issue of the sprint that fromSprint puts in the backlog", "api", 2, {}, false],
+    ["an issue of the sprint that the placement names in the backlog", "api", 2, {}, false],
     [
       "a neighbour in the backlog, which is not in the sprint",
       "web",

@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers"
 import { expect } from "vitest"
-import type { Plan, Sprint } from "../src/shared/api.ts"
+import type { InList, Plan, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeForgejoFixtures } from "./fake-forgejo.ts"
 import {
@@ -14,6 +14,8 @@ import {
   review,
 } from "./fixtures.ts"
 import { postJson, signIn, tabulo } from "./harness.ts"
+
+type FakeForgejo = ReturnType<typeof createFakeForgejo>
 
 // The organization and sessions the plan tests share: ada and grace are members, grace cannot
 // read acme/secret, and linus is no member.
@@ -75,8 +77,34 @@ export const session = async (
   const get = (path: string, cookie = cookies.ada) => call(path, { headers: { cookie } })
   const post = (path: string, body: unknown, cookie = cookies.ada) =>
     postJson(call, cookie, path, body)
-  return { forgejo, cookies, get, post }
+  return { forgejo, cookies, get, post, readNow: readStays(forgejo) }
 }
+
+/**
+ * The stays a placement of acme's `repo#number` names when the member who sends it read the plan
+ * just now: the one the issue is in, which must be `sprint`, null for the backlog and New.
+ */
+export const readStays =
+  (forgejo: FakeForgejo) =>
+  async (repo: string, number: number, sprint: number | null): Promise<ReadonlyArray<InList>> => {
+    const row = await env.DB.prepare(
+      "SELECT sprint_id, list_changes FROM issue_plans WHERE org = 'acme' AND repo_id = ? AND number = ?",
+    )
+      .bind(forgejo.issue("acme", repo, number)?.repository.id ?? 0, number)
+      .first<{ readonly sprint_id: number | null; readonly list_changes: number }>()
+    const stay = { sprint: row?.sprint_id ?? null, listChanges: row?.list_changes ?? 0 }
+    expect(stay.sprint, `acme/${repo}#${number} is not in ${sprint}`).toBe(sprint)
+    return [stay]
+  }
+
+/** A stay of an issue in a list: a sprint or null, after `listChanges` changes of list. */
+export const stay = (sprint: number | null, listChanges: number): InList => ({
+  sprint,
+  listChanges,
+})
+
+/** What a placement of an issue without a plan names: the backlog, after no change of list. */
+export const FROM_NEW: ReadonlyArray<InList> = [stay(null, 0)]
 
 /** The D1 binding, recording the SQL of each statement prepared on it in `statements`. */
 export const recordingDb = (statements: Array<string>): D1Database =>
@@ -129,7 +157,7 @@ export const backlogPlacement = (repo: string, number: number) => ({
   board: "default",
   repo,
   number,
-  fromSprint: null,
+  from: FROM_NEW,
   toSprint: null,
   place: { _tag: "End", end: "bottom" },
 })

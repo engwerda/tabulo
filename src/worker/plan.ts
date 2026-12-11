@@ -285,8 +285,8 @@ const sprintTakes = (
  * issues the user cannot see keep their places. At an end, it goes before the first or after the
  * last issue of the target list on the board's plan as the server reads it now. A sprint takes
  * only issues of its board's repositories. Every Forgejo read comes before the one D1 write, whose
- * statement refuses an issue that left `fromSprint`, a sprint that closed or went, and a sprint
- * that holds 200 other issues.
+ * statement refuses an issue that is in none of the stays `from` names, a sprint that closed or
+ * went, and a sprint that holds 200 other issues.
  */
 export const placeIssue = (token: AccessToken, login: string, request: PlaceIssueRequest) =>
   Effect.gen(function* () {
@@ -348,7 +348,14 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
     const plan = yield* store.place(
       org,
       target.issue,
-      { from: toSprintId(request.fromSprint), to, rank },
+      {
+        from: request.from.map((seen) => ({
+          sprint: toSprintId(seen.sprint),
+          listChanges: seen.listChanges,
+        })),
+        to,
+        rank,
+      },
       login,
     )
     return { key: target.key, plan: toCardPlan(plan) } satisfies PlanResult

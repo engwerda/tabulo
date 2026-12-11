@@ -49,7 +49,7 @@ const session = async (planned: ReadonlyArray<number>) => {
       board: "default",
       repo: "api",
       number,
-      fromSprint: null,
+      from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "End", end: "bottom" },
     })

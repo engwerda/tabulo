@@ -114,7 +114,7 @@ const session = async (
         board: "default",
         repo: name,
         number: Number(number),
-        fromSprint: null,
+        from: [{ sprint: null, listChanges: 0 }],
         toSprint: null,
         place:
           afterKey === null
@@ -1131,7 +1131,7 @@ describe("a write sent after two reads disagree", () => {
       board: "default",
       repo: "api",
       number: 70,
-      fromSprint: null,
+      from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#66" },
     })
@@ -2229,7 +2229,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
       board: "default",
       repo: "web",
       number: 58,
-      fromSprint: null,
+      from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "Between", afterKey: null, beforeKey: "acme/web#59" },
     })

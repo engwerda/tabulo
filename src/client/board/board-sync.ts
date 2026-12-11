@@ -24,7 +24,7 @@ import type {
   UpdateBoardRequest,
   UpdateSprintRequest,
 } from "../../shared/api.ts"
-import { listMoved } from "../../shared/api.ts"
+import { listMoved, planList } from "../../shared/api.ts"
 import { failedRequestAs, isNotFound, RequestFailed } from "../api.ts"
 import {
   compareSprints,
@@ -205,11 +205,18 @@ export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: Sa
  * the organization.
  */
 export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
+  // A read that counts more list changes of the issue than the answer was made after that save.
+  const older = (cards: ReadonlyArray<BoardCard>) =>
+    cards.some(
+      (card) =>
+        card.key === result.key &&
+        planList(card.plan).listChanges > planList(result.plan).listChanges,
+    )
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    placedPlan(plan, result),
+    older(plan.items) ? plan : placedPlan(plan, result),
   )
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
-    withCardPlan(board, result.key, result.plan),
+    older(board.cards) ? board : withCardPlan(board, result.key, result.plan),
   )
   readAgainInFlight(queryClient, org)
 }

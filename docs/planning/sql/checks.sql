@@ -275,7 +275,7 @@ SELECT '== Plans and placement';
 .parameter set ?3 1
 .parameter set ?4 "'a0'"
 .parameter set ?5 NULL
-.parameter set ?6 NULL
+.parameter set ?6 "'[[0,null]]'"
 .parameter set ?7 4000
 .parameter set ?8 "'ada'"
 .output discard.tmp
@@ -295,7 +295,7 @@ INSERT INTO result SELECT 'P7 a backlog issue placed in a planned sprint joins i
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?4 "'a2'"
 .parameter set ?5 NULL
-.parameter set ?6 NULL
+.parameter set ?6 "'[[0,null]]'"
 .output discard.tmp
 .read statements/plan-place.sql
 .output stdout
@@ -303,7 +303,15 @@ INSERT INTO result SELECT 'P6 a placement that thinks the issue is in the backlo
   sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 2 renamed') AND rank = 'a1'
   FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 1
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?6 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')"
+.parameter set ?6 "'[[1,null]]'"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P6 a placement that names the count the issue has, in another list, leaves it in its sprint',
+  sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 2 renamed') AND rank = 'a1'
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?6 "json_array(json_array(1, (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')))"
 .output discard.tmp
 .read statements/plan-place.sql
 .output stdout
@@ -311,7 +319,7 @@ INSERT INTO result SELECT 'P6 a placement from the wrong sprint changes nothing'
   sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 2 renamed')
   FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 1
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?6 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
+.parameter set ?6 "json_array(json_array(1, (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')))"
 .parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')"
 .output discard.tmp
 .read statements/plan-place.sql
@@ -321,6 +329,7 @@ INSERT INTO result SELECT 'P6 a placement from the sprint it is in moves it to t
   FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 1
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?3 2
+.parameter set ?6 "json_array(json_array(0, (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')))"
 .output discard.tmp
 .read statements/plan-place.sql
 .output stdout
@@ -328,7 +337,7 @@ INSERT INTO result SELECT 'P6 an issue without a plan that the client showed in 
   count(*) = 0 FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 2
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Old')"
-.parameter set ?6 NULL
+.parameter set ?6 "'[[0,null]]'"
 .output discard.tmp
 .read statements/plan-place.sql
 .output stdout
@@ -358,7 +367,7 @@ SELECT 'acme', 12, 9, 'a5', id, 0, 'ada' FROM sprints WHERE org = 'acme' AND nam
 .parameter set ?3 9
 .parameter set ?4 "'a6'"
 .parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
-.parameter set ?6 NULL
+.parameter set ?6 "'[[0,null]]'"
 .parameter set ?7 4100
 .parameter set ?8 "'ada'"
 .output discard.tmp
@@ -382,7 +391,7 @@ SELECT 'acme', 12, 100 + i, 'c' || i, (SELECT id FROM sprints WHERE name = 'Spri
 .parameter set ?3 3
 .parameter set ?4 "'a3'"
 .parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
-.parameter set ?6 NULL
+.parameter set ?6 "'[[0,null]]'"
 .parameter set ?7 4200
 .parameter set ?8 "'ada'"
 .output discard.tmp
@@ -395,7 +404,7 @@ INSERT INTO result SELECT 'P8 a sprint with 200 issues takes no 201st',
 .parameter set ?2 12
 .parameter set ?3 101
 .parameter set ?4 "'c0'"
-.parameter set ?6 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
+.parameter set ?6 "json_array(json_array(0, (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')))"
 .output discard.tmp
 .read statements/plan-place.sql
 .output stdout
@@ -665,7 +674,7 @@ INSERT INTO result SELECT 'S12 a close batch that did not close the sprint leave
 .parameter set ?3 5
 .parameter set ?4 "'e5'"
 .parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3')"
-.parameter set ?6 NULL
+.parameter set ?6 "'[[1,null]]'"
 .parameter set ?7 5100
 .parameter set ?8 "'ada'"
 .output discard.tmp
@@ -1387,7 +1396,7 @@ VALUES ('lc', 'default', 'L1', '2026-12-01', '2026-12-14', 'planned', 1, 0, 'ada
 .parameter set ?3 1
 .parameter set ?4 "'a0'"
 .parameter set ?5 NULL
-.parameter set ?6 NULL
+.parameter set ?6 "'[[0,null]]'"
 .parameter set ?7 9500
 .parameter set ?8 "'ada'"
 .output discard.tmp
@@ -1416,7 +1425,7 @@ INSERT INTO result SELECT 'L a placement from the backlog into a sprint counts o
   AND trim(readfile('placed.tmp'), char(10)) = 'a0|' || ?5 || '|||1'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?4 "'a1'"
-.parameter set ?6 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L1')"
+.parameter set ?6 "json_array(json_array(1, (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L1')))"
 .output discard.tmp
 .read statements/plan-place.sql
 .output stdout
@@ -1440,18 +1449,59 @@ INSERT INTO result SELECT 'L a refused placement counts no list change',
   sprint_id = (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') AND list_changes = 2
   FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?6 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3')"
+.parameter set ?6 "json_array(json_array(2, (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3')))"
 .output discard.tmp
 .read statements/plan-place.sql
 .output stdout
 .parameter set ?5 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3')"
-.parameter set ?6 NULL
+.parameter set ?6 "'[[3,null]]'"
 .output discard.tmp
 .read statements/plan-place.sql
 .output stdout
 INSERT INTO result SELECT 'L an issue moved away and back is in the same list with a higher count',
   sprint_id = ?5 AND list_changes = 4
   FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 NULL
+.parameter set ?6 "json_array(json_array(2, (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3')))"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P6 a placement that names the issue''s list at the count it had before it left and came back changes nothing',
+  sprint_id = (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') AND list_changes = 4
+  AND updated_at = 9500
+  FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3')"
+.parameter set ?6 "json_array(json_array(3, NULL), json_array(4, (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3')))"
+.parameter set ?7 9550
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P6 a placement that names several stays places the issue while it is in any of them',
+  sprint_id = ?5 AND list_changes = 4 AND updated_at = 9550
+  FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 6
+.parameter set ?5 NULL
+.parameter set ?6 "'[[1,null]]'"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+.parameter set ?6 "json_array(json_array(0, (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L1')))"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P6 an issue without a plan gets none from a placement that names another stay than the backlog at no change',
+  count(*) = 0 FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 6
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?6 "'[[2,null],[0,null]]'"
+.output discard.tmp
+.read statements/plan-place.sql
+.output stdout
+INSERT INTO result SELECT 'P6 an issue without a plan gets one from a placement that names the backlog at no change among others',
+  sprint_id IS NULL AND list_changes = 0
+  FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 6
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 .parameter clear
@@ -1507,7 +1557,7 @@ INSERT INTO result SELECT 'L deleting a sprint counts one list change for each o
   (SELECT group_concat(issue) FROM (SELECT number || ':' || coalesce(sprint_id, '-') || ':'
                                              || list_changes AS issue
                                     FROM issue_plans WHERE org = 'lc' ORDER BY number))
-    = '1:' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || ':4,2:-:2,3:-:0'
+    = '1:' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || ':4,2:-:2,3:-:0,6:-:0'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 -- L2 holds 21#4 (open) and 21#5 (closed), written directly; closing it rolls 21#4 over to L3 and

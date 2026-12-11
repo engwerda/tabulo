@@ -52,6 +52,7 @@ import {
   type RankedNeighbour,
   type SprintId,
   type StoredPlan,
+  UNPLANNED,
 } from "./plan-store.ts"
 
 // The board's writes that change the organization's one order: a card move and a new issue, and
@@ -417,9 +418,9 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
 
     // A move never changes the sprint: it places the plan in the one it is in. A placement the
     // statement refuses means the plan changed since it was read, so the answer reads it again.
-    const sprint = current?.sprint ?? null
+    const from = current ?? UNPLANNED
     const saved = yield* Effect.exit(
-      store.place(org, named, { from: sprint, to: sprint, rank }, login).pipe(
+      store.place(org, named, { from: [from], to: from.sprint, rank }, login).pipe(
         Effect.map((plan) => ({ plan, stored: true })),
         Effect.catchTag("PlanChanged", () =>
           Effect.map(store.plansOf(org, [named]), (plans) => ({
@@ -514,7 +515,7 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
           current: null,
         })
         if (rank === undefined) return yield* new PlanChanged()
-        return yield* store.place(org, named, { from: null, to: null, rank }, login)
+        return yield* store.place(org, named, { from: [UNPLANNED], to: null, rank }, login)
       }),
     )
     if (Exit.isFailure(saved)) console.error(`Storing the plan of ${card.key} failed`, saved.cause)

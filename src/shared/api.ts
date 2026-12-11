@@ -122,29 +122,6 @@ export const CardPlan = Schema.Struct({
 })
 export type CardPlan = typeof CardPlan.Type
 
-/**
- * One stay of an issue in a list: an open sprint, or null for the backlog and New, and how many
- * times the issue had changed lists by then, 0 for an issue without a plan.
- */
-export type InList = { readonly sprint: number | null; readonly listChanges: number }
-
-/** The stay a plan has its issue in, or one without a plan in. */
-export const planList = (plan: Pick<CardPlan, "sprint" | "listChanges"> | null): InList => ({
-  sprint: plan?.sprint ?? null,
-  listChanges: plan?.listChanges ?? 0,
-})
-
-/** Whether `a` and `b` are the same stay of an issue in a list. */
-export const sameList = (a: InList, b: InList) =>
-  a.sprint === b.sprint && a.listChanges === b.listChanges
-
-/**
- * Where a write that puts an issue in `toSprint` leaves one in `from`, as the server counts it: in
- * the same stay when that is its list, and otherwise one list change later.
- */
-export const listMoved = (from: InList, toSprint: number | null): InList =>
-  from.sprint === toSprint ? from : { sprint: toSprint, listChanges: from.listChanges + 1 }
-
 export const BoardCard = Schema.Struct({
   /** `owner/repo#number`. */
   key: Schema.String,
@@ -554,6 +531,42 @@ export const Plan = Schema.Struct({
 })
 export type Plan = typeof Plan.Type
 
+/**
+ * One stay of an issue in a list: an open sprint, or null for the backlog and New, and how many
+ * times the issue had changed lists by then, 0 for an issue without a plan.
+ */
+export const InList = Schema.Struct({
+  sprint: Schema.NullOr(PlanId),
+  listChanges: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+})
+export type InList = typeof InList.Type
+
+/** The stay a plan has its issue in, or one without a plan in. */
+export const planList = (plan: Pick<CardPlan, "sprint" | "listChanges"> | null): InList => ({
+  sprint: plan?.sprint ?? null,
+  listChanges: plan?.listChanges ?? 0,
+})
+
+/** Whether `a` and `b` are the same stay of an issue in a list. */
+export const sameList = (a: InList, b: InList) =>
+  a.sprint === b.sprint && a.listChanges === b.listChanges
+
+/**
+ * Where a write that puts an issue in `toSprint` leaves one in `from`, as the server counts it: in
+ * the same stay when that is its list, and otherwise one list change later.
+ */
+export const listMoved = (from: InList, toSprint: number | null): InList =>
+  from.sprint === toSprint ? from : { sprint: toSprint, listChanges: from.listChanges + 1 }
+
+/**
+ * The most stays a placement names. Each write of the member's before it whose end the client
+ * cannot tell, a placement of its issue or a deletion of a sprint, adds at most one stay for each
+ * count of list changes among those named so far, and one count more. So k of them, with nothing
+ * else changing the counts, name at most 1 + k(k+1)/2 stays, and 128 holds k = 15. Past that the
+ * request names those with the most list changes.
+ */
+export const MAX_FROM_LISTS = 128
+
 /** Where a placement puts an issue in its target list: the backlog or a sprint. */
 export const BacklogPlace = Schema.Union([Between, End])
 export type BacklogPlace = typeof BacklogPlace.Type
@@ -562,8 +575,13 @@ export const PlaceIssueRequest = Schema.Struct({
   ...IssueRef,
   /** The board whose plan the placement was made on, which must read the issue's repository. */
   board: Schema.String,
-  /** The open sprint the client showed the issue in, or null for the backlog and New. */
-  fromSprint: Schema.NullOr(PlanId),
+  /**
+   * Every stay the member's own writes can have left the issue in: the one the client's newest
+   * answer about it has, and those its writes since whose end it cannot tell may have moved it to.
+   * The server places the issue only while it is in one of them, so a placement is refused only
+   * once someone else moved the issue.
+   */
+  from: Schema.Array(InList).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_FROM_LISTS)),
   /** The planned or active sprint to put it in, or null for the backlog. */
   toSprint: Schema.NullOr(PlanId),
   place: BacklogPlace,
