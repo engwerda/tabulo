@@ -100,11 +100,11 @@ export type Ahead = {
 }
 
 /**
- * A board's settings as the page showed them when the member made a write on it: the version, the
- * repositories they named, and how many the member could not read. A newer read of the board under
- * that version that names fewer and counts more says the member lost access to a repository.
+ * A board's settings as the page showed them when the member made a write on it: the version and
+ * the repositories they named. A newer read of the board under that version that no longer names
+ * one of them says the member can no longer read it.
  */
-export type SeenSettings = Pick<SavedBoard, "version" | "repos" | "unreadableRepos">
+export type SeenSettings = Pick<SavedBoard, "version" | "repos">
 
 /** No write on its way, as when Undo and the Retries that wait make theirs. */
 export const NOTHING_AHEAD: Ahead = {
@@ -118,7 +118,7 @@ export const NOTHING_AHEAD: Ahead = {
 /** The settings of `board` as `ahead` saw them, which a move or placement made on it keeps. */
 const seenSettings = (ahead: Ahead, board: string): SeenSettings | undefined => {
   const seen = ahead.settings.get(board)
-  return seen && { version: seen.version, repos: seen.repos, unreadableRepos: seen.unreadableRepos }
+  return seen && { version: seen.version, repos: seen.repos }
 }
 
 /**

@@ -137,9 +137,10 @@ type KeptCard = SeenCard & { readonly by: MoveWrite | PlaceWrite }
  * Whether the member lost read access to the repository of the issue `kept` since its write kept
  * it: a read of the board the write was made on, or of its plan, newer than the issue's, under the
  * settings version the page showed then (`seenOn`), no longer names the repository, which those
- * settings named, and counts more repositories the member cannot read, or the board's settings were
- * never saved, so it reads every repository the member can. A save that took the repository off the
- * board changes the version, and the server still reads the issue then.
+ * settings named. A save that took the repository off the board changes the version, and the server
+ * still reads the issue then. This decides only whether the drop shows while it waits: the server
+ * may still take a drop beside an issue of a repository a board whose settings were never saved no
+ * longer names, as an archived one, and no write names a list by whether its drop showed.
  */
 const accessLost = (reads: OrgReads, { data, readAt, by }: KeptCard) => {
   const seen = by.seenOn
@@ -151,8 +152,7 @@ const accessLost = (reads: OrgReads, { data, readAt, by }: KeptCard) => {
       read !== undefined &&
       read.readAt > readAt &&
       read.data.board.version === seen.version &&
-      !names(read.data.board.repos) &&
-      (seen.version === 0 || read.data.board.unreadableRepos > seen.unreadableRepos),
+      !names(read.data.board.repos),
   )
 }
 

@@ -1201,6 +1201,63 @@ describe("a drop beside an issue someone closed or deleted since, or whose repos
       expect(listsOf(client.views().plans.get(board.id))).toEqual(listsOf(server))
     })
   }
+
+  it("shows nowhere a drop between two issues of a repository the member can no longer read, though they can read another of the board's since and it counts as many unreadable, and the server refuses it", async () => {
+    const { post, cookies, forgejo } = await session({
+      orgs: [
+        acme([
+          boardRepo("api", { issues: [boardIssue("api", 1)] }),
+          boardRepo("web", { issues: [boardIssue("web", 9), boardIssue("web", 10)] }),
+          boardRepo("secret", { issues: [] }),
+        ]),
+      ],
+    })
+    const created = await post("/api/boards", {
+      org: "acme",
+      name: "Delivery",
+      repos: ["api", "web", "secret"],
+    })
+    const { board } = (await created.json()) as { board: SavedBoard }
+    const a = await addSprint(post, { name: "Sprint A", board: board.id })
+    for (const [repo, number, sprint] of [
+      ["web", 9, a.id],
+      ["web", 10, a.id],
+      ["api", 1, null],
+    ] as const) {
+      const placed = sprintPlacement(repo, number, sprint, { board: board.id })
+      expect((await post("/api/plan/place", placed)).status).toBe(200)
+    }
+    const web = forgejo.repo("acme", "web")
+    const secret = forgejo.repo("acme", "secret")
+    if (web === undefined || secret === undefined) throw new Error("no web or secret")
+    Object.assign(secret, { hiddenFrom: ["ada"] })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan(board.id)
+    const key = "acme/api#1"
+    client.changeSprint(board.id, a.id, "SprintStart")
+    client.place(board.id, {
+      key,
+      toSprint: a.id,
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/web#10" },
+    })
+    expect(listOf(client.views().plans.get(board.id), key)).toBe(a.id)
+    Object.assign(web, { hiddenFrom: ["ada"] })
+    Object.assign(secret, { hiddenFrom: [] })
+    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+    const read = client.views().plans.get(board.id)
+    // The newer read names secret instead of web, and counts one unreadable as the first did.
+    expect(read?.board).toMatchObject({
+      version: board.version,
+      repos: ["api", "secret"],
+      unreadableRepos: 1,
+    })
+    expect(listOf(read, key)).toBeNull()
+
+    await refusedOnce(client)
+    const server = await client.fetchPlan(board.id)
+    expect(listOf(server, key)).toBeNull()
+    expect(listsOf(client.views().plans.get(board.id))).toEqual(listsOf(server))
+  })
 })
 
 describe("a placement made after the member's deletion of its sprint", () => {
