@@ -483,6 +483,38 @@ describe("a sprint on its way", () => {
     expect((await client.fetchPlan("default")).unlisted).toEqual(shown?.unlisted)
   })
 
+  it("counts no more an issue of a repository a settings save on its way puts back, which another board lists", async () => {
+    const { client, sprint, ok } = await setUp()
+    await ok("/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number: 2,
+      fromSprint: null,
+      toSprint: sprint.id,
+      place: { _tag: "End", end: "bottom" },
+    })
+    const { board: other } = await ok<{ board: { id: string } }>("/api/boards", {
+      org: "acme",
+      name: "API",
+      repos: ["api"],
+    })
+    await client.readBoard(other.id)
+    client.saveSettings("default", { repos: ["web"] })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    await client.readPlan("default")
+    expect(client.views().plans.get("default")?.unlisted).toEqual({ [sprint.id]: 1 })
+
+    client.saveSettings("default", { repos: ["api", "web"] })
+
+    // The board API lists api#2, so the plan shows it in the sprint, and counts it no more.
+    const shown = client.views().plans.get("default")
+    expect(listsOf(shown)?.sprints).toEqual([["Sprint 1", ["api#2"]]])
+    expect(shown?.unlisted).toEqual({ [sprint.id]: 0 })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect((await client.fetchPlan("default")).unlisted).toEqual(shown?.unlisted)
+  })
+
   it("waits with the settings saves in the order the member made them", async () => {
     const { client, sprint } = await setUp()
     client.saveSettings("default", { hidden: ["done"] })
