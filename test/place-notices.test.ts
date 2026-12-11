@@ -181,6 +181,8 @@ describe("placedFrom", () => {
         ]),
       ),
     ).toBe(2)
+    // One Tabulo said was not saved since left the issue in the list it named, where the page showed
+    // it, with the first saved.
     expect(
       listFrom(
         third,
@@ -189,7 +191,35 @@ describe("placedFrom", () => {
           [second, "notSaved"],
         ]),
       ),
+    ).toBe(1)
+    // Unless the server refused it because the issue was elsewhere.
+    expect(
+      listFrom(
+        third,
+        ends([
+          [first, "unknown"],
+          [second, "planChanged"],
+        ]),
+      ),
     ).toBe(2)
+    // Or a deletion of the issue's sprint left the client unable to tell, as it names the list the
+    // page showed after such a deletion.
+    // api#2 in Sprint 1, which the member deletes before they move api#2 on from the backlog.
+    const gone = deleting(1)
+    const after = placing(null, 2, [], [gone], 1)
+    const onward = placing(2, 3, [after], [gone], 1)
+    expect([after.before, onward.before]).toEqual([[gone], [gone, after]])
+    for (const how of ["unknown", "notSaved"] as const) {
+      expect(
+        listFrom(
+          onward,
+          ends([
+            [gone, how],
+            [after, "notSaved"],
+          ]),
+        ),
+      ).toBe(2)
+    }
   })
 
   it("keeps the list a read newer than the member's placement before it shows, unless it shows the issue where that one took it from", () => {

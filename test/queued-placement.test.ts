@@ -2039,3 +2039,40 @@ describe("the notice of a placement refused after the member's writes before it"
     expect(await storedList(1)).toBe(x.id)
   })
 })
+
+describe("a placement after the member's placement whose end the client cannot tell and one Tabulo said was not saved", () => {
+  for (const how of ["lose", "failAtGateway"] as const) {
+    it(`goes from the list the one not saved was sent from, which the server ${how === "lose" ? "takes once the first was saved" : "refuses once the first was not"}`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const x = await addSprint(post, { name: "Sprint X" })
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      const c = await addSprint(post, { name: "Sprint C" })
+      expect((await post("/api/plan/place", sprintPlacement("api", 1, x.id))).status).toBe(200)
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.readPlan("default")
+      const put = (toSprint: number) =>
+        client.place("default", { key: "acme/api#1", toSprint, target: BOTTOM })
+      put(a.id)
+      put(b.id)
+      const last = put(c.id)
+      // The page shows api#1 in B, where nothing of the member's put it once Tabulo said the
+      // move to B was not saved.
+      expect(last.fromSprint).toBe(b.id)
+      expect(await client[how]()).toMatchObject({ status: "rejected" })
+      expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+      expect(client.failedRequests.at(-1)?.body).toMatchObject({ fromSprint: a.id, toSprint: b.id })
+      if (how === "lose") {
+        expect(await client.step()).toMatchObject({ status: "fulfilled" })
+        expect(await storedList(1)).toBe(c.id)
+      } else {
+        await refusedOnce(client)
+        expect(await storedList(1)).toBe(x.id)
+      }
+      expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: a.id, toSprint: c.id })
+    })
+  }
+})

@@ -553,8 +553,12 @@ export const madePlacement = (
   }
 }
 
-/** How a write ended, as far as the client can tell whether the server saved it. */
-export type Ended = "saved" | "notSaved" | "unknown"
+/**
+ * How a write ended, as far as the client can tell whether the server saved it. A placement the
+ * server refused because its issue or a neighbour was not where it said ended `planChanged`, which
+ * was not saved either.
+ */
+export type Ended = "saved" | "notSaved" | "planChanged" | "unknown"
 
 /**
  * How the member's write `earlier`, a placement or a deletion of a sprint, ended as `queue` has it.
@@ -568,7 +572,10 @@ export const endedAs =
     if (earlier._tag === "Place") {
       if (answers.has(earlier)) return "saved"
       const error = failed.get(earlier)
-      return error !== undefined && notSaved(error) ? "notSaved" : "unknown"
+      if (error === undefined || !notSaved(error)) return "unknown"
+      return error instanceof RequestFailed && error.code === "plan_changed"
+        ? "planChanged"
+        : "notSaved"
     }
     const error = deletions.get(earlier)
     if (error === undefined) return "unknown"
@@ -578,6 +585,9 @@ export const endedAs =
       ? "saved"
       : "notSaved"
   }
+
+/** Whether one of the member's writes that may move an issue is a placement. */
+const isPlace = (write: PlaceWrite | SprintDelete): write is PlaceWrite => write._tag === "Place"
 
 /**
  * Whether the member made `write` from a newer read of its issue than `earlier`, so the read may
@@ -614,7 +624,11 @@ export type PlacedList = {
  * refuses it when the issue is in another: after a placement that may have been saved, and after a
  * deletion of the issue's sprint that was not saved, since the member dragged the issue out of the
  * backlog only that deletion would have returned it to, and the server refused the deletion for a
- * change this placement does not name. It answers the writes that left it so (`PlacedList`).
+ * change this placement does not name. A placement after one that may have been saved that Tabulo
+ * said was not saved names the list that one named, where the member saw the issue with the one
+ * before it taken as saved, and which it left the issue in, unless the server refused it because
+ * the issue was elsewhere: the page showed it taken as saved too. It answers the writes that left
+ * it unable to tell (`PlacedList`).
  */
 export const placedFrom = (
   write: PlaceWrite,
@@ -629,7 +643,7 @@ export const placedFrom = (
     writes: ReadonlyArray<PlaceWrite | SprintDelete>,
     lists: ReadonlyArray<number | null>,
   ) => {
-    if (list !== undefined) maybe = new Set([list])
+    if (list !== undefined) maybe.add(list)
     list = undefined
     for (const each of lists) maybe.add(each)
     unsure = [...unsure, ...writes]
@@ -637,9 +651,29 @@ export const placedFrom = (
   for (const earlier of write.before) {
     const how = ended(earlier)
     if (earlier._tag === "Place") {
-      if (how === "notSaved") continue
+      if (how === "planChanged") {
+        // The server did not have the issue where `earlier` said, which was a guess once the
+        // client could not tell where it was.
+        if (unsure.length > 0) list = undefined
+        continue
+      }
+      if (how === "notSaved") {
+        // The issue stayed in the list `earlier` named. Once the client could not tell where it
+        // was, that is where the member saw it as they made `earlier`, with the placements before
+        // it whose end the client cannot tell taken as saved, and no longer the list the page
+        // shows, which took `earlier` as saved too. After a deletion whose end the client cannot
+        // tell, or that was not saved, the page's list stays.
+        const from = list === undefined ? placedFrom(earlier, ended) : undefined
+        if (from !== undefined && [...unsure, ...from.unsure].every(isPlace)) {
+          list = from.list
+          maybe.add(from.list)
+          unsure = [...unsure, ...from.unsure.filter((each) => !unsure.includes(each))]
+        }
+        continue
+      }
       const to = earlier.placement.toSprint
-      if (list !== undefined && readSince(write, earlier)) {
+      // A newer read shows where the issue is only beside the writes the client can tell.
+      if (list !== undefined && unsure.length === 0 && readSince(write, earlier)) {
         // A newer read has the issue where `earlier` put it.
         if (list === to) continue
         const from = placedFrom(earlier, ended)
