@@ -1084,11 +1084,6 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const cardSavedAt = new Map<string, number>()
   /** The writes that ended without being saved, and those saved without their place. */
   const rejected = new Set<OrgWrite>()
-  /**
-   * The writes whose answer a gateway lost after the server saved or refused them, which the client
-   * took as failed: it may have read the plans again, and offer Retry.
-   */
-  const lost = new Set<OrgWrite>()
   const unplaced = new Set<OrgWrite>()
   /** The sprint deletions on their way when each write was made, and those that were not saved. */
   const sprintDeletesAhead = new Map<OrgWrite, ReadonlyArray<SprintWrite>>()
@@ -1331,16 +1326,6 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return named.some(
       (key) => (savedAt.get(key) ?? -1) >= since || (changedAt.get(key) ?? -1) >= since,
     )
-  }
-
-  /**
-   * Whether `write` is a Retry of a placement whose answer a gateway lost, or of one made while
-   * such a placement of its issue was on its way: the server may have saved that placement, so the
-   * Retry may name a list the server took the issue out of.
-   */
-  const afterLost = (write: OrgWrite) => {
-    const origin = retryOf.get(write)
-    return origin?._tag === "Place" && [origin, ...origin.earlier].some((each) => lost.has(each))
   }
 
   /**
@@ -1903,7 +1888,6 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             }
     if (lostAnswer !== undefined) {
       count("lost")
-      lost.add(write)
       rejected.add(write)
       if (write._tag !== "Create") failedWrites.push(write)
       if (random(2) === 0) followUps.push(ROLL.retry)
@@ -2001,7 +1985,6 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             movedSinceDrop(write, named) ||
             movedSinceUndone(write) ||
             sprintGoneSinceDrop(write) ||
-            afterLost(write) ||
             differ ||
             (aheadOf.get(write) ?? []).some(
               (earlier) =>
