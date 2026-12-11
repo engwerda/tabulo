@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import type { Plan, Sprint } from "../../shared/api.ts"
-import { createSprint, deleteSprint, RequestFailed, startSprint, updateSprint } from "../api.ts"
+import { createSprint, deleteSprint, startSprint, updateSprint } from "../api.ts"
 import { sprintWrites, storeSprint, storeSprintDeleted } from "../board/board-sync.ts"
 import {
   type BoardChange,
@@ -9,12 +9,12 @@ import {
   type SprintFields,
   type SprintWrite,
 } from "../board/writes.ts"
-import { sentence } from "../format.ts"
 import { useToast } from "../ui/toast.tsx"
 import { sectionHeadingId } from "./PlanSection.tsx"
 import {
   nextSprintDraft,
   type PlanLists,
+  sprintFailedNotice,
   sprintListId,
   sprintLists,
   startsLater,
@@ -32,10 +32,6 @@ import { NEW_SPRINT_BUTTON, type SprintActions, sprintMenuId } from "./SprintSec
  * made it, since a deletion or a rename shows at once and the sprint may be gone when they appear.
  */
 const sprintNames = new WeakMap<SprintWrite, string>()
-
-/** A failed sprint write made again; a new sprint gets a new id, as the failed one leaves the plan. */
-const sprintAgain = (write: SprintWrite): SprintWrite =>
-  write._tag === "SprintCreate" ? madeSprint(write.org, write.board, write.fields) : { ...write }
 
 /**
  * Where focus goes when the page, as it shows a write the member just made, takes away the element
@@ -126,39 +122,10 @@ export const useSprintWrites = (
         key: `sprint:${write.sprint}`,
       })
     },
-    // The page shows the sprint as the plan has it again, as the write leaves the queue. The
-    // server would refuse a refused write again, so only one that failed on the way offers Retry.
+    // The page shows the sprint as the plan has it again, as the write leaves the queue.
     onError: (error, write) => {
       const name = sprintNames.get(write) ?? ""
-      const what =
-        write._tag === "SprintCreate"
-          ? `add ${name}`
-          : write._tag === "SprintUpdate"
-            ? `save ${name}`
-            : write._tag === "SprintStart"
-              ? `start ${name}`
-              : `delete ${name}`
-      const refused = error instanceof RequestFailed && error.status < 500
-      const code = error instanceof RequestFailed ? error.code : undefined
-      const detail =
-        code === "sprint_not_found"
-          ? "Someone deleted it meanwhile."
-          : code === "board_not_found"
-            ? "Someone deleted this board meanwhile."
-            : code === "plan_changed"
-              ? write._tag === "SprintStart"
-                ? "Another sprint of the board started, or someone changed this one, meanwhile. The plan shows it as it is now."
-                : "Someone changed it meanwhile. The plan shows it as it is now."
-              : sentence(error.message)
-      toast({
-        tone: refused ? "warning" : "error",
-        title: `Could not ${what}`,
-        detail,
-        key: `sprint:${write.sprint}`,
-        ...(refused
-          ? {}
-          : { action: { label: "Retry", run: () => sendSprint(sprintAgain(write), name) } }),
-      })
+      toast(sprintFailedNotice(error, write, name, () => sendSprint({ ...write }, name)))
     },
   })
 

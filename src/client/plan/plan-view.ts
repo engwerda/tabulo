@@ -16,7 +16,10 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { listedSince } from "../../shared/closed-window.ts"
+import { RequestFailed } from "../api.ts"
 import { boardWriteKey, everyBoardQueryKey, readsRepo, withAnswers } from "../board/board-view.ts"
+import type { SprintWrite } from "../board/writes.ts"
+import { sentence } from "../format.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
 
@@ -664,5 +667,66 @@ export const sprintDraftErrors = (draft: SprintDraft) => {
         : start !== undefined && end < start
           ? "The last day cannot come before the first."
           : undefined,
+  }
+}
+
+/** A notice about a sprint write, as the toast shows it. */
+export type SprintNotice = {
+  readonly tone: "warning" | "error"
+  readonly title: string
+  readonly detail: string
+  readonly key: string
+  readonly action?: { readonly label: string; readonly run: () => void }
+}
+
+/**
+ * What the plan says about a sprint write that ended without being saved, naming the sprint as the
+ * page showed it when the member made the write (`name`). The server refuses a write it refused
+ * once again, so only a write that failed on its way, offline or on a server error, offers Retry,
+ * which `retry` makes. An add that failed on its way may have been saved with its answer lost, and
+ * a second add makes a second sprint, so it offers none: the plan reads again as every write ends,
+ * and shows the sprint if it was saved.
+ */
+export const sprintFailedNotice = (
+  error: Error,
+  write: SprintWrite,
+  name: string,
+  retry: () => void,
+): SprintNotice => {
+  const key = `sprint:${write.sprint}`
+  const refused = error instanceof RequestFailed && error.status < 500
+  if (write._tag === "SprintCreate" && !refused) {
+    return {
+      tone: "warning",
+      title: `Could not confirm that ${name} was added`,
+      detail: `${sentence(error.message)} The plan shows it once it reloads if it was saved. If it does not, add it again.`,
+      key,
+    }
+  }
+  const what =
+    write._tag === "SprintCreate"
+      ? `add ${name}`
+      : write._tag === "SprintUpdate"
+        ? `save ${name}`
+        : write._tag === "SprintStart"
+          ? `start ${name}`
+          : `delete ${name}`
+  const code = error instanceof RequestFailed ? error.code : undefined
+  const detail =
+    code === "sprint_not_found"
+      ? "Someone deleted it meanwhile."
+      : code === "board_not_found"
+        ? "Someone deleted this board meanwhile."
+        : code === "plan_changed"
+          ? write._tag === "SprintStart"
+            ? "Another sprint of the board started, or someone changed this one, meanwhile. The plan shows it as it is now."
+            : "Someone changed it meanwhile. The plan shows it as it is now."
+          : sentence(error.message)
+  return {
+    tone: refused ? "warning" : "error",
+    title: `Could not ${what}`,
+    detail,
+    key,
+    ...(refused ? {} : { action: { label: "Retry", run: retry } }),
   }
 }

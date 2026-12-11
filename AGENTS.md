@@ -137,7 +137,8 @@ major version.
 - `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
   moves, new issues, Plan page placements, and estimates (`OrgWrite`), and sprint writes
   (`SprintWrite`: add, update, start, delete), which wait in the queue as settings saves do
-  (`sprinting`) and whose refusal shows and is never sent again. A placement names its list and the
+  (`sprinting`) and whose refusal shows and is never sent again, nor an add that failed on its way,
+  which may have been saved (`sprintFailedNotice`). A placement names its list and the
   list the page showed the issue in (`fromSprint`). A write keeps only the
   member's intent, such as a drop's neighbours or the top of a column, the board it was made on, the
   writes on their way when it was made (`ahead`), and of those the ones that put its neighbours
@@ -284,7 +285,9 @@ major version.
   with a neighbour on one side only names the end of its list, since the page hides no issue
   beyond it, the menu's moves to another list (`moveTargets`, `moveEnd`), a sprint's days, days
   left, and progress from an injected today (`dayRange`, `daysLeftLabel`, `sprintProgress`), the
-  add dialog's defaults and checks (`nextSprintDraft`, `sprintDraftErrors`), whether Start asks first (`startsLater`), what `?item=` names (`findPlanPreview`), the estimate picker's rules (`COMMON_POINTS`,
+  add dialog's defaults and checks (`nextSprintDraft`, `sprintDraftErrors`), whether Start asks
+  first (`startsLater`), what a sprint write that was not saved says and whether it offers Retry
+  (`sprintFailedNotice`), what `?item=` names (`findPlanPreview`), the estimate picker's rules (`COMMON_POINTS`,
   `parsePoints`, `pointsStep`), and what a screen reader hears of an estimate (`estimateSaid`),
   which the page says from the estimate's outcome in that issue's preview, so the picker and Retry
   alike are heard, and of a saved one only while the issue shows its points; `PlanPage` keeps that

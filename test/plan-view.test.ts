@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { RequestFailed } from "../src/client/api.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
   madePlacement,
@@ -43,6 +44,7 @@ import {
   pointsStep,
   resolvePlace,
   sprintDraftErrors,
+  sprintFailedNotice,
   sprintListId,
   sprintProgress,
   startsLater,
@@ -1050,5 +1052,72 @@ describe("sprints on the Plan page", () => {
     expect(sprintDraftErrors({ ...ok, endsOn: "2026-11-30" }).endsOn).toBe(
       "The last day cannot come before the first.",
     )
+  })
+})
+
+describe("sprintFailedNotice", () => {
+  const add = madeSprint("acme", "default", {
+    name: "December release",
+    startsOn: "2026-12-01",
+    endsOn: "2026-12-14",
+  })
+  const change = (tag: "SprintUpdate" | "SprintStart" | "SprintDelete"): SprintWrite =>
+    tag === "SprintUpdate"
+      ? {
+          _tag: tag,
+          org: "acme",
+          board: "default",
+          sprint: 4,
+          version: 2,
+          fields: { name: "Sprint 4", startsOn: "2026-12-01", endsOn: "2026-12-14" },
+        }
+      : { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2 }
+  const badGateway = new RequestFailed("Bad gateway", 502, undefined)
+  const offline = new TypeError("Failed to fetch")
+  const retry = () => {}
+
+  it("offers no Retry of an add that may have been saved, and says the plan shows it if it was", () => {
+    for (const error of [badGateway, offline]) {
+      const notice = sprintFailedNotice(error, add, "December release", retry)
+      expect(notice).toEqual({
+        tone: "warning",
+        title: "Could not confirm that December release was added",
+        detail: `${error.message}. The plan shows it once it reloads if it was saved. If it does not, add it again.`,
+        key: `sprint:${add.sprint}`,
+      })
+    }
+  })
+
+  it("offers Retry of a save, start, or deletion that failed on its way", () => {
+    for (const tag of ["SprintUpdate", "SprintStart", "SprintDelete"] as const) {
+      for (const error of [badGateway, offline]) {
+        const notice = sprintFailedNotice(error, change(tag), "Sprint 4", retry)
+        expect(notice).toMatchObject({ tone: "error", action: { label: "Retry", run: retry } })
+      }
+    }
+    expect(sprintFailedNotice(badGateway, change("SprintDelete"), "Sprint 4", retry)).toMatchObject(
+      { title: "Could not delete Sprint 4", detail: "Bad gateway." },
+    )
+  })
+
+  it("offers no Retry of a write the server refused, an add included", () => {
+    const full = new RequestFailed(
+      "A board can have at most 20 planned or active sprints",
+      400,
+      undefined,
+    )
+    expect(sprintFailedNotice(full, add, "December release", retry)).toEqual({
+      tone: "warning",
+      title: "Could not add December release",
+      detail: "A board can have at most 20 planned or active sprints.",
+      key: `sprint:${add.sprint}`,
+    })
+    const gone = new RequestFailed("Not found", 404, "sprint_not_found")
+    expect(sprintFailedNotice(gone, change("SprintStart"), "Sprint 4", retry)).toEqual({
+      tone: "warning",
+      title: "Could not start Sprint 4",
+      detail: "Someone deleted it meanwhile.",
+      key: "sprint:4",
+    })
   })
 })

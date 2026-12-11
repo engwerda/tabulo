@@ -674,8 +674,11 @@ puts a repository on the board lists its issues only once the plan reads itself 
 them until then. A sprint write goes in turn with the organization's other writes. When the server
 refuses one, as after someone deleted or changed the sprint, or started another sprint of the board,
 a notice says what happened and the plan shows the sprint as it is now; the page never sends the
-write again. One that failed on its way, offline or on a server error, says so and offers Retry,
-which sends it again behind the writes made since; a new sprint goes again under a new id. A
+write again. A save, start, or deletion that failed on its way, offline or on a server error, says
+so and offers Retry, which sends it again behind the writes made since. An add that failed on its
+way may have been saved with its answer lost, and a second add would make a second sprint, so its
+notice says the add could not be confirmed and offers no Retry: the plan reads again, as after
+every write, and shows the sprint if it was saved, and the member adds it again if not. A
 notice names the sprint as the page showed it when the member made the write, so a deleted sprint
 keeps its name. A placement made after the member's earlier placement of the same issue into
 another list is not sent when the server did not save the earlier one, since the issue is not in
