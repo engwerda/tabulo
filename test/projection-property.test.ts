@@ -1105,10 +1105,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const sprintDeletesAhead = new Map<OrgWrite, ReadonlyArray<SprintWrite>>()
   const sprintDeletesRejected = new Set<SprintWrite>()
   /**
-   * The issues a placement of the member's left in a list the client could not tell: its request
-   * ended at a gateway, so it may have been saved or not.
+   * The placements of the member's whose request ended at a gateway, so the client could not tell
+   * whether they were saved, each with the time its turn came, by issue; and the time the turn of
+   * the last placement of each issue came that the client knows was saved. `Date.now()` ticks at
+   * every call, so these order against the time each read landed (`readAt`).
    */
-  const listUnknown = new Set<string>()
+  const listUnknown = new Map<string, Array<{ readonly write: PlaceWrite; readonly at: number }>>()
+  const placeSavedAt = new Map<string, number>()
   type Offer = {
     readonly board: string
     readonly undo: IssueMove
@@ -1623,13 +1626,20 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /**
    * Whether the client could not tell which list a placement's issue was in as its turn came. No
    * one else moves an issue to another list here, so only the member's own writes do: a placement
-   * of the issue whose request ended at a gateway, which may have been saved or not; a deletion of
-   * the sprint the server has the issue in (`at`), on its way when the member made the placement,
-   * that was not saved, so the page showed the issue in the backlog it never returned to; and, for
-   * a Retry, which names the list the failed request named, a write that moved the issue since.
+   * of the issue whose request ended at a gateway, which may have been saved or not, made before
+   * the read the placement was made from (`readAt`) and with no placement of the issue that the
+   * client knows was saved since, either of which shows the list; a deletion of the sprint the
+   * server has the issue in (`at`), on its way when the member made the placement, that was not
+   * saved, so the page showed the issue in the backlog it never returned to; and, for a Retry,
+   * which names the list the failed request named, a write that moved the issue since.
    */
   const ownListUnknown = (write: PlaceWrite, at: number | null) =>
-    listUnknown.has(write.placement.key) ||
+    (listUnknown.get(write.placement.key) ?? []).some(
+      (unknown) =>
+        unknown.write !== write &&
+        unknown.at > (write.readAt ?? Number.NEGATIVE_INFINITY) &&
+        unknown.at > (placeSavedAt.get(write.placement.key) ?? Number.NEGATIVE_INFINITY),
+    ) ||
     (sprintDeletesAhead.get(write) ?? []).some(
       (each) => sprintDeletesRejected.has(each) && each.sprint === at,
     ) ||
@@ -2015,6 +2025,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     // The server stores an estimate whatever the plan holds, so only a placement's or move's plan
     // can be refused.
     if (how === "refuse" && write._tag !== "Points") d1.arm()
+    const turnAt = Date.now()
     const settled = await endAs(how)
     d1.disarm()
     listingFor = null
@@ -2050,7 +2061,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     }
     const reason = settled.status === "rejected" ? settled.reason : undefined
     if (write._tag === "Place" && reason !== undefined && failedRequestAs(reason) === "unknown") {
-      listUnknown.add(write.placement.key)
+      const { key } = write.placement
+      listUnknown.set(key, [...(listUnknown.get(key) ?? []), { write, at: turnAt }])
     }
     expect(reason instanceof MoveSkipped, `${label}: skipped`).toBe(afterFailedMove)
     if (reason instanceof NeighbourNotSaved) expectRefusedBeside(write, reason, label)
@@ -2177,6 +2189,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     }
     count("saved")
     savedAt.set(created ?? writtenKey(write), event)
+    if (write._tag === "Place" && lostAnswer === undefined) {
+      placeSavedAt.set(write.placement.key, turnAt)
+    }
     if (write._tag === "Move" || write._tag === "Create") {
       cardSavedAt.set(created ?? writtenKey(write), event)
     }
