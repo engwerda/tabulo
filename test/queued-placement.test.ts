@@ -497,6 +497,91 @@ describe("a placement's Retry after placements of its issue made before it faile
 })
 
 describe("a placement's Retry, which sends the request that failed again", () => {
+  it("goes on from the list a saved placement before it left the issue in, after the first of three failed, and the server takes it", async () => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    const c = await addSprint(post, { name: "Sprint C" })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    const put = (toSprint: number) =>
+      client.place("default", { key: "acme/api#1", toSprint, target: BOTTOM })
+    const first = put(a.id)
+    const second = put(b.id)
+    const third = put(c.id)
+    const firstEnded = await client.fail()
+    expect(firstEnded).toMatchObject({ reason: { code: "forgejo_failed" } })
+    // api#1 never reached A, so the second adds it to B, and the third moves it on from there.
+    const secondEnded = await client.step()
+    expect(secondEnded).toMatchObject({ status: "fulfilled" })
+    const thirdEnded = await client.fail()
+    expect(client.sent.map(({ body }) => body)).toMatchObject([
+      { fromSprint: null, toSprint: b.id },
+    ])
+    expect(client.failedRequests.at(-1)?.body).toMatchObject({ fromSprint: b.id, toSprint: c.id })
+    expect(
+      noticeOf(client, third, thirdEnded, [
+        [first, firstEnded],
+        [second, secondEnded],
+      ]),
+    ).toMatchObject({
+      tone: "error",
+      title: { before: "Could not move ", issue: { repo: "api", number: 1 }, after: "" },
+      detail: "Forgejo did not answer.",
+      retry: { fromSprint: b.id, placement: { toSprint: c.id } },
+    })
+
+    expect(client.retry(third)).not.toBeNull()
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: b.id, toSprint: c.id })
+    expect(await storedList(1)).toBe(c.id)
+    await showsServer(client)
+  })
+
+  const middles = {
+    back: "back to the backlog",
+    on: "on to Sprint B",
+    taken: "on to Sprint B, after another member put the issue in Sprint B first",
+  } as const
+  for (const middle of ["back", "on", "taken"] as const) {
+    const taken = middle !== "taken"
+    it(`${taken ? "is offered, and taken," : "is not offered, nor taken,"} once the third of three placements failed, the second ${middles[middle]}`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      const c = await addSprint(post, { name: "Sprint C" })
+      expect((await post("/api/plan/place", sprintPlacement("api", 2, null))).status).toBe(200)
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.readPlan("default")
+      const put = (toSprint: number | null) =>
+        client.place("default", { key: "acme/api#2", toSprint, target: BOTTOM })
+      put(a.id)
+      put(middle === "back" ? null : b.id)
+      const third = put(c.id)
+      if (taken) {
+        for (let turn = 0; turn < 3; turn += 1) {
+          expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
+        }
+      } else {
+        const into = sprintPlacement("api", 2, b.id, { fromSprint: null })
+        expect((await post("/api/plan/place", into, cookies.grace)).status).toBe(200)
+        for (let turn = 0; turn < 3; turn += 1) await refusedOnce(client)
+      }
+      // Neither placement before it was saved, so the third went from the backlog.
+      const sent = (taken ? client.failedRequests : client.sent).at(-1)?.body
+      expect(sent).toMatchObject({ fromSprint: null, toSprint: c.id })
+      const retry = client.retry(third)
+
+      // The request sent again is taken exactly when the notice offers Retry.
+      expect(retry !== null).toBe(taken)
+      expect((await post("/api/plan/place", sent)).status).toBe(taken ? 200 : 409)
+      expect(await storedList(2)).toBe(taken ? c.id : b.id)
+    })
+  }
+
   const firstEndings = {
     refused: "the server refused the first",
     failAtGateway: "a gateway failed the first before the worker",
@@ -1258,6 +1343,223 @@ describe("a drop beside an issue someone closed or deleted since, or whose repos
     expect(listOf(server, key)).toBeNull()
     expect(listsOf(client.views().plans.get(board.id))).toEqual(listsOf(server))
   })
+})
+
+describe("the member's next move of an issue dropped beside an issue the board's read no longer names", () => {
+  // ada drops api#2 from Sprint A into the backlog between api#1 and web#9; web leaves the board's
+  // reads while the drop waits; then ada moves api#2 on to Sprint B. The first drop is refused once
+  // the server cannot read web#9 and saved otherwise, and the move on goes from where the first
+  // left api#2, whatever the page showed it in meanwhile.
+  const changes = {
+    revoke: "ada lost access to web",
+    archive: "someone archived web",
+    swap: "ada lost access to web and gained access to secret",
+    settings: "the board's first settings save took web off",
+  } as const
+  const cases = [
+    { stored: true, otherPlan: false, change: "revoke" },
+    { stored: true, otherPlan: true, change: "revoke" },
+    { stored: false, otherPlan: false, change: "revoke" },
+    { stored: false, otherPlan: true, change: "revoke" },
+    { stored: false, otherPlan: false, change: "archive" },
+    { stored: true, otherPlan: false, change: "swap" },
+    { stored: false, otherPlan: false, change: "settings" },
+  ] as const
+  for (const { stored, otherPlan, change } of cases) {
+    const saved = change === "archive" || change === "settings"
+    it(`goes on to Sprint B once ${changes[change]} on ${stored ? "a stored board" : "the default board"}${otherPlan ? ", with another board's older plan cached" : ""}, after the server ${saved ? "saved" : "refused"} the drop`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const created = await post("/api/boards", {
+        org: "acme",
+        name: "Delivery",
+        repos: ["api", "web", "secret"],
+      })
+      const { board: delivery } = (await created.json()) as { board: SavedBoard }
+      const board = stored ? delivery.id : "default"
+      const a = await addSprint(post, { board, name: "Sprint A" })
+      const b = await addSprint(post, { board, name: "Sprint B" })
+      for (const [repo, number, sprint] of [
+        ["api", 2, a.id],
+        ["api", 1, null],
+        ["web", 9, null],
+      ] as const) {
+        const placed = sprintPlacement(repo, number, sprint, { board })
+        expect((await post("/api/plan/place", placed)).status).toBe(200)
+      }
+      const web = forgejo.repo("acme", "web")
+      const secret = forgejo.repo("acme", "secret")
+      if (web === undefined || secret === undefined) throw new Error("no web or secret")
+      if (change === "swap") Object.assign(secret, { hiddenFrom: ["ada"] })
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      if (otherPlan) await client.readPlan(stored ? "default" : delivery.id)
+      await client.readPlan(board)
+      const key = "acme/api#2"
+      client.changeSprint(board, b.id, "SprintStart")
+      const first = client.place(board, {
+        key,
+        toSprint: null,
+        target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+      })
+      expect(first.fromSprint).toBe(a.id)
+      if (change === "archive") Object.assign(web, { archived: true })
+      else if (change === "settings") {
+        const update = {
+          org: "acme",
+          board,
+          version: 0,
+          name: "Board",
+          repos: ["api"],
+          columns: [],
+          hidden: [],
+          dropUnreadable: false,
+        }
+        expect((await post("/api/boards/update", update)).status).toBe(200)
+      } else {
+        Object.assign(web, { hiddenFrom: ["ada"] })
+        if (change === "swap") Object.assign(secret, { hiddenFrom: [] })
+      }
+      // The start of Sprint B fails at a gateway, so the plans read themselves again.
+      expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+      client.place(board, { key, toSprint: b.id, target: BOTTOM })
+
+      if (saved) expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      else await refusedOnce(client)
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect(client.sent.at(-1)?.body).toMatchObject({
+        fromSprint: saved ? null : a.id,
+        toSprint: b.id,
+      })
+      const server = await client.fetchPlan(board)
+      expect(listOf(server, key)).toBe(b.id)
+      expect(listsOf(client.views().plans.get(board))).toEqual(listsOf(server))
+    })
+  }
+
+  // ada drops api#1 into Sprint A between web#9 and web#10 on the default board, and web changes
+  // while the drop waits.
+  const outcomes = {
+    none: { change: "nothing changes", saved: true },
+    archived: { change: "someone archived web", saved: true },
+    renamed: { change: "someone renamed web", saved: false },
+    hidden: { change: "ada lost access to web", saved: false },
+    crowded: { change: "a 21st repository leaves web off the board", saved: true },
+  } as const
+  for (const how of ["none", "archived", "renamed", "hidden", "crowded"] as const) {
+    const { change, saved } = outcomes[how]
+    it(`goes on to Sprint B from a drop into a sprint between two issues once ${change}, after the server ${saved ? "saved" : "refused"} the drop`, async () => {
+      const org = acme([
+        boardRepo("api", { issues: [boardIssue("api", 1)] }),
+        boardRepo("web", { issues: [boardIssue("web", 9), boardIssue("web", 10)] }),
+        ...Array.from({ length: how === "crowded" ? 18 : 0 }, (_, index) =>
+          boardRepo(`filler${index}`, { issues: [] }),
+        ),
+      ])
+      const { post, cookies, forgejo } = await session({ orgs: [org] })
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      for (const [repo, number, sprint] of [
+        ["web", 9, a.id],
+        ["web", 10, a.id],
+        ["api", 1, null],
+      ] as const) {
+        expect((await post("/api/plan/place", sprintPlacement(repo, number, sprint))).status).toBe(
+          200,
+        )
+      }
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.readPlan("default")
+      const key = "acme/api#1"
+      client.changeSprint("default", b.id, "SprintStart")
+      client.place("default", {
+        key,
+        toSprint: a.id,
+        target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/web#10" },
+      })
+      const web = forgejo.repo("acme", "web")
+      if (web === undefined) throw new Error("no web")
+      if (how === "archived") Object.assign(web, { archived: true })
+      if (how === "hidden") Object.assign(web, { hiddenFrom: ["ada"] })
+      if (how === "renamed") forgejo.renameRepo("acme", "web", "site")
+      if (how === "crowded") org.repos.push(boardRepo("newcomer", { issues: [] }))
+      expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+      client.place("default", { key, toSprint: b.id, target: BOTTOM })
+
+      if (saved) expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      else await refusedOnce(client)
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect(client.sent.at(-1)?.body).toMatchObject({
+        fromSprint: saved ? a.id : null,
+        toSprint: b.id,
+      })
+      expect(listOf(await client.fetchPlan("default"), key)).toBe(b.id)
+      await showsServer(client)
+    })
+  }
+})
+
+describe("the member's next move of an issue dropped beside an issue whose estimate waits", () => {
+  for (const otherPlan of [false, true]) {
+    it(`goes on to Sprint B once a settings save took the estimated issue's repository off the board${otherPlan ? ", with the default board's older plan cached" : ""}, and all three save`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const created = await post("/api/boards", {
+        org: "acme",
+        name: "Delivery",
+        repos: ["api", "web"],
+      })
+      const { board } = (await created.json()) as { board: SavedBoard }
+      const a = await addSprint(post, { board: board.id, name: "Sprint A" })
+      const b = await addSprint(post, { board: board.id, name: "Sprint B" })
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      // The default board's plan reads web#9 as New.
+      if (otherPlan) await client.readPlan("default")
+      for (const [repo, number] of [
+        ["web", 9],
+        ["api", 1],
+      ] as const) {
+        const placed = sprintPlacement(repo, number, a.id, { board: board.id })
+        expect((await post("/api/plan/place", placed)).status).toBe(200)
+      }
+      await client.readPlan(board.id)
+      const key = "acme/api#2"
+      client.changeSprint(board.id, b.id, "SprintStart")
+      client.estimate(board.id, "acme/web#9", 5)
+      client.place(board.id, {
+        key,
+        toSprint: a.id,
+        target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+      })
+      const update = {
+        org: "acme",
+        board: board.id,
+        version: board.version,
+        name: board.name,
+        repos: ["api"],
+        columns: [],
+        hidden: [],
+        dropUnreadable: false,
+      }
+      expect((await post("/api/boards/update", update, cookies.grace)).status).toBe(200)
+      expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+      client.place(board.id, { key, toSprint: b.id, target: BOTTOM })
+
+      for (let turn = 0; turn < 3; turn += 1) {
+        expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      }
+      expect(client.sent.at(-1)?.body).toMatchObject({ fromSprint: a.id, toSprint: b.id })
+      const server = await client.fetchPlan(board.id)
+      expect(listOf(server, key)).toBe(b.id)
+      expect(listsOf(client.views().plans.get(board.id))).toEqual(listsOf(server))
+    })
+  }
 })
 
 describe("a placement made after the member's deletion of its sprint", () => {
