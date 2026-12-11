@@ -410,6 +410,21 @@ describe("a placement after the member's placements whose request named only som
     )
   })
 
+  it("words the refusal of a Retry of the one that named only some as that one's, since it sends the same lists", async () => {
+    const { client, writes } = await trimmed(17)
+    expect(await client.refuse()).toMatchObject({ reason: { code: "proxy_refusal" } })
+    const failed = client.failedRequests.at(-1)?.body as { from: ReadonlyArray<InList> }
+    expect(failed.from).toHaveLength(MAX_FROM_LISTS)
+
+    const retry = client.retry(writes[16] as PlaceWrite)
+    expect(retry).toMatchObject({ _tag: "Place", capped: true })
+    await refusedOnce(client)
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: failed.from })
+    expect(client.notice(retry as PlaceWrite)?.detail).toBe(
+      `The plan changed meanwhile, by someone else or by your own earlier moves of the issue, so api#2 did not move. ${READS_AGAIN}`,
+    )
+  })
+
   it("takes the earlier one, whose answer was lost, to have moved the issue only from the lists it named, so it is refused, and grace's move stays, once grace moved the issue from a list that one did not name", async () => {
     const { client, post, cookies, sprints, put } = await trimmed(18)
     const last = put(sprints[17] as Sprint)

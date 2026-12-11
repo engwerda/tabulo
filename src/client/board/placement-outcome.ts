@@ -75,7 +75,8 @@ export const placementOutcome = (
 ): PlacementOutcome => {
   const ended = endedAs(queue)
   const known = new Map<PlaceWrite, ReadonlyArray<InList>>()
-  const capped = (each: PlaceWrite) => placedFrom(each, ended, known).length > MAX_FROM_LISTS
+  const capped = (each: PlaceWrite) =>
+    each.capped === true || placedFrom(each, ended, known).length > MAX_FROM_LISTS
   const earlierError = write.earlier === undefined ? undefined : queue.failed.get(write.earlier)
   const earlier =
     write.earlier === undefined || earlierError === undefined
@@ -89,14 +90,15 @@ export const placementOutcome = (
   const code = error instanceof RequestFailed ? error.code : undefined
   const { org, board, shown, sprints, placement } = savedPlacement(write, queue.created)
   const named = placedFrom(write, ended, known)
+  const cut = capped(write)
   return {
     write,
     error,
     earlier,
-    capped: capped(write),
+    capped: cut,
     retry:
       failedRequestAs(error) === "notSaved" && !FINAL_REFUSALS.has(code)
-        ? { org, board, shown, sprints, from: namedLists(named), placement }
+        ? { org, board, shown, sprints, from: namedLists(named), placement, capped: cut }
         : undefined,
   }
 }
