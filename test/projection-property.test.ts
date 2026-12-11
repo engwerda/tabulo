@@ -434,6 +434,8 @@ const SEEDS = [
   32110196,
   // Retry of an Undo whose card the member moved twice after the move it takes back was saved.
   525736168,
+  // A board deleted while the run held a read of its plan, which the deletion's wait landed.
+  1804824524,
 ]
 /**
  * Seeds whose member also estimates issues, which they draw for with rolls of their own, so the
@@ -2014,10 +2016,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /**
    * Waits for the reads of a board the member deleted to answer 404, which they do at once. The
    * sync starts them once TanStack Query, in a task of its own, tells it the deletion ended, so
-   * without the wait they land in the next event, which then shows what the deletion changed.
+   * without the wait they land in the next event, which then shows what the deletion changed. A
+   * read of the board that the run holds, as one a page opened before the deletion, lands first,
+   * since nothing else would let it.
    */
   const deletedBoardAnswered = async (board: string) => {
     await new Promise((resolve) => setTimeout(resolve, 0))
+    for (const view of client.reading()) if (view.board === board) await client.land(view)
     const cache = client.queryClient.getQueryCache()
     const inFlight = () =>
       [boardQueryKey("acme", board), planQueryKey("acme", board)].flatMap(
