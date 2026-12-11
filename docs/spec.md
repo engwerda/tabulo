@@ -637,11 +637,9 @@ board move or new issue that put it in its column, and the last placement, board
 estimate of it while New that gave it a rank, since one to an end where no other issue is planned
 keeps the rank it had. When the server does not save one of those writes, or saves such a move
 without its place, the drop is not sent, and the page says the issue did not move, naming the issue
-it was placed next to. A drop rests also on the issue it names being in the list it goes to, which
-the page judges by the same replay as a placement's own issue, below: when the replay knows the
-issue is in another list, as after the member's placement of it there or deletion of its sprint
-failed, the drop is not sent, and the notice names that placement or says the sprint could not be
-deleted; when the replay does not know, the drop goes, and the server decides. A failed estimate
+it was placed next to. A drop beside an issue that is in another list than the drop's, as after the
+member's placement of that issue there or deletion of its sprint failed, goes all the same, and the
+server refuses it, as below. A failed estimate
 says so and that the issue keeps the estimate it had, or stays New; it offers Retry, which sends the
 same estimate again, unless the server refused it, and says nothing while a later estimate of the
 same issue is on its way. Retry goes only once none of the member's writes of the organization is on
@@ -706,26 +704,14 @@ and the member adds it again if not. The next New sprint dialog of the board sta
 name and days, until the member adds a sprint or cancels, or a read of the plan lists a sprint with
 that name and those days. A notice names the sprint as the page showed it when the member made the
 write, so a deleted sprint keeps its name.
-A placement names the list the page showed its issue in, or for a Retry the list its notice names.
-When its turn comes, the page replays the member's placements of the issue and deletions of sprints
-that were on their way when the member made it, from where the reads showed the issue then, in the
-order made, by what the page knows of how each ended. One the server saved takes the issue to its
-list, and a deletion returns the issue to the backlog when the issue is in that sprint. One that
-was not saved changes nothing: the page did not send it, or Tabulo answered why, with a refusal
-below 500 or an error with its code, and Tabulo writes the plan last, so it saved nothing. When no
-answer from Tabulo came, as offline or when a gateway answers 502 or 504, which it may do after the
-server saved the write, the page does not know where the issue is once that write would have moved
-it, and neither does it once the server refused a placement of the issue because the plan changed
-since the page read it (`plan_changed`, `sprint_not_found`), until a later placement of the issue
-is saved. When the replay knows the issue is in another list than the one the placement names, the
-placement is not sent: one notice says so, naming the member's earlier placement of the issue that
-was not saved when saving it would have left the issue there, or else the list the issue is in, and
-offers Retry from that list. When the replay does not know, as for an issue that no read listed, the
-placement goes, and the server takes or refuses it by where the issue is. The page shows a placement
-only when the same replay, with the writes on their way as the page shows them, puts its issue in
-the list it names, and as the member made it when the replay does not know. Once a write fails, the
-page no longer shows the writes that will not be sent for its sake, nor those that will not be sent
-for theirs, so a Retry or a drop made then goes from where the server has the issue.
+A placement names the list the page showed its issue in, or for a Retry the list its notice names,
+and the page sends it whatever list the member's writes before it left the issue in. The server
+takes it or refuses it by where the issue and the issues it was dropped beside are when it comes
+(`plan_changed`), so a placement made on top of the member's earlier placement or sprint deletion
+that was not saved changes nothing, and the page keeps no copy of where an issue is. The page shows
+a placement only while it has the issue in the list the placement names and the issues around the
+drop where the member saw them. Once a write fails, the page no longer shows the writes made on top
+of it, so a Retry or a drop made then goes from where the server has the issue.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.

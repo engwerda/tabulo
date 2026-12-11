@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { RequestFailed } from "../src/client/api.ts"
+import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
-  failedAs,
   madePlacement,
   madeSprint,
-  NeighbourNotSaved,
+  type NeighbourNotSaved,
   NOTHING_AHEAD,
   type OrgWrite,
   type PlaceWrite,
@@ -1174,9 +1173,9 @@ describe("sprintFailedNotice", () => {
       [new RequestFailed("Internal error", 500, undefined), "unknown"],
       [offline, "unknown"],
     ] as const
-    expect(answers.map(([error]) => failedAs(error))).toEqual(answers.map(([, outcome]) => outcome))
-    const skipped = new NeighbourNotSaved("acme/api#1", undefined, "failed")
-    expect(failedAs(skipped)).toBe("notSaved")
+    expect(answers.map(([error]) => failedRequestAs(error))).toEqual(
+      answers.map(([, outcome]) => outcome),
+    )
   })
 
   it("knows an add whose answer was lost was saved once a read lists a sprint with its name and days", () => {

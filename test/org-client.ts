@@ -362,8 +362,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const placements = {
     ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult)),
     onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
-    onError: (error: Error, write: PlaceWrite) =>
-      placeRetries.set(write, retryPlacement(write, error, orgQueue(queryClient, org).created)),
+    onError: (_: Error, write: PlaceWrite) =>
+      placeRetries.set(write, retryPlacement(write, orgQueue(queryClient, org).created)),
   }
   const estimates = {
     ...pointsWrites(org, sending("/api/plan/points", PlanResult)),

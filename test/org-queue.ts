@@ -5,8 +5,6 @@ export const NO_WRITES: OrgQueue = {
   pending: [],
   changing: [],
   failed: new Map(),
-  listChanges: [],
-  ended: new Map(),
   unplaced: [],
   created: new Map(),
 }

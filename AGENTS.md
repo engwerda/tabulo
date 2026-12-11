@@ -137,7 +137,7 @@ major version.
 - `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
   moves, new issues, Plan page placements, and estimates (`OrgWrite`), and sprint writes
   (`SprintWrite`: add, update, start, delete), which wait in the queue as settings saves do
-  (`sprinting`) and whose refusal shows and is never sent again, nor an add that got no answer from
+  (`sprintSaving`) and whose refusal shows and is never sent again, nor an add that got no answer from
   Tabulo, which may have been saved (`sprintFailedNotice`). A placement names its list and the list
   the page showed the issue in (`fromSprint`). A write keeps only the member's intent, such as a
   drop's neighbours or the top of a column, the board it was made on, the writes on their way when
@@ -161,32 +161,20 @@ major version.
   only from its composer, which keeps its title: its notice offers no Retry, the composer sends
   nothing while a new issue from its column of its board is on its way (`sendingFrom`), and a
   created issue clears the title only while the composer still holds it (`draftAfterCreate`).
-  `refusal` is the one rule for a write that is not sent. A move made on the board is not sent after
-  a failed move of its card (`MoveSkipped`). A placement replays where its issue is at its turn
-  (`ListSource`, `replayedList`): from where the reads showed the issue as the member made it,
-  through the member's placements of it and deletions of sprints then on their way
-  (`OrgQueue.listChanges`), by how each ended (`OrgQueue.ended`, which `orgQueue` records with
-  `failedAs`). A saved one applies, and one that was not saved changes nothing: the client did not
-  send it, or Tabulo answered why, a refusal below 500 or an error with its code
-  (`failedRequestAs`). The list is unknown once a change that would move the issue may have been
-  saved, as when no answer from Tabulo came (a network error, or a gateway's 502 that may follow a
-  saved write), or once the server refused a placement of the issue because the plan changed
-  (`plan_changed` or `sprint_not_found`, `stale`), until a saved placement makes it known again.
-  When the replay knows the issue is in another list than the one the placement names
-  (`fromSprint`), the placement is not sent (`PlacementSkipped`), and its Retry goes from that list.
-  When the replay does not know, the placement goes, and the server's check of `fromSprint` decides,
-  as for an issue that no read listed. A write dropped beside an issue is not sent when a write it
-  rests on failed or was saved without its place (`NeighbourNotSaved`): the last write on its way
-  that put the issue in its column, and the last that ranked it, on a board and a plan alike, an
-  estimate ranking only an issue it put in the backlog. A placement also replays each issue it was
-  dropped beside (`PlaceWrite.beside`) and is not sent when the replay knows that issue is in
-  another list than the one the placement goes to; the notice names the placement of that issue or
-  the deletion of its sprint that was not saved. A drop rests on no write that failed before it was
+  `refusal` is the one rule for a write that is not sent: a move made on the board after a failed
+  move of its card (`MoveSkipped`), and a write dropped beside an issue when a write it rests on
+  failed or was saved without its place (`NeighbourNotSaved`): the last write on its way that put
+  the issue in its column and the last that ranked it, on a board and a plan alike, an estimate
+  ranking only an issue it put in the backlog. A drop rests on no write that failed before it was
   made, since the page then showed the issue where the writes after it put it. A write to an end, a
-  new issue, and an estimate rest on nothing, so they still go. Every other refusal is the server's,
-  which is never sent again. A write dropped beside a new issue on its way sends the number the
-  server gave it, and so does its Retry after a failure (`retryMove`, `retryPlacement`), which the
-  page makes as the write fails, since the queue lets go of that number once no write is pending.
+  new issue, and an estimate rest on nothing, so they still go. A placement goes whatever list the
+  member's writes before it left its issue in: it names the list the page showed the issue in
+  (`fromSprint`), and the server refuses it with 409 `plan_changed` when the issue, or an issue it
+  was dropped beside, is in another list, so the client keeps no copy of where an issue is. Every
+  other refusal is the server's, which is never sent again. A write dropped beside a new issue on
+  its way sends the number the server gave it, and so does its Retry after a failure (`retryMove`,
+  `retryPlacement`), which the page makes as the write fails, since the queue lets go of that
+  number once no write is pending.
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
   the board's newest settings, those of the highest version that a read of the board or its plan, or
@@ -210,16 +198,12 @@ major version.
   client knows, and goes on every board and plan by the functions that place an answer (`withCard`,
   `withBoardCard`, `placedPlan`, `withCardPlan`). An estimate sets the points of its issue's plan,
   and gives an issue without one a plan after every plan the client knows (`projectPoints`), as the
-  server ranks it after every plan of the organization. `refusal` runs on every write on its way,
-  with those before it as the member expects them: those that show as saved, the others as not
-  saved, and those that ended as they ended. A placement shows only while that replay puts its
-  issue in the list it names, and the issue is there so far, as the server refuses it otherwise;
-  when the replay does not know the issue's list, it shows as the member made it. A sprint write
-  shows on its board's plans where the member made it among the writes (`projectSprint`): a new
-  sprint under an id below 0 until the server gives it one, and a delete returns the sprint's issues
-  to the backlog on every board and plan, where a drop beside them rests on the deletion, by the
-  replay of their lists. A plan counts its sprints'
-  issues it leaves out as the server will once a settings save on its way takes a repository off its
+  server ranks it after every plan of the organization. A placement shows only while the page has
+  its issue in the list it names (`fromSprint`) and its place resolves among the issues shown, as
+  the server refuses it otherwise. A sprint write shows on its board's plans where the member made
+  it among the writes (`projectSprint`): a new sprint under an id below 0 until the server gives it
+  one, and a delete returns the sprint's issues to the backlog on every board and plan. A plan
+  counts its sprints' issues it leaves out as the server will once a settings save on its way takes a repository off its
   board, and leaves out the count of a sprint whose issues of a repository the save puts back its
   read counted, until a read under those settings counts them (`withUnlistedOff`). The views also
   say which write on its way,
@@ -266,10 +250,10 @@ major version.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `settingsWrites`, `sprintWrites`, and
   `boardDeletes` in `board-sync.ts` share one mutation scope per organization (`placeScope`, whatever
   the spelling of its name), so the writes reach the server one at a time in the order made.
-  `orgQueue` reads from the mutation cache the settings saves on their way, and the moves, new
-  issues, placements, estimates, and sprint writes, of which the cache keeps each one that ended,
-  and how, until no write of the organization is pending (`KEPT_WRITES`), however long a write waits; `syncBoardsWithWrites` then
-  lets them go. Undo, its Retry, and an estimate's Retry start only once no write is pending
+  `orgQueue` reads from the mutation cache the settings saves and sprint writes on their way, and
+  the moves, new issues, placements, and estimates, of which the cache keeps each one that ended,
+  and how, until no write of the organization is pending (`KEPT_WRITES`), however long a write
+  waits; `syncBoardsWithWrites` then lets them go. Undo, its Retry, and an estimate's Retry start only once no write is pending
   (`undoWhenSaved`). After a move that Forgejo applied in part, `moveWrites` reads again, before
   the next write, each cached board and plan that a page shows or that a write on its way was made
   on. The others read themselves when a page shows them.

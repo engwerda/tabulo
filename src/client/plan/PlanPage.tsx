@@ -39,7 +39,6 @@ import {
   madePlacement,
   NeighbourNotSaved,
   notSavedBeside,
-  PlacementSkipped,
   type PointsWrite,
   placedAgain,
   planPlacement,
@@ -355,40 +354,11 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
       const { shown } = write
-      const again = retryPlacement(write, error, orgQueue(queryClient, org).created)
+      const again = retryPlacement(write, orgQueue(queryClient, org).created)
       // Where a New issue was going, which its notices name.
       const target = listName(shownPlan()?.sprints ?? [], write.placement.toSprint)
       if (error instanceof NeighbourNotSaved) {
         didNotMove(shown, error)
-        return
-      }
-      // The issue was in another list at its turn, as the member's saved writes left it: most
-      // often their earlier placement of it, which the plan showed this one after, was not saved,
-      // and its notice told nothing, as this one tells both.
-      if (error instanceof PlacementSkipped) {
-        const sprints = shownPlan()?.sprints ?? []
-        const { after, reason, from } = error
-        const to = listName(sprints, write.placement.toSprint)
-        placeFailed(shown, {
-          tone: "error",
-          title: (
-            <>
-              Could not move <IssueRef repo={shown.repo} number={shown.number} />
-            </>
-          ),
-          detail: (after === undefined
-            ? [`It is in ${listName(sprints, from)}, so its move to ${to} was not sent.`]
-            : [
-                `Its move to ${listName(sprints, after.placement.toSprint)} failed,`,
-                `so its move to ${to} was not sent.`,
-                reason === undefined ? "" : sentence(reason.message),
-              ]
-          )
-            .filter((part) => part !== "")
-            .join(" "),
-          key: aboutIssue(shown),
-          action: { label: "Retry", run: () => sendPlacement(again) },
-        })
         return
       }
       // A settings save took the issue's repository off the board, or someone deleted the board,
