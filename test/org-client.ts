@@ -297,9 +297,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   /**
    * How the next request a write sends ends: at the worker; with Tabulo's 502 as when Forgejo does
    * not answer, before the worker writes anything; with a gateway's 502 before it reaches the
-   * worker; or at the worker, whose answer a gateway replaces with its 502.
+   * worker, or its 403 refusal; or at the worker, whose answer a gateway replaces with its 502.
    */
-  let ending: "worker" | "forgejo" | "gateway" | "lost" = "worker"
+  let ending: "worker" | "forgejo" | "gateway" | "refused" | "lost" = "worker"
   /** A gateway's 502, which carries no code of Tabulo's, though it may carry one of its own. */
   const gatewayAnswer = (body: { readonly error: string; readonly code?: string }) =>
     new Response(JSON.stringify(body), { status: 502 })
@@ -332,11 +332,16 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
                 JSON.stringify({ error: "Forgejo did not answer", code: "forgejo_failed" }),
                 { status: 502 },
               )
-            : gatewayAnswer(
-                how === "lost"
-                  ? { error: "Upstream response lost", code: "UPSTREAM_TIMEOUT" }
-                  : { error: "Bad gateway" },
-              )
+            : how === "refused"
+              ? Response.json(
+                  { error: "Gateway refused the request", code: "proxy_refusal" },
+                  { status: 403 },
+                )
+              : gatewayAnswer(
+                  how === "lost"
+                    ? { error: "Upstream response lost", code: "UPSTREAM_TIMEOUT" }
+                    : { error: "Bad gateway" },
+                )
       await hooks.answered?.(response.status)
       const json = (await response.json()) as { error?: string; code?: string }
       if (response.status !== 200) {
@@ -676,10 +681,16 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   /**
    * Lets the next write go, and makes the request it sends, if it sends one, answer Tabulo's 502
-   * without reaching the worker, as when Forgejo does not answer: the client knows it was not
-   * saved.
+   * without reaching the worker, as when Forgejo does not answer: its notice says it was not saved
+   * and offers Retry, but the member's placements after it take it as one that may have been, since
+   * a gateway may answer the same after a save (`endedAs`).
    */
   const fail = () => endAs("forgejo")
+  /**
+   * Lets the next write go, and makes the request it sends, if it sends one, answer a gateway's 403
+   * before it reaches the worker: a refusal below 500, so the client knows it was not saved.
+   */
+  const refuse = () => endAs("refused")
   /**
    * Lets the next write go, and makes the request it sends, if it sends one, answer a gateway's 502
    * before it reaches the worker: the client cannot tell whether it was saved.
@@ -744,6 +755,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     step,
     fail,
     failAtGateway,
+    refuse,
     lose,
     online,
     settle,

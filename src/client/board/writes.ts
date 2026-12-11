@@ -556,12 +556,20 @@ export const madePlacement = (
 const NOT_SAVED: Ended = { _tag: "notSaved" }
 const UNKNOWN: Ended = { _tag: "unknown" }
 
+/** Whether a failed write surely changed nothing: never sent, or refused below 500 (`endedAs`). */
+const changedNothing = (error: Error) =>
+  error instanceof NeighbourNotSaved || (error instanceof RequestFailed && error.status < 500)
+
 /**
  * How the member's write `earlier`, a placement or a deletion of a sprint, ended for the issue
  * `key` as `queue` has it. A saved placement answered the issue's plan, and a saved deletion each
  * issue it returned to the backlog: one it does not name was no longer in the sprint, so the
  * deletion did not move it. A deletion the server refused because someone else deleted the sprint
- * moved nothing either. A write the client keeps no end of may have been saved.
+ * moved nothing either. A write the client keeps no end of may have been saved, and so may one that
+ * failed with an error of 500 and above, even one Tabulo answers before its one D1 write
+ * (`UNSAVED_ERRORS`), since a gateway may answer the same after the server saved it: only a
+ * refusal below 500, or a placement never sent (`NeighbourNotSaved`), changed nothing. Retry and
+ * the write's own notice still take Tabulo's errors as not saved (`failedRequestAs`).
  */
 export const endedAs =
   ({ answers, failed, deletions }: Pick<OrgQueue, "answers" | "failed" | "deletions">) =>
@@ -572,7 +580,7 @@ export const endedAs =
         return "plan" in answer ? { _tag: "saved", list: planList(answer.plan) } : UNKNOWN
       }
       const error = failed.get(earlier)
-      return error !== undefined && notSaved(error) ? NOT_SAVED : UNKNOWN
+      return error !== undefined && changedNothing(error) ? NOT_SAVED : UNKNOWN
     }
     const ended = deletions.get(earlier)
     if (ended === undefined) return UNKNOWN
@@ -583,7 +591,7 @@ export const endedAs =
         list: returned && { sprint: null, listChanges: returned.listChanges },
       }
     }
-    return failedRequestAs(ended) === "unknown" ? UNKNOWN : NOT_SAVED
+    return changedNothing(ended) ? NOT_SAVED : UNKNOWN
   }
 
 /** `write` naming the keys new issues got, where it was dropped beside one before it had one. */

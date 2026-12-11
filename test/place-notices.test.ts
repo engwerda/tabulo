@@ -458,12 +458,14 @@ describe("placedFrom", () => {
         [[gone, sprintGone]],
       ),
     )
-    // The sprint someone else deleted first: this deletion returned no issue.
+    // A gateway may answer Tabulo's own 502 after the server saved the placement. The sprint
+    // someone else deleted first: this deletion returned no issue.
     expect([ended(first, KEY), ended(second, KEY), ended(gone, KEY)]).toEqual([
-      NOT_SAVED,
+      UNKNOWN,
       UNKNOWN,
       NOT_SAVED,
     ])
+    expect(endedAs(queueWith([], [], [[gone, forgejo]]))(gone, KEY)).toEqual(UNKNOWN)
     const returned: SprintDeleted = { returned: [{ key: KEY, listChanges: 2 }] }
     expect(endedAs(queueWith([], [[first, stay(1, 1)]], [[gone, returned]]))(first, KEY)).toEqual(
       savedAt(1, 1),
@@ -522,11 +524,11 @@ describe("placementOutcome", () => {
     }
   })
 
-  it("retries from where the issue stayed once Tabulo said the placement before it was not saved, from where that one may have put it too once the client cannot tell, and from where it put it once it was saved", () => {
-    for (const firstError of [forgejo, full, planChanged, neighbour]) {
+  it("retries from where the issue stayed once the placement before it was refused below 500 or never sent, from where that one may have put it too once the client cannot tell, Tabulo's own 502 among them, and from where it put it once it was saved", () => {
+    for (const firstError of [full, planChanged, neighbour]) {
       expect(outcomeOf(forgejo, firstError).retry?.from).toEqual([stay(null, 0)])
     }
-    for (const firstError of [undefined, offline, gateway]) {
+    for (const firstError of [undefined, offline, gateway, forgejo]) {
       expect(outcomeOf(forgejo, firstError).retry?.from).toEqual([stay(null, 0), stay(1, 1)])
     }
     expect(
@@ -686,20 +688,20 @@ describe("placementFailedNotice", () => {
     })
   })
 
-  it("offers Retry from the list the issue stayed in once Tabulo said neither was saved", () => {
-    // One reason, when both failed for it.
+  it("offers Retry once Tabulo said neither was saved, from the list the issue stayed in once the server refused the first below 500, and from where the first may have put it too after Tabulo's own 502", () => {
+    // One reason, when both failed for it. A gateway may answer the same 502 after a save.
     expect(notice(forgejo, forgejo)).toEqual({
       tone: "error",
       title,
       detail: "Its move to Sprint 1 was not saved: Forgejo did not answer.",
-      retry: fromBacklog,
+      retry: fromBoth,
     })
     expect(notice(full, forgejo)).toEqual({
       tone: "error",
       title,
       detail:
         "Sprint 2 is full. A sprint holds at most 200 issues. Its move to Sprint 1 was not saved: Forgejo did not answer.",
-      retry: fromBacklog,
+      retry: fromBoth,
     })
     expect(notice(forgejo, planChanged)).toEqual({
       tone: "error",

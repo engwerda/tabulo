@@ -191,7 +191,7 @@ describe("a placement from a read newer than the member's drop of its issue on i
 
 describe("a placement after the member's deletion of its sprint that a gateway refused", () => {
   for (const code of ["proxy_refusal", "sprint_not_found"]) {
-    it(`takes a 403 with ${code} as not saved, so the placement names the sprint alone and is refused once someone moved the issue to the backlog`, async () => {
+    it(`takes a 403 with ${code} as not saved, so the placement names no backlog the deletion would have returned the issue to, and is refused once someone moved the issue there`, async () => {
       const { post, cookies, forgejo, readNow } = await session()
       const a = await addSprint(post, { name: "Sprint A" })
       const b = await addSprint(post, { name: "Sprint B" })
@@ -229,7 +229,11 @@ describe("a placement after the member's deletion of its sprint that a gateway r
       expect((await post("/api/plan/place", out, cookies.grace)).status).toBe(200)
 
       await refusedOnce(client)
-      expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a.id, 1)], toSprint: c.id })
+      // The move to B that Tabulo failed may have been saved behind a gateway's same answer.
+      expect(client.sent.at(-1)?.body).toMatchObject({
+        from: [stay(a.id, 1), stay(b.id, 2)],
+        toSprint: c.id,
+      })
       const plan = await client.fetchPlan("default")
       expect(listOf(plan, "acme/api#2")).toBeNull()
       expect(plan.sprints.map((sprint) => sprint.id)).toContain(a.id)
@@ -514,9 +518,60 @@ describe("a placement after reads and answers that land in another order than th
   })
 })
 
+describe("a placement after the member's placement that failed with one of Tabulo's own errors of 500 and above", () => {
+  /**
+   * api#2 in the backlog. ada moves it into A, then on to B while the first is on its way. The
+   * first ends with `answer`, by `how`: a gateway that answers it in place of the server's saved
+   * answer, or Tabulo before the server writes anything.
+   */
+  const onward = async (answer: { status: number; code: string }, how: "saved" | "before") => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    expect((await post("/api/plan/place", sprintPlacement("api", 2, null))).status).toBe(200)
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    let first = true
+    const client = orgClient(async (path, init) => {
+      if (path !== "/api/plan/place" || !first) return worker(path, init)
+      first = false
+      if (how === "saved") expect((await worker(path, init)).status).toBe(200)
+      return Response.json({ error: "Upstream failed", code: answer.code }, answer)
+    }, cookies.ada)
+    await client.readPlan("default")
+    const put = (toSprint: number) =>
+      client.place("default", { key: "acme/api#2", toSprint, target: BOTTOM })
+    put(a.id)
+    const last = put(b.id)
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: answer })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      from: [stay(null, 0), stay(a.id, 1)],
+      toSprint: b.id,
+    })
+    expect(client.notice(last)).toBeUndefined()
+    const plan = await client.fetchPlan("default")
+    return { plan: plan.items.find((item) => item.key === "acme/api#2")?.plan, b: b.id }
+  }
+
+  for (const answer of [
+    { status: 502, code: "forgejo_failed" },
+    { status: 503, code: "board_read_failed" },
+  ]) {
+    it(`takes it as one that may have been saved, so the next goes from where it put the issue too, once a gateway answered ${answer.status} ${answer.code} after the server saved it`, async () => {
+      const { plan, b } = await onward(answer, "saved")
+      expect(plan).toMatchObject(stay(b, 2))
+    })
+
+    it(`goes from where the issue stayed too, once Tabulo answered ${answer.status} ${answer.code} before the server wrote anything`, async () => {
+      const { plan, b } = await onward(answer, "before")
+      expect(plan).toMatchObject(stay(b, 1))
+    })
+  }
+})
+
 describe("a Retry of a placement after the member's write before it ended", () => {
   for (const cause of ["deletion", "placement"] as const) {
-    it(`sends the request that failed again, which the server saves, after the member's ${cause === "deletion" ? "deletion of the issue's sprint that was not saved" : "placement a gateway failed"}`, async () => {
+    it(`sends the request that failed again, which the server saves, after the member's ${cause === "deletion" ? "deletion of the issue's sprint that Tabulo failed" : "placement a gateway failed"}`, async () => {
       const { post, cookies, forgejo } = await session()
       const a = await addSprint(post, { name: "Sprint A" })
       const b = await addSprint(post, { name: "Sprint B" })
@@ -538,8 +593,10 @@ describe("a Retry of a placement after the member's write before it ended", () =
         expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
       }
       expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })
-      // The deletion left api#2 in A; the placement may have moved it there from the backlog.
-      const from = cause === "deletion" ? [stay(a.id, 1)] : [stay(null, 0), stay(a.id, 1)]
+      // The deletion may have returned api#2 from A to the backlog, since a gateway may answer
+      // Tabulo's own 502 after a save; the placement may have moved it to A from the backlog.
+      const from =
+        cause === "deletion" ? [stay(a.id, 1), stay(null, 2)] : [stay(null, 0), stay(a.id, 1)]
       expect(client.failedRequests.at(-1)?.body).toMatchObject({ from, toSprint: b.id })
       expect(client.notice(onward)?.retry).toMatchObject({ from })
 
