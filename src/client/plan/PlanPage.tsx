@@ -42,6 +42,7 @@ import {
   type NeighbourNotSaved,
   notSavedBeside,
   type PlaceOrigin,
+  type PlaceWrite,
   type PointsWrite,
   placedAgain,
   placementOutcome,
@@ -102,10 +103,17 @@ const LANDED_MS = 1600
 
 /**
  * Notices that a placement failed, by card key, which names the organization and the issue. A
- * later placement of the issue takes its notice back once the server stores it, on whichever
- * board's plan it was made, so the notices outlive the page that showed them.
+ * later placement of the issue takes its notice back as the member makes it, on whichever board's
+ * plan it was made, so the notices outlive the page that showed them.
  */
 const failedNotices = new Map<string, () => void>()
+
+/**
+ * The member's last placement of each issue, by card key. A failed placement's Retry sends nothing
+ * once the member placed its issue again since: that placement, on its way or saved, decides where
+ * the issue ends, and Retry would name the list the issue was in before it.
+ */
+const lastPlacements = new Map<string, PlaceWrite>()
 
 /**
  * A failed estimate's notice, or the notice its Retry shows while it waits, and the estimates of
@@ -368,7 +376,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         ...moveToast({ ...notice, key: aboutIssue(write.shown) }),
         ...(retry === undefined
           ? {}
-          : { action: { label: "Retry", run: () => retryPlacementNow(retry) } }),
+          : { action: { label: "Retry", run: () => retryPlacementNow(retry, write) } }),
       })
     },
   })
@@ -539,11 +547,20 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (!navigator.onLine) {
       offlineNotice(`${repo}#${number} takes its place in the plan once you are back online.`)
     }
-    place.mutate(madePlacement(made, writesAhead(queryClient, org), origin))
+    const write = madePlacement(made, writesAhead(queryClient, org), origin)
+    // This placement decides where the issue ends, so an earlier one's notice goes with its Retry.
+    failedNotices.get(made.placement.key)?.()
+    failedNotices.delete(made.placement.key)
+    lastPlacements.set(made.placement.key, write)
+    place.mutate(write)
   }
 
-  /** Retry of a failed placement, which sends nothing once a sprint it names is gone or going. */
-  const retryPlacementNow = (retry: IssuePlacement) => {
+  /**
+   * Retry of the failed placement `failed`, which sends nothing once the member placed its issue
+   * again since (`lastPlacements`), or once a sprint it names is gone or going.
+   */
+  const retryPlacementNow = (retry: IssuePlacement, failed: PlaceWrite) => {
+    if (lastPlacements.get(failed.placement.key) !== failed) return
     const withheld = retryWithheld(retry, sprintNow(queryClient, org))
     if (withheld !== undefined) {
       placeFailed(retry.shown, {

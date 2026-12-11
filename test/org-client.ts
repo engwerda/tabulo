@@ -379,8 +379,22 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   // What each failed move's or placement's Retry makes again, as its page's notice offers it.
   const moveRetries = new Map<MoveWrite, IssueMove>()
   const placeRetries = new Map<PlaceWrite, IssuePlacement>()
-  // What each failed placement's notice says, as its page shows it.
+  // What each failed placement's notice says, as its page shows it, until the member places its
+  // issue again, which takes the notice back.
   const placeNotices = new Map<PlaceWrite, PlacementNotice>()
+  // The member's last placement of each issue, by key, as the Plan page keeps it: Retry of a
+  // placement sends nothing once the member placed its issue again since.
+  const lastPlacements = new Map<string, PlaceWrite>()
+  /** Queues a placement as the Plan page does, which takes back the notices of its issue's. */
+  const placing = (write: PlaceWrite) => {
+    for (const earlier of [...placeNotices.keys(), ...placeRetries.keys()]) {
+      if (earlier.placement.key !== write.placement.key) continue
+      placeNotices.delete(earlier)
+      placeRetries.delete(earlier)
+    }
+    lastPlacements.set(write.placement.key, write)
+    return enqueue(placements, write)
+  }
   // Each failed estimate whose notice offers Retry, and the estimates of its issue saved since.
   const estimateRetries = new Map<PointsWrite, Array<PointsWrite>>()
   const reads = { board: fetchBoard, plan: fetchPlan }
@@ -532,7 +546,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     if (shown === undefined) throw new Error(`the plan of ${board} is not cached`)
     const made = planPlacement(shown, placement)
     if (made === undefined) throw new Error(`the placement of ${placement.key} does not fit`)
-    return enqueue(placements, madePlacement(made, writesAhead(queryClient, org)))
+    return placing(madePlacement(made, writesAhead(queryClient, org)))
   }
 
   /**
@@ -563,10 +577,14 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       if (again !== undefined) return write.origin === "undo" ? undo(again) : send(again, "retry")
     } else if (write._tag === "Place") {
       const again = placeRetries.get(write)
-      if (again === undefined || retryWithheld(again, sprintNow(queryClient, org)) !== undefined) {
+      if (
+        again === undefined ||
+        lastPlacements.get(write.placement.key) !== write ||
+        retryWithheld(again, sprintNow(queryClient, org)) !== undefined
+      ) {
         return null
       }
-      return enqueue(placements, madePlacement(again, writesAhead(queryClient, org), "retry"))
+      return placing(madePlacement(again, writesAhead(queryClient, org), "retry"))
     } else {
       const savedSince = estimateRetries.get(write)
       if (savedSince === undefined) throw new Error(`no Retry of ${writtenKey(write)} was offered`)
