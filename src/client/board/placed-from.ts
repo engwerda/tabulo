@@ -39,7 +39,9 @@ const withLists = (lists: ReadonlyArray<InList>, more: ReadonlyArray<InList>) =>
  *   list change later, or left it.
  *
  * So it names every list the member's own writes can have left the issue in, and the server
- * refuses it only when someone else moved the issue since. A list repeats when someone moves the
+ * refuses it only when someone else moved the issue since, unless there are more than
+ * `MAX_FROM_LISTS` of them: the request then names only some (`namedLists`), and a refusal may be
+ * the member's own writes' doing, which its notice says. A list repeats when someone moves the
  * issue away and back, and a count never does, so no rule here weighs a read against a save by the
  * lists they name. `known` holds the lists of the placements worked out so far, which a caller
  * that asks for many placements keeps, since each one asks for those before it.
