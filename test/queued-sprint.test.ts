@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { orgQueue } from "../src/client/board/board-sync.ts"
 import type { SprintWrite } from "../src/client/board/writes.ts"
 import {
+  listedForAnotherAdd,
   planLists,
   planQueryKey,
   sprintFailedNotice,
@@ -551,9 +552,9 @@ describe("a sprint write that failed without saying whether it was saved", () =>
   const noticeOf = (client: OrgClient, made: SprintWrite, ended: Settled, name: string) => {
     if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
     const read = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
-    return read !== undefined && client.settles(ended.reason, made, read.sprints)
-      ? undefined
-      : sprintFailedNotice(ended.reason, made, name, () => {})
+    if (read !== undefined && client.settles(ended.reason, made, read.sprints)) return undefined
+    const another = listedForAnotherAdd(made, read?.sprints ?? [], client.addedSprints("default"))
+    return sprintFailedNotice(ended.reason, made, name, () => {}, another)
   }
 
   it("warns that an add a gateway failed before the worker could not be confirmed, though the plan has a sprint with its name and days", async () => {
@@ -594,8 +595,9 @@ describe("a sprint write that failed without saying whether it was saved", () =>
     // answer took.
     expect(noticeOf(client, second, ended, fields.name)).toEqual({
       tone: "warning",
-      title: "Could not confirm that Sprint 2 was added",
-      detail: expect.stringContaining("If it was saved, the plan shows it once it reloads"),
+      title: "Could not confirm a second Sprint 2 sprint",
+      detail:
+        "One Sprint 2 sprint is listed. The second add may not have been saved: Bad gateway. Add it again if you need another.",
       key: `sprint:${second.sprint}`,
     })
     // A later read of the plan does not take it as saved either.
@@ -628,8 +630,9 @@ describe("a sprint write that failed without saying whether it was saved", () =>
     // The read lists the one sprint saved, which the first add took.
     expect((await sprintRows()).filter((row) => row.name === "Release")).toHaveLength(1)
     expect(client.settles(failed, second, readSprints(client))).toBe(false)
-    expect(sprintFailedNotice(failed, second, fields.name, () => {})).toMatchObject({
-      title: "Could not confirm that Release was added",
+    const another = listedForAnotherAdd(second, readSprints(client), client.addedSprints("default"))
+    expect(sprintFailedNotice(failed, second, fields.name, () => {}, another)).toMatchObject({
+      title: "Could not confirm a second Release sprint",
     })
   })
 

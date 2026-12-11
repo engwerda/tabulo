@@ -450,6 +450,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     savedAdds.set(write.board, taken)
     return true
   }
+  /** The ids of the sprints of `board` the member's adds were saved as (`settles`). */
+  const addedSprints = (board: string): ReadonlySet<number> => savedAdds.get(board) ?? new Set()
   const deleteRequest = sending("/api/boards/delete", Schema.Unknown)
   const deletes = {
     ...boardDeletes(queryClient, org, async (request: DeleteBoardRequest) => {
@@ -733,6 +735,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     addSprint,
     changeSprint,
     settles,
+    addedSprints,
     step,
     fail,
     failAtGateway,

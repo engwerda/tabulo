@@ -743,7 +743,10 @@ and the member adds it again if not. The notice goes away once a read of the pla
 with that name and those days that the page did not know when the member added it, since another
 sprint may have them, and that no other add of the member's was saved as, so one sprint settles
 one add. It shows not at all when the read before the next write already lists one, and it goes
-away when the member adds a sprint with that name and those days again. The next New sprint
+away when the member adds a sprint with that name and those days again. When the read before it
+lists a sprint with that name and those days that another add of the member's was saved as, it says
+so, such as "Could not confirm a second Overlap sprint. One Overlap sprint is listed. The second add
+may not have been saved: Bad gateway. Add it again if you need another." The next New sprint
 dialog of the board starts from that add's name and days, until the member adds a sprint or
 cancels, or a read of the plan shows that add saved. A notice names the sprint as the page showed
 it when the member made the write, so a deleted sprint keeps its name.

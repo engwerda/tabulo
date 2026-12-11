@@ -23,6 +23,7 @@ import { useToast } from "../ui/toast.tsx"
 import { sectionHeadingId } from "./PlanSection.tsx"
 import {
   addsAgain,
+  listedForAnotherAdd,
   nextSprintDraft,
   type PlanLists,
   planQueryKey,
@@ -212,13 +213,16 @@ export const useSprintWrites = (
         toast(sprintDeletedNotice(write, name))
         return
       }
+      const key = addKey(write.org, write.board)
+      const another =
+        read !== undefined &&
+        listedForAnotherAdd(write, read.sprints, savedAdds.get(key) ?? new Set())
       const dismiss = toast(
-        sprintFailedNotice(error, write, name, () => sendSprint({ ...write }, name)),
+        sprintFailedNotice(error, write, name, () => sendSprint({ ...write }, name), another),
       )
       const add = unconfirmedAdd(error, write)
       if (add !== undefined) unconfirmedAdds.set(addKey(add.org, add.board), add)
       if (failedRequestAs(error) === "unknown") {
-        const key = addKey(write.org, write.board)
         unconfirmedNotices.set(key, [
           ...(unconfirmedNotices.get(key) ?? []),
           { write, error, dismiss },

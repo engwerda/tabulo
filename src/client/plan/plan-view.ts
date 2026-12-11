@@ -774,6 +774,19 @@ export const settledAsRead = (
 }
 
 /**
+ * Whether `sprints`, those of a read of the board's plan, list a sprint with the name and days of
+ * the add `write` that another add of the member's was saved as (`taken`): the plan then shows a
+ * sprint like the one the add would make, which is not its own.
+ */
+export const listedForAnotherAdd = (
+  write: SprintWrite,
+  sprints: ReadonlyArray<Sprint>,
+  taken: ReadonlySet<number>,
+) =>
+  write._tag === "SprintCreate" &&
+  sprints.some((sprint) => taken.has(sprint.id) && hasFields(sprint, write.fields))
+
+/**
  * Whether the member adds `fields` again after `write`, an add whose answer was lost with the same
  * name and days: the new add stands in for it, so its warning goes.
  */
@@ -809,7 +822,10 @@ export const unconfirmedAdd = (error: Error, write: SprintWrite): SprintCreate |
  * once again, so only a write that failed on its way, offline or on a server error, offers Retry,
  * which `retry` makes. An add that failed on its way may have been saved with its answer lost
  * (`unconfirmedAdd`), and a second add makes a second sprint, so it offers none: the plan reads
- * again as every write ends, and shows the sprint if it was saved. A deletion whose answer may
+ * again as every write ends, and shows the sprint if it was saved. When the plan lists a sprint
+ * with its name and days that another add of the member's was saved as (`another`,
+ * `listedForAnotherAdd`), it says that one is listed and this second may not have been saved. A
+ * deletion whose answer may
  * have been lost says it could not be confirmed, and offers Retry, which deletes the sprint if it
  * is still there.
  */
@@ -818,9 +834,18 @@ export const sprintFailedNotice = (
   write: SprintWrite,
   name: string,
   retry: () => void,
+  another = false,
 ): SprintNotice => {
   const key = `sprint:${write.sprint}`
   const refused = isRefusal(error)
+  if (unconfirmedAdd(error, write) !== undefined && another) {
+    return {
+      tone: "warning",
+      title: `Could not confirm a second ${name} sprint`,
+      detail: `One ${name} sprint is listed. The second add may not have been saved: ${sentence(error.message)} Add it again if you need another.`,
+      key,
+    }
+  }
   if (unconfirmedAdd(error, write) !== undefined) {
     return {
       tone: "warning",

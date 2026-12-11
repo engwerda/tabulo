@@ -32,6 +32,7 @@ import {
   estimateSaid,
   findPlanPreview,
   isNewSprint,
+  listedForAnotherAdd,
   listName,
   localDay,
   moveEnd,
@@ -1345,6 +1346,31 @@ describe("sprintFailedNotice", () => {
     const refused = new RequestFailed("Too many sprints", 409, "too_many_sprints")
     expect(unconfirmedAdd(refused, add)).toBeUndefined()
     expect(unconfirmedAdd(badGateway, change("SprintDelete"))).toBeUndefined()
+  })
+
+  it("says a second add with the name and days of a sprint another add was saved as could not be confirmed", () => {
+    const saved: Sprint = {
+      id: 9,
+      board: "default",
+      ...add.fields,
+      state: "planned",
+      version: 1,
+    }
+    expect(listedForAnotherAdd(add, [saved], new Set([9]))).toBe(true)
+    // A sprint no add of the member's was saved as, or one with other days, is not another add's.
+    expect(listedForAnotherAdd(add, [saved], new Set())).toBe(false)
+    expect(listedForAnotherAdd(add, [{ ...saved, endsOn: "2026-12-15" }], new Set([9]))).toBe(false)
+    expect(listedForAnotherAdd(change("SprintStart"), [saved], new Set([9]))).toBe(false)
+    expect(sprintFailedNotice(badGateway, add, "December release", retry, true)).toEqual({
+      tone: "warning",
+      title: "Could not confirm a second December release sprint",
+      detail:
+        "One December release sprint is listed. The second add may not have been saved: Bad gateway. Add it again if you need another.",
+      key: `sprint:${add.sprint}`,
+    })
+    expect(sprintFailedNotice(badGateway, add, "December release", retry, false)).toMatchObject({
+      title: "Could not confirm that December release was added",
+    })
   })
 
   it("offers Retry of a save, start, or deletion that failed on its way", () => {
