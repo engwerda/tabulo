@@ -432,6 +432,8 @@ const SEEDS = [
   3895694,
   // A drop on the Plan page beside an issue that a move on its way took out of Done.
   32110196,
+  // Retry of an Undo whose card the member moved twice after the move it takes back was saved.
+  525736168,
 ]
 /**
  * Seeds whose member also estimates issues, which they draw for with rolls of their own, so the
@@ -1448,12 +1450,12 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     )
 
   /**
-   * Whether `write` is an Undo and its card moved after the move it takes back was saved, by a
-   * write of the member's or of someone else's: Undo goes from the column the server put the card
-   * in, so the server refuses it.
+   * Whether `write` is an Undo, or a Retry of one, and its card moved after the move it takes back
+   * was saved, by a write of the member's or of someone else's: Undo and its Retry go from the
+   * column the server put the card in, so the server refuses them.
    */
   const movedSinceUndone = (write: OrgWrite) => {
-    const offer = undoOf.get(write)
+    const offer = undoOf.get(retryOf.get(write) ?? write)
     if (offer === undefined) return false
     const key = offer.undo.cardMove.key
     return (savedAt.get(key) ?? -1) > offer.at || (changedAt.get(key) ?? -1) >= offer.at
