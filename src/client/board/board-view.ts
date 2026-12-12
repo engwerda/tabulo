@@ -648,10 +648,10 @@ export const readsRepo = (
 }
 
 /**
- * The columns of `shown`, a board as it shows by its newest settings, whose cards `read`, the
- * board's own read, did not list: every column when `shown` reads a repository that `read` did
- * not list, as one that failed, and each column that `read` hid. Empty when the board has not
- * been read.
+ * The columns of `shown`, a board as it shows by its newest settings, whose cards it may not all
+ * show: every column when `shown` reads a repository that `read`, the board's own read, did not
+ * list, as one that failed, or that failed in the read `shown` takes its settings from, as a newer
+ * plan read; and each column that `read` hid. Empty when the board has not been read.
  */
 export const unloadedColumns = (
   shown: ShownBoard | undefined,
@@ -662,7 +662,9 @@ export const unloadedColumns = (
     read.board.repos.filter((repo) => readsRepo(read, repo)).map((repo) => repo.toLowerCase()),
   )
   const readColumns = new Set(read.columns.map((column) => column.key))
-  const everyColumn = shown.board.repos.some((repo) => !listed.has(repo.toLowerCase()))
+  const everyColumn = shown.board.repos.some(
+    (repo) => !listed.has(repo.toLowerCase()) || !readsRepo(shown, repo),
+  )
   return new Set(
     shown.columns.flatMap((column) =>
       everyColumn || !readColumns.has(column.key) ? [column.key] : [],

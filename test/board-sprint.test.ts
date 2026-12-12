@@ -10,6 +10,7 @@ import {
   matchesFilters,
   readFilters,
   type ShownCard,
+  unloadedColumns,
 } from "../src/client/board/board-view.ts"
 import { cardPlan, readNames } from "../src/client/board/card-plan.ts"
 import { createdDetail, sprintsNow } from "../src/client/board/composer.ts"
@@ -726,6 +727,46 @@ describe("the board's sprint bar", () => {
     )
     await client.readBoard("default")
     expect(barOf(client)).toMatchObject({ complete: true, empty: true })
+  })
+
+  it("judges the columns and the bar by the board as shown, a failure of a newer plan read included, in either order", async () => {
+    const { post, forgejo, call, cookies, readNow } = await session()
+    const planned = await addSprint(post, { startsOn: "2026-11-02", endsOn: "2026-11-15" })
+    await placeIn(post, "api", 1, planned.id)
+    const sprint = await start(post, planned)
+    const client = orgClient(call, cookies.ada)
+    const unloaded = () =>
+      unloadedColumns(
+        shownBoard(client),
+        client.queryClient.getQueryData<Board>(boardQueryKey("acme", "default")),
+      )
+    // The board read lists api, and the plan read after it fails api.
+    await client.readBoard("default")
+    const every = shownBoard(client).columns.map((column) => column.key)
+    expect(barOf(client)).toMatchObject({ complete: true, empty: false })
+    forgejo.repo("acme", "api").failIssueListing = true
+    await client.readPlan("default")
+    expect(shownBoard(client).failedRepos.map((failure) => failure.repo)).toEqual(["api"])
+    expect(barOf(client)).toMatchObject({ complete: false, empty: false })
+    expect([...unloaded()]).toEqual(every)
+
+    // The board read fails api, and the plan read after it lists api.
+    await client.readBoard("default")
+    forgejo.repo("acme", "api").failIssueListing = false
+    await client.readPlan("default")
+    expect(shownBoard(client).failedRepos).toEqual([])
+    expect(barOf(client)).toMatchObject({ complete: false, empty: false })
+    expect([...unloaded()]).toEqual(every)
+
+    // Once both read every repository, an empty sprint is empty.
+    const from = await readNow("api", 1, sprint.id)
+    expect((await post("/api/plan/place", sprintPlacement("api", 1, null, { from }))).status).toBe(
+      200,
+    )
+    await client.readBoard("default")
+    await client.readPlan("default")
+    expect(barOf(client)).toMatchObject({ complete: true, empty: true })
+    expect(unloaded().size).toBe(0)
   })
 })
 
