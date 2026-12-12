@@ -240,15 +240,20 @@ the board.
     read sent later may still reach the server first, which the page cannot see, so that order is
     the page's best guess, and decides only what Forgejo says of an issue and which reads leave it
     out. Its plan, its list, its place in the order, and its estimate, is the one of the highest
-    revision any read has: the server counts one for every write of a plan, so the plan of the
-    higher revision is newer, whichever read reached the server first. When a read that the page
+    revision the page was ever answered, by a read or a write, by the issue's repository id and
+    number, also once no read the page keeps lists the issue: the server counts one for every write
+    of a plan, so the plan of the higher revision is newer, whichever read reached the server
+    first, and of two answers of the same revision the later one counts. When a read that the page
     sent after the answer of the newest read that lists an issue came leaves the issue out, though
     it would show it where the other pages have it, someone moved or closed it, and it shows on no
     board or plan until a read shows where it went. An older read that lands last hides nothing a
     newer one lists. Two reads on their way together may have reached the server in either order:
     when one lists an issue and the other leaves it out, the pages show the issue as the listing read
     has it, and the page reads the views of both again, once, the leaving one's first and then the
-    other's, so it settles on reads that overlap neither. It reads none while a write of the
+    other's, so it settles on reads that overlap neither. It reads both again the same way when both
+    list an issue and differ in what Forgejo says of it: whether it is open, its title, labels,
+    assignees, milestone, or comments, or, between a board and its own plan, its column. It reads
+    none while a write of the
     member's waits, whose end reads every board and plan again. So once every read has landed and no
     write waits, the page shows each board and plan as the server has it.
   - **Newest settings.** A board and its plan show by the newest settings of the board that the page
@@ -683,9 +688,10 @@ it was placed next to. A drop beside an issue that is in another list than the d
 member's placement of that issue there or deletion of its sprint failed, goes all the same, and the
 server refuses it, as below. An estimate
 the server refused says so and that the issue keeps the estimate it had, or stays New. One that
-failed any other way may have been saved, and the plan reads itself again before the page says
-anything: when that read shows the issue, by its repository id and number, with those points and a
-plan written since the member saw it, the estimate was saved, and the page says so. Otherwise its
+failed any other way may have been saved, and the boards and plans that list the issue read
+themselves again before the page says anything: when the newest plan of the issue the page was then
+ever answered, by its repository id and number, has those points and was written since the member
+saw it, the estimate was saved, and the page says so. Otherwise its
 notice says it could not be confirmed, and "Refreshing the plan…" while the plan reads itself again,
 and it closes once a read of a plan shows the issue with those points. Neither offers Retry:
 the server refuses a refused estimate again, and one sent again after a save could undo another

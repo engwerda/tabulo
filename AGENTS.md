@@ -174,9 +174,7 @@ major version.
 - `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
   turn comes, by how the member's writes before it ended (`before`, `endedAs`, `Ended`,
   `namedLists`, `MAX_FROM_LISTS`); its doc comment and the spec's Plan section give the
-  rules. After a saved deletion whose answer leaves out an issue a cache has in its sprint,
-  `sprintWrites` reads again before the next write (`leftOut`). `orgQueue` keeps each ended deletion
-  with its answer (`deletions`).
+  rules. `orgQueue` keeps each ended deletion with its answer (`deletions`).
 - `placementOutcome` in `src/client/board/placement-outcome.ts` decides a failed placement's notice
   and Retry.
   - Retry sends the failed request again, from the lists it named, only after a refusal below 500
@@ -218,9 +216,8 @@ major version.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the
-  newest facts of an issue or the newest settings of a board, which every board and plan shows. A
-  board that is gone, deleted or answered 404 to a write, settings save, or delete, has its cached
-  reads dropped (`dropBoardReads`). An organization has at most `MAX_BOARDS` boards. A write that
+  newest facts of an issue or the newest settings of a board. A board that is gone has its cached
+  reads dropped (`dropBoardReads`). A write that
   changes what boards show (a card move, new issue, card edit, comment, board settings, board
   delete, placement, or estimate) runs under `boardWriteKey(org)`. When one starts,
   `syncBoardsWithWrites` stops the organization's reads in flight. When the last one ends, it stops
@@ -235,12 +232,17 @@ major version.
   (`laterPlan`), puts a plan on another issue's card (`sameIssue`), or touches a board or plan that
   answered 404. Moves, new issues, placements, and estimates start again the reads in flight. A read
   is dated by when it was sent and when its answer came (`ReadTimes`, `sentRead` in
-  `src/client/api.ts`, which `fetchBoard` and `fetchPlan` use, read back by `orgReads`), which
+  `src/client/api.ts`, read back by `orgReads`), which
   order only Forgejo's facts and `goneIssues`; `keepBoardReads` and `editCached` keep those dates.
   A read leaves an issue out only when it was sent after the listing read's answer came; two reads
   on their way together that disagree overlap (`overlappingReads`), and `settleOverlappingReads`,
   installed in `main.tsx`, reads both views again, once, one after the other. No settings save
   edits a cache on its way; `project` shows it.
+- `keepNewestPlans` in `board-sync.ts`, installed in `main.tsx` before the cache's other readers,
+  keeps for the session each issue's plan of the highest revision the server answered, by identity
+  (`identityOf`), the later of two of one revision; every cache update and store feeds it.
+  `orgReads` answers it (`known`), `newestCards` prefers it only when later, and `inDeleted` tests
+  it.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `settingsWrites`, `sprintWrites`, and
   `boardDeletes` in `board-sync.ts` share one mutation scope per organization (`placeScope`,
   whatever the spelling of its name), so the writes reach the server one at a time in the order
@@ -248,14 +250,13 @@ major version.
   and the moves, new issues, placements, estimates, and sprint deletions, of which the cache keeps
   each one that ended, and how, until no write of the organization is pending (`KEPT_WRITES`),
   however long a write waits; `syncBoardsWithWrites` then lets them go. Undo and its Retry start
-  only once no write is pending (`undoWhenSaved`). After a move that Forgejo
-  applied in part, `moveWrites` reads again, before the next write, each cached board and plan that
-  a page shows, that a write on its way was made on, or that lists an issue the write may have
-  changed, shown or not (`readBoardsAgain`), and so do `placeWrites`, `pointsWrites`, and
-  `sprintWrites` after a write that may have been saved (`failedRequestAs`,
-  `readAgainUnlessNotSaved`), and after a saved deletion that `leftOut` names. A read that fails
-  leaves its board or plan as it was, and the queue goes on. The others read themselves when a page
-  shows them.
+  only once no write is pending (`undoWhenSaved`). After a move that Forgejo applied in part, a
+  placement, estimate, or sprint write that may have been saved (`failedRequestAs`,
+  `readAgainUnlessNotSaved`), or a saved deletion whose answer leaves out an issue a cache has in
+  its sprint (`leftOut`), `readBoardsAgain` reads again before the next write, `READS_AT_ONCE` at
+  a time, each cached board and plan that a page shows, that a write on its way was made on, or
+  that lists an issue the write may have changed. A read that fails leaves its board or plan as it
+  was. The others read themselves when a page shows them.
 - `src/client/board/move-notices.ts` owns what the board says about a move that is saved or not, and
   `card-notices.tsx` shows it as a toast.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
@@ -298,15 +299,14 @@ major version.
     nothing about them.
   - What `?item=` names (`findPlanPreview`); the estimate picker's rules (`COMMON_POINTS`,
     `parsePoints`, `pointsStep`).
-  - What a screen reader hears of an estimate (`estimateSaid`), said in that issue's preview from
-    the estimate's outcome, and of a saved one only while the issue shows its points. One whose
-    answer was lost could not be confirmed until a read shows its points, then is saved
-    (`newsAsRead`), by the issue's identity (`identityKey`).
+  - What a screen reader hears of an estimate in that issue's preview (`estimateSaid`): of a saved
+    one only while the issue shows its points, and of a lost answer until a read shows them saved
+    (`newsAsRead`).
 - `estimateNotices` in `src/client/plan/estimate-notices.ts`, shared by the Plan page and
-  `test/org-client.ts`, keeps each estimate's news and the notice of one that failed by the issue's
-  identity, since an estimate may end after the page that made it is gone: a saved estimate of the
-  issue closes its notice, and so does a read of a plan that shows the points of one that could not
-  be confirmed (`readPlansInto`).
+  `test/org-client.ts`, keeps each estimate's news and failed notice by the issue's identity, since
+  an estimate may end after its page is gone. A saved estimate of the issue closes its notice. A
+  lost one is saved before its notice when the newest plan (`known`) has its points and is later
+  (`estimatedAsRead`), and after when a plan read shows them (`readPlansInto`).
 - `PickedIssue` in `src/client/plan/plan-view.ts` is the issue the member picked up: a drag keeps
   it from its start, and a row's menu and a preview's pickers from their opening. `pickedAs` in
   `src/client/board/writes.ts` finds it by key and identity; a placement (`planPlacement`) or
