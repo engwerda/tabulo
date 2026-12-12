@@ -185,6 +185,15 @@ const plans = async () =>
 
 const planOf = async (issue: string) => (await plans()).find((row) => row.issue === issue)
 
+/** An intercept that runs `change` once, before Forgejo answers the `nth` request of `path`. */
+const onRequest = (path: string, nth: number, change: () => void) => {
+  let seen = 0
+  return (_: string, requested: string) => {
+    if (requested === path && ++seen === nth) change()
+    return undefined
+  }
+}
+
 /** Every row an import could write. */
 const everyRow = async () => [await epicRows(), ...(await storedRows())]
 
@@ -612,6 +621,92 @@ describe("who may import", () => {
     })
   })
 
+  it("answers 400 naming a requested repository it cannot read when another read fails", async () => {
+    const { importEpics } = await importing({
+      intercept: (_, path) =>
+        path === "/api/v1/repos/acme/api/issues/3"
+          ? new Response(null, { status: 500 })
+          : undefined,
+    })
+
+    const response = await importEpics({ repos: ["web", "nope"] })
+
+    expect(await errorOf(response)).toEqual({
+      status: 400,
+      code: "repos_unavailable",
+      error:
+        "nope is not in acme, or you cannot read it. Check the names and your access, then import again.",
+    })
+    expect(await everyRow()).toEqual([[], [], []])
+  })
+
+  it("answers 400 naming a requested repository hidden before the import reads it again", async () => {
+    const { importEpics, forgejo } = await importing({
+      intercept: onRequest("/api/v1/repos/acme/web", 2, () => {
+        forgejo.repo("acme", "web").hiddenFrom = ["ada"]
+      }),
+    })
+
+    const response = await importEpics({ repos: ["web"] })
+
+    expect(forgejo.repo("acme", "web").hiddenFrom).toEqual(["ada"])
+    expect(await errorOf(response)).toEqual({
+      status: 400,
+      code: "repos_unavailable",
+      error:
+        "web is not in acme, or you cannot read it. Check the names and your access, then import again.",
+    })
+    expect(await everyRow()).toEqual([[], [], []])
+  })
+
+  it.each([
+    [
+      "moved to another organization",
+      (forgejo: FakeForgejo) => forgejo.transferRepo("acme", "shop", "globex"),
+      "web is no longer in acme",
+    ],
+    [
+      "hidden from the user",
+      (forgejo: FakeForgejo) => {
+        forgejo.repo("acme", "shop").hiddenFrom = ["ada"]
+      },
+      "web is not in acme, or you cannot read it",
+    ],
+  ])(
+    "answers 400 naming a requested repository as sent when, renamed, it is %s before the import reads it again",
+    async (_, change, said) => {
+      const { importEpics, forgejo } = await importing({
+        orgs: [importOrg({ epic: { timeline: [] } }), globex()],
+        intercept: onRequest("/api/v1/repos/acme/shop", 2, () => change(forgejo)),
+      })
+      forgejo.renameRepo("acme", "web", "shop")
+
+      const response = await importEpics({ repos: ["web"] })
+
+      expect(await errorOf(response)).toEqual({
+        status: 400,
+        code: "repos_unavailable",
+        error: `${said}. Check the names and your access, then import again.`,
+      })
+      expect(await everyRow()).toEqual([[], [], []])
+    },
+  )
+
+  it("refreshes a token Forgejo refuses while it reads, and imports", async () => {
+    const timeline = "/api/v1/repos/acme/web/issues/1/timeline"
+    const { importEpics, forgejo } = await importing({
+      intercept: onRequest(timeline, 1, () => forgejo.revokeAccessTokens()),
+    })
+
+    const answer = await imported(await importEpics({ repos: ["web"] }))
+
+    const runs = forgejo.requests.filter(
+      ({ path, query }) => path === timeline && query.get("page") === "1",
+    )
+    expect(new Set(runs.map(({ authorization }) => authorization)).size).toBe(2)
+    expect(answer).toEqual({ epics: 1, issues: 3, skipped: NONE_SKIPPED })
+  })
+
   it.each([0, 21])("answers 400 to %i repositories before reading anything", async (count) => {
     const { importEpics, forgejo } = await importing()
     const before = forgejo.requests.length
@@ -899,15 +994,6 @@ describe("children named by a repository's other names", () => {
       const org = importOrg({ epic })
       org.repos.find(({ name }) => name === "web")?.issues.unshift(boardIssue("web", 100))
       return org
-    }
-
-    /** An intercept that runs `change` once, before Forgejo answers the `nth` request of `path`. */
-    const onRequest = (path: string, nth: number, change: () => void) => {
-      let seen = 0
-      return (_: string, requested: string) => {
-        if (requested === path && ++seen === nth) change()
-        return undefined
-      }
     }
 
     /** Moves acme/web to Globex, where its epic's description says `- api#3`. */

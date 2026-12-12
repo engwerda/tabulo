@@ -182,8 +182,8 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
     /** Whether a child of `ref`, a card key, was looked up. */
     looked: (ref: string) => looked.has(ref),
     isPrivate: (issue: PlanIssue) => repos.get(issue.repoId) ?? true,
-    /** Whether Forgejo answered a read of the repository 403 or 404. */
-    refused: (ref: RepoRef) => refused.has(pathOf(ref)),
+    /** Whether Forgejo answered a read of the repository, by any of its paths, 403 or 404. */
+    refused: byRepository(refused),
     /** Whether a read of the repository, by any of its paths, answered another owner: it moved. */
     moved: byRepository(moved),
   }
@@ -306,7 +306,8 @@ export const importEpics = (
     const reads = keepingAnswers(yield* ForgejoClient)
     // A requested repository Forgejo does not show the user fails again on a retry, and one any
     // answer shows moved to another organization resolves its epics' short references there, not
-    // in org. Only the member can change what the import names.
+    // in org. Only the member can change what the import names, so this refusal wins over a read
+    // that failed or was cut short, which a retry may not repeat.
     const available = Effect.suspend(() => {
       const unreadable = [...repos].filter((name) => reads.refused({ owner: org, name }))
       const moved = [...repos].filter((name) => reads.moved({ owner: org, name }))
@@ -314,19 +315,26 @@ export const importEpics = (
         ? Effect.fail(new EpicImportReposUnavailable({ org, unreadable, moved }))
         : Effect.void
     })
+    /** Runs `read`, then refuses the repositories known unavailable, whether or not it read all. */
+    const naming = <A, E, R>(read: Effect.Effect<A, E | EpicImportIncomplete, R>) =>
+      read.pipe(
+        Effect.catchTag("EpicImportIncomplete", (incomplete) =>
+          Effect.andThen(available, Effect.fail(incomplete)),
+        ),
+        Effect.tap(() => available),
+      )
     const parsed = yield* loadEpics(token, { org, repos: [...repos] }, pool).pipe(
       Effect.provideService(ForgejoClient, reads.client),
       // A refused sign-in still fails as itself, so the route refreshes the token and retries.
       Effect.catchTag([...FORGEJO_READ_ERRORS, "PageBudgetExhausted"], () =>
         Effect.fail(new EpicImportIncomplete({ reason: "unread" })),
       ),
+      naming,
     )
-    yield* available
     if (!readWhole(parsed)) return yield* new EpicImportIncomplete({ reason: "unread" })
     const sorted = parsed.epics.toSorted(byImportOrder)
     const childRead = yield* readChildren(token, reads, sorted, pool)
-    yield* reads.settle(token)
-    yield* available
+    yield* naming(reads.settle(token))
     const epics: Array<ImportedEpic & { readonly private: boolean }> = []
     // Each issue once for every epic that lists it, and where each issue first appears.
     const issues: Array<{
