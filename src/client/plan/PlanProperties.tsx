@@ -373,7 +373,7 @@ const SprintPicker = ({
               ) : (
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate">{choice.name}</span>
-                  <span className={`truncate text-xs ${muted}`}>
+                  <span className={`text-xs break-words ${muted}`}>
                     {choice.state === "active" ? "Active" : "Planned"}
                     {hints.has(choice.id) && ` · ${hints.get(choice.id)}`}
                   </span>

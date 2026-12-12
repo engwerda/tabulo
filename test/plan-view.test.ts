@@ -1210,14 +1210,17 @@ describe("sprints on the Plan page", () => {
         sprint(2, { name: "Sprint A", startsOn: "2026-12-15", endsOn: "2026-12-28" }),
         sprint(3, { name: "Sprint A", startsOn: "2026-12-15", endsOn: "2026-12-28" }),
         sprint(4, { name: "Sprint B" }),
+        // On its way: no menu offers it, so it tells nothing apart and needs no hint.
+        sprint(-1, { name: "Sprint B", startsOn: "2026-12-15", endsOn: "2026-12-28" }),
+        sprint(-2, { name: "Sprint A", startsOn: "2026-12-15", endsOn: "2026-12-28" }),
       ],
       today,
     )
     const days = (startsOn: string, endsOn: string) => dayRange({ startsOn, endsOn }, today)
     expect(Object.fromEntries(hints)).toEqual({
       1: days("2026-12-01", "2026-12-14"),
-      2: `${days("2026-12-15", "2026-12-28")}, 1 of 2`,
-      3: `${days("2026-12-15", "2026-12-28")}, 2 of 2`,
+      2: `1 of 2 · ${days("2026-12-15", "2026-12-28")}`,
+      3: `2 of 2 · ${days("2026-12-15", "2026-12-28")}`,
     })
   })
 

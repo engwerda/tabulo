@@ -192,16 +192,18 @@ export const moveEnd = (toSprint: number | null): BacklogEnd =>
 
 /**
  * What tells apart in a menu each of `sprints` that shares its name with another: its days, as its
- * header shows them, and its place among those that share the days too, in the order given, which
- * is the page's. A sprint whose name is its own needs none.
+ * header shows them, after its place among those that share the days too, in the order given, which
+ * is the page's, so a hint cut short keeps what tells it apart. A sprint whose name is its own needs
+ * none, and a sprint on its way counts for none, since no menu offers it.
  */
 export const sprintHints = (
   sprints: ReadonlyArray<Pick<Sprint, "id" | "name" | "startsOn" | "endsOn">>,
   today: string,
 ): ReadonlyMap<number, string> => {
   const hints = new Map<number, string>()
-  for (const sprint of sprints) {
-    const named = sprints.filter((other) => other.name === sprint.name)
+  const offered = sprints.filter((sprint) => !isNewSprint(sprint.id))
+  for (const sprint of offered) {
+    const named = offered.filter((other) => other.name === sprint.name)
     if (named.length === 1) continue
     const days = dayRange(sprint, today)
     const sameDays = named.filter((other) => dayRange(other, today) === days)
@@ -209,7 +211,7 @@ export const sprintHints = (
       sprint.id,
       sameDays.length === 1
         ? days
-        : `${days}, ${sameDays.indexOf(sprint) + 1} of ${sameDays.length}`,
+        : `${sameDays.indexOf(sprint) + 1} of ${sameDays.length} · ${days}`,
     )
   }
   return hints

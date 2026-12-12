@@ -208,7 +208,7 @@ const RowMenu = ({
                 ) : (
                   <span className="flex min-w-0 flex-col">
                     <span className="truncate">{label}</span>
-                    <span className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+                    <span className="text-xs break-words text-zinc-500 dark:text-zinc-400">
                       {hint}
                     </span>
                   </span>
