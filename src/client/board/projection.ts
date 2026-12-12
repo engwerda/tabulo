@@ -747,6 +747,7 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
       ...write.fields,
       state: "planned",
       version: 1,
+      done: null,
     }
     lists.set(write.board, {
       ...withSprints(plan, [...plan.sprints, sprint]),

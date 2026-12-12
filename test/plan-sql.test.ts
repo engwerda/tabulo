@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest"
 import boardDelete from "../docs/planning/sql/statements/board-delete.sql?raw"
+import boardDeleteSprints from "../docs/planning/sql/statements/board-delete-sprints.sql?raw"
 import planPlace from "../docs/planning/sql/statements/plan-place.sql?raw"
 import planPlaceRefusal from "../docs/planning/sql/statements/plan-place-refusal.sql?raw"
 import planPoints from "../docs/planning/sql/statements/plan-points.sql?raw"
 import planPointsClear from "../docs/planning/sql/statements/plan-points-clear.sql?raw"
+import readClosedSprints from "../docs/planning/sql/statements/read-closed-sprints.sql?raw"
 import readLastRank from "../docs/planning/sql/statements/read-last-rank.sql?raw"
 import readOpenSprints from "../docs/planning/sql/statements/read-open-sprints.sql?raw"
 import readPlans from "../docs/planning/sql/statements/read-plans.sql?raw"
@@ -12,6 +14,10 @@ import readRankBelow from "../docs/planning/sql/statements/read-rank-below.sql?r
 import readSprint from "../docs/planning/sql/statements/read-sprint.sql?raw"
 import readSprintIssues from "../docs/planning/sql/statements/read-sprint-issues.sql?raw"
 import readSprintStates from "../docs/planning/sql/statements/read-sprint-states.sql?raw"
+import sprintClose1 from "../docs/planning/sql/statements/sprint-close-1.sql?raw"
+import sprintClose2 from "../docs/planning/sql/statements/sprint-close-2.sql?raw"
+import sprintClose3 from "../docs/planning/sql/statements/sprint-close-3.sql?raw"
+import sprintCloseRefusal from "../docs/planning/sql/statements/sprint-close-refusal.sql?raw"
 import sprintCreate from "../docs/planning/sql/statements/sprint-create.sql?raw"
 import sprintDelete1 from "../docs/planning/sql/statements/sprint-delete-1.sql?raw"
 import sprintDelete2 from "../docs/planning/sql/statements/sprint-delete-2.sql?raw"
@@ -24,10 +30,12 @@ import { PLAN_SQL } from "../src/worker/plan-store.ts"
 // runs a copy of each, which must stay the same text.
 
 const FILES: Record<keyof typeof PLAN_SQL, string> = {
+  "board-delete-sprints": boardDeleteSprints,
   "plan-place": planPlace,
   "plan-place-refusal": planPlaceRefusal,
   "plan-points": planPoints,
   "plan-points-clear": planPointsClear,
+  "read-closed-sprints": readClosedSprints,
   "read-last-rank": readLastRank,
   "read-open-sprints": readOpenSprints,
   "read-plans": readPlans,
@@ -36,6 +44,10 @@ const FILES: Record<keyof typeof PLAN_SQL, string> = {
   "read-sprint": readSprint,
   "read-sprint-issues": readSprintIssues,
   "read-sprint-states": readSprintStates,
+  "sprint-close-1": sprintClose1,
+  "sprint-close-2": sprintClose2,
+  "sprint-close-3": sprintClose3,
+  "sprint-close-refusal": sprintCloseRefusal,
   "sprint-create": sprintCreate,
   "sprint-delete-1": sprintDelete1,
   "sprint-delete-2": sprintDelete2,

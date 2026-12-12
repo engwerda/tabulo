@@ -1,19 +1,41 @@
 import { Effect, Schema } from "effect"
-import type {
-  CreateSprintRequest,
-  SprintDeleted,
-  SprintResult,
-  SprintVersionRequest,
-  UpdateSprintRequest,
+import {
+  type BoardSprintList,
+  type CloseSprintRequest,
+  type CloseSprintResult,
+  type CreateSprintRequest,
+  MAX_SPRINT_HISTORY,
+  type SprintDeleted,
+  type SprintResult,
+  type SprintVersionRequest,
+  type UpdateSprintRequest,
 } from "../shared/api.ts"
-import { cardKey, parseName, requireVisibleMember, toCardPlan } from "./board.ts"
-import { parseBoardId } from "./board-store.ts"
-import { BoardNotFound, BoardRequestInvalid } from "./errors.ts"
+import {
+  cardKey,
+  parseName,
+  planIssueOf,
+  readBoardRecord,
+  requireOrgVisible,
+  requireVisibleMember,
+  toCardPlan,
+  toSprint,
+} from "./board.ts"
+import { readBoardRepos } from "./board-read.ts"
+import { type BoardId, BoardStore, DEFAULT_BOARD, parseBoardId } from "./board-store.ts"
+import {
+  BoardNotFound,
+  BoardRequestInvalid,
+  CloseReadFailed,
+  PlanChanged,
+  PlanNotFound,
+} from "./errors.ts"
 import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
 import {
   type PlanIssue,
   PlanStore,
+  planKey,
   type RepoId,
+  type ReturnedIssue,
   type SprintFields,
   SprintIdNumber,
   type SprintRecord,
@@ -21,8 +43,9 @@ import {
 
 // The sprint endpoints, as boards.ts is for boards: validation, membership, and one PlanStore
 // write, whose statement decides. They make no Forgejo read but the organization's and the user's
-// memberships, and for a deletion the sprint's repositories and one issue of each, by which its
-// answer names the issues it returned.
+// memberships, for a deletion the sprint's repositories and one issue of each, by which its answer
+// names the issues it returned, and for a close the open issues of the sprint's board, by which it
+// tells the finished issues.
 
 /** Whether `day`, which the request schema holds to `YYYY-MM-DD`, is a day of the calendar. */
 const isCalendarDay = (day: string) => {
@@ -74,7 +97,7 @@ const named = (request: { readonly sprint: number; readonly version: number }) =
   version: request.version,
 })
 
-const answer = (sprint: SprintRecord): SprintResult => ({ sprint })
+const answer = (sprint: SprintRecord): SprintResult => ({ sprint: toSprint(sprint) })
 
 /** Adds a planned sprint to the board the request names. */
 export const createSprint = (token: AccessToken, login: string, request: CreateSprintRequest) =>
@@ -179,4 +202,96 @@ export const deleteSprint = (token: AccessToken, login: string, request: SprintV
           : [{ key: cardKey(org, repo, number), repoId, number, plan: toCardPlan(plan) }]
       }),
     } satisfies SprintDeleted
+  })
+
+/**
+ * Closes the active sprint at the version the member read. Reads the sprint's issues, then as the
+ * closer the open issues of its board's repositories, then makes the one D1 write, whose statements
+ * decide: an issue of a repository read to its end that the open listing does not hold is finished,
+ * stays in the sprint's totals, and goes back to the backlog; every other issue rolls over to
+ * `rollover`, a planned sprint of the same board, or to the backlog, one of a repository the
+ * closer cannot read or the board no longer lists among them, since Tabulo cannot show it closed.
+ * The sprint's issues are read before the listings, so an issue that joins the sprint after them
+ * rolls over. A repository whose listing fails or is cut short answers CloseReadFailed and changes
+ * nothing. The answer names each issue it moved of a repository the closer read, with its plan.
+ */
+export const closeSprint = (token: AccessToken, login: string, request: CloseSprintRequest) =>
+  Effect.gen(function* () {
+    const org = yield* plannedBy(token, request)
+    const current = named(request)
+    const store = yield* PlanStore
+    const sprint = yield* store.sprint(org, current.id)
+    if (sprint === undefined) return yield* new PlanNotFound({ what: "sprint" })
+    // The statements refuse these too; refusing them first spares the Forgejo reads.
+    if (sprint.state !== "active" || sprint.version !== current.version) {
+      return yield* new PlanChanged()
+    }
+    const rollover = request.rollover === null ? null : toSprintId(request.rollover)
+    if (rollover !== null) {
+      const target = yield* store.sprint(org, rollover)
+      if (target?.state !== "planned" || target.board !== sprint.board) {
+        return yield* new PlanChanged()
+      }
+    }
+    const held = yield* store.sprintIssues(org, [sprint.id])
+    const { board, listed } = yield* readBoardRecord(token, org, sprint.board)
+    const results = yield* readBoardRepos(token, org, board.repos, null, listed)
+    const failed = results.find((result) => result._tag === "Failed")
+    if (failed !== undefined) {
+      return yield* new CloseReadFailed({
+        repo: failed.name,
+        message: failed.message,
+        cutShort: failed.cutShort,
+      })
+    }
+    const loaded = new Map(
+      results.flatMap((result) => (result._tag === "Loaded" ? [[result.repo.id, result]] : [])),
+    )
+    const open = new Set(
+      [...loaded.values()].flatMap(({ issues }) =>
+        issues.map((issue) => planKey(planIssueOf(issue))),
+      ),
+    )
+    const finished = held.filter((issue) => loaded.has(issue.repoId) && !open.has(planKey(issue)))
+    const closed = yield* store.closeSprint(org, current, rollover, finished, login)
+    const nameOf = ({ repoId, number, plan }: ReturnedIssue) => {
+      const read = loaded.get(repoId)
+      return read === undefined
+        ? []
+        : [{ key: cardKey(org, read.repo.name, number), repoId, number, plan: toCardPlan(plan) }]
+    }
+    return {
+      sprint: toSprint(closed.sprint, closed.sprint.done),
+      rolledOver: closed.rolledOver.length,
+      kept: closed.sprint.done.issues,
+      moved: [...closed.rolledOver, ...closed.kept].flatMap(nameOf),
+    } satisfies CloseSprintResult
+  })
+
+/**
+ * The board's planned and active sprints and its latest closed ones with their totals, for anyone
+ * who can see the organization. Forgejo must show the organization before an unknown board
+ * answers BoardNotFound.
+ */
+export const listSprints = (
+  token: AccessToken,
+  query: { readonly org: string; readonly board: BoardId | null },
+) =>
+  Effect.gen(function* () {
+    yield* requireOrgVisible(token, query.org)
+    const id = query.board
+    if (id === null) return yield* new BoardNotFound()
+    if (id !== DEFAULT_BOARD) {
+      const stored = yield* BoardStore.use((boards) => boards.find(query.org, id))
+      if (stored === undefined) return yield* new BoardNotFound()
+    }
+    const store = yield* PlanStore
+    const [open, closed] = yield* Effect.all(
+      [store.openSprints(query.org, id), store.closedSprints(query.org, id, MAX_SPRINT_HISTORY)],
+      { concurrency: "unbounded" },
+    )
+    return {
+      sprints: open.map((sprint) => toSprint(sprint)),
+      closed: closed.map((sprint) => toSprint(sprint, sprint.done)),
+    } satisfies BoardSprintList
   })

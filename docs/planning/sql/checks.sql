@@ -553,43 +553,58 @@ VALUES ('acme', 'team0001', 'Team 2', '2026-12-29', '2027-01-11', 'planned', 1, 
 .parameter set ?6 "'ada'"
 .parameter set ?7 1
 BEGIN;
-.read statements/sprint-close-1.sql
 .output discard.tmp
+.read statements/sprint-close-1.sql
 .read statements/sprint-close-2.sql
-.output stdout
 .read statements/sprint-close-3.sql
+.output refusal.tmp
+.read statements/sprint-close-refusal.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'S7 a close with a stale version moves nothing and does not close the sprint',
   (SELECT state = 'active' AND done_issues IS NULL FROM sprints WHERE id = ?2)
   AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?2) = 7
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'S7 the refusal of a close with a stale version reads the sprint at its own version',
+  trim(readfile('refusal.tmp'), char(10)) = 'active|2|1|4'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 .parameter set ?7 2
 .parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Team 2')"
 BEGIN;
-.read statements/sprint-close-1.sql
 .output discard.tmp
+.read statements/sprint-close-1.sql
 .read statements/sprint-close-2.sql
-.output stdout
 .read statements/sprint-close-3.sql
+.output refusal.tmp
+.read statements/sprint-close-refusal.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'S9 a rollover into another board''s sprint moves nothing and does not close the sprint',
   (SELECT state = 'active' AND done_issues IS NULL FROM sprints WHERE id = ?2)
   AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?2) = 7
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'S9 the refusal of a rollover into another board''s sprint reads it as no rollover',
+  trim(readfile('refusal.tmp'), char(10)) = 'active|2|0|4'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 .parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
 BEGIN;
-.read statements/sprint-close-1.sql
 .output discard.tmp
+.read statements/sprint-close-1.sql
 .read statements/sprint-close-2.sql
-.output stdout
 .read statements/sprint-close-3.sql
+.output refusal.tmp
+.read statements/sprint-close-refusal.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'S9 a rollover that would leave the target with more than 200 issues moves nothing and does not close the sprint',
   (SELECT state = 'active' AND done_issues IS NULL FROM sprints WHERE id = ?2)
   AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?2) = 7
   AND (SELECT count(*) FROM issue_plans WHERE sprint_id = ?3) = 200
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'P8 the refusal of a rollover past 200 issues reads how many it would hold',
+  trim(readfile('refusal.tmp'), char(10)) = 'active|2|1|204'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 -- The closer reads all seven issues as closed, so statement 1 has nothing to move; an invalid
@@ -599,31 +614,37 @@ DELETE FROM snapshot_plans; INSERT INTO snapshot_plans SELECT * FROM issue_plans
 DELETE FROM snapshot_sprints; INSERT INTO snapshot_sprints SELECT * FROM sprints;
 .parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Team 2')"
 BEGIN;
-.read statements/sprint-close-1.sql
 .output discard.tmp
+.read statements/sprint-close-1.sql
 .read statements/sprint-close-2.sql
-.output stdout
 .read statements/sprint-close-3.sql
+.output refusal.tmp
+.read statements/sprint-close-refusal.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'S9 a close with every issue finished and a rollover of another board changes nothing',
   ok FROM unchanged RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')"
 BEGIN;
-.read statements/sprint-close-1.sql
 .output discard.tmp
+.read statements/sprint-close-1.sql
 .read statements/sprint-close-2.sql
-.output stdout
 .read statements/sprint-close-3.sql
+.output refusal.tmp
+.read statements/sprint-close-refusal.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'S9 a close with every issue finished and the sprint itself as rollover changes nothing',
   ok FROM unchanged RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?3 "(SELECT id FROM sprints WHERE org = 'other' AND name = 'Other org')"
 BEGIN;
-.read statements/sprint-close-1.sql
 .output discard.tmp
+.read statements/sprint-close-1.sql
 .read statements/sprint-close-2.sql
-.output stdout
 .read statements/sprint-close-3.sql
+.output refusal.tmp
+.read statements/sprint-close-refusal.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'S9 a close with every issue finished and a rollover of another organization changes nothing',
   ok FROM unchanged RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
@@ -637,11 +658,13 @@ INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, updated_
 SELECT 'acme', 11, 8, 'e8', 2, id, 0, 'ada' FROM sprints WHERE org = 'acme' AND name = 'Sprint 1';
 .parameter set ?3 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3')"
 BEGIN;
+.output moved-1.tmp
 .read statements/sprint-close-1.sql
 .output discard.tmp
 .read statements/sprint-close-2.sql
-.output stdout
+.output moved-3.tmp
 .read statements/sprint-close-3.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'S9 closing rolls over every issue not read as closed: the open ones, one the closer cannot read, and one added after the read',
   (SELECT group_concat(issue) FROM (SELECT repo_id || '#' || number AS issue FROM issue_plans
@@ -666,15 +689,38 @@ INSERT INTO result SELECT 'S12 closing returns the issues read as closed to the 
 INSERT INTO result SELECT 'S11 closing freezes the count and points of the issues left in the sprint, no estimate counting 0',
   done_issues = 2 AND done_points = 3 FROM sprints WHERE id = ?2
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- Each line a close statement answers is `repo_id|number|rank|sprint_id|points|epic_id|list_changes|revision`.
+INSERT INTO result SELECT 'S9 closing answers each issue it rolled over with its plan, and no other',
+  (SELECT count(*) = 4
+     AND sum(instr(char(10) || readfile('moved-1.tmp'),
+                   char(10) || repo_id || '|' || number || '|' || rank || '|' || sprint_id || '|'
+                     || coalesce(points, '') || '||' || list_changes || '|' || revision || char(10))
+             > 0) = 4
+   FROM issue_plans WHERE org = 'acme' AND sprint_id = ?3 AND updated_at = 5000)
+  AND length(readfile('moved-1.tmp')) - length(replace(readfile('moved-1.tmp'), char(10), '')) = 4
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'S12 closing answers each issue it kept and returned to the backlog with its plan, and no other',
+  (SELECT count(*) = 2
+     AND sum(instr(char(10) || readfile('moved-3.tmp'),
+                   char(10) || repo_id || '|' || number || '|' || rank || '||'
+                     || coalesce(points, '') || '||' || list_changes || '|' || revision || char(10))
+             > 0) = 2
+   FROM issue_plans
+   WHERE org = 'acme' AND sprint_id IS NULL AND updated_at = 5000 AND repo_id = 11
+     AND number IN (5, 6))
+  AND length(readfile('moved-3.tmp')) - length(replace(readfile('moved-3.tmp'), char(10), '')) = 2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 DELETE FROM snapshot_plans; INSERT INTO snapshot_plans SELECT * FROM issue_plans;
 DELETE FROM snapshot_sprints; INSERT INTO snapshot_sprints SELECT * FROM sprints;
 BEGIN;
-.read statements/sprint-close-1.sql
 .output discard.tmp
+.read statements/sprint-close-1.sql
 .read statements/sprint-close-2.sql
-.output stdout
 .read statements/sprint-close-3.sql
+.output refusal.tmp
+.read statements/sprint-close-refusal.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'S9 the same close batch again changes nothing',
   ok FROM unchanged RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
@@ -685,11 +731,13 @@ INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, upda
 SELECT 'acme', 12, 500, 'h0', id, 0, 'ada' FROM sprints WHERE org = 'acme' AND name = 'Sprint 1';
 .parameter set ?7 3
 BEGIN;
-.read statements/sprint-close-1.sql
 .output discard.tmp
+.read statements/sprint-close-1.sql
 .read statements/sprint-close-2.sql
-.output stdout
 .read statements/sprint-close-3.sql
+.output refusal.tmp
+.read statements/sprint-close-refusal.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'S6 a closed sprint does not close again', version = 3 FROM sprints
   WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
@@ -749,11 +797,13 @@ INSERT INTO result SELECT 'S11 a kept issue reopened, placed in another sprint, 
 .parameter set ?6 "'ada'"
 .parameter set ?7 2
 BEGIN;
-.read statements/sprint-close-1.sql
 .output discard.tmp
+.read statements/sprint-close-1.sql
 .read statements/sprint-close-2.sql
-.output stdout
 .read statements/sprint-close-3.sql
+.output refusal.tmp
+.read statements/sprint-close-refusal.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'S9 closing to the backlog clears the sprint of every issue, those not read as closed and the one it kept',
   (SELECT state FROM sprints WHERE id = ?2) = 'closed'
@@ -843,11 +893,13 @@ INSERT INTO result SELECT 'S10 a board with an active sprint is not deleted', co
 .parameter set ?6 "'ada'"
 .parameter set ?7 2
 BEGIN;
-.read statements/sprint-close-1.sql
 .output discard.tmp
+.read statements/sprint-close-1.sql
 .read statements/sprint-close-2.sql
-.output stdout
 .read statements/sprint-close-3.sql
+.output refusal.tmp
+.read statements/sprint-close-refusal.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'S11 a close that keeps no issue freezes zero issues and zero points',
   state = 'closed' AND done_issues = 0 AND done_points = 0 FROM sprints WHERE id = ?2
@@ -1625,11 +1677,13 @@ FROM json_each('[[4,"b4"],[5,"b5"]]'), sprints WHERE sprints.org = 'lc' AND spri
 .parameter set ?6 "'ada'"
 .parameter set ?7 1
 BEGIN;
-.read statements/sprint-close-1.sql
 .output discard.tmp
+.read statements/sprint-close-1.sql
 .read statements/sprint-close-2.sql
-.output stdout
 .read statements/sprint-close-3.sql
+.output refusal.tmp
+.read statements/sprint-close-refusal.sql
+.output stdout
 COMMIT;
 INSERT INTO result SELECT 'L closing a sprint counts one list change for each issue it rolls over or returns to the backlog',
   (SELECT state FROM sprints WHERE id = ?2) = 'closed'

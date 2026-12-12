@@ -79,6 +79,7 @@ describe("POST /api/sprints", () => {
       endsOn: "2026-12-14",
       state: "planned",
       version: 1,
+      done: null,
     })
     const answer = await plan(await get("/api/plan?org=acme"))
     expect(answer.sprints).toEqual([sprint])

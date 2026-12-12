@@ -247,6 +247,7 @@ describe("sprintIssues", () => {
     endsOn: "2026-12-14",
     state: "planned",
     version: 1,
+    done: null,
   }
   const plan = { ...planOf([item(1, planned("a1", { sprint: 4 }))]), sprints: [sprint] }
 
@@ -696,6 +697,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     endsOn: "2026-11-13",
     state: "planned",
     version: 1,
+    done: null,
   }
   const web = (plan: CardPlan | null): PlanItem => ({
     ...item(9, plan),
@@ -1097,6 +1099,7 @@ describe("sprints on the Plan page", () => {
     endsOn: "2026-12-14",
     state: "planned",
     version: 1,
+    done: null,
     ...rest,
   })
   const closed = (number: number, plan: CardPlan) => ({
@@ -1522,6 +1525,7 @@ describe("sprintFailedNotice", () => {
       ...add.fields,
       state: "planned",
       version: 1,
+      done: null,
     }
     expect(listedForAnotherAdd(add, [saved], new Set([9]))).toBe(true)
     // A sprint no add of the member's was saved as, or one with other days, is not another add's.
@@ -1592,6 +1596,7 @@ describe("sprintFailedNotice", () => {
       endsOn: "2026-12-14",
       state: "planned",
       version: 1,
+      done: null,
       ...rest,
     })
     const write = madeSprint("acme", "default", fields, [sprint(3)])
@@ -1639,6 +1644,7 @@ describe("sprintFailedNotice", () => {
         endsOn: "2026-12-14",
         state: "planned",
         version: 1,
+        done: null,
         ...each,
       }))
     const add = { fields, known: [1] }
@@ -1658,6 +1664,7 @@ describe("sprintFailedNotice", () => {
       ...fields,
       state: "planned",
       version: 1,
+      done: null,
       ...rest,
     })
     const add = madeSprint("acme", "default", fields, [sprint(1, { name: "Sprint 1" })])

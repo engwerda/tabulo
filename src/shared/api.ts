@@ -442,6 +442,8 @@ export const MAX_OPEN_SPRINTS = 20
 /** The most issues a sprint holds. */
 export const MAX_SPRINT_ISSUES = 200
 export const MAX_SPRINT_NAME = 60
+/** How many of a board's latest closed sprints `GET /api/sprints` answers. */
+export const MAX_SPRINT_HISTORY = 12
 
 /** `YYYY-MM-DD`; the server also refuses a day that is not on the calendar, such as 02-30. */
 const Day = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/))
@@ -464,8 +466,23 @@ export const Sprint = Schema.Struct({
   state: Schema.Literals(["planned", "active", "closed"]),
   /** 1 for a new sprint; every change adds 1. */
   version: Schema.Number,
+  /**
+   * What a closed sprint finished, frozen when it closed: the issues it kept and the sum of their
+   * points, an issue without an estimate counting 0. Null until it closes.
+   */
+  done: Schema.NullOr(Schema.Struct({ issues: Schema.Number, points: Schema.Number })),
 })
 export type Sprint = typeof Sprint.Type
+
+/**
+ * A board's sprints: its planned and active ones, the active one first and the others by first
+ * day, and its `MAX_SPRINT_HISTORY` latest closed ones, latest first day first.
+ */
+export const BoardSprintList = Schema.Struct({
+  sprints: Schema.Array(Sprint),
+  closed: Schema.Array(Sprint),
+})
+export type BoardSprintList = typeof BoardSprintList.Type
 
 /** What a sprint write answers: the sprint as stored, without reading Forgejo again. */
 export const SprintResult = Schema.Struct({ sprint: Sprint })
@@ -501,22 +518,48 @@ export const SprintVersionRequest = Schema.Struct({
 export type SprintVersionRequest = typeof SprintVersionRequest.Type
 
 /**
- * What a deletion of a sprint answers: each issue it returned to the backlog, by card key and
- * identity, with its plan after it, none of a repository whose issues the member cannot read. It
- * may also have returned an issue it does not name, one that joined the sprint after the server
- * read the sprint's issues or of a repository the member could not read then.
+ * An issue a deletion or close of its sprint moved to another list, by card key and identity, with
+ * its plan after it.
  */
-export const SprintDeleted = Schema.Struct({
-  returned: Schema.Array(
-    Schema.Struct({
-      key: Schema.String,
-      repoId: Schema.Number,
-      number: Schema.Number,
-      plan: CardPlan,
-    }),
-  ),
+export const MovedIssue = Schema.Struct({
+  key: Schema.String,
+  repoId: Schema.Number,
+  number: Schema.Number,
+  plan: CardPlan,
 })
+export type MovedIssue = typeof MovedIssue.Type
+
+/**
+ * What a deletion of a sprint answers: each issue it returned to the backlog, with its plan after
+ * it, none of a repository whose issues the member cannot read. It may also have returned an issue
+ * it does not name, one that joined the sprint after the server read the sprint's issues or of a
+ * repository the member could not read then.
+ */
+export const SprintDeleted = Schema.Struct({ returned: Schema.Array(MovedIssue) })
 export type SprintDeleted = typeof SprintDeleted.Type
+
+/** Closes an active sprint, rolling its unfinished issues over to `rollover`. */
+export const CloseSprintRequest = Schema.Struct({
+  ...SprintVersionRequest.fields,
+  /** A planned sprint of the same board, or null for the backlog. */
+  rollover: Schema.NullOr(PlanId),
+})
+export type CloseSprintRequest = typeof CloseSprintRequest.Type
+
+/**
+ * What a close of a sprint answers: the sprint, closed with its totals; how many issues it rolled
+ * over, every one the server did not read as finished; how many it kept, which are its
+ * `done.issues` and went back to the backlog; and each issue it moved, rolled over or kept, of a
+ * repository of the board that the member read as the server closed it, with its plan after it. It
+ * names no issue of another repository, which it moved all the same.
+ */
+export const CloseSprintResult = Schema.Struct({
+  sprint: Sprint,
+  rolledOver: Schema.Number,
+  kept: Schema.Number,
+  moved: Schema.Array(MovedIssue),
+})
+export type CloseSprintResult = typeof CloseSprintResult.Type
 
 /** An issue on the Plan page is a board card: its plan, or null for a New issue. */
 export const PlanItem = BoardCard

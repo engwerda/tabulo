@@ -154,6 +154,17 @@ export class BoardReadFailed extends Schema.TaggedError<BoardReadFailed>()("Boar
   message: Schema.String,
 }) {}
 
+/**
+ * A repository of the board failed to list its open issues while the server closed a sprint, so it
+ * cannot tell which of the sprint's issues are finished: it failed (`cutShort` false), or its
+ * listing needs more pages than a read takes (`cutShort`).
+ */
+export class CloseReadFailed extends Schema.TaggedError<CloseReadFailed>()("CloseReadFailed", {
+  repo: Schema.String,
+  message: Schema.String,
+  cutShort: Schema.Boolean,
+}) {}
+
 export class BoardNotFound extends Schema.TaggedError<BoardNotFound>()("BoardNotFound", {}) {}
 
 export class BoardLimitReached extends Schema.TaggedError<BoardLimitReached>()(

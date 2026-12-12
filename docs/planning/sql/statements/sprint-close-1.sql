@@ -3,7 +3,8 @@
 -- issues the closer read as closed. Moves every other issue of the sprint, so an issue the closer
 -- could not read, or one added after the read, rolls over too. It moves them only while the
 -- sprint is active at `version`, the rollover is a planned sprint of the same board, and the
--- rollover ends with at most 200 issues. Each issue's change of list counts one. Uncorrelated
+-- rollover ends with at most 200 issues. Each issue's change of list counts one, and each issue it
+-- moves is answered with its plan, so the closer learns where its issues went. Uncorrelated
 -- subqueries see the table as it was before the statement. The sprint's issues are named by key so
 -- that SQLite reads them from the sprint's index, not from every plan of the organization.
 UPDATE issue_plans SET sprint_id = ?3, list_changes = list_changes + 1,
@@ -24,4 +25,5 @@ WHERE org = ?1
          WHERE org = ?1 AND sprint_id = ?2
            AND (repo_id, number) NOT IN (SELECT json_extract(value, '$[0]'),
                                                 json_extract(value, '$[1]')
-                                         FROM json_each(?4))) <= 200));
+                                         FROM json_each(?4))) <= 200))
+RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes, revision;

@@ -85,11 +85,12 @@ const fullReads = async (sql: string) => {
  * The foreign key check of issue_plans that D1 runs when a statement inserts or deletes a sprint.
  * Without statistics SQLite plans it by the organization alone, whatever index issue_plans has.
  * sprint-create's check runs only while a violation is outstanding (`FkIfZero`), which immediate
- * keys never leave. sprint-delete-2's reads every plan of the organization once per sprint
- * delete, which members do rarely; no statement Tabulo can write avoids it.
+ * keys never leave. sprint-delete-2's and board-delete-sprints' read every plan of the
+ * organization once per sprint deleted, which members do rarely; no statement Tabulo can write
+ * avoids it.
  */
 const SPRINT_KEY_CHECK = "SEARCH issue_plans USING PRIMARY KEY (org=?)"
-const WRITES_A_SPRINT = new Set(["sprint-create", "sprint-delete-2"])
+const WRITES_A_SPRINT = new Set(["sprint-create", "sprint-delete-2", "board-delete-sprints"])
 
 /**
  * The steps that read more of a stored table than the statement's keys name: a full read of a

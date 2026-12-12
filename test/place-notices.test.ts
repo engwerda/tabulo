@@ -58,6 +58,7 @@ const SPRINTS = [1, 2, 3].map(
     endsOn: "2026-12-14",
     state: "planned",
     version: 1,
+    done: null,
   }),
 )
 
