@@ -251,7 +251,8 @@ the board.
     also for a card of a repository that only a newer read could read, once its move is saved. Of
     two reads of the same settings, the later one says which repositories the member can read. While
     the member's save of the settings is on its way, the board and its plan show by the settings it
-    sends. The new-issue composer offers those repositories; when the one the member chose leaves
+    sends, the counts of each sprint's issues the plan leaves out among them.
+    The new-issue composer offers those repositories; when the one the member chose leaves
     the board, it asks for another rather than pick one. A column whose cards the board's own read
     did not list, as while a save that adds a repository waits or after a repository failed to list,
     says that its cards have not loaded yet rather than that it has none. A move, new issue, or
@@ -829,8 +830,10 @@ issues it was dropped beside when the member made it, and what the server answer
 writes that put them there. When that is newer than every read the page holds that lists such an
 issue, as once a read under settings without its repository replaced the newest copy the page had,
 the drop shows beside it as the page knew it, and the issue itself shows as those reads have it, or
-nowhere when none lists it. A newer read of the drop's board under the settings the page showed then
-that no longer names the issue's repository says the member can no longer read it, so the drop shows
+nowhere when none lists it. The page keeps one such copy of each issue, not one per drop, so for
+one event a drop can show beside the copy another drop kept. A newer read of the drop's board under
+the settings the page showed then that no longer names the issue's repository says the member can no
+longer read it, so the drop shows
 nowhere. These rules decide only what the page shows while a drop waits, never what a later
 placement of its issue names. Reads may reach the server and land in another order than they were
 made, so the page shows each issue's plan as the read of its highest revision has it, and an answer
