@@ -1,3 +1,5 @@
+import { env } from "cloudflare:workers"
+import { generateNKeysBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
 import { orgQueue } from "../src/client/board/board-sync.ts"
 import { endedAs, isSprintDelete, type PlaceWrite } from "../src/client/board/writes.ts"
@@ -141,8 +143,8 @@ describe("a placement from a read newer than the member's drop of its issue on i
         expect(ended).toMatchObject(PLAN_CHANGED)
         expect(client.notice(second)).toEqual({
           tone: "warning",
-          title: "The plan changed before the move could be saved",
-          detail: `It was moved since this page last read the plan, so api#2 did not move. ${READS_AGAIN}`,
+          title: { before: "", issue: { repo: "api", number: 2 }, after: " did not move" },
+          detail: `Its place in the plan no longer matches the move. ${READS_AGAIN}`,
         })
       } else {
         expect(ended).toMatchObject({ status: "fulfilled" })
@@ -280,8 +282,8 @@ describe("a placement after the member's deletion of the sprint its issue was in
     await refusedOnce(client)
     expect(client.notice(onward)).toEqual({
       tone: "warning",
-      title: "The plan changed before the move could be saved",
-      detail: `It was moved since this page last read the plan, so api#2 did not move. ${READS_AGAIN}`,
+      title: { before: "", issue: { repo: "api", number: 2 }, after: " did not move" },
+      detail: `Its place in the plan no longer matches the move. ${READS_AGAIN}`,
     })
     const plan = await client.fetchPlan("default")
     expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(stay(null, 2))
@@ -352,7 +354,7 @@ describe("a placement after the member's deletion of the sprint its issue was in
     await refusedOnce(client)
     expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a.id, 1)] })
     expect(client.notice(onward)?.detail).toBe(
-      `It was moved since this page last read the plan, so api#2 did not move. ${READS_AGAIN}`,
+      `Its place in the plan no longer matches the move. ${READS_AGAIN}`,
     )
   })
 })
@@ -459,7 +461,7 @@ describe("a placement after the member's placements whose request named only som
     return { client, post, cookies, sprints, writes, put }
   }
 
-  it("says the issue was moved since the page read the plan when the one that named only some is refused", async () => {
+  it("says the issue's place no longer matches the move when the one that named only some is refused", async () => {
     const { client, writes } = await trimmed(17)
 
     await refusedOnce(client)
@@ -467,7 +469,7 @@ describe("a placement after the member's placements whose request named only som
     expect(sent.from).toHaveLength(MAX_FROM_LISTS)
     expect(sent.from).not.toContainEqual(stay(null, 0))
     expect(client.notice(writes[16] as PlaceWrite)?.detail).toBe(
-      `It was moved since this page last read the plan. Its move to Sprint 16 may not have been saved. ${READS_AGAIN}`,
+      `Its place in the plan no longer matches the move. Its move to Sprint 16 may not have been saved. ${READS_AGAIN}`,
     )
   })
 
@@ -482,7 +484,7 @@ describe("a placement after the member's placements whose request named only som
     await refusedOnce(client)
     expect(client.sent.at(-1)?.body).toMatchObject({ from: failed.from })
     expect(client.notice(retry as PlaceWrite)?.detail).toBe(
-      `It was moved since this page last read the plan, so api#2 did not move. ${READS_AGAIN}`,
+      `Its place in the plan no longer matches the move. ${READS_AGAIN}`,
     )
   })
 
@@ -734,6 +736,72 @@ describe("a Retry of a placement after the member's write before it ended", () =
   }
 })
 
+describe("the notice of a Retry the server refused for the list the failed placement named", () => {
+  // The Retry names the list the first try named, from before the page's last read, so its notice
+  // names neither who moved the issue nor when: only that its place no longer matches the move.
+  it.each([true, false])(
+    "says only that the issue's place no longer matches the move, also when the page read grace's move before the Retry (%s)",
+    async (readFirst) => {
+      const { post, cookies, forgejo } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      const grace = async (number: number, toSprint: number | null) => {
+        const placement = sprintPlacement("api", number, toSprint, { from: [stay(null, 0)] })
+        expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+      }
+      // api#1 is in the backlog, and 199 issues of a repository the board does not read fill A
+      // but one.
+      await grace(1, null)
+      await env.DB.batch(
+        generateNKeysBetween(null, "a0", 199).map((rank, index) =>
+          env.DB.prepare(
+            `INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, list_changes,
+               updated_at, updated_by)
+             VALUES ('acme', 999999, ?1, ?2, ?3, 1, 0, 'grace')`,
+          ).bind(index + 1, rank, a.id),
+        ),
+      )
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      const view = { kind: "plan", board: "default" } as const
+      await client.open(view)
+      await client.landAll()
+      // grace's api#2 fills A, so ada's move of api#1 there is refused and offers Retry.
+      await grace(2, a.id)
+      const first = client.place("default", { key: "acme/api#1", toSprint: a.id, target: BOTTOM })
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { code: "sprint_full" },
+      })
+      await client.landAll()
+      expect(client.notice(first)?.retry).toBeDefined()
+      // grace moves api#1 to B, before or after the read that ada's move of api#2 out of A ends
+      // with, so the page shows api#1 in B or in the backlog when ada chooses Retry.
+      if (readFirst) await grace(1, b.id)
+      client.place("default", { key: "acme/api#2", toSprint: null, target: BOTTOM })
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      await client.landAll()
+      if (!readFirst) await grace(1, b.id)
+      const shown = listOf(client.views().plans.get("default"), "acme/api#1")
+      expect(shown).toBe(readFirst ? b.id : null)
+
+      const retry = client.retry(first) as PlaceWrite
+      expect(await client.step()).toMatchObject(PLAN_CHANGED)
+      expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 0)], toSprint: a.id })
+      expect(client.notice(retry)).toEqual({
+        tone: "warning",
+        title: { before: "", issue: { repo: "api", number: 1 }, after: " did not move" },
+        detail: `Its place in the plan no longer matches the move. ${READS_AGAIN}`,
+      })
+      await client.landAll()
+      expect(listOf(await client.fetchPlan("default"), "acme/api#1")).toBe(b.id)
+      client.close(view)
+    },
+  )
+})
+
 describe("the notice of a placement someone else's change refused after the member's placement before it", () => {
   const causes = {
     targetDeleted: "deleted the sprint it goes to",
@@ -750,8 +818,8 @@ describe("the notice of a placement someone else's change refused after the memb
     },
     movedBack: {
       reason: { status: 409, code: "plan_changed" },
-      title: "The plan changed before the move could be saved",
-      said: "It was moved since this page last read the plan",
+      title: { before: "", issue: { repo: "api", number: 1 }, after: " did not move" },
+      said: "Its place in the plan no longer matches the move",
       readsAgain: true,
     },
     neighbourMoved: {
@@ -821,7 +889,11 @@ describe("the notice of a placement someone else's change refused after the memb
             ? {
                 tone: "warning",
                 title: refused.title,
-                detail: `${refused.said}, so api#1 did not move.${readsAgain}`,
+                // A refusal of the lists it named says why of the issue, which the title names.
+                detail:
+                  cause === "movedBack"
+                    ? `${refused.said}.${readsAgain}`
+                    : `${refused.said}, so api#1 did not move.${readsAgain}`,
               }
             : cause === "targetDeleted"
               ? {

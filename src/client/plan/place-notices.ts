@@ -114,17 +114,18 @@ const WITHHELD: Record<Exclude<SprintNow, "listed">, string> = {
 /**
  * Why the server refused a placement into `target`, or the member's placement before it, as a
  * notice says it. The server answers `plan_changed` when the issue is in none of the lists the
- * placement names, which says only that it moved since the page read the plan: by someone else,
- * or by the member's own writes whose end the client cannot tell. An issue it was dropped beside
- * that is no longer there, a rank it shares, and a closed or full sprint have codes of their own,
- * which say no more of who did it.
+ * placement names, which says only that its place no longer matches them: not who moved it, which
+ * may be someone else or the member's own writes whose end the client cannot tell, nor when, since
+ * a Retry names the lists the first try named, from before the page's last read. An issue it was
+ * dropped beside that is no longer there, a rank it shares, and a closed or full sprint have codes
+ * of their own, which say no more of who did it.
  */
 const reasonOf = (error: Error, target: string) => {
   if (error instanceof NeighbourNotSaved) return notSavedBeside(error)
   // Only the Worker's refusals: a gateway may answer any status with any code.
   switch (refusedAs(error)) {
     case "plan_changed":
-      return "It was moved since this page last read the plan."
+      return "Its place in the plan no longer matches the move."
     case "neighbour_moved":
       return "An issue it was dropped beside moved meanwhile."
     case "rank_tie":
@@ -150,13 +151,13 @@ const refusedAs = (error: Error) =>
  * outcome offers. When the member's last placement of the issue before it failed too (`earlier`),
  * whose own notice this one silences, one notice says both: its own reason, unless that one failed
  * for the same, and that that one was not saved and why, or may not have been. A refusal of the
- * lists it names (`plan_changed`) says the issue moved since the page read the plan; a neighbour no
- * longer there, a shared rank, and a closed or full sprint say so instead (`reasonOf`). One that may have been saved says it could not be confirmed, as the plan, which
- * reads itself again, may show it saved. A Retry into or out of a sprint that the plans no longer
- * list, or that a deletion of the member's on its way removes, is not offered, and the notice says
- * which (`now`). None shows for one that may have been saved when `read`, the plan of its board as
- * read once it ended, shows its issue where the member put it (`placedAsRead`), as for sprint
- * writes.
+ * lists it names (`plan_changed`) says the issue's place no longer matches the move; a neighbour no
+ * longer there, a shared rank, and a closed or full sprint say so instead (`reasonOf`). One that
+ * may have been saved says it could not be confirmed, as the plan, which reads itself again, may
+ * show it saved. A Retry into or out of a sprint that the plans no longer list, or that a deletion
+ * of the member's on its way removes, is not offered, and the notice says which (`now`). None shows
+ * for one that may have been saved when `read`, the plan of its board as read once it ended, shows
+ * its issue where the member put it (`placedAsRead`), as for sprint writes.
  */
 export const placementFailedNotice = (
   outcome: PlacementOutcome,
@@ -342,8 +343,16 @@ const placementWording = (
     }
   }
   // The same placement would answer 409 again, so the plan reads itself again, once no write is on
-  // its way, and the member places the issue anew.
-  if (code === "plan_changed" || code === "neighbour_moved" || code === "rank_tie") {
+  // its way, and the member places the issue anew. The issue is not where the placement said, so
+  // the notice is about the issue, not the plan.
+  if (code === "plan_changed") {
+    return {
+      tone: "warning",
+      title: { before: "", issue, after: adding ? ` was not added to ${target}` : " did not move" },
+      detail: `${own} ${READS_AGAIN}`,
+    }
+  }
+  if (code === "neighbour_moved" || code === "rank_tie") {
     return {
       tone: "warning",
       title: adding

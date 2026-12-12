@@ -193,8 +193,8 @@ major version.
     of a plan closes one that could not be confirmed once it shows the issue where the member put it
     (`readPlansInto`, `placedAsRead`), and `placementFailedNotice` shows none when the read as it
     ended shows it so; a toast that leaves runs `onDismiss`, which lets it go.
-  - `placementFailedNotice` words each code as the server means it: `plan_changed` as a move
-    since the page read the plan, whoever made it.
+  - `placementFailedNotice` words each code as the server means it: of `plan_changed`, neither who
+    moved the issue nor when.
   - It names a sprint gone since as the page showed it then (`PlaceWrite.sprints`), and withholds
     Retry into or out of a sprint the cached plans no longer list or a deletion on its way removes,
     and says which (`retryWithheld` of `sprintNow`; `SprintNow`: was or is being deleted).

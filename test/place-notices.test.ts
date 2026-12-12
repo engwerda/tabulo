@@ -676,12 +676,12 @@ describe("placementFailedNotice", () => {
     expect(notice(planChanged, refused)).toEqual({
       tone: "warning",
       title,
-      detail: `It was moved since this page last read the plan. Its move to Sprint 1 was not saved: Gateway refused the request. ${readsAgain}`,
+      detail: `Its place in the plan no longer matches the move. Its move to Sprint 1 was not saved: Gateway refused the request. ${readsAgain}`,
     })
     expect(notice(planChanged, planChanged)).toEqual({
       tone: "warning",
       title,
-      detail: `Its move to Sprint 1 was not saved: It was moved since this page last read the plan. ${readsAgain}`,
+      detail: `Its move to Sprint 1 was not saved: Its place in the plan no longer matches the move. ${readsAgain}`,
     })
     const added = placing("new", 1)
     const outcome = placementOutcome(
@@ -691,7 +691,7 @@ describe("placementFailedNotice", () => {
     expect(noticeFor(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not add ", issue, after: " to Sprint 2" },
-      detail: `It was moved since this page last read the plan. It was not added to Sprint 1, which is full: a sprint holds at most 200 issues. ${readsAgain}`,
+      detail: `Its place in the plan no longer matches the move. It was not added to Sprint 1, which is full: a sprint holds at most 200 issues. ${readsAgain}`,
     })
   })
 
@@ -717,14 +717,14 @@ describe("placementFailedNotice", () => {
     for (const deleted of [forgejo, gateway, planChanged]) {
       expect(refusedAfter(deleted)).toEqual({
         tone: "warning",
-        title: "The plan changed before the move could be saved",
-        detail: `It was moved since this page last read the plan, so api#2 did not move. ${readsAgain}`,
+        title: { before: "", issue, after: " did not move" },
+        detail: `Its place in the plan no longer matches the move. ${readsAgain}`,
       })
     }
     expect(refusedAfter(forgejo, gateway)).toEqual({
       tone: "warning",
       title,
-      detail: `It was moved since this page last read the plan. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
+      detail: `Its place in the plan no longer matches the move. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
     })
     // The placement before it was refused for the same reason this one was.
     const second = placing(1, 2, [first])
@@ -739,7 +739,7 @@ describe("placementFailedNotice", () => {
     expect(noticeFor(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not move ", issue, after: " to Sprint 3" },
-      detail: `Its move to Sprint 2 was not saved: It was moved since this page last read the plan. ${readsAgain}`,
+      detail: `Its move to Sprint 2 was not saved: Its place in the plan no longer matches the move. ${readsAgain}`,
     })
   })
 
@@ -782,7 +782,7 @@ describe("placementFailedNotice", () => {
       tone: "error",
       title,
       detail:
-        "Gateway refused the request. Its move to Sprint 1 was not saved: It was moved since this page last read the plan.",
+        "Gateway refused the request. Its move to Sprint 1 was not saved: Its place in the plan no longer matches the move.",
       retry: fromBacklog,
     })
     // Tabulo's own 502 may follow a saved placement, so the first may have put the issue in Sprint
@@ -807,7 +807,7 @@ describe("placementFailedNotice", () => {
     expect(notice(planChanged, offline)).toEqual({
       tone: "warning",
       title,
-      detail: `It was moved since this page last read the plan. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
+      detail: `Its place in the plan no longer matches the move. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
     })
     const added = placing("new", 1)
     const outcome = placementOutcome(
@@ -874,16 +874,27 @@ describe("placementFailedNotice", () => {
     expect(noticeFor(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title,
-      detail: `It was moved since this page last read the plan. Its move to Sprint 1 was not saved: Gateway refused the request. ${readsAgain}`,
+      detail: `Its place in the plan no longer matches the move. Its move to Sprint 1 was not saved: Gateway refused the request. ${readsAgain}`,
     })
   })
 
-  it("says the issue was moved since the page read the plan only when it is in none of the lists it named, and why otherwise", () => {
+  it("says the issue's place no longer matches the move only when it is in none of the lists it named, and why otherwise", () => {
     const alone = (error: Error) =>
       noticeFor(placementOutcome({ write: placing(1, 2), error }, queueWith()), SPRINTS, listed)
+    // Of the issue, naming no one and no time: a Retry names the lists the first try named.
+    expect(alone(planChanged)).toEqual({
+      tone: "warning",
+      title: { before: "", issue, after: " did not move" },
+      detail: `Its place in the plan no longer matches the move. ${readsAgain}`,
+    })
+    const added = placementOutcome({ write: placing("new", 2), error: planChanged }, queueWith())
+    expect(noticeFor(added, SPRINTS, listed)).toEqual({
+      tone: "warning",
+      title: { before: "", issue, after: " was not added to Sprint 2" },
+      detail: `Its place in the plan no longer matches the move. ${readsAgain}`,
+    })
     const changed = "The plan changed before the move could be saved"
     for (const [code, said] of [
-      ["plan_changed", "It was moved since this page last read the plan"],
       ["neighbour_moved", "An issue it was dropped beside moved meanwhile"],
       ["rank_tie", "Two issues where it was dropped share a place in the order"],
     ]) {
@@ -929,7 +940,7 @@ describe("placementFailedNotice", () => {
     const named = sprints.map((id) => ({ ...SPRINTS[0], id, name: `Sprint ${id}` }) as Sprint)
     const said = noticeFor(outcome, named, () => "listed")
     expect(said.detail).toBe(
-      `It was moved since this page last read the plan. Its move to Sprint 16 may not have been saved. ${readsAgain}`,
+      `Its place in the plan no longer matches the move. Its move to Sprint 16 may not have been saved. ${readsAgain}`,
     )
   })
 
@@ -937,8 +948,8 @@ describe("placementFailedNotice", () => {
     const alone = placementOutcome({ write: placing(1, 2), error: planChanged }, queueWith())
     expect(noticeFor(alone, SPRINTS, listed)).toEqual({
       tone: "warning",
-      title: "The plan changed before the move could be saved",
-      detail: `It was moved since this page last read the plan, so api#2 did not move. ${readsAgain}`,
+      title: { before: "", issue, after: " did not move" },
+      detail: `Its place in the plan no longer matches the move. ${readsAgain}`,
     })
     for (const [error, detail] of [
       [refused, "Gateway refused the request."],
@@ -969,7 +980,7 @@ describe("placementFailedNotice", () => {
     expect(noticeFor(outcome, renamed, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not move ", issue, after: " to Sprint Three" },
-      detail: `It was moved since this page last read the plan. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
+      detail: `Its place in the plan no longer matches the move. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
     })
   })
 

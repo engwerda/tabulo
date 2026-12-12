@@ -714,29 +714,30 @@ Only the server knows where the issue is once another member may have moved it, 
 safe. When the member's last placement of the issue that was on its way when they made this one
 failed too, wherever the page showed the issue, one notice says both, since a later placement of an
 issue silences the notice of the one before it: this one's reason first when the two differ, such as
-"Could not move api#2 to Sprint 2. It was moved since this page last read the plan. Its move to
-Sprint 1, which is full, was not saved: a sprint holds at most 200 issues." When that one failed in a way that
-says nothing of whether it was saved, the notice says it may not have been saved after the
+"Could not move api#2 to Sprint 2. Its place in the plan no longer matches the move. Its move to
+Sprint 1, which is full, was not saved: a sprint holds at most 200 issues." When that one failed in
+a way that says nothing of whether it was saved, the notice says it may not have been saved after the
 placement's own reason, such as "Sprint 2 is full: a sprint holds at most 200 issues. Its move to
 Sprint 1 may not have been saved." It says so whatever this one failed for, as when the server
 refused it for its board, its closed issue, or a deleted sprint, or the page did not send it beside
 a write that was not saved, such as "It was closed after the plan listed it, so it did not move. Its
 move to Sprint 1 may not have been saved." A notice tells only that placement's failure, not those
 of the member's placements before it. The server refuses a placement with `plan_changed` when its
-issue is in none of the lists it names, and the notice says only that the issue moved, since the
-page cannot tell who moved it (below): "It was moved since this page last read the plan, so api#2
-did not move. Refreshing the plan…", also after a placement of the member's that may not have been
-saved, such as "Could not move api#2 to Sprint 2. It was moved since this page last read the plan.
-Its move to Sprint 1 may not have been saved. Refreshing the plan…" The server says, and the notice
-with it, when an issue the
-placement was dropped beside moved ("An issue it was dropped beside moved meanwhile."), when two
-issues where it was dropped share a place in the order ("Two issues where it was dropped share a
-place in the order.": the two it was dropped between, or one of them and the issue next to it), and
-when the sprint it goes to closed ("Sprint 2 closed meanwhile.") or is full ("Sprint 2 is full: a
-sprint holds at most 200 issues. Move an issue out of Sprint 2, then Retry.", the last sentence
-only while it offers Retry, and right after the placement's own reason, before what the notice says
-of the member's placement before it). A notice names a sprint deleted since as the page showed it when
-the member made the move it tells. Retry goes only once the server refused the placement below 500.
+issue is in none of the lists it names, and the notice says only that the issue's place no longer
+matches the move: not who moved it, which the page cannot tell (below), nor when, since a Retry
+names the lists the failed placement named, from before the page's last read. It says "api#2 did
+not move. Its place in the plan no longer matches the move. Refreshing the plan…", also after a
+placement of the member's that may not have been saved, such as "Could not move api#2 to Sprint 2.
+Its place in the plan no longer matches the move. Its move to Sprint 1 may not have been saved.
+Refreshing the plan…" The server says, and the notice with it, when an issue the placement was
+dropped beside moved ("An issue it was dropped beside moved meanwhile."), when two issues where it
+was dropped share a place in the order ("Two issues where it was dropped share a place in the
+order.": the two it was dropped between, or one of them and the issue next to it), and when the
+sprint it goes to closed ("Sprint 2 closed meanwhile.") or is full ("Sprint 2 is full: a sprint
+holds at most 200 issues. Move an issue out of Sprint 2, then Retry.", the last sentence only while
+it offers Retry, and right after the placement's own reason, before what the notice says of the
+member's placement before it). A notice names a sprint deleted since as the page showed it when the
+member made the move it tells. Retry goes only once the server refused the placement below 500.
 A placement that failed any other way, offline or with an answer of 500 and above, Tabulo's own
 among them, as when a gateway lost the answer, may have been saved, and another member may have
 moved the issue back or reordered the list since, so the server would take it twice: its notice
