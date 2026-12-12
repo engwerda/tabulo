@@ -53,12 +53,12 @@ export const UNPLANNED: InList = { sprint: null, listChanges: 0 }
 
 export type SprintState = "planned" | "active" | "closed"
 
-/** A sprint of a board, as stored. */
 /** An open sprint as a plan read names it: its board, name, and state. */
 export type OpenSprint = Pick<SprintRecord, "id" | "board" | "name"> & {
   readonly state: "planned" | "active"
 }
 
+/** A sprint of a board, as stored. */
 export type SprintRecord = {
   readonly id: SprintId
   readonly board: BoardId

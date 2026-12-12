@@ -820,7 +820,6 @@ describe("the board's sprint on the client", () => {
   })
 })
 
-/** The card panel's plan of `card` on `board`, from the client's reads as the board page has them. */
 /** The default board's sprint bar as the page shows it, from the shown board and its own read. */
 const barOf = (client: OrgClient) => {
   const shown = shownBoard(client)
@@ -1068,6 +1067,7 @@ describe("the sprint bar of a held board", () => {
   })
 })
 
+/** The card panel's plan of `card` on `board`, from the client's reads as the board page has them. */
 const panelOf = (
   client: OrgClient,
   board: string,
