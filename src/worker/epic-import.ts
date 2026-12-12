@@ -253,13 +253,14 @@ export const importEpics = (
       const listed = new Set<string>()
       for (const child of epic.children) {
         if (child._tag === "Unavailable") skipped.unavailable += 1
-        else if (child.kind === "pull") skipped.pulls += 1
         else {
+          // Two names of one repository can list one issue or pull request twice.
           const { issue } = yield* reads.issueAt(child.url)
           const key = planKey(issue)
           if (listed.has(key)) continue
           listed.add(key)
-          if (taken.has(key)) skipped.claimed += 1
+          if (child.kind === "pull") skipped.pulls += 1
+          else if (taken.has(key)) skipped.claimed += 1
           else {
             taken.add(key)
             issues.push({ issue, epic: own.issue })

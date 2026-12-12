@@ -740,6 +740,23 @@ describe("children named by a repository's other names", () => {
     expect(await planOf(`${API}#3`)).toMatchObject({ epic: "Checkout" })
   })
 
+  it("counts a pull request named by its repository's old name, and by its new one, once", async () => {
+    const pull = { pull_request: { merged: false, draft: false, html_url: "" } }
+    const { importEpics, forgejo } = await importing({
+      orgs: [
+        importOrg({
+          epic: { body: "- api#8\n- core#8", timeline: [] },
+          api: [boardIssue("api", 8, { title: "Pull", ...pull })],
+        }),
+      ],
+    })
+    forgejo.renameRepo("acme", "api", "core")
+
+    const answer = await imported(await importEpics({ repos: ["web", "core"] }))
+
+    expect(answer).toEqual({ epics: 1, issues: 0, skipped: { ...NONE_SKIPPED, pulls: 1 } })
+  })
+
   it("adds each epic once when the request names its repository by two names", async () => {
     const { importEpics, forgejo } = await importing({
       orgs: [
