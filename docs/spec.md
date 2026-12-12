@@ -194,8 +194,9 @@ the board.
   left off the board otherwise. A closed issue of the board's active sprint that was closed on or
   after the sprint's first day (UTC) is in Done too, so the sprint's finished work stays on its
   board. The board reads closed issues back to the earlier of the Done window's start and the
-  sprint's first day, and never more than 90 days back, so a sprint with a wrong year does not make
-  every board read list a year of closed issues. An open issue with a label named like a status column is in
+  sprint's first day. It reads the Done window whole, however long `BOARD_DONE_DAYS` makes it, but
+  reaches back to the sprint's first day at most 90 days, so a sprint with a wrong year does not
+  make every board read list a year of closed issues. An open issue with a label named like a status column is in
   that column, whether the label is the organization's or the repository's own. Every other
   open issue is in Todo. Such labels are hidden from the card; other labels in the scope, such
   as a repository's `Status/Abandoned`, show as ordinary labels. `boardLayout` in
@@ -467,8 +468,8 @@ to the user, and `GET /api/board` also, with the code `board_not_found`, when Fo
 organization but it has no such board. It reads the
 board, the organization's labels, and whether the user is a member, then for each of the
 board's repositories the repository, its open issues, and the issues closed since the start of
-the Done window, or since the active sprint's first day when that is earlier, at most 90 days
-back. An issue that closes or reopens between the two listings is in both, and is a
+the Done window, or since the active sprint's first day, at most 90 days back, when that is
+earlier. An issue that closes or reopens between the two listings is in both, and is a
 card once, as the listing that Forgejo updated it in last has it. Forgejo keeps that time to the
 second, so when both listings have the same time and differ in state, the issue is read once more,
 and that read decides; when it fails, the repository fails to load. A repository the user cannot

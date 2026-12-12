@@ -137,8 +137,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   a rank. `optimisticRank` ranks a drop on the client as `placementRank` ranks it on the server.
 - `sprintWindowStart` in `src/worker/board.ts` is the one rule for how far back a plan lists its
   sprints' closed issues: the earlier of the Done window's start and the active sprint's first day,
-  at most 90 days back. `loadPlan`, `readNeighbour`, `readBoardCards`, and a sprint's end in
-  `plannedEnd` use it. A plan read names its window (`closedSince`), and a board read the Done
+  at most 90 days back (`loadPlan`, `readNeighbour`, a sprint's end in `plannedEnd`). The board's,
+  `boardWindowStart` (`readBoardCards`), reads the Done window whole, and the sprint's first day
+  at most 90 days back. A plan read names its window (`closedSince`), and a board read the Done
   window, its active sprint, and since when Done shows that sprint's issues (`sprintSince`, from
   `sprintListedSince`); `listedSince` and `inBoardWindow` in `src/shared/closed-window.ts` decide by
   them whether a read lists a closed issue, on the server and the client (`listsCard`, `showsCard`).
@@ -221,8 +222,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold an
-  issue's newest facts or a board's newest settings. A board that is gone has its cached reads
-  dropped (`dropBoardReads`). A write that changes what boards show (a card move, new issue, card
+  issue's newest facts or a board's newest settings. A gone board's cached reads are dropped
+  (`dropBoardReads`). A write that changes what boards show (a card move, new issue, card
   edit, comment, board settings, board delete, placement, or estimate) runs under
   `boardWriteKey(org)`. When one starts, `syncBoardsWithWrites` stops the organization's reads in
   flight. When the last one ends, it stops the reads that started meanwhile and reads every board
@@ -262,7 +263,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   was made on, or that lists an issue the write may have changed. A read that fails leaves its board
   or plan as it was. The others read themselves when a page shows them.
 - `src/client/board/move-notices.ts` owns what the board says of a saved or failed move;
-  `card-notices.tsx` shows it as a toast.
+  `card-notices.tsx` toasts it.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
   the titles typed, by board and column (`composerTitles`), which also take once a title a tab kept
   by organization and column before drafts named their board (`columnDraftKey`), the notices of new

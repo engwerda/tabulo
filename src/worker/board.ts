@@ -186,8 +186,14 @@ export const doneWindowStart = Effect.gen(function* () {
   return (yield* Clock.currentTimeMillis) - settings.doneDays * DAY_MS
 })
 
-/** How many days back at most a plan lists its sprints' closed issues. */
+/** How many days back at most a read lists closed issues for a sprint's sake. */
 const MAX_SPRINT_WINDOW_DAYS = 90
+
+/** The earliest a read lists closed issues for a sprint's sake, in epoch milliseconds. */
+const oldestForSprint = Effect.map(
+  Clock.currentTimeMillis,
+  (now) => now - MAX_SPRINT_WINDOW_DAYS * DAY_MS,
+)
 
 /**
  * Since when a board's plan lists the closed issues of its planned and active sprints, in epoch
@@ -199,9 +205,23 @@ const MAX_SPRINT_WINDOW_DAYS = 90
 export const sprintWindowStart = (active: { readonly startsOn: string } | undefined) =>
   Effect.gen(function* () {
     const done = yield* doneWindowStart
-    const oldest = (yield* Clock.currentTimeMillis) - MAX_SPRINT_WINDOW_DAYS * DAY_MS
+    const oldest = yield* oldestForSprint
     const earliest = active === undefined ? done : Math.min(done, dayStart(active.startsOn))
     return Math.max(earliest, oldest)
+  })
+
+/**
+ * Since when a board lists closed issues, in epoch milliseconds, given its active sprint: the
+ * earlier of the Done window's start, which it reads whole however long `BOARD_DONE_DAYS` makes
+ * it, and the active sprint's first day (UTC), so the sprint's finished work stays in Done. The
+ * sprint's first day reaches back at most 90 days, as it does for the plan (`sprintWindowStart`),
+ * so a sprint with a wrong year does not list a year of closed issues.
+ */
+export const boardWindowStart = (active: { readonly startsOn: string } | undefined) =>
+  Effect.gen(function* () {
+    const done = yield* doneWindowStart
+    if (active === undefined) return done
+    return Math.min(done, Math.max(dayStart(active.startsOn), yield* oldestForSprint))
   })
 
 /** Whether a board shows the issue: open, or closed since `windowStart` (`listedSince`). */
@@ -571,7 +591,7 @@ export const boardRepos = (board: BoardRecord, results: ReadonlyArray<RepoIssues
  * The cards `opened` shows as the user reads its repositories now, each with its plan and its
  * issue: those of the columns it shows that are open, or closed and in the board's window
  * (`inBoardWindow`); with `closed` false only the open ones, read without a closed listing. The
- * closed listings read back to `sprintWindowStart` of the board's active sprint as read before
+ * closed listings read back to `boardWindowStart` of the board's active sprint as read before
  * them, and the window judges the cards by the sprint read again with their plans in one batch
  * (`PlanStore.boardPlans`), so the sprint a card is in and the board's agree. A sprint that started
  * between the two reads shows only the closed issues the listings went back to (`sprintSince`).
@@ -587,7 +607,7 @@ export const readBoardCards = (
     const store = yield* PlanStore
     const { board, layout } = opened
     const listedFrom = closed
-      ? yield* sprintWindowStart(yield* store.activeSprint(org, board.id))
+      ? yield* boardWindowStart(yield* store.activeSprint(org, board.id))
       : null
     const results = yield* readBoardRepos(
       token,

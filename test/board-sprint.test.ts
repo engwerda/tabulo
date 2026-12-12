@@ -149,6 +149,31 @@ describe("GET /api/board and the active sprint", () => {
     expect(keysIn(read, "done")).toEqual(["acme/api#3"])
   })
 
+  it("reads a Done window of more than 90 days whole, and a sprint's first day at most 90 days back, while the plan keeps 90 days", async () => {
+    // The Done window holds 365 days, since 2025-11-07T09:00Z.
+    const { get, post, forgejo } = await session({}, { BOARD_DONE_DAYS: "365" })
+    closeAt(forgejo, "api", 2, "2026-03-01T10:00:00Z")
+    const before = await readBoard(get)
+    expect(closedListings(forgejo).at(-1)).toBe("2025-11-07T09:00:00.000Z")
+    expect(before.closedSince).toBe("2025-11-07T09:00:00.000Z")
+    expect(keysIn(before, "done").sort()).toEqual(["acme/api#2", "acme/api#3"])
+
+    // A sprint that started 200 days back reaches no further than the Done window.
+    const sprint = await addSprint(post, { startsOn: "2026-04-21", endsOn: "2026-12-31" })
+    await placeIn(post, "api", 1, sprint.id)
+    await start(post, sprint)
+    closeAt(forgejo, "api", 1, "2026-03-15T10:00:00Z")
+    const read = await readBoard(get)
+    expect(closedListings(forgejo).at(-1)).toBe("2025-11-07T09:00:00.000Z")
+    expect(read.closedSince).toBe("2025-11-07T09:00:00.000Z")
+    expect(read.sprintSince).toBe("2026-04-21T00:00:00.000Z")
+    expect(keysIn(read, "done").sort()).toEqual(["acme/api#1", "acme/api#2", "acme/api#3"])
+
+    // The plan lists its sprints' closed issues 90 days back at most, as before.
+    const planned = await plan(await get("/api/plan?org=acme"))
+    expect(planned.closedSince).toBe("2026-08-09T09:00:00.000Z")
+  })
+
   it("answers the sprint as it was when it read the cards' plans, so a card's sprint and the board's agree", async () => {
     let close: (() => Promise<void>) | undefined
     const intercept: FakeForgejoFixtures["intercept"] = async (method, path) => {
