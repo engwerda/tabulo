@@ -672,11 +672,12 @@ const READS_AT_ONCE = 4
  * writes on their way show over, and every read a later write may build on, since a page that shows
  * a cached read shows it before its own read lands. Every other board and plan reads itself again
  * when a page shows it, once no write is pending. The reads a page shows and those writes were made
- * on go first, all at once, then the rest `READS_AT_ONCE` at a time. A read that answered 404 is
- * not read again, and a board whose read answers that it is gone has its reads dropped
- * (`dropBoardReads`), so it costs one 404 and not one for each write that may have been saved. The
- * reads go past the query cache, so a write that starts meanwhile, which stops the organization's
- * reads, does not stop these. A read that fails leaves its board or plan as it was.
+ * on, as they are when the reads begin, go first, all at once, then the rest `READS_AT_ONCE` at a
+ * time. A read that answered 404 is not read again, and a board whose read answers that it is gone
+ * has its reads dropped (`dropBoardReads`), so it costs one 404 and not one for each write that may
+ * have been saved. The reads go past the query cache, so a write that starts meanwhile, which stops
+ * the organization's reads, does not stop these. A read that fails leaves its board or plan as it
+ * was.
  */
 const readBoardsAgain = async (
   queryClient: QueryClient,
@@ -703,7 +704,9 @@ const readBoardsAgain = async (
     ].map(hashKey),
   )
   const cache = queryClient.getQueryCache()
-  const first = (query: Query) => query.getObserversCount() > 0 || madeOn.has(query.queryHash)
+  // Which reads go first is decided once, before any read: a page the member opens or leaves while
+  // they are on their way changes which reads are shown, and would otherwise move a read from one
+  // group to the other, which then reads it twice or never.
   const reading = [
     ...cache.findAll(everyBoardOnly(org)).map((query) => ({
       query,
@@ -715,9 +718,14 @@ const readBoardsAgain = async (
       cards: (query.state.data as Plan | undefined)?.items ?? [],
       read: (board: string) => reads.plan(org, board),
     })),
-  ].filter(
-    ({ query, cards }) => !isNotFound(query.state.error) && (first(query) || cards.some(changed)),
-  )
+  ]
+    .map((each) => ({
+      ...each,
+      first: each.query.getObserversCount() > 0 || madeOn.has(each.query.queryHash),
+    }))
+    .filter(
+      ({ query, cards, first }) => !isNotFound(query.state.error) && (first || cards.some(changed)),
+    )
   /** Whether the cache still holds `query`, which `dropBoardReads` lets go of once its board is gone. */
   const held = (query: Query) => cache.get(query.queryHash) === query
   const readAgain = async ({ query, read }: (typeof reading)[number]) => {
@@ -732,8 +740,8 @@ const readBoardsAgain = async (
       }
     }
   }
-  await Promise.all(reading.filter(({ query }) => first(query)).map(readAgain))
-  const rest = reading.filter(({ query }) => !first(query))
+  const rest = reading.filter(({ first }) => !first)
+  await Promise.all(reading.filter(({ first }) => first).map(readAgain))
   await Promise.all(
     Array.from({ length: Math.min(READS_AT_ONCE, rest.length) }, async () => {
       for (let next = rest.shift(); next !== undefined; next = rest.shift()) await readAgain(next)

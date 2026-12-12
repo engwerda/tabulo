@@ -1,3 +1,4 @@
+import { QueryObserver } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it } from "vitest"
 import { columnCards, type ShownBoard } from "../src/client/board/board-view.ts"
 import { estimatedAgain, NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
@@ -835,6 +836,60 @@ describe("the reads after an estimate whose answer was lost", () => {
       reads(calls).every(({ path, status }) => path.includes("board=default") && status === 200),
     ).toBe(true)
     client.close(page)
+  })
+
+  it("reads the plan the member went back to during the first reads, which it took for one no page shows", async () => {
+    const { forgejo, post, cookies } = await planSession()
+    const made = await post("/api/boards", { org: "acme", name: "X", repos: ["web"] })
+    const x = ((await made.json()) as { board: { id: string } }).board.id
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const plansRead: Array<string> = []
+    const reached = deferred()
+    const go = deferred()
+    let holding = false
+    const client = orgClient(async (path, init) => {
+      const response = await worker(path, init)
+      if (holding && path.startsWith("/api/plan?")) {
+        const board = new URL(path, "https://tabulo.example").searchParams.get("board") ?? ""
+        plansRead.push(board)
+        if (board === x) {
+          reached.resolve()
+          await go.promise
+        }
+      }
+      return response
+    }, cookies.ada)
+    const plan = { kind: "plan", board: "default" } as const
+    const other = { kind: "plan", board: x } as const
+    await client.open(plan)
+    await client.landAll()
+    // ada sets 3 points on api#1, then opens X's plan, which reads only web, before the answer.
+    const write = client.estimate("default", "acme/api#1", 3)
+    client.close(plan)
+    await client.open(other)
+    await client.landAll()
+    holding = true
+    const ended = client.lose()
+    await reached.promise
+    // While X's plan, the one a page shows, is read first, ada goes back to the default plan, which
+    // the page shows from the cache without reading it, as a write is on its way.
+    client.close(other)
+    const back = new QueryObserver(client.queryClient, {
+      queryKey: planQueryKey("acme", "default"),
+      queryFn: () => client.fetchPlan("default"),
+      refetchOnMount: false,
+    })
+    const stop = back.subscribe(() => {})
+    go.resolve()
+
+    expect(await ended).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+    // Each read after the lost answer, once: X's first, as it was shown when they began.
+    expect(plansRead.slice(0, 2)).toEqual([x, "default"])
+    expect(client.estimateNotice(write)).toBeUndefined()
+    expect(pointsOf(client.views().plans.get("default"))).toMatchObject({ "api#1": 3 })
+    stop()
+    await client.landAll()
   })
 
   it("does not read again a board a page shows once it answered that it is gone", async () => {
