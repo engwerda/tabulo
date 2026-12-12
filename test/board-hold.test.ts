@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  ALL_ISSUES,
   announceLayout,
   type BoardActivity,
   type BoardFilters,
@@ -14,7 +15,8 @@ import {
   nextHold,
   nextSeen,
   type ShownBoard,
-  type ShownCard,
+  shownSprint,
+  type VisibleOn,
 } from "../src/client/board/board-view.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
@@ -100,10 +102,12 @@ const NO_FILTERS: BoardFilters = {
   text: "",
   sprint: null,
 }
+/** The board's `filters`, judged on a board by its own active sprint. */
 const filtered =
-  (filters: Partial<BoardFilters>) =>
-  (each: ShownCard): boolean =>
-    matchesFilters(each, { ...NO_FILTERS, ...filters }, "ada")
+  (filters: Partial<BoardFilters>): VisibleOn =>
+  (board) =>
+  (each) =>
+    matchesFilters(each, { ...NO_FILTERS, ...filters }, "ada", board.sprint?.id ?? null)
 const anyCard = filtered({})
 const assignedToMe = filtered({ assignee: [ME] })
 const ADA = [{ login: "ada", avatarUrl: "" }]
@@ -212,21 +216,21 @@ describe("heldBoard with the board's filters", () => {
     const shown = heldBoard(mine, live, assignedToMe)
     expect(shown).not.toBe(live)
     expect(find(shown, 1)).toBe(find(mine, 1))
-    expect(shown.cards.filter(assignedToMe).map((each) => each.number)).toEqual([1])
+    expect(shown.cards.filter(assignedToMe(shown)).map((each) => each.number)).toEqual([1])
   })
 
   it("keeps out a card that another person's change brings into the filters", () => {
     const live = change(mine, 2, { assignees: ADA, title: "Renamed" })
     const shown = heldBoard(mine, live, assignedToMe)
     expect(find(shown, 2)).toBe(find(mine, 2))
-    expect(shown.cards.filter(assignedToMe).map((each) => each.number)).toEqual([1])
+    expect(shown.cards.filter(assignedToMe(shown)).map((each) => each.number)).toEqual([1])
   })
 
   it("applies the person's own filter change at once", () => {
     const live = change(toReview(mine, 4), 2, { title: "Renamed" })
     const before = heldBoard(mine, live, anyCard)
     const after = heldBoard(before, live, assignedToMe)
-    expect(after.cards.filter(assignedToMe).map((each) => each.number)).toEqual([1])
+    expect(after.cards.filter(assignedToMe(after)).map((each) => each.number)).toEqual([1])
     expect(find(after, 2)?.title).toBe("Renamed")
   })
 
@@ -275,8 +279,7 @@ describe("heldBoard with the active sprint", () => {
     sprintSince: "2026-11-02T00:00:00.000Z",
   }
   /** The board's filters by its active sprint, as the board page judges them. */
-  const sprintView = (board: ShownBoard | undefined) => (each: ShownCard) =>
-    matchesFilters(each, NO_FILTERS, "ada", board?.sprint?.id ?? null)
+  const sprintView = filtered({})
   const leftSprint = (board: Board, number: number): Board => ({
     ...board,
     cards: board.cards.map((each) => (each.number === number ? inSprint(each, null) : each)),
@@ -286,17 +289,17 @@ describe("heldBoard with the active sprint", () => {
 
   it("holds a card whose plan leaves the sprint while the board is in use", () => {
     const live = leftSprint(sprintBoard, 2)
-    const shown = heldBoard(sprintBoard, live, sprintView(sprintBoard))
+    const shown = heldBoard(sprintBoard, live, sprintView)
     expect(find(shown, 2)).toBe(find(sprintBoard, 2))
     expect(shownNumbers(shown)).toEqual([1, 2, 4])
   })
 
   it("lets it go once the use ends, with no write pending", () => {
     const live = leftSprint(sprintBoard, 2)
-    const began = nextHold(NO_HOLD, sprintBoard, USING, sprintView(sprintBoard))
-    const holding = nextHold(began, live, USING, sprintView(began.snapshot ?? undefined))
+    const began = nextHold(NO_HOLD, sprintBoard, USING, sprintView)
+    const holding = nextHold(began, live, USING, sprintView)
     expect(shownNumbers(holding.snapshot ?? live)).toEqual([1, 2, 4])
-    const ended = nextHold(holding, live, IDLE, sprintView(holding.snapshot ?? undefined))
+    const ended = nextHold(holding, live, IDLE, sprintView)
     expect(ended.snapshot).toBeNull()
     expect(shownNumbers(live)).toEqual([1, 4])
   })
@@ -308,7 +311,7 @@ describe("heldBoard with the active sprint", () => {
       sprint: null,
       sprintSince: null,
     }
-    const shown = heldBoard(sprintBoard, live, sprintView(sprintBoard))
+    const shown = heldBoard(sprintBoard, live, sprintView)
     expect(shown.sprint).toBe(SPRINT)
     expect(shownNumbers(shown)).toEqual([1, 2, 4])
   })
@@ -316,7 +319,7 @@ describe("heldBoard with the active sprint", () => {
   it("shows a change to the sprint's name at once", () => {
     const renamed = { ...SPRINT, name: "Polish", version: 3 }
     const live = { ...leftSprint(sprintBoard, 2), sprint: renamed }
-    expect(heldBoard(sprintBoard, live, sprintView(sprintBoard)).sprint).toBe(renamed)
+    expect(heldBoard(sprintBoard, live, sprintView).sprint).toBe(renamed)
   })
 })
 
@@ -428,11 +431,8 @@ describe("nextHold as the board is used, written, and read", () => {
     const holding = nextHold(began, live, USING, anyCard)
     const search = filtered({ text: "renamed" })
     const searched = nextHold(holding, live, USING, search)
-    expect(
-      shownBy(searched, live)
-        .cards.filter(search)
-        .map((each) => each.title),
-    ).toEqual(["Renamed"])
+    const shown = shownBy(searched, live)
+    expect(shown.cards.filter(search(shown)).map((each) => each.title)).toEqual(["Renamed"])
   })
 })
 
@@ -530,5 +530,63 @@ describe("nextSeen as layout changes land", () => {
     const ordered = read(opened(held), reordered)
     expect(said(ordered)).toBeNull()
     expect(said(read(ordered, change(reordered, 1, { title: "Renamed" })))).toBeNull()
+  })
+})
+
+describe("a change of the active sprint", () => {
+  const SPRINT = {
+    id: 7,
+    board: "k3x9q2m7",
+    name: "Sprint 7",
+    startsOn: "2026-11-02",
+    endsOn: "2026-11-15",
+    state: "active" as const,
+    version: 2,
+    done: null,
+  }
+  /** `board` with the cards `numbers` in Sprint 7, which is its active sprint when `active`. */
+  const withSprint = (numbers: ReadonlyArray<number>, active: boolean): Board => ({
+    ...held,
+    cards: held.cards.map((each) =>
+      numbers.includes(each.number) && each.plan !== null
+        ? { ...each, plan: { ...each.plan, sprint: SPRINT.id } }
+        : each,
+    ),
+    sprint: active ? SPRINT : null,
+    sprintSince: active ? "2026-11-02T00:00:00.000Z" : null,
+  })
+  const shownKeys = (board: ShownBoard, visibleOn: VisibleOn) =>
+    board.cards.filter(visibleOn(board)).map((each) => each.number)
+
+  it("waits while the board is in use, though no card changed, and says what the start hid once it shows", () => {
+    const before = withSprint([1, 2, 4], false)
+    const started = withSprint([1, 2, 4], true)
+    const holding = read(read(opened(before), before, USING), started, USING)
+    const shown = holding.hold.snapshot ?? started
+    expect(shown.sprint).toBeNull()
+    expect(shownSprint(shown, null)).toBeNull()
+    expect(shownKeys(shown, anyCard)).toEqual([1, 2, 3, 4])
+    expect(said(holding)).toBeNull()
+
+    const landed = read(holding, started, IDLE)
+    expect(landed.hold.snapshot).toBeNull()
+    expect(said(landed)).toBe("Board updated: 1 removed")
+  })
+
+  it("judges each board by its own sprint, so a start that hides cards never reads as an addition", () => {
+    const before = withSprint([1], false)
+    const started = withSprint([1, 2], true)
+    expect(said(read(opened(before), started))).toBe("Board updated: 2 removed")
+    expect(layoutChanges(before, started, anyCard)).toEqual({ added: 0, removed: 2, moved: 0 })
+    expect(layoutChanges(started, before, anyCard)).toEqual({ added: 2, removed: 0, moved: 0 })
+  })
+
+  it("keeps the held sprint while the board shows all issues, so a new issue joins none", () => {
+    const all = filtered({ sprint: ALL_ISSUES })
+    const started = withSprint([1, 2, 4], true)
+    const shown = heldBoard(withSprint([1, 2, 4], false), started, all)
+    expect(shown.sprint).toBeNull()
+    expect(shownSprint(shown, ALL_ISSUES)).toBeNull()
+    expect(heldBoard(shown, started, all)).toBe(shown)
   })
 })

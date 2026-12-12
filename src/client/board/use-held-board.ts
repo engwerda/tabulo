@@ -8,7 +8,7 @@ import {
   nextHold,
   nextSeen,
   type ShownBoard,
-  type ShownCard,
+  type VisibleOn,
 } from "./board-view.ts"
 
 /** How long after a touch or a scroll the person still counts as using the columns. */
@@ -72,26 +72,27 @@ const CARDS: FocusedItems = {
 }
 
 /**
- * The board to show. While the person uses it, layout changes wait and content changes show at
- * once; a write, and the read after it, show as they come. `visibleOn` is the board's filters on
- * a board, by its active sprint, and `fetched` whether the board was read since the page opened.
- * The hold judges the filters by the sprint of the board it holds, and the page by the one it
- * shows (`visible`). `land` shows what waits and the board's next read at once, as Refresh does.
+ * The board to show. While the person uses it, layout changes, a change of the active sprint
+ * among them, wait and content changes show at once; a write, and the read after it, show as they
+ * come. `visibleOn` is the board's filters on a board, by its own active sprint, and `fetched`
+ * whether the board was read since the page opened. The page judges its cards by the sprint of
+ * the board it shows (`visible`). `land` shows what waits and the board's next read at once, as
+ * Refresh does.
  */
 export const useHeldBoard = (
   live: ShownBoard | undefined,
   { fetched, ...activity }: BoardActivity & { readonly fetched: boolean },
-  visibleOn: (board: ShownBoard | undefined) => (card: ShownCard) => boolean,
+  visibleOn: VisibleOn,
 ) => {
   const [hold, setHold] = useState(NO_HOLD)
-  const next = nextHold(hold, live, activity, visibleOn(hold.snapshot ?? live))
+  const next = nextHold(hold, live, activity, visibleOn)
   if (next !== hold) setHold(next)
   const shown = next.snapshot ?? live
-  const visible = visibleOn(shown)
+  const visible = shown === undefined ? () => false : visibleOn(shown)
 
   const now = { board: shown, following: next.following, fetched }
   const [seen, setSeen] = useState<BoardSeen>({ ...now, fetched: false, announcement: null })
-  const told = nextSeen(seen, now, live, visible)
+  const told = nextSeen(seen, now, live, visibleOn)
   if (told !== seen) setSeen(told)
 
   useFocusFollows(shown, CARDS)

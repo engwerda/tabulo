@@ -1405,7 +1405,7 @@ describe("the ranks a projection gives", () => {
           writing: true,
           reading: false,
         },
-        () => true,
+        () => () => true,
       ),
     ).toEqual({ snapshot: null, following: "write" })
 

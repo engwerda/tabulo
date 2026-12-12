@@ -639,7 +639,7 @@ describe("the card panel's sprint and estimate", () => {
     await client.readBoard("default")
     const live = client.views().boards.get("default")
     if (live === undefined) throw new Error("the board is not cached")
-    const held = heldBoard(was, live, sprintView(was))
+    const held = heldBoard(was, live, sprintView)
     const card = held.cards.find((each) => each.key === "acme/api#1")
     if (card === undefined || !isAnswered(card)) throw new Error("the held board lost api#1")
     expect(card.plan?.sprint).toBe(a.id)

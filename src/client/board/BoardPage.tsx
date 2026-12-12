@@ -293,8 +293,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const { views, writes: queued } = useOrgViews(org)
   const live = views.boards.get(boardId)
   // The filters on a board: its active sprint's cards alone unless the address asks for all.
-  const visibleOn = (shown: ShownBoard | undefined) => (card: ShownCard) =>
-    matchesFilters(card, boardFilters, viewer.login, shown?.sprint?.id ?? null)
+  const visibleOn = (shown: ShownBoard) => (card: ShownCard) =>
+    matchesFilters(card, boardFilters, viewer.login, shown.sprint?.id ?? null)
   // Judged on the live board: a held board keeps showing a column that a settings save hid, and
   // with it the composer, which would hold the board for good.
   const composerShown =

@@ -801,41 +801,49 @@ const heldPlan = (held: CardPlan | null, live: CardPlan | null): CardPlan | null
 }
 
 /**
- * The board with `held`'s layout, its columns and where each card is, and everything else from
- * `live`. A card that only `live` has waits, and one that `live` no longer has stays. So does
- * all of `held`'s version of a card that `visible`, the board's filters, judges differently in
- * the two, as one whose plan left the active sprint, so another person's change neither shows nor
- * hides it, and so does `held`'s active sprint while `live` has another, which the filters show.
- * `live` itself when the layouts are the same, so nothing waits, and `held` itself when it already
- * is the result, so holding the held board again changes nothing.
+ * The board's filters as they judge a card of `board`: by the board's own active sprint, whose
+ * cards alone show unless the address shows all issues (`matchesFilters`).
  */
-export const heldBoard = (
-  held: ShownBoard,
-  live: ShownBoard,
-  visible: (card: ShownCard) => boolean,
-): ShownBoard => {
+export type VisibleOn = (board: ShownBoard) => (card: ShownCard) => boolean
+
+/**
+ * The board with `held`'s layout, its columns, its active sprint, and where each card is, and
+ * everything else from `live`. A card that only `live` has waits, and one that `live` no longer
+ * has stays. So does all of `held`'s version of a card that the filters (`visibleOn`), judging it
+ * by `held`'s sprint, judge differently in the two, as one whose plan left the active sprint, so
+ * another person's change neither shows nor hides it. A change of the active sprint changes the
+ * layout, so `held`'s sprint stays while `live` has another. `live` itself when the layouts are
+ * the same, each board judged by its own sprint, so nothing waits, and `held` itself when it
+ * already is the result, so holding the held board again changes nothing.
+ */
+export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: VisibleOn): ShownBoard => {
+  const seen = visibleOn(held)
+  const shows = visibleOn(live)
   const liveCards = new Map(live.cards.map((card) => [card.key, card] as const))
   const heldKeys = new Set(held.cards.map((card) => card.key))
+  const sameSprint = held.sprint?.id === live.sprint?.id
   // Cards the filters hide in both boards cannot move anything on screen, so they never wait.
   const sameLayout =
+    sameSprint &&
     sameKeys(held.columns, live.columns) &&
     sameKeys(held.allColumns, live.allColumns) &&
     held.cards.every((card) => {
       const now = liveCards.get(card.key)
-      if (now === undefined) return !visible(card)
-      return visible(card) === visible(now) && (!visible(card) || samePlacement(card, now))
+      if (now === undefined) return !seen(card)
+      return seen(card) === shows(now) && (!seen(card) || samePlacement(card, now))
     }) &&
-    live.cards.every((card) => heldKeys.has(card.key) || !visible(card))
+    live.cards.every((card) => heldKeys.has(card.key) || !shows(card))
   if (sameLayout) return live
+  // The result keeps `held`'s sprint, so its filters judge a card as they judge one of `held`.
   const cards = held.cards.map((card) => {
     const now = liveCards.get(card.key)
-    if (now === undefined || visible(card) !== visible(now)) return card
+    if (now === undefined || seen(card) !== seen(now)) return card
     if (samePlacement(card, now)) return now
     const { column, state, closedAt } = card
     const placed = { ...now, column, plan: heldPlan(card.plan, now.plan), state, closedAt }
     return sameFields(placed, card) ? card : placed
   })
-  const sprint = held.sprint?.id === live.sprint?.id ? live : held
+  const sprint = sameSprint ? live : held
   const board = {
     ...live,
     columns: held.columns,
@@ -856,14 +864,17 @@ type LayoutChanges = {
   readonly moved: number
 }
 
-/** What changed among the cards that `visible`, the board's filters, shows in each board. */
+/**
+ * What changed among the cards that the board's filters (`visibleOn`) show in each board, each
+ * judged by its own active sprint.
+ */
 export const layoutChanges = (
   before: ShownBoard,
   after: ShownBoard,
-  visible: (card: ShownCard) => boolean,
+  visibleOn: VisibleOn,
 ): LayoutChanges => {
   const columns = (board: ShownBoard) =>
-    new Map(board.cards.filter(visible).map((card) => [card.key, card.column] as const))
+    new Map(board.cards.filter(visibleOn(board)).map((card) => [card.key, card.column] as const))
   const columnBefore = columns(before)
   const columnAfter = columns(after)
   const keysOnly = (a: Map<string, string>, b: Map<string, string>) =>
@@ -914,14 +925,14 @@ export type BoardActivity = {
  * lets the latest layout land. A write makes the hold follow `live` until the write has ended and
  * the read after it has landed, so the person's own changes, their rollbacks, and the board as
  * the server then has it show at once. While a write is pending nothing is held, so a held board
- * never keeps a rank that only the writes on their way give a card. `visible` is the board's
+ * never keeps a rank that only the writes on their way give a card. `visibleOn` is the board's
  * filters.
  */
 export const nextHold = (
   hold: BoardHold,
   live: ShownBoard | undefined,
   { using, writing, reading }: BoardActivity,
-  visible: (card: ShownCard) => boolean,
+  visibleOn: VisibleOn,
 ): BoardHold => {
   const following = writing ? "write" : reading ? hold.following : false
   const snapshot =
@@ -929,7 +940,7 @@ export const nextHold = (
       ? null
       : hold.following !== false || hold.snapshot === null
         ? live
-        : heldBoard(hold.snapshot, live, visible)
+        : heldBoard(hold.snapshot, live, visibleOn)
   return snapshot === hold.snapshot && following === hold.following ? hold : { snapshot, following }
 }
 
@@ -955,8 +966,8 @@ export type BoardSeen = {
 }
 
 /**
- * What screen readers are told once `now` shows, counting the cards that `visible`, the board's
- * filters, shows. A layout change is announced unless the person's own write brought it, while
+ * What screen readers are told once `now` shows, counting the cards that the board's filters
+ * (`visibleOn`) show on each board by its own active sprint. A layout change is announced unless the person's own write brought it, while
  * pending, as it ends, or with the read after it, or no read since the page opened had shown
  * yet, as when it opens on a board read before. `now.fetched` says whether the board was read
  * since the page opened; that read has shown once `now.board` is `live`, not a held board.
@@ -965,7 +976,7 @@ export const nextSeen = (
   seen: BoardSeen,
   now: Omit<BoardSeen, "announcement">,
   live: ShownBoard | undefined,
-  visible: (card: ShownCard) => boolean,
+  visibleOn: VisibleOn,
 ): BoardSeen => {
   const fetched = seen.fetched || (now.fetched && now.board === live)
   if (seen.board === now.board && seen.following === now.following && seen.fetched === fetched) {
@@ -979,7 +990,7 @@ export const nextSeen = (
     now.following === "write" ||
     !seen.fetched
       ? null
-      : announceLayout(layoutChanges(seen.board, now.board, visible))
+      : announceLayout(layoutChanges(seen.board, now.board, visibleOn))
   return {
     board: now.board,
     following: now.following,

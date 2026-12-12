@@ -261,16 +261,29 @@ const expectAgreement = (views: OrgViews, step: string) => {
   }
 }
 
-/** A board's cards by column, in order, with their ranks and points. */
-const boardLayout = (board: ShownBoard, except: ReadonlySet<string>) =>
-  Object.fromEntries(
+/**
+ * A board's cards by column, in order, with their ranks and points, its active sprint, and the
+ * cards its own view shows, judged by that sprint (`SPRINT_VIEW`).
+ */
+const boardLayout = (board: ShownBoard, except: ReadonlySet<string>) => ({
+  ...Object.fromEntries(
     board.columns.map((column) => [
       column.key,
       columnCards(board.cards, column.key)
         .filter((card) => !except.has(card.key))
         .map((card) => `${card.key} ${card.plan?.rank ?? "-"} ${card.plan?.points ?? "-"}`),
     ]),
-  )
+  ),
+  "active sprint": board.sprint?.name ?? null,
+  "sprint view": board.columns.flatMap((column) =>
+    columnCards(board.cards, column.key)
+      .filter(
+        (card) =>
+          !except.has(card.key) && matchesFilters(card, SPRINT_VIEW, "", board.sprint?.id ?? null),
+      )
+      .map((card) => card.key),
+  ),
+})
 
 /**
  * A plan's lists, in order, with their ranks and points, and how many issues each sprint holds

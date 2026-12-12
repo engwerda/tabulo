@@ -364,7 +364,11 @@ the board.
   member moves out of the sprint leaves the sprint's view at once, as the member's own writes show;
   the panel stays open on it and says it is not in the sprint. A change by someone else that takes
   a card into or out of the sprint, or starts, closes, or deletes it, waits while the member uses
-  the board, as a change into or out of the filters does (**Refresh**). A start, change, close, or
+  the board, as a change into or out of the filters does (**Refresh**), though no card changed;
+  meanwhile the board, its header, and an open composer keep the sprint they showed. A new issue
+  sent then goes to that sprint: the server puts it there while the sprint is not closed, planned
+  included, and in the backlog once it closed or was deleted, and its notice says where it went.
+  A start, change, close, or
   deletion of the member's own shows on the board at once, and a close or deletion takes the
   sprint's issues closed before the Done window out of Done. Without an active sprint, the board
   shows every issue, offers no switch, and says nothing of sprints.
@@ -385,7 +389,8 @@ the board.
   dropped while the column order waits does not move, and a notice says to try again. Either
   way, what waits lands. When a layout change lands that the user did not make, Refresh's
   included, screen readers hear one line such as "Board updated: 2 added, 1 moved", counting
-  the cards the filters show, though not for the board's first successful read after it opens,
+  the cards the filters show, each board by its own active sprint, though not for the board's
+  first successful read after it opens,
   even when a hold delays it. Keyboard focus on a card that changed column follows the card.
 - **Who arranges.** Only members of the organization may move, reorder, or add cards, and add,
   change, or delete boards, as `/user/orgs` lists them for the user's token. Anyone
