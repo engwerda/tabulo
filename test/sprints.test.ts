@@ -318,23 +318,63 @@ describe("the sprint writes", () => {
     expect(await sprintRows()).toEqual([])
   })
 
-  it("answers only the issues the deletion returned that the user can read", async () => {
-    const { post, cookies } = await session()
+  it.each([
+    ["hidden from the user", { hiddenFrom: ["grace"] }],
+    ["whose issues the user cannot read", { issuesHiddenFrom: ["grace"] }],
+  ])(
+    "answers only the issues the deletion returned that the user can read, none of a repository %s",
+    async (_, access) => {
+      const org = planOrg()
+      org.repos = org.repos.map((repo) =>
+        repo.name === "secret" ? { ...repo, hiddenFrom: [], ...access } : repo,
+      )
+      const { post, cookies } = await session({ orgs: [org] })
+      const sprint = await addSprint(post)
+      for (const [repo, number] of [
+        ["api", 1],
+        ["api", 2],
+        ["secret", 4],
+      ] as const) {
+        expect(
+          (await post("/api/plan/place", sprintPlacement(repo, number, sprint.id))).status,
+        ).toBe(200)
+      }
+      // api#2 left the sprint before the deletion, so the deletion did not move it.
+      const out = sprintPlacement("api", 2, null, { from: [stay(sprint.id, 1)] })
+      expect((await post("/api/plan/place", out)).status).toBe(200)
+
+      const removed = await post(
+        "/api/sprints/delete",
+        { org: "acme", sprint: sprint.id, version: 1 },
+        cookies.grace,
+      )
+
+      expect(removed.status).toBe(200)
+      expect(await returnedBy(removed)).toEqual([{ key: "acme/api#1", listChanges: 2 }])
+    },
+  )
+
+  it("names the issues of every repository of the sprint, however many repositories the organization lists before them", async () => {
+    // A hundred repositories that grace lists before api and web, one to a page.
+    const org = planOrg()
+    org.repos = [
+      ...Array.from({ length: 100 }, (_, index) =>
+        boardRepo(`filler-${index}`, { hiddenFrom: ["ada"] }),
+      ),
+      ...org.repos,
+    ]
+    const { post, cookies } = await session({ orgs: [org], maxPageSize: 1 })
     const sprint = await addSprint(post)
     for (const [repo, number] of [
       ["api", 1],
       ["api", 2],
-      ["secret", 4],
+      ["web", 9],
     ] as const) {
       expect((await post("/api/plan/place", sprintPlacement(repo, number, sprint.id))).status).toBe(
         200,
       )
     }
-    // api#2 left the sprint before the deletion, so the deletion did not move it.
-    const out = sprintPlacement("api", 2, null, { from: [stay(sprint.id, 1)] })
-    expect((await post("/api/plan/place", out)).status).toBe(200)
 
-    // Grace cannot read acme/secret.
     const removed = await post(
       "/api/sprints/delete",
       { org: "acme", sprint: sprint.id, version: 1 },
@@ -342,7 +382,11 @@ describe("the sprint writes", () => {
     )
 
     expect(removed.status).toBe(200)
-    expect(await returnedBy(removed)).toEqual([{ key: "acme/api#1", listChanges: 2 }])
+    expect(await returnedBy(removed)).toEqual([
+      { key: "acme/api#1", listChanges: 2 },
+      { key: "acme/api#2", listChanges: 2 },
+      { key: "acme/web#9", listChanges: 2 },
+    ])
   })
 })
 

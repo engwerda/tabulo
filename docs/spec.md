@@ -888,10 +888,13 @@ server reads no issue and:
    delete. A new sprint starts at version 1, and every change adds 1.
 4. Answers 400 to a 21st planned or active sprint of a board.
 
-A deletion reads the organization's repositories as the user before it writes, and answers
-`{ returned: [{ key, listChanges }] }`: each issue it returned to the backlog whose repository the
-user can read, with its count of list changes. An issue that was no longer in the sprint is not
-named.
+Before it writes, a deletion reads the sprint's issues and, as the user, each of their
+repositories by its id and then its issue listing. It answers `{ returned: [{ key, listChanges }] }`:
+each issue it returned to the backlog of a repository of the organization whose issues the user
+can read, with its count of list changes. A repository Forgejo refuses either read of goes unnamed,
+as one hidden from the user or one whose issues the user's teams cannot read, and so does one
+that no longer belongs to the organization or that the deletion did not read because its issue
+joined the sprint meanwhile. An issue that was no longer in the sprint is not named.
 
 `POST /api/boards/delete` answers 409 with the code `board_has_sprints` and changes nothing when
 the board has a planned or active sprint.

@@ -92,9 +92,10 @@ major version.
 - `src/worker/sprints.ts` holds the sprint writes: add, update, start, and delete. They read no
   issue: each checks its fields, then the organization and membership (`requireVisibleMember`), and
   makes one `PlanStore` write, whose statement decides the version, the state, the one active sprint
-  of a board, and the limit of open sprints. A deletion first reads the organization's repositories
-  as the user, and answers each issue it returned to the backlog that the user can read, with its
-  count of list changes (`SprintDeleted`, `sprint-delete-1.sql`'s `RETURNING`). `BoardStore`'s
+  of a board, and the limit of open sprints. A deletion first reads the sprint's issues and each of
+  their repositories as the user (`issueReadableRepos`: by id, in the organization, and its issue
+  listing), and answers each issue it returned to the backlog of a repository whose issues the user
+  can read, with its count of list changes (`SprintDeleted`, `sprint-delete-1.sql`'s `RETURNING`). `BoardStore`'s
   delete refuses a board with a planned or active sprint (`BoardHasSprints`, 409
   `board_has_sprints`).
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and

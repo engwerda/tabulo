@@ -166,6 +166,14 @@ export class ForgejoClient extends Context.Service<
     readonly repo: (token: AccessToken, repo: RepoRef) => Effect.Effect<ForgejoRepo, ForgejoError>
     /** ForgejoNotFound when no repository has the id or the user cannot read it. */
     readonly repoById: (token: AccessToken, id: number) => Effect.Effect<ForgejoRepo, ForgejoError>
+    /**
+     * Whether the user can read the repository's issues: false when Forgejo refuses its issue
+     * listing, as it does for a team without the issues unit even though it reads the repository.
+     */
+    readonly readsIssues: (
+      token: AccessToken,
+      repo: RepoRef,
+    ) => Effect.Effect<boolean, ForgejoError>
     readonly repoIssues: (
       token: AccessToken,
       repo: RepoRef,
@@ -679,6 +687,11 @@ export const makeForgejoClient = (
       api(token, repoPath(repo), {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
     repoById: (token, id) =>
       api(token, `/repositories/${id}`, {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
+    readsIssues: (token, repo) =>
+      request(token, `${repoPath(repo)}/issues`, { type: "issues", limit: "1" }).pipe(
+        Effect.as(true),
+        Effect.catchTag(["ForgejoNotFound", "ForgejoForbidden"], () => Effect.succeed(false)),
+      ),
     repoIssues: (token, repo, issues) =>
       listRepoIssues(token, repo, issues, ForgejoRepoIssue, { remaining: MAX_PAGES }),
     repoEpicIssues: (token, repo, issues, budget) =>
