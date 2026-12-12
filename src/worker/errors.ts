@@ -192,6 +192,15 @@ export class EpicImportIncomplete extends Schema.TaggedError<EpicImportIncomplet
   { reason: Schema.Literals(["unread", "renamed"]) },
 ) {}
 
+/**
+ * The epic import names repositories of `org` that it cannot import from, each as the member sent
+ * it: Forgejo answered 403 or 404 for them, so they do not exist or the user cannot read them.
+ */
+export class EpicImportReposUnavailable extends Schema.TaggedError<EpicImportReposUnavailable>()(
+  "EpicImportReposUnavailable",
+  { org: Schema.String, unreadable: Schema.Array(Schema.String) },
+) {}
+
 /** A listing that the whole response depends on did not fit in the request's Forgejo pages. */
 export class PageBudgetExhausted extends Schema.TaggedError<PageBudgetExhausted>()(
   "PageBudgetExhausted",

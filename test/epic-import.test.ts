@@ -505,6 +505,44 @@ describe("who may import", () => {
     expect(await everyRow()).toEqual([[], [], []])
   })
 
+  it.each([
+    ["does not exist", "ada", "nope is not in acme, or you cannot read it"],
+    ["the user cannot read", "grace", "secret is not in acme, or you cannot read it"],
+  ])(
+    "answers 400 naming a requested repository that %s, and writes nothing",
+    async (_, user, said) => {
+      const org = importOrg()
+      org.repos.push(boardRepo("secret", { hiddenFrom: ["grace"] }))
+      const { importEpics, cookies } = await importing({ orgs: [org] })
+      const name = said.split(" ")[0]
+
+      const response = await importEpics(
+        { repos: ["web", name] },
+        cookies[user as keyof typeof cookies],
+      )
+
+      expect(await errorOf(response)).toEqual({
+        status: 400,
+        code: "repos_unavailable",
+        error: `${said}. Check the names and your access, then import again.`,
+      })
+      expect(await everyRow()).toEqual([[], [], []])
+    },
+  )
+
+  it("answers 400 naming every requested repository it cannot read", async () => {
+    const { importEpics } = await importing()
+
+    const response = await importEpics({ repos: ["web", "nope", "gone"] })
+
+    expect(await errorOf(response)).toMatchObject({
+      status: 400,
+      code: "repos_unavailable",
+      error:
+        "nope, gone are not in acme, or you cannot read them. Check the names and your access, then import again.",
+    })
+  })
+
   it.each([0, 21])("answers 400 to %i repositories before reading anything", async (count) => {
     const { importEpics, forgejo } = await importing()
     const before = forgejo.requests.length

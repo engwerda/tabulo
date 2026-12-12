@@ -11,8 +11,13 @@ import {
 } from "../shared/api.ts"
 import { rankSuffix } from "../shared/card-order.ts"
 import { parseName, requireVisibleMember } from "./board.ts"
-import { EpicImportIncomplete, FORGEJO_READ_ERRORS } from "./errors.ts"
-import { type AccessToken, ForgejoClient, type PageBudget } from "./forgejo/client.ts"
+import {
+  EpicImportIncomplete,
+  EpicImportReposUnavailable,
+  FORGEJO_READ_ERRORS,
+  type ForgejoError,
+} from "./errors.ts"
+import { type AccessToken, ForgejoClient, type PageBudget, type RepoRef } from "./forgejo/client.ts"
 import { loadEpics } from "./parsed-epics.ts"
 import { type ImportedEpic, type PlanIssue, PlanStore, planKey, toRepoId } from "./plan-store.ts"
 
@@ -28,15 +33,24 @@ type Answer = {
   readonly closedAt: string | null
 }
 
+/** A repository's path, `owner/name`, as Forgejo matches it: ignoring case. */
+const pathOf = ({ owner, name }: RepoRef) => `${owner}/${name}`.toLowerCase()
+
 /**
  * The Forgejo client, keeping what every read answered of each issue, by its address
- * (`html_url`), and whether each repository it read is private, by id. loadEpics builds an epic and
- * each child from one answer and keeps its address, so the repository id that came with that
- * answer names the very issue it parsed, whatever was renamed meanwhile.
+ * (`html_url`), whether each repository it read is private, by id, and the repositories whose
+ * reads Forgejo answered 403 or 404, by path. loadEpics builds an epic and each child from one
+ * answer and keeps its address, so the repository id that came with that answer names the very
+ * issue it parsed, whatever was renamed meanwhile.
  */
 const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
   const issues = new Map<string, Array<Answer>>()
   const repos = new Map<number, boolean>()
+  const refused = new Set<string>()
+  const refusing = <A>(ref: RepoRef, read: Effect.Effect<A, ForgejoError>) =>
+    Effect.tapErrorTag(read, ["ForgejoForbidden", "ForgejoNotFound"], () =>
+      Effect.sync(() => refused.add(pathOf(ref))),
+    )
   const keep = (
     answered: ReadonlyArray<{
       readonly html_url: string
@@ -55,11 +69,13 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
   const client: ForgejoClient["Service"] = {
     ...forgejo,
     repo: (token, ref) =>
-      Effect.tap(forgejo.repo(token, ref), (repo) =>
+      Effect.tap(refusing(ref, forgejo.repo(token, ref)), (repo) =>
         Effect.sync(() => repos.set(repo.id, repo.private)),
       ),
     repoEpicIssues: (token, ref, listing, budget) =>
-      Effect.tap(forgejo.repoEpicIssues(token, ref, listing, budget), ({ items }) => keep(items)),
+      Effect.tap(refusing(ref, forgejo.repoEpicIssues(token, ref, listing, budget)), ({ items }) =>
+        keep(items),
+      ),
     referencingIssues: (token, ref, number, budget) =>
       Effect.tap(forgejo.referencingIssues(token, ref, number, budget), ({ items }) => keep(items)),
     issue: (token, ref, number) =>
@@ -84,7 +100,13 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
       closedAt: closed.length === 0 ? null : Math.max(...closed),
     })
   }
-  return { client, issueAt, isPrivate: (issue: PlanIssue) => repos.get(issue.repoId) ?? true }
+  return {
+    client,
+    issueAt,
+    isPrivate: (issue: PlanIssue) => repos.get(issue.repoId) ?? true,
+    /** Whether Forgejo answered a read of the repository 403 or 404. */
+    refused: (ref: RepoRef) => refused.has(pathOf(ref)),
+  }
 }
 
 /** Whether the detector read everything its answer depends on. */
@@ -150,6 +172,12 @@ export const importEpics = (
         Effect.fail(new EpicImportIncomplete({ reason: "unread" })),
       ),
     )
+    // A repository Forgejo does not show the user fails again on a retry; only the member can
+    // change what the import names.
+    const unreadable = parsed.failedRepos.flatMap(({ repo: name }) =>
+      reads.refused({ owner: org, name }) ? [name] : [],
+    )
+    if (unreadable.length > 0) return yield* new EpicImportReposUnavailable({ org, unreadable })
     if (!readWhole(parsed)) return yield* new EpicImportIncomplete({ reason: "unread" })
     const epics: Array<ImportedEpic & { readonly private: boolean }> = []
     const issues: Array<{ readonly issue: PlanIssue; readonly epic: PlanIssue }> = []

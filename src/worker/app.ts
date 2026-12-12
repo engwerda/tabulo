@@ -68,6 +68,7 @@ import {
   type ConfigInvalid,
   describeForgejoError,
   type EpicImportIncomplete,
+  type EpicImportReposUnavailable,
   type ForgejoError,
   type ForgejoMovePartlyApplied,
   type IssueClosed,
@@ -136,6 +137,7 @@ type AppError =
   | ColumnHidden
   | ConfigInvalid
   | EpicImportIncomplete
+  | EpicImportReposUnavailable
   | ForgejoError
   | ForgejoMovePartlyApplied
   | IssueClosed
@@ -301,6 +303,16 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
         },
         503,
       )
+    case "EpicImportReposUnavailable": {
+      const many = error.unreadable.length > 1
+      return c.json(
+        {
+          error: `${error.unreadable.join(", ")} ${many ? "are" : "is"} not in ${error.org}, or you cannot read ${many ? "them" : "it"}. Check the names and your access, then import again.`,
+          code: "repos_unavailable",
+        },
+        400,
+      )
+    }
     case "PageBudgetExhausted":
       return c.json(
         {
