@@ -758,6 +758,31 @@ describe("children named by a repository's other names", () => {
     expect(await planOf(`${API}#3`)).toMatchObject({ epic: "Checkout" })
   })
 
+  it("answers 400 naming a requested repository moved to another organization, and writes nothing", async () => {
+    const theirs = boardIssue("api", 3, {
+      html_url: "https://forgejo.example/globex/api/issues/3",
+      repository: { id: 9, name: "api", owner: "globex", full_name: "globex/api" },
+    })
+    const { importEpics, forgejo } = await importing({
+      orgs: [
+        importOrg({ epic: { body: "", timeline: [] } }),
+        globex({ repos: [boardRepo("api", { id: 9, issues: [theirs] })] }),
+      ],
+    })
+    forgejo.transferRepo("acme", "web", "globex")
+    const epic = forgejo.issue("globex", "web", 1)
+    if (epic !== undefined) epic.body = "- api#3"
+
+    const response = await importEpics({ repos: ["web"] })
+
+    expect(await errorOf(response)).toEqual({
+      status: 400,
+      code: "repos_unavailable",
+      error: "web is no longer in acme. Check the names and your access, then import again.",
+    })
+    expect(await everyRow()).toEqual([[], [], []])
+  })
+
   it("writes nothing when a name changes hands while it reads", async () => {
     const org = importOrg({
       epic: { timeline: [{ type: "issue_ref", from: { owner: "acme", repo: "api", number: 3 } }] },

@@ -194,11 +194,17 @@ export class EpicImportIncomplete extends Schema.TaggedError<EpicImportIncomplet
 
 /**
  * The epic import names repositories of `org` that it cannot import from, each as the member sent
- * it: Forgejo answered 403 or 404 for them, so they do not exist or the user cannot read them.
+ * it: Forgejo answered 403 or 404 for those `unreadable`, so they do not exist or the user cannot
+ * read them, and redirected those `moved` to another organization, whose references would not
+ * mean what they say in `org`.
  */
 export class EpicImportReposUnavailable extends Schema.TaggedError<EpicImportReposUnavailable>()(
   "EpicImportReposUnavailable",
-  { org: Schema.String, unreadable: Schema.Array(Schema.String) },
+  {
+    org: Schema.String,
+    unreadable: Schema.Array(Schema.String),
+    moved: Schema.Array(Schema.String),
+  },
 ) {}
 
 /** A listing that the whole response depends on did not fit in the request's Forgejo pages. */

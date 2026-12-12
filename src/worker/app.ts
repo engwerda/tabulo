@@ -304,10 +304,19 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
         503,
       )
     case "EpicImportReposUnavailable": {
-      const many = error.unreadable.length > 1
+      const said = (names: ReadonlyArray<string>, one: string, many: string) =>
+        names.length === 0 ? [] : [`${names.join(", ")} ${names.length > 1 ? many : one}.`]
       return c.json(
         {
-          error: `${error.unreadable.join(", ")} ${many ? "are" : "is"} not in ${error.org}, or you cannot read ${many ? "them" : "it"}. Check the names and your access, then import again.`,
+          error: [
+            ...said(
+              error.unreadable,
+              `is not in ${error.org}, or you cannot read it`,
+              `are not in ${error.org}, or you cannot read them`,
+            ),
+            ...said(error.moved, `is no longer in ${error.org}`, `are no longer in ${error.org}`),
+            "Check the names and your access, then import again.",
+          ].join(" "),
           code: "repos_unavailable",
         },
         400,
