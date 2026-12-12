@@ -1132,6 +1132,11 @@ const longDoneEpics = (epics: number, each: number) => {
   ])
 }
 
+/** How many issues of acme/web the import looked up one by one. */
+const lookups = (forgejo: FakeForgejo) =>
+  forgejo.requests.filter(({ path }) => /^\/api\/v1\/repos\/acme\/web\/issues\/\d+$/.test(path))
+    .length
+
 describe("children past the detector's 200 lookups", () => {
   it("looks them up from the pages left, and adds them", async () => {
     const { importEpics } = await importing({ orgs: [longDoneEpics(2, 110)] })
@@ -1152,22 +1157,19 @@ describe("children past the detector's 200 lookups", () => {
     timeout: 60_000,
   }, async () => {
     const { importEpics, forgejo } = await importing({ orgs: [longDoneEpics(4, 200)] })
-    const lookups = () =>
-      forgejo.requests.filter(({ path }) => /^\/api\/v1\/repos\/acme\/web\/issues\/\d+$/.test(path))
-        .length
 
     const preview = await importEpics({ repos: ["web"], dryRun: true })
-    const read = lookups()
+    const read = lookups(forgejo)
     const answer = await imported(await importEpics({ repos: ["web"] }))
 
-    // 800 pages: a page each of labels, open issues, and closed issues, 4 timelines, the timelines'
-    // repository read again, and 792 lookups, of which the detector makes 200.
-    expect(read).toBe(792)
+    // 800 pages: a page each of labels, open issues, and closed issues, 4 timelines, and 793
+    // lookups, of which the detector makes 200.
+    expect(read).toBe(793)
     expect(await preview.json()).toEqual({
       preview: [0, 1, 2, 3].map((epic) => ({ title: `Epic ${epic}`, private: true })),
-      unread: 8,
+      unread: 7,
     })
-    expect(answer).toEqual({ epics: 4, issues: 792, skipped: { ...NONE_SKIPPED, unread: 8 } })
+    expect(answer).toEqual({ epics: 4, issues: 793, skipped: { ...NONE_SKIPPED, unread: 7 } })
     const held = await env.DB.prepare(
       `SELECT epics.title, count(*) AS held FROM issue_plans
        JOIN epics ON epics.id = issue_plans.epic_id GROUP BY epics.title ORDER BY epics.title`,
@@ -1176,8 +1178,81 @@ describe("children past the detector's 200 lookups", () => {
       { title: "Epic 0", held: 200 },
       { title: "Epic 1", held: 200 },
       { title: "Epic 2", held: 200 },
-      { title: "Epic 3", held: 192 },
+      { title: "Epic 3", held: 193 },
     ])
+  })
+})
+
+/**
+ * acme, whose web holds an open epic for each count of `lists`, from web#1 "Epic 1" on, each
+ * listing that many issues of web closed on 2026-09-01, before the Done window, and `fillers`
+ * other open issues. With one issue to a page, the labels take 5 pages and the listings
+ * 1 + `lists.length` + `fillers`, which leaves 794 - `lists.length` - `fillers` of the 800.
+ */
+const crowdedWeb = (lists: ReadonlyArray<number>, fillers: number) => {
+  const done = { state: "closed" as const, closed_at: "2026-09-01T08:00:00Z" }
+  const first = lists.map((_, epic) => 1_000 + lists.slice(0, epic).reduce((a, b) => a + b, 0))
+  const children = lists.reduce((a, b) => a + b, 0)
+  return acme([
+    boardRepo("web", {
+      id: WEB,
+      issues: [
+        ...lists.map((count, epic) =>
+          epicIssue("web", 1 + epic, {
+            title: `Epic ${1 + epic}`,
+            body: Array.from(
+              { length: count },
+              (_, child) => `- #${(first[epic] ?? 0) + child}`,
+            ).join("\n"),
+            timeline: [],
+          }),
+        ),
+        ...Array.from({ length: fillers }, (_, filler) => boardIssue("web", 100 + filler)),
+        ...Array.from({ length: children }, (_, child) =>
+          boardIssue("web", 1_000 + child, { ...done, updated_at: done.closed_at }),
+        ),
+      ],
+    }),
+  ])
+}
+
+describe("an import whose detector takes the last page", () => {
+  it("adds every child the detector looked up", { timeout: 120_000 }, async () => {
+    // 153 pages left: one for the epic's timeline and 152 for the detector's lookups.
+    const { importEpics, forgejo } = await importing({
+      orgs: [crowdedWeb([152], 640)],
+      maxPageSize: 1,
+    })
+
+    const preview = await importEpics({ repos: ["web"], dryRun: true })
+    const read = lookups(forgejo)
+    const answer = await imported(await importEpics({ repos: ["web"] }))
+
+    expect(read).toBe(152)
+    expect(await preview.json()).toEqual({
+      preview: [{ title: "Epic 1", private: true }],
+      unread: 0,
+    })
+    expect(answer).toEqual({ epics: 1, issues: 152, skipped: NONE_SKIPPED })
+  })
+
+  it("counts the children past its 200 lookups as unread", { timeout: 120_000 }, async () => {
+    // 202 pages left: two for the epics' timelines and 200 for the detector's lookups.
+    const { importEpics, forgejo } = await importing({
+      orgs: [crowdedWeb([200, 10], 590)],
+      maxPageSize: 1,
+    })
+
+    const preview = await importEpics({ repos: ["web"], dryRun: true })
+    const read = lookups(forgejo)
+    const answer = await imported(await importEpics({ repos: ["web"] }))
+
+    expect(read).toBe(200)
+    expect(await preview.json()).toEqual({
+      preview: [1, 2].map((epic) => ({ title: `Epic ${epic}`, private: true })),
+      unread: 10,
+    })
+    expect(answer).toEqual({ epics: 2, issues: 200, skipped: { ...NONE_SKIPPED, unread: 10 } })
   })
 })
 

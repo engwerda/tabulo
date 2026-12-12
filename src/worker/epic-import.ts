@@ -157,18 +157,15 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
     )
   }
   /**
-   * Reads each repository whose timelines the import read once more, from `pool`, since a
-   * timeline's answer does not say which repository it came from. Fails when a path named two
-   * repositories in the import's answers: a name changed hands while it read.
+   * Reads each repository whose timelines the import read once more, since a timeline's answer
+   * does not say which repository it came from. These are requested repositories, at most one read
+   * each, so like each repository's own read they take no page of the pool, and no lookup can
+   * spend what they need. Fails when a path named two repositories in the import's answers: a
+   * name changed hands while it read.
    */
-  const settle = (token: AccessToken, pool: PageBudget) =>
+  const settle = (token: AccessToken) =>
     Effect.gen(function* () {
-      const read = [...timelines.values()]
-      if (pool.remaining < read.length) {
-        return yield* new EpicImportIncomplete({ reason: "unread" })
-      }
-      pool.remaining -= read.length
-      yield* Effect.forEach(read, (ref) => client.repo(token, ref), {
+      yield* Effect.forEach(timelines.values(), (ref) => client.repo(token, ref), {
         concurrency: READ_CONCURRENCY,
         discard: true,
       }).pipe(
@@ -182,8 +179,6 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
     client,
     issueAt,
     settle,
-    /** The pages `settle` reads. */
-    settling: () => timelines.size,
     /** Whether a child of `ref`, a card key, was looked up. */
     looked: (ref: string) => looked.has(ref),
     isPrivate: (issue: PlanIssue) => repos.get(issue.repoId) ?? true,
@@ -197,8 +192,7 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
 /**
  * How the import reads each child of `epics`: as the detector read it or, for a child the
  * detector had no lookup left for (it looks up at most 200, and shows the rest unavailable), by
- * its own lookup, from the pages left after those `settle` reads. A child no page was left for is
- * unread.
+ * its own lookup, from the pages the detector left. A child no page was left for is unread.
  */
 const readChildren = (
   token: AccessToken,
@@ -215,7 +209,7 @@ const readChildren = (
           ),
         ),
       ),
-    ].slice(0, Math.max(0, pool.remaining - reads.settling()))
+    ].slice(0, pool.remaining)
     pool.remaining -= unlooked.length
     const lookUp = (ref: string): Effect.Effect<ChildRead, EpicImportIncomplete | ForgejoError> => {
       const named = cardIssue(ref)
@@ -330,7 +324,7 @@ export const importEpics = (
     if (!readWhole(parsed)) return yield* new EpicImportIncomplete({ reason: "unread" })
     const sorted = parsed.epics.toSorted(byImportOrder)
     const childRead = yield* readChildren(token, reads, sorted, pool)
-    yield* reads.settle(token, pool)
+    yield* reads.settle(token)
     yield* available
     const epics: Array<ImportedEpic & { readonly private: boolean }> = []
     // Each issue once for every epic that lists it, and where each issue first appears.
