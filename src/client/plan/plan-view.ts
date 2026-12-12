@@ -1298,6 +1298,22 @@ export const historyView = (history: {
       : { _tag: "Loading" }
 
 /**
+ * What History says it shows, by how many closed sprints its read listed, `listed`: the latest
+ * `MAX_SPRINT_HISTORY` only when it listed that many, which may leave older ones out.
+ */
+export const historyNote = (listed: number | undefined) =>
+  listed === MAX_SPRINT_HISTORY
+    ? `The board's ${MAX_SPRINT_HISTORY} latest closed sprints, with what each finished`
+    : "The board's closed sprints, with what each finished"
+
+/**
+ * How History without a closed sprint says one gets there, by whether the board has an active
+ * sprint to close (`active`).
+ */
+export const historyEmptyNote = (active: boolean) =>
+  `${active ? "Close the active sprint from its menu." : "Start a sprint, and close it from its menu once it ends."} Its finished issues and points show here, with the board's velocity.`
+
+/**
  * The sprints of a board's history oldest first, by first day, each with the points it finished,
  * and their mean: none and null without a closed sprint.
  */

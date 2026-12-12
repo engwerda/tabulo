@@ -1,6 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query"
 import { useId } from "react"
-import { type BoardSprintList, MAX_SPRINT_HISTORY } from "../../shared/api.ts"
+import type { BoardSprintList } from "../../shared/api.ts"
 import { ChartCard } from "../charts/ChartCard.tsx"
 import { StackedColumns } from "../charts/columns.tsx"
 import { DataTable } from "../charts/DataTable.tsx"
@@ -8,7 +8,14 @@ import { sentence } from "../format.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ClockIcon } from "../ui/icons.tsx"
 import { cardClass } from "../ui/primitives.tsx"
-import { dayRange, historyView, pointsLabel, velocity } from "./plan-view.ts"
+import {
+  dayRange,
+  historyEmptyNote,
+  historyNote,
+  historyView,
+  pointsLabel,
+  velocity,
+} from "./plan-view.ts"
 
 const muted = "text-zinc-500 dark:text-zinc-400"
 
@@ -25,16 +32,19 @@ const axisLabel = (name: string) => (name.length > 12 ? `${name.slice(0, 11)}…
 /**
  * The board's closed sprints: the points each finished, oldest first, with their mean (its
  * velocity), and each sprint's days and totals, latest first. The totals are those frozen when the
- * sprint closed. The page reads the board's history as often as its plan (`historyQueryKey`,
- * `planPageRefresh`); a read that fails after one answered says so beside the sprints it answered.
+ * sprint closed. The page reads the board's history as often as its plan (`planPageReads`); a
+ * read that fails after one answered says so beside the sprints it answered.
  */
 export const SprintHistory = ({
   history,
   today,
+  active,
 }: {
   history: UseQueryResult<BoardSprintList>
   /** The browser's date, by which a sprint's days leave out the year of this one. */
   today: string
+  /** Whether the board has an active sprint, which a member closes to start its history. */
+  active: boolean
 }) => {
   const descriptionId = useId()
   const view = historyView(history)
@@ -52,7 +62,7 @@ export const SprintHistory = ({
           History
         </h2>
         <p id={descriptionId} className={`text-xs ${muted}`}>
-          The board's last {MAX_SPRINT_HISTORY} closed sprints, with what each finished
+          {historyNote(closed?.length)}
         </p>
       </div>
       {view._tag === "Shown" && view.refreshFailed !== null && (
@@ -96,10 +106,7 @@ export const SprintHistory = ({
           <p className="mt-3 text-sm font-medium text-zinc-900 dark:text-zinc-100">
             No sprint has closed yet
           </p>
-          <p className={`mt-1 max-w-sm text-sm text-pretty ${muted}`}>
-            Close the active sprint from its menu. Its finished issues and points show here, with
-            the board's velocity.
-          </p>
+          <p className={`mt-1 max-w-sm text-sm text-pretty ${muted}`}>{historyEmptyNote(active)}</p>
         </div>
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] lg:gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">

@@ -33,6 +33,8 @@ import {
   enteringRow,
   estimateSaid,
   findPlanPreview,
+  historyEmptyNote,
+  historyNote,
   historyView,
   isNewSprint,
   listedForAnotherAdd,
@@ -1577,6 +1579,20 @@ describe("sprints on the Plan page", () => {
       [3, 8],
     ])
     expect(mean).toBe(15 / 4)
+  })
+
+  it("says History shows the latest 12 closed sprints only when it lists 12, and how a sprint gets there by whether one is active", () => {
+    expect(historyNote(undefined)).toBe("The board's closed sprints, with what each finished")
+    expect(historyNote(4)).toBe("The board's closed sprints, with what each finished")
+    expect(historyNote(MAX_SPRINT_HISTORY)).toBe(
+      "The board's 12 latest closed sprints, with what each finished",
+    )
+    expect(historyEmptyNote(true)).toBe(
+      "Close the active sprint from its menu. Its finished issues and points show here, with the board's velocity.",
+    )
+    expect(historyEmptyNote(false)).toBe(
+      "Start a sprint, and close it from its menu once it ends. Its finished issues and points show here, with the board's velocity.",
+    )
   })
 
   it("shows History's rows once a read answered them, and why a later read failed beside them", () => {

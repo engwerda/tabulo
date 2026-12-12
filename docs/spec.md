@@ -868,8 +868,8 @@ each of them has ended by then. A saved placement put the issue where its answer
 saved deletion or close for each issue it answers as moved, with its count of list changes. Either
 counts unless the read counts more list changes, which it then made after that save. A saved
 deletion or close names only issues of the repositories it read before it wrote, so it may have
-moved one it does not name: one that joined the sprint meanwhile, or that the member could not read
-then. Of an issue in the sprint that the answer does not name, the placement names the sprint, and
+moved one it does not name: one that joined the sprint meanwhile from a repository it did not read,
+or that the member could not read then. Of an issue in the sprint that the answer does not name, the placement names the sprint, and
 one list change on the backlog, and for a close also the sprint it rolled over to, since Forgejo may
 have had the issue closed. Once such a deletion or close ends, when a cached board or plan has an
 issue in the sprint that the answer does not name, the client reads again before the next write
@@ -920,8 +920,10 @@ of it from where the issue is.
 Below the lists, **History** shows the board's 12 latest closed sprints with the totals stored when
 each closed: a column chart of the points each finished, oldest first, with their mean, the board's
 velocity, a table of the same that screen readers always get and a member can switch to, and the
-sprints with their days, points, and issues finished, latest first. Without a closed sprint it says
-none has closed yet and how to close one. It reads itself again with the plan: every minute, when the
+sprints with their days, points, and issues finished, latest first. Its subtitle says it shows the
+12 latest only when it lists 12. Without a closed sprint it says none has closed yet and how to
+close one: the active sprint from its menu, or, when the board has none, a sprint once started. It
+reads itself again with the plan: every minute, when the
 window gets focus or the browser comes back online, on Refresh (`R`), and once the member's last
 pending write of the organization ends; a read in flight when one of the member's writes starts
 stops and goes again after, as a board's does, so another member's close shows. It shows a
@@ -1074,8 +1076,9 @@ A close answers `{ sprint, rolledOver, kept, moved: [{ key, repoId, number, plan
 sprint with its `done`, and in `moved` each issue it moved, to `rollover` or back to the backlog, of
 a board repository whose open issues it read, with its plan as stored after the close. It names no
 issue of a repository the board does not list or the closer cannot read, nor one whose own read
-could not confirm it, nor one that joined the sprint after the close read its issues, which moves
-on with the others. The page puts each named
+could not confirm it. An issue that joined the sprint after the close read its issues moves on with
+the others, and the answer names it only when it is of a repository whose open issues the close
+read. The page puts each named
 issue where `moved` has it at once.
 
 `GET /api/sprints` answers 404 when Forgejo does not show the organization to the user, and 404 with

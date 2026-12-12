@@ -311,6 +311,29 @@ export const useSprintWrites = (
   const [sprintDialog, setSprintDialog] = useState<SprintDialogMode | null>(null)
   const [deleting, setDeleting] = useState<Sprint | null>(null)
   const [closingSprint, setClosingSprint] = useState<Sprint | null>(null)
+  /**
+   * The active sprint the close dialog asks about, while the plan shows it as the member opened the
+   * dialog on it; a close of it at another version, or of a sprint no longer active, the server
+   * refuses.
+   */
+  const closing =
+    closingSprint !== null &&
+    lists?.active?.sprint.id === closingSprint.id &&
+    lists.active.sprint.version === closingSprint.version
+      ? lists.active
+      : undefined
+  // The dialog leaves once the sprint changes, and focus goes to the sprint's menu, as it does
+  // from a dialog the member closes, or below once the sprint is gone.
+  useEffect(() => {
+    if (closingSprint === null || closing !== undefined) return
+    focusFallback([
+      sprintMenuId(closingSprint.id),
+      sectionHeadingId("backlog"),
+      NEW_SPRINT_BUTTON,
+      OPEN_BOARD_LINK,
+    ])
+    setClosingSprint(null)
+  })
   const [starting, setStarting] = useState<{ sprint: Sprint; startsOn: string } | null>(null)
   const start = (sprint: Sprint) => {
     focusFallback([sprintMenuId(sprint.id)])
@@ -414,45 +437,44 @@ export const useSprintWrites = (
           onClose={() => setDeleting(null)}
         />
       )}
-      {closingSprint !== null &&
-        lists !== undefined &&
-        lists.active?.sprint.id === closingSprint.id &&
-        lists.active.sprint.version === closingSprint.version && (
-          <CloseSprintDialog
-            closing={lists.active}
-            planned={lists.planned}
-            today={today}
-            onCloseSprint={(rollover) => {
-              const order = sprintLists(lists).map((each) => each.sprint.id)
-              const below = order[order.indexOf(closingSprint.id) + 1]
-              // Focus goes to the list the unfinished issues went to.
-              focusFallback([
-                sectionHeadingId(rollover === null ? "backlog" : sprintListId(rollover)),
-                ...(below === undefined ? [] : [sectionHeadingId(sprintListId(below))]),
-                sectionHeadingId("backlog"),
-                NEW_SPRINT_BUTTON,
-                OPEN_BOARD_LINK,
-              ])
-              const write: SprintWrite = {
-                _tag: "SprintClose",
-                org,
-                board: closingSprint.board,
-                sprint: closingSprint.id,
-                version: closingSprint.version,
-                rollover,
-              }
-              rolloverNames.set(
-                write,
-                rollover === null
-                  ? "the backlog"
-                  : (lists.planned.find((each) => each.sprint.id === rollover)?.sprint.name ??
-                      "the next sprint"),
-              )
-              sendSprint(write, closingSprint.name)
-            }}
-            onClose={() => setClosingSprint(null)}
-          />
-        )}
+      {closingSprint !== null && closing !== undefined && lists !== undefined && (
+        <CloseSprintDialog
+          closing={closing}
+          planned={lists.planned}
+          today={today}
+          onCloseSprint={(rollover) => {
+            // The close takes the sprint off the plan at once, which is no change of someone's.
+            setClosingSprint(null)
+            const order = sprintLists(lists).map((each) => each.sprint.id)
+            const below = order[order.indexOf(closingSprint.id) + 1]
+            // Focus goes to the list the unfinished issues went to.
+            focusFallback([
+              sectionHeadingId(rollover === null ? "backlog" : sprintListId(rollover)),
+              ...(below === undefined ? [] : [sectionHeadingId(sprintListId(below))]),
+              sectionHeadingId("backlog"),
+              NEW_SPRINT_BUTTON,
+              OPEN_BOARD_LINK,
+            ])
+            const write: SprintWrite = {
+              _tag: "SprintClose",
+              org,
+              board: closingSprint.board,
+              sprint: closingSprint.id,
+              version: closingSprint.version,
+              rollover,
+            }
+            rolloverNames.set(
+              write,
+              rollover === null
+                ? "the backlog"
+                : (lists.planned.find((each) => each.sprint.id === rollover)?.sprint.name ??
+                    "the next sprint"),
+            )
+            sendSprint(write, closingSprint.name)
+          }}
+          onClose={() => setClosingSprint(null)}
+        />
+      )}
       {starting !== null && (
         <SprintStartDialog
           sprint={starting.sprint}

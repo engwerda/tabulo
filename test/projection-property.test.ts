@@ -2019,8 +2019,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const lostAnswerOf = (how: Ending) => (how === "lose" ? client.lostAnswers.at(-1) : undefined)
 
   /**
-   * The turn of a sprint write. Only a delete moves issues, back to the backlog; a write the server
-   * refuses changes nothing.
+   * The turn of a sprint write. A delete moves issues back to the backlog, and a close moves its
+   * open issues to its rollover and its closed ones to the backlog; a write the server refuses
+   * changes nothing.
    */
   const sprintTurn = async (write: SprintWrite, how: Ending) => {
     const settled = await endAs(how)
@@ -3302,7 +3303,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       if (key !== undefined) except = new Set([key, ...queuedWrites().map(writtenKey)])
     } else if (roll >= ROLLS.ends) {
       // The member plans sprints on the Plan page: places an issue into or out of a sprint, or
-      // adds, changes, or deletes a sprint. Only a delete moves issues: back to the backlog.
+      // adds, changes, or deletes a sprint. Of these only a delete moves issues, back to the
+      // backlog; a close, which `sprintCloseOn` makes, moves them too.
       if (roll < 184) {
         // On the plan of a board with sprints, mostly the default board's.
         const withSprints = client.views().plans.get(board)?.sprints.length ?? 0

@@ -837,7 +837,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
             />
           )}
           {!orgMissing && !boardMissing && data !== undefined && (
-            <SprintHistory history={history} today={today} />
+            <SprintHistory history={history} today={today} active={lists?.active != null} />
           )}
         </div>
         {preview.panel}
