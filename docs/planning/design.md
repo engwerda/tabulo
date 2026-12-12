@@ -323,13 +323,13 @@ does not list `repo`."
 > ### Epics
 >
 > An epic is a Tabulo record of one organization: a title of 1 to 255 characters, with no space at
-> either end and no NUL character, open or closed, and its issues. An issue belongs to at most one
-> epic, an epic holds at most 200 issues, and an organization has at most 100 open epics. An epic is
-> not an issue, so epics do not nest. An epic imported from a labeled issue names that issue, which
-> describes it; only the import sets this link. That issue is not one of its issues unless it is
-> added, and an issue describes at most one epic. An epic's title belongs to the organization:
-> everyone who can see the organization reads it, also when it was copied from an issue they cannot
-> read.
+> either end, no NUL character, and no lone surrogate, open or closed, and its issues. An issue
+> belongs to at most one epic, an epic holds at most 200 issues, and an organization has at most 100
+> open epics. An epic is not an issue, so epics do not nest. An epic imported from a labeled issue
+> names that issue, which describes it; only the import sets this link. That issue is not one of its
+> issues unless it is added, and an issue describes at most one epic. An epic's title belongs to the
+> organization: everyone who can see the organization reads it, also when it was copied from an
+> issue they cannot read.
 >
 > - **Membership.** Only members of the organization add epics, change them, or change their
 >   issues. Adding an issue to an epic moves it out of any other. A closed epic takes no issues.
@@ -916,6 +916,7 @@ numbers are inferred, not measured):
 | `GET /api/epics`, every minute while open | `shownEpics`, `epicIssues` | The shown epics plus their issues: at most 100 × 200, typically 10 epics of 15 issues. |
 | `POST /api/plan/place` | `plansOf(3)`, one rank seek, the upsert; for an end, also `plansOf` of the board's open issues | About 5 between issues, plus the target sprint's index entries counted by the 200 guard; an end adds one row per listed issue of the board. |
 | `POST /api/sprints/close` | `sprint`, `sprintIssues`, two batch statements | About 3 × the sprint's issues. |
+| `POST /api/epics/update`, a rename | `epic-rename`, `epic-update`, `epic-refusal`, one batch | The epic's plans through the epic index, at most 200 written: 804 rows read for 200 plans beside 2,000 others (measured). A change of state alone writes no plan. |
 
 No read happens per issue the board does not show, and no read touches closed sprints' history:
 `sprintIssues` and `plansOf` filter by sprint id and by the issues passed in. Plans are never

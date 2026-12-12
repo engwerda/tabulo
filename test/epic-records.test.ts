@@ -900,7 +900,10 @@ describe("POST /api/plan/epic", () => {
   it("answers 409 plan_changed for a closed epic, and changes nothing", async () => {
     const { post, join, answered } = await epics()
     const epic = await addEpic(post)
+    const other = await addEpic(post, "Payments")
     await answered(await join("web", 9, epic.id))
+    // api#1 is in another, open epic, which a refused join must leave it in.
+    await answered(await join("api", 1, other.id))
     await epicOf(
       await post("/api/epics/update", {
         org: "acme",
