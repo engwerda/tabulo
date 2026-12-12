@@ -993,7 +993,7 @@ before any read answered, and above the sprints as History last read them after.
 | `POST /api/sprints/start` | Starts a planned sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/close` | Closes the active sprint and answers with `{ sprint, rolledOver, kept, moved: [{ key, repoId, number, plan }] }`, the issues it moved that the user can read (below). |
 | `POST /api/sprints/delete` | Deletes a sprint and answers with `{ returned: [{ key, repoId, number, plan }] }`, the issues it returned to the backlog that the user can read (below). |
-| `GET /api/sprints?org=&board=` | `{ sprints, closed }`: the board's planned and active sprints as `GET /api/plan` orders them, and its 12 latest closed sprints, latest first day first. |
+| `GET /api/sprints?org=&board=` | `{ sprints, closed }`: the board's planned and active sprints as `GET /api/plan` orders them, and its 12 latest closed sprints, latest first day first, read together, so no sprint is in both. |
 | `POST /api/plan/place` | Puts an issue in the backlog or a sprint, at a place in the order, and answers with `{ key, repoId, number, plan }`. |
 | `POST /api/plan/points` | Sets or clears an issue's estimate and answers with `{ key, repoId, number, plan }`, where `plan` is null when clearing left the issue without a plan. |
 

@@ -362,10 +362,8 @@ export const listSprints = (
       const stored = yield* BoardStore.use((boards) => boards.find(query.org, id))
       if (stored === undefined) return yield* new BoardNotFound()
     }
-    const store = yield* PlanStore
-    const [open, closed] = yield* Effect.all(
-      [store.openSprints(query.org, id), store.closedSprints(query.org, id, MAX_SPRINT_HISTORY)],
-      { concurrency: "unbounded" },
+    const { open, closed } = yield* PlanStore.use((store) =>
+      store.boardSprints(query.org, id, MAX_SPRINT_HISTORY),
     )
     return {
       sprints: open.map((sprint) => toSprint(sprint)),

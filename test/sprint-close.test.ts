@@ -11,8 +11,12 @@ import {
 import type { BoardSprintList, CloseSprintResult, Plan, Sprint } from "../src/shared/api.ts"
 import { MAX_SPRINT_HISTORY } from "../src/shared/api.ts"
 import { PAGE_BUDGET } from "../src/worker/forgejo/client.ts"
+import { PLAN_SQL } from "../src/worker/plan-store.ts"
+import { createFakeClock } from "./fake-clock.ts"
 import type { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
+import { tabulo } from "./harness.ts"
+import { deferred } from "./org-client.ts"
 import {
   addSprint,
   clearPlanTables,
@@ -629,6 +633,75 @@ describe("GET /api/sprints", () => {
     )
     expect(list.closed.every((sprint) => sprint.state === "closed")).toBe(true)
     expect(list.closed[0]?.done).toEqual({ issues: 0, points: 0 })
+  })
+
+  it("never lists a sprint as open and closed when someone's close is saved while it reads them", async () => {
+    const { forgejo, cookies, post, active, next } = await activeSprint()
+    // A D1 that holds the read of the closed sprints, alone or in a batch, until the close is saved.
+    const reading = deferred()
+    const saved = deferred()
+    const held = new WeakSet<object>()
+    const DB = new Proxy(env.DB, {
+      get(db, name) {
+        if (name === "prepare") {
+          return (sql: string) => {
+            const statement = db.prepare(sql)
+            if (sql === PLAN_SQL["read-open-sprints"]) {
+              const bind = statement.bind.bind(statement)
+              statement.bind = (...values) => {
+                const bound = bind(...values)
+                const all = bound.all.bind(bound)
+                bound.all = async <T>() => {
+                  reading.resolve()
+                  return all<T>()
+                }
+                return bound
+              }
+            } else if (sql === PLAN_SQL["read-closed-sprints"]) {
+              const bind = statement.bind.bind(statement)
+              statement.bind = (...values) => {
+                const bound = bind(...values)
+                const all = bound.all.bind(bound)
+                bound.all = async <T>() => {
+                  reading.resolve()
+                  await saved.promise
+                  return all<T>()
+                }
+                held.add(bound)
+                return bound
+              }
+            }
+            return statement
+          }
+        }
+        if (name === "batch") {
+          return async (statements: Array<D1PreparedStatement>) => {
+            if (statements.some((statement) => held.has(statement))) {
+              reading.resolve()
+              await saved.promise
+            }
+            return db.batch(statements)
+          }
+        }
+        const value = Reflect.get(db, name)
+        return typeof value === "function" ? value.bind(db) : value
+      },
+    })
+    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock, vars: { DB } })
+
+    const answer = history((path) => call(path, { headers: { cookie: cookies.grace } }))
+    await reading.promise
+    try {
+      await closed(await close(post, active, next.id))
+    } finally {
+      saved.resolve()
+    }
+    const list = await answer
+
+    const open = new Set(list.sprints.map((sprint) => sprint.id))
+    expect(list.closed.filter((sprint) => open.has(sprint.id))).toEqual([])
+    expect(list.sprints.map((sprint) => sprint.id)).toEqual([next.id])
+    expect(list.closed.map((sprint) => [sprint.id, sprint.state])).toEqual([[active.id, "closed"]])
   })
 
   it("answers board_not_found for an unknown board and 404 for an organization the user cannot see", async () => {

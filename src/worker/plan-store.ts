@@ -363,12 +363,19 @@ export class PlanStore extends Context.Service<
       finished: ReadonlyArray<PlanIssue>,
       updatedBy: string,
     ) => Effect.Effect<StoredClose, PlanChanged | PlanNotFound | SprintFull>
-    /** The board's latest `limit` closed sprints with their totals, latest first day first. */
-    readonly closedSprints: (
+    /**
+     * The board's planned and active sprints, as `openSprints` orders them, and its latest `limit`
+     * closed sprints with their totals, latest first day first, read in one batch, so a close
+     * meanwhile never shows a sprint in both.
+     */
+    readonly boardSprints: (
       org: string,
       board: BoardId,
       limit: number,
-    ) => Effect.Effect<ReadonlyArray<ClosedSprint>>
+    ) => Effect.Effect<{
+      readonly open: ReadonlyArray<SprintRecord>
+      readonly closed: ReadonlyArray<ClosedSprint>
+    }>
     /**
      * Deletes the closed sprints of `board` once the board is gone (S13); it deletes nothing while
      * the board exists, so it is safe to run again.
@@ -674,9 +681,17 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
           : new PlanChanged()
       }),
 
-    closedSprints: (org, board, limit) =>
-      query(() => db.prepare(PLAN_SQL["read-closed-sprints"]).bind(org, board, limit).all()).pipe(
-        Effect.map(({ results }) => results.map(toClosedSprint)),
+    boardSprints: (org, board, limit) =>
+      query(() =>
+        db.batch([
+          db.prepare(PLAN_SQL["read-open-sprints"]).bind(org, board),
+          db.prepare(PLAN_SQL["read-closed-sprints"]).bind(org, board, limit),
+        ]),
+      ).pipe(
+        Effect.map(([open, closed]) => ({
+          open: (open?.results ?? []).map(toSprintRecord),
+          closed: (closed?.results ?? []).map(toClosedSprint),
+        })),
       ),
 
     deleteBoardSprints: (org, board) =>
