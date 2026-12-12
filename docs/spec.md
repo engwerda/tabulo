@@ -243,19 +243,19 @@ the board.
     revision the page was ever answered, by a read or a write, by the issue's repository id and
     number, also once no read the page keeps lists the issue: the server counts one for every write
     of a plan, so the plan of the higher revision is newer, whichever read reached the server
-    first, and of two answers of the same revision the later one counts. When a read that the page
-    sent after the answer of the newest read that lists an issue came leaves the issue out, though
-    it would show it where the other pages have it, someone moved or closed it, and it shows on no
-    board or plan until a read shows where it went. An older read that lands last hides nothing a
-    newer one lists. Two reads on their way together may have reached the server in either order:
-    when one lists an issue and the other leaves it out, the pages show the issue as the listing read
-    has it, and the page reads the views of both again, once, the leaving one's first and then the
-    other's, so it settles on reads that overlap neither. It reads both again the same way when both
-    list an issue and differ in what Forgejo says of it: whether it is open, its title, labels,
-    assignees, milestone, or comments, or, between a board and its own plan, its column. It reads
-    none while a write of the
-    member's waits, whose end reads every board and plan again. So once every read has landed and no
-    write waits, the page shows each board and plan as the server has it.
+    first, and two plans of the same revision are the same plan: the page keeps the one it has.
+    When a read that the page sent after the answer of the newest read that lists an issue came
+    leaves the issue out, though it would show it where the other pages have it, someone moved or
+    closed it, and it shows on no board or plan until a read shows where it went. An older read
+    that lands last hides nothing a newer one lists. Two reads on their way together may have
+    reached the server in either order: when one lists an issue and the other leaves it out, the
+    pages show the issue as the listing read has it, and the page reads the views of both again,
+    once, the leaving one's first and then the other's, so it settles on reads that overlap neither.
+    It reads both again the same way when both list an issue and differ in what Forgejo says of it:
+    whether it is open, its title, labels, assignees, milestone, or comments, or, between a board
+    and its own plan, its column. It reads none while a write of the member's waits, whose end
+    reads every board and plan again. So once every read has landed and no write waits, the page
+    shows each board and plan as the server has it.
   - **Newest settings.** A board and its plan show by the newest settings of the board that the page
     has read, on the board or on the Plan page: its repositories, its columns, and those it hides,
     also for a card of a repository that only a newer read could read, once its move is saved. Of

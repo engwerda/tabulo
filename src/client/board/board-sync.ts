@@ -130,19 +130,9 @@ export const keepBoardReads = (queryClient: QueryClient) =>
  */
 const newestPlans = new WeakMap<QueryClient, Map<string, ReadonlyMap<string, CardPlan>>>()
 
-/** Whether two plans of an issue say the same. */
-const samePlan = (a: CardPlan, b: CardPlan) =>
-  a.revision === b.revision &&
-  a.rank === b.rank &&
-  a.sprint === b.sprint &&
-  a.points === b.points &&
-  a.listChanges === b.listChanges &&
-  a.epic?.id === b.epic?.id &&
-  a.epic?.title === b.epic?.title
-
 /**
- * Keeps each plan of `answered` that is newer than the one kept of its issue, by revision, or of the
- * same revision and says otherwise, as the later answer (`keepNewestPlans`).
+ * Keeps each plan of `answered` that is later than the one kept of its issue (`laterPlan`,
+ * `keepNewestPlans`).
  */
 const learnPlans = (
   queryClient: QueryClient,
@@ -159,7 +149,7 @@ const learnPlans = (
     if (plan === null || answer.repoId === null) continue
     const id = identityOf(answer)
     const known = (learnt ?? kept).get(id)
-    if (known !== undefined && (laterPlan(known, plan) || samePlan(known, plan))) continue
+    if (known !== undefined && !laterPlan(plan, known)) continue
     learnt ??= new Map(kept)
     learnt.set(id, plan)
   }
@@ -174,14 +164,14 @@ const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, 
 
 /**
  * Keeps, for the session, the newest plan the server answered of each issue of every organization,
- * by its identity: the plan of the highest revision, or of two of one revision the later answer,
- * so a write that broke the rule that every write of a plan raises its revision heals at the next
- * read. It only grows: every answer the cache takes counts, a read's or a write's stored answer,
- * which each `store` function also keeps when no cache lists its issue under its key, and one that
- * a later read of its view replaced still does. Every view shows an issue with that plan unless a
- * read that lists it has one as late (`OrgReads.known`, `newestCards`), so a read that no longer
- * lists an issue does not take its newest plan away. It lives as long as `queryClient`, whose cache
- * nothing clears; answers what stops it.
+ * by its identity: the plan of the highest revision, as every view orders plans (`laterPlan`); of
+ * one revision it keeps the one it has, since every write of a plan raises it. It only grows:
+ * every answer the cache takes counts, a read's or a write's stored answer, which each `store`
+ * function also keeps when no cache lists its issue under its key, and one that a later read of its
+ * view replaced still does. Every view shows an issue with that plan unless a read that lists it has
+ * one as late (`OrgReads.known`, `newestCards`), so a read that no longer lists an issue does not
+ * take its newest plan away. It lives as long as `queryClient`, whose cache nothing clears; answers
+ * what stops it.
  */
 export const keepNewestPlans = (queryClient: QueryClient) => {
   if (!newestPlans.has(queryClient)) newestPlans.set(queryClient, new Map())

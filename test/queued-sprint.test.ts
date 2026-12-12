@@ -1765,17 +1765,23 @@ describe("an onward placement on a plan whose read predates the issue's newest p
     },
   )
 
-  it("keeps of two answers of one revision the later, as a write that did not raise it left them", async () => {
+  it("keeps of two answers of one revision the one it has, as the pages show it", async () => {
     const { post, client, x, y } = await twoBoards()
     const placement = sprintPlacement("api", 1, null, { board: x.id })
     expect((await post("/api/plan/place", placement)).status).toBe(200)
     await client.readPlan(x.id)
     const identity = identityOf({ repoId: PLAN_REPO_IDS.api ?? null, number: 1 })
     const known = () => orgReads(client.queryClient, "acme").known.get(identity)
-    expect(known()).toMatchObject({ revision: 1 })
+    const first = known()
+    expect(first).toMatchObject({ revision: 1 })
+    // A write that does not raise the revision, which no statement makes, would answer this.
     await env.DB.prepare("UPDATE issue_plans SET rank = 'zz' WHERE number = 1").run()
 
     await client.readPlan(y.id)
-    expect(known()).toMatchObject({ revision: 1, rank: "zz" })
+    expect(known()).toEqual(first)
+    const shown = [...client.views().plans.values()].map(
+      (plan) => plan.items.find((item) => item.key === key)?.plan,
+    )
+    expect(shown).toEqual([first, first])
   })
 })

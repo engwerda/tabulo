@@ -240,7 +240,7 @@ major version.
   edits a cache on its way; `project` shows it.
 - `keepNewestPlans` in `board-sync.ts`, installed in `main.tsx` before the cache's other readers,
   keeps for the session each issue's plan of the highest revision the server answered, by identity
-  (`identityOf`), the later of two of one revision; every cache update and store feeds it.
+  (`identityOf`), and of one revision the plan it has; every cache update and store feeds it.
   `orgReads` answers it (`known`), `newestCards` prefers it only when later, and `inDeleted` tests
   it.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `settingsWrites`, `sprintWrites`, and
