@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { MAX_SPRINT_ISSUES } from "../../shared/api.ts"
 import { buttonClass } from "../ui/primitives.tsx"
 import {
@@ -8,6 +8,7 @@ import {
   dayRange,
   isNewSprint,
   rolloverChoice,
+  rolloverFallbackNote,
   rolloverMayOverflow,
   type SprintList,
   sprintHints,
@@ -24,8 +25,10 @@ const issues = (count: number) => (count === 1 ? "1 issue" : `${count} issues`)
  * Forgejo has closed, stay in its totals for History and leave the plan; its unfinished ones move
  * to the sprint the member picks, the next planned one at first, or the backlog, as the board's
  * planned sprints are now (`rolloverChoice`), which the radios, the words, and the request share.
- * Sprints that share a name say what tells them apart (`sprintHints`). Tabulo checks each issue in
- * Forgejo as it closes the sprint. Keep it open has focus, so Enter closes nothing.
+ * Sprints that share a name say what tells them apart (`sprintHints`). When the choice moves on by
+ * itself, as once someone deletes or starts the chosen sprint, the dialog says so politely and
+ * keeps focus where it was, or on the new choice when the option that had it is gone. Tabulo checks
+ * each issue in Forgejo as it closes the sprint. Keep it open has focus, so Enter closes nothing.
  */
 export const CloseSprintDialog = ({
   closing,
@@ -63,6 +66,21 @@ export const CloseSprintDialog = ({
       ? "the backlog"
       : `${into.sprint.name}${intoHint === undefined ? "" : ` (${intoHint})`}`
   const overflow = into !== undefined && rolloverMayOverflow(into, closing)
+  // Where the dialog last showed unfinished issues going, which it names once that choice is gone.
+  const shownInto = useRef(intoName)
+  const [movedOn, setMovedOn] = useState<string | null>(null)
+  useEffect(() => {
+    if (rollover !== chosen) {
+      setMovedOn(rolloverFallbackNote(shownInto.current, intoName))
+      setChosen(rollover)
+      const element = dialog.current
+      if (element !== null && !element.contains(document.activeElement)) {
+        const checked = element.querySelector<HTMLInputElement>("input[type=radio]:checked")
+        ;(checked ?? keep.current)?.focus()
+      }
+    }
+    shownInto.current = intoName
+  })
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is on the backdrop
     <dialog
@@ -108,7 +126,10 @@ export const CloseSprintDialog = ({
                         type="radio"
                         name={`${id}-rollover`}
                         checked={checked}
-                        onChange={() => setChosen(value)}
+                        onChange={() => {
+                          setChosen(value)
+                          setMovedOn(null)
+                        }}
                         className="size-4 shrink-0 accent-indigo-600"
                       />
                       <span className="min-w-0 flex-1">
@@ -132,6 +153,13 @@ export const CloseSprintDialog = ({
               them to a new sprint, add it first.
             </p>
           )}
+          <div aria-live="polite">
+            {movedOn !== null && (
+              <p className="mt-3 rounded-lg bg-indigo-50/70 px-3 py-2 text-xs text-pretty text-indigo-900 dark:bg-indigo-500/10 dark:text-indigo-200">
+                {movedOn}
+              </p>
+            )}
+          </div>
           {overflow && (
             <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-pretty text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
               {intoName} may not have room: a sprint holds at most {MAX_SPRINT_ISSUES} issues. If it

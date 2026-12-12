@@ -1282,6 +1282,13 @@ export const rolloverChoice = (
     : (targets[0]?.sprint.id ?? null)
 
 /**
+ * What the close dialog says once its choice of where unfinished issues go moved on by itself
+ * (`rolloverChoice`): that `gone`, the planned sprint it showed, is planned no more, and `into`.
+ */
+export const rolloverFallbackNote = (gone: string, into: string) =>
+  `${gone} is no longer planned, so unfinished issues now go to ${into}.`
+
+/**
  * Whether the planned sprint `into` may lack room for the issues a close of `closing` rolls over:
  * the issues it holds and those that roll over as the page counts them, the ones the plan leaves
  * out of the closing sprint among them, pass the most a sprint holds. The server decides, and

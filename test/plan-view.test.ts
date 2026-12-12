@@ -59,6 +59,7 @@ import {
   pointsStep,
   resolvePlace,
   rolloverChoice,
+  rolloverFallbackNote,
   rolloverMayOverflow,
   rowMoves,
   type ShownPlan,
@@ -1535,6 +1536,13 @@ describe("sprints on the Plan page", () => {
     expect(rolloverChoice(deleting.planned, 2)).toBeNull()
     // The backlog the member chose stays chosen.
     expect(rolloverChoice(started.planned, null)).toBeNull()
+    // The dialog says where the issues go now, as a screen reader hears it too.
+    expect(rolloverFallbackNote("Sprint 3", "Sprint 2")).toBe(
+      "Sprint 3 is no longer planned, so unfinished issues now go to Sprint 2.",
+    )
+    expect(rolloverFallbackNote("Sprint 2", "the backlog")).toBe(
+      "Sprint 2 is no longer planned, so unfinished issues now go to the backlog.",
+    )
   })
 
   it("says what a saved close moved and finished, and of a lost answer only that it closed", () => {

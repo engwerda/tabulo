@@ -799,15 +799,17 @@ to a planned sprint of the board, the next one by default, each with its days, a
 those that share its name and days, as a menu says it, or to the backlog, in their place. A board
 without a planned sprint sends them to the backlog and says so. When someone deletes or starts the
 chosen sprint while the confirmation is open, it chooses the next planned sprint then, or the
-backlog without one, and says so, and the close sends what it shows. The
-confirmation says how many issues of the sprint the plan does not list, which move on too unless
-finished, and, when the sprint they go to may lack room, that the server refuses a close that would
-pass 200 issues there. Once closed, a notice says how many unfinished issues moved and where, and
-what the sprint finished, such as "Closed Sprint 1. 2 unfinished issues moved to Sprint 2. It
-finished 1 issue for 3 points, which History keeps.", or, when its answer was lost, only that it
-closed. A close on its way shows at once: the sprint leaves the plan, and its issues show in the
-list each goes to, the open ones in the sprint they roll over to and the closed ones off the plan,
-open or closed as the member's moves on their way before it leave them, since the server reads
+backlog without one, and says so ("Sprint 3 is no longer planned, so unfinished issues now go to
+Sprint 2."), as screen readers hear it too, with focus where it was, or on the new choice when the
+option that had it is gone; the close sends what it shows. The confirmation says how many issues
+of the sprint the plan does not list, which move on too unless finished, and, when the sprint they
+go to may lack room, that the server refuses a close that would pass 200 issues there. Once closed,
+a notice says how many unfinished issues moved and where, and what the sprint finished, such as
+"Closed Sprint 1. 2 unfinished issues moved to Sprint 2. It finished 1 issue for 3 points, which
+History keeps.", or, when its answer was lost, only that it closed. A close on its way shows at
+once: the sprint leaves the plan, and its issues show in the list each goes to, the open ones in the
+sprint they roll over to and the closed ones off the plan, open or closed as the member's moves on
+their way before it leave them, since the server reads
 Forgejo after those, and otherwise as the newest read has them. A new sprint shows at once, marked Saving, and takes no issues until
 the server answers; a change, start, or deletion of a sprint shows at once too, and while it is on
 its way the sprint is marked Saving and its menu offers no other change. Focus stays on the sprint's
