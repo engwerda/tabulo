@@ -3,15 +3,19 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { planLists, sprintProgress } from "../src/client/plan/plan-view.ts"
 import type { Board, Plan, Sprint, SprintDeleted } from "../src/shared/api.ts"
 import { PLAN_SQL } from "../src/worker/plan-store.ts"
+import { MAX_NAMED_REPOS } from "../src/worker/sprints.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { acme, boardRepo, label } from "./fixtures.ts"
-import { tabulo } from "./harness.ts"
+import type { createFakeForgejo } from "./fake-forgejo.ts"
+import { acme, boardIssue, boardRepo, label } from "./fixtures.ts"
+import { postJson, tabulo } from "./harness.ts"
 import {
   addSprint,
   clearPlanTables,
+  PLAN_REPO_IDS,
   plan,
   planOrg,
   session,
+  sprintOfRepos,
   sprintPlacement,
   sprintRequest,
   stay,
@@ -19,6 +23,8 @@ import {
 } from "./plan-session.ts"
 
 beforeEach(clearPlanTables)
+
+type FakeForgejo = ReturnType<typeof createFakeForgejo>
 
 /** Globex, a second organization of which ada is a member, with a sprint of its own. */
 const globex = () => ({ ...acme([boardRepo("ops")]), name: "globex", full_name: "Globex" })
@@ -359,6 +365,111 @@ describe("the sprint writes", () => {
       expect(await returnedBy(removed)).toEqual([{ key: "acme/api#1", listChanges: 2 }])
     },
   )
+
+  it(`names the issues of at most ${MAX_NAMED_REPOS} repositories, those holding most of the sprint's issues first and then by id, within 50 reads of Forgejo, and returns every issue`, async () => {
+    const { post, forgejo, cookies, a, repoId } = await sprintOfRepos(MAX_NAMED_REPOS + 2)
+    // The repository of the highest id holds two of the sprint's issues.
+    const last = `repo${MAX_NAMED_REPOS + 1}`
+    const twice = sprintPlacement(last, 2, a.id, { repoId: repoId(last) })
+    expect((await post("/api/plan/place", twice)).status).toBe(200)
+    let reads = 0
+    const worker = tabulo(
+      (request) => {
+        reads += 1
+        return forgejo.fetch(request)
+      },
+      { clock: createFakeClock().clock },
+    )
+
+    const removed = await postJson(worker, cookies.ada, "/api/sprints/delete", {
+      org: "acme",
+      sprint: a.id,
+      version: a.version,
+    })
+
+    expect(removed.status).toBe(200)
+    expect(reads).toBeLessThanOrEqual(50)
+    const named = [
+      ...Array.from({ length: MAX_NAMED_REPOS - 1 }, (_, index) => `acme/repo${index}#1`),
+      `acme/${last}#1`,
+      `acme/${last}#2`,
+    ]
+    expect((await returnedBy(removed)).map(({ key }) => key)).toEqual(named.sort())
+    expect(
+      (await storedRows())[0]?.filter((row) => row.sprint_id !== null || row.list_changes !== 2),
+    ).toEqual([])
+  })
+
+  describe("names no issue of a repository the deletion cannot prove the user reads issues of", () => {
+    /**
+     * A session in which acme/next also has an issue 9, and Sprint A of the default board holds
+     * acme/api#1 and acme/web#9. Once armed, `answer` answers the next requests to Forgejo it
+     * picks, in place of Forgejo.
+     */
+    const deleting = async (
+      answer: (path: string, forgejo: FakeForgejo) => Response | undefined,
+    ) => {
+      const org = planOrg()
+      org.repos.push(
+        boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+      )
+      let armed = false
+      let forgejo: FakeForgejo | undefined
+      const context = await session({
+        orgs: [org],
+        intercept: (method, path) =>
+          armed && method === "GET" && forgejo !== undefined ? answer(path, forgejo) : undefined,
+      })
+      forgejo = context.forgejo
+      const a = await addSprint(context.post, { name: "A" })
+      for (const [repo, number] of [
+        ["api", 1],
+        ["web", 9],
+      ] as const) {
+        expect(
+          (await context.post("/api/plan/place", sprintPlacement(repo, number, a.id))).status,
+        ).toBe(200)
+      }
+      armed = true
+      const removed = await context.post("/api/sprints/delete", {
+        org: "acme",
+        sprint: a.id,
+        version: a.version,
+      })
+      expect(removed.status).toBe(200)
+      expect(
+        (await storedRows())[0]?.map((row) => [row.repo_id, row.number, row.sprint_id]),
+      ).toEqual([
+        [PLAN_REPO_IDS.api, 1, null],
+        [PLAN_REPO_IDS.web, 9, null],
+      ])
+      return returnedBy(removed)
+    }
+
+    it("when another repository took its name between the read of it by id and the read of its issue", async () => {
+      let renamed = false
+      const returned = await deleting((path, forgejo) => {
+        if (!renamed && path.startsWith("/api/v1/repos/acme/web/issues")) {
+          renamed = true
+          forgejo.renameRepo("acme", "web", "legacy")
+          forgejo.renameRepo("acme", "next", "web")
+        }
+        return undefined
+      })
+      expect(returned).toEqual([{ key: "acme/api#1", listChanges: 2 }])
+    })
+
+    it("when Forgejo refuses the user the read of its issue, whatever its issue listing answers", async () => {
+      const returned = await deleting((path) =>
+        path === "/api/v1/repos/acme/web/issues"
+          ? Response.json([])
+          : path === "/api/v1/repos/acme/web/issues/9"
+            ? Response.json({ message: "not found" }, { status: 404 })
+            : undefined,
+      )
+      expect(returned).toEqual([{ key: "acme/api#1", listChanges: 2 }])
+    })
+  })
 
   it("names the issues of every repository of the sprint, however many repositories the organization lists before them", async () => {
     // A hundred repositories that grace lists before api and web, one to a page.

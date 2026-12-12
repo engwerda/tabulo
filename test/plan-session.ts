@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers"
 import { expect } from "vitest"
-import type { InList, Plan, Sprint } from "../src/shared/api.ts"
+import { type InList, MAX_REPOS, type Plan, type Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeForgejoFixtures } from "./fake-forgejo.ts"
 import {
@@ -249,3 +249,41 @@ export const sprintPlacement = (
   toSprint: number | null,
   fields: Record<string, unknown> = {},
 ) => ({ ...backlogPlacement(repo, number), toSprint, ...fields })
+
+/**
+ * A session whose organization also has `count` repositories, repo0 on, numbered after planOrg's,
+ * each with issues 1 and 2, and Sprint A of the default board holding issue 1 of each. A placement
+ * needs its board to read the issue's repository, and a board reads at most `MAX_REPOS`, so the
+ * default board reads them `MAX_REPOS` at a time, and last the final ones.
+ */
+export const sprintOfRepos = async (count: number) => {
+  const org = planOrg()
+  const names = Array.from({ length: count }, (_, index) => `repo${index}`)
+  org.repos.push(
+    ...names.map((name) => boardRepo(name, { issues: [boardIssue(name, 1), boardIssue(name, 2)] })),
+  )
+  const context = await session({ orgs: [org] })
+  const repoId = (name: string) => context.forgejo.issue("acme", name, 1)?.repository.id
+  const a = await addSprint(context.post, { name: "A" })
+  let version = 0
+  for (let start = 0; start < count; start += MAX_REPOS) {
+    const repos = names.slice(start, start + MAX_REPOS)
+    const saved = await context.post("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version,
+      name: "Board",
+      repos,
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    expect(saved.status).toBe(200)
+    version = ((await saved.json()) as { board: { version: number } }).board.version
+    for (const name of repos) {
+      const placed = sprintPlacement(name, 1, a.id, { repoId: repoId(name) })
+      expect((await context.post("/api/plan/place", placed)).status).toBe(200)
+    }
+  }
+  return { ...context, a, repoId }
+}

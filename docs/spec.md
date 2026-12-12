@@ -911,16 +911,19 @@ server reads no issue and:
 4. Answers 400 to a 21st planned or active sprint of a board.
 
 Before it writes, a deletion reads the sprint's issues and, as the user, each of their
-repositories by its id and then its issue listing. It answers
-`{ returned: [{ key, repoId, number, plan }] }`:
-each issue it returned to the backlog of a repository of the organization whose issues the user
-can read, with its plan as stored after the deletion, its rank, estimate, and count of list
-changes. The page puts each in the backlog at once with that plan, also one it had as New because
-someone else planned it after the page read the plan, so the member's next placement of it goes
-from the backlog at that count. A repository Forgejo refuses either read of goes unnamed,
-as one hidden from the user or one whose issues the user's teams cannot read, and so does one
-that no longer belongs to the organization or that the deletion did not read because its issue
-joined the sprint meanwhile. An issue that was no longer in the sprint is not named either, so the
+repositories by its id, and then by that name the repository's issue of the sprint with the lowest
+number, which must be an issue of the repository of that id. It reads at most 24 repositories,
+those holding most of the sprint's issues first, then by id, so the organization's and the
+membership's reads and two of each repository stay within the 50 subrequests a Worker may make. It
+answers `{ returned: [{ key, repoId, number, plan }] }`: each issue it returned to the backlog of a
+repository of the organization whose issues the user can read, with its plan as stored after the
+deletion, its rank, estimate, and count of list changes. The page puts each in the backlog at once
+with that plan, also one it had as New because someone else planned it after the page read the
+plan, so the member's next placement of it goes from the backlog at that count. A repository
+Forgejo refuses either read of goes unnamed, as one hidden from the user or one whose issues the
+user's teams cannot read, and so does one that no longer belongs to the organization, one whose
+name another repository took between the two reads, one past the first 24, and one the deletion
+did not read because its issue joined the sprint meanwhile. An issue that was no longer in the sprint is not named either, so the
 page cannot tell from the answer whether it returned an issue it does not name.
 
 `POST /api/boards/delete` answers 409 with the code `board_has_sprints` and changes nothing when

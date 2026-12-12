@@ -95,12 +95,13 @@ major version.
   - `placementRank` in `src/worker/plan-store.ts` is the one rule that ranks a drop, for plan
     placements and board moves alike; `readShownIssue` in `src/worker/board.ts` is the one read of
     a drop's neighbour.
-- `src/worker/sprints.ts` holds the sprint writes: add, update, start, and delete. They read no
-  issue: each checks its fields, then the organization and membership (`requireVisibleMember`), and
-  makes one `PlanStore` write, whose statement decides the version, the state, the one active sprint
-  of a board, and the limit of open sprints. A deletion first reads the sprint's issues and each of
-  their repositories as the user (`issueReadableRepos`: by id, in the organization, and its issue
-  listing), and answers each issue it returned to the backlog of a repository whose issues the user
+- `src/worker/sprints.ts` holds the sprint writes: add, update, start, and delete. Each checks its
+  fields, then the organization and membership (`requireVisibleMember`), and makes one `PlanStore`
+  write, whose statement decides the version, the state, the one active sprint of a board, and the
+  limit of open sprints. A deletion first reads the sprint's issues and each of their repositories
+  as the user (`issueReadableRepos`: by id, in the organization, then one of its issues in the
+  sprint by name, which must be of that id; at most `MAX_NAMED_REPOS`, those with most issues
+  first), and answers each issue it returned to the backlog of a repository whose issues the user
   can read, with its plan (`SprintDeleted`, `sprint-delete-1.sql`'s `RETURNING`). `BoardStore`'s
   delete refuses a board with a planned or active sprint (`BoardHasSprints`, 409
   `board_has_sprints`).

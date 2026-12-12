@@ -10,12 +10,19 @@ import { cardKey, parseName, requireVisibleMember, toCardPlan } from "./board.ts
 import { parseBoardId } from "./board-store.ts"
 import { BoardNotFound, BoardRequestInvalid } from "./errors.ts"
 import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
-import { PlanStore, type SprintFields, SprintIdNumber, type SprintRecord } from "./plan-store.ts"
+import {
+  type PlanIssue,
+  PlanStore,
+  type RepoId,
+  type SprintFields,
+  SprintIdNumber,
+  type SprintRecord,
+} from "./plan-store.ts"
 
 // The sprint endpoints, as boards.ts is for boards: validation, membership, and one PlanStore
-// write, whose statement decides. They read no issue, so they make no Forgejo read but the
-// organization's and the user's memberships, and for a deletion the sprint's repositories, by
-// which its answer names the issues it returned.
+// write, whose statement decides. They make no Forgejo read but the organization's and the user's
+// memberships, and for a deletion the sprint's repositories and one issue of each, by which its
+// answer names the issues it returned.
 
 /** Whether `day`, which the request schema holds to `YYYY-MM-DD`, is a day of the calendar. */
 const isCalendarDay = (day: string) => {
@@ -101,21 +108,42 @@ export const startSprint = (token: AccessToken, login: string, request: SprintVe
 const REPO_CONCURRENCY = 6
 
 /**
- * The name in `org` of each repository among `ids` whose issues the user can read, as the board
- * decides it: Forgejo reads the repository by its id, in `org`, and lists its issues to the user.
- * A repository it refuses either read of, or one transferred out of `org`, has none.
+ * How many repositories' issues a deletion names at most: with the reads of the organization and
+ * the membership, two reads of each keep the deletion within the 50 subrequests of a Worker.
  */
-const issueReadableRepos = (token: AccessToken, org: string, ids: ReadonlySet<number>) =>
-  ForgejoClient.use((forgejo) =>
+export const MAX_NAMED_REPOS = 24
+
+/**
+ * The name in `org` of each repository of the sprint's issues `held` whose issues the user can
+ * read: Forgejo reads the repository by its id, in `org`, and then, as the user, one of its issues
+ * in the sprint by that name and its number, which must be an issue of that repository. A
+ * repository Forgejo refuses either read of, one transferred out of `org`, and one whose name
+ * another took between the reads have none, and so has each past the first `MAX_NAMED_REPOS`, those
+ * holding most of the sprint's issues first, then by id.
+ */
+const issueReadableRepos = (token: AccessToken, org: string, held: ReadonlyArray<PlanIssue>) => {
+  const numbers = new Map<RepoId, ReadonlyArray<number>>()
+  for (const { repoId, number } of held)
+    numbers.set(repoId, [...(numbers.get(repoId) ?? []), number])
+  const checked = [...numbers]
+    .sort(([one, ofOne], [other, ofOther]) => ofOther.length - ofOne.length || one - other)
+    .slice(0, MAX_NAMED_REPOS)
+  return ForgejoClient.use((forgejo) =>
     Effect.forEach(
-      ids,
-      (id) =>
+      checked,
+      ([id, issues]) =>
         forgejo.repoById(token, id).pipe(
           Effect.flatMap((repo) =>
             repo.full_name.toLowerCase() === `${org}/${repo.name}`.toLowerCase()
               ? forgejo
-                  .readsIssues(token, { owner: org, name: repo.name })
-                  .pipe(Effect.map((reads) => (reads ? [[id, repo.name] as const] : [])))
+                  .issue(token, { owner: org, name: repo.name }, Math.min(...issues))
+                  .pipe(
+                    Effect.map((issue) =>
+                      issue.repository.id === id && issue.pull_request == null
+                        ? [[id, repo.name] as const]
+                        : [],
+                    ),
+                  )
               : Effect.succeed([]),
           ),
           Effect.catchTag(["ForgejoNotFound", "ForgejoForbidden"], () => Effect.succeed([])),
@@ -123,6 +151,7 @@ const issueReadableRepos = (token: AccessToken, org: string, ids: ReadonlySet<nu
       { concurrency: REPO_CONCURRENCY },
     ),
   ).pipe(Effect.map((named) => new Map(named.flat())))
+}
 
 /**
  * Deletes a planned or active sprint at the version the member read; its issues return to the
@@ -139,7 +168,7 @@ export const deleteSprint = (token: AccessToken, login: string, request: SprintV
     const sprint = named(request)
     const store = yield* PlanStore
     const held = yield* store.sprintIssues(org, [sprint.id])
-    const names = yield* issueReadableRepos(token, org, new Set(held.map(({ repoId }) => repoId)))
+    const names = yield* issueReadableRepos(token, org, held)
     const returned = yield* store.deleteSprint(org, sprint, login)
     return {
       returned: returned.flatMap(({ repoId, number, plan }) => {

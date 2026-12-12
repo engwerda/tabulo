@@ -11,6 +11,7 @@ import {
   unconfirmedAdd,
 } from "../src/client/plan/plan-view.ts"
 import type { Plan, Sprint } from "../src/shared/api.ts"
+import { MAX_NAMED_REPOS } from "../src/worker/sprints.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import type { FakeOrg } from "./fake-forgejo.ts"
 import { boardIssue } from "./fixtures.ts"
@@ -26,7 +27,14 @@ import {
   short,
   shownIn,
 } from "./plan-client.ts"
-import { addSprint, planOrg, session, sprintPlacement, stay } from "./plan-session.ts"
+import {
+  addSprint,
+  planOrg,
+  session,
+  sprintOfRepos,
+  sprintPlacement,
+  stay,
+} from "./plan-session.ts"
 
 beforeEach(clearQueuedPlan)
 
@@ -1512,5 +1520,25 @@ describe("a placement after the member's saved deletion of its issue's sprint, w
     expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 2)] })
     expect(client.notice(onward)).toBeUndefined()
     client.close(view)
+  })
+
+  it(`sends a placement of an issue of a repository past the deletion's ${MAX_NAMED_REPOS} from A and the backlog, and the server takes it`, async () => {
+    const { post, forgejo, cookies, a } = await sprintOfRepos(MAX_NAMED_REPOS + 2)
+    const b = await addSprint(post, { name: "B" })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    const key = `acme/repo${MAX_NAMED_REPOS + 1}#1`
+    client.changeSprint("default", a.id, "SprintDelete")
+    const onward = client.place("default", {
+      key,
+      toSprint: b.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    const deleted = returned(await client.step())
+    expect(deleted).toHaveLength(MAX_NAMED_REPOS)
+    expect(deleted).not.toContain(key)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a.id, 1), stay(null, 2)] })
+    expect(client.notice(onward)).toBeUndefined()
   })
 })
