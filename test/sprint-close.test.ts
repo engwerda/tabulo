@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import type { BoardSprintList, CloseSprintResult, Plan, Sprint } from "../src/shared/api.ts"
 import { MAX_SPRINT_HISTORY } from "../src/shared/api.ts"
 import type { createFakeForgejo } from "./fake-forgejo.ts"
+import { boardIssue } from "./fixtures.ts"
 import {
   addSprint,
   clearPlanTables,
@@ -84,8 +85,8 @@ const estimate = async (post: Post, repo: string, number: number, points: number
  * Sprint 1, active, holds the open acme/api#1 and #2 and acme/web#9, which Forgejo then closes
  * with 3 points; Sprint 2 is planned after it.
  */
-const activeSprint = async () => {
-  const context = await session()
+const activeSprint = async (fixtures: Parameters<typeof session>[0] = {}) => {
+  const context = await session(fixtures)
   const { post, forgejo } = context
   const sprint = await addSprint(post, { name: "Sprint 1" })
   const next = await addSprint(post, {
@@ -305,6 +306,23 @@ describe("POST /api/sprints/close", () => {
       const refused = await close(post, active, next.id)
 
       expect(await errorOf(refused)).toMatchObject({ status: 502, code: "close_read_failed" })
+      expect(await everyRow()).toEqual(rows)
+      expect(await plansIn(active.id)).toBe(3)
+    })
+
+    it("when a board repository's open listing needs more than 100 pages, with 503", async () => {
+      const { post, forgejo, active, next } = await activeSprint({ maxPageSize: 1 })
+      const rows = await everyRow()
+      const web = forgejo.repo("acme", "web")
+      const repository = web.issues[0]?.repository
+      if (repository === undefined) throw new Error("acme/web has no issue")
+      for (let number = 1001; number <= 1101; number += 1) {
+        web.issues.push(boardIssue("web", number, { repository }))
+      }
+
+      const refused = await close(post, active, next.id)
+
+      expect(await errorOf(refused)).toMatchObject({ status: 503, code: "close_read_failed" })
       expect(await everyRow()).toEqual(rows)
       expect(await plansIn(active.id)).toBe(3)
     })
