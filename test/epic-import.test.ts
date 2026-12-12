@@ -378,6 +378,27 @@ describe("POST /api/epics/import", () => {
     },
   )
 
+  it("adds an issue that two epics list to the one updated last, and counts it claimed once", async () => {
+    const { importEpics } = await importing({
+      orgs: [
+        importOrg({
+          web: [
+            epicIssue("web", 5, {
+              title: "Newer",
+              body: "- api#3",
+              updated_at: "2026-11-03T08:00:00Z",
+            }),
+          ],
+        }),
+      ],
+    })
+
+    const answer = await imported(await importEpics())
+
+    expect(answer).toEqual({ epics: 2, issues: 3, skipped: { ...NONE_SKIPPED, claimed: 1 } })
+    expect(await planOf(`${API}#3`)).toMatchObject({ epic: "Newer" })
+  })
+
   it("adds an issue that several epics list to the open one updated last", async () => {
     const { importEpics } = await importing({
       orgs: [
