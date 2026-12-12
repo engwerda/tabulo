@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers"
 import type { QueryClient } from "@tanstack/react-query"
-import { beforeAll, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { orgQueue, orgReads } from "../src/client/board/board-sync.ts"
 import {
@@ -3652,114 +3652,124 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 }
 
-/** How each seed's run ended, by `runName`: undefined when every check held. */
-const outcomes = new Map<string, unknown>()
+/** One run of `seed`, with its caches corrupted as each write builds its request or not. */
+const once = async (seed: number, corrupt: boolean, rolls: Rolls) => {
+  trace.length = 0
+  await startRun()
+  try {
+    return await run(seed, corrupt, rolls)
+  } catch (error) {
+    if (error instanceof Error) {
+      error.message += `\n${corrupt ? "Corrupted run" : "Run"}, events: ${trace.join(", ")}`
+    }
+    throw error
+  } finally {
+    vi.restoreAllMocks()
+  }
+}
+
+/** How each seed's run ends, by `runName`: undefined when every check held. */
+const outcomes = new Map<string, Promise<unknown>>()
 
 const runName = (seed: number, rolls: Rolls) => `${seed} ${rolls}`
 
-describe("the projection of an organization's writes on their way", () => {
-  // The seeds run once, before the tests that report them, so the coverage test needs no other.
-  beforeAll(async () => {
-    /** One run of `seed`, with its caches corrupted as each write builds its request or not. */
-    const once = async (seed: number, corrupt: boolean, rolls: Rolls) => {
-      trace.length = 0
-      await startRun()
-      try {
-        return await run(seed, corrupt, rolls)
-      } catch (error) {
-        if (error instanceof Error) {
-          error.message += `\n${corrupt ? "Corrupted run" : "Run"}, events: ${trace.join(", ")}`
-        }
-        throw error
-      } finally {
-        vi.restoreAllMocks()
-      }
+/**
+ * How the run of `seed` ended, clean and with corrupted caches. Each seed runs once, in its own
+ * test, and the coverage test, which needs every run, takes their outcomes.
+ */
+const ranSeed = (seed: number, rolls: Rolls) => {
+  const name = runName(seed, rolls)
+  const known = outcomes.get(name)
+  if (known !== undefined) return known
+  const outcome = (async () => {
+    try {
+      const clean = await once(seed, false, rolls)
+      const corrupted = await once(seed, true, rolls)
+      // What a write sends comes from the write and the writes before it, never from a cache.
+      expect(corrupted, "the run with corrupted caches").toEqual(clean)
+      return undefined
+    } catch (error) {
+      return error
     }
-    const runs = [
-      ...SEEDS.map((seed) => ({ seed, rolls: "moves" as const })),
-      ...ESTIMATE_SEEDS.map((seed) => ({ seed, rolls: "estimates" as const })),
-      ...AGAIN_SEEDS.map((seed) => ({ seed, rolls: "again" as const })),
-      ...ENDS_SEEDS.map((seed) => ({ seed, rolls: "ends" as const })),
-      ...SPRINT_SEEDS.map((seed) => ({ seed, rolls: "sprints" as const })),
-      ...LOST_SEEDS.map((seed) => ({ seed, rolls: "lost" as const })),
-      ...LIST_SEEDS.map((seed) => ({ seed, rolls: "lists" as const })),
-      ...CLOSE_SEEDS.map((seed) => ({ seed, rolls: "closes" as const })),
-    ]
-    for (const { seed, rolls } of runs) {
-      try {
-        const clean = await once(seed, false, rolls)
-        const corrupted = await once(seed, true, rolls)
-        // What a write sends comes from the write and the writes before it, never from a cache.
-        expect(corrupted, "the run with corrupted caches").toEqual(clean)
-        outcomes.set(runName(seed, rolls), undefined)
-      } catch (error) {
-        outcomes.set(runName(seed, rolls), error)
-      }
-    }
-  }, 320_000)
+  })()
+  outcomes.set(name, outcome)
+  return outcome
+}
 
-  it.each(SEEDS)("matches the server at every step, whatever the caches hold (seed %i)", (seed) => {
-    const outcome = outcomes.get(runName(seed, "moves"))
-    if (outcome !== undefined) throw outcome
-  })
+/** Runs `seed` as `rolls` roll its events, unless it ran already, and fails as its run did. */
+const checkSeed = (rolls: Rolls) => async (seed: number) => {
+  const outcome = await ranSeed(seed, rolls)
+  if (outcome !== undefined) throw outcome
+}
+
+/** The longest a seed's two runs may take, with room for a machine under load. */
+const SEED_TIMEOUT = 60_000
+
+const SEED_GROUPS = [
+  [SEEDS, "moves"],
+  [ESTIMATE_SEEDS, "estimates"],
+  [AGAIN_SEEDS, "again"],
+  [ENDS_SEEDS, "ends"],
+  [SPRINT_SEEDS, "sprints"],
+  [LOST_SEEDS, "lost"],
+  [LIST_SEEDS, "lists"],
+  [CLOSE_SEEDS, "closes"],
+] as const
+
+describe("the projection of an organization's writes on their way", () => {
+  it.each(SEEDS)(
+    "matches the server at every step, whatever the caches hold (seed %i)",
+    checkSeed("moves"),
+    SEED_TIMEOUT,
+  )
 
   it.each(ESTIMATE_SEEDS)(
     "matches the server at every step with estimates, whatever the caches hold (seed %i)",
-    (seed) => {
-      const outcome = outcomes.get(runName(seed, "estimates"))
-      if (outcome !== undefined) throw outcome
-    },
+    checkSeed("estimates"),
+    SEED_TIMEOUT,
   )
 
   it.each(AGAIN_SEEDS)(
     "matches the server at every step when issues are written again, whatever the caches hold (seed %i)",
-    (seed) => {
-      const outcome = outcomes.get(runName(seed, "again"))
-      if (outcome !== undefined) throw outcome
-    },
+    checkSeed("again"),
+    SEED_TIMEOUT,
   )
 
   it.each(ENDS_SEEDS)(
     "matches the server at every step when issues are moved to a lone end, whatever the caches hold (seed %i)",
-    (seed) => {
-      const outcome = outcomes.get(runName(seed, "ends"))
-      if (outcome !== undefined) throw outcome
-    },
+    checkSeed("ends"),
+    SEED_TIMEOUT,
   )
 
   it.each(SPRINT_SEEDS)(
     "matches the server at every step when sprints are planned, whatever the caches hold (seed %i)",
-    (seed) => {
-      const outcome = outcomes.get(runName(seed, "sprints"))
-      if (outcome !== undefined) throw outcome
-    },
+    checkSeed("sprints"),
+    SEED_TIMEOUT,
   )
 
   it.each(LOST_SEEDS)(
     "matches the server at every step when a gateway loses answers, whatever the caches hold (seed %i)",
-    (seed) => {
-      const outcome = outcomes.get(runName(seed, "lost"))
-      if (outcome !== undefined) throw outcome
-    },
+    checkSeed("lost"),
+    SEED_TIMEOUT,
   )
 
   it.each(LIST_SEEDS)(
     "matches the server at every step when someone else moves issues between lists, whatever the caches hold (seed %i)",
-    (seed) => {
-      const outcome = outcomes.get(runName(seed, "lists"))
-      if (outcome !== undefined) throw outcome
-    },
+    checkSeed("lists"),
+    SEED_TIMEOUT,
   )
 
   it.each(CLOSE_SEEDS)(
     "matches the server at every step when sprints close, whatever the caches hold (seed %i)",
-    (seed) => {
-      const outcome = outcomes.get(runName(seed, "closes"))
-      if (outcome !== undefined) throw outcome
-    },
+    checkSeed("closes"),
+    SEED_TIMEOUT,
   )
 
-  it("covers different boards and every kind of event across its seeds", () => {
+  // The seeds' tests ran every seed already, so this test waits only when it runs alone.
+  it("covers different boards and every kind of event across its seeds", async () => {
+    for (const [seeds, rolls] of SEED_GROUPS) {
+      for (const seed of seeds) await ranSeed(seed, rolls)
+    }
     const shapes = [
       ...SEEDS,
       ...ESTIMATE_SEEDS,
@@ -3824,5 +3834,5 @@ describe("the projection of an organization's writes on their way", () => {
       "held answer",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
-  })
+  }, 320_000)
 })
