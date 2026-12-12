@@ -914,8 +914,9 @@ joined the sprint meanwhile. An issue that was no longer in the sprint is not na
 `POST /api/boards/delete` answers 409 with the code `board_has_sprints` and changes nothing when
 the board has a planned or active sprint.
 
-`POST /api/plan/place` takes `{ org, board, repo, number, from, toSprint, place }`.
-`board` is the board whose plan the placement was made on. `from` names every list the issue may be
+`POST /api/plan/place` takes `{ org, board, repo, number, repoId, from, toSprint, place }`.
+`board` is the board whose plan the placement was made on. `repoId` is the Forgejo id of the issue's
+repository as the member saw it (`repoId` of the card). `from` names every list the issue may be
 in, as 1 to 128 pairs `{ sprint, listChanges }`: `sprint` is a planned or active sprint, or null for
 the backlog and New, and `listChanges` the issue's count of list changes there, 0 for an issue
 without a plan. An issue without a plan is in the backlog at 0. `toSprint` is a planned or
@@ -938,7 +939,10 @@ writes:
    when Forgejo answers the repository under another full name, because it was renamed or
    transferred, as the board leaves it out until a member saves the new name. The name counts in
    the read of the repository and in the read of the issue, as for a move.
-3. Answers 409 with the code `issue_closed` and changes nothing when the issue is closed, as after
+3. Answers 409 with the code `issue_replaced` and changes nothing when the issue read names another
+   repository id than `repoId`: the repository the member saw was renamed away and another took its
+   name, so `repo#number` now names that one's issue. The notice says so and offers no Retry. Then
+   answers 409 with the code `issue_closed` and changes nothing when the issue is closed, as after
    someone closed it since the page listed it: a plan places only open issues. The rule is the
    placed issue's; a neighbour answers as step 4 says.
 4. Answers 409 with the code `plan_changed` and changes nothing when the issue is in none of the
@@ -967,12 +971,13 @@ writes:
    empty list keeps a planned issue's rank, or ranks one without a plan after every other. Setting
    an issue's points or moving its card on a board keeps its sprint.
 
-`POST /api/plan/points` takes `{ org, repo, number, points }`, where `points` is a whole number from
-0 to 100, or null to clear the estimate. It names no board. The server answers 400 to other points,
-such as 101, -1, 2.5, or `"5"`, and otherwise answers as `POST /api/plan/place` does to an invalid
-key, a non-member, an issue the user cannot read, a repository answered under another full name (409
-`off_board`, which says the repository was renamed or transferred), an archived repository, and a
-pull request, with membership checked before any other read. It takes a closed issue too. It then
+`POST /api/plan/points` takes `{ org, repo, number, repoId, points }`, where `points` is a whole
+number from 0 to 100, or null to clear the estimate. It names no board. The server answers 400 to
+other points, such as 101, -1, 2.5, or `"5"`, and otherwise answers as `POST /api/plan/place` does
+to an invalid key, a non-member, an issue the user cannot read, a repository answered under another
+full name (409 `off_board`, which says the repository was renamed or transferred), an issue of
+another repository than `repoId` (409 `issue_replaced`), an archived repository, and a pull request,
+with membership checked before any other read. It takes a closed issue too. It then
 stores the estimate. An issue without a plan gets one in the backlog, ranked after every other plan
 of the organization. A planned issue keeps its rank and sprint, and a board move or placement keeps
 its estimate. Clearing the estimate of an issue without a plan changes nothing and answers `plan:

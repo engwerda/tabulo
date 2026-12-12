@@ -840,6 +840,7 @@ describe("sentPlacement", () => {
       board: "default",
       repo: "api",
       number: 3,
+      repoId: testRepoId("api"),
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "End", end: "top" },

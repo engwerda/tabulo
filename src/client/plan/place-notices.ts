@@ -181,6 +181,17 @@ const placementWording = (
       ),
     }
   }
+  // The issue's repository was renamed away and another took its name, so the request names that
+  // one's issue, which the server does not place in its stead.
+  if (code === "issue_replaced") {
+    return {
+      tone: "warning",
+      title: adding
+        ? { before: "Could not add ", issue, after: ` to ${target}` }
+        : { before: "Could not move ", issue, after: "" },
+      detail: both(own),
+    }
+  }
   // Someone closed the issue after the plan listed it, and a plan places only open issues.
   if (code === "issue_closed") {
     return {

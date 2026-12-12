@@ -71,11 +71,19 @@ const session = async (
   fixtures: Partial<FakeForgejoFixtures> = {},
   outbound: Outbound = (forgejo) => forgejo.fetch,
 ) => {
-  const forgejo = createFakeForgejo({
-    orgs: [endsOrg()],
-    otherUsers: [grace, outsider],
-    ...fixtures,
-  })
+  const orgs = fixtures.orgs ?? [endsOrg()]
+  const forgejo = createFakeForgejo({ otherUsers: [grace, outsider], ...fixtures, orgs })
+  // Each repository's Forgejo id as the session starts, by name, which a placement names as the
+  // member saw it, also once the repository is renamed.
+  const repoIds = new Map(
+    orgs.flatMap((org) =>
+      org.repos.flatMap((repo) =>
+        repo.issues[0] === undefined
+          ? []
+          : [[repo.name, forgejo.issue(org.name, repo.name, repo.issues[0].number)?.repository.id]],
+      ),
+    ),
+  )
   const clock = createFakeClock()
   const call = tabulo(outbound(forgejo), { clock: clock.clock })
   const cookies = {
@@ -140,6 +148,7 @@ const session = async (
       {
         org: "acme",
         board: "default",
+        repoId: repoIds.get(body.repo),
         from: [{ sprint: null, listChanges: 0 }],
         toSprint: null,
         place: to,
@@ -688,7 +697,7 @@ describe("a request whose place is malformed", () => {
     ["no place", undefined],
     ["a key as the place", "acme/web#1"],
   ])("answers 400 to %s and writes nothing", async (_, place) => {
-    const { post, planRows, forgejoWrites } = await session()
+    const { post, planRows, forgejoWrites, forgejo } = await session()
 
     const moved = await post("/api/board/move", {
       org: "acme",
@@ -704,6 +713,7 @@ describe("a request whose place is malformed", () => {
       board: "default",
       repo: "api",
       number: 1,
+      repoId: forgejo.issue("acme", "api", 1)?.repository.id,
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place,

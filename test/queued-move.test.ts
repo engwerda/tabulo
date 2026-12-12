@@ -104,6 +104,8 @@ const session = async (
     })
     return created.board.id
   }
+  /** The Forgejo id of the repository `name` among `repos`. */
+  const idOf = (name: string) => repos.find((each) => each.name === name)?.id
   /** Gives the issues `keys` plans in this order, one directly after another. */
   const order = async (keys: ReadonlyArray<string>) => {
     let afterKey: string | null = null
@@ -114,6 +116,7 @@ const session = async (
         board: "default",
         repo: name,
         number: Number(number),
+        repoId: idOf(name),
         from: [{ sprint: null, listChanges: 0 }],
         toSprint: null,
         place:
@@ -1131,6 +1134,7 @@ describe("a write sent after two reads disagree", () => {
       board: "default",
       repo: "api",
       number: 70,
+      repoId: API,
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#66" },
@@ -2229,6 +2233,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
       board: "default",
       repo: "web",
       number: 58,
+      repoId: WEB,
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "Between", afterKey: null, beforeKey: "acme/web#59" },

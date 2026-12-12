@@ -62,6 +62,7 @@ import {
   type ForgejoError,
   type ForgejoMovePartlyApplied,
   type IssueClosed,
+  type IssueReplaced,
   type NeighbourMoved,
   type OAuthCallbackInvalid,
   type OAuthGrantRejected,
@@ -119,6 +120,7 @@ type AppError =
   | ForgejoError
   | ForgejoMovePartlyApplied
   | IssueClosed
+  | IssueReplaced
   | NeighbourMoved
   | OAuthCallbackInvalid
   | OAuthGrantRejected
@@ -195,6 +197,14 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "RankTie":
       return c.json(
         { error: "Two issues where it was dropped share a place in the order", code: "rank_tie" },
+        409,
+      )
+    case "IssueReplaced":
+      return c.json(
+        {
+          error: `${error.issue} is now another issue: its repository was renamed or replaced meanwhile`,
+          code: "issue_replaced",
+        },
         409,
       )
     case "SprintClosed":

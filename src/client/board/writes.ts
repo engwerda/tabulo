@@ -626,6 +626,7 @@ export const sentPlacement = (
     board: write.board,
     repo: shown.repo,
     number: shown.number,
+    repoId: shown.repoId,
     from: namedLists(placedFrom(write, endedAs(queue))),
     toSprint: placement.toSprint,
     place: placement.target,
@@ -745,6 +746,8 @@ export type PointsWrite = {
   readonly key: string
   readonly repo: string
   readonly number: number
+  /** Its repository's Forgejo id as the member saw it, which the server compares. */
+  readonly repoId: number
   /** A whole number of points from 0 to `MAX_POINTS`, or null to clear the estimate. */
   readonly points: number | null
   /** Whether the member saw the issue without a plan, so the estimate puts it in the backlog. */
@@ -760,13 +763,14 @@ export type IssueEstimate = Omit<PointsWrite, "_tag">
  */
 export const itemEstimate = (
   org: string,
-  item: Pick<PlanItem, "key" | "repo" | "number" | "plan">,
+  item: Pick<PlanItem, "key" | "repo" | "repoId" | "number" | "plan">,
   points: number | null,
 ): IssueEstimate => ({
   org,
   key: item.key,
   repo: item.repo,
   number: item.number,
+  repoId: item.repoId,
   points,
   fromNew: item.plan === null,
 })
@@ -778,12 +782,13 @@ export const madeEstimate = (estimate: IssueEstimate): PointsWrite => ({
 })
 
 /** What an estimate sends when its turn comes: the issue and its points. */
-export const sentEstimate = ({ org, repo, number, points }: PointsWrite): SetPointsRequest => ({
+export const sentEstimate = ({
   org,
   repo,
   number,
+  repoId,
   points,
-})
+}: PointsWrite): SetPointsRequest => ({ org, repo, number, repoId, points })
 
 /**
  * Whether a later estimate of the same issue is on its way, so that one decides its points and a

@@ -10,6 +10,7 @@ import { acme, boardIssue, boardRepo, inProgress } from "./fixtures.ts"
 import { tabulo } from "./harness.ts"
 import { type OrgClient, orgClient } from "./org-client.ts"
 import {
+  API,
   clearQueuedPlan,
   FIELDS,
   listsOf,
@@ -20,7 +21,14 @@ import {
   setUp,
   shownIn,
 } from "./plan-client.ts"
-import { addSprint, planOrg, session, sprintPlacement, stay } from "./plan-session.ts"
+import {
+  addSprint,
+  PLAN_REPO_IDS,
+  planOrg,
+  session,
+  sprintPlacement,
+  stay,
+} from "./plan-session.ts"
 
 // Sequences the reviews of the Plan page's queued writes found the page left wrong or unsent, each
 // ending where the server has the issue, with at most one click of the member's.
@@ -138,7 +146,7 @@ describe("a placement after a write whose answer a gateway lost", () => {
 
   it("shows a drop beside an issue the lost deletion returned where the server saves it", async () => {
     const { client, sprint, ok } = await setUp()
-    await ok("/api/plan/place", sprintPlacement("api", 1, sprint.id))
+    await ok("/api/plan/place", sprintPlacement("api", 1, sprint.id, { repoId: API }))
     await client.readPlan("default")
     client.changeSprint("default", sprint.id, "SprintDelete")
     client.place("default", {
@@ -169,8 +177,8 @@ describe("a placement after a write whose answer a gateway lost", () => {
       ).sprint
     const b = await add("B")
     const c = await add("C")
-    await ok("/api/plan/place", sprintPlacement("api", 1, sprint.id))
-    await ok("/api/plan/place", sprintPlacement("api", 3, b.id))
+    await ok("/api/plan/place", sprintPlacement("api", 1, sprint.id, { repoId: API }))
+    await ok("/api/plan/place", sprintPlacement("api", 3, b.id, { repoId: API }))
     await client.readPlan("default")
     client.changeSprint("default", sprint.id, "SprintDelete")
     client.place("default", {
@@ -1069,7 +1077,15 @@ describe("a drop beside an issue of a repository a settings save took off the bo
       await placeAs("web", 9, a.id)
       await placeAs("web", 10, a.id)
       expect(
-        (await post("/api/plan/points", { org: "acme", repo: "api", number: 2, points: 3 })).status,
+        (
+          await post("/api/plan/points", {
+            org: "acme",
+            repo: "api",
+            number: 2,
+            repoId: PLAN_REPO_IDS.api,
+            points: 3,
+          })
+        ).status,
       ).toBe(200)
       if (!alone) await client.readPlan("default")
       await client.readPlan(board.id)
@@ -1661,7 +1677,7 @@ describe("a placement after the member's deletion of its issue's sprint ended", 
 describe("a placement made after the member's deletion of its sprint", () => {
   it("is sent from the sprint and saved once someone renamed the sprint and the deletion was refused", async () => {
     const { client, sprint, ok } = await setUp()
-    await ok("/api/plan/place", sprintPlacement("api", 1, sprint.id))
+    await ok("/api/plan/place", sprintPlacement("api", 1, sprint.id, { repoId: API }))
     await client.readPlan("default")
     client.changeSprint("default", sprint.id, "SprintDelete")
     const place = client.place("default", {
@@ -2112,6 +2128,41 @@ describe("a placement after the member's placement whose end the client cannot t
 })
 
 describe("an issue whose repository took the name of one renamed away", () => {
+  it("is not placed in the stead of the issue a queued placement was made of, which says so and offers no Retry", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
+    const { post, forgejo, cookies } = await session({ orgs: [org] })
+    const a = await addSprint(post, { name: "Sprint A" })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    // Grace puts web#9 (the original) and next#9 in the backlog.
+    for (const name of ["web", "next"]) {
+      const placement = sprintPlacement(name, 9, null, {
+        repoId: forgejo.issue("acme", name, 9)?.repository.id,
+      })
+      expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+    }
+    const page = await client.readPlan("default")
+    const original = page.items.find((item) => item.repo === "web" && item.number === 9)
+    const replacement = page.items.find((item) => item.repo === "next" && item.number === 9)
+    // Ada moves the original to Sprint A; before it goes, next takes web's name.
+    const write = client.place("default", { key: "acme/web#9", toSprint: a.id, target: BOTTOM })
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+
+    const result = await client.step()
+
+    expect(result).toMatchObject({ status: "rejected", reason: { code: "issue_replaced" } })
+    expect(client.sent.at(-1)?.body).toMatchObject({ repo: "web", repoId: original?.repoId })
+    const fresh = await client.fetchPlan("default")
+    expect(fresh.items.find((item) => item.key === "acme/web#9")?.plan).toEqual(replacement?.plan)
+    expect(fresh.items.find((item) => item.key === "acme/legacy#9")?.plan).toEqual(original?.plan)
+    expect(client.notice(write)).toEqual({
+      tone: "warning",
+      title: { before: "Could not move ", issue: { repo: "web", number: 9 }, after: "" },
+      detail: "acme/web#9 is now another issue: its repository was renamed or replaced meanwhile.",
+    })
+  })
+
   it("shows no plan of the issue that had the name, and the member's placement of it goes from New", async () => {
     const org = planOrg()
     org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
@@ -2183,7 +2234,7 @@ describe("reads that land in another order than they were sent", () => {
     const top = { from: [stay(a.id, 1)], place: { _tag: "End", end: "top" } }
     const reorder = sprintPlacement("api", 2, a.id, top)
     expect((await post("/api/plan/place", reorder, cookies.grace)).status).toBe(200)
-    const points = { org: "acme", repo: "api", number: 2, points: 5 }
+    const points = { org: "acme", repo: "api", number: 2, repoId: PLAN_REPO_IDS.api, points: 5 }
     expect((await post("/api/plan/points", points, cookies.grace)).status).toBe(200)
     await client.open(later)
     await client.land(later)

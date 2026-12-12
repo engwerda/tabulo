@@ -33,6 +33,7 @@ import {
   BoardRequestInvalid,
   ForgejoNotFound,
   IssueClosed,
+  IssueReplaced,
   NeighbourMoved,
   OffBoard,
   PlanChanged,
@@ -152,10 +153,11 @@ const parseRepoRef = (request: { readonly org: string; readonly repo: string }) 
  * no board shows under its name any more, as `loadBoard` treats it), an issue the user cannot read
  * (Forgejo's 404), an issue read that names the repository by another full name (renamed between
  * the two reads, refused as the first), an issue of another repository than the one read (another
- * renamed into the name between the two reads, 404 alike), a pull request, and an archived
- * repository.
+ * renamed into the name between the two reads, 404 alike), an issue of another repository than the
+ * one the member acted on, `repoId` (`IssueReplaced`: the name now names another repository), a
+ * pull request, and an archived repository.
  */
-const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
+const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number, repoId: number) =>
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
     const [repo, issueRead] = yield* Effect.all(
@@ -172,6 +174,9 @@ const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
       return yield* new RepoRenamed({ repo: repoRef.name })
     }
     if (issue.repository.id !== repo.id) return yield* new ForgejoNotFound()
+    if (issue.repository.id !== repoId) {
+      return yield* new IssueReplaced({ issue: cardKey(repoRef.owner, repoRef.name, number) })
+    }
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests have no plan" })
     }
@@ -196,6 +201,7 @@ const planTarget = (
     readonly board: string
     readonly repo: string
     readonly number: number
+    readonly repoId: number
   },
 ) =>
   Effect.gen(function* () {
@@ -206,7 +212,7 @@ const planTarget = (
       request.board,
       `Only members of ${repoRef.owner} can change its plans`,
     )
-    const target = yield* readPlanIssue(token, repoRef, request.number).pipe(
+    const target = yield* readPlanIssue(token, repoRef, request.number, request.repoId).pipe(
       Effect.catchTag("RepoRenamed", ({ repo }) => Effect.fail(new OffBoard({ repo }))),
     )
     yield* boardTakes(opened, repoRef.name)
@@ -387,7 +393,7 @@ export const setPoints = (token: AccessToken, login: string, request: SetPointsR
       repoRef.owner,
       `Only members of ${repoRef.owner} can change its plans`,
     )
-    const target = yield* readPlanIssue(token, repoRef, request.number)
+    const target = yield* readPlanIssue(token, repoRef, request.number, request.repoId)
     const store = yield* PlanStore
     const answer = (plan: StoredPlan | null) =>
       ({

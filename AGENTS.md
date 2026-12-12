@@ -75,7 +75,8 @@ major version.
 - Plan reads and writes live in `src/worker/plan.ts`. Every Forgejo read comes before the one D1
   write.
   - `readPlanIssue` is the one read of the issue a plan write names: as the user, by its
-    repository's current name, never a pull request or an archived repository's issue.
+    repository's current name, never a pull request or an archived repository's issue, and only of
+    the repository id the request names (409 `issue_replaced`, `IssueReplaced`).
   - A placement first opens the board it names (`planTarget`: the board and membership before any
     other read, then that the board reads the repository) and refuses a closed issue
     (`issue_closed`).

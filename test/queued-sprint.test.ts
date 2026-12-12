@@ -15,6 +15,7 @@ import { createFakeClock } from "./fake-clock.ts"
 import { tabulo } from "./harness.ts"
 import { type OrgClient, orgClient, type Settled } from "./org-client.ts"
 import {
+  API,
   clearQueuedPlan,
   FIELDS,
   listsOf,
@@ -50,6 +51,7 @@ describe("a placement into a sprint on its way", () => {
         board: "default",
         repo: "api",
         number: 2,
+        repoId: API,
         from: [stay(null, 0)],
         toSprint: sprint.id,
         place: { _tag: "End", end: "bottom" },
@@ -301,6 +303,7 @@ describe("a sprint on its way", () => {
       board: "default",
       repo: "api",
       number: 2,
+      repoId: API,
       from: [stay(null, 0)],
       toSprint: sprint.id,
       place: { _tag: "End", end: "bottom" },
@@ -386,6 +389,7 @@ describe("a sprint on its way", () => {
       board: "default",
       repo: "api",
       number: 2,
+      repoId: API,
       from: [stay(null, 0)],
       toSprint: sprint.id,
       place: { _tag: "End", end: "bottom" },
@@ -461,6 +465,7 @@ describe("a sprint on its way", () => {
       board: "default",
       repo: "api",
       number: 2,
+      repoId: API,
       from: [stay(null, 0)],
       toSprint: sprint.id,
       place: { _tag: "End", end: "bottom" },
@@ -483,6 +488,7 @@ describe("a sprint on its way", () => {
       board: "default",
       repo: "api",
       number: 2,
+      repoId: API,
       from: [stay(null, 0)],
       toSprint: sprint.id,
       place: { _tag: "End", end: "bottom" },
@@ -804,6 +810,7 @@ describe("a placement's turn", () => {
       board: "default",
       repo: "api",
       number: 2,
+      repoId: API,
       from: [stay(null, 0)],
       toSprint: sprint.id,
       place: { _tag: "End", end: "bottom" },
@@ -959,7 +966,7 @@ describe("a placement's turn after a write whose outcome the client does not kno
       ...FIELDS,
       name: "Sprint 2",
     })
-    await ok("/api/plan/place", sprintPlacement("api", 1, sprint.id))
+    await ok("/api/plan/place", sprintPlacement("api", 1, sprint.id, { repoId: API }))
     await client.readPlan("default")
     client.changeSprint("default", sprint.id, "SprintDelete")
     const onward = client.place("default", {
@@ -1205,7 +1212,7 @@ describe("a drop beside an issue that a deletion on its way returned to the back
    */
   const dropped = async () => {
     const { client, sprint, ok } = await setUp()
-    await ok("/api/plan/place", sprintPlacement("api", 1, sprint.id))
+    await ok("/api/plan/place", sprintPlacement("api", 1, sprint.id, { repoId: API }))
     await client.readPlan("default")
     const deletion = client.changeSprint("default", sprint.id, "SprintDelete")
     expect(listsOf(client.views().plans.get("default"))).toEqual({

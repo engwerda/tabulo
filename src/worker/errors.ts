@@ -118,6 +118,14 @@ export class IssueClosed extends Schema.TaggedError<IssueClosed>()("IssueClosed"
   issue: Schema.String,
 }) {}
 
+/**
+ * A plan write names an issue, `issue` as `owner/repo#number`, whose repository now has another
+ * Forgejo id than the one the member acted on: renamed away, and another repository took its name.
+ */
+export class IssueReplaced extends Schema.TaggedError<IssueReplaced>()("IssueReplaced", {
+  issue: Schema.String,
+}) {}
+
 /** The board a write names no longer takes it: it does not read the issue's repository, `repo`. */
 export class OffBoard extends Schema.TaggedError<OffBoard>()("OffBoard", {
   repo: Schema.String,

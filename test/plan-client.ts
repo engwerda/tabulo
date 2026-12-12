@@ -24,7 +24,8 @@ export const clearQueuedPlan = () =>
     ].map((sql) => env.DB.prepare(sql)),
   )
 
-const API = 11
+/** The Forgejo id of acme/api, whose issues the member places. */
+export const API = 11
 export const FIELDS = { name: "Sprint 1", startsOn: "2026-11-09", endsOn: "2026-11-20" }
 
 /**
@@ -55,6 +56,7 @@ export const setUp = async () => {
       board: "default",
       repo: "api",
       number,
+      repoId: API,
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "End", end: "bottom" },

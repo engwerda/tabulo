@@ -40,6 +40,7 @@ const session = async (planned: ReadonlyArray<number>) => {
       board: "default",
       repo: "api",
       number,
+      repoId: forgejo.issue("acme", "api", number)?.repository.id,
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "End", end: "bottom" },
@@ -92,7 +93,10 @@ describe("an estimate on its way", () => {
     expect(pointsOf(shown.plans.get("default"))).toMatchObject({ "api#3": 5 })
     expect(await client.settle()).toMatchObject([fulfilled])
     expect(client.sent).toEqual([
-      { path: "/api/plan/points", body: { org: "acme", repo: "api", number: 3, points: 5 } },
+      {
+        path: "/api/plan/points",
+        body: { org: "acme", repo: "api", number: 3, repoId: 1, points: 5 },
+      },
     ])
     const plan = await client.fetchPlan("default")
     expect(listsOf(plan)).toEqual(listsOf(shown.plans.get("default")))

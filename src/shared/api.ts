@@ -596,8 +596,16 @@ export const MAX_FROM_LISTS = 128
 export const BacklogPlace = Schema.Union([Between, End])
 export type BacklogPlace = typeof BacklogPlace.Type
 
+/**
+ * The issue a plan write names: by the repository's name, which the server reads it by, and by the
+ * repository's Forgejo id the member acted on (`BoardCard.repoId`). The server writes nothing when
+ * the name now names another repository's issue (409 `issue_replaced`), as once a repository took
+ * the name of one renamed away.
+ */
+const PlannedIssueRef = { ...IssueRef, repoId: Schema.Int.check(Schema.isGreaterThan(0)) }
+
 export const PlaceIssueRequest = Schema.Struct({
-  ...IssueRef,
+  ...PlannedIssueRef,
   /** The board whose plan the placement was made on, which must read the issue's repository. */
   board: Schema.String,
   /**
@@ -623,7 +631,10 @@ export const Points = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: M
  * Sets an issue's estimate, or clears it with null. An estimate gives an issue without a plan one,
  * after every other plan of the organization.
  */
-export const SetPointsRequest = Schema.Struct({ ...IssueRef, points: Schema.NullOr(Points) })
+export const SetPointsRequest = Schema.Struct({
+  ...PlannedIssueRef,
+  points: Schema.NullOr(Points),
+})
 export type SetPointsRequest = typeof SetPointsRequest.Type
 
 /** The issue's plan after the write; null when clearing left an issue without a plan. */

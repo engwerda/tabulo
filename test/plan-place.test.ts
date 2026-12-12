@@ -10,6 +10,7 @@ import {
   addSprint,
   backlogPlacement,
   clearPlanTables,
+  PLAN_REPO_IDS,
   plan,
   planOrg,
   saveDefault,
@@ -63,7 +64,12 @@ const placing = async (issues: ReadonlyArray<FakeIssue> = []) => {
   ) =>
     context.post(
       "/api/plan/place",
-      { ...backlogPlacement(repo, number), ...placeOf(fields) },
+      {
+        ...backlogPlacement(repo, number),
+        // planOrg's repository, or the id Forgejo gave one a test added.
+        repoId: PLAN_REPO_IDS[repo] ?? context.forgejo.issue("acme", repo, number)?.repository.id,
+        ...placeOf(fields),
+      },
       cookie,
     )
   const placed = async (response: Response) => {
@@ -425,6 +431,39 @@ describe("POST /api/plan/place", () => {
     const response = await post("/api/plan/place", { ...placement, fromSprint: null })
 
     expect(response.status).toBe(400)
+    expect(await storedRows()).toEqual(before)
+  })
+})
+
+describe("POST /api/plan/place of an issue whose repository's name another repository took", () => {
+  it("answers 409 issue_replaced and changes neither issue's plan", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
+    const { post, forgejo, cookies } = await session({ orgs: [org] })
+    const sprint = await addSprint(post)
+    const nextId = forgejo.issue("acme", "next", 9)?.repository.id
+    for (const [name, repoId] of [
+      ["web", PLAN_REPO_IDS.web],
+      ["next", nextId],
+    ] as const) {
+      const placement = sprintPlacement(name, 9, null, { repoId })
+      expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+    }
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const before = await storedRows()
+
+    // Ada moves the issue she saw as web#9, whose repository is now legacy.
+    const response = await post(
+      "/api/plan/place",
+      sprintPlacement("web", 9, sprint.id, { from: [stay(null, 1)] }),
+    )
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({
+      code: "issue_replaced",
+      error: "acme/web#9 is now another issue: its repository was renamed or replaced meanwhile",
+    })
     expect(await storedRows()).toEqual(before)
   })
 })
@@ -795,6 +834,7 @@ describe("POST /api/plan/place into a sprint", () => {
       org: "acme",
       repo: "api",
       number: 1,
+      repoId: PLAN_REPO_IDS.api,
       points: 3,
     })
     const moved = await post("/api/board/move", {

@@ -30,7 +30,8 @@ export type EarlierFailure = FailedPlacement & {
 /**
  * Refusals that a placement's Retry would earn again: the issue is in none of the lists it names
  * (`plan_changed`), an issue it was dropped beside is no longer there or shares its rank, or the
- * board, the repository, the issue, or the sprint changed.
+ * board, the repository, the issue, or the sprint changed, its name naming another issue now among
+ * them (`issue_replaced`).
  */
 const FINAL_REFUSALS: ReadonlySet<string | undefined> = new Set([
   "plan_changed",
@@ -39,6 +40,7 @@ const FINAL_REFUSALS: ReadonlySet<string | undefined> = new Set([
   "off_board",
   "board_not_found",
   "issue_closed",
+  "issue_replaced",
   "sprint_not_found",
   "sprint_closed",
 ])

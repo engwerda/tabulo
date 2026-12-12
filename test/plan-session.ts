@@ -31,9 +31,17 @@ export const clearPlanTables = () =>
     ].map((sql) => env.DB.prepare(sql)),
   )
 
+/**
+ * The Forgejo ids of planOrg's repositories, which a plan write names (`repoId`). A repository a
+ * test adds gets the next id, after these.
+ */
+const REPO_IDS = { api: 1, web: 2, secret: 3 } as const
+export const PLAN_REPO_IDS: Readonly<Record<string, number | undefined>> = REPO_IDS
+
 export const planOrg = () =>
   acme([
     boardRepo("api", {
+      id: REPO_IDS.api,
       issues: [
         boardIssue("api", 1, { title: "Plain open issue" }),
         boardIssue("api", 2, { title: "Retry failed webhooks", labels: [inProgress, bug] }),
@@ -50,10 +58,12 @@ export const planOrg = () =>
       ],
     }),
     boardRepo("web", {
+      id: REPO_IDS.web,
       writers: ["grace"],
       issues: [boardIssue("web", 9, { title: "Dark mode toggle", labels: [review] })],
     }),
     boardRepo("secret", {
+      id: REPO_IDS.secret,
       hiddenFrom: ["grace"],
       issues: [boardIssue("secret", 4, { title: "Acquisition plans" })],
     }),
@@ -152,11 +162,16 @@ export const saveDefault = (
     dropUnreadable: false,
   }).then((response) => expect(response.status).toBe(200))
 
+/**
+ * A placement of acme's `repo#number`, an issue of planOrg's repositories, at the bottom of the
+ * backlog. A placement of another repository's issue names its `repoId` in the fields that follow.
+ */
 export const backlogPlacement = (repo: string, number: number) => ({
   org: "acme",
   board: "default",
   repo,
   number,
+  repoId: PLAN_REPO_IDS[repo],
   from: FROM_NEW,
   toSprint: null,
   place: { _tag: "End", end: "bottom" },
