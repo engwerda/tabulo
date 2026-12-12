@@ -394,7 +394,9 @@ the board.
   user uses the board: while a mouse or pen is over the columns or a card's menu, for a second after
   a touch or a scroll in them, while the new-issue composer shows, and during a drag. Focus does not
   count, and a change only to cards the filters hide never waits. Meanwhile the header shows a
-  "Changes waiting" button, and the layout lands once the use ends. The user's own writes, the read
+  "Changes waiting" button, and the layout lands once the use ends. Until then the board says of
+  its cards what the read they came from says: which repositories failed, whether a column or the
+  sprint has no issues, and how much of the sprint is done. The user's own writes, the read
   that follows them, the user's filter changes, Refresh (`R`), and the button show at once.
   Once the user's last pending write of the organization ends, every board and plan of it is
   read again, also one first opened while the write was saving, so none keeps an answer read

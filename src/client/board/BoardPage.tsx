@@ -299,12 +299,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     composing !== null && live?.columns.some((column) => column.key === composing) === true
   const {
     shown: data,
+    read: shownRead,
     visible,
     waiting,
     announcement,
     land,
   } = useHeldBoard(
     live,
+    board.data,
     {
       using: columnsArea.inUse || composerShown || dragging,
       writing: moving,
@@ -665,8 +667,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const firstCreatable = data?.columns.find((column) => column._tag !== "Done")
   // The columns whose cards the board's own read did not list: every column while the board shows
   // a repository that read did not list, as one that failed or while a save that adds one waits,
-  // and a column that read hid. Empty, they have not loaded yet rather than hold no cards.
-  const unloaded = unloadedColumns(data, board.data)
+  // and a column that read hid. Empty, they have not loaded yet rather than hold no cards. A held
+  // board is judged by the read its cards came from.
+  const unloaded = unloadedColumns(data, shownRead)
 
   const selectedCard =
     selectedRef === null || data === undefined
@@ -919,7 +922,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const filtered = isFiltered(boardFilters)
   // The sprint the board shows the issues of, which a new issue joins; null while it shows all.
   const sprint = data === undefined ? null : shownSprint(data, filters.sprint)
-  const bar = data?.sprint == null ? undefined : sprintBar(data, board.data, data.sprint)
+  const bar = data?.sprint == null ? undefined : sprintBar(data, shownRead, data.sprint)
   const sprintEmpty = sprint !== null && bar?.empty === true
   const showAll = (all: boolean) =>
     setParams((current) => withFilter(current, "sprint", all ? [ALL_ISSUES] : []))

@@ -2,13 +2,18 @@ import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { sprintBar } from "../src/client/board/board-sprint.ts"
 import {
+  type BoardHold,
   boardQueryKey,
   heldBoard,
   isAnswered,
   isNewIssue,
   matchesFilters,
+  NO_HOLD,
+  nextHold,
   readFilters,
+  type ShownBoard,
   type ShownCard,
+  shownThrough,
   unloadedColumns,
 } from "../src/client/board/board-view.ts"
 import { cardPlan } from "../src/client/board/card-plan.ts"
@@ -769,6 +774,30 @@ const barOf = (client: OrgClient) => {
   )
 }
 
+/** The board's filters with nothing chosen, judged by the active sprint of `board`. */
+const defaultView = (board: ShownBoard) => (card: ShownCard) =>
+  matchesFilters(card, readFilters(new URLSearchParams()), "ada", board.sprint?.id ?? null)
+
+/**
+ * The default board as the page shows it once the hold is `hold` and the member uses the board
+ * or not: the next hold, whether a newer layout waits, the sprint bar while the board has an active
+ * sprint, and the columns that may not show every card.
+ */
+const pageThrough = (client: OrgClient, hold: BoardHold, using: boolean) => {
+  const live = shownBoard(client)
+  const read = client.queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))
+  const activity = { using, writing: false, reading: false }
+  const next = nextHold(hold, live, read, activity, defaultView)
+  const { board, read: listed } = shownThrough(next, live, read)
+  if (board === undefined) throw new Error("the default board is not cached")
+  return {
+    hold: next,
+    waiting: board !== live,
+    bar: board.sprint === null ? undefined : sprintBar(board, listed, board.sprint),
+    unloaded: [...unloadedColumns(board, listed)],
+  }
+}
+
 describe("the board's sprint bar", () => {
   it("says the sprint has no issues only when the board read every repository and column", async () => {
     const { post, forgejo, call, cookies, readNow } = await session()
@@ -873,6 +902,111 @@ describe("the board's sprint bar", () => {
     await client.readPlan("default")
     expect(barOf(client)).toMatchObject({ complete: true, empty: true })
     expect(unloaded().size).toBe(0)
+  })
+})
+
+describe("the sprint bar of a held board", () => {
+  it("stays partial while the read that lists a sprint's finished work waits, after a start overtook the first", async () => {
+    let begin: (() => Promise<void>) | undefined
+    const intercept: FakeForgejoFixtures["intercept"] = async (method, path) => {
+      const run = begin
+      if (method !== "GET" || path !== "/api/v1/repos/acme/web/issues" || run === undefined) {
+        return undefined
+      }
+      begin = undefined
+      await run()
+      return undefined
+    }
+    const { post, forgejo, call, cookies } = await session({ intercept })
+    const sprint = await addSprint(post, { startsOn: "2026-10-18", endsOn: "2026-11-14" })
+    await placeIn(post, "api", 1, sprint.id)
+    closeAt(forgejo, "api", 1, "2026-10-20T10:00:00Z")
+    begin = async () => {
+      await start(post, sprint)
+    }
+    const client = orgClient(call, cookies.ada)
+    await client.readBoard("default")
+    expect(begin).toBeUndefined()
+    const partial = pageThrough(client, NO_HOLD, true)
+    const unknown = {
+      share: null,
+      progress: "Progress unknown: some cards have not loaded yet",
+      complete: false,
+      empty: false,
+    }
+    expect(partial).toMatchObject({ waiting: false, bar: unknown, unloaded: [["done", "pending"]] })
+
+    // The next read lists the sprint's finished issue, which waits while the member uses the board.
+    await client.readBoard("default")
+    const held = pageThrough(client, partial.hold, true)
+    expect(held).toMatchObject({ waiting: true, bar: unknown, unloaded: [["done", "pending"]] })
+
+    const released = pageThrough(client, held.hold, false)
+    expect(released).toMatchObject({ waiting: false, unloaded: [] })
+    expect(released.bar).toEqual({
+      share: 1,
+      progress: "1 of 1 issue done on this board",
+      complete: true,
+      empty: false,
+    })
+  })
+
+  it("stays partial while the read that lists a repository a plan read failed waits", async () => {
+    const { post, forgejo, call, cookies } = await session()
+    const planned = await addSprint(post, { startsOn: "2026-11-02", endsOn: "2026-11-15" })
+    await placeIn(post, "api", 1, planned.id)
+    await start(post, planned)
+    const client = orgClient(call, cookies.ada)
+    await client.readBoard("default")
+    const every = shownBoard(client).columns.map((column): [string, string] => [
+      column.key,
+      "failed",
+    ])
+    forgejo.repo("acme", "api").failIssueListing = true
+    await client.readPlan("default")
+    const partial = pageThrough(client, NO_HOLD, true)
+    const unknown = {
+      share: null,
+      progress: "Progress unknown: some repositories did not load",
+      complete: false,
+      empty: false,
+    }
+    expect(partial).toMatchObject({ waiting: false, bar: unknown, unloaded: every })
+
+    forgejo.repo("acme", "api").failIssueListing = false
+    await client.readBoard("default")
+    const held = pageThrough(client, partial.hold, true)
+    expect(held).toMatchObject({ waiting: true, bar: unknown, unloaded: every })
+
+    const released = pageThrough(client, held.hold, false)
+    expect(released).toMatchObject({ waiting: false, unloaded: [] })
+    expect(released.bar).toEqual({
+      share: 0,
+      progress: "0 of 1 issue done on this board",
+      complete: true,
+      empty: false,
+    })
+  })
+
+  it("says some cards could not load while the read that lists them waits, though a newer plan read listed their repository", async () => {
+    const { forgejo, call, cookies } = await session()
+    const client = orgClient(call, cookies.ada)
+    forgejo.repo("acme", "api").failIssueListing = true
+    await client.readBoard("default")
+    forgejo.repo("acme", "api").failIssueListing = false
+    await client.readPlan("default")
+    expect(shownBoard(client).failedRepos).toEqual([])
+    const partial = pageThrough(client, NO_HOLD, true)
+    expect(partial.unloaded).toContainEqual(["done", "failed"])
+
+    // The next read lists acme/api#3, closed yesterday, which waits while the member uses the board.
+    await client.readBoard("default")
+    const held = pageThrough(client, partial.hold, true)
+    expect(held.waiting).toBe(true)
+    expect(held.unloaded).toEqual(partial.unloaded)
+
+    const released = pageThrough(client, held.hold, false)
+    expect(released).toMatchObject({ waiting: false, unloaded: [] })
   })
 })
 

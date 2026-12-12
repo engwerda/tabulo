@@ -146,25 +146,25 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   them whether a read lists a closed issue, on the server and the client (`listsCard`, `showsCard`),
   and `coversSprint` (`sprintLimit`) whether it lists all its sprint's.
 - `src/client/board/board-view.ts` owns the board's pure view logic: column order, filters, and
-  where a dropped card lands. `columnLandings` is the one rule for a drop. The drag's gap, its
-  announcements, its keyboard moves, and the drop all follow it, and a drop that leaves the card
-  in place sends nothing. It reads the board once for every drop of a card in a column, and a
-  drag keeps one (`dragLandings`). A drop names an end of a column, which the server finds, when
+  where a dropped card lands. `columnLandings` is the one rule for a drop. The drag's gap,
+  announcements, keyboard moves, and drop all follow it, and a drop that leaves the card
+  in place sends nothing. It reads the board once for all drops of a card in a column, which a
+  drag keeps (`dragLandings`). A drop names an end of a column, which the server finds, when
   it has no planned neighbour to name (`plannedMove`): the bottom among the cards without a plan,
   and the top at the top of a column with no planned card below the drop or directly above its
   first planned card with nothing filtered above it. The card menu and new issues go to the top,
   and Undo of a card without a plan to the bottom. `composerRepo` decides where a new issue goes:
   the repository the member chose on the page while the board takes it, and none once it leaves,
-  so the composer asks. `withCards` is the one rule that places cards on a board, for an
-  answer, a projected write, and the newest read of an issue alike: in its column on a board that
+  so the composer asks. `withCards` is the one rule that places cards on a board, for
+  answers, projected writes, and an issue's newest read alike: in its column on a board that
   shows the column and reads its repository (`showsCard`), and off any other. `heldBoard` and
   `nextHold` keep the layout and active sprint still while the member uses the board (`VisibleOn`:
   each board by its own sprint), and hold nothing while a write is pending. `nextSeen` decides what screen readers hear. A new issue on its way has a key
   of its own (`isNewIssue`): `cardName` names it by its title, and the issue panel's previous and
   next skip it (`panelCards`). The board shows its active sprint's cards unless `sprint=all`
   (`matchesFilters`), which `shownSprint` names for a new issue to join; `withActiveSprint` and
-  `withSprintEnded` show a sprint write on a board. `unloadedColumns` of the shown board decides
-  empty columns and `sprintBar` (`board-sprint.ts`).
+  `withSprintEnded` show a sprint write on a board. `unloadedColumns` of the shown board, by the read
+  its cards came from (`shownThrough`), decides empty columns and `sprintBar` (`board-sprint.ts`).
 - `src/client/board/board-settings.ts` owns the settings dialog's draft, its requests, and the
   rebase after a 409, and the column drag's order (`dropColumn`, `placeColumnAsIn`,
   `withColumnOrder`) and save (`columnSave`), which starts from the newest settings the member sees.

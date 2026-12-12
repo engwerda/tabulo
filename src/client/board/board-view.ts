@@ -834,9 +834,11 @@ export type VisibleOn = (board: ShownBoard) => (card: ShownCard) => boolean
  * has stays. So does all of `held`'s version of a card that the filters (`visibleOn`), judging it
  * by `held`'s sprint, judge differently in the two, as one whose plan left the active sprint, so
  * another person's change neither shows nor hides it. A change of the active sprint changes the
- * layout, so `held`'s sprint stays while `live` has another. `live` itself when the layouts are
- * the same, each board judged by its own sprint, so nothing waits, and `held` itself when it
- * already is the result, so holding the held board again changes nothing.
+ * layout, so `held`'s sprint stays while `live` has another. The cards are `held`'s, so the
+ * failures and the closed listings' reach that judge whether they are all (`unloadedColumns`)
+ * stay `held`'s too. `live` itself when the layouts are the same, each board judged by its own
+ * sprint, so nothing waits, and `held` itself when it already is the result, so holding the held
+ * board again changes nothing.
  */
 export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: VisibleOn): ShownBoard => {
   const seen = visibleOn(held)
@@ -865,14 +867,14 @@ export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: Visible
     const placed = { ...now, column, plan: heldPlan(card.plan, now.plan), state, closedAt }
     return sameFields(placed, card) ? card : placed
   })
-  const sprint = sameSprint ? live : held
   const board = {
     ...live,
     columns: held.columns,
     allColumns: held.allColumns,
-    sprint: sprint.sprint,
-    sprintSince: sprint.sprintSince,
-    sprintLimit: sprint.sprintLimit,
+    sprint: sameSprint ? live.sprint : held.sprint,
+    sprintSince: held.sprintSince,
+    sprintLimit: held.sprintLimit,
+    failedRepos: held.failedRepos,
   }
   return cards.every((card, index) => card === held.cards[index]) &&
     sameFields({ ...board, cards: held.cards }, held)
@@ -925,16 +927,18 @@ export const announceLayout = ({ added, moved, removed }: LayoutChanges) => {
 
 /**
  * `snapshot` is the board as it last showed while the person uses the board, null when nothing
- * is held. `following` says why the hold takes every board as it is read: a write of the
- * person's own, while it is pending and until the read that follows it lands, or Refresh, until
- * its read lands.
+ * is held, and `read` the board's own read its cards came from, which judges with it whether they
+ * are all (`unloadedColumns`). `following` says why the hold takes every board as it is read: a
+ * write of the person's own, while it is pending and until the read that follows it lands, or
+ * Refresh, until its read lands.
  */
 export type BoardHold = {
   readonly snapshot: ShownBoard | null
+  readonly read: ShownBoard | undefined
   readonly following: false | "write" | "refresh"
 }
 
-export const NO_HOLD: BoardHold = { snapshot: null, following: false }
+export const NO_HOLD: BoardHold = { snapshot: null, read: undefined, following: false }
 
 /** What the board is doing at one step: in use by the person, writing, or reading. */
 export type BoardActivity = {
@@ -944,16 +948,18 @@ export type BoardActivity = {
 }
 
 /**
- * The hold once the board is `live`. Use keeps the layout of the moment it began, and its end
- * lets the latest layout land. A write makes the hold follow `live` until the write has ended and
- * the read after it has landed, so the person's own changes, their rollbacks, and the board as
- * the server then has it show at once. While a write is pending nothing is held, so a held board
- * never keeps a rank that only the writes on their way give a card. `visibleOn` is the board's
- * filters.
+ * The hold once the board is `live`, whose own read is `read`. Use keeps the layout of the moment
+ * it began, and its end lets the latest layout land. A write makes the hold follow `live` until
+ * the write has ended and the read after it has landed, so the person's own changes, their
+ * rollbacks, and the board as the server then has it show at once. While a write is pending
+ * nothing is held, so a held board never keeps a rank that only the writes on their way give a
+ * card. A held board keeps the read its cards came from until it takes `live`'s. `visibleOn` is
+ * the board's filters.
  */
 export const nextHold = (
   hold: BoardHold,
   live: ShownBoard | undefined,
+  read: ShownBoard | undefined,
   { using, writing, reading }: BoardActivity,
   visibleOn: VisibleOn,
 ): BoardHold => {
@@ -964,8 +970,21 @@ export const nextHold = (
       : hold.following !== false || hold.snapshot === null
         ? live
         : heldBoard(hold.snapshot, live, visibleOn)
-  return snapshot === hold.snapshot && following === hold.following ? hold : { snapshot, following }
+  const listed = snapshot === null ? undefined : snapshot === live ? read : hold.read
+  return snapshot === hold.snapshot && listed === hold.read && following === hold.following
+    ? hold
+    : { snapshot, read: listed, following }
 }
+
+/**
+ * What the board page shows through `hold` of `live`, whose own read is `read`: the held board and
+ * the read its cards came from, or, with nothing held, `live` and `read`.
+ */
+export const shownThrough = (
+  hold: BoardHold,
+  live: ShownBoard | undefined,
+  read: ShownBoard | undefined,
+) => (hold.snapshot === null ? { board: live, read } : { board: hold.snapshot, read: hold.read })
 
 /**
  * The hold once Refresh asks for what waits, and the board's next read, to show at once. A

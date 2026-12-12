@@ -8,6 +8,7 @@ import {
   nextHold,
   nextSeen,
   type ShownBoard,
+  shownThrough,
   type VisibleOn,
 } from "./board-view.ts"
 
@@ -72,22 +73,24 @@ const CARDS: FocusedItems = {
 }
 
 /**
- * The board to show. While the person uses it, layout changes, a change of the active sprint
- * among them, wait and content changes show at once; a write, and the read after it, show as they
- * come. `visibleOn` is the board's filters on a board, by its own active sprint, and `fetched`
- * whether the board was read since the page opened. The page judges its cards by the sprint of
- * the board it shows (`visible`). `land` shows what waits and the board's next read at once, as
- * Refresh does.
+ * The board to show, and the board's own read its cards came from (`read`), which judges with it
+ * whether they are all (`unloadedColumns`). While the person uses it, layout changes, a change of
+ * the active sprint among them, wait and content changes show at once; a write, and the read after
+ * it, show as they come. `live` is the board as the projection shows it and `read` its own read,
+ * `visibleOn` the board's filters on a board, by its own active sprint, and `fetched` whether the
+ * board was read since the page opened. The page judges its cards by the sprint of the board it
+ * shows (`visible`). `land` shows what waits and the board's next read at once, as Refresh does.
  */
 export const useHeldBoard = (
   live: ShownBoard | undefined,
+  read: ShownBoard | undefined,
   { fetched, ...activity }: BoardActivity & { readonly fetched: boolean },
   visibleOn: VisibleOn,
 ) => {
   const [hold, setHold] = useState(NO_HOLD)
-  const next = nextHold(hold, live, activity, visibleOn)
+  const next = nextHold(hold, live, read, activity, visibleOn)
   if (next !== hold) setHold(next)
-  const shown = next.snapshot ?? live
+  const { board: shown, read: listed } = shownThrough(next, live, read)
   const visible = shown === undefined ? () => false : visibleOn(shown)
 
   const now = { board: shown, following: next.following, fetched }
@@ -97,5 +100,12 @@ export const useHeldBoard = (
 
   useFocusFollows(shown, CARDS)
   const land = useCallback(() => setHold(landHold), [])
-  return { shown, visible, waiting: shown !== live, announcement: told.announcement, land }
+  return {
+    shown,
+    read: listed,
+    visible,
+    waiting: shown !== live,
+    announcement: told.announcement,
+    land,
+  }
 }

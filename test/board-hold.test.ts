@@ -16,6 +16,7 @@ import {
   nextSeen,
   type ShownBoard,
   shownSprint,
+  shownThrough,
   type VisibleOn,
 } from "../src/client/board/board-view.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
@@ -199,13 +200,24 @@ describe("heldBoard while someone uses the board", () => {
       ...toReview(held, 1),
       board: { ...held.board, name: "Design team", version: 5 },
       viewerCanArrange: false,
-      failedRepos: [{ repo: "web", message: "Forgejo answered 500" }],
       closedSince: "2026-10-24T09:00:00.000Z",
     }
     const shown = heldBoard(held, live, anyCard)
     expect(shown.board).toEqual({ ...held.board, name: "Design team", version: 5 })
     expect(shown.viewerCanArrange).toBe(false)
-    expect(shown.failedRepos).toEqual([{ repo: "web", message: "Forgejo answered 500" }])
+  })
+
+  it("keeps the failures and the closed listings' reach of the read its cards came from", () => {
+    const partial: Board = {
+      ...held,
+      failedRepos: [{ repo: "web", message: "Forgejo answered 500" }],
+      sprintLimit: "2026-08-10T09:00:00.000Z",
+    }
+    const live = { ...toReview(held, 1), failedRepos: [] }
+    const shown = heldBoard(partial, live, anyCard)
+    expect(shown.failedRepos).toBe(partial.failedRepos)
+    expect(shown.sprintLimit).toBe(partial.sprintLimit)
+    expect(heldBoard(partial, { ...partial, failedRepos: [] }, anyCard).failedRepos).toEqual([])
   })
 })
 
@@ -297,10 +309,10 @@ describe("heldBoard with the active sprint", () => {
 
   it("lets it go once the use ends, with no write pending", () => {
     const live = leftSprint(sprintBoard, 2)
-    const began = nextHold(NO_HOLD, sprintBoard, USING, sprintView)
-    const holding = nextHold(began, live, USING, sprintView)
+    const began = nextHold(NO_HOLD, sprintBoard, sprintBoard, USING, sprintView)
+    const holding = nextHold(began, live, live, USING, sprintView)
     expect(shownNumbers(holding.snapshot ?? live)).toEqual([1, 2, 4])
-    const ended = nextHold(holding, live, IDLE, sprintView)
+    const ended = nextHold(holding, live, live, IDLE, sprintView)
     expect(ended.snapshot).toBeNull()
     expect(shownNumbers(live)).toEqual([1, 4])
   })
@@ -368,70 +380,99 @@ describe("nextHold as the board is used, written, and read", () => {
   const shownBy = (hold: BoardHold, live: Board) => hold.snapshot ?? live
 
   it("keeps the layout of the moment use began through reads, until use ends", () => {
-    const began = nextHold(NO_HOLD, held, USING, anyCard)
+    const began = nextHold(NO_HOLD, held, held, USING, anyCard)
     expect(began.snapshot).toBe(held)
-    const read = nextHold(began, held, { ...USING, reading: true }, anyCard)
+    const read = nextHold(began, held, held, { ...USING, reading: true }, anyCard)
     const refetched = change(toReview(held, 1), 2, { title: "Renamed" })
-    const holding = nextHold(read, refetched, USING, anyCard)
+    const holding = nextHold(read, refetched, refetched, USING, anyCard)
     expect(find(shownBy(holding, refetched), 1)?.column).toBe("todo")
     expect(find(shownBy(holding, refetched), 2)?.title).toBe("Renamed")
-    expect(nextHold(holding, refetched, USING, anyCard)).toBe(holding)
-    expect(nextHold(holding, refetched, IDLE, anyCard).snapshot).toBeNull()
+    expect(nextHold(holding, refetched, refetched, USING, anyCard)).toBe(holding)
+    expect(nextHold(holding, refetched, refetched, IDLE, anyCard).snapshot).toBeNull()
   })
 
   it("shows the person's write, its rollback, and the read after it at once, then holds", () => {
-    const began = nextHold(NO_HOLD, held, USING, anyCard)
+    const began = nextHold(NO_HOLD, held, held, USING, anyCard)
     const optimistic = toReview(held, 2)
-    const writing = nextHold(began, optimistic, { ...USING, writing: true }, anyCard)
+    const writing = nextHold(began, optimistic, optimistic, { ...USING, writing: true }, anyCard)
     // Nothing is held while a write is pending, so no held board keeps a rank that only the
     // writes on their way give a card.
-    expect(writing).toEqual({ snapshot: null, following: "write" })
+    expect(writing).toEqual({ snapshot: null, read: undefined, following: "write" })
     expect(shownBy(writing, optimistic)).toBe(optimistic)
     const rolledBack = change(optimistic, 2, { column: "todo", plan: planned("a1") })
-    const ended = nextHold(writing, rolledBack, { ...USING, reading: true }, anyCard)
+    const ended = nextHold(writing, rolledBack, rolledBack, { ...USING, reading: true }, anyCard)
     expect(ended.snapshot).toBe(rolledBack)
     const reread = toReview(rolledBack, 3)
-    const landed = nextHold(ended, reread, USING, anyCard)
+    const landed = nextHold(ended, reread, reread, USING, anyCard)
     expect(landed.snapshot).toBe(reread)
     const later = toReview(reread, 1)
-    expect(find(shownBy(nextHold(landed, later, USING, anyCard), later), 1)?.column).toBe("todo")
+    expect(find(shownBy(nextHold(landed, later, later, USING, anyCard), later), 1)?.column).toBe(
+      "todo",
+    )
   })
 
   it("lands what waits and Refresh's read at once, then holds again", () => {
-    const began = nextHold(NO_HOLD, held, USING, anyCard)
+    const began = nextHold(NO_HOLD, held, held, USING, anyCard)
     const waiting = toReview(held, 1)
-    const holding = nextHold(began, waiting, USING, anyCard)
+    const holding = nextHold(began, waiting, waiting, USING, anyCard)
     expect(find(shownBy(holding, waiting), 1)?.column).toBe("todo")
-    const refreshing = nextHold(landHold(holding), waiting, { ...USING, reading: true }, anyCard)
-    expect(refreshing).toEqual({ snapshot: waiting, following: "refresh" })
+    const refreshing = nextHold(
+      landHold(holding),
+      waiting,
+      waiting,
+      { ...USING, reading: true },
+      anyCard,
+    )
+    expect(refreshing).toEqual({ snapshot: waiting, read: waiting, following: "refresh" })
     const reread = toReview(waiting, 2)
-    const landed = nextHold(refreshing, reread, USING, anyCard)
-    expect(landed).toEqual({ snapshot: reread, following: false })
+    const landed = nextHold(refreshing, reread, reread, USING, anyCard)
+    expect(landed).toEqual({ snapshot: reread, read: reread, following: false })
     const later = toReview(reread, 4)
-    const after = nextHold(landed, later, USING, anyCard)
+    const after = nextHold(landed, later, later, USING, anyCard)
     expect(find(shownBy(after, later), 4)?.column).toBe("done")
   })
 
   it("lands what waits when Refresh starts no read", () => {
     const waiting = toReview(held, 1)
-    const holding = nextHold(nextHold(NO_HOLD, held, USING, anyCard), waiting, USING, anyCard)
-    expect(nextHold(landHold(holding), waiting, USING, anyCard)).toEqual({
+    const holding = nextHold(
+      nextHold(NO_HOLD, held, held, USING, anyCard),
+      waiting,
+      waiting,
+      USING,
+      anyCard,
+    )
+    expect(nextHold(landHold(holding), waiting, waiting, USING, anyCard)).toEqual({
       snapshot: waiting,
+      read: waiting,
       following: false,
     })
   })
 
+  it("keeps the read its held cards came from until it shows the live board", () => {
+    const began = nextHold(NO_HOLD, held, held, USING, anyCard)
+    expect(began.read).toBe(held)
+    const waiting = toReview(held, 1)
+    const holding = nextHold(began, waiting, waiting, USING, anyCard)
+    expect(holding.snapshot).not.toBe(waiting)
+    expect(shownThrough(holding, waiting, waiting).read).toBe(held)
+    const renamed = change(held, 2, { title: "Renamed" })
+    const same = nextHold(holding, renamed, renamed, USING, anyCard)
+    expect(shownThrough(same, renamed, renamed)).toEqual({ board: renamed, read: renamed })
+    const ended = nextHold(holding, waiting, waiting, IDLE, anyCard)
+    expect(shownThrough(ended, waiting, waiting)).toEqual({ board: waiting, read: waiting })
+  })
+
   it("keeps a write's following as the write's when Refresh lands it", () => {
-    const writing = nextHold(NO_HOLD, held, { ...USING, writing: true }, anyCard)
+    const writing = nextHold(NO_HOLD, held, held, { ...USING, writing: true }, anyCard)
     expect(landHold(writing).following).toBe("write")
   })
 
   it("judges a card by the content it last showed with, so the person's search finds it", () => {
-    const began = nextHold(NO_HOLD, held, USING, anyCard)
+    const began = nextHold(NO_HOLD, held, held, USING, anyCard)
     const live = change(toReview(held, 4), 1, { title: "Renamed" })
-    const holding = nextHold(began, live, USING, anyCard)
+    const holding = nextHold(began, live, live, USING, anyCard)
     const search = filtered({ text: "renamed" })
-    const searched = nextHold(holding, live, USING, search)
+    const searched = nextHold(holding, live, live, USING, search)
     const shown = shownBy(searched, live)
     expect(shown.cards.filter(search(shown)).map((each) => each.title)).toEqual(["Renamed"])
   })
@@ -450,7 +491,7 @@ const read = (
   activity: BoardActivity = IDLE,
   fetched = true,
 ): Step => {
-  const next = nextHold(hold, live, activity, anyCard)
+  const next = nextHold(hold, live, live, activity, anyCard)
   return {
     hold: next,
     seen: nextSeen(

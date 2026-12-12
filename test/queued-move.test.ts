@@ -1400,6 +1400,7 @@ describe("the ranks a projection gives", () => {
       nextHold(
         NO_HOLD,
         client.views().boards.get(api),
+        client.queryClient.getQueryData<Board>(boardQueryKey("acme", api)),
         {
           using: true,
           writing: true,
@@ -1407,7 +1408,7 @@ describe("the ranks a projection gives", () => {
         },
         () => () => true,
       ),
-    ).toEqual({ snapshot: null, following: "write" })
+    ).toEqual({ snapshot: null, read: undefined, following: "write" })
 
     const ended = await client.settle()
     const undos = ended.flatMap((result) => {
