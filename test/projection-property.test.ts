@@ -626,8 +626,8 @@ const CLOSE_SEEDS = [
   ...Array.from({ length: 16 }, (_, index) => index * 5003 + 97),
   // A move of an issue of the active sprint into Done waits before its close, which finishes it.
   2139899098,
-  // Someone else moves an issue, and the close's answer brings its plan while a new issue at the
-  // top of its column waits, which shows beside it as the server has it.
+  // Someone else moves an issue, and the close's answer brings its plan while a new issue waits
+  // that the server ranks next to it in the organization's one order, on another board.
   198425782,
 ]
 
@@ -1323,6 +1323,99 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /**
+   * The issues of the writes on their way whose place rests on the issues `brought`, which someone
+   * else changed and the answer of a write of the member's brought as the server has them: a write
+   * dropped beside one of them, or beside such a write; a move or new issue to an end of the column
+   * that holds one of them on its board, by the board's cards or its plan's, and a placement to an
+   * end of the list of its plan that holds one, as the pages showed them before the event (`was`)
+   * or show them now (`now`); and an estimate that gives its issue a plan in a list that holds
+   * one; and a write that ranks its issue next to one of them, or next to such a write, in the
+   * organization's one order of plans. The server finds each such place among those issues as it
+   * has them, so these issues may take another place in their lists, but stay in the same ones.
+   */
+  const restOnBrought = (brought: ReadonlyArray<string>, was: OrgViews, now: OrgViews) => {
+    const keys = new Set<string>()
+    if (brought.length === 0) return keys
+    const isBrought = (key: string) => brought.includes(key)
+    const inColumn = (board: string, column: string) =>
+      [was, now].some((views) =>
+        [...(views.boards.get(board)?.cards ?? []), ...(views.plans.get(board)?.items ?? [])].some(
+          (card) => isBrought(card.key) && card.column === column,
+        ),
+      )
+    const inPlanList = (board: string, sprint: number | null) =>
+      [was, now].some((views) => {
+        const plan = views.plans.get(board)
+        return plan !== undefined && planList(plan, sprint).some(isBrought)
+      })
+    const sharesList = (key: string) =>
+      [was, now].some((views) =>
+        [...sequences(views).values()].some((list) => list.includes(key) && list.some(isBrought)),
+      )
+    for (const write of queuedWrites()) {
+      const key = saved.get(writtenKey(write)) ?? writtenKey(write)
+      const target =
+        write._tag === "Move"
+          ? write.cardMove.target
+          : write._tag === "Place"
+            ? write.placement.target
+            : null
+      const beside =
+        target?._tag === "Between" ? [target.afterKey, target.beforeKey] : ([] as const)
+      const atEnd =
+        write._tag === "Points"
+          ? write.fromNew && sharesList(key)
+          : endOf(write) === undefined
+            ? false
+            : write._tag === "Create"
+              ? inColumn(write.board, write.column)
+              : write._tag === "Move"
+                ? inColumn(write.board, write.cardMove.toColumn)
+                : inPlanList(write.board, write.placement.toSprint)
+      const besideOne = beside.some((each) => {
+        const neighbour = each === null ? null : (saved.get(each) ?? each)
+        return neighbour !== null && (isBrought(neighbour) || keys.has(neighbour))
+      })
+      if (atEnd || besideOne) keys.add(key)
+    }
+    // The server ranks a write between the plans next to its place in the organization's one
+    // order, whatever their lists (`placementRank`), so the writes next to a brought issue there,
+    // or next to such a write, rest on it too.
+    const ranking = queuedWrites()
+      .filter((write) => write._tag !== "Points" || write.fromNew)
+      .map((write) => saved.get(writtenKey(write)) ?? writtenKey(write))
+    const orders = [was, now].map((views) =>
+      [...views.boards.values()]
+        .flatMap((board) => board.cards)
+        .concat([...views.plans.values()].flatMap((plan) => plan.items))
+        .flatMap((card) =>
+          card.plan === null
+            ? []
+            : [{ key: saved.get(card.key) ?? card.key, rank: card.plan.rank }],
+        )
+        .sort(compareRanks),
+    )
+    const nextTo = (key: string, marked: (other: string) => boolean) =>
+      orders.some((order) =>
+        order.some((each, at) => {
+          if (each.key !== key) return false
+          const below = order.slice(0, at).findLast((other) => other.key !== key)
+          const above = order.slice(at + 1).find((other) => other.key !== key)
+          return [below, above].some((other) => other !== undefined && marked(other.key))
+        }),
+      )
+    for (let grew = true; grew; ) {
+      grew = false
+      for (const key of ranking) {
+        if (keys.has(key) || !nextTo(key, (other) => isBrought(other) || keys.has(other))) continue
+        keys.add(key)
+        grew = true
+      }
+    }
+    return keys
+  }
+
+  /**
    * The issues an event may move besides `except`: those someone else changed that no read has
    * brought; those a read showed gone, which show again as an older read has them once the pages
    * let go of that read, as with a deleted board, until a read shows where they went; those whose
@@ -1330,13 +1423,15 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * read held as the event began, which the pages show as an older read has them until a read
    * brings that change again (`forgottenIn`); and those of writes on a deleted board. The writes
    * ranked at an end among the issues whose facts the pages let go of may take another place in
-   * their lists, but stay in them (`reordered`, `rankedAtEnds`).
+   * their lists, but stay in them (`reordered`, `rankedAtEnds`), and so may those in `resting`,
+   * the writes whose place rests on what the answer of the event's write brought (`restOnBrought`).
    */
   const mayMove = (
     except: ReadonlySet<string>,
     factsBefore: ReadonlyMap<string, ReadonlySet<string>>,
     before: Sequences,
     after: Sequences,
+    resting: ReadonlySet<string> = new Set(),
   ) => {
     const forgotten = forgottenSince(factsBefore)
     return {
@@ -1348,7 +1443,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         ...forgottenIn(factsBefore),
         ...onDeletedBoards(),
       ]),
-      reordered: rankedAtEnds(forgotten, before, after),
+      reordered: new Set([...rankedAtEnds(forgotten, before, after), ...resting]),
     }
   }
 
@@ -2049,17 +2144,16 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       write._tag === "SprintClose" ? settled.status === "fulfilled" : !endsSprint(write)
     if (write._tag === "SprintClose" && judged && !unknown) count("sprint closed")
     // A close's answer brings the plans of the issues it moved as the server has them, so, as a
-    // read does (`brought`), it may bring what someone else changed, and every write on its way
-    // may then show where the server will put it: beside such an issue, or at an end it is now.
-    const broughtForeign =
-      settled.status === "fulfilled" &&
-      write._tag === "SprintClose" &&
-      (settled.value as CloseSprintResult).moved.some((issue) => foreign.has(issue.key))
+    // read does, it may bring what someone else changed; a write on its way beside such an issue,
+    // or at an end of a list that holds it, then shows where the server will put it (`mayMove`).
+    const brought =
+      settled.status === "fulfilled" && write._tag === "SprintClose"
+        ? (settled.value as CloseSprintResult).moved.flatMap((issue) =>
+            foreign.has(issue.key) ? [issue.key] : [],
+          )
+        : []
     if (!judged || unknown) return { settled, except: null }
-    return {
-      settled,
-      except: new Set(broughtForeign ? queuedWrites().map(writtenKey) : []),
-    }
+    return { settled, except: new Set<string>(), brought }
   }
 
   /**
@@ -3039,6 +3133,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     if (forced !== undefined) followBoard = null
     const roll = forced ?? random(ROLLS[rolls])
     let except: ReadonlySet<string> | null = new Set()
+    /** The issues someone else changed that the answer of the write that ended brought. */
+    let answerBrought: ReadonlyArray<string> = []
     const moved = (key: string | undefined, kind: EventKind) => {
       if (key === undefined) return
       count(kind)
@@ -3232,7 +3328,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
               ? ([undefined, undefined, undefined, "gateway", "lose", "lose"] as const)[random(6)]
               : undefined
         const held = lostHow === undefined && (how ?? "step") === "step" && holdsAnswer(write)
-        except = (await endTurn(lostHow ?? how ?? "step")).except
+        const turn = await endTurn(lostHow ?? how ?? "step")
+        except = turn.except
+        answerBrought = "brought" in turn ? turn.brought : []
         holdAnswer = null
         if (held) except = null
         // The member then waits, offline, longer than TanStack Query keeps a write that ended.
@@ -3385,7 +3483,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       expectUnchanged(
         before,
         shown,
-        mayMove(except, factsBefore, before, shown),
+        mayMove(
+          except,
+          factsBefore,
+          before,
+          shown,
+          restOnBrought(answerBrought, shownBefore, after),
+        ),
         saved,
         `event ${event}`,
         settingsChanged,
@@ -3399,21 +3503,25 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   // The member goes online for good: every write goes in turn.
   while (client.queued().length > 0) {
     event += 1
-    const before = sequences(client.views())
+    const shownBefore = client.views()
+    const before = sequences(shownBefore)
     const factsBefore = heldFacts()
     const next = client.queued()[0]
     const held = holdsAnswer(next !== undefined && "_tag" in next ? next : undefined)
-    const { except } = await endTurn("step")
+    const turn = await endTurn("step")
+    const { except } = turn
     holdAnswer = null
     expectAgreement(client.views(), `event ${event}`)
     expectKnownNeighbours(`event ${event}`)
     noteForgotten()
     if (except !== null && !held) {
-      const shown = sequences(client.views())
+      const after = client.views()
+      const shown = sequences(after)
+      const resting = restOnBrought("brought" in turn ? turn.brought : [], shownBefore, after)
       expectUnchanged(
         before,
         shown,
-        mayMove(except, factsBefore, before, shown),
+        mayMove(except, factsBefore, before, shown, resting),
         saved,
         `event ${event}`,
         settingsChanged,
