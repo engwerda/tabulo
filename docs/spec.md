@@ -694,12 +694,14 @@ server refuses it, as below. An estimate
 the server refused says so and that the issue keeps the estimate it had, or stays New. One that
 failed any other way may have been saved, and the boards and plans that list the issue read
 themselves again before the page says anything: when the newest plan of the issue the page was then
-ever answered, by its repository id and number, has those points and was written since the member
-saw it, the estimate was saved, and the page says so. Otherwise its
-notice says it could not be confirmed, and "Refreshing the plan…" while the plan reads itself again,
-and it closes once a read of a plan shows the issue with those points. Neither offers Retry:
-the server refuses a refused estimate again, and one sent again after a save could undo another
-member's estimate since. A failed estimate says nothing while a later estimate of the same issue is
+ever answered, by its repository id and number, has those points and a higher revision than the
+newest the server had answered when the estimate was sent, once the member's writes before it
+ended, the estimate was saved, and the page says so. Where the page showed the issue meanwhile
+counts for nothing, as when it showed a placement ahead of the estimate that the server then
+refused. Otherwise its notice says it could not be confirmed, and "Refreshing the plan…" while the
+plan reads itself again, and it closes once a read of a plan shows the issue with those points.
+Neither offers Retry: the server refuses a refused estimate again, and one sent again after a save
+could undo another member's estimate since. A failed estimate says nothing while a later estimate of the same issue is
 on its way, and a stored estimate takes back every earlier notice that one failed.
 After a 409 the page reads the plan again and says so, and it never sends a refused placement again
 by itself, because the same placement can answer 409 again. A refused placement says nothing while a

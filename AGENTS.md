@@ -306,7 +306,8 @@ major version.
   `test/org-client.ts`, keeps each estimate's news and failed notice by the issue's identity, since
   an estimate may end after its page is gone. A saved estimate of the issue closes its notice. A
   lost one is saved before its notice when the newest plan (`known`) has its points and is later
-  (`estimatedAsRead`), and after when a plan read shows them (`readPlansInto`).
+  than the one known when it was sent (`estimatedAsRead`), and after when a plan read shows them
+  (`readPlansInto`).
 - `PickedIssue` in `src/client/plan/plan-view.ts` is the issue the member picked up: a drag keeps
   it from its start, and a row's menu and a preview's pickers from their opening. `pickedAs` in
   `src/client/board/writes.ts` finds it by key and identity; a placement (`planPlacement`) or

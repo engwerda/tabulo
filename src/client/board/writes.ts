@@ -779,11 +779,6 @@ export type PointsWrite = {
   readonly points: number | null
   /** Whether the member saw the issue without a plan, so the estimate puts it in the backlog. */
   readonly fromNew: boolean
-  /**
-   * The revision of the plan the member saw (`CardPlan.revision`), 0 without one: a read of a later
-   * one with the estimate's points shows it saved (`estimatedAsRead`).
-   */
-  readonly revision: number
 }
 
 /** What an estimate names: the issue as the member saw it, and its points. */
@@ -805,7 +800,6 @@ export const itemEstimate = (
   repoId: item.repoId,
   points,
   fromNew: item.plan === null,
-  revision: item.plan?.revision ?? 0,
 })
 
 /** The estimate a member makes, which goes in the organization's queue. */

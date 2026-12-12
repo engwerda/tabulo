@@ -360,7 +360,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const estimate = useMutation({
     // In the one queue with the board's moves and the page's placements: an estimate of a New
     // issue puts it in the backlog, and a placement beside it may follow.
-    ...pointsWrites(queryClient, org, setPoints, { board: fetchBoard, plan: fetchPlan }),
+    ...pointsWrites(queryClient, org, setPoints, { board: fetchBoard, plan: fetchPlan }, estimates),
     onSuccess: (result, write) => {
       storePlan(queryClient, org, result)
       estimates.saved(write, pendingWrites(queryClient, org))

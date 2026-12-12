@@ -90,6 +90,8 @@ const pointsOf = (plan: ShownPlan | undefined) =>
 
 const fulfilled = { status: "fulfilled" }
 
+const BOTTOM = { _tag: "End", end: "bottom" } as const
+
 describe("an estimate on its way", () => {
   it("shows a New issue last in the backlog and in its column at once, where the server puts it", async () => {
     const client = await session([1, 2])
@@ -559,6 +561,36 @@ describe("the notice and news of an estimate whose answer was lost", () => {
     expect(client.estimateNotice(write)).toBeUndefined()
     const news = client.estimateNews().get(identityKey("acme", write))
     expect(estimateSaid(news, 3)).toBe("3 points saved")
+  })
+
+  it("raises no notice when a placement of the issue ahead of it was refused and the read after it shows its points", async () => {
+    const { post, forgejo, cookies } = await planSession()
+    const a = await addSprint(post, { name: "Sprint A" })
+    expect((await post("/api/plan/place", sprintPlacement("api", 1, null))).status).toBe(200)
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const view = { kind: "plan", board: "default" } as const
+    await client.open(view)
+    await client.landAll()
+    // grace deletes Sprint A after ada's page read the plan. ada places api#1 in A, and sets 5
+    // points while the placement waits, when the page shows the plan the placement would give it.
+    const deleted = { org: "acme", sprint: a.id, version: a.version }
+    expect((await post("/api/sprints/delete", deleted, cookies.grace)).status).toBe(200)
+    client.place("default", { key: "acme/api#1", toSprint: a.id, target: BOTTOM })
+    const write = client.estimate("default", "acme/api#1", 5)
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "sprint_not_found" },
+    })
+    // The server saves the estimate, whose answer is lost; the read after it shows its points at the
+    // revision the estimate gave the plan, which the refused placement did not raise.
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+
+    expect(client.estimateNotice(write)).toBeUndefined()
+    const news = client.estimateNews().get(identityKey("acme", write))
+    expect(estimateSaid(news, 5)).toBe("5 points saved")
+    expect(pointsOf(client.views().plans.get("default"))).toMatchObject({ "api#1": 5 })
+    client.close(view)
   })
 
   it("keeps the notice when the newest plan the page has is from before it, with its points", async () => {

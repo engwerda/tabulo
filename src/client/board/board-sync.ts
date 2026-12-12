@@ -858,25 +858,29 @@ export const placeWrites = (
  * read from a cache (`sentEstimate`). It names no neighbour, so nothing refuses it before it goes.
  * Its answer is stored (`storePlan`, in the page's `onSuccess`) before the write queued behind it
  * starts. One that may have been saved is read again with `reads` before the write queued behind
- * it starts (`readAgainUnlessNotSaved`).
+ * it starts (`readAgainUnlessNotSaved`). As it goes, `notices` learn the revision of the newest plan
+ * of its issue the server answered, which a read after a lost answer must pass to show it saved.
  */
 export const pointsWrites = (
   queryClient: QueryClient,
   org: string,
   send: (request: SetPointsRequest) => Promise<PlanResult>,
   reads: BoardReads,
+  notices: { readonly sent: (write: PointsWrite, revision: number) => void },
 ) => ({
   mutationKey: [...boardWriteKey(org), "points"],
   scope: placeScope(org),
   ...KEPT_WRITES,
-  mutationFn: (write: PointsWrite) =>
-    readAgainUnlessNotSaved(
+  mutationFn: (write: PointsWrite) => {
+    notices.sent(write, knownPlans(queryClient, org).get(identityOf(write))?.revision ?? 0)
+    return readAgainUnlessNotSaved(
       queryClient,
       org,
       reads,
       (card) => sameIssue(card, write),
       () => send(sentEstimate(write)),
-    ),
+    )
+  },
 })
 
 /**

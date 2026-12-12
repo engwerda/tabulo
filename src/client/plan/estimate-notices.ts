@@ -48,12 +48,20 @@ export const estimateSavedNotice = (
 
 /**
  * Whether `newest`, the newest plan the server answered of `write`'s issue, has its points and was
- * written since the member saw the issue (`PointsWrite.revision`), so the estimate was saved, or
- * someone else's of the same points since. A plan from before it, as a read kept from then has,
- * shows nothing.
+ * written since `sentOver`, the revision of the newest plan of the issue the server had answered
+ * when the estimate was sent, so the estimate was saved, or someone else's of the same points since.
+ * A plan from before it, as a read kept from then has, shows nothing; one the page only projected,
+ * of a write ahead of it that the server refused, is no plan the server answered.
  */
-export const estimatedAsRead = (write: PointsWrite, newest: CardPlan | undefined) =>
-  newest !== undefined && newest.points === write.points && newest.revision > write.revision
+export const estimatedAsRead = (
+  write: PointsWrite,
+  sentOver: number | undefined,
+  newest: CardPlan | undefined,
+) =>
+  newest !== undefined &&
+  sentOver !== undefined &&
+  newest.points === write.points &&
+  newest.revision > sentOver
 
 /**
  * The news of the member's estimates, which an issue's preview says to a screen reader
@@ -68,6 +76,7 @@ export const estimatedAsRead = (write: PointsWrite, newest: CardPlan | undefined
  */
 export const estimateNotices = <N>(dismiss: (notice: N) => void): EstimateNotices<N> => {
   let news: ReadonlyMap<IdentityKey, EstimateNews> = new Map()
+  const sentOver = new WeakMap<PointsWrite, number>()
   const shown = new Map<IdentityKey, N>()
   const listeners = new Set<() => void>()
   const changed = (next: ReadonlyMap<IdentityKey, EstimateNews>) => {
@@ -90,6 +99,9 @@ export const estimateNotices = <N>(dismiss: (notice: N) => void): EstimateNotice
       }
     },
     saving: (write) => tell(write, "saving"),
+    sent: (write, revision) => {
+      sentOver.set(write, revision)
+    },
     saved: (write, pending) => {
       closeKey(keyOf(write))
       if (!estimatedAgain(write, pending)) tell(write, "saved")
@@ -99,7 +111,7 @@ export const estimateNotices = <N>(dismiss: (notice: N) => void): EstimateNotice
       const outcome = failedRequestAs(error) === "unknown" ? "unknown" : "failed"
       // A read since it ended, as each that lists its issue reads itself again then, may show it
       // saved.
-      if (outcome === "unknown" && estimatedAsRead(write, newest)) {
+      if (outcome === "unknown" && estimatedAsRead(write, sentOver.get(write), newest)) {
         tell(write, "saved")
         return undefined
       }
@@ -134,6 +146,12 @@ export type EstimateNotices<N> = {
   /** The member made `write`, the latest estimate of its issue. */
   readonly saving: (write: Told) => void
   /**
+   * `write` goes to the server now, once the writes before it ended, and `revision` is the revision
+   * of the newest plan of its issue the server answered by then, 0 without one: a later one with
+   * its points shows it saved (`estimatedAsRead`).
+   */
+  readonly sent: (write: PointsWrite, revision: number) => void
+  /**
    * The server saved `write` while `pending` are on their way: the issue's notice closes, and its
    * news says so unless a later estimate of it is among them.
    */
@@ -142,8 +160,8 @@ export type EstimateNotices<N> = {
    * `write` failed with `error` while `pending` are on their way, and `newest` is the newest plan
    * of its issue the server answered once it ended (`keepNewestPlans`): its news says it was not
    * saved (`failed`), or could not be confirmed (`unknown`, `failedRequestAs`), which it answers for
-   * its notice, unless `newest` shows it saved (`estimatedAsRead`), as its news then says;
-   * undefined, and nothing said, when a later estimate of the issue is among them.
+   * its notice, unless `newest` shows it saved since it was `sent` (`estimatedAsRead`), as its news
+   * then says; undefined, and nothing said, when a later estimate of the issue is among them.
    */
   readonly failed: (
     write: PointsWrite,

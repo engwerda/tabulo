@@ -446,7 +446,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     },
   }
   const estimates = {
-    ...pointsWrites(queryClient, org, sending("/api/plan/points", PlanResult), reads),
+    ...pointsWrites(queryClient, org, sending("/api/plan/points", PlanResult), reads, estimateNews),
     onSuccess: (result: PlanResult, write: PointsWrite) => {
       storePlan(queryClient, org, result)
       estimateNews.saved(write, pendingWrites(queryClient, org))
