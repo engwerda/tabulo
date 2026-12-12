@@ -353,8 +353,11 @@ the board.
   close or deletion of the sprint made before it, or a read since, takes the sprint off the board.
   When the sprint closed, was deleted, or holds 200 issues when the server creates the issue, the
   issue gets a backlog plan at the same place, and its notice says it is in the backlog. The card
-  panel shows the card's sprint and estimate as the Plan page's preview does, and sets them there
-  once the board's plan, which the page reads while a panel is open, lists the card. A card the
+  panel shows and sets the issue's sprint and estimate as the board's plan, which the page reads
+  while a panel is open, lists the issue now, whatever a held board shows; until then it shows them
+  as the board read them, and a sprint no read names as unavailable, never none. An issue in another
+  board's sprint shows that sprint, by name and board when a read names them, and only that board's
+  Plan page, which the panel links to, moves it; its estimate stays the panel's to set. A card the
   member moves out of the sprint leaves the sprint's view at once, as the member's own writes show;
   the panel stays open on it and says it is not in the sprint. A change by someone else that takes
   a card into or out of the sprint, or starts, closes, or deletes it, waits while the member uses

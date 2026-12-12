@@ -3,6 +3,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useSearchParams } from "wouter"
 import {
   type BoardCard,
+  type BoardSprintList,
   type CardUpdateResult,
   DEFAULT_BOARD_ID,
   DEFAULT_BOARD_NAME,
@@ -25,14 +26,7 @@ import { copyIssueLink } from "../issue/copy-link.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
 import { PlanProperties } from "../plan/PlanProperties.tsx"
-import {
-  estimateSaid,
-  localDay,
-  planLists,
-  planPageReads,
-  sprintHints,
-  sprintLists,
-} from "../plan/plan-view.ts"
+import { estimateSaid, localDay, planPageReads, sprintHints } from "../plan/plan-view.ts"
 import { usePlanWrites } from "../plan/use-plan-writes.tsx"
 import { ORGS, OrgSwitcher } from "../scope/OrgPicker.tsx"
 import { forgetBoard, rememberBoard } from "../scope/remembered.ts"
@@ -81,6 +75,7 @@ import {
   boardQueryKey,
   boardWriteKey,
   type CardMove,
+  everyBoardQueryKey,
   FILTER_PARAMS,
   isAnswered,
   isFiltered,
@@ -100,7 +95,7 @@ import {
 } from "./board-view.ts"
 import { CardPanel } from "./CardPanel.tsx"
 import { moveToast } from "./card-notices.tsx"
-import { cardPlan } from "./card-plan.ts"
+import { cardPlan, readNames } from "./card-plan.ts"
 import { aboutCard, movedNotice, moveFailedNotice } from "./move-notices.ts"
 import {
   BoardNotFound,
@@ -704,20 +699,20 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   /**
    * The open card's sprint and estimate, which a member sets once the board's plan lists the card;
    * the panel shows and writes them from the issue as the plan lists it now, whatever a held board
-   * shows (`cardPlan`). Until then they show as the board knows them: its active sprint, and the
-   * points.
+   * shows (`cardPlan`). Until then they show as the board knows them, and a sprint the plan does
+   * not list as the page's reads name it.
    */
   const planRows = (card: BoardCard) => {
     const shown = views.plans.get(boardId)
-    const { issue, listed, sprint, points, fresh } = cardPlan(shown, card)
-    const active = data?.sprint ?? null
-    const inActive = active !== null && sprint === active.id
-    const sprints =
-      shown !== undefined
-        ? sprintLists(planLists(shown)).map((each) => each.sprint)
-        : inActive
-          ? [active]
-          : []
+    const histories = queryClient
+      .getQueriesData<BoardSprintList>({ queryKey: [...everyBoardQueryKey(org), "history"] })
+      .flatMap(([, history]) => (history === undefined ? [] : [history]))
+    const { issue, listed, sprint, sprints, points, fresh } = cardPlan(shown, card, {
+      org,
+      board: boardId,
+      active: data?.sprint ?? null,
+      ...readNames(views, histories, boards.data?.boards ?? []),
+    })
     const arrange = data?.viewerCanArrange === true && issue.readOnlyReason === null && listed
     return (
       <PlanProperties
@@ -731,7 +726,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         estimating={queued.some((write) => write._tag === "Points" && sameIssue(write, issue))}
         said={estimateSaid(planWrites.news.get(identityKey(data?.org ?? org, issue)), points)}
         onEstimate={planWrites.estimateItem}
-        sprint={shown !== undefined || inActive ? sprint : null}
+        sprint={sprint}
         sprints={sprints}
         sprintHints={sprintHints(sprints, today)}
         movable={arrange && issue.state === "open"}

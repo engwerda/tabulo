@@ -228,7 +228,7 @@ export const PlanPanel = ({
             estimating={estimating}
             said={estimateSaid}
             onEstimate={onEstimate}
-            sprint={listSprint(preview.list)}
+            sprint={{ _tag: "Board", id: listSprint(preview.list) }}
             sprints={sprints}
             sprintHints={sprintHints(sprints, today)}
             // A plan places open issues; a sprint's closed ones stay in it as done.
