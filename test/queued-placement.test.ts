@@ -2524,6 +2524,69 @@ describe("a placement of an issue picked up before another issue took its name",
       client.close(view)
     },
   )
+
+  it.each(["points", "sprint"] as const)(
+    "sends nothing from the %s picker of a preview whose issue the plan no longer lists, and says so",
+    async (picker) => {
+      const { client, a, forgejo, view, shown, opened, plans } = await pickerOpen(false)
+      forgejo.repo("acme", "web").issuesHiddenFrom = ["ada"]
+      await client.refresh(view)
+      await client.landAll()
+      expect(shown()?.items.some((item) => item.key === "acme/web#9")).toBe(false)
+      const before = await plans()
+      const sent = client.sent.length
+
+      if (picker === "points") {
+        expect(() => client.estimate("default", "acme/web#9", 5, opened)).toThrow(
+          "as another issue",
+        )
+      } else {
+        const placement = { key: "acme/web#9", toSprint: a.id, target: BOTTOM }
+        expect(() => client.place("default", placement, opened)).toThrow("does not fit")
+      }
+
+      expect(client.sent.length).toBe(sent)
+      expect(await plans()).toEqual(before)
+      const plan = shown()
+      if (plan === undefined) throw new Error("the plan is not cached")
+      expect(missedAs(plan, opened)).toBe("gone")
+      const notice = (picker === "points" ? notEstimatedNotice : didNotMoveNotice)(opened, "gone")
+      expect(notice).toEqual({
+        tone: "warning",
+        title: {
+          before: picker === "points" ? "The estimate of " : "",
+          issue: { repo: "web", number: 9 },
+          after: picker === "points" ? " was not saved" : " did not move",
+        },
+        detail: "It is no longer in this plan, so nothing was saved.",
+      })
+      client.close(view)
+    },
+  )
+
+  it("sends nothing for a drop beside an issue the plan no longer lists, and says the issues around it changed", async () => {
+    const { client, view, shown, opened, plans } = await pickerOpen(false)
+    const before = await plans()
+    const sent = client.sent.length
+    // Ada drops web#9 below next#99, which the plan does not list.
+    const placement = {
+      key: "acme/web#9",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/next#99", beforeKey: null },
+    } as const
+    expect(() => client.place("default", placement, opened)).toThrow("does not fit")
+
+    expect(client.sent.length).toBe(sent)
+    expect(await plans()).toEqual(before)
+    const plan = shown()
+    if (plan === undefined) throw new Error("the plan is not cached")
+    // The plan still lists the issue Ada picked up, so the page tells her of its neighbours.
+    expect(pickedAs(plan, opened)).toBeDefined()
+    expect(didNotMoveNotice(opened, "around").detail).toBe(
+      "The issues around the place you chose changed before it was saved.",
+    )
+    client.close(view)
+  })
 })
 
 describe("the Sprint picker of a preview open across a refresh that planned its issue", () => {
