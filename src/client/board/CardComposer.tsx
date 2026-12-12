@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from "react"
-import { ChevronDownIcon, RepoIcon } from "../ui/icons.tsx"
+import { ChevronDownIcon, ClockIcon, RepoIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
 
 type CardComposerProps = {
@@ -12,6 +12,8 @@ type CardComposerProps = {
    */
   readonly repo: string | undefined
   readonly onRepoChange: (repo: string) => void
+  /** The name of the sprint the new issue joins, or null when it goes to the backlog. */
+  readonly sprint: string | null
   /** The title typed, which the board keeps while the tab is open. */
   readonly title: string
   readonly onTitleChange: (title: string) => void
@@ -33,6 +35,7 @@ export const CardComposer = ({
   repos,
   repo,
   onRepoChange,
+  sprint,
   title,
   onTitleChange,
   sending,
@@ -79,6 +82,7 @@ export const CardComposer = ({
     >
       <label className="sr-only" htmlFor={`${repoId}-title`}>
         Title of the new issue in {columnTitle}
+        {sprint === null ? "" : `, which joins ${sprint}`}
       </label>
       <textarea
         id={`${repoId}-title`}
@@ -136,6 +140,16 @@ export const CardComposer = ({
           <span className="flex min-w-0 items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400">
             <RepoIcon className="size-3.5" />
             <span className="truncate">{repo}</span>
+          </span>
+        )}
+        {sprint !== null && (
+          <span
+            aria-hidden
+            title={`The new issue joins ${sprint}`}
+            className="flex min-w-0 items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400"
+          >
+            <ClockIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span className="truncate">Joins {sprint}</span>
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">

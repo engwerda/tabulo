@@ -47,12 +47,14 @@ import {
   writingBoards,
 } from "../src/client/board/board-sync.ts"
 import {
+  type BoardFilters,
   boardQueryKey,
   type CardDrop,
   type CardMove,
   cardLanding,
   isAnswered,
   type ShownCard,
+  shownSprint,
 } from "../src/client/board/board-view.ts"
 import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
 import { identityOf } from "../src/client/board/projection.ts"
@@ -819,13 +821,17 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     )
   }
 
-  /** A new issue made with the composer of a column on `board` as it shows now. */
+  /**
+   * A new issue made with the composer of a column on `board` as it shows now, which joins the
+   * sprint the board shows (`shownSprint`) unless the address shows all issues (`sprint`).
+   */
   const create = (
     board: string,
     issue: { readonly repo: string; readonly title: string; readonly column: string },
+    sprint: BoardFilters["sprint"] = null,
   ): CreateWrite => {
-    shownBoard(board)
-    return enqueue(creates, madeCreate({ org, board }, issue, MADE_AT))
+    const joins = shownSprint(shownBoard(board), sprint)?.id ?? null
+    return enqueue(creates, madeCreate({ org, board }, { ...issue, sprint: joins }, MADE_AT))
   }
 
   const turn = () => {

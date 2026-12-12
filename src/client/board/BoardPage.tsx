@@ -20,6 +20,7 @@ import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
+import { localDay } from "../plan/plan-view.ts"
 import { ORGS, OrgSwitcher } from "../scope/OrgPicker.tsx"
 import { forgetBoard, rememberBoard } from "../scope/remembered.ts"
 import {
@@ -40,6 +41,7 @@ import type { CardActions } from "./BoardCardView.tsx"
 import { BoardColumns } from "./BoardColumns.tsx"
 import { BoardFiltersBar } from "./BoardFiltersBar.tsx"
 import { BoardSettingsDialog, type SettingsMode } from "./BoardSettingsDialog.tsx"
+import { BoardSprint } from "./BoardSprint.tsx"
 import { BoardSwitcher, useBoardList } from "./BoardSwitcher.tsx"
 import { boardCommands } from "./board-commands.ts"
 import {
@@ -62,6 +64,7 @@ import {
   writingBoards,
 } from "./board-sync.ts"
 import {
+  ALL_ISSUES,
   boardQueryKey,
   boardWriteKey,
   type CardMove,
@@ -72,11 +75,14 @@ import {
   matchesFilters,
   panelCards,
   readFilters,
+  type ShownBoard,
   type ShownCard,
   sameKeys,
   settingsMutationKey,
+  shownSprint,
   unloadedColumns,
   withFilter,
+  withoutFilters,
 } from "./board-view.ts"
 import { CardPanel } from "./CardPanel.tsx"
 import { moveToast } from "./card-notices.tsx"
@@ -274,13 +280,16 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // the server's answer, so a save that fails leaves nothing to put back.
   const { views, writes: queued } = useOrgViews(org)
   const live = views.boards.get(boardId)
-  const visible = (card: ShownCard) => matchesFilters(card, boardFilters, viewer.login)
+  // The filters on a board: its active sprint's cards alone unless the address asks for all.
+  const visibleOn = (shown: ShownBoard | undefined) => (card: ShownCard) =>
+    matchesFilters(card, boardFilters, viewer.login, shown?.sprint?.id ?? null)
   // Judged on the live board: a held board keeps showing a column that a settings save hid, and
   // with it the composer, which would hold the board for good.
   const composerShown =
     composing !== null && live?.columns.some((column) => column.key === composing) === true
   const {
     shown: data,
+    visible,
     waiting,
     announcement,
     land,
@@ -293,7 +302,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       // A failed read counts as fetched in TanStack Query, but shows nothing new.
       fetched: board.isFetchedAfterMount && !board.isError,
     },
-    visible,
+    visibleOn,
   )
   const shownBoard = useRef(data)
   shownBoard.current = data
@@ -840,19 +849,17 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       },
     })
   }
-  const clearFilters = () =>
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        for (const param of Object.values(FILTER_PARAMS)) next.delete(param)
-        return next
-      },
-      { replace: true },
-    )
+  const clearFilters = () => setParams((current) => withoutFilters(current), { replace: true })
 
   const failures = data?.failedRepos ?? []
   const failureId = failures.map((failure) => `${failure.repo}:${failure.message}`).join("|")
   const filtered = isFiltered(boardFilters)
+  // The sprint the board shows the issues of, which a new issue joins; null while it shows all.
+  const sprint = data === undefined ? null : shownSprint(data, filters.sprint)
+  const sprintEmpty =
+    sprint !== null && data?.cards.some((card) => card.plan?.sprint === sprint.id) === false
+  const showAll = (all: boolean) =>
+    setParams((current) => withFilter(current, "sprint", all ? [ALL_ISSUES] : []))
   const shownCount = data === undefined ? 0 : data.cards.filter(visible).length
   const onlyDefaultColumns = data?.allColumns.every((column) => column._tag !== "Status")
   const noMatches = filtered && shownCount === 0 && data !== undefined && data.cards.length > 0
@@ -864,6 +871,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           canCreate,
           filteredOut: noMatches,
           repos: creatableRepos,
+          sprint,
           pending: queued,
           offlineNotice,
           openCard: openPanel,
@@ -1041,6 +1049,41 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           </p>
         </div>
 
+        {filtersShown && data.sprint !== null && (
+          <BoardSprint
+            sprint={data.sprint}
+            cards={data.cards}
+            today={localDay(now)}
+            all={sprint === null}
+            onShowAll={showAll}
+            className="mx-4 mb-3 sm:mx-6"
+          />
+        )}
+        {filtersShown && sprintEmpty && !filtered && (
+          <Notice className="mx-4 mb-3 sm:mx-6">
+            {data.sprint?.name} has no issues on this board yet. Add some on the{" "}
+            <a
+              href={boardViewHref("plan", org, boardId)}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+                event.preventDefault()
+                navigate(boardViewHref("plan", org, boardId))
+              }}
+              className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+            >
+              Plan page
+            </a>
+            , create one here, or{" "}
+            <button
+              type="button"
+              onClick={() => showAll(true)}
+              className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+            >
+              show all issues
+            </button>
+            .
+          </Notice>
+        )}
         {refreshFailed && (
           <ErrorNotice
             tone="warning"
@@ -1220,7 +1263,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                 saving={saving}
                 panelOpen={selectedCard !== undefined}
                 visible={visible}
-                filtered={filtered}
+                hidden={filtered ? "filters" : sprint !== null ? "sprint" : null}
                 viewer={viewer.login}
                 selectedKey={selectedCard?.key ?? null}
                 collapsed={collapsed}

@@ -1,7 +1,9 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
+import { boardQueryKey, isNewIssue } from "../src/client/board/board-view.ts"
 import type { Board, CreateCardResult, Sprint } from "../src/shared/api.ts"
 import type { createFakeForgejo, FakeForgejoFixtures } from "./fake-forgejo.ts"
+import { type OrgClient, orgClient } from "./org-client.ts"
 import {
   addSprint,
   clearPlanTables,
@@ -327,5 +329,150 @@ describe("POST /api/board/issues with a sprint", () => {
       .bind(PLAN_REPO_IDS.api, answer.card.number)
       .first<{ sprint_id: number }>()
     expect(row?.sprint_id).toBe(sprint.id)
+  })
+})
+
+/**
+ * A member's client of acme over a session whose default board has Sprint 1, started on 2026-10-18,
+ * holding api#1, which closed on 2026-10-20, before the Done window, and api#2 in the backlog. The
+ * client has read the board and its plan.
+ */
+const clientWithSprint = async () => {
+  const context = await session()
+  const { post, forgejo, call, cookies } = context
+  const planned = await addSprint(post, { startsOn: "2026-10-18", endsOn: "2026-11-14" })
+  await placeIn(post, "api", 1, planned.id)
+  await placeIn(post, "api", 2, null)
+  const sprint = await start(post, planned)
+  closeAt(forgejo, "api", 1, "2026-10-20T10:00:00Z")
+  const client = orgClient(call, cookies.ada)
+  await client.readBoard("default")
+  await client.readPlan("default")
+  return { ...context, sprint, client }
+}
+
+const shownBoard = (client: OrgClient) => {
+  const board = client.views().boards.get("default")
+  if (board === undefined) throw new Error("the default board is not cached")
+  return board
+}
+
+/** The cards of `column` on the default board as the client shows it, with each card's sprint. */
+const shownIn = (client: OrgClient, column: string) =>
+  shownBoard(client)
+    .cards.filter((card) => card.column === column)
+    .map((card) => [isNewIssue(card.key) ? card.title : card.key, card.plan?.sprint ?? null])
+
+/** The new issue on its way as the default board shows it, with its sprint. */
+const newIssueShown = (client: OrgClient) =>
+  shownIn(client, "todo").find(([name]) => name === "New")
+
+describe("the board's sprint on the client", () => {
+  it("shows the sprint's finished work in Done, as the board read it", async () => {
+    const { client, sprint } = await clientWithSprint()
+    expect(shownBoard(client).sprint?.id).toBe(sprint.id)
+    expect(shownIn(client, "done")).toEqual([
+      ["acme/api#1", sprint.id],
+      ["acme/api#3", null],
+    ])
+  })
+
+  it("puts a new issue made while the board shows the sprint in it at once, and sends the sprint", async () => {
+    const { client, sprint } = await clientWithSprint()
+    const write = client.create("default", { repo: "api", title: "New", column: "todo" })
+    expect(write.sprint).toBe(sprint.id)
+    expect(newIssueShown(client)).toEqual(["New", sprint.id])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ sprint: sprint.id })
+    const items = (await client.fetchPlan("default")).items
+    expect(items.find((item) => item.title === "New")?.plan?.sprint).toBe(sprint.id)
+  })
+
+  it("puts a new issue made while the board shows all issues in the backlog, and sends no sprint", async () => {
+    const { client } = await clientWithSprint()
+    const write = client.create("default", { repo: "api", title: "New", column: "todo" }, "all")
+    expect(write.sprint).toBeNull()
+    expect(newIssueShown(client)).toEqual(["New", null])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).not.toHaveProperty("sprint")
+  })
+
+  it("sends the sprint the new issue was made in, though a read shows it closed since, and shows the backlog the server puts it in", async () => {
+    const { client, sprint, post } = await clientWithSprint()
+    const write = client.create("default", { repo: "api", title: "New", column: "todo" })
+    // Someone else closes the sprint before the new issue's turn, which a read shows.
+    const closed = await post("/api/sprints/close", {
+      org: "acme",
+      sprint: sprint.id,
+      version: sprint.version,
+      rollover: null,
+    })
+    expect(closed.status).toBe(200)
+    await client.readBoard("default")
+    expect(shownBoard(client).sprint).toBeNull()
+    expect(newIssueShown(client)).toEqual(["New", null])
+
+    const settled = await client.step()
+    expect(settled).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ sprint: sprint.id })
+    expect(settled.status === "fulfilled" && settled.value).toMatchObject({
+      orderSaved: true,
+      planSaved: false,
+    })
+    expect(write.sprint).toBe(sprint.id)
+  })
+
+  it("puts a new issue made before a close on its way where the close moves it", async () => {
+    const { client, sprint } = await clientWithSprint()
+    client.create("default", { repo: "api", title: "New", column: "todo" })
+    client.changeSprint("default", sprint.id, { rollover: null })
+    expect(newIssueShown(client)).toEqual(["New", null])
+    expect(shownBoard(client).sprint).toBeNull()
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    const items = (await client.fetchPlan("default")).items
+    expect(items.find((item) => item.title === "New")?.plan?.sprint).toBeNull()
+  })
+
+  it("takes the board's sprint and its finished work before the Done window off once a close or deletion is on its way, and after", async () => {
+    for (const end of [{ rollover: null }, "SprintDelete"] as const) {
+      await clearPlanTables()
+      const { client, sprint } = await clientWithSprint()
+      client.changeSprint("default", sprint.id, end)
+      expect(shownBoard(client).sprint).toBeNull()
+      expect(shownIn(client, "done")).toEqual([["acme/api#3", null]])
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      // The answer's store takes them off the cached read, which the next read agrees with.
+      const cached = client.queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))
+      expect(cached?.sprint).toBeNull()
+      expect(cached && keysIn(cached, "done")).toEqual(["acme/api#3"])
+      expect(keysIn(await client.readBoard("default"), "done")).toEqual(["acme/api#3"])
+    }
+  })
+
+  it("shows a start on its way as the board's sprint, and stores the answer on the board's read", async () => {
+    const { post, call, cookies } = await session()
+    const planned = await addSprint(post, { startsOn: "2026-11-02", endsOn: "2026-11-15" })
+    await placeIn(post, "api", 1, planned.id)
+    const client = orgClient(call, cookies.ada)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    expect(shownBoard(client).sprint).toBeNull()
+
+    client.changeSprint("default", planned.id, "SprintStart")
+    expect(shownBoard(client)).toMatchObject({
+      sprint: { id: planned.id, state: "active", version: planned.version + 1 },
+      sprintSince: "2026-11-02T00:00:00.000Z",
+    })
+    // A new issue made after it joins it.
+    expect(client.create("default", { repo: "api", title: "New", column: "todo" }).sprint).toBe(
+      planned.id,
+    )
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    const cached = client.queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))
+    expect(cached?.sprint).toMatchObject({ id: planned.id, state: "active" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    const items = (await client.fetchPlan("default")).items
+    expect(items.find((item) => item.title === "New")?.plan?.sprint).toBe(planned.id)
   })
 })

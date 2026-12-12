@@ -68,8 +68,10 @@ import {
   savedBoardQueryKey,
   settingsMutationKey,
   showsCard,
+  withActiveSprint,
   withAnswers,
   withCardPlan,
+  withSprintEnded,
 } from "./board-view.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
@@ -409,7 +411,9 @@ export const storePlan = (queryClient: QueryClient, org: string, result: PlanRes
 
 /**
  * Shows a sprint as the server answered a write of it on every cached plan of its board: added,
- * or in place of the sprint with its id, in the order the server answers sprints in.
+ * or in place of the sprint with its id, in the order the server answers sprints in; and on its
+ * board's cached reads, which show it once it started and its changes while it is active
+ * (`withActiveSprint`).
  */
 export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprint) => {
   editEveryCached<Plan>(queryClient, { queryKey: planQueryKey(org, sprint.board) }, (plan) => ({
@@ -419,6 +423,9 @@ export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprin
     ),
     unlisted: { [sprint.id]: 0, ...plan.unlisted },
   }))
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
+    withActiveSprint(board, sprint),
+  )
   readAgainInFlight(queryClient, org)
 }
 
@@ -448,8 +455,10 @@ export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
  * issues it rolled over without naming them among those its plan leaves out (`unlisted`), on a plan
  * that lists the sprint at the version the close named, so read before it; one read since counts
  * them already. An
- * answer that was lost (undefined), once a read shows the write saved, names no issue. A saved
- * deletion or close changes the board's sprint history, which reads itself again.
+ * answer that was lost (undefined), once a read shows the write saved, names no issue. The board's
+ * cached reads show no active sprint then, nor its issues closed before the Done window
+ * (`withSprintEnded`). A saved deletion or close changes the board's sprint history, which reads
+ * itself again.
  */
 export const storeSprintEnded = (
   queryClient: QueryClient,
@@ -500,7 +509,10 @@ export const storeSprintEnded = (
   })
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => {
     const cards = board.cards.map(returned)
-    return cards.every((card, index) => card === board.cards[index]) ? board : { ...board, cards }
+    const answered = cards.every((card, index) => card === board.cards[index])
+      ? board
+      : { ...board, cards }
+    return withSprintEnded(answered, sprint)
   })
   readAgainInFlight(queryClient, org)
   void queryClient.invalidateQueries({ queryKey: historyQueryKey(org, ended.board) })

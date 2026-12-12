@@ -23,7 +23,7 @@ import type {
 } from "../shared/api.ts"
 import { MAX_REPOS } from "../shared/api.ts"
 import { compareCardOrder } from "../shared/card-order.ts"
-import { inBoardWindow, listedSince } from "../shared/closed-window.ts"
+import { dayStart, inBoardWindow, listedSince, sprintListedSince } from "../shared/closed-window.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -185,9 +185,6 @@ export const doneWindowStart = Effect.gen(function* () {
   const settings = yield* BoardConfig
   return (yield* Clock.currentTimeMillis) - settings.doneDays * DAY_MS
 })
-
-/** The first moment of `day`, `YYYY-MM-DD`, in UTC, in epoch milliseconds. */
-const dayStart = (day: string) => Date.parse(`${day}T00:00:00Z`)
 
 /** How many days back at most a plan lists its sprints' closed issues. */
 const MAX_SPRINT_WINDOW_DAYS = 90
@@ -623,7 +620,7 @@ export const readBoardCards = (
       sprintSince:
         active === undefined || listedFrom === null
           ? null
-          : new Date(Math.max(listedFrom, dayStart(active.startsOn))).toISOString(),
+          : sprintListedSince(listedFrom, active.startsOn),
     }
     const cards = listed.flatMap(({ repo, issue }) => {
       const card = {

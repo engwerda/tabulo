@@ -73,19 +73,21 @@ const CARDS: FocusedItems = {
 
 /**
  * The board to show. While the person uses it, layout changes wait and content changes show at
- * once; a write, and the read after it, show as they come. `visible` is the board's filters, and
- * `fetched` whether the board was read since the page opened. `land` shows what waits and the
- * board's next read at once, as Refresh does.
+ * once; a write, and the read after it, show as they come. `visibleOn` is the board's filters on
+ * a board, by its active sprint, and `fetched` whether the board was read since the page opened.
+ * The hold judges the filters by the sprint of the board it holds, and the page by the one it
+ * shows (`visible`). `land` shows what waits and the board's next read at once, as Refresh does.
  */
 export const useHeldBoard = (
   live: ShownBoard | undefined,
   { fetched, ...activity }: BoardActivity & { readonly fetched: boolean },
-  visible: (card: ShownCard) => boolean,
+  visibleOn: (board: ShownBoard | undefined) => (card: ShownCard) => boolean,
 ) => {
   const [hold, setHold] = useState(NO_HOLD)
-  const next = nextHold(hold, live, activity, visible)
+  const next = nextHold(hold, live, activity, visibleOn(hold.snapshot ?? live))
   if (next !== hold) setHold(next)
   const shown = next.snapshot ?? live
+  const visible = visibleOn(shown)
 
   const now = { board: shown, following: next.following, fetched }
   const [seen, setSeen] = useState<BoardSeen>({ ...now, fetched: false, announcement: null })
@@ -94,5 +96,5 @@ export const useHeldBoard = (
 
   useFocusFollows(shown, CARDS)
   const land = useCallback(() => setHold(landHold), [])
-  return { shown, waiting: shown !== live, announcement: told.announcement, land }
+  return { shown, visible, waiting: shown !== live, announcement: told.announcement, land }
 }

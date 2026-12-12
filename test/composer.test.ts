@@ -6,6 +6,7 @@ import {
   afterCreateFailure,
   askComposer,
   composerTitles,
+  createdAsMade,
   createdDetail,
   createFailedNotice,
   discardTitle,
@@ -317,5 +318,20 @@ describe("a created issue's notice", () => {
     expect(createdDetail(created("acme/site#12", false), failedCreate)).toBe(
       "It is in acme/site, the repository's new name, which this board does not show.",
     )
+  })
+
+  it("says a new issue made in a sprint went to the backlog when the sprint did not take it", () => {
+    const inSprint = { ...failedCreate, sprint: 7 }
+    const backlog = { ...created("acme/web#12", true), planSaved: false }
+    expect(createdAsMade(created("acme/web#12", true), inSprint)).toBe(true)
+    expect(createdAsMade(backlog, inSprint)).toBe(false)
+    expect(createdDetail(backlog, inSprint)).toBe(
+      "It is in the backlog, since the sprint ended, was deleted, or filled up before it was created.",
+    )
+    expect(createdDetail(created("acme/web#12", false), inSprint)).toBe(
+      "Its place at the top of the column and in the sprint was not saved, so it may show lower down or only under All issues.",
+    )
+    // Without a sprint, the backlog is where it was made to go.
+    expect(createdAsMade(backlog, failedCreate)).toBe(true)
   })
 })

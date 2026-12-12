@@ -266,25 +266,33 @@ export const PlanDivider = ({ id }: { id: string }) => {
 }
 
 /**
- * What an empty column says: that the filters hide its cards, that its cards have not loaded yet
- * (`loading`), or that it holds none.
+ * What hides cards of the board: the filters, the active sprint, whose issues alone the board
+ * shows, or nothing.
+ */
+export type CardsHidden = "filters" | "sprint" | null
+
+/**
+ * What an empty column says: that the filters or the sprint (`hidden`) hide its cards, that its
+ * cards have not loaded yet (`loading`), or that it holds none.
  */
 export const EmptyColumn = ({
-  filtered,
+  hidden,
   loading,
   column,
 }: {
-  readonly filtered: boolean
+  readonly hidden: CardsHidden
   readonly loading: boolean
   readonly column: BoardColumn
 }) => (
   <li className="px-3 py-5 text-center text-xs text-zinc-600 dark:text-zinc-400">
-    {filtered
+    {hidden === "filters"
       ? "No cards match the filters"
-      : loading
-        ? "The cards have not loaded yet"
-        : column._tag === "Done"
-          ? "Nothing closed recently"
-          : "No cards"}
+      : hidden === "sprint"
+        ? "No sprint issues"
+        : loading
+          ? "The cards have not loaded yet"
+          : column._tag === "Done"
+            ? "Nothing closed recently"
+            : "No cards"}
   </li>
 )

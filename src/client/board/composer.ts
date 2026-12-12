@@ -226,18 +226,32 @@ export const afterCreateFailure = (
 }
 
 /**
- * What the notice of a created issue says below its title: the title itself, or why the board does
- * not show the issue first in its column, which the member made it to do. Forgejo creates an issue
- * whose repository was renamed or transferred since in the repository under its new name, which
- * the board no longer shows; any other new issue without a plan may show lower down.
+ * Whether a created issue went where the member made it to go: first in its column, and into the
+ * sprint the board showed, if it showed one.
  */
-export const createdDetail = ({ card, orderSaved }: CreateCardResult, write: CreateWrite) => {
-  if (orderSaved) return card.title
+export const createdAsMade = ({ orderSaved, planSaved }: CreateCardResult, write: CreateWrite) =>
+  orderSaved && (write.sprint === null || planSaved)
+
+/**
+ * What the notice of a created issue says below its title: the title itself, or why the board does
+ * not show the issue where the member made it to go. Forgejo creates an issue whose repository was
+ * renamed or transferred since in the repository under its new name, which the board no longer
+ * shows; any other new issue without a plan may show lower down, and one the sprint did not take
+ * is in the backlog.
+ */
+export const createdDetail = (answer: CreateCardResult, write: CreateWrite) => {
+  const { card, orderSaved } = answer
+  if (createdAsMade(answer, write)) return card.title
+  if (orderSaved) {
+    return "It is in the backlog, since the sprint ended, was deleted, or filled up before it was created."
+  }
   const repo = card.key.slice(0, card.key.lastIndexOf("#"))
   if (repo !== `${write.org}/${write.repo}`.toLowerCase()) {
     return `It is in ${repo}, the repository's new name, which this board does not show.`
   }
-  return "Its place at the top of the column was not saved, so it may show lower down."
+  return write.sprint === null
+    ? "Its place at the top of the column was not saved, so it may show lower down."
+    : "Its place at the top of the column and in the sprint was not saved, so it may show lower down or only under All issues."
 }
 
 /** A notice about a new issue that was not created, as the toast shows it. */

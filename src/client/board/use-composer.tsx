@@ -15,6 +15,7 @@ import {
   columnTitle,
   composerRequests,
   composerTitles,
+  createdAsMade,
   createdDetail,
   createFailedNotice,
   discardTitle,
@@ -38,6 +39,8 @@ export type ComposerPage = {
   readonly filteredOut: boolean
   /** The repositories a new issue can go to. */
   readonly repos: ReadonlyArray<string>
+  /** The sprint a new issue joins: the board's active sprint while the board shows only its issues. */
+  readonly sprint: { readonly id: number; readonly name: string } | null
   /** The organization's writes on their way. */
   readonly pending: ReadonlyArray<OrgWrite>
   readonly offlineNotice: (detail: string) => void
@@ -84,13 +87,13 @@ export const useComposer = (org: string, board: string) => {
   const create = useMutation({
     ...createWrites(queryClient, org, createCard),
     onSuccess: (answer, write) => {
-      const { card, orderSaved } = answer
+      const { card } = answer
       storeBoardCard(queryClient, org, card)
       composerTitles.edit({ org, board: write.board, column: write.column }, (title) =>
         draftAfterCreate(title, write.title),
       )
       toast({
-        tone: orderSaved ? "success" : "warning",
+        tone: createdAsMade(answer, write) ? "success" : "warning",
         title: (
           <>
             Created <IssueRef repo={card.repo} number={card.number} />
@@ -196,6 +199,7 @@ export const useComposer = (org: string, board: string) => {
         onTitleChange={(title) => composerTitles.edit(here, () => title)}
         sending={sendingFrom(shown.pending, board, column)}
         repos={shown.repos}
+        sprint={shown.sprint?.name ?? null}
         repo={composerRepo(shown.repos, chosenRepo, rememberedRepo)}
         onRepoChange={(repo) => {
           setChosenRepo(repo)
@@ -216,7 +220,7 @@ export const useComposer = (org: string, board: string) => {
           create.mutate(
             madeCreate(
               { org: shown.board.org, board: shown.board.board.id },
-              { repo, title, column },
+              { repo, title, column, sprint: shown.sprint?.id ?? null },
               new Date().toISOString(),
             ),
           )

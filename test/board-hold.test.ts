@@ -93,7 +93,13 @@ const find = (board: ShownBoard, number: number) =>
 const toReview = (board: Board, number: number) =>
   change(board, number, { column: "Status/Review", plan: planned("a5") })
 
-const NO_FILTERS: BoardFilters = { assignee: [], milestone: null, label: [], text: "" }
+const NO_FILTERS: BoardFilters = {
+  assignee: [],
+  milestone: null,
+  label: [],
+  text: "",
+  sprint: null,
+}
 const filtered =
   (filters: Partial<BoardFilters>) =>
   (each: ShownCard): boolean =>
@@ -246,6 +252,71 @@ describe("heldBoard with the board's filters", () => {
     const live = toReview(change(mine, 1, { assignees: [] }), 2)
     const shown = heldBoard(mine, live, assignedToMe)
     expect(heldBoard(shown, live, assignedToMe)).toBe(shown)
+  })
+})
+
+describe("heldBoard with the active sprint", () => {
+  const SPRINT = {
+    id: 7,
+    board: "k3x9q2m7",
+    name: "Sprint 7",
+    startsOn: "2026-11-02",
+    endsOn: "2026-11-15",
+    state: "active" as const,
+    version: 2,
+    done: null,
+  }
+  const inSprint = (each: BoardCard, sprint: number | null = SPRINT.id) =>
+    each.plan === null ? each : { ...each, plan: { ...each.plan, sprint } }
+  const sprintBoard: Board = {
+    ...held,
+    cards: held.cards.map((each) => (each.number === 3 ? each : inSprint(each))),
+    sprint: SPRINT,
+    sprintSince: "2026-11-02T00:00:00.000Z",
+  }
+  /** The board's filters by its active sprint, as the board page judges them. */
+  const sprintView = (board: ShownBoard | undefined) => (each: ShownCard) =>
+    matchesFilters(each, NO_FILTERS, "ada", board?.sprint?.id ?? null)
+  const leftSprint = (board: Board, number: number): Board => ({
+    ...board,
+    cards: board.cards.map((each) => (each.number === number ? inSprint(each, null) : each)),
+  })
+  const shownNumbers = (board: ShownBoard) =>
+    board.cards.filter(sprintView(board)).map((each) => each.number)
+
+  it("holds a card whose plan leaves the sprint while the board is in use", () => {
+    const live = leftSprint(sprintBoard, 2)
+    const shown = heldBoard(sprintBoard, live, sprintView(sprintBoard))
+    expect(find(shown, 2)).toBe(find(sprintBoard, 2))
+    expect(shownNumbers(shown)).toEqual([1, 2, 4])
+  })
+
+  it("lets it go once the use ends, with no write pending", () => {
+    const live = leftSprint(sprintBoard, 2)
+    const began = nextHold(NO_HOLD, sprintBoard, USING, sprintView(sprintBoard))
+    const holding = nextHold(began, live, USING, sprintView(began.snapshot ?? undefined))
+    expect(shownNumbers(holding.snapshot ?? live)).toEqual([1, 2, 4])
+    const ended = nextHold(holding, live, IDLE, sprintView(holding.snapshot ?? undefined))
+    expect(ended.snapshot).toBeNull()
+    expect(shownNumbers(live)).toEqual([1, 4])
+  })
+
+  it("keeps the held sprint while another person's close of it waits", () => {
+    const live: Board = {
+      ...sprintBoard,
+      cards: sprintBoard.cards.map((each) => inSprint(each, null)),
+      sprint: null,
+      sprintSince: null,
+    }
+    const shown = heldBoard(sprintBoard, live, sprintView(sprintBoard))
+    expect(shown.sprint).toBe(SPRINT)
+    expect(shownNumbers(shown)).toEqual([1, 2, 4])
+  })
+
+  it("shows a change to the sprint's name at once", () => {
+    const renamed = { ...SPRINT, name: "Polish", version: 3 }
+    const live = { ...leftSprint(sprintBoard, 2), sprint: renamed }
+    expect(heldBoard(sprintBoard, live, sprintView(sprintBoard)).sprint).toBe(renamed)
   })
 })
 

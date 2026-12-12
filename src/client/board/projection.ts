@@ -36,9 +36,11 @@ import {
   type ShownBoard,
   type ShownCard,
   showsCard,
+  withActiveSprint,
   withCard,
   withCardPlan,
   withCards,
+  withSprintEnded,
 } from "./board-view.ts"
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
@@ -555,8 +557,8 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) =
 
 /**
  * A new issue, first in its column on the board it was made on as that board shows it so far,
- * ranked among every plan, and placed on every board and plan under the key it shows with until
- * the server answers.
+ * ranked among every plan, in the sprint it was made in while the board has that sprint active so
+ * far, and placed on every board and plan under the key it shows with until the server answers.
  */
 const projectCreate = (projecting: Projecting, write: CreateWrite) => {
   const madeOn = projecting.boards.get(write.board)
@@ -569,6 +571,9 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
   ) {
     return
   }
+  // The server puts it in the sprint the board showed while that sprint is still its active one,
+  // and in the backlog once it was closed or deleted.
+  const sprint = write.sprint !== null && madeOn.sprint?.id === write.sprint ? write.sprint : null
   const before = rankedIn(projecting.plans, plannedEnd(madeOn.cards, column, "top"))
   const rank =
     before === undefined
@@ -592,7 +597,14 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
     updatedAt: write.madeAt,
     closedAt: null,
     column,
-    plan: { rank, sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
+    plan: {
+      rank,
+      sprint,
+      points: null,
+      epic: null,
+      listChanges: sprint === null ? 0 : 1,
+      revision: 1,
+    },
     readOnlyReason: null,
   }
   placeCard(projecting, card, write, true)
@@ -737,10 +749,10 @@ const withSprints = (plan: ShownPlan, sprints: ReadonlyArray<Sprint>): ShownPlan
  * open issues to its rollover, a planned sprint the plan shows, or the backlog, and its closed ones
  * to the backlog, each at its rank. An issue is closed as the writes so far leave its card, so a
  * move into or out of Done before the close counts, and otherwise as the newest read has it, as the
- * server reads Forgejo after the writes before the close; its answer shows where each went. A
- * change that names
- * another version than the sprint's so far, or a sprint that is not there, changes nothing, as the
- * server refuses it.
+ * server reads Forgejo after the writes before the close; its answer shows where each went. The
+ * board shows a start, a change of its active sprint, and its end as its next read will
+ * (`withActiveSprint`, `withSprintEnded`). A change that names another version than the sprint's so
+ * far, or a sprint that is not there, changes nothing, as the server refuses it.
  */
 const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   const { lists, cards, plans } = projecting
@@ -767,15 +779,18 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   )
   if (known === undefined) return
   const others = plan.sprints.filter((sprint) => sprint !== known)
+  const board = projecting.boards.get(write.board)
   if (write._tag === "SprintUpdate") {
     const changed = { ...known, ...write.fields, version: known.version + 1 }
     lists.set(write.board, withSprints(plan, [...others, changed]))
+    if (board !== undefined) projecting.boards.set(write.board, withActiveSprint(board, changed))
     return
   }
   if (write._tag === "SprintStart") {
     if (known.state !== "planned" || others.some((sprint) => sprint.state === "active")) return
     const started = { ...known, state: "active" as const, version: known.version + 1 }
     lists.set(write.board, withSprints(plan, [...others, started]))
+    if (board !== undefined) projecting.boards.set(write.board, withActiveSprint(board, started))
     return
   }
   let rollover: number | null = null
@@ -826,6 +841,8 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
       projecting.boards.set(id, withCardPlan(board, key, moved))
     }
   }
+  const ended = projecting.boards.get(write.board)
+  if (ended !== undefined) projecting.boards.set(write.board, withSprintEnded(ended, known.id))
 }
 
 /**

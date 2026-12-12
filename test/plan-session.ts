@@ -87,7 +87,7 @@ export const session = async (
   const get = (path: string, cookie = cookies.ada) => call(path, { headers: { cookie } })
   const post = (path: string, body: unknown, cookie = cookies.ada) =>
     postJson(call, cookie, path, body)
-  return { forgejo, cookies, get, post, readNow: readStays(forgejo) }
+  return { forgejo, call, cookies, get, post, readNow: readStays(forgejo) }
 }
 
 /**

@@ -39,6 +39,7 @@ import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.tsx"
 import { buttonClass, Segmented } from "../ui/primitives.tsx"
 import { type CardActions, NewIssueCard, OverlayCard, SortableCard } from "./BoardCardView.tsx"
 import {
+  type CardsHidden,
   COLUMN_LIST_PREFIX,
   Column,
   EmptyColumn,
@@ -275,7 +276,7 @@ type BoardColumnsProps = {
   readonly unloaded: ReadonlySet<string>
   /** Cards that pass the filters. Moves are computed against every card of the board. */
   readonly visible: (card: ShownCard) => boolean
-  readonly filtered: boolean
+  readonly hidden: CardsHidden
   readonly viewer: string
   readonly selectedKey: string | null
   readonly collapsed: ReadonlySet<string>
@@ -301,7 +302,7 @@ export const BoardColumns = ({
   board,
   unloaded,
   visible,
-  filtered,
+  hidden,
   viewer,
   selectedKey,
   collapsed,
@@ -838,7 +839,7 @@ export const BoardColumns = ({
                     {isComposing && <li>{composer}</li>}
                     {cards.length === 0 && !isComposing && (
                       <EmptyColumn
-                        filtered={filtered && all.length > 0}
+                        hidden={all.length > 0 ? hidden : null}
                         loading={unloaded.has(column.key)}
                         column={column}
                       />

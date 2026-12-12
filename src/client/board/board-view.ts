@@ -1,11 +1,11 @@
-import type { Board, BoardCard, CardPlan, MovePlace } from "../../shared/api.ts"
+import type { Board, BoardCard, CardPlan, MovePlace, Sprint } from "../../shared/api.ts"
 import {
   compareCardOrder,
   optimisticRank,
   type RankedKey,
   rankOrder,
 } from "../../shared/card-order.ts"
-import { listedSince } from "../../shared/closed-window.ts"
+import { inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
 
 /**
  * An organization as the client keys and compares it. Organization names compare without regard to
@@ -55,7 +55,12 @@ export type BoardFilters = {
   /** Full label names or NONE; a card matches when it has any of them. Empty means any. */
   readonly label: ReadonlyArray<string>
   readonly text: string
+  /** ALL_ISSUES shows every card; null only the active sprint's while the board has one. */
+  readonly sprint: typeof ALL_ISSUES | null
 }
+
+/** The sprint filter's value in the address that shows every issue of a board with a sprint. */
+export const ALL_ISSUES = "all"
 
 /** Filter values that are not names. Logins cannot contain @; a milestone titled @none loses. */
 export const ME = "@me"
@@ -66,6 +71,7 @@ export const FILTER_PARAMS = {
   milestone: "milestone",
   label: "label",
   text: "q",
+  sprint: "sprint",
 } as const satisfies Record<keyof BoardFilters, string>
 
 export const readFilters = (params: URLSearchParams): BoardFilters => ({
@@ -73,6 +79,7 @@ export const readFilters = (params: URLSearchParams): BoardFilters => ({
   milestone: params.get(FILTER_PARAMS.milestone),
   label: params.getAll(FILTER_PARAMS.label),
   text: params.get(FILTER_PARAMS.text) ?? "",
+  sprint: params.get(FILTER_PARAMS.sprint) === ALL_ISSUES ? ALL_ISSUES : null,
 })
 
 /** `params` with `filter` set to `values`; no values remove the filter. */
@@ -87,10 +94,33 @@ export const withFilter = (
   return next
 }
 
+/**
+ * `params` without the filters that `isFiltered` counts, as Clear leaves them: the board keeps
+ * showing the sprint or all issues, as the member chose.
+ */
+export const withoutFilters = (params: URLSearchParams) => {
+  const next = new URLSearchParams(params)
+  for (const [filter, param] of Object.entries(FILTER_PARAMS)) {
+    if (filter !== "sprint") next.delete(param)
+  }
+  return next
+}
+
 /** `values` with `value` added, or removed when it is there. */
 export const toggled = (values: ReadonlyArray<string>, value: string) =>
   values.includes(value) ? values.filter((other) => other !== value) : [...values, value]
 
+/**
+ * The sprint whose issues `board` shows, which a new issue made on it joins: its active sprint,
+ * unless the address shows all issues (`sprint`, the filter).
+ */
+export const shownSprint = (board: ShownBoard, sprint: BoardFilters["sprint"]) =>
+  sprint === ALL_ISSUES ? null : board.sprint
+
+/**
+ * Whether filters other than the sprint's narrow the board: showing the active sprint is the
+ * board's own view, not a filter to clear.
+ */
 export const isFiltered = (filters: BoardFilters) =>
   filters.assignee.length > 0 ||
   filters.milestone !== null ||
@@ -120,8 +150,17 @@ const matchesText = (card: ShownCard, query: string) => {
   )
 }
 
-/** `viewer` is the signed-in login, which ME stands for. */
-export const matchesFilters = (card: ShownCard, filters: BoardFilters, viewer: string) =>
+/**
+ * `viewer` is the signed-in login, which ME stands for, and `sprint` the id of the board's active
+ * sprint, whose cards alone match unless the filters show ALL_ISSUES; null without one.
+ */
+export const matchesFilters = (
+  card: ShownCard,
+  filters: BoardFilters,
+  viewer: string,
+  sprint: number | null = null,
+) =>
+  (filters.sprint === ALL_ISSUES || sprint === null || card.plan?.sprint === sprint) &&
   (filters.assignee.length === 0 ||
     filters.assignee.some((assignee) => matchesAssignee(card, assignee, viewer))) &&
   (filters.milestone === null ||
@@ -649,12 +688,13 @@ export const composerRepo = (
 /**
  * Whether the board shows `card` where a move or new issue puts it: in its column when the board
  * shows that column and the card's repository, whose read did not fail, and a closed card only
- * when it closed within the Done window of the board's read (`listedSince`).
+ * when the window of the board's read shows it (`inBoardWindow`): closed within the Done window,
+ * or in the board's active sprint since `sprintSince`.
  */
 export const showsCard = (board: ShownBoard, card: ShownCard) =>
   board.columns.some((column) => column.key === card.column) &&
   readsRepo(board, card.repo) &&
-  listedSince(card, board.closedSince)
+  inBoardWindow(card, board)
 
 /**
  * `listed` with each of `answers`, by key, where `shows` puts it, whether or not `listed` had it
@@ -702,6 +742,31 @@ export const withCards = <B extends ShownBoard>(
   return next === board.cards ? board : { ...board, cards: next }
 }
 
+/**
+ * `board` with `sprint`, a sprint of it that is active as a write the server answered or the
+ * projection shows it: one it starts, or its own renamed or redated. Its closed issues show since
+ * its first day or the start of the board's closed listings, whichever is later
+ * (`sprintListedSince`), since the read lists none closed before. A sprint of another board, one
+ * not active, or one no newer than the board's own changes nothing.
+ */
+export const withActiveSprint = <B extends ShownBoard>(board: B, sprint: Sprint): B => {
+  const own = board.sprint
+  if (sprint.board !== board.board.id || sprint.state !== "active") return board
+  if (own !== null && (own.id !== sprint.id || own.version >= sprint.version)) return board
+  const listedFrom = own === null ? board.closedSince : (board.sprintSince ?? board.closedSince)
+  return { ...board, sprint, sprintSince: sprintListedSince(listedFrom, sprint.startsOn) }
+}
+
+/**
+ * `board` once its active sprint `id` was closed or deleted: no active sprint, and none of the
+ * sprint's issues closed before the Done window.
+ */
+export const withSprintEnded = <B extends ShownBoard>(board: B, id: number): B => {
+  if (board.sprint?.id !== id) return board
+  const ended = { ...board, sprint: null, sprintSince: null }
+  return { ...ended, cards: ended.cards.filter((card) => showsCard(ended, card)) }
+}
+
 /** The board with `card` where a move or new issue puts it (`withCards`). */
 export const withCard = <B extends ShownBoard>(board: B, card: B["cards"][number]): B =>
   withCards(board, new Map([[card.key, card]]))
@@ -739,9 +804,10 @@ const heldPlan = (held: CardPlan | null, live: CardPlan | null): CardPlan | null
  * The board with `held`'s layout, its columns and where each card is, and everything else from
  * `live`. A card that only `live` has waits, and one that `live` no longer has stays. So does
  * all of `held`'s version of a card that `visible`, the board's filters, judges differently in
- * the two, so another person's change neither shows nor hides it. `live` itself when the layouts
- * are the same, so nothing waits, and `held` itself when it already is the result, so holding
- * the held board again changes nothing.
+ * the two, as one whose plan left the active sprint, so another person's change neither shows nor
+ * hides it, and so does `held`'s active sprint while `live` has another, which the filters show.
+ * `live` itself when the layouts are the same, so nothing waits, and `held` itself when it already
+ * is the result, so holding the held board again changes nothing.
  */
 export const heldBoard = (
   held: ShownBoard,
@@ -769,7 +835,14 @@ export const heldBoard = (
     const placed = { ...now, column, plan: heldPlan(card.plan, now.plan), state, closedAt }
     return sameFields(placed, card) ? card : placed
   })
-  const board = { ...live, columns: held.columns, allColumns: held.allColumns }
+  const sprint = held.sprint?.id === live.sprint?.id ? live : held
+  const board = {
+    ...live,
+    columns: held.columns,
+    allColumns: held.allColumns,
+    sprint: sprint.sprint,
+    sprintSince: sprint.sprintSince,
+  }
   return cards.every((card, index) => card === held.cards[index]) &&
     sameFields({ ...board, cards: held.cards }, held)
     ? held

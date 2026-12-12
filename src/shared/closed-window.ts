@@ -43,3 +43,19 @@ export const inBoardWindow = (
     sprintSince !== null &&
     issue.plan?.sprint === sprint.id &&
     listedSince(issue, sprintSince))
+
+/** The first moment of `day`, `YYYY-MM-DD`, in UTC, in epoch milliseconds. */
+export const dayStart = (day: string) => Date.parse(`${day}T00:00:00Z`)
+
+/**
+ * A board read's `sprintSince` for an active sprint that starts on `startsOn`, given `listedFrom`,
+ * the start of the read's closed listings: the sprint's first day, or `listedFrom` when that is
+ * later, since the read lists no issue closed before it. An ISO time.
+ */
+export const sprintListedSince = (listedFrom: number | string, startsOn: string) =>
+  new Date(
+    Math.max(
+      typeof listedFrom === "number" ? listedFrom : Date.parse(listedFrom),
+      dayStart(startsOn),
+    ),
+  ).toISOString()
