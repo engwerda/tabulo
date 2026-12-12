@@ -7,7 +7,7 @@ import type {
   OpenEpics,
 } from "../src/shared/api.ts"
 import { PLAN_SQL } from "../src/worker/plan-store.ts"
-import type { FakeForgejoFixtures, FakeIssue, FakeOrg } from "./fake-forgejo.ts"
+import type { createFakeForgejo, FakeForgejoFixtures, FakeIssue, FakeOrg } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, epicLabel, referencedBy } from "./fixtures.ts"
 import {
   addSprint,
@@ -20,6 +20,8 @@ import {
 } from "./plan-session.ts"
 
 beforeEach(clearPlanTables)
+
+type FakeForgejo = ReturnType<typeof createFakeForgejo>
 
 const NONE_SKIPPED = { pulls: 0, unavailable: 0, claimed: 0, full: 0 }
 
@@ -720,6 +722,12 @@ describe("a write between the import's reads and its batch", () => {
 })
 
 describe("children named by a repository's other names", () => {
+  const RENAMED = {
+    status: 503,
+    code: "import_incomplete",
+    error: "A repository was renamed while Tabulo read it, so nothing was imported. Try again.",
+  }
+
   it("adds a child named by its repository's old name, and by its new one, to its issue once", async () => {
     const { importEpics, forgejo } = await importing({
       orgs: [importOrg({ epic: { body: "- #2\n- api#3\n- core#3" } })],
@@ -783,6 +791,84 @@ describe("children named by a repository's other names", () => {
     expect(await everyRow()).toEqual([[], [], []])
   })
 
+  /** Renames web to legacy and next to web when the import reads web#1's timeline. */
+  const swappingAtTimeline = (forgejo: () => FakeForgejo, change: () => void = () => {}) => {
+    const swap = { done: false }
+    return {
+      swap,
+      intercept: (_: string, path: string) => {
+        if (!swap.done && path === "/api/v1/repos/acme/web/issues/1/timeline") {
+          swap.done = true
+          forgejo().renameRepo("acme", "web", "legacy")
+          forgejo().renameRepo("acme", "next", "web")
+          change()
+        }
+        return undefined
+      },
+    }
+  }
+
+  it("writes nothing when the epic's name changes hands before it looks up a child", async () => {
+    const old = { state: "closed" as const, closed_at: "2025-01-01T00:00:00Z" }
+    const org = acme([
+      boardRepo("web", {
+        id: WEB,
+        issues: [
+          epicIssue("web", 1, { title: "Checkout", body: "- #2" }),
+          boardIssue("web", 2, { title: "Cart", ...old, updated_at: old.closed_at }),
+        ],
+      }),
+      boardRepo("next", { id: 3, issues: [boardIssue("next", 1), boardIssue("next", 2)] }),
+    ])
+    let forgejo: FakeForgejo | undefined
+    const { swap, intercept } = swappingAtTimeline(() => forgejo as FakeForgejo)
+    const context = await importing({ orgs: [org], intercept })
+    forgejo = context.forgejo
+
+    const response = await context.importEpics({ repos: ["web"] })
+
+    expect(swap.done).toBe(true)
+    expect(await errorOf(response)).toEqual(RENAMED)
+    expect(await everyRow()).toEqual([[], [], []])
+  })
+
+  it("writes nothing when the epic's name changes hands before it reads the epic's timeline", async () => {
+    const org = acme([
+      boardRepo("web", {
+        id: WEB,
+        issues: [epicIssue("web", 1, { title: "Checkout", body: "", timeline: [] })],
+      }),
+      boardRepo("next", {
+        id: 3,
+        issues: [
+          boardIssue("next", 1, {
+            timeline: [{ type: "issue_ref", from: { owner: "acme", repo: "api", number: 3 } }],
+          }),
+        ],
+      }),
+      boardRepo("api", {
+        id: API,
+        issues: [boardIssue("api", 3, { body: "Part of acme/next#1" })],
+      }),
+    ])
+    let forgejo: FakeForgejo | undefined
+    const { swap, intercept } = swappingAtTimeline(
+      () => forgejo as FakeForgejo,
+      () => {
+        const referrer = forgejo?.issue("acme", "api", 3)
+        if (referrer !== undefined) referrer.body = "Part of acme/web#1"
+      },
+    )
+    const context = await importing({ orgs: [org], intercept })
+    forgejo = context.forgejo
+
+    const response = await context.importEpics({ repos: ["web"] })
+
+    expect(swap.done).toBe(true)
+    expect(await errorOf(response)).toEqual(RENAMED)
+    expect(await everyRow()).toEqual([[], [], []])
+  })
+
   it("writes nothing when a name changes hands while it reads", async () => {
     const org = importOrg({
       epic: { timeline: [{ type: "issue_ref", from: { owner: "acme", repo: "api", number: 3 } }] },
@@ -806,11 +892,7 @@ describe("children named by a repository's other names", () => {
     const response = await importEpics()
 
     expect(swapped).toBe(true)
-    expect(await errorOf(response)).toEqual({
-      status: 503,
-      code: "import_incomplete",
-      error: "A repository was renamed while Tabulo read it, so nothing was imported. Try again.",
-    })
+    expect(await errorOf(response)).toEqual(RENAMED)
     expect(await everyRow()).toEqual([[], [], []])
   })
 })

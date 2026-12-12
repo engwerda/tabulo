@@ -34,36 +34,53 @@ type Answer = {
   readonly closedAt: string | null
 }
 
+/** An issue as Forgejo answers it, with the repository it answered for. */
+type IssueAnswer = {
+  readonly html_url: string
+  readonly number: number
+  readonly state: "open" | "closed"
+  readonly closed_at: string | null
+  readonly repository: { readonly id: number; readonly full_name: string }
+}
+
+/** How many of the import's own reads run at once, as the detector's do. */
+const READ_CONCURRENCY = 4
+
 /** A repository's path, `owner/name`, as Forgejo matches it: ignoring case. */
 const pathOf = ({ owner, name }: RepoRef) => `${owner}/${name}`.toLowerCase()
 
 /**
- * The Forgejo client, keeping what every read answered of each issue, by its address
- * (`html_url`), whether each repository it read is private, by id, and the repositories whose
- * reads Forgejo answered 403 or 404, by path. loadEpics builds an epic and each child from one
+ * The Forgejo client, keeping what every read answered: each issue by its address (`html_url`),
+ * whether each repository is private by id, and by path the repository each read answered for,
+ * the first answer of each source repository, the repositories whose timelines it read, and the
+ * repositories Forgejo answered 403 or 404 for. loadEpics builds an epic and each child from one
  * answer and keeps its address, so the repository id that came with that answer names the very
- * issue it parsed, whatever was renamed meanwhile.
+ * issue it parsed. A path that two answers give different ids changed hands while the import read,
+ * so a read by that path may have read another repository than the one the others did.
  */
 const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
   const issues = new Map<string, Array<Answer>>()
   const repos = new Map<number, boolean>()
+  const ids = new Map<string, number>()
+  let renamed = false
   const sources = new Map<string, ForgejoRepo>()
+  const timelines = new Map<string, RepoRef>()
   const refused = new Set<string>()
+  const named = (path: string, id: number) => {
+    const known = ids.get(path.toLowerCase())
+    if (known === undefined) ids.set(path.toLowerCase(), id)
+    else if (known !== id) renamed = true
+  }
   const refusing = <A>(ref: RepoRef, read: Effect.Effect<A, ForgejoError>) =>
     Effect.tapErrorTag(read, ["ForgejoForbidden", "ForgejoNotFound"], () =>
       Effect.sync(() => refused.add(pathOf(ref))),
     )
-  const keep = (
-    answered: ReadonlyArray<{
-      readonly html_url: string
-      readonly number: number
-      readonly state: "open" | "closed"
-      readonly closed_at: string | null
-      readonly repository: { readonly id: number }
-    }>,
-  ) =>
+  /** Keeps `answered`, which a read by `ref` answered, or of other repositories with null. */
+  const keep = (ref: RepoRef | null, answered: ReadonlyArray<IssueAnswer>) =>
     Effect.sync(() => {
       for (const { html_url, number, state, closed_at, repository } of answered) {
+        if (ref !== null) named(pathOf(ref), repository.id)
+        named(repository.full_name, repository.id)
         const answer = { repoId: repository.id, number, state, closedAt: closed_at }
         issues.set(html_url, [...(issues.get(html_url) ?? []), answer])
       }
@@ -73,30 +90,31 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
     repo: (token, ref) =>
       Effect.tap(refusing(ref, forgejo.repo(token, ref)), (repo) =>
         Effect.sync(() => {
+          named(pathOf(ref), repo.id)
+          named(repo.full_name, repo.id)
           repos.set(repo.id, repo.private)
           if (!sources.has(pathOf(ref))) sources.set(pathOf(ref), repo)
         }),
       ),
     repoEpicIssues: (token, ref, listing, budget) =>
       Effect.tap(refusing(ref, forgejo.repoEpicIssues(token, ref, listing, budget)), ({ items }) =>
-        keep(items),
+        keep(ref, items),
       ),
     referencingIssues: (token, ref, number, budget) =>
-      Effect.tap(forgejo.referencingIssues(token, ref, number, budget), ({ items }) => keep(items)),
+      Effect.tap(forgejo.referencingIssues(token, ref, number, budget), ({ items }) =>
+        Effect.andThen(
+          Effect.sync(() => timelines.set(pathOf(ref), ref)),
+          keep(null, items),
+        ),
+      ),
     issue: (token, ref, number) =>
-      Effect.tap(forgejo.issue(token, ref, number), (issue) => keep([issue])),
+      Effect.tap(forgejo.issue(token, ref, number), (issue) => keep(ref, [issue])),
   }
-  /**
-   * The issue at `url` and when it closed, as the reads answered it. It fails when two answers
-   * gave the address different repositories, because a name changed hands between them.
-   */
+  /** The issue at `url` and when it closed, as the reads answered it. */
   const issueAt = (url: string) => {
     const answers = issues.get(url) ?? []
     const [answer] = answers
     if (answer === undefined) return Effect.fail(new EpicImportIncomplete({ reason: "unread" }))
-    if (answers.some(({ repoId }) => repoId !== answer.repoId)) {
-      return Effect.fail(new EpicImportIncomplete({ reason: "renamed" }))
-    }
     const closed = answers.flatMap(({ state, closedAt }) =>
       state === "closed" && closedAt !== null ? [Date.parse(closedAt)] : [],
     )
@@ -105,9 +123,32 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
       closedAt: closed.length === 0 ? null : Math.max(...closed),
     })
   }
+  /**
+   * Reads each repository whose timelines the import read once more, from `pool`, since a
+   * timeline's answer does not say which repository it came from. Fails when a path named two
+   * repositories in the import's answers: a name changed hands while it read.
+   */
+  const settle = (token: AccessToken, pool: PageBudget) =>
+    Effect.gen(function* () {
+      const read = [...timelines.values()]
+      if (pool.remaining < read.length) {
+        return yield* new EpicImportIncomplete({ reason: "unread" })
+      }
+      pool.remaining -= read.length
+      yield* Effect.forEach(read, (ref) => client.repo(token, ref), {
+        concurrency: READ_CONCURRENCY,
+        discard: true,
+      }).pipe(
+        Effect.catchTag(FORGEJO_READ_ERRORS, () =>
+          Effect.fail(new EpicImportIncomplete({ reason: "unread" })),
+        ),
+      )
+      if (renamed) return yield* new EpicImportIncomplete({ reason: "renamed" })
+    })
   return {
     client,
     issueAt,
+    settle,
     isPrivate: (issue: PlanIssue) => repos.get(issue.repoId) ?? true,
     /** Whether Forgejo answered a read of the repository 403 or 404. */
     refused: (ref: RepoRef) => refused.has(pathOf(ref)),
@@ -193,6 +234,7 @@ export const importEpics = (
       return yield* new EpicImportReposUnavailable({ org, unreadable, moved })
     }
     if (!readWhole(parsed)) return yield* new EpicImportIncomplete({ reason: "unread" })
+    yield* reads.settle(token, pool)
     const epics: Array<ImportedEpic & { readonly private: boolean }> = []
     const issues: Array<{ readonly issue: PlanIssue; readonly epic: PlanIssue }> = []
     const skipped = { pulls: 0, unavailable: 0, claimed: 0 }
