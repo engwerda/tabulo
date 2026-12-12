@@ -4,7 +4,10 @@ import {
   type CardMove,
   cardLanding,
   columnCards,
+  isAnswered,
   replaceCard,
+  type ShownBoard,
+  type ShownCard,
   withCard,
 } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
@@ -16,6 +19,7 @@ import {
   madeCreate,
   madeMove,
   movedAgain,
+  NOTHING_AHEAD,
   type OrgWrite,
   refusal,
   sentCreate,
@@ -24,6 +28,7 @@ import {
 } from "../src/client/board/writes.ts"
 import { withBoardCard } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, BoardColumn, Plan } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
@@ -39,6 +44,7 @@ const NOW = "2026-11-09T12:00:00Z"
 const card = (number: number, column: string, rank: string): BoardCard => ({
   key: `acme/api#${number}`,
   repo: "api",
+  repoId: testRepoId("api"),
   number,
   title: `Issue ${number}`,
   url: `https://forgejo.example/acme/api/issues/${number}`,
@@ -52,11 +58,18 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: column === "done" ? "2026-11-08T00:00:00Z" : null,
   column,
-  plan: { rank, sprint: null, points: null, epic: null },
+  plan: { rank, sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
   readOnlyReason: null,
 })
 
-const planned = (rank: string) => ({ rank, sprint: null, points: null, epic: null })
+const planned = (rank: string) => ({
+  rank,
+  sprint: null,
+  points: null,
+  epic: null,
+  listChanges: 0,
+  revision: 1,
+})
 
 const loaded: Board = {
   org: "acme",
@@ -79,33 +92,43 @@ const loaded: Board = {
     card(4, "done", "a3"),
   ],
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 }
 
-const find = (board: Board | undefined, number: number) => {
+const find = (board: ShownBoard | undefined, number: number) => {
   const found = board?.cards.find((each) => each.number === number)
   if (found === undefined) throw new Error(`no card ${number}`)
   return found
 }
-const rankOf = (board: Board | undefined, number: number) => find(board, number).plan?.rank ?? ""
+const rankOf = (board: ShownBoard | undefined, number: number) =>
+  find(board, number).plan?.rank ?? ""
+
+/** Whether `board` shows no new issue on its way, as a read shows none. */
+const isRead = (board: ShownBoard): board is Board => board.cards.every(isAnswered)
+
+/** `board` as read: `board` itself when it shows no new issue on its way. */
+const asRead = (board: ShownBoard): Board =>
+  isRead(board) ? board : { ...board, cards: board.cards.filter(isAnswered) }
 
 /** `board`, and what puts each card where it shows it, with `writes`, made on it, on their way. */
-const viewsWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
   project(
     {
-      boards: new Map([[board.board.id, { data: board, readAt: 1 }]]),
+      boards: new Map([[board.board.id, { data: asRead(board), readAt: 1 }]]),
       plans: new Map(),
       saved: new Map(),
+      known: new Map(),
     },
     { ...NO_WRITES, pending: writes },
   )
 
 /** `board` as it shows with `writes`, made on it, on their way. */
-const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+const shownWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
   viewsWith(board, writes).boards.get(board.board.id)
 
 /** A move as the board makes it when the member makes it on `board`, which shows `ahead`. */
 const writeOn = (
-  board: Board,
+  board: ShownBoard,
   cardMove: CardMove,
   made: { readonly ahead?: ReadonlyArray<OrgWrite>; readonly origin?: MoveOrigin } = {},
 ): MoveWrite => {
@@ -113,7 +136,7 @@ const writeOn = (
   if (move === undefined) throw new Error(`${board.board.id} does not show ${cardMove.key}`)
   const writes = made.ahead ?? []
   return madeMove(move, {
-    ahead: { writes, placedBy: viewsWith(board, writes).placedBy },
+    ahead: { ...NOTHING_AHEAD, writes, placedBy: viewsWith(board, writes).placedBy },
     origin: made.origin ?? "board",
     madeAt: NOW,
   })
@@ -156,6 +179,8 @@ describe("a move on its way ranks the card as the server will", () => {
       sprint: null,
       points: null,
       epic: null,
+      listChanges: 0,
+      revision: 1,
     })
     expect(rankOf(moved, 2) > "a3").toBe(true)
     expect(rankOf(shownWith(loaded, [between(1, "Status/Review", null, null)]), 1)).toBe("a0")
@@ -260,7 +285,7 @@ describe("what a queued move or new issue sends", () => {
 })
 
 describe("a drop above the column's first planned card", () => {
-  const drop = (cards: ReadonlyArray<BoardCard>, visible: (card: BoardCard) => boolean) =>
+  const drop = (cards: ReadonlyArray<BoardCard>, visible: (card: ShownCard) => boolean) =>
     cardLanding(cards, visible, {
       key: "acme/api#3",
       toColumn: "todo",
@@ -453,6 +478,7 @@ describe("a card the server answers, or a move on its way places", () => {
       items: [],
       unlisted: {},
       failedRepos: failed.failedRepos,
+      closedSince: "2026-10-24T09:00:00.000Z",
     }
     expect(withBoardCard(plan, web)).toBe(plan)
     expect(withBoardCard({ ...plan, failedRepos: [] }, web).items).toEqual([web])
@@ -460,9 +486,12 @@ describe("a card the server answers, or a move on its way places", () => {
 })
 
 describe("two reads that disagree on a card's plan", () => {
-  it("show the plan of the newer read on every board and plan", () => {
-    // The plan was read after api#1 went below api#2; the board was read before.
-    const later = replaceCard(loaded, "acme/api#1", (each) => ({ ...each, plan: planned("a15") }))
+  it("show the plan of the higher revision on every board and plan, whichever read was sent first", () => {
+    // The plan's read has api#1 below api#2, written after the plan the board's read has.
+    const later = replaceCard(loaded, "acme/api#1", (each) => ({
+      ...each,
+      plan: { ...planned("a15"), revision: 2 },
+    }))
     const plan: Plan = {
       org: "acme",
       board: { ...loaded.board, id: "default" },
@@ -472,20 +501,30 @@ describe("two reads that disagree on a card's plan", () => {
       items: later.cards.filter((each) => each.state === "open"),
       unlisted: {},
       failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
     }
-    const reads = (boardReadAt: number) => ({
-      boards: new Map([[loaded.board.id, { data: loaded, readAt: boardReadAt }]]),
+    const reads = (board: Board, boardReadAt: number) => ({
+      boards: new Map([[loaded.board.id, { data: board, readAt: boardReadAt }]]),
       plans: new Map([["default", { data: plan, readAt: 2 }]]),
       saved: new Map(),
+      known: new Map(),
     })
     const todo = (views: ReturnType<typeof project>) =>
       columnCards(views.boards.get(loaded.board.id)?.cards ?? [], "todo").map((each) => each.number)
 
-    expect(todo(project(reads(1), NO_WRITES))).toEqual([2, 1])
-    expect(rankOf(project(reads(1), NO_WRITES).boards.get(loaded.board.id), 1)).toBe("a15")
-    // Read again later, the board's own read wins.
-    expect(todo(project(reads(3), NO_WRITES))).toEqual([1, 2])
-    expect(project(reads(3), NO_WRITES).boards.get(loaded.board.id)).toBe(loaded)
+    // The board's read was sent first, or sent last and reached the server first.
+    for (const boardReadAt of [1, 3]) {
+      const views = project(reads(loaded, boardReadAt), NO_WRITES)
+      expect(todo(views)).toEqual([2, 1])
+      expect(rankOf(views.boards.get(loaded.board.id), 1)).toBe("a15")
+    }
+    // A read of a plan written after that one shows it.
+    const again = replaceCard(loaded, "acme/api#1", (each) => ({
+      ...each,
+      plan: each.plan && { ...each.plan, revision: 3 },
+    }))
+    expect(todo(project(reads(again, 3), NO_WRITES))).toEqual([1, 2])
+    expect(project(reads(again, 3), NO_WRITES).boards.get(loaded.board.id)).toBe(again)
   })
 
   it("show a move on its way with the card as the newer read has it", () => {
@@ -504,11 +543,13 @@ describe("two reads that disagree on a card's plan", () => {
       items: later.cards.filter((each) => each.state === "open"),
       unlisted: {},
       failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
     }
     const reads = {
       boards: new Map([[loaded.board.id, { data: loaded, readAt: 1 }]]),
       plans: new Map([["default", { data: plan, readAt: 2 }]]),
       saved: new Map(),
+      known: new Map(),
     }
     const write = writeOn(loaded, {
       key: "acme/api#1",

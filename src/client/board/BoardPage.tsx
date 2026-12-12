@@ -2,7 +2,6 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useSearchParams } from "wouter"
 import {
-  type BoardCard,
   type CardUpdateResult,
   DEFAULT_BOARD_ID,
   DEFAULT_BOARD_NAME,
@@ -73,6 +72,7 @@ import {
   matchesFilters,
   panelCards,
   readFilters,
+  type ShownCard,
   sameKeys,
   settingsMutationKey,
   unloadedColumns,
@@ -152,7 +152,7 @@ const readCollapsed = (key: string): ReadonlySet<string> => {
 }
 
 /** `repo#number`, the card parameter's value. */
-const cardRef = (card: BoardCard) => `${card.repo}#${card.number}`
+const cardRef = (card: ShownCard) => `${card.repo}#${card.number}`
 
 const BoardSkeleton = () => (
   <div className="flex h-full gap-3 overflow-hidden px-4 pb-4 sm:px-6" aria-hidden="true">
@@ -274,7 +274,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // the server's answer, so a save that fails leaves nothing to put back.
   const { views, writes: queued } = useOrgViews(org)
   const live = views.boards.get(boardId)
-  const visible = (card: BoardCard) => matchesFilters(card, boardFilters, viewer.login)
+  const visible = (card: ShownCard) => matchesFilters(card, boardFilters, viewer.login)
   // Judged on the live board: a held board keeps showing a column that a settings save hid, and
   // with it the composer, which would hold the board for good.
   const composerShown =
@@ -454,7 +454,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
    * Puts a card first in another column, before its first planned card whether or not a filter
    * hides it, as a new issue goes, so it shows first in every view.
    */
-  const moveToTop = (card: BoardCard, toColumn: string) => {
+  const moveToTop = (card: ShownCard, toColumn: string) => {
     if (toColumn === card.column) return
     startMove({ key: card.key, toColumn, target: { _tag: "End", end: "top" } })
   }
@@ -593,7 +593,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       }),
   })
 
-  const toggleAssigned = (card: BoardCard) => {
+  const toggleAssigned = (card: ShownCard) => {
     const assigned = card.assignees.some((assignee) => assignee.login === viewer.login)
     const set = (to: boolean) => () =>
       setAssignee({ org, repo: card.repo, number: card.number, login: viewer.login, assigned: to })
@@ -621,7 +621,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       return next
     })
 
-  const copyLink = (card: BoardCard) => copyIssueLink(toast, card.url, "issue")
+  const copyLink = (card: ShownCard) => copyIssueLink(toast, card.url, "issue")
 
   const archived = new Set(
     (repos.data ?? []).filter((repo) => repo.archived).map((repo) => repo.name),
@@ -687,7 +687,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (selectedRef === null) pushedFrom.current = null
     else if (previous === null && !viaHistory) pushedFrom.current = boardAddress()
   })
-  const openPanel = (card: BoardCard) => setCardParam(cardRef(card), selectedRef !== null)
+  const openPanel = (card: ShownCard) => setCardParam(cardRef(card), selectedRef !== null)
   const closePanel = () => {
     const key = selectedCard?.key
     if (pushedFrom.current !== null && pushedFrom.current === boardAddress()) {

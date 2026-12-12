@@ -13,8 +13,11 @@ import {
   NO_HOLD,
   nextHold,
   nextSeen,
+  type ShownBoard,
+  type ShownCard,
 } from "../src/client/board/board-view.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const REVIEW: BoardColumn = {
@@ -25,11 +28,19 @@ const REVIEW: BoardColumn = {
 }
 const DONE: BoardColumn = { _tag: "Done", key: "done", title: "Done" }
 
-const planned = (rank: string) => ({ rank, sprint: null, points: null, epic: null })
+const planned = (rank: string) => ({
+  rank,
+  sprint: null,
+  points: null,
+  epic: null,
+  listChanges: 0,
+  revision: 1,
+})
 
 const card = (number: number, column: string, rank: string): BoardCard => ({
   key: `acme/api#${number}`,
   repo: "api",
+  repoId: testRepoId("api"),
   number,
   title: `Issue ${number}`,
   url: `https://forgejo.example/acme/api/issues/${number}`,
@@ -68,20 +79,22 @@ const held: Board = {
     card(4, "done", "a0"),
   ],
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 }
 
 const change = (board: Board, number: number, fields: Partial<BoardCard>): Board => ({
   ...board,
   cards: board.cards.map((each) => (each.number === number ? { ...each, ...fields } : each)),
 })
-const find = (board: Board, number: number) => board.cards.find((each) => each.number === number)
+const find = (board: ShownBoard, number: number) =>
+  board.cards.find((each) => each.number === number)
 const toReview = (board: Board, number: number) =>
   change(board, number, { column: "Status/Review", plan: planned("a5") })
 
 const NO_FILTERS: BoardFilters = { assignee: [], milestone: null, label: [], text: "" }
 const filtered =
   (filters: Partial<BoardFilters>) =>
-  (each: BoardCard): boolean =>
+  (each: ShownCard): boolean =>
     matchesFilters(each, { ...NO_FILTERS, ...filters }, "ada")
 const anyCard = filtered({})
 const assignedToMe = filtered({ assignee: [ME] })
@@ -174,6 +187,7 @@ describe("heldBoard while someone uses the board", () => {
       board: { ...held.board, name: "Design team", version: 5 },
       viewerCanArrange: false,
       failedRepos: [{ repo: "web", message: "Forgejo answered 500" }],
+      closedSince: "2026-10-24T09:00:00.000Z",
     }
     const shown = heldBoard(held, live, anyCard)
     expect(shown.board).toEqual({ ...held.board, name: "Design team", version: 5 })

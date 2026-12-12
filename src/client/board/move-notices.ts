@@ -1,6 +1,7 @@
-import type { BoardCard, MoveCardRequest } from "../../shared/api.ts"
+import type { MoveCardRequest } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
+import type { ShownCard } from "./board-view.ts"
 import { MoveSkipped, type MoveWrite, NeighbourNotSaved, notSavedBeside } from "./writes.ts"
 
 // What the board says about a move once the server answers it, or once it is not sent: whether it
@@ -37,7 +38,7 @@ export type MoveNotice = {
  */
 export const movedNotice = (
   answer: {
-    readonly card: BoardCard
+    readonly card: ShownCard
     readonly orderSaved: boolean
     readonly request: MoveCardRequest
   },

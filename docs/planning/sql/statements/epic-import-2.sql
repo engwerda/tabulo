@@ -25,5 +25,6 @@ WHERE NOT EXISTS (SELECT 1 FROM json_each(?2) AS want
                            AND number = json_extract(joining.value, '$.number')
                            AND epic_id IS NOT NULL)) <= 200
 ON CONFLICT (org, repo_id, number) DO UPDATE SET epic_id = excluded.epic_id,
+  revision = issue_plans.revision + 1,
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
 WHERE issue_plans.epic_id IS NULL;

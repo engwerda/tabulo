@@ -9,19 +9,22 @@ import {
   useRef,
   useState,
 } from "react"
-import type { BoardColumn, PlanItem } from "../../shared/api.ts"
+import type { BoardColumn } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
+import type { ShownCard } from "../board/board-view.ts"
 import { absoluteTime, shortAge } from "../format.ts"
 import { type OpenPreview, previewLink } from "../issue/use-issue-preview.tsx"
 import {
   ArchiveIcon,
   ArrowDownIcon,
+  ArrowRightIcon,
   ArrowUpIcon,
   BacklogAddIcon,
   CommentIcon,
   ExternalIcon,
   GripIcon,
+  IssueClosedIcon,
   IssueOpenIcon,
   LinkIcon,
   PanelIcon,
@@ -30,7 +33,15 @@ import {
 import { LabelList } from "../ui/LabelChip.tsx"
 import { Popover, touchTarget } from "../ui/primitives.tsx"
 import type { FocusedItems } from "../ui/use-focus-follows.ts"
-import { type BacklogEnd, type PlanListId, planItemRef, pointsLabel } from "./plan-view.ts"
+import {
+  type BacklogEnd,
+  type PlanListId,
+  planItemRef,
+  pointsLabel,
+  type RowEdges,
+  type RowSprint,
+  rowMoves,
+} from "./plan-view.ts"
 
 /**
  * What a row can do besides being dragged. Rows are memoized, so the page passes one object that
@@ -38,9 +49,13 @@ import { type BacklogEnd, type PlanListId, planItemRef, pointsLabel } from "./pl
  */
 export type RowActions = {
   readonly preview: OpenPreview
-  readonly placeAt: (item: PlanItem, end: BacklogEnd) => void
-  readonly copyLink: (item: PlanItem) => void
+  /** Puts the issue at an end of a list: `toSprint`'s, or the backlog's for null. */
+  readonly placeIn: (item: ShownCard, toSprint: number | null, end: BacklogEnd) => void
+  readonly copyLink: (item: ShownCard) => void
 }
+
+/** The board's sprints a row's menu moves its issue to, with the backlog. */
+export type RowSprints = ReadonlyArray<RowSprint>
 
 /** The attribute that marks a list of rows, whose value is its `PlanListId`. */
 const LIST_ATTRIBUTE = "data-plan-list"
@@ -99,8 +114,15 @@ const focusNeighbour = (link: HTMLElement, key: string) => {
   return true
 }
 
-const menuItemClass =
+export const menuItemClass =
   "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-zinc-700 transition pointer-coarse:min-h-11 hover:bg-zinc-100 focus-visible:bg-zinc-100 focus-visible:outline-none dark:text-zinc-300 dark:hover:bg-zinc-800 dark:focus-visible:bg-zinc-800"
+
+const MOVE_ICONS = {
+  top: ArrowUpIcon,
+  bottom: ArrowDownIcon,
+  backlog: BacklogAddIcon,
+  sprint: ArrowRightIcon,
+} as const
 
 const RowMenu = ({
   item,
@@ -108,17 +130,19 @@ const RowMenu = ({
   list,
   movable,
   edges,
+  sprints,
   actions,
   open,
   onOpenChange,
   link,
 }: {
-  item: PlanItem
+  item: ShownCard
   /** What `?item=` names for the issue. */
   previewRef: string
   list: PlanListId
   movable: boolean
   edges: RowEdges
+  sprints: RowSprints
   actions: RowActions
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -126,16 +150,11 @@ const RowMenu = ({
   link: RefObject<HTMLAnchorElement | null>
 }) => {
   const name = `${item.repo}#${item.number}`
-  const ends: ReadonlyArray<{ end: BacklogEnd; label: string; shown: boolean }> =
-    list === "fresh"
-      ? [
-          { end: "top", label: "Add to top of backlog", shown: true },
-          { end: "bottom", label: "Add to bottom of backlog", shown: true },
-        ]
-      : [
-          { end: "top", label: "Move to top", shown: !edges.first },
-          { end: "bottom", label: "Move to bottom", shown: !edges.last },
-        ]
+  const moves = movable ? rowMoves(list, edges, sprints) : []
+  // The issue the menu was opened on: a refresh while it is open may give the row another issue of
+  // the same name, which a move then does not place (`planPlacement`).
+  const openedOn = useRef(item)
+  if (!open) openedOn.current = item
   return (
     <Popover
       align="end"
@@ -170,30 +189,33 @@ const RowMenu = ({
             <PanelIcon className="size-4 text-zinc-400" />
             Open preview
           </button>
-          {movable &&
-            ends.some(({ shown }) => shown) &&
-            ends.map(
-              ({ end, label, shown }) =>
-                shown && (
-                  <button
-                    key={end}
-                    type="button"
-                    role="menuitem"
-                    className={menuItemClass}
-                    onClick={() => {
-                      close()
-                      actions.placeAt(item, end)
-                    }}
-                  >
-                    {end === "top" ? (
-                      <ArrowUpIcon className="size-4 text-zinc-400" />
-                    ) : (
-                      <ArrowDownIcon className="size-4 text-zinc-400" />
-                    )}
-                    {label}
-                  </button>
-                ),
-            )}
+          {moves.map(({ key, toSprint, end, label, hint, icon }) => {
+            const Icon = MOVE_ICONS[icon]
+            return (
+              <button
+                key={key}
+                type="button"
+                role="menuitem"
+                className={menuItemClass}
+                onClick={() => {
+                  close()
+                  actions.placeIn(openedOn.current, toSprint, end)
+                }}
+              >
+                <Icon className="size-4 shrink-0 text-zinc-400" />
+                {hint === null ? (
+                  <span className="truncate">{label}</span>
+                ) : (
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate">{label}</span>
+                    <span className="text-xs break-words text-zinc-500 dark:text-zinc-400">
+                      {hint}
+                    </span>
+                  </span>
+                )}
+              </button>
+            )
+          })}
           <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
           <button
             type="button"
@@ -223,9 +245,6 @@ const RowMenu = ({
     </Popover>
   )
 }
-
-/** Whether a row is the first or the last of its list, where a move to that end does nothing. */
-type RowEdges = { readonly first: boolean; readonly last: boolean }
 
 const titleClass = "text-sm leading-5 font-medium break-words text-zinc-900 dark:text-zinc-100"
 
@@ -266,7 +285,7 @@ const MetaPart = ({
  * slot empty; a New issue has no plan, so no estimate, and no slot. The row's link names the
  * estimate.
  */
-const PointsChip = ({ plan }: { plan: PlanItem["plan"] }) =>
+const PointsChip = ({ plan }: { plan: ShownCard["plan"] }) =>
   plan === null ? null : (
     <span aria-hidden="true" className="flex min-w-8 shrink-0 justify-center">
       {plan.points !== null && (
@@ -281,7 +300,7 @@ const PointsChip = ({ plan }: { plan: PlanItem["plan"] }) =>
   )
 
 /** What the row's link says of the issue's estimate after its title, for a screen reader. */
-const pointsWords = (plan: PlanItem["plan"]) =>
+const pointsWords = (plan: ShownCard["plan"]) =>
   plan?.points == null ? "" : `, ${pointsLabel(plan.points)}`
 
 /**
@@ -297,7 +316,7 @@ const RowFace = ({
   title,
   tools,
 }: {
-  item: PlanItem
+  item: ShownCard
   column: BoardColumn | undefined
   showRepo: boolean
   glyph: ReactNode
@@ -366,17 +385,28 @@ const glyphClass = "mt-0.5 flex size-5 shrink-0 items-center justify-center"
  */
 const quickAddClass = `inline-flex h-6 min-w-6 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium whitespace-nowrap text-zinc-500 transition hover:bg-indigo-50 hover:text-indigo-700 dark:text-zinc-400 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-200 [@media(hover:none)]:text-zinc-700 dark:[@media(hover:none)]:text-zinc-200 ${touchTarget}`
 
-/** A grip where a member can drag the row, an archive mark where nobody can, or the issue mark. */
+/**
+ * A grip where a member can drag the row, the closed mark of a sprint's done issue, an archive
+ * mark where nobody can drag it, or the issue mark.
+ */
 const RowGlyph = ({
   item,
   arrangeable,
   movable,
 }: {
-  item: PlanItem
+  item: ShownCard
   arrangeable: boolean
   movable: boolean
 }) =>
-  !arrangeable ? (
+  item.state === "closed" ? (
+    <span
+      title="Closed, so it is done in this sprint"
+      className={`${glyphClass} relative z-10 text-chart-positive ${arrangeable ? "-ml-1" : ""}`}
+    >
+      <IssueClosedIcon />
+      <span className="sr-only">Closed</span>
+    </span>
+  ) : !arrangeable ? (
     <span aria-hidden="true" className={`${glyphClass} text-zinc-400 dark:text-zinc-500`}>
       <IssueOpenIcon />
     </span>
@@ -400,13 +430,14 @@ const RowGlyph = ({
 
 type RowContentsProps = {
   readonly org: string
-  readonly item: PlanItem
+  readonly item: ShownCard
   readonly list: PlanListId
   readonly column: BoardColumn | undefined
   readonly showRepo: boolean
   readonly arrangeable: boolean
   readonly movable: boolean
   readonly edges: RowEdges
+  readonly sprints: RowSprints
   readonly actions: RowActions
   readonly tabbable: boolean
   readonly saving: boolean
@@ -435,6 +466,7 @@ const RowContents = memo(function RowContents({
   arrangeable,
   movable,
   edges,
+  sprints,
   actions,
   tabbable,
   saving,
@@ -519,7 +551,7 @@ const RowContents = memo(function RowContents({
                 type="button"
                 // The menu offers the same to the keyboard, so the row keeps one Tab stop.
                 tabIndex={-1}
-                onClick={() => actions.placeAt(item, "bottom")}
+                onClick={() => actions.placeIn(item, null, "bottom")}
                 aria-label={`Add ${item.repo}#${item.number} to the backlog`}
                 title="Add to the bottom of the backlog"
                 className={quickAddClass}
@@ -534,6 +566,7 @@ const RowContents = memo(function RowContents({
               list={list}
               movable={movable}
               edges={edges}
+              sprints={sprints}
               actions={actions}
               open={menuOpen}
               onOpenChange={setMenuOpen}
@@ -548,7 +581,7 @@ const RowContents = memo(function RowContents({
 
 type SortableRowProps = {
   readonly org: string
-  readonly item: PlanItem
+  readonly item: ShownCard
   readonly list: PlanListId
   readonly column: BoardColumn | undefined
   readonly showRepo: boolean
@@ -556,6 +589,8 @@ type SortableRowProps = {
   readonly arrangeable: boolean
   readonly first: boolean
   readonly last: boolean
+  /** The board's sprints its menu moves the issue to. */
+  readonly sprints: RowSprints
   readonly selected: boolean
   readonly saving: boolean
   /** The row just landed here from a menu, so it shows where it went. */
@@ -574,16 +609,18 @@ export const SortableRow = memo(function SortableRow({
   arrangeable,
   first,
   last,
+  sprints,
   selected,
   saving,
   landed,
   tabbable,
   actions,
 }: SortableRowProps) {
-  const movable = arrangeable && item.readOnlyReason === null
+  // A plan places open issues; a sprint lists its closed ones as done.
+  const movable = arrangeable && item.readOnlyReason === null && item.state === "open"
   const sortable = useSortable({
     id: item.key,
-    // Nothing returns an issue to New, so only the backlog's rows take a drop.
+    // Nothing returns an issue to New, so only the backlog's and the sprints' rows take a drop.
     disabled: { draggable: !movable, droppable: list === "fresh" },
   })
   const { listeners, attributes, setActivatorNodeRef } = sortable
@@ -626,6 +663,7 @@ export const SortableRow = memo(function SortableRow({
         arrangeable={arrangeable}
         movable={movable}
         edges={edges}
+        sprints={sprints}
         actions={actions}
         tabbable={tabbable}
         saving={saving}
@@ -646,7 +684,7 @@ export const NewIssueRow = memo(function NewIssueRow({
   column,
   showRepo,
 }: {
-  readonly item: PlanItem
+  readonly item: ShownCard
   readonly column: BoardColumn | undefined
   readonly showRepo: boolean
 }) {
@@ -696,7 +734,7 @@ export const OverlayRow = ({
   showRepo,
   width,
 }: {
-  item: PlanItem
+  item: ShownCard
   column: BoardColumn | undefined
   showRepo: boolean
   /** The width of the list it is over, which it takes instead of its own row's. */

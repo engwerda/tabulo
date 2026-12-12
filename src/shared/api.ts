@@ -113,6 +113,18 @@ export const CardPlan = Schema.Struct({
   sprint: Schema.NullOr(Schema.Number),
   points: Schema.NullOr(Schema.Number),
   epic: Schema.NullOr(Schema.Struct({ id: Schema.Number, title: Schema.String })),
+  /**
+   * How many times the issue changed lists: every write that changes its sprint counts one, and
+   * nothing else does. A list repeats when someone moves the issue away and back, and the count
+   * does not, so of two answers about the issue's list, the one with the higher count is newer.
+   */
+  listChanges: Schema.Number,
+  /**
+   * How many times the plan was written, from 1: every write of it counts one, so of two answers
+   * about the issue's plan, the one of the higher revision is newer, whichever read reached the
+   * server first. An issue without a plan has none, as if at 0.
+   */
+  revision: Schema.Number,
 })
 export type CardPlan = typeof CardPlan.Type
 
@@ -121,6 +133,12 @@ export const BoardCard = Schema.Struct({
   key: Schema.String,
   /** The repository name, without the organization. */
   repo: Schema.String,
+  /**
+   * The repository's Forgejo id, which a rename keeps. With `number` it is the issue's identity,
+   * by which a plan is compared and merged (`sameIssue`): a key names another issue once a
+   * repository takes the name of one renamed away. The server answers every card with one.
+   */
+  repoId: Schema.Number,
   number: Schema.Number,
   title: Schema.String,
   url: Schema.String,
@@ -242,6 +260,8 @@ export const Board = Schema.Struct({
   /** The cards of the shown columns. */
   cards: Schema.Array(BoardCard),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
+  /** When the Done window of the read starts, as an ISO time: Done lists issues closed since. */
+  closedSince: Schema.String,
 })
 export type Board = typeof Board.Type
 
@@ -251,7 +271,9 @@ const Between = Schema.TaggedStruct("Between", {
   beforeKey: Schema.NullOr(Schema.String),
 })
 
-/** The top or the bottom of a list of planned cards, which the server finds when the write comes. */
+/**
+ * The top or the bottom of a list of planned cards, which the server finds when the write comes.
+ */
 const End = Schema.TaggedStruct("End", { end: Schema.Literals(["top", "bottom"]) })
 
 /**
@@ -415,6 +437,22 @@ export type MarkNotificationReadRequest = typeof MarkNotificationReadRequest.Typ
 
 const PlanId = Schema.Int.check(Schema.isGreaterThan(0))
 
+/** The most planned and active sprints a board has. */
+export const MAX_OPEN_SPRINTS = 20
+/** The most issues a sprint holds. */
+export const MAX_SPRINT_ISSUES = 200
+export const MAX_SPRINT_NAME = 60
+
+/** `YYYY-MM-DD`; the server also refuses a day that is not on the calendar, such as 02-30. */
+const Day = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/))
+const SprintName = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(MAX_SPRINT_NAME),
+)
+/** The version of a sprint the client loaded; another answers 409 and changes nothing. */
+const PlanVersion = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+
 export const Sprint = Schema.Struct({
   id: Schema.Number,
   /** The board's id. */
@@ -424,9 +462,61 @@ export const Sprint = Schema.Struct({
   startsOn: Schema.String,
   endsOn: Schema.String,
   state: Schema.Literals(["planned", "active", "closed"]),
+  /** 1 for a new sprint; every change adds 1. */
   version: Schema.Number,
 })
 export type Sprint = typeof Sprint.Type
+
+/** What a sprint write answers: the sprint as stored, without reading Forgejo again. */
+export const SprintResult = Schema.Struct({ sprint: Sprint })
+export type SprintResult = typeof SprintResult.Type
+
+/** Adds a planned sprint to a board. */
+export const CreateSprintRequest = Schema.Struct({
+  org: Schema.String,
+  board: Schema.String,
+  name: SprintName,
+  startsOn: Day,
+  endsOn: Day,
+})
+export type CreateSprintRequest = typeof CreateSprintRequest.Type
+
+/** Renames or redates a planned or active sprint. */
+export const UpdateSprintRequest = Schema.Struct({
+  org: Schema.String,
+  sprint: PlanId,
+  version: PlanVersion,
+  name: SprintName,
+  startsOn: Day,
+  endsOn: Day,
+})
+export type UpdateSprintRequest = typeof UpdateSprintRequest.Type
+
+/** Starts or deletes a sprint. */
+export const SprintVersionRequest = Schema.Struct({
+  org: Schema.String,
+  sprint: PlanId,
+  version: PlanVersion,
+})
+export type SprintVersionRequest = typeof SprintVersionRequest.Type
+
+/**
+ * What a deletion of a sprint answers: each issue it returned to the backlog, by card key and
+ * identity, with its plan after it, none of a repository whose issues the member cannot read. It
+ * may also have returned an issue it does not name, one that joined the sprint after the server
+ * read the sprint's issues or of a repository the member could not read then.
+ */
+export const SprintDeleted = Schema.Struct({
+  returned: Schema.Array(
+    Schema.Struct({
+      key: Schema.String,
+      repoId: Schema.Number,
+      number: Schema.Number,
+      plan: CardPlan,
+    }),
+  ),
+})
+export type SprintDeleted = typeof SprintDeleted.Type
 
 /** An issue on the Plan page is a board card: its plan, or null for a New issue. */
 export const PlanItem = BoardCard
@@ -441,25 +531,122 @@ export const Plan = Schema.Struct({
   columns: Schema.Array(BoardColumn),
   /** The board's active sprint first, then its planned sprints by first day. */
   sprints: Schema.Array(Sprint),
-  /** The open issues of the board's repositories that the user can read. */
+  /**
+   * The open issues of the board's repositories that the user can read, and the closed ones of
+   * its planned and active sprints closed since `closedSince`.
+   */
   items: Schema.Array(PlanItem),
-  /** By sprint id: issues of each open sprint that `items` leaves out, never named. */
+  /**
+   * By sprint id: issues of each open sprint that `items` leaves out, never named. The server
+   * answers every sprint of `sprints`; the page leaves out one whose count it cannot know.
+   */
   unlisted: Schema.Record(Schema.String, Schema.Number),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
+  /**
+   * When the read's window of closed sprint issues starts, as an ISO time: the earlier of the Done
+   * window's start and the active sprint's first day, and at most 90 days back.
+   */
+  closedSince: Schema.String,
 })
 export type Plan = typeof Plan.Type
 
-/** Where a placement puts an issue in the backlog of the board it names. */
+/**
+ * One stay of an issue in a list: an open sprint, or null for the backlog and New, and how many
+ * times the issue had changed lists by then, 0 for an issue without a plan.
+ */
+export const InList = Schema.Struct({
+  sprint: Schema.NullOr(PlanId),
+  listChanges: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+})
+export type InList = typeof InList.Type
+
+/** The stay a plan has its issue in, or one without a plan in. */
+export const planList = (plan: Pick<CardPlan, "sprint" | "listChanges"> | null): InList => ({
+  sprint: plan?.sprint ?? null,
+  listChanges: plan?.listChanges ?? 0,
+})
+
+/**
+ * Whether `plan` is a later plan of an issue than `than`, whatever order the reads that hold them
+ * reached the server in: it has the higher revision, since every write of a plan counts one, or the
+ * issue had no plan, since no statement deletes one. Plans of one revision are the same plan.
+ */
+export const laterPlan = (plan: CardPlan | null, than: CardPlan | null) =>
+  plan !== null && (than === null || plan.revision > than.revision)
+
+/**
+ * An issue's identity: its repository's Forgejo id and its number. A new issue on its way, which
+ * the client shows before the server answers, has no repository id yet (null), so it is no issue.
+ */
+export type IssueIdentity = { readonly repoId: number | null; readonly number: number }
+
+/**
+ * Whether `a` and `b` name the same issue, whatever name its repository had for each. A new issue
+ * on its way is none.
+ */
+export const sameIssue = (a: IssueIdentity, b: IssueIdentity) =>
+  a.repoId !== null && a.repoId === b.repoId && a.number === b.number
+
+/**
+ * An issue of an organization by its identity (`identityKey`), by which the client keeps what it
+ * holds of an issue past one read: its notices, their Retry, and its estimate's news.
+ */
+export type IdentityKey = string & { readonly _brand: "IdentityKey" }
+
+/**
+ * The key of the issue `issue` of `org` by its identity, whatever the spelling of the
+ * organization's name. Never the issue's card key, which names another issue once a repository
+ * takes the name of one renamed away.
+ */
+export const identityKey = (
+  org: string,
+  { repoId, number }: { readonly repoId: number; readonly number: number },
+) => `${org.toLowerCase()}:${repoId}#${number}` as IdentityKey
+
+/** Whether `a` and `b` are the same stay of an issue in a list. */
+export const sameList = (a: InList, b: InList) =>
+  a.sprint === b.sprint && a.listChanges === b.listChanges
+
+/**
+ * Where a write that puts an issue in `toSprint` leaves one in `from`, as the server counts it: in
+ * the same stay when that is its list, and otherwise one list change later.
+ */
+export const listMoved = (from: InList, toSprint: number | null): InList =>
+  from.sprint === toSprint ? from : { sprint: toSprint, listChanges: from.listChanges + 1 }
+
+/**
+ * The most stays a placement names. Each write of the member's before it whose end the client
+ * cannot tell, a placement of its issue or a deletion of a sprint, adds at most one stay for each
+ * count of list changes among those named so far, and one count more. So k of them, with nothing
+ * else changing the counts, name at most 1 + k(k+1)/2 stays, and 128 holds k = 15. Past that the
+ * request names those with the most list changes.
+ */
+export const MAX_FROM_LISTS = 128
+
+/** Where a placement puts an issue in its target list: the backlog or a sprint. */
 export const BacklogPlace = Schema.Union([Between, End])
 export type BacklogPlace = typeof BacklogPlace.Type
 
+/**
+ * The issue a plan write names: by the repository's name, which the server reads it by, and by the
+ * repository's Forgejo id the member acted on (`BoardCard.repoId`). The server writes nothing when
+ * the name now names another repository's issue (409 `issue_replaced`), as once a repository took
+ * the name of one renamed away.
+ */
+const PlannedIssueRef = { ...IssueRef, repoId: Schema.Int.check(Schema.isGreaterThan(0)) }
+
 export const PlaceIssueRequest = Schema.Struct({
-  ...IssueRef,
+  ...PlannedIssueRef,
   /** The board whose plan the placement was made on, which must read the issue's repository. */
   board: Schema.String,
-  /** The open sprint the client showed the issue in, or null for the backlog and New. */
-  fromSprint: Schema.NullOr(PlanId),
-  /** The open sprint to put it in, or null for the backlog. */
+  /**
+   * Every stay the member's own writes can have left the issue in: the one the client's newest
+   * answer about it has, and those its writes since whose end it cannot tell may have moved it to.
+   * The server places the issue only while it is in one of them, so a placement is refused only
+   * once someone else moved the issue.
+   */
+  from: Schema.Array(InList).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_FROM_LISTS)),
+  /** The planned or active sprint to put it in, or null for the backlog. */
   toSprint: Schema.NullOr(PlanId),
   place: BacklogPlace,
 })
@@ -475,11 +662,20 @@ export const Points = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: M
  * Sets an issue's estimate, or clears it with null. An estimate gives an issue without a plan one,
  * after every other plan of the organization.
  */
-export const SetPointsRequest = Schema.Struct({ ...IssueRef, points: Schema.NullOr(Points) })
+export const SetPointsRequest = Schema.Struct({
+  ...PlannedIssueRef,
+  points: Schema.NullOr(Points),
+})
 export type SetPointsRequest = typeof SetPointsRequest.Type
 
 /** The issue's plan after the write; null when clearing left an issue without a plan. */
-export const PlanResult = Schema.Struct({ key: Schema.String, plan: Schema.NullOr(CardPlan) })
+export const PlanResult = Schema.Struct({
+  key: Schema.String,
+  /** The issue's repository's Forgejo id (`BoardCard.repoId`). */
+  repoId: Schema.Number,
+  number: Schema.Number,
+  plan: Schema.NullOr(CardPlan),
+})
 export type PlanResult = typeof PlanResult.Type
 
 // Insights and activity.

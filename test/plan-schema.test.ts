@@ -1,8 +1,9 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 
-// The constraints of migrations/0005_plans.sql on D1 itself. docs/planning/sql/checks.sql proves
-// them in sqlite3; the statements below are the ones it expects to fail.
+// The constraints of migrations/0005_plans.sql and 0006_list_changes.sql on D1 itself.
+// docs/planning/sql/checks.sql proves them in sqlite3; the statements below are the ones it expects
+// to fail.
 
 const snapshot = async () =>
   Promise.all(
@@ -41,6 +42,19 @@ beforeEach(async () => {
 })
 
 describe("the plan tables", () => {
+  it("start a plan written without a count of list changes or a revision at none and 1", async () => {
+    await env.DB.prepare(
+      `INSERT INTO issue_plans (org, repo_id, number, rank, updated_at, updated_by)
+       VALUES ('acme', 11, 46, 'a0', 0, 'ada')`,
+    ).run()
+
+    const row = await env.DB.prepare(
+      `SELECT list_changes, revision FROM issue_plans
+       WHERE org = 'acme' AND repo_id = 11 AND number = 46`,
+    ).first()
+    expect(row).toEqual({ list_changes: 0, revision: 1 })
+  })
+
   it("store a valid epic, a planned, active, and closed sprint, and a plan", async () => {
     const sprints = await env.DB.prepare(
       "SELECT org, board_id, name, state, done_issues, done_points FROM sprints ORDER BY id",
@@ -124,6 +138,18 @@ describe("the plan tables", () => {
             VALUES ('acme', 11, 44, 'a0', 2.5, 0, 'ada')`,
       error: /CHECK constraint failed/,
     },
+    ...[-1, 2.5, "'x'", "NULL"].map((count) => ({
+      refused: `a count of list changes of ${count}`,
+      sql: `INSERT INTO issue_plans (org, repo_id, number, rank, list_changes, updated_at, updated_by)
+            VALUES ('acme', 11, 45, 'a0', ${count}, 0, 'ada')`,
+      error: /constraint failed/,
+    })),
+    ...[0, 2.5, "'x'", "NULL"].map((revision) => ({
+      refused: `a revision of ${revision}`,
+      sql: `INSERT INTO issue_plans (org, repo_id, number, rank, revision, updated_at, updated_by)
+            VALUES ('acme', 11, 45, 'a0', ${revision}, 0, 'ada')`,
+      error: /constraint failed/,
+    })),
     {
       refused: "a day of 2026-02-30",
       sql: `INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)

@@ -6,6 +6,7 @@ import { boardIssue, boardRepo } from "./fixtures.ts"
 import {
   backlogPlacement,
   clearPlanTables,
+  PLAN_REPO_IDS,
   plan,
   planOrg,
   recordingDb,
@@ -28,8 +29,18 @@ const estimating = async () => {
   )
   const statements: Array<string> = []
   const context = await session({ orgs: [org] }, { DB: recordingDb(statements) })
+  /**
+   * The Forgejo id of `repo`, named in any case: planOrg's, or the one Forgejo gave the issue's.
+   */
+  const idOf = (repo: string, number: number) =>
+    PLAN_REPO_IDS[repo.toLowerCase()] ??
+    context.forgejo.issue("acme", repo.toLowerCase(), number)?.repository.id
   const estimate = (repo: string, number: number, points: unknown, cookie = context.cookies.ada) =>
-    context.post("/api/plan/points", { org: "acme", repo, number, points }, cookie)
+    context.post(
+      "/api/plan/points",
+      { org: "acme", repo, number, repoId: idOf(repo, number), points },
+      cookie,
+    )
   const answered = async (response: Response) => {
     expect(response.status).toBe(200)
     return (await response.json()) as PlanResult
@@ -62,7 +73,16 @@ describe("POST /api/plan/points", () => {
 
     expect(answer).toEqual({
       key: "acme/web#9",
-      plan: { rank: expect.any(String), sprint: null, points: 5, epic: null },
+      repoId: expect.any(Number),
+      number: 9,
+      plan: {
+        rank: expect.any(String),
+        sprint: null,
+        points: 5,
+        epic: null,
+        listChanges: 0,
+        revision: 1,
+      },
     })
     const { plans, backlog } = await read()
     expect(backlog).toEqual(["acme/api#1", "acme/api#2", "acme/web#9"])
@@ -90,7 +110,10 @@ describe("POST /api/plan/points", () => {
 
     expect(answer).toEqual({
       key: "acme/api#1",
-      plan: { rank, sprint: null, points: 3, epic: null },
+      repoId: expect.any(Number),
+      number: 1,
+      // Placed, then estimated: the second write of the plan.
+      plan: { rank, sprint: null, points: 3, epic: null, listChanges: 0, revision: 2 },
     })
     expect((await read()).backlog).toEqual(["acme/api#1", "acme/api#2"])
   })
@@ -104,7 +127,10 @@ describe("POST /api/plan/points", () => {
 
     expect(answer).toEqual({
       key: "acme/api#1",
-      plan: { rank, sprint: null, points: null, epic: null },
+      repoId: expect.any(Number),
+      number: 1,
+      // Placed, estimated, then cleared: the third write of the plan.
+      plan: { rank, sprint: null, points: null, epic: null, listChanges: 0, revision: 3 },
     })
     expect((await read()).plans.get("acme/api#1")).toEqual(answer.plan)
   })
@@ -130,7 +156,7 @@ describe("POST /api/plan/points", () => {
 
     const answer = await answered(await estimate("web", 9, null))
 
-    expect(answer).toEqual({ key: "acme/web#9", plan: null })
+    expect(answer).toEqual({ key: "acme/web#9", repoId: expect.any(Number), number: 9, plan: null })
     expect(await storedRows()).toEqual(before)
     expect((await read()).plans.get("acme/web#9")).toBeNull()
   })
@@ -267,6 +293,7 @@ describe("an estimate of a renamed repository's issue", () => {
       org: "acme",
       repo: "web",
       number: 9,
+      repoId: PLAN_REPO_IDS.web,
       points: 3,
     })
 
@@ -275,6 +302,30 @@ describe("an estimate of a renamed repository's issue", () => {
       code: "off_board",
       error: "web was renamed or transferred",
     })
+    expect(await storedRows()).toEqual(before)
+  })
+
+  it("answers 409 issue_replaced when another repository took the name since the member saw the issue, and writes nothing", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
+    const { post, forgejo, cookies } = await session({ orgs: [org] })
+    expect((await post("/api/plan/place", backlogPlacement("web", 9), cookies.grace)).status).toBe(
+      200,
+    )
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const before = await storedRows()
+
+    const response = await post("/api/plan/points", {
+      org: "acme",
+      repo: "web",
+      number: 9,
+      repoId: PLAN_REPO_IDS.web,
+      points: 3,
+    })
+
+    expect(response.status).toBe(409)
+    expect(((await response.json()) as { code: string }).code).toBe("issue_replaced")
     expect(await storedRows()).toEqual(before)
   })
 
@@ -287,6 +338,7 @@ describe("an estimate of a renamed repository's issue", () => {
       org: "acme",
       repo: "web",
       number: 9,
+      repoId: PLAN_REPO_IDS.web,
       points: 3,
     })
 

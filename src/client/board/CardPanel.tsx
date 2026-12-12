@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { type ReactNode, useState } from "react"
-import type { BoardCard, BoardColumn, IssueOptions } from "../../shared/api.ts"
+import type { BoardColumn, IssueOptions } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { fetchIssueOptions, setAssignee, setLabel, setMilestone } from "../api.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
@@ -12,6 +12,7 @@ import { buttonClass, MenuOption, Popover, propertyTrigger } from "../ui/primiti
 import { SearchField } from "../ui/SearchField.tsx"
 import { ColumnDot, LabelName, RepoIssueRef } from "./BoardCardView.tsx"
 import type { CardUpdate } from "./BoardPage.tsx"
+import type { ShownCard } from "./board-view.ts"
 
 type Choice = {
   readonly value: string
@@ -153,7 +154,7 @@ const Picker = ({
 
 type CardPanelProps = {
   readonly org: string
-  readonly card: BoardCard
+  readonly card: ShownCard
   readonly columns: ReadonlyArray<BoardColumn>
   readonly viewer: string
   readonly movable: boolean

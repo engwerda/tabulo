@@ -97,13 +97,25 @@ export const defaultBoardRepos = (call: Call, org: string) => {
 /** A D1 database whose next plan placement, once armed, is refused as a changed plan is. */
 export const refusingD1 = (db: D1Database) => {
   let armed = false
+  const refused = new WeakSet<object>()
   const proxy = new Proxy(db, {
     get: (target, property) => {
       if (property === "prepare") {
         return (sql: string) => {
           if (!armed || !sql.startsWith("INSERT INTO issue_plans")) return target.prepare(sql)
           armed = false
-          return { bind: () => ({ first: async () => null }) }
+          const placement = { bind: () => placement }
+          refused.add(placement)
+          return placement
+        }
+      }
+      if (property === "batch") {
+        // The placement runs in a batch with the read of why it found no row, which reads D1 as
+        // the refusal left it.
+        return async (statements: Array<D1PreparedStatement>) => {
+          const [first, ...rest] = statements
+          if (first === undefined || !refused.has(first)) return target.batch(statements)
+          return [{ results: [] }, ...(rest.length === 0 ? [] : await target.batch(rest))]
         }
       }
       const value: unknown = Reflect.get(target, property)

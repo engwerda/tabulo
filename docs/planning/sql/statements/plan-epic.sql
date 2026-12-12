@@ -11,5 +11,6 @@ WHERE (?5 IS NULL
        AND (SELECT count(*) FROM issue_plans
             WHERE org = ?1 AND epic_id = ?5 AND NOT (repo_id = ?2 AND number = ?3)) < 200)
 ON CONFLICT (org, repo_id, number) DO UPDATE SET epic_id = excluded.epic_id,
+  revision = issue_plans.revision + 1,
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
-RETURNING rank, sprint_id, points, epic_id;
+RETURNING rank, sprint_id, points, epic_id, list_changes, revision;

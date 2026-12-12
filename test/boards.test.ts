@@ -963,6 +963,7 @@ describe("repositories a member cannot read", () => {
     expect(text).not.toMatch(/secret|Acquisition/i)
     expect(JSON.parse(text)).toEqual({
       error: "Forgejo had a problem (HTTP 503); try again in a moment",
+      code: "forgejo_failed",
     })
   })
 

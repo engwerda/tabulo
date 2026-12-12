@@ -22,6 +22,7 @@ import type {
 } from "../shared/api.ts"
 import { MAX_REPOS } from "../shared/api.ts"
 import { compareCardOrder } from "../shared/card-order.ts"
+import { listedSince } from "../shared/closed-window.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -176,11 +177,32 @@ export const doneWindowStart = Effect.gen(function* () {
   return (yield* Clock.currentTimeMillis) - settings.doneDays * DAY_MS
 })
 
-/** Whether a board shows the issue: open, or closed since `windowStart`. */
-export const shownSince = (windowStart: number) => (issue: ForgejoRepoIssue) =>
-  issue.state === "open" || (issue.closed_at !== null && Date.parse(issue.closed_at) >= windowStart)
+/** How many days back at most a plan lists its sprints' closed issues. */
+const MAX_SPRINT_WINDOW_DAYS = 90
 
-/** The issue as a plan names it: its repository's Forgejo id, which a rename keeps, and its number. */
+/**
+ * Since when a board's plan lists the closed issues of its planned and active sprints, in epoch
+ * milliseconds, given the board's active sprint: the earlier of the Done window's start and the
+ * active sprint's first day (UTC), so the sprint's finished work stays in it, though never more
+ * than 90 days back, so neither a sprint with a wrong year nor a long Done window lists a year of
+ * closed issues.
+ */
+export const sprintWindowStart = (active: { readonly startsOn: string } | undefined) =>
+  Effect.gen(function* () {
+    const done = yield* doneWindowStart
+    const oldest = (yield* Clock.currentTimeMillis) - MAX_SPRINT_WINDOW_DAYS * DAY_MS
+    const earliest =
+      active === undefined ? done : Math.min(done, Date.parse(`${active.startsOn}T00:00:00Z`))
+    return Math.max(earliest, oldest)
+  })
+
+/** Whether a board shows the issue: open, or closed since `windowStart` (`listedSince`). */
+export const shownSince = (windowStart: number) => (issue: ForgejoRepoIssue) =>
+  listedSince({ state: issue.state, closedAt: issue.closed_at }, windowStart)
+
+/**
+ * The issue as a plan names it: its repository's Forgejo id, which a rename keeps, and its number.
+ */
 export const planIssueOf = (issue: ForgejoRepoIssue): PlanIssue => ({
   repoId: toRepoId(issue.repository.id),
   number: issue.number,
@@ -197,6 +219,7 @@ export const toBoardCard = (
 ): Omit<BoardCard, "plan"> => ({
   key: cardKey(org, repo.name, issue.number),
   repo: repo.name,
+  repoId: issue.repository.id,
   number: issue.number,
   title: issue.title,
   url: issue.html_url,
@@ -222,7 +245,7 @@ const cardPlanIn = (plans: ReadonlyMap<string, StoredPlan>, issue: ForgejoRepoIs
   return plan === undefined ? null : toCardPlan(plan)
 }
 
-/** The cards of the issues, each with its stored plan or null, read with one `plansOf`. */
+/** Each issue with its card, which carries its stored plan or null, read with one `plansOf`. */
 export const plannedCards = (
   layout: BoardLayout,
   org: string,
@@ -235,12 +258,13 @@ export const plannedCards = (
     ),
   ).pipe(
     Effect.map((plans) =>
-      issues.map(
-        ({ repo, issue }): BoardCard => ({
+      issues.map(({ repo, issue }) => ({
+        issue,
+        card: {
           ...toBoardCard(layout, org, repo, issue),
           plan: cardPlanIn(plans, issue),
-        }),
-      ),
+        } satisfies BoardCard,
+      })),
     ),
   )
 
@@ -400,6 +424,19 @@ export const requireMember = (token: AccessToken, org: string, message: string) 
 export const requireOrgVisible = (token: AccessToken, org: string) =>
   ForgejoClient.use((forgejo) => forgejo.org(token, org)).pipe(Effect.asVoid)
 
+/**
+ * Refuses an organization Forgejo does not show the user (404), then a user who is not its member
+ * (BoardWriteForbidden with `message`), as `openBoard` and every board write tell them apart.
+ */
+export const requireVisibleMember = (token: AccessToken, org: string, message: string) =>
+  Effect.all([requireOrgVisible(token, org), isOrgMember(token, org)], {
+    concurrency: "unbounded",
+  }).pipe(
+    Effect.flatMap(([, member]) =>
+      member ? Effect.void : Effect.fail(new BoardWriteForbidden({ message })),
+    ),
+  )
+
 export const defaultPlan = (org: string) =>
   Effect.gen(function* () {
     const stored = yield* BoardStore.use((boards) => boards.find(org, DEFAULT_BOARD))
@@ -532,8 +569,9 @@ export const loadBoard = (
       viewerCanArrange,
       columns: layout.columns.filter((column) => !layout.hidden.has(column.key)),
       allColumns: layout.columns,
-      cards: cards.sort(compareCardOrder),
+      cards: cards.map(({ card }) => card).sort(compareCardOrder),
       failedRepos,
+      closedSince: updatedSince,
     } satisfies Board
   })
 

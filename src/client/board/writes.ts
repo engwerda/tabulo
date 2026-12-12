@@ -1,19 +1,39 @@
-import type {
-  BacklogPlace,
-  Board,
-  BoardCard,
-  CreateCardRequest,
-  MoveCardRequest,
-  MoveCardResult,
-  MovePlace,
-  PlaceIssueRequest,
-  Plan,
-  PlanItem,
-  SetPointsRequest,
-  UpdateBoardRequest,
+import {
+  type BacklogPlace,
+  type BoardCard,
+  type CreateCardRequest,
+  type InList,
+  type IssueIdentity,
+  type MoveCardRequest,
+  type MoveCardResult,
+  type MovePlace,
+  type PlaceIssueRequest,
+  type PlanItem,
+  planList,
+  type SavedBoard,
+  type SetPointsRequest,
+  type Sprint,
+  type SprintDeleted,
+  sameIssue,
+  type UpdateBoardRequest,
 } from "../../shared/api.ts"
-import { type Placement, resolvePlace } from "../plan/plan-view.ts"
-import { type CardMove, isNewIssue, NEW_ISSUE_PREFIX } from "./board-view.ts"
+import { failedRequestAs } from "../api.ts"
+import {
+  type BacklogEnd,
+  moveEnd,
+  type PickedIssue,
+  type Placement,
+  resolvePlace,
+  type ShownPlan,
+} from "../plan/plan-view.ts"
+import {
+  type CardMove,
+  isAnswered,
+  isNewIssue,
+  NEW_ISSUE_PREFIX,
+  type ShownBoard,
+} from "./board-view.ts"
+import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 
 // A write on its way, from when the member makes it to what it sends when its turn comes: card
 // moves, new issues, Plan page placements, and estimates, which share one queue per organization.
@@ -25,25 +45,46 @@ import { type CardMove, isNewIssue, NEW_ISSUE_PREFIX } from "./board-view.ts"
  */
 export type OrgWrite = MoveWrite | CreateWrite | PlaceWrite | PointsWrite
 
-/** A save of a board's settings on its way, which the member made after the first `after` writes. */
-export type SettingsSave = { readonly request: UpdateBoardRequest; readonly after: number }
+/**
+ * A change of a board on its way, which the member made after the first `after` writes: a save of
+ * its settings, or a write of one of its sprints.
+ */
+export type BoardChange = { readonly after: number } & (
+  | { readonly _tag: "Settings"; readonly request: UpdateBoardRequest }
+  | { readonly _tag: "Sprint"; readonly write: SprintWrite }
+)
 
 /** The organization's writes as the client holds them. */
 export type OrgQueue = {
   /** The writes on their way, in the order the member made them. */
   readonly pending: ReadonlyArray<OrgWrite>
   /**
-   * The saves of board settings on their way, in the order the member made them, each after the
-   * writes of `pending` that the member made before it.
+   * The saves of board settings and the writes of sprints on their way, in the order the member
+   * made them, each after the writes of `pending` that the member made before it.
    */
-  readonly saving: ReadonlyArray<SettingsSave>
+  readonly changing: ReadonlyArray<BoardChange>
   /** The writes that ended without being saved, with why. */
   readonly failed: ReadonlyMap<OrgWrite, Error>
   /** The moves and new issues that were saved without their place in the order. */
   readonly unplaced: ReadonlyArray<OrgWrite>
   /** The key each saved new issue got, by the key it showed under before. */
   readonly created: ReadonlyMap<string, string>
+  /** What the server answered each saved write it still keeps (`KEPT_WRITES`). */
+  readonly answers: ReadonlyMap<OrgWrite, SavedAnswer>
+  /**
+   * How each deletion of a sprint that ended, and that the client still keeps, ended: the server's
+   * answer, which names the issues it returned to the backlog, once it saved it, or why it did not.
+   */
+  readonly deletions: ReadonlyMap<SprintDelete, Error | SprintDeleted>
 }
+
+/** The server's answer to a saved write: the card of a move or new issue, or an issue's plan. */
+export type SavedAnswer =
+  | { readonly card: BoardCard }
+  | { readonly key: string; readonly plan: BoardCard["plan"] }
+
+/** An issue as a read had it, and when the server answered that read. */
+export type SeenCard = { readonly data: BoardCard; readonly readAt: number }
 
 /**
  * The writes on their way that put an issue where the pages show it (`project`): the last that set
@@ -61,16 +102,54 @@ export type PlacedBy = {
 }
 
 /**
- * The organization's writes on their way as the member makes a write, in the order made, and which
- * of them put each issue where the pages show it then, by key.
+ * The organization's writes on their way as the member makes a write, in the order made, which of
+ * them put each issue where the pages show it then, and each issue as the newest read that lists
+ * it has it then, by key.
  */
 export type Ahead = {
   readonly writes: ReadonlyArray<OrgWrite>
   readonly placedBy: ReadonlyMap<string, PlacedBy>
+  readonly read: ReadonlyMap<string, SeenCard>
+  /** Each board's settings as the pages show them, by board id. */
+  readonly settings: ReadonlyMap<string, SeenSettings>
+  /** The saves of board settings and the writes of sprints on their way (`OrgQueue.changing`). */
+  readonly changing: ReadonlyArray<BoardChange>
 }
 
+/**
+ * A board's settings as the page showed them when the member made a write on it: the version and
+ * the repositories they named. A newer read of the board under that version that no longer names
+ * one of them says the member can no longer read it.
+ */
+export type SeenSettings = Pick<SavedBoard, "version" | "repos">
+
 /** No write on its way, as when Undo and the Retries that wait make theirs. */
-export const NOTHING_AHEAD: Ahead = { writes: [], placedBy: new Map() }
+export const NOTHING_AHEAD: Ahead = {
+  writes: [],
+  placedBy: new Map(),
+  read: new Map(),
+  settings: new Map(),
+  changing: [],
+}
+
+/** The settings of `board` as `ahead` saw them, which a move or placement made on it keeps. */
+const seenSettings = (ahead: Ahead, board: string): SeenSettings | undefined => {
+  const seen = ahead.settings.get(board)
+  return seen && { version: seen.version, repos: seen.repos }
+}
+
+/**
+ * The issues a drop names (`target`) as the newest read of each had them when the member made the
+ * drop, which the page keeps while the write is on its way (`project`): a read stored meanwhile may
+ * no longer list them, as under settings without their repository, which the server does not ask.
+ */
+const besideAs = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<SeenCard> =>
+  target._tag !== "Between"
+    ? []
+    : [target.afterKey, target.beforeKey].flatMap((key) => {
+        const seen = key === null ? undefined : ahead.read.get(key)
+        return seen === undefined ? [] : [seen]
+      })
 
 /**
  * The writes among `ahead` that put the issues a drop names (`target`) where the page showed them,
@@ -155,6 +234,10 @@ export type MoveWrite = {
    * place the board showed them (`PlacedBy`), in the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
+  /** The cards it was dropped beside, as the newest read of each had them then (`besideAs`). */
+  readonly beside: ReadonlyArray<SeenCard>
+  /** The settings of its board as the page showed them then (`SeenSettings`). */
+  readonly seenOn: SeenSettings | undefined
 }
 
 /**
@@ -187,7 +270,7 @@ export const issueMove = (
  * The move a member makes of a card `board` shows, which shows the writes on their way. Undefined
  * when the board does not show the card, or shows a new issue that has no number yet.
  */
-export const boardMove = (board: Board, cardMove: CardMove): IssueMove | undefined => {
+export const boardMove = (board: ShownBoard, cardMove: CardMove): IssueMove | undefined => {
   const card = board.cards.find((each) => each.key === cardMove.key)
   if (card === undefined || isNewIssue(card.key)) return undefined
   return issueMove({ org: board.org, board: board.board.id }, card, cardMove)
@@ -200,7 +283,7 @@ export const boardMove = (board: Board, cardMove: CardMove): IssueMove | undefin
  * they go from the column their notice names (`undoMove`, `retryMove`), so the server refuses them
  * when someone moved or closed the card since.
  */
-export const seenFrom = (move: IssueMove, shown: Board | undefined): IssueMove => {
+export const seenFrom = (move: IssueMove, shown: ShownBoard | undefined): IssueMove => {
   const card = shown?.cards.find((each) => each.key === move.cardMove.key)
   return card === undefined ? move : { ...move, fromColumn: card.column }
 }
@@ -220,6 +303,8 @@ export const madeMove = (
   origin: made.origin,
   ahead: made.ahead.writes,
   rests: restsOn(made.ahead, move.cardMove.target, ["column", "rank"]),
+  beside: besideAs(made.ahead, move.cardMove.target),
+  seenOn: seenSettings(made.ahead, move.board),
 })
 
 /**
@@ -344,56 +429,224 @@ export type PlaceWrite = {
   readonly org: string
   readonly board: string
   readonly placement: Placement
-  /** The issue as the member saw it. */
+  /**
+   * The issue as the member saw it, by whose identity (`sameIssue`) the client matches the
+   * member's other writes of it and their answers, never by its key.
+   */
   readonly shown: PlanItem
+  /**
+   * The sprints of the plan it was made on as the page showed them then, by which its notices name
+   * a sprint deleted since.
+   */
+  readonly sprints: ReadonlyArray<Pick<Sprint, "id" | "name">>
+  /**
+   * The lists the issue may be in as the member made it, each with the count of list changes the
+   * issue had there (`InList`): the one the newest read had it in then, before the writes on their
+   * way then (`before`), or for a Retry the ones the failed placement named. It names the lists
+   * those writes leave it in as they end (`placedFrom`).
+   */
+  readonly from: ReadonlyArray<InList>
+  /**
+   * The member's writes on their way when they made it that may move its issue to another list, in
+   * the order made: their placements of the issue, and their deletions of sprints. The page showed
+   * the issue as it took them to end; the placement names the lists they left it in as they did end
+   * (`placedFrom`). None for a Retry, which names the lists the failed placement named.
+   */
+  readonly before: ReadonlyArray<PlaceWrite | SprintDelete>
   /**
    * The organization's writes on their way when the member made it that put the issues it was
    * placed beside on the plan, by opening them, and at the rank the page showed them (`PlacedBy`),
    * in the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
+  /** The issues it was dropped beside, as the newest read of each had them then (`besideAs`). */
+  readonly beside: ReadonlyArray<SeenCard>
+  /** The settings of its board as the page showed them then (`SeenSettings`). */
+  readonly seenOn: SeenSettings | undefined
+  /**
+   * The member's last placement of the same issue on its way when the member made this one. A
+   * later placement of an issue silences the notice of the one before it (`placedAgain`), so when
+   * that one failed, this one's notice says so too (`placementOutcome`), whether or not the page
+   * showed it. Nothing this one sends comes from it.
+   */
+  readonly earlier: PlaceWrite | undefined
 }
 
 /**
- * Whether a later placement of the same issue is on its way, so that one decides where the issue
- * ends and a failure of `write` needs no notice. An organization's writes go one at a time, so
- * every other placement of the issue in `pending` was made after `write`.
+ * Whether a later placement of the same issue (`sameIssue`) is on its way, so that one decides
+ * where the issue ends and a failure of `write` needs no notice. An organization's writes go one at
+ * a time, so every other placement of the issue in `pending` was made after `write`.
  */
 export const placedAgain = (write: PlaceWrite, pending: ReadonlyArray<OrgWrite>) =>
   pending.some(
-    (other) =>
-      other !== write && other._tag === "Place" && other.placement.key === write.placement.key,
+    (other) => other !== write && other._tag === "Place" && sameIssue(other.shown, write.shown),
   )
 
 /**
- * What a placement names: the board whose plan it is made on, the issue as the member saw it, and
- * where it goes. Retry makes its own from the failed placement, never from what the plan shows,
- * so it goes whether or not the plan lists the issue, and the server decides.
+ * What a placement names: the board whose plan it is made on, the issue and the sprints as the
+ * member saw them, the list it names as the one the issue is in, and where it goes. Retry makes its
+ * own from the failed placement, never from what the plan shows, so it goes whether or not the plan
+ * lists the issue.
  */
-export type IssuePlacement = Pick<PlaceWrite, "org" | "board" | "shown" | "placement">
+export type IssuePlacement = Pick<
+  PlaceWrite,
+  "org" | "board" | "shown" | "sprints" | "from" | "placement"
+>
 
 /**
- * The placement a member makes on `plan`, which shows the writes on their way. Undefined when the
- * plan does not list the issue, the issue is new and has no number yet, or the placement does not
- * fit the plan as the member sees it.
+ * The placement a member makes on `plan`, which shows the writes on their way, of `picked`, the
+ * issue they picked up, whose key `placement` names. Undefined when the plan does not list that
+ * issue under the key it had then (`pickedAs`), or the placement does not fit the plan as the
+ * member sees it.
  */
-export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement | undefined => {
-  const shown = plan.items.find((item) => item.key === placement.key)
-  if (shown === undefined || isNewIssue(shown.key) || resolvePlace(plan, placement) === undefined) {
-    return undefined
+export const planPlacement = (
+  plan: ShownPlan,
+  placement: Placement,
+  picked: PickedIssue,
+): IssuePlacement | undefined => {
+  const shown = placement.key === picked.key ? pickedAs(plan, picked) : undefined
+  if (shown === undefined || resolvePlace(plan, placement) === undefined) return undefined
+  return {
+    org: plan.org,
+    board: plan.board.id,
+    shown,
+    sprints: plan.sprints,
+    from: [planList(shown.plan)],
+    placement,
   }
-  return { org: plan.org, board: plan.board.id, shown, placement }
 }
 
-/** The placement a member makes while the organization's writes `ahead` are on their way. */
-export const madePlacement = (placement: IssuePlacement, ahead: Ahead): PlaceWrite => ({
-  _tag: "Place",
-  ...placement,
-  rests: restsOn(ahead, placement.placement.target, ["column", "rank"]),
-})
+/**
+ * The issue `plan` lists under the key of `picked`, the issue the member picked up to place or
+ * estimate, when it is that issue; undefined when it lists none there, or another issue, as one
+ * whose repository took the name of the picked one's while the member dragged it or had its
+ * preview's picker open. The one check that a placement or an estimate goes to the issue the
+ * member acted on.
+ */
+export const pickedAs = (plan: ShownPlan, picked: PickedIssue) => {
+  const shown = plan.items.find((item) => item.key === picked.key)
+  return shown !== undefined && isAnswered(shown) && sameIssue(shown, picked) ? shown : undefined
+}
+
+/**
+ * The end of a list the preview's Sprint picker puts `picked`, the issue it was opened on, at in
+ * `sprint`, or the backlog for null: by the issue as `plan` shows it now (`pickedAs`), as the
+ * picker marks its choice, never as it was when the picker opened, since a refresh while it was
+ * open may have planned the issue. A New issue goes to the bottom, as Add to backlog puts it, and
+ * a planned one where a move to another list goes (`moveEnd`).
+ */
+export const pickerEnd = (
+  plan: ShownPlan,
+  picked: PickedIssue,
+  sprint: number | null,
+): BacklogEnd => (pickedAs(plan, picked)?.plan === null ? "bottom" : moveEnd(sprint))
+
+/**
+ * The member's writes among `ahead` that may move `issue` to another list, in the order made: their
+ * placements of it (`sameIssue`), and their deletions of sprints, each of which the member made
+ * after the first `after` writes on their way.
+ */
+const listChanges = (
+  ahead: Ahead,
+  issue: IssueIdentity,
+): ReadonlyArray<PlaceWrite | SprintDelete> => {
+  const deletionsAfter = (count: number) =>
+    ahead.changing.flatMap((change) =>
+      change._tag === "Sprint" && change.after === count && isSprintDelete(change.write)
+        ? [change.write]
+        : [],
+    )
+  return [
+    ...ahead.writes.flatMap((write, index) => [
+      ...deletionsAfter(index),
+      ...(write._tag === "Place" && sameIssue(write.shown, issue) ? [write] : []),
+    ]),
+    ...deletionsAfter(ahead.writes.length),
+  ]
+}
+
+/** How a placement was made: by the member on the plan, or by Retry on a notice. */
+export type PlaceOrigin = "plan" | "retry"
+
+/**
+ * The placement a member makes while the organization's writes `ahead` are on their way: on the
+ * plan, or with a Retry, which names the list the failed placement named and rests on none of the
+ * writes that wait before it, whatever they are.
+ */
+export const madePlacement = (
+  placement: IssuePlacement,
+  ahead: Ahead,
+  origin: PlaceOrigin = "plan",
+): PlaceWrite => {
+  const { shown } = placement
+  const last = ahead.writes.findLast(
+    (write): write is PlaceWrite => write._tag === "Place" && sameIssue(write.shown, shown),
+  )
+  // The newest read of the key, when it is the issue the member placed.
+  const newest = ahead.read.get(placement.placement.key)
+  const read = newest !== undefined && sameIssue(newest.data, shown) ? newest : undefined
+  const before = origin === "retry" || read === undefined ? [] : listChanges(ahead, shown)
+  return {
+    _tag: "Place",
+    ...placement,
+    // With no such write on its way, the page showed the issue where the newest read has it.
+    from: read === undefined || before.length === 0 ? placement.from : [planList(read.data.plan)],
+    before,
+    // A Retry sends the request that failed again, which the member made before these writes.
+    rests: origin === "retry" ? [] : restsOn(ahead, placement.placement.target, ["column", "rank"]),
+    beside: besideAs(ahead, placement.placement.target),
+    seenOn: seenSettings(ahead, placement.board),
+    earlier: last,
+  }
+}
+
+const NOT_SAVED: Ended = { _tag: "notSaved" }
+const UNKNOWN: Ended = { _tag: "unknown" }
+
+/**
+ * Whether a failed placement or deletion surely changed nothing: never sent (`NeighbourNotSaved`),
+ * or refused below 500 (`failedRequestAs`). Any other failure may follow a saved write. The one
+ * rule for a failed write's end (`endedAs`), its notice, and its Retry (`placementOutcome`).
+ */
+export const changedNothing = (error: Error) =>
+  error instanceof NeighbourNotSaved || failedRequestAs(error) === "notSaved"
+
+/**
+ * How the member's write `earlier`, a placement or a deletion of a sprint, ended for `issue` as
+ * `queue` has it. A saved placement answered the issue's plan, and a saved deletion each issue it
+ * returned to the backlog that the member can read and the server checked within its budget, by
+ * its identity (`sameIssue`). So a saved deletion may have moved an issue it does not name, as one
+ * added to the sprint after the server's reads, one the member could read only since, or one of a
+ * repository past the budget: its end for that issue is unknown, as a deletion's that may have been
+ * saved. A deletion the server refused because someone else deleted the sprint moved nothing. A
+ * write the client keeps no end of may have been saved, and so may one that failed any other way
+ * than `changedNothing` says.
+ */
+export const endedAs =
+  ({ answers, failed, deletions }: Pick<OrgQueue, "answers" | "failed" | "deletions">) =>
+  (earlier: PlaceWrite | SprintDelete, issue: IssueIdentity): Ended => {
+    if (earlier._tag === "Place") {
+      const answer = answers.get(earlier)
+      if (answer !== undefined) {
+        return "plan" in answer ? { _tag: "saved", list: planList(answer.plan) } : UNKNOWN
+      }
+      const error = failed.get(earlier)
+      return error !== undefined && changedNothing(error) ? NOT_SAVED : UNKNOWN
+    }
+    const ended = deletions.get(earlier)
+    if (ended === undefined) return UNKNOWN
+    if (!(ended instanceof Error)) {
+      const returned = ended.returned.find((each) => sameIssue(each, issue))
+      return returned === undefined ? UNKNOWN : { _tag: "saved", list: planList(returned.plan) }
+    }
+    return changedNothing(ended) ? NOT_SAVED : UNKNOWN
+  }
 
 /** `write` naming the keys new issues got, where it was dropped beside one before it had one. */
-const savedPlacement = (write: PlaceWrite, created: ReadonlyMap<string, string>): PlaceWrite => {
+export const savedPlacement = (
+  write: PlaceWrite,
+  created: ReadonlyMap<string, string>,
+): PlaceWrite => {
   const { target } = write.placement
   if (target._tag !== "Between") return write
   return { ...write, placement: { ...write.placement, target: savedNeighbours(target, created) } }
@@ -401,21 +654,23 @@ const savedPlacement = (write: PlaceWrite, created: ReadonlyMap<string, string>)
 
 /**
  * What a placement sends when its turn comes: the member's placement, naming the keys new issues
- * got (`created`). An end of the backlog goes as an end, which the server finds on the board's plan
- * as it is then.
+ * got (`created`), from the list the member's writes before it left its issue in as they ended
+ * (`placedFrom`, by `queue`). An end of the backlog goes as an end, which the server finds on the
+ * board's plan as it is then.
  */
 export const sentPlacement = (
   write: PlaceWrite,
-  created: ReadonlyMap<string, string>,
+  queue: Pick<OrgQueue, "created" | "answers" | "failed" | "deletions">,
 ): PlaceIssueRequest => {
-  const { placement, shown } = savedPlacement(write, created)
+  const { placement, shown } = savedPlacement(write, queue.created)
   return {
     org: write.org,
     board: write.board,
     repo: shown.repo,
     number: shown.number,
-    fromSprint: shown.plan?.sprint ?? null,
-    toSprint: null,
+    repoId: shown.repoId,
+    from: namedLists(placedFrom(write, endedAs(queue))),
+    toSprint: placement.toSprint,
     place: placement.target,
   }
 }
@@ -436,14 +691,90 @@ export const retryMove = (
   return { org, board, repo, number, fromColumn: from, cardMove }
 }
 
-/** What Retry of a failed placement makes again, as `retryMove` does for a move. */
-export const retryPlacement = (
-  write: PlaceWrite,
-  created: ReadonlyMap<string, string>,
-): IssuePlacement => {
-  const { org, board, shown, placement } = savedPlacement(write, created)
-  return { org, board, shown, placement }
+/** A sprint's name and days. */
+export type SprintFields = Pick<Sprint, "name" | "startsOn" | "endsOn">
+
+/**
+ * A write of a sprint on its way to the server: an add, a rename or redate, a start, or a delete.
+ * Each names the board of the sprint, whose plan shows it, and a change names the version the
+ * member saw, which the server compares: the page makes no write of a sprint while another of it
+ * is on its way (`sprintSaving`), so the version is the one the server last answered. A new sprint
+ * shows under an id below 0 (`isNewSprint`) until the server gives it one, and takes no write
+ * until then. The server answers a stale version, a second active sprint of a board, or a sprint
+ * that is gone with 409, which the page shows and never sends again.
+ */
+export type SprintWrite =
+  | {
+      readonly _tag: "SprintCreate"
+      readonly org: string
+      readonly board: string
+      /** The id below 0 it shows under until the server answers. */
+      readonly sprint: number
+      readonly fields: SprintFields
+      /**
+       * The ids of the board's sprints the page knew when the member made it, so a read that lists
+       * one of them with the same name and days does not show it saved (`addedAs`).
+       */
+      readonly known: ReadonlyArray<number>
+    }
+  | {
+      readonly _tag: "SprintUpdate"
+      readonly org: string
+      readonly board: string
+      readonly sprint: number
+      readonly version: number
+      readonly fields: SprintFields
+    }
+  | {
+      readonly _tag: "SprintStart"
+      readonly org: string
+      readonly board: string
+      readonly sprint: number
+      readonly version: number
+    }
+  | {
+      readonly _tag: "SprintDelete"
+      readonly org: string
+      readonly board: string
+      readonly sprint: number
+      readonly version: number
+    }
+
+/** An add of a sprint on its way. */
+export type SprintCreate = SprintWrite & { readonly _tag: "SprintCreate" }
+
+/** A deletion of a sprint on its way, which returns the sprint's issues to the backlog. */
+export type SprintDelete = SprintWrite & { readonly _tag: "SprintDelete" }
+
+export const isSprintDelete = (write: SprintWrite): write is SprintDelete =>
+  write._tag === "SprintDelete"
+
+let lastNewSprint = 0
+
+/**
+ * The sprint a member adds to `board`, under an id of its own until the server answers, while the
+ * page knows the board's sprints `known`.
+ */
+export const madeSprint = (
+  org: string,
+  board: string,
+  fields: SprintFields,
+  known: ReadonlyArray<Pick<Sprint, "id">>,
+): SprintCreate => {
+  lastNewSprint -= 1
+  return {
+    _tag: "SprintCreate",
+    org,
+    board,
+    sprint: lastNewSprint,
+    fields,
+    known: known.map((sprint) => sprint.id),
+  }
 }
+
+/** Whether a write of the sprint `id` is on its way, so the page offers no other until it ends. */
+export const sprintSaving = (changing: ReadonlyArray<BoardChange>, id: number) =>
+  changing.some((change) => change._tag === "Sprint" && change.write.sprint === id)
 
 /**
  * An estimate on its way to the server, as the member set it in an issue's preview. It names no
@@ -457,18 +788,15 @@ export type PointsWrite = {
   readonly key: string
   readonly repo: string
   readonly number: number
+  /** Its repository's Forgejo id as the member saw it, which the server compares. */
+  readonly repoId: number
   /** A whole number of points from 0 to `MAX_POINTS`, or null to clear the estimate. */
   readonly points: number | null
   /** Whether the member saw the issue without a plan, so the estimate puts it in the backlog. */
   readonly fromNew: boolean
 }
 
-/**
- * What an estimate names: the issue as the member saw it, and its points. Retry makes its own from
- * the failed estimate's issue and points, so it goes whether or not a page lists the issue, and the
- * server decides; only whether it puts the issue in the backlog comes from how the pages show the
- * issue when it goes (`retryEstimate`).
- */
+/** What an estimate names: the issue as the member saw it, and its points. */
 export type IssueEstimate = Omit<PointsWrite, "_tag">
 
 /**
@@ -477,13 +805,14 @@ export type IssueEstimate = Omit<PointsWrite, "_tag">
  */
 export const itemEstimate = (
   org: string,
-  item: Pick<PlanItem, "key" | "repo" | "number" | "plan">,
+  item: Pick<PlanItem, "key" | "repo" | "repoId" | "number" | "plan">,
   points: number | null,
 ): IssueEstimate => ({
   org,
   key: item.key,
   repo: item.repo,
   number: item.number,
+  repoId: item.repoId,
   points,
   fromNew: item.plan === null,
 })
@@ -495,52 +824,21 @@ export const madeEstimate = (estimate: IssueEstimate): PointsWrite => ({
 })
 
 /** What an estimate sends when its turn comes: the issue and its points. */
-export const sentEstimate = ({ org, repo, number, points }: PointsWrite): SetPointsRequest => ({
+export const sentEstimate = ({
   org,
   repo,
   number,
+  repoId,
   points,
-})
+}: PointsWrite): SetPointsRequest => ({ org, repo, number, repoId, points })
 
 /**
- * What Retry of a failed estimate makes again: the same estimate of the same issue. It goes once no
- * write is pending, and puts the issue in the backlog (`fromNew`) as the boards and plans show the
- * issue then (`shown`), since a placement or move saved after the failure may have planned it; as
- * the failed estimate saw it when none shows it. It makes nothing when the server saved a later
- * estimate of the issue since the failed one failed (`savedSince`, the estimates saved since then),
- * which the same points sent again would undo (`EstimateOvertaken`).
- */
-export const retryEstimate = (
-  { _tag, ...estimate }: PointsWrite,
-  shown: Pick<BoardCard, "plan"> | undefined,
-  savedSince: ReadonlyArray<PointsWrite>,
-): IssueEstimate | EstimateOvertaken => {
-  const later = savedSince.findLast((saved) => saved.key === estimate.key)
-  if (later !== undefined) return new EstimateOvertaken(later)
-  return { ...estimate, fromNew: shown === undefined ? estimate.fromNew : shown.plan === null }
-}
-
-/**
- * Why Retry of a failed estimate sent nothing: the server saved a later estimate of the issue since
- * it failed, which the member set last.
- */
-export class EstimateOvertaken extends Error {
-  /** The later estimate the server saved. */
-  readonly later: PointsWrite
-
-  constructor(later: PointsWrite) {
-    super("A later estimate of the issue was saved")
-    this.later = later
-  }
-}
-
-/**
- * Whether a later estimate of the same issue is on its way, so that one decides its points and a
- * failure of `write` needs no notice. An organization's writes go one at a time, so every other
- * estimate of the issue in `pending` was made after `write`.
+ * Whether a later estimate of the same issue (`sameIssue`) is on its way, so that one decides its
+ * points and a failure of `write` needs no notice. An organization's writes go one at a time, so
+ * every other estimate of the issue in `pending` was made after `write`.
  */
 export const estimatedAgain = (write: PointsWrite, pending: ReadonlyArray<OrgWrite>) =>
-  pending.some((other) => other !== write && other._tag === "Points" && other.key === write.key)
+  pending.some((other) => other !== write && other._tag === "Points" && sameIssue(other, write))
 
 /**
  * `write` as it shows once the new issues it was dropped beside have their keys: the projection

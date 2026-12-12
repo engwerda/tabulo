@@ -65,16 +65,64 @@ export class BoardWriteForbidden extends Schema.TaggedError<BoardWriteForbidden>
 export class BoardChanged extends Schema.TaggedError<BoardChanged>()("BoardChanged", {}) {}
 
 /**
- * The plan changed since the user loaded it: the issue left the list the client showed it in, or
- * a neighbour of the drop is no longer beside it in that list.
+ * The plan changed since the user loaded it: a placement's issue is in none of the lists the
+ * placement names, so someone else moved it, or a sprint is at another version or state than the
+ * one a sprint write names.
  */
 export class PlanChanged extends Schema.TaggedError<PlanChanged>()("PlanChanged", {}) {}
+
+/**
+ * An issue a placement was dropped beside is no longer where the drop saw it: in another list,
+ * closed, gone, or on the other side of the other issue the drop names.
+ */
+export class NeighbourMoved extends Schema.TaggedError<NeighbourMoved>()("NeighbourMoved", {}) {}
+
+/**
+ * An issue a placement was dropped beside shares its rank with another plan, which leaves no rank
+ * between them.
+ */
+export class RankTie extends Schema.TaggedError<RankTie>()("RankTie", {}) {}
+
+/** The sprint a placement puts an issue in closed since the page listed it. */
+export class SprintClosed extends Schema.TaggedError<SprintClosed>()("SprintClosed", {}) {}
+
+/**
+ * The sprint a placement puts an issue in is gone: deleted since the page listed it, or never the
+ * organization's. A conflict with the plan the member saw, unlike a sprint write's PlanNotFound.
+ */
+export class SprintGone extends Schema.TaggedError<SprintGone>()("SprintGone", {}) {}
+
+/** The sprint a placement puts an issue in holds `MAX_SPRINT_ISSUES` other issues. */
+export class SprintFull extends Schema.TaggedError<SprintFull>()("SprintFull", {
+  message: Schema.String,
+}) {}
+
+/** The organization has no such sprint: it never had one, or it was deleted. */
+export class PlanNotFound extends Schema.TaggedError<PlanNotFound>()("PlanNotFound", {
+  what: Schema.Literal("sprint"),
+}) {}
+
+/** A plan write would pass a limit, such as a board's 20 open sprints or a sprint's 200 issues. */
+export class PlanLimitReached extends Schema.TaggedError<PlanLimitReached>()("PlanLimitReached", {
+  message: Schema.String,
+}) {}
+
+/** A board delete names a board that has a planned or active sprint. */
+export class BoardHasSprints extends Schema.TaggedError<BoardHasSprints>()("BoardHasSprints", {}) {}
 
 /**
  * A placement names an issue that is closed, as after someone closed it since the page listed it:
  * a plan places only open issues. `issue` names it as `repo#number`.
  */
 export class IssueClosed extends Schema.TaggedError<IssueClosed>()("IssueClosed", {
+  issue: Schema.String,
+}) {}
+
+/**
+ * A plan write names an issue, `issue` as `owner/repo#number`, whose repository now has another
+ * Forgejo id than the one the member acted on: renamed away, and another repository took its name.
+ */
+export class IssueReplaced extends Schema.TaggedError<IssueReplaced>()("IssueReplaced", {
   issue: Schema.String,
 }) {}
 

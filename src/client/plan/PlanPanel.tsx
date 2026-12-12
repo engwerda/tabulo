@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from "react"
 import { Link } from "wouter"
-import type { BoardColumn, PlanItem, SavedBoard } from "../../shared/api.ts"
+import {
+  type BoardColumn,
+  identityKey,
+  type PlanItem,
+  type SavedBoard,
+  type Sprint,
+} from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
+import type { ShownCard } from "../board/board-view.ts"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
 import type { PreviewControls } from "../issue/use-issue-preview.tsx"
@@ -11,7 +18,13 @@ import { BacklogAddIcon } from "../ui/icons.tsx"
 import { LabelList } from "../ui/LabelChip.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
 import { PlanProperties } from "./PlanProperties.tsx"
-import type { PlanPreview } from "./plan-view.ts"
+import {
+  type BacklogEnd,
+  listName,
+  listSprint,
+  type PlanPreview,
+  sprintHints,
+} from "./plan-view.ts"
 
 const plain = "block px-1.5 py-1"
 const muted = "text-zinc-500 dark:text-zinc-400"
@@ -28,10 +41,22 @@ type PlanPanelProps = PreviewControls & {
   readonly board: SavedBoard
   readonly columns: ReadonlyArray<BoardColumn>
   readonly viewerCanArrange: boolean
-  /** Puts a New issue at the bottom of the backlog. */
-  readonly onAddToBacklog: (item: PlanItem) => void
-  /** Sets or clears the issue's estimate; one of a New issue puts it in the backlog. */
-  readonly onEstimate: (item: PlanItem, points: number | null) => void
+  /** The board's sprints, which an issue moves into from here. */
+  readonly sprints: ReadonlyArray<Sprint>
+  /** The browser's date, which a sprint's days are told by. */
+  readonly today: string
+  /** Puts the issue at an end of a list: `toSprint`'s, or the backlog's for null. */
+  readonly onPlaceIn: (item: ShownCard, toSprint: number | null, end: BacklogEnd) => void
+  /**
+   * Moves `picked`, the issue the Sprint picker was opened on, to `sprint`, or the backlog for
+   * null, at the end the issue as the plan shows it now takes (`pickerEnd`).
+   */
+  readonly onPickSprint: (picked: PlanItem, sprint: number | null) => void
+  /**
+   * Sets or clears the estimate of `picked`, the issue the picker was opened on; one of a New issue
+   * puts it in the backlog.
+   */
+  readonly onEstimate: (picked: PlanItem, points: number | null) => void
   /** Whether an estimate of the issue is on its way. */
   readonly estimating: boolean
   /** What a screen reader hears of the issue's latest estimate, from the picker or a Retry. */
@@ -39,25 +64,29 @@ type PlanPanelProps = PreviewControls & {
   readonly onCommented: (key: string) => void
 }
 
-/** Where the plan has the issue: its place in the backlog, or New with a way to plan it. */
+/**
+ * Where the plan has the issue: its place in a sprint or the backlog, or New with a way to plan
+ * it.
+ */
 const PlanPlace = ({
   preview,
   listed,
   failure,
   viewerCanArrange,
-  onAddToBacklog,
+  sprints,
+  onPlaceIn,
 }: Pick<
   PlanPanelProps,
-  "preview" | "listed" | "failure" | "viewerCanArrange" | "onAddToBacklog"
+  "preview" | "listed" | "failure" | "viewerCanArrange" | "sprints" | "onPlaceIn"
 >) => {
   const { item, list, index, count } = preview
   const place = useRef<HTMLSpanElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   // The issue added from here, and whether the add button had focus, which follows the issue to
-  // its place in the backlog, and back to the button when the add fails and the issue is New again.
+  // its place in the plan, and back to the button when the add fails and the issue is New again.
   const [added, setAdded] = useState<{ readonly key: string; readonly focus: boolean } | null>(null)
   const ours = added !== null && added.key === item.key && listed
-  const landed = ours && list === "backlog"
+  const landed = ours && list !== "fresh"
   const returned = ours && list === "fresh"
   useEffect(() => {
     if (added === null || !added.focus || !(landed || returned)) return
@@ -87,14 +116,15 @@ const PlanPlace = ({
       </span>
     )
   }
-  if (list === "backlog") {
+  if (list !== "fresh") {
     return (
       <span
         ref={place}
         tabIndex={-1}
         className={`${plain} w-fit rounded-sm ${landed ? "animate-row-landed" : ""}`}
       >
-        In the backlog
+        In {listName(sprints, listSprint(list))}
+        {item.state === "closed" && <span className={muted}> · done</span>}
         <span className={`ml-2 tabular-nums ${muted}`}>
           {index + 1} of {count}
         </span>
@@ -113,7 +143,7 @@ const PlanPlace = ({
           type="button"
           onClick={(event) => {
             setAdded({ key: item.key, focus: event.currentTarget === document.activeElement })
-            onAddToBacklog(item)
+            onPlaceIn(item, null, "bottom")
           }}
           className={`${buttonClass.secondary} h-7 px-2 text-xs`}
         >
@@ -141,7 +171,10 @@ export const PlanPanel = ({
   board,
   columns,
   viewerCanArrange,
-  onAddToBacklog,
+  sprints,
+  today,
+  onPlaceIn,
+  onPickSprint,
   onEstimate,
   estimating,
   estimateSaid,
@@ -179,19 +212,30 @@ export const PlanPanel = ({
               listed={listed}
               failure={failure}
               viewerCanArrange={viewerCanArrange}
-              onAddToBacklog={onAddToBacklog}
+              sprints={sprints}
+              onPlaceIn={onPlaceIn}
             />
           </Property>
           <PlanProperties
-            // A picker belongs to one issue, so nothing it holds or says reaches another's preview.
-            key={item.key}
+            // A picker belongs to one issue, by its identity, so nothing it holds or says reaches
+            // another's preview, as one's that took its name while the picker was open.
+            key={identityKey(issue.owner, item)}
+            issue={item}
             points={item.plan?.points ?? null}
             fresh={item.plan === null}
             // A preview held on an issue the plan no longer lists shows its estimate as it was.
             editable={viewerCanArrange && item.readOnlyReason === null && listed}
             estimating={estimating}
             said={estimateSaid}
-            onEstimate={(points) => onEstimate(item, points)}
+            onEstimate={onEstimate}
+            sprint={listSprint(preview.list)}
+            sprints={sprints}
+            sprintHints={sprintHints(sprints, today)}
+            // A plan places open issues; a sprint's closed ones stay in it as done.
+            movable={
+              viewerCanArrange && item.readOnlyReason === null && listed && item.state === "open"
+            }
+            onSprint={onPickSprint}
           />
           <Property name="Status">
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 py-1">

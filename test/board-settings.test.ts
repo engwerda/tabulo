@@ -19,6 +19,7 @@ import {
 } from "../src/client/board/board-settings.ts"
 import { project } from "../src/client/board/projection.ts"
 import type { Board, BoardCard, BoardColumn, SavedBoard } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
@@ -413,6 +414,7 @@ describe("a board once the server answers a save of its settings", () => {
   const card = (key: string, column: string, repo = "web"): BoardCard => ({
     key: `acme/${repo}#${key}`,
     repo,
+    repoId: testRepoId(repo),
     number: Number(key),
     title: `Issue ${key}`,
     url: "",
@@ -424,7 +426,7 @@ describe("a board once the server answers a save of its settings", () => {
     comments: 0,
     createdAt: "2026-11-01T00:00:00Z",
     updatedAt: "2026-11-01T00:00:00Z",
-    closedAt: null,
+    closedAt: column === "done" ? "2026-11-01T00:00:00Z" : null,
     column,
     plan: null,
     readOnlyReason: null,
@@ -438,6 +440,7 @@ describe("a board once the server answers a save of its settings", () => {
     allColumns: [TODO, PROGRESS, REVIEW, DONE],
     cards: [card("1", "todo"), card("2", "done"), card("3", "Status/Review", "mobile")],
     failedRepos: [{ repo: "docs", message: "Forgejo answered 500" }],
+    closedSince: "2026-10-24T09:00:00.000Z",
   }
   /**
    * `read` as every view shows it once the server answered a save with `answer`, which came after
@@ -449,6 +452,7 @@ describe("a board once the server answers a save of its settings", () => {
         boards: new Map([[read.board.id, { data: read, readAt }]]),
         plans: new Map(),
         saved: new Map([[answer.id, { data: answer, readAt: 2 }]]),
+        known: new Map(),
       },
       NO_WRITES,
     ).boards.get(read.board.id)
@@ -531,6 +535,7 @@ describe("withColumnOrder", () => {
     allColumns: [TODO, PROGRESS, REVIEW, DONE],
     cards: [],
     failedRepos: [],
+    closedSince: "2026-10-24T09:00:00.000Z",
   }
 
   it("orders every column and keeps showing the same ones", () => {

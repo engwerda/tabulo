@@ -1,47 +1,51 @@
-import { env } from "cloudflare:workers"
+import { QueryObserver } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it } from "vitest"
-import { columnCards } from "../src/client/board/board-view.ts"
+import { columnCards, type ShownBoard } from "../src/client/board/board-view.ts"
+import { estimatedAgain, NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
 import {
-  EstimateOvertaken,
-  estimatedAgain,
-  itemEstimate,
-  madeEstimate,
-  NeighbourNotSaved,
-  notSavedBeside,
-  type PointsWrite,
-  retryEstimate,
-} from "../src/client/board/writes.ts"
-import { dropNeighbours, dropPlace, planLists, planQueryKey } from "../src/client/plan/plan-view.ts"
-import type { Board, Plan } from "../src/shared/api.ts"
+  dropNeighbours,
+  dropPlace,
+  estimateSaid,
+  planLists,
+  planQueryKey,
+  type ShownPlan,
+} from "../src/client/plan/plan-view.ts"
+import { identityKey, MAX_BOARDS, type Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, review } from "./fixtures.ts"
-import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
-import { orgClient } from "./org-client.ts"
+import { type Call, defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
+import { deferred, type OrgClient, orgClient } from "./org-client.ts"
+import { clearQueuedPlan } from "./plan-client.ts"
+import {
+  addSprint,
+  PLAN_REPO_IDS,
+  planOrg,
+  session as planSession,
+  sprintPlacement,
+} from "./plan-session.ts"
 
 // An estimate set in the Plan page's preview goes in the organization's one queue with the board's
 // moves and the Plan page's placements, shows at once on every board and plan through the
 // projection, and sends only what the member set.
 
-beforeEach(async () => {
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM sessions"),
-    env.DB.prepare("DELETE FROM oauth_states"),
-    env.DB.prepare("DELETE FROM issue_plans"),
-    env.DB.prepare("DELETE FROM boards"),
-  ])
-})
+beforeEach(clearQueuedPlan)
 
 /**
  * A member of acme whose default board shows acme/api, with issues 1 to 4 in Todo. `planned`
- * get plans in this order, one directly after another; the rest are New.
+ * get plans in this order, one directly after another; the rest are New. The client's requests go
+ * through `through`.
  */
-const session = async (planned: ReadonlyArray<number>) => {
+const session = async (
+  planned: ReadonlyArray<number>,
+  through: (call: Call) => Call = (call) => call,
+) => {
   const forgejo = createFakeForgejo({
     orgs: [acme([boardRepo("api", { issues: [1, 2, 3, 4].map((n) => boardIssue("api", n)) })])],
   })
-  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-  const cookie = await signIn(call, forgejo)
+  const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+  const call = through(worker)
+  const cookie = await signIn(worker, forgejo)
   await defaultBoardRepos(call, "acme")(cookie, ["api"])
   for (const number of planned) {
     const response = await postJson(call, cookie, "/api/plan/place", {
@@ -49,7 +53,8 @@ const session = async (planned: ReadonlyArray<number>) => {
       board: "default",
       repo: "api",
       number,
-      fromSprint: null,
+      repoId: forgejo.issue("acme", "api", number)?.repository.id,
+      from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "End", end: "bottom" },
     })
@@ -64,8 +69,8 @@ const session = async (planned: ReadonlyArray<number>) => {
 const short = (key: string) => key.replace("acme/", "")
 
 /** The plan's backlog and New, in order. */
-const listsOf = (plan: Plan | undefined) => {
-  const lists = planLists(plan ?? { items: [] })
+const listsOf = (plan: ShownPlan | undefined) => {
+  const lists = planLists(plan ?? { items: [], sprints: [], unlisted: {} })
   return {
     backlog: lists.backlog.map((item) => short(item.key)),
     fresh: lists.fresh.map((item) => short(item.key)),
@@ -73,56 +78,20 @@ const listsOf = (plan: Plan | undefined) => {
 }
 
 /** The board's planned cards in `column`, in order. */
-const plannedIn = (board: Board | undefined, column = "todo") =>
+const plannedIn = (board: ShownBoard | undefined, column = "todo") =>
   columnCards(board?.cards ?? [], column)
     .filter((card) => card.plan !== null)
     .map((card) => short(card.key))
 
 /** The points of each issue `plan` lists, by short key. */
-const pointsOf = (plan: Plan | undefined) =>
+const pointsOf = (plan: ShownPlan | undefined) =>
   Object.fromEntries(
     (plan?.items ?? []).map((item) => [short(item.key), item.plan?.points ?? null]),
   )
 
 const fulfilled = { status: "fulfilled" }
 
-const PLANNED = { rank: "a1", sprint: null, points: 3, epic: null }
-
-describe("retryEstimate", () => {
-  const estimateOf = (number: number, points: number | null, fromNew = false): PointsWrite =>
-    madeEstimate(
-      itemEstimate(
-        "acme",
-        { key: `acme/api#${number}`, repo: "api", number, plan: fromNew ? null : PLANNED },
-        points,
-      ),
-    )
-  const failed = estimateOf(1, 13)
-
-  it("makes the failed estimate again, putting the issue in the backlog as the pages show it", () => {
-    expect(retryEstimate(failed, { plan: null }, [])).toEqual({
-      org: "acme",
-      key: "acme/api#1",
-      repo: "api",
-      number: 1,
-      points: 13,
-      fromNew: true,
-    })
-    expect(retryEstimate(failed, undefined, [])).toMatchObject({ points: 13, fromNew: false })
-  })
-
-  it("makes nothing once a later estimate of the issue was saved, which it would undo", () => {
-    const later = estimateOf(1, 8)
-    const cleared = estimateOf(1, null)
-    const overtaken = retryEstimate(failed, { plan: PLANNED }, [estimateOf(2, 5), later, cleared])
-    expect(overtaken).toBeInstanceOf(EstimateOvertaken)
-    expect((overtaken as EstimateOvertaken).later).toBe(cleared)
-    // Another issue's estimate saved since changes nothing.
-    expect(retryEstimate(failed, { plan: PLANNED }, [estimateOf(2, 5)])).toMatchObject({
-      points: 13,
-    })
-  })
-})
+const BOTTOM = { _tag: "End", end: "bottom" } as const
 
 describe("an estimate on its way", () => {
   it("shows a New issue last in the backlog and in its column at once, where the server puts it", async () => {
@@ -139,7 +108,10 @@ describe("an estimate on its way", () => {
     expect(pointsOf(shown.plans.get("default"))).toMatchObject({ "api#3": 5 })
     expect(await client.settle()).toMatchObject([fulfilled])
     expect(client.sent).toEqual([
-      { path: "/api/plan/points", body: { org: "acme", repo: "api", number: 3, points: 5 } },
+      {
+        path: "/api/plan/points",
+        body: { org: "acme", repo: "api", number: 3, repoId: 1, points: 5 },
+      },
     ])
     const plan = await client.fetchPlan("default")
     expect(listsOf(plan)).toEqual(listsOf(shown.plans.get("default")))
@@ -183,6 +155,7 @@ describe("an estimate on its way", () => {
     client.estimate("default", "acme/api#3", 8)
     client.place("default", {
       key: "acme/api#2",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#3" },
     })
     const seen = listsOf(client.views().plans.get("default"))
@@ -227,12 +200,65 @@ describe("an estimate on its way", () => {
   })
 })
 
+describe("what the page says of a saved estimate of an issue it showed New", () => {
+  it.each([false, true])(
+    "says it added the issue to the backlog only when the answer is the plan the estimate gave it, grace having placed it in a sprint first: %s",
+    async (placed) => {
+      const { post, forgejo, cookies } = await planSession()
+      const b = await addSprint(post, { name: "Sprint B" })
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      const plan = await client.readPlan("default")
+      expect(plan.items.find((item) => item.key === "acme/api#1")?.plan).toBeNull()
+      // grace places api#1 in Sprint B after ada's page read the plan, which still shows it New.
+      if (placed) {
+        const placement = sprintPlacement("api", 1, b.id)
+        expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+      }
+
+      const write = client.estimate("default", "acme/api#1", 5)
+      expect(write.fromNew).toBe(true)
+      expect(await client.step()).toMatchObject(fulfilled)
+
+      const issue = { repo: "api", number: 1 }
+      expect(client.estimateSaved(write)).toEqual(
+        placed
+          ? {
+              tone: "success",
+              title: { before: "Estimated ", issue, after: " at 5 points" },
+              detail: "It keeps its place in the plan.",
+            }
+          : {
+              tone: "success",
+              title: { before: "Added ", issue, after: " to the backlog" },
+              detail: "Estimated at 5 points.",
+            },
+      )
+      const saved = await client.fetchPlan("default")
+      expect(saved.items.find((item) => item.key === "acme/api#1")?.plan).toMatchObject({
+        sprint: placed ? b.id : null,
+        points: 5,
+      })
+    },
+  )
+
+  it("says nothing of an estimate of an issue it showed planned, which its preview tells", async () => {
+    const client = await session([1])
+    const write = client.estimate("default", "acme/api#1", 3)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.estimateSaved(write)).toBeUndefined()
+  })
+})
+
 describe("a failed estimate", () => {
   it("refuses a drop beside the New issue it planned, whose notice names the estimate", async () => {
     const client = await session([1])
     const estimate = client.estimate("default", "acme/api#3", 8)
     client.place("default", {
       key: "acme/api#2",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: null },
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -262,6 +288,7 @@ describe("a failed estimate", () => {
     client.estimate("default", "acme/api#2", 5)
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: null },
     })
 
@@ -279,11 +306,13 @@ describe("a failed estimate", () => {
     // and api#3 goes directly below it.
     const placed = client.place("default", {
       key: "acme/api#2",
+      toSprint: null,
       target: { _tag: "End", end: "top" },
     })
     client.estimate("default", "acme/api#2", 5)
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#1" },
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -304,10 +333,12 @@ describe("a failed estimate", () => {
     client.estimate("default", "acme/api#3", 8)
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
     })
     client.place("default", {
       key: "acme/api#4",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#2" },
     })
     const seen = listsOf(client.views().plans.get("default"))
@@ -325,9 +356,14 @@ describe("a failed estimate", () => {
   it("lets a drop go beside the issue that a later placement put at an end, where the page showed it", async () => {
     const client = await session([1])
     client.estimate("default", "acme/api#3", 8)
-    client.place("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } })
+    client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
     client.place("default", {
       key: "acme/api#2",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#1" },
     })
     const seen = listsOf(client.views().plans.get("default"))
@@ -348,6 +384,7 @@ describe("a failed estimate", () => {
     expect(client.estimate("default", "acme/api#3", 5)).toMatchObject({ fromNew: false })
     client.place("default", {
       key: "acme/api#2",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: null },
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -376,6 +413,7 @@ describe("a failed estimate", () => {
     expect(client.estimate("default", "acme/api#1", 8)).toMatchObject({ fromNew: false })
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: null, beforeKey: "acme/api#1" },
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -413,6 +451,7 @@ describe("a failed estimate", () => {
     expect(second).toMatchObject({ fromNew: false })
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: null, beforeKey: "acme/api#1" },
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -447,9 +486,10 @@ describe("a failed estimate", () => {
     expect(await client.fail()).toMatchObject({ status: "rejected" })
     // The member drops api#3 above api#1, the first issue of the backlog, as the page names it.
     const shown = client.views().plans.get("default")
-    const backlog = planLists(shown ?? { items: [] }).backlog
+    const backlog = planLists(shown ?? { items: [], sprints: [], unlisted: {} }).backlog
     client.place("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: dropPlace(dropNeighbours(backlog, "acme/api#3", 0)),
     })
     expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
@@ -469,70 +509,413 @@ describe("a failed estimate", () => {
     })
   })
 
-  it("puts nothing in the backlog with Retry once a placement saved since planned the issue", async () => {
+  it("offers no Retry, whether the server refused it or it may have been saved", async () => {
     const client = await session([1])
-    const estimate = client.estimate("default", "acme/api#3", 5)
+    const refused = client.estimate("default", "acme/api#3", 5)
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    const failed = client.estimate("default", "acme/api#3", 5)
     expect(await client.fail()).toMatchObject({ status: "rejected" })
-    client.place("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } })
-    expect(await client.step()).toMatchObject(fulfilled)
 
-    // The issue is planned now, so the estimate's notice says nothing of the backlog.
-    expect(client.retry(estimate)).toMatchObject({ _tag: "Points", points: 5, fromNew: false })
-    expect(await client.step()).toMatchObject(fulfilled)
-
-    const plan = await client.fetchPlan("default")
-    expect(listsOf(plan).backlog).toEqual(["api#3", "api#1"])
-    expect(pointsOf(plan)).toMatchObject({ "api#3": 5 })
-  })
-
-  it("waits with Retry until no write is pending, so it reads whether the issue is New after them", async () => {
-    const client = await session([1])
-    const estimate = client.estimate("default", "acme/api#3", 5)
-    expect(await client.fail()).toMatchObject({ status: "rejected" })
-    client.place("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } })
-
-    // The placement on its way shows the issue planned, but may fail, so Retry waits.
-    expect(client.retry(estimate)).toBeUndefined()
-    expect(await client.fail()).toMatchObject({ status: "rejected" })
-    expect(client.retry(estimate)).toMatchObject({ _tag: "Points", points: 5, fromNew: true })
-    expect(await client.step()).toMatchObject(fulfilled)
-
-    expect(listsOf(await client.fetchPlan("default")).backlog).toEqual(["api#1", "api#3"])
-  })
-
-  it("sends nothing with Retry once a later estimate of the issue was saved, which it would undo", async () => {
-    const client = await session([1])
-    const failed = client.estimate("default", "acme/api#1", 13)
-    expect(await client.fail()).toMatchObject({ status: "rejected" })
-    const later = client.estimate("default", "acme/api#1", 8)
-
-    // Retry waits while the later estimate is on its way, then finds it saved.
-    expect(client.retry(failed)).toBeUndefined()
-    expect(await client.step()).toMatchObject(fulfilled)
-    const again = client.retry(failed)
-
-    expect(again).toBeInstanceOf(EstimateOvertaken)
-    expect((again as EstimateOvertaken).later).toBe(later)
+    expect(client.retry(refused)).toBeNull()
+    expect(client.retry(failed)).toBeNull()
     expect(client.queued()).toEqual([])
-    expect(client.sent.map(({ body }) => body)).toEqual([
-      { org: "acme", repo: "api", number: 1, points: 8 },
-    ])
-    expect(pointsOf(await client.fetchPlan("default"))).toMatchObject({ "api#1": 8 })
   })
 
-  it("goes again with Retry from what it named, and the server plans the issue", async () => {
+  it("reads the plan again once one may have been saved, which shows the estimate where the server put it", async () => {
     const client = await session([1])
-    const estimate = client.estimate("default", "acme/api#3", 5)
-    expect(await client.fail()).toMatchObject({ status: "rejected" })
-    expect(listsOf(client.views().plans.get("default")).backlog).toEqual(["api#1"])
+    const view = { kind: "plan", board: "default" } as const
+    await client.open(view)
+    await client.land(view)
+    client.estimate("default", "acme/api#3", 5)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
 
-    expect(client.retry(estimate)).toMatchObject({ _tag: "Points", points: 5, fromNew: true })
-    expect(listsOf(client.views().plans.get("default")).backlog).toEqual(["api#1", "api#3"])
-    expect(await client.step()).toMatchObject(fulfilled)
+    const shown = client.views().plans.get("default")
+    expect(listsOf(shown).backlog).toEqual(["api#1", "api#3"])
+    expect(pointsOf(shown)).toMatchObject({ "api#3": 5 })
+  })
+})
 
-    expect(client.sent.map(({ body }) => body)).toEqual([
-      { org: "acme", repo: "api", number: 3, points: 5 },
-    ])
-    expect(listsOf(await client.fetchPlan("default")).backlog).toEqual(["api#1", "api#3"])
+/**
+ * Requests through `through` answer 503, as an unavailable gateway, while their path starts with
+ * one of `failing`, which a test fills and empties.
+ */
+const unavailable = () => {
+  const failing = new Set<string>()
+  const through =
+    (call: Call): Call =>
+    (path, init) =>
+      [...failing].some((start) => path.startsWith(start))
+        ? Promise.resolve(Response.json({ error: "unavailable" }, { status: 503 }))
+        : call(path, init)
+  return { failing, through }
+}
+
+describe("the notice and news of an estimate whose answer was lost", () => {
+  it("raises no notice when the plan's read after it, before the notice, shows its points", async () => {
+    const client = await session([1])
+    const write = client.estimate("default", "acme/api#1", 3)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+
+    expect(pointsOf(client.views().plans.get("default"))).toMatchObject({ "api#1": 3 })
+    expect(client.estimateNotice(write)).toBeUndefined()
+    const news = client.estimateNews().get(identityKey("acme", write))
+    expect(estimateSaid(news, 3)).toBe("3 points saved")
+  })
+
+  it("raises no notice when a placement of the issue ahead of it was refused and the read after it shows its points", async () => {
+    const { post, forgejo, cookies } = await planSession()
+    const a = await addSprint(post, { name: "Sprint A" })
+    expect((await post("/api/plan/place", sprintPlacement("api", 1, null))).status).toBe(200)
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const view = { kind: "plan", board: "default" } as const
+    await client.open(view)
+    await client.landAll()
+    // grace deletes Sprint A after ada's page read the plan. ada places api#1 in A, and sets 5
+    // points while the placement waits, when the page shows the plan the placement would give it.
+    const deleted = { org: "acme", sprint: a.id, version: a.version }
+    expect((await post("/api/sprints/delete", deleted, cookies.grace)).status).toBe(200)
+    client.place("default", { key: "acme/api#1", toSprint: a.id, target: BOTTOM })
+    const write = client.estimate("default", "acme/api#1", 5)
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "sprint_not_found" },
+    })
+    // The server saves the estimate, whose answer is lost; the read after it shows its points at
+    // the revision the estimate gave the plan, which the refused placement did not raise.
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+
+    expect(client.estimateNotice(write)).toBeUndefined()
+    const news = client.estimateNews().get(identityKey("acme", write))
+    expect(estimateSaid(news, 5)).toBe("5 points saved")
+    expect(pointsOf(client.views().plans.get("default"))).toMatchObject({ "api#1": 5 })
+    client.close(view)
+  })
+
+  it("keeps the notice when the newest plan the page has is from before it, with its points", async () => {
+    const { failing, through } = unavailable()
+    const client = await session([1], through)
+    const three = client.estimate("default", "acme/api#1", 3)
+    await client.step()
+    expect(client.estimateNews().get(identityKey("acme", three))?.outcome).toBe("saved")
+    // The member sets 5 points, then 3 again while the 5 is on its way. The server saves the 5,
+    // whose answer is lost, and a gateway answers the 3 before the server; the reads after both
+    // fail, so the newest plan the page has is still the one of 3 points from before them.
+    client.estimate("default", "acme/api#1", 5)
+    const write = client.estimate("default", "acme/api#1", 3)
+    failing.add("/api/plan?").add("/api/board?")
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+
+    expect(client.estimateNotice(write)).toBe("unknown")
+    failing.clear()
+    expect(pointsOf(await client.readPlan("default"))).toMatchObject({ "api#1": 5 })
+    expect(client.estimateNotice(write)).toBe("unknown")
+  })
+
+  it("closes the notice once a later read of the plan shows its points, and says it was saved", async () => {
+    // The reads after the lost answer fail, so the notice goes up.
+    const { failing, through } = unavailable()
+    const client = await session([1], through)
+    const write = client.estimate("default", "acme/api#1", 3)
+    failing.add("/api/plan?").add("/api/board?")
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+    expect(client.estimateNotice(write)).toBe("unknown")
+    expect(client.estimateNews().get(identityKey("acme", write))?.outcome).toBe("unknown")
+    failing.clear()
+
+    await client.readPlan("default")
+
+    expect(client.estimateNotice(write)).toBeUndefined()
+    const news = client.estimateNews().get(identityKey("acme", write))
+    expect(estimateSaid(news, 3)).toBe("3 points saved")
+  })
+
+  it("keeps the notice while reads show the points the issue had, as when a gateway answered before the server", async () => {
+    const client = await session([1])
+    const write = client.estimate("default", "acme/api#1", 3)
+    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+
+    await client.readPlan("default")
+
+    expect(client.estimateNotice(write)).toBe("unknown")
+    const news = client.estimateNews().get(identityKey("acme", write))
+    expect(estimateSaid(news, null)).toBe("Estimate could not be confirmed")
+  })
+
+  it("is not confirmed by the points of an issue that took its issue's name", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9)] }))
+    const { post, forgejo, cookies } = await planSession({ orgs: [org] })
+    const repoId = (name: string) => forgejo.issue("acme", name, 9)?.repository.id
+    for (const name of ["web", "next"]) {
+      const placement = sprintPlacement(name, 9, null, { repoId: repoId(name) })
+      expect((await post("/api/plan/place", placement)).status).toBe(200)
+    }
+    const points = { org: "acme", repo: "next", repoId: repoId("next"), number: 9, points: 5 }
+    expect((await post("/api/plan/points", points)).status).toBe(200)
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    // Ada's 5 points for web#9 meet a gateway, which answers 502 before the server.
+    const write = client.estimate("default", "acme/web#9", 5)
+    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+    // web is renamed away and next, whose #9 has 5 points, takes its name.
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+
+    const read = await client.readPlan("default")
+
+    const replacement = read.items.find((item) => item.key === "acme/web#9")
+    expect(replacement).toMatchObject({ repoId: repoId("web"), plan: { points: 5 } })
+    expect(read.items.find((item) => item.key === "acme/legacy#9")?.plan?.points).toBeNull()
+    const news = client.estimateNews()
+    expect(news.get(identityKey("acme", write))).toEqual({ points: 5, outcome: "unknown" })
+    const said = replacement === undefined ? "" : news.get(identityKey("acme", replacement))
+    expect(estimateSaid(said === "" ? undefined : said, 5)).toBe("")
+    expect(client.estimateNotice(write)).toBe("unknown")
+  })
+})
+
+describe("an estimate another member saved while the page read the board and the plan", () => {
+  const boardPage = { kind: "board", board: "default" } as const
+  const planPage = { kind: "plan", board: "default" } as const
+  const pointsOf = (cards: ReadonlyArray<{ readonly key: string; readonly plan: unknown }>) =>
+    (cards.find((card) => card.key === "acme/api#2")?.plan as { points: number | null } | null)
+      ?.points
+  /**
+   * Ada's client of a session in which api#2 is in a sprint, with `hold` deciding which of its
+   * requests wait for `release` before they reach the worker, and `grace`, who estimates api#2 at
+   * 5 points.
+   */
+  const reading = async (hold: (path: string) => boolean) => {
+    const { post, forgejo, cookies } = await planSession()
+    const sprint = await addSprint(post)
+    expect((await post("/api/plan/place", sprintPlacement("api", 2, sprint.id))).status).toBe(200)
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const sent = deferred()
+    const release = deferred()
+    const planRead = deferred()
+    const client = orgClient(async (path, init) => {
+      if (hold(path)) {
+        sent.resolve()
+        await release.promise
+      }
+      const response = await worker(path, init)
+      if (path.startsWith("/api/plan?")) planRead.resolve()
+      return response
+    }, cookies.ada)
+    const grace = async () =>
+      expect(
+        (
+          await post(
+            "/api/plan/points",
+            { org: "acme", repo: "api", number: 2, repoId: PLAN_REPO_IDS.api, points: 5 },
+            cookies.grace,
+          )
+        ).status,
+      ).toBe(200)
+    return {
+      client,
+      sent: sent.promise,
+      release: release.resolve,
+      planRead: planRead.promise,
+      grace,
+    }
+  }
+  const settlesOnFive = (client: OrgClient) => {
+    const views = client.views()
+    expect(client.reading()).toEqual([])
+    expect(pointsOf(views.boards.get("default")?.cards ?? [])).toBe(5)
+    expect(pointsOf(views.plans.get("default")?.items ?? [])).toBe(5)
+  }
+
+  it("shows it on both once the board's read, sent first, reached the server after it", async () => {
+    const { client, sent, release, planRead, grace } = await reading((path) =>
+      path.startsWith("/api/board?"),
+    )
+    const board = client.open(boardPage)
+    await sent
+    client.close(boardPage)
+    // The plan's read reaches the server first and answers no points.
+    const plan = client.open(planPage)
+    await planRead
+    try {
+      await grace()
+    } finally {
+      release()
+    }
+    await Promise.all([board, plan])
+    await client.land(planPage)
+    await client.land(boardPage)
+    settlesOnFive(client)
+    client.close(planPage)
+  })
+
+  it("shows it on both once the plan's read, which reached the server first, landed last", async () => {
+    const { client, grace } = await reading(() => false)
+    await client.open(planPage)
+    await grace()
+    await client.open(boardPage)
+    await client.land(boardPage)
+    await client.land(planPage)
+    settlesOnFive(client)
+    client.close(planPage)
+    client.close(boardPage)
+  })
+})
+
+describe("the reads after an estimate whose answer was lost", () => {
+  /**
+   * Ada's client of a plan session, with every request it sends (`calls`) and the most of them on
+   * their way at once (`most`), and `gone`, which adds a board of acme/api that Ada reads and Grace
+   * then deletes.
+   */
+  const reading = async () => {
+    const { forgejo, post, cookies } = await planSession()
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const calls: Array<{ readonly path: string; readonly status: number }> = []
+    let inFlight = 0
+    const most = { reads: 0 }
+    const client = orgClient(async (path, init) => {
+      inFlight += 1
+      most.reads = Math.max(most.reads, inFlight)
+      const response = await worker(path, init).finally(() => {
+        inFlight -= 1
+      })
+      calls.push({ path, status: response.status })
+      return response
+    }, cookies.ada)
+    const gone = async (name: string, read: (board: string) => Promise<unknown>) => {
+      const made = await post("/api/boards", { org: "acme", name, repos: ["api"] }, cookies.grace)
+      expect(made.status).toBe(200)
+      const { board } = (await made.json()) as { board: { id: string; version: number } }
+      await read(board.id)
+      const body = { org: "acme", board: board.id, version: board.version }
+      expect((await post("/api/boards/delete", body, cookies.grace)).status).toBe(200)
+      return board.id
+    }
+    return { client, calls, most, gone }
+  }
+  const reads = <C extends { readonly path: string }>(calls: ReadonlyArray<C>) =>
+    calls.filter(({ path }) => path.startsWith("/api/board?") || path.startsWith("/api/plan?"))
+
+  it("reads four at a time, and only the boards that exist once a read found the others gone", async () => {
+    const { client, calls, most, gone } = await reading()
+    for (let i = 0; i < MAX_BOARDS; i += 1) {
+      await gone(`Gone ${i}`, async (board: string) => {
+        await client.readPlan(board)
+        await client.readBoard(board)
+      })
+    }
+    const page = { kind: "plan", board: "default" } as const
+    await client.open(page)
+    await client.landAll()
+    await client.readBoard("default")
+
+    calls.length = 0
+    most.reads = 0
+    client.estimate("default", "acme/api#1", 3)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    // The plan the page shows first, then the rest.
+    expect(reads(calls)[0]).toEqual({ path: "/api/plan?org=acme&board=default", status: 200 })
+    expect(
+      reads(calls).filter(({ path }) => path.includes("board=default")).length,
+    ).toBeGreaterThan(1)
+    expect(most.reads).toBeLessThanOrEqual(4)
+
+    calls.length = 0
+    client.estimate("default", "acme/api#1", 5)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    expect(reads(calls).length).toBeGreaterThan(0)
+    expect(
+      reads(calls).every(({ path, status }) => path.includes("board=default") && status === 200),
+    ).toBe(true)
+    client.close(page)
+  })
+
+  it("reads the plan the member went back to during the first reads, which it took for one no page shows", async () => {
+    const { forgejo, post, cookies } = await planSession()
+    const made = await post("/api/boards", { org: "acme", name: "X", repos: ["web"] })
+    const x = ((await made.json()) as { board: { id: string } }).board.id
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const plansRead: Array<string> = []
+    const reached = deferred()
+    const go = deferred()
+    let holding = false
+    const client = orgClient(async (path, init) => {
+      const response = await worker(path, init)
+      if (holding && path.startsWith("/api/plan?")) {
+        const board = new URL(path, "https://tabulo.example").searchParams.get("board") ?? ""
+        plansRead.push(board)
+        if (board === x) {
+          reached.resolve()
+          await go.promise
+        }
+      }
+      return response
+    }, cookies.ada)
+    const plan = { kind: "plan", board: "default" } as const
+    const other = { kind: "plan", board: x } as const
+    await client.open(plan)
+    await client.landAll()
+    // ada sets 3 points on api#1, then opens X's plan, which reads only web, before the answer.
+    const write = client.estimate("default", "acme/api#1", 3)
+    client.close(plan)
+    await client.open(other)
+    await client.landAll()
+    holding = true
+    const ended = client.lose()
+    await reached.promise
+    // While X's plan, the one a page shows, is read first, ada goes back to the default plan, which
+    // the page shows from the cache without reading it, as a write is on its way.
+    client.close(other)
+    const back = new QueryObserver(client.queryClient, {
+      queryKey: planQueryKey("acme", "default"),
+      queryFn: () => client.fetchPlan("default"),
+      refetchOnMount: false,
+    })
+    const stop = back.subscribe(() => {})
+    go.resolve()
+
+    expect(await ended).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+    // Each read after the lost answer, once: X's first, as it was shown when they began.
+    expect(plansRead.slice(0, 2)).toEqual([x, "default"])
+    expect(client.estimateNotice(write)).toBeUndefined()
+    expect(pointsOf(client.views().plans.get("default"))).toMatchObject({ "api#1": 3 })
+    stop()
+    await client.landAll()
+  })
+
+  it("does not read again a board a page shows once it answered that it is gone", async () => {
+    const { client, calls, gone } = await reading()
+    const board = await gone("Shown", async (board: string) => {
+      await client.open({ kind: "plan", board })
+      await client.landAll()
+    })
+    const shown = { kind: "plan", board } as const
+    await client.readPlan("default")
+
+    client.estimate("default", "acme/api#1", 3)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    const gonePlan = reads(calls).filter(({ path }) => path.includes(`board=${board}`))
+    expect(gonePlan.at(-1)).toMatchObject({ status: 404 })
+
+    calls.length = 0
+    client.estimate("default", "acme/api#1", 5)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    // The plan reads itself again after the lost answer, and the page reads the gone board once no
+    // write is on its way, as it reads every board it shows then.
+    const second = reads(calls)
+    expect(second.filter(({ path }) => path.includes("board=default"))).toHaveLength(1)
+    expect(second.filter(({ path }) => path.includes(`board=${board}`))).toHaveLength(1)
+    client.close(shown)
   })
 })

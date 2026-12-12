@@ -11,6 +11,7 @@ import {
   type CreateBoardRequest,
   type CreateCardRequest,
   CreateCardResult,
+  type CreateSprintRequest,
   Dashboard,
   DEFAULT_BOARD_ID,
   type DeleteBoardRequest,
@@ -34,7 +35,12 @@ import {
   type SetLabelRequest,
   type SetMilestoneRequest,
   type SetPointsRequest,
+  type Sprint,
+  SprintDeleted,
+  SprintResult,
+  type SprintVersionRequest,
   type UpdateBoardRequest,
+  type UpdateSprintRequest,
   User,
 } from "../shared/api.ts"
 
@@ -59,6 +65,15 @@ export class RequestFailed extends Error {
 
 export const isNotFound = (error: unknown) => error instanceof RequestFailed && error.status === 404
 
+/**
+ * What a plan or sprint write's failed request says of whether the server saved it. Not saved: a
+ * refusal below 500. Unknown: anything else, a network error or an answer of 500 and above,
+ * Tabulo's own codes among them, since a gateway may answer any status and body after the server
+ * saved the write.
+ */
+export const failedRequestAs = (error: unknown): "notSaved" | "unknown" =>
+  error instanceof RequestFailed && error.status < 500 ? "notSaved" : "unknown"
+
 const decodeUser = Schema.decodeUnknownPromise(User)
 const decodeDashboard = Schema.decodeUnknownPromise(Dashboard)
 const decodeOrgs = Schema.decodeUnknownPromise(Schema.Array(Org))
@@ -76,6 +91,8 @@ const decodeCardDetail = Schema.decodeUnknownPromise(CardDetail)
 const decodeCardPullRequests = Schema.decodeUnknownPromise(CardPullRequests)
 const decodePlan = Schema.decodeUnknownPromise(Plan)
 const decodePlanResult = Schema.decodeUnknownPromise(PlanResult)
+const decodeSprintResult = Schema.decodeUnknownPromise(SprintResult)
+const decodeSprintDeleted = Schema.decodeUnknownPromise(SprintDeleted)
 
 const requestJson = async (path: string, init?: RequestInit): Promise<unknown> => {
   const response = await fetch(path, {
@@ -117,8 +134,48 @@ export const fetchOrgs = async (): Promise<ReadonlyArray<Org>> =>
 export const fetchOrgRepos = async (org: string): Promise<ReadonlyArray<OrgRepo>> =>
   decodeOrgRepos(await requestJson(`/api/orgs/${encodeURIComponent(org)}/repos`))
 
-export const fetchBoard = async (org: string, board = DEFAULT_BOARD_ID): Promise<Board> =>
-  decodeBoard(await requestJson(`/api/board?${new URLSearchParams({ org, board })}`))
+/**
+ * When the page sent a read of a board or plan (`sentAt`) and when its answer came (`landedAt`),
+ * on one clock that never goes back. The server read what it answered in between, so a read sent
+ * after another's answer came says what the server had later, and two reads on their way together
+ * may have reached the server in either order (`orgReads`).
+ */
+export type ReadTimes = { readonly sentAt: number; readonly landedAt: number }
+
+// Each read's times, by its answer. The answer is the key, so a read whose fetch was cancelled and
+// made again is dated by the fetch whose answer the page keeps.
+const readTimes = new WeakMap<object, ReadTimes>()
+let lastTick = 0
+const tick = () => {
+  lastTick = Math.max(Date.now(), lastTick + 0.001)
+  return lastTick
+}
+
+/**
+ * `read`'s answer, which keeps when it was sent, later than every read sent before it, and came.
+ */
+export const sentRead = async <A extends object>(read: () => Promise<A>): Promise<A> => {
+  const sentAt = tick()
+  const answer = await read()
+  readTimes.set(answer, { sentAt, landedAt: tick() })
+  return answer
+}
+
+/**
+ * When the read whose answer `answer` is, or holds edited, was sent and came; none for no read's.
+ */
+export const readTimesOf = (answer: object) => readTimes.get(answer)
+
+/** Dates `copy`, an edit or a structurally shared copy of `answer`, as the read of `answer`. */
+export const keepReadTimes = (answer: object, copy: object) => {
+  const times = readTimes.get(answer)
+  if (times !== undefined) readTimes.set(copy, times)
+}
+
+export const fetchBoard = (org: string, board = DEFAULT_BOARD_ID): Promise<Board> =>
+  sentRead(async () =>
+    decodeBoard(await requestJson(`/api/board?${new URLSearchParams({ org, board })}`)),
+  )
 
 export const fetchBoards = async (org: string): Promise<BoardList> =>
   decodeBoardList(await requestJson(`/api/boards?${new URLSearchParams({ org })}`))
@@ -189,14 +246,28 @@ export const fetchCardPullRequests = async (
     ),
   )
 
-export const fetchPlan = async (org: string, board = DEFAULT_BOARD_ID): Promise<Plan> =>
-  decodePlan(await requestJson(`/api/plan?${new URLSearchParams({ org, board })}`))
+export const fetchPlan = (org: string, board = DEFAULT_BOARD_ID): Promise<Plan> =>
+  sentRead(async () =>
+    decodePlan(await requestJson(`/api/plan?${new URLSearchParams({ org, board })}`)),
+  )
 
 export const placeIssue = async (request: PlaceIssueRequest): Promise<PlanResult> =>
   decodePlanResult(await postJson("/api/plan/place", request))
 
 export const setPoints = async (request: SetPointsRequest): Promise<PlanResult> =>
   decodePlanResult(await postJson("/api/plan/points", request))
+
+export const createSprint = async (request: CreateSprintRequest): Promise<Sprint> =>
+  (await decodeSprintResult(await postJson("/api/sprints", request))).sprint
+
+export const updateSprint = async (request: UpdateSprintRequest): Promise<Sprint> =>
+  (await decodeSprintResult(await postJson("/api/sprints/update", request))).sprint
+
+export const startSprint = async (request: SprintVersionRequest): Promise<Sprint> =>
+  (await decodeSprintResult(await postJson("/api/sprints/start", request))).sprint
+
+export const deleteSprint = async (request: SprintVersionRequest): Promise<SprintDeleted> =>
+  decodeSprintDeleted(await postJson("/api/sprints/delete", request))
 
 export const fetchEpics = async (org: string, repos: ReadonlyArray<string>): Promise<Epics> =>
   decodeEpics(

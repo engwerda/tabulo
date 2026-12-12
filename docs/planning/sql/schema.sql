@@ -1,4 +1,4 @@
--- migrations/0005_plans.sql
+-- migrations/0005_plans.sql, with migrations/0006_list_changes.sql
 --
 -- Tabulo's plan: the epics of an organization, the sprints of a board, and each planned issue's
 -- place in them. Forgejo owns the issues, so no table here holds an issue's title, state, labels,
@@ -93,6 +93,12 @@ CREATE TABLE issue_plans (
   epic_id INTEGER,
   updated_at INTEGER NOT NULL,
   updated_by TEXT NOT NULL,
+  -- How many times `sprint_id` changed: migrations/0006_list_changes.sql, which adds it.
+  list_changes INTEGER NOT NULL DEFAULT 0
+    CHECK (typeof(list_changes) = 'integer' AND list_changes >= 0),
+  -- How many times the plan was written, from 1: migrations/0006_list_changes.sql, which adds it.
+  -- Every statement that writes a plan adds one.
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (typeof(revision) = 'integer' AND revision >= 1),
   PRIMARY KEY (org, repo_id, number),
   -- An issue's sprint and epic belong to its organization, and neither can be deleted while an
   -- issue names it: PlanStore clears the issues in the same batch as the delete.

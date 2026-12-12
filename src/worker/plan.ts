@@ -1,28 +1,46 @@
 import { Effect, Schema } from "effect"
-import type { PlaceIssueRequest, Plan, PlanResult, SetPointsRequest } from "../shared/api.ts"
+import type {
+  BoardCard,
+  PlaceIssueRequest,
+  Plan,
+  PlanResult,
+  SetPointsRequest,
+  Sprint,
+} from "../shared/api.ts"
+import { compareRanks } from "../shared/card-order.ts"
 import {
   answersAs,
+  BoardConfig,
   boardRepos,
   cardKey,
+  type OpenedBoard,
   openBoard,
   parseName,
   parsePlace,
+  planIssueOf,
   plannedCards,
   readShownIssue,
   refuseArchived,
   requireMember,
+  shownSince,
+  sprintWindowStart,
   toCardPlan,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
-import type { BoardId } from "./board-store.ts"
+import { type BoardId, BoardStore, DEFAULT_BOARD, unchangedDefault } from "./board-store.ts"
 import { boardTakes, openBoardToWrite, plannedEnd } from "./board-write.ts"
 import {
   BoardRequestInvalid,
   ForgejoNotFound,
   IssueClosed,
+  IssueReplaced,
+  NeighbourMoved,
   OffBoard,
   PlanChanged,
+  RankTie,
   RepoRenamed,
+  SprintClosed,
+  SprintGone,
 } from "./errors.ts"
 import { type AccessToken, ForgejoClient, type RepoRef } from "./forgejo/client.ts"
 import {
@@ -32,40 +50,93 @@ import {
   placementRank,
   planKey,
   type RankedNeighbour,
+  type SprintId,
   SprintIdNumber,
+  type SprintRecord,
   type StoredPlan,
   toRepoId,
 } from "./plan-store.ts"
 
+/** A sprint as an answer names it. */
+const toSprint = ({ id, board, name, startsOn, endsOn, state, version }: SprintRecord): Sprint => ({
+  id,
+  board,
+  name,
+  startsOn,
+  endsOn,
+  state,
+  version,
+})
+
 /**
  * The board's plan: every open issue of its repositories that the user can read, whatever
- * columns the board hides, with its plan or null. Reads the board as `loadBoard` does and writes
- * nothing.
+ * columns the board hides, and the closed issues of its planned and active sprints closed since
+ * `sprintWindowStart`, each with its plan or null. The board's open sprints, and how many issues of
+ * each the answer leaves out (`unlisted`), which it never names. Reads the board as `loadBoard`
+ * does and writes nothing.
  */
 export const loadPlan = (
   token: AccessToken,
   query: { readonly org: string; readonly board: BoardId | null },
 ) =>
   Effect.gen(function* () {
-    const { board, layout, viewerCanArrange, listed } = yield* openBoard(token, query)
-    const results = yield* readBoardRepos(token, query.org, board.repos, null, listed)
-    const items = yield* plannedCards(
-      layout,
-      query.org,
-      results.flatMap((result) =>
-        result._tag === "Loaded"
-          ? result.issues.map((issue) => ({ repo: result.repo, issue }))
-          : [],
-      ),
+    const store = yield* PlanStore
+    const [{ board, layout, viewerCanArrange, listed }, sprints] = yield* Effect.all(
+      [
+        openBoard(token, query),
+        query.board === null ? Effect.succeed([]) : store.openSprints(query.org, query.board),
+      ],
+      { concurrency: "unbounded" },
     )
+    // Closed issues show only in a sprint, so a board without one reads only open issues.
+    const windowStart = yield* sprintWindowStart(
+      sprints.find((sprint) => sprint.state === "active"),
+    )
+    const closedSince = sprints.length === 0 ? null : new Date(windowStart).toISOString()
+    const results = yield* readBoardRepos(token, query.org, board.repos, closedSince, listed)
+    const shown = shownSince(windowStart)
+    const sprintIds = new Set<number>(sprints.map((sprint) => sprint.id))
+    const read = results.flatMap((result) =>
+      result._tag === "Loaded"
+        ? result.issues.filter(shown).map((issue) => ({ repo: result.repo, issue }))
+        : [],
+    )
+    const [cards, sprintIssues] = yield* Effect.all(
+      [
+        plannedCards(layout, query.org, read),
+        store.sprintIssues(
+          query.org,
+          sprints.map((sprint) => sprint.id),
+        ),
+      ],
+      { concurrency: "unbounded" },
+    )
+    const inOpenSprint = (card: BoardCard) =>
+      card.plan?.sprint != null && sprintIds.has(card.plan.sprint)
+    const items: Array<BoardCard> = []
+    const itemIssues = new Set<string>()
+    for (const { issue, card } of cards) {
+      if (card.state === "closed" && !inOpenSprint(card)) continue
+      items.push(card)
+      itemIssues.add(planKey(planIssueOf(issue)))
+    }
+    // A sprint's issues that no item is, by identity: a placement made between the two reads
+    // moves an issue into a list, and counting would make a sprint hold fewer than none.
+    const unlisted: Record<string, number> = {}
+    for (const sprint of sprints) unlisted[sprint.id] = 0
+    for (const issue of sprintIssues) {
+      if (!itemIssues.has(planKey(issue)))
+        unlisted[issue.sprint] = (unlisted[issue.sprint] ?? 0) + 1
+    }
     return {
       org: query.org,
       ...boardRepos(board, results),
       viewerCanArrange,
       columns: layout.columns,
-      sprints: [],
+      sprints: sprints.map(toSprint),
       items,
-      unlisted: {},
+      unlisted,
+      closedSince: new Date(windowStart).toISOString(),
     } satisfies Plan
   })
 
@@ -82,10 +153,11 @@ const parseRepoRef = (request: { readonly org: string; readonly repo: string }) 
  * no board shows under its name any more, as `loadBoard` treats it), an issue the user cannot read
  * (Forgejo's 404), an issue read that names the repository by another full name (renamed between
  * the two reads, refused as the first), an issue of another repository than the one read (another
- * renamed into the name between the two reads, 404 alike), a pull request, and an archived
- * repository.
+ * renamed into the name between the two reads, 404 alike), an issue of another repository than the
+ * one the member acted on, `repoId` (`IssueReplaced`: the name now names another repository), a
+ * pull request, and an archived repository.
  */
-const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
+const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number, repoId: number) =>
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
     const [repo, issueRead] = yield* Effect.all(
@@ -102,6 +174,9 @@ const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
       return yield* new RepoRenamed({ repo: repoRef.name })
     }
     if (issue.repository.id !== repo.id) return yield* new ForgejoNotFound()
+    if (issue.repository.id !== repoId) {
+      return yield* new IssueReplaced({ issue: cardKey(repoRef.owner, repoRef.name, number) })
+    }
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests have no plan" })
     }
@@ -126,6 +201,7 @@ const planTarget = (
     readonly board: string
     readonly repo: string
     readonly number: number
+    readonly repoId: number
   },
 ) =>
   Effect.gen(function* () {
@@ -136,7 +212,7 @@ const planTarget = (
       request.board,
       `Only members of ${repoRef.owner} can change its plans`,
     )
-    const target = yield* readPlanIssue(token, repoRef, request.number).pipe(
+    const target = yield* readPlanIssue(token, repoRef, request.number, request.repoId).pipe(
       Effect.catchTag("RepoRenamed", ({ repo }) => Effect.fail(new OffBoard({ repo }))),
     )
     yield* boardTakes(opened, repoRef.name)
@@ -144,22 +220,86 @@ const planTarget = (
   })
 
 /**
- * The issue a neighbour key names, as `readShownIssue` reads it, or undefined when it is also
- * closed: none of those is in a list the user was shown.
+ * The issue a neighbour key names, as `readShownIssue` reads it, or undefined when the target list
+ * cannot hold it: the backlog, `closedSince` null, holds only open issues, and a sprint also those
+ * closed since its board's `sprintWindowStart`, as the plan lists them.
  */
-const readNeighbour = (token: AccessToken, key: string) =>
+const readNeighbour = (token: AccessToken, key: string, closedSince: number | null) =>
   Effect.map(readShownIssue(token, key), (shown) =>
-    shown?.issue.state === "open" ? shown : undefined,
+    shown !== undefined &&
+    (shown.issue.state === "open" || (closedSince !== null && shownSince(closedSince)(shown.issue)))
+      ? shown
+      : undefined,
   )
 
 const toSprintId = Schema.decodeUnknownSync(Schema.NullOr(SprintIdNumber))
 
 /**
- * Puts an open issue in the backlog of the board the request names. Between two issues, it goes
- * directly after `afterKey`, or before `beforeKey` when nothing is above the drop, so issues the
- * user cannot see keep their places. At an end, it goes before the first or after the last issue
- * of the board's backlog as the server reads the board now. Every Forgejo read comes before the
- * one D1 write, whose statement refuses an issue that left `fromSprint`.
+ * The planned or active sprint a placement puts an issue in: SprintGone when the organization has
+ * none by that id, and SprintClosed when it closed.
+ */
+const openSprint = (org: string, id: SprintId) =>
+  Effect.flatMap(
+    PlanStore.use((store) => store.sprint(org, id)),
+    (sprint): Effect.Effect<SprintRecord, SprintGone | SprintClosed> =>
+      sprint === undefined
+        ? Effect.fail(new SprintGone())
+        : sprint.state === "closed"
+          ? Effect.fail(new SprintClosed())
+          : Effect.succeed(sprint),
+  )
+
+/**
+ * Since when the plan of `sprint`'s board lists its sprints' closed issues (`sprintWindowStart`).
+ */
+const sprintListedSince = (org: string, sprint: SprintRecord) =>
+  sprint.state === "active"
+    ? sprintWindowStart(sprint)
+    : Effect.flatMap(
+        PlanStore.use((store) => store.openSprints(org, sprint.board)),
+        (open) => sprintWindowStart(open.find((each) => each.state === "active")),
+      )
+
+/**
+ * Refuses a placement into `sprint` of an issue of `repo` when the sprint's board does not list
+ * the repository, compared by name without regard to case: the board the placement names, or
+ * another board of the organization, whose repositories `loadBoard` would derive alike. The
+ * unchanged default board lists the organization's repositories as the user reads them.
+ */
+const sprintTakes = (
+  token: AccessToken,
+  org: string,
+  opened: OpenedBoard,
+  sprint: SprintRecord,
+  repo: string,
+) =>
+  Effect.gen(function* () {
+    const repos =
+      sprint.board === opened.board.id
+        ? opened.board.repos
+        : yield* Effect.gen(function* () {
+            const stored = yield* BoardStore.use((boards) => boards.find(org, sprint.board))
+            if (stored !== undefined) return stored.repos
+            if (sprint.board !== DEFAULT_BOARD) return []
+            const orgRepos = yield* ForgejoClient.use((forgejo) => forgejo.orgRepos(token, org))
+            return unchangedDefault((yield* BoardConfig).defaultColumns, orgRepos).repos
+          })
+    if (!repos.includes(repo.toLowerCase())) {
+      return yield* new BoardRequestInvalid({
+        message: `${sprint.name} takes only issues of its board's repositories, which leave out ${repo}`,
+      })
+    }
+  })
+
+/**
+ * Puts an open issue in the backlog or a planned or active sprint (`toSprint`), at a place in the
+ * one order, from the plan of the board the request names. Between two issues of the target list,
+ * it goes directly after `afterKey`, or before `beforeKey` when nothing is above the drop, so
+ * issues the user cannot see keep their places. At an end, it goes before the first or after the
+ * last issue of the target list on the board's plan as the server reads it now. A sprint takes
+ * only issues of its board's repositories. Every Forgejo read comes before the one D1 write, whose
+ * statement refuses an issue that is in none of the stays `from` names, a sprint that closed or
+ * went, and a sprint that holds 200 other issues.
  */
 export const placeIssue = (token: AccessToken, login: string, request: PlaceIssueRequest) =>
   Effect.gen(function* () {
@@ -168,20 +308,34 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
     const target = yield* planTarget(token, request)
     // The page listed the issue open, and someone closed it since: a plan places open issues.
     if (!target.open) return yield* new IssueClosed({ issue: `${request.repo}#${request.number}` })
-    // No sprint exists until sprints land, so a placement into one names a sprint that is gone.
-    if (request.toSprint !== null) return yield* new PlanChanged()
+    const to = toSprintId(request.toSprint)
+    const sprint = to === null ? null : yield* openSprint(org, to)
+    const into =
+      sprint === null ? null : { sprint, closedSince: yield* sprintListedSince(org, sprint) }
 
     const neighbour = (key: string | null) =>
-      key === null ? Effect.succeed(null) : readNeighbour(token, key)
+      key === null
+        ? Effect.succeed(null)
+        : readNeighbour(token, key, into === null ? null : into.closedSince)
     const between = place._tag === "Between" ? place : { afterKey: null, beforeKey: null }
     const [after, before] = yield* Effect.all(
       [neighbour(between.afterKey), neighbour(between.beforeKey)],
       { concurrency: "unbounded" },
     )
-    if (after === undefined || before === undefined) return yield* new PlanChanged()
+    if (after === undefined || before === undefined) return yield* new NeighbourMoved()
+    if (sprint !== null) yield* sprintTakes(token, org, target.opened, sprint, request.repo)
     const end =
       place._tag === "End"
-        ? yield* plannedEnd(token, org, target.opened, { _tag: "Backlog" }, place.end, target.issue)
+        ? yield* plannedEnd(
+            token,
+            org,
+            target.opened,
+            into === null
+              ? { _tag: "Backlog" }
+              : { _tag: "Sprint", sprint: into.sprint.id, closedSince: into.closedSince },
+            place.end,
+            target.issue,
+          )
         : null
 
     const store = yield* PlanStore
@@ -189,28 +343,40 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
       org,
       [target.issue, after?.named, before?.named].filter((each) => each !== undefined),
     )
-    /** The neighbour's place in the backlog, or undefined when it is not in the backlog. */
-    const inBacklog = (shown: { readonly key: string; readonly named: PlanIssue }) => {
+    /** The neighbour's place in the target list, or undefined when it is not in that list. */
+    const inTarget = (shown: { readonly key: string; readonly named: PlanIssue }) => {
       const plan = plans.get(planKey(shown.named))
-      return plan?.sprint === null
+      return plan !== undefined && plan.sprint === to
         ? ({ key: shown.key, issue: shown.named, rank: plan.rank } satisfies RankedNeighbour)
         : undefined
     }
-    const { lower, upper } = placeBounds(place, end, { after, before }, inBacklog)
-    if (lower === undefined || upper === undefined) return yield* new PlanChanged()
+    const { lower, upper } = placeBounds(place, end, { after, before }, inTarget)
+    if (lower === undefined || upper === undefined) return yield* new NeighbourMoved()
+    // Neighbours out of order moved since the drop; in order, no rank between them means one
+    // shares its rank with another plan.
+    if (lower !== null && upper !== null && compareRanks(lower, upper) >= 0) {
+      return yield* new NeighbourMoved()
+    }
     const rank = yield* placementRank(org, target.issue, {
       lower,
       upper,
       current: plans.get(planKey(target.issue))?.rank ?? null,
     })
-    if (rank === undefined) return yield* new PlanChanged()
+    if (rank === undefined) return yield* new RankTie()
     const plan = yield* store.place(
       org,
       target.issue,
-      { from: toSprintId(request.fromSprint), to: null, rank },
+      {
+        from: request.from.map((seen) => ({
+          sprint: toSprintId(seen.sprint),
+          listChanges: seen.listChanges,
+        })),
+        to,
+        rank,
+      },
       login,
     )
-    return { key: target.key, plan: toCardPlan(plan) } satisfies PlanResult
+    return { key: target.key, ...target.issue, plan: toCardPlan(plan) } satisfies PlanResult
   })
 
 /**
@@ -227,10 +393,14 @@ export const setPoints = (token: AccessToken, login: string, request: SetPointsR
       repoRef.owner,
       `Only members of ${repoRef.owner} can change its plans`,
     )
-    const target = yield* readPlanIssue(token, repoRef, request.number)
+    const target = yield* readPlanIssue(token, repoRef, request.number, request.repoId)
     const store = yield* PlanStore
     const answer = (plan: StoredPlan | null) =>
-      ({ key: target.key, plan: plan === null ? null : toCardPlan(plan) }) satisfies PlanResult
+      ({
+        key: target.key,
+        ...target.issue,
+        plan: plan === null ? null : toCardPlan(plan),
+      }) satisfies PlanResult
     const { points } = request
     if (points === null) return answer(yield* store.clearPoints(repoRef.owner, target.issue, login))
     const rank = yield* placementRank(repoRef.owner, target.issue, {

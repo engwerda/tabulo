@@ -1,12 +1,23 @@
 import { describe, expect, it } from "vitest"
+import boardDelete from "../docs/planning/sql/statements/board-delete.sql?raw"
 import planPlace from "../docs/planning/sql/statements/plan-place.sql?raw"
+import planPlaceRefusal from "../docs/planning/sql/statements/plan-place-refusal.sql?raw"
 import planPoints from "../docs/planning/sql/statements/plan-points.sql?raw"
 import planPointsClear from "../docs/planning/sql/statements/plan-points-clear.sql?raw"
 import readLastRank from "../docs/planning/sql/statements/read-last-rank.sql?raw"
+import readOpenSprints from "../docs/planning/sql/statements/read-open-sprints.sql?raw"
 import readPlans from "../docs/planning/sql/statements/read-plans.sql?raw"
 import readRankAbove from "../docs/planning/sql/statements/read-rank-above.sql?raw"
 import readRankBelow from "../docs/planning/sql/statements/read-rank-below.sql?raw"
+import readSprint from "../docs/planning/sql/statements/read-sprint.sql?raw"
+import readSprintIssues from "../docs/planning/sql/statements/read-sprint-issues.sql?raw"
 import readSprintStates from "../docs/planning/sql/statements/read-sprint-states.sql?raw"
+import sprintCreate from "../docs/planning/sql/statements/sprint-create.sql?raw"
+import sprintDelete1 from "../docs/planning/sql/statements/sprint-delete-1.sql?raw"
+import sprintDelete2 from "../docs/planning/sql/statements/sprint-delete-2.sql?raw"
+import sprintStart from "../docs/planning/sql/statements/sprint-start.sql?raw"
+import sprintUpdate from "../docs/planning/sql/statements/sprint-update.sql?raw"
+import { BOARD_DELETE_SQL } from "../src/worker/board-store.ts"
 import { PLAN_SQL } from "../src/worker/plan-store.ts"
 
 // The statements in docs/planning/sql/statements/ are the ones sql/checks.sql proves. PlanStore
@@ -14,13 +25,22 @@ import { PLAN_SQL } from "../src/worker/plan-store.ts"
 
 const FILES: Record<keyof typeof PLAN_SQL, string> = {
   "plan-place": planPlace,
+  "plan-place-refusal": planPlaceRefusal,
   "plan-points": planPoints,
   "plan-points-clear": planPointsClear,
   "read-last-rank": readLastRank,
+  "read-open-sprints": readOpenSprints,
   "read-plans": readPlans,
   "read-rank-above": readRankAbove,
   "read-rank-below": readRankBelow,
+  "read-sprint": readSprint,
+  "read-sprint-issues": readSprintIssues,
   "read-sprint-states": readSprintStates,
+  "sprint-create": sprintCreate,
+  "sprint-delete-1": sprintDelete1,
+  "sprint-delete-2": sprintDelete2,
+  "sprint-start": sprintStart,
+  "sprint-update": sprintUpdate,
 }
 
 /** The statement without `--` comments, trailing spaces, and blank lines. */
@@ -36,6 +56,10 @@ describe("PlanStore's SQL", () => {
     const file = FILES[name as keyof typeof PLAN_SQL]
 
     expect(withoutComments(sql)).toBe(withoutComments(file))
+  })
+
+  it("board-delete is its file's statement, which BoardStore runs", () => {
+    expect(withoutComments(BOARD_DELETE_SQL)).toBe(withoutComments(boardDelete))
   })
 
   it("tells a changed statement from its file", () => {

@@ -11,7 +11,7 @@ import {
   timeoutManager,
 } from "@tanstack/react-query"
 import { Schema } from "effect"
-import { RequestFailed } from "../src/client/api.ts"
+import { RequestFailed, sentRead } from "../src/client/api.ts"
 import {
   type BoardDraft,
   columnSave,
@@ -23,16 +23,24 @@ import {
   createWrites,
   dropBoardReads,
   keepBoardReads,
+  keepNewestPlans,
   moveWrites,
   orgQueue,
+  orgReads,
   orgViews,
   pendingWrites,
   placeWrites,
   pointsWrites,
+  type SprintSends,
   settingsWrites,
+  settleOverlappingReads,
+  sprintNow,
+  sprintWrites,
   storeBoardCard,
   storePlan,
   storeSavedBoard,
+  storeSprint,
+  storeSprintDeleted,
   syncBoardsWithWrites,
   undoWhenSaved,
   writesAhead,
@@ -42,14 +50,15 @@ import {
   type CardDrop,
   type CardMove,
   cardLanding,
+  isAnswered,
+  type ShownCard,
 } from "../src/client/board/board-view.ts"
-import { shownIssue } from "../src/client/board/projection.ts"
+import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
+import { identityOf } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type CreateWrite,
-  EstimateOvertaken,
   type IssueMove,
-  type IssuePlacement,
   itemEstimate,
   type MoveOrigin,
   type MoveWrite,
@@ -57,19 +66,36 @@ import {
   madeEstimate,
   madeMove,
   madePlacement,
+  madeSprint,
   type OrgWrite,
   type PlaceWrite,
   type PointsWrite,
+  pickedAs,
+  pickerEnd,
+  placedAgain,
   planPlacement,
-  retryEstimate,
   retryMove,
-  retryPlacement,
+  type SprintCreate,
+  type SprintFields,
+  type SprintWrite,
   writtenKey,
 } from "../src/client/board/writes.ts"
-import { type Placement, planQueryKey } from "../src/client/plan/plan-view.ts"
+import { estimateNotices, estimateSavedNotice } from "../src/client/plan/estimate-notices.ts"
+import {
+  type PlacementNotice,
+  placedIssue,
+  placementFailedNotice,
+  placementNotices,
+  readPlansInto,
+} from "../src/client/plan/place-notices.ts"
+import {
+  type PickedIssue,
+  type Placement,
+  planQueryKey,
+  settledAsRead,
+} from "../src/client/plan/plan-view.ts"
 import {
   Board,
-  type BoardCard,
   CreateCardResult,
   type DeleteBoardRequest,
   MoveCardResult,
@@ -77,6 +103,9 @@ import {
   PlanResult,
   type SavedBoard,
   SavedBoardResult,
+  type Sprint,
+  SprintDeleted,
+  SprintResult,
   type UpdateBoardRequest,
 } from "../src/shared/api.ts"
 import { type Call, postJson } from "./harness.ts"
@@ -123,7 +152,8 @@ export type Settled =
   | { readonly status: "fulfilled"; readonly value: unknown }
   | { readonly status: "rejected"; readonly reason: unknown }
 
-const deferred = () => {
+/** A promise and what settles it, for a test that holds a request until it lets it go. */
+export const deferred = () => {
   let resolve: () => void = () => {}
   const promise = new Promise<void>((ok) => {
     resolve = ok
@@ -135,7 +165,7 @@ const deferred = () => {
 export type ViewId = { readonly kind: "board" | "plan"; readonly board: string }
 
 /** A write that waits for its turn in the organization's queue. */
-export type QueuedWrite = OrgWrite | UpdateBoardRequest | DeleteBoardRequest
+export type QueuedWrite = OrgWrite | UpdateBoardRequest | DeleteBoardRequest | SprintWrite
 
 /** What a test does around a write's turn. */
 export type TurnHooks = {
@@ -146,8 +176,12 @@ export type TurnHooks = {
   readonly turn?: () => () => void
   /** Runs as a write's request goes, after what `turn` returned. */
   readonly sending?: () => void
-  /** Runs once the server answered a request a write sent. */
-  readonly answered?: () => void
+  /**
+   * Runs once the request a write sent was answered, with the answer's status, and holds the
+   * answer until what it returned settles, as a slow network does: the write is still on its way
+   * meanwhile.
+   */
+  readonly answered?: (status: number) => void | Promise<void>
 }
 
 /**
@@ -156,7 +190,8 @@ export type TurnHooks = {
  * as its page does, through the query cache, and so does every read that the board writes' sync
  * starts: each takes the worker's answer when it starts and holds it until `land` lets it land.
  * Writes wait, as they do offline, until `step` lets the next one go, which then sends what the
- * member made, until `fail` lets it go to a request that answers 502, or
+ * member made, until `fail` lets it go to a request that Tabulo answers 502, `failAtGateway` to
+ * one a gateway answers 502, or `lose` to one whose answer a gateway replaces with its 502, or
  * until `online` lets every one go at once, as TanStack Query does when the browser is back. No
  * page observes a write once it is made, as when the member made another or left the page, so
  * TanStack Query collects a write that ended once `passTime` passes its gcTime, and so a board or
@@ -171,7 +206,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     },
   })
   keepBoardReads(queryClient)
+  keepNewestPlans(queryClient)
   syncBoardsWithWrites(queryClient)
+  settleOverlappingReads(queryClient)
   let clock = 1
   const get = async <A>(path: string, schema: Schema.Decoder<A>) => {
     const response = await call(path, { headers: { cookie } })
@@ -186,8 +223,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     return Schema.decodeUnknownSync(schema)(json)
   }
   const query = (board: string) => new URLSearchParams({ org, board })
-  const fetchBoard = (_: string, board: string) => get(`/api/board?${query(board)}`, Board)
-  const fetchPlan = (_: string, board: string) => get(`/api/plan?${query(board)}`, Plan)
+  // Each read is dated by when it was sent, as the page's are (`sentRead`).
+  const fetchBoard = (_: string, board: string) =>
+    sentRead(() => get(`/api/board?${query(board)}`, Board))
+  const fetchPlan = (_: string, board: string) =>
+    sentRead(() => get(`/api/plan?${query(board)}`, Plan))
   const readBoard = async (board: string) => {
     const read = await fetchBoard(org, board)
     queryClient.setQueryData(boardQueryKey(org, board), read, { updatedAt: clock++ })
@@ -262,14 +302,40 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     await answered()
   }
 
+  /**
+   * Lets every read in flight land, one at a time, and each read a landing starts, as the reads of
+   * two views that overlapped (`settleOverlappingReads`), until no read is in flight.
+   */
+  const landAll = async () => {
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const [view] = reading()
+      if (view === undefined) return
+      await land(view)
+    }
+  }
+
   const gates = new Map<object, ReturnType<typeof deferred>>()
   const queue: Array<{ readonly write: QueuedWrite; readonly result: Promise<Settled> }> = []
   /** Every request each write sent that reached the worker, in order. */
   const sent: Array<{ readonly path: string; readonly body: unknown }> = []
   /** Every request each write sent that answered 502 before it reached the worker, in order. */
   const failedRequests: Array<{ readonly path: string; readonly body: unknown }> = []
-  /** Whether the next request a write sends answers 502 without reaching the worker. */
-  let failing = false
+  /** What the worker answered each request whose answer a gateway lost (`lose`), in order. */
+  const lostAnswers: Array<{
+    readonly path: string
+    readonly status: number
+    readonly json: { readonly error?: string; readonly code?: string }
+  }> = []
+  /**
+   * How the next request a write sends ends: at the worker; with Tabulo's 502 as when Forgejo does
+   * not answer, before the worker writes anything; with a gateway's 502 before it reaches the
+   * worker, or its 403 refusal; or at the worker, whose answer a gateway replaces with its 502.
+   */
+  let ending: "worker" | "forgejo" | "gateway" | "refused" | "lost" = "worker"
+  /** A gateway's 502, which carries no code of Tabulo's, though it may carry one of its own. */
+  const gatewayAnswer = (body: { readonly error: string; readonly code?: string }) =>
+    new Response(JSON.stringify(body), { status: 502 })
   let next = 0
   /** What undoes the turn hook of the write whose turn it is, until its request goes. */
   let endTurnHook: (() => void) | null = null
@@ -283,13 +349,33 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     async (body: unknown): Promise<A> => {
       runEndTurnHook()
       hooks.sending?.()
-      const fails = failing
-      failing = false
-      ;(fails ? failedRequests : sent).push({ path, body })
-      const response = fails
-        ? new Response(JSON.stringify({ error: "Forgejo did not answer" }), { status: 502 })
-        : await postJson(call, cookie, path, body)
-      hooks.answered?.()
+      const how = ending
+      ending = "worker"
+      const reaches = how === "worker" || how === "lost"
+      ;(reaches ? sent : failedRequests).push({ path, body })
+      const answer = reaches ? await postJson(call, cookie, path, body) : undefined
+      if (how === "lost" && answer !== undefined) {
+        lostAnswers.push({ path, status: answer.status, json: await answer.clone().json() })
+      }
+      const response =
+        answer !== undefined && how === "worker"
+          ? answer
+          : how === "forgejo"
+            ? new Response(
+                JSON.stringify({ error: "Forgejo did not answer", code: "forgejo_failed" }),
+                { status: 502 },
+              )
+            : how === "refused"
+              ? Response.json(
+                  { error: "Gateway refused the request", code: "proxy_refusal" },
+                  { status: 403 },
+                )
+              : gatewayAnswer(
+                  how === "lost"
+                    ? { error: "Upstream response lost", code: "UPSTREAM_TIMEOUT" }
+                    : { error: "Bad gateway" },
+                )
+      await hooks.answered?.(response.status)
       const json = (await response.json()) as { error?: string; code?: string }
       if (response.status !== 200) {
         throw new RequestFailed(json.error ?? path, response.status, json.code)
@@ -323,11 +409,20 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     return write
   }
 
-  // What each failed move's or placement's Retry makes again, as its page's notice offers it.
+  // What each failed move's Retry makes again, as its page's notice offers it.
   const moveRetries = new Map<MoveWrite, IssueMove>()
-  const placeRetries = new Map<PlaceWrite, IssuePlacement>()
-  // Each failed estimate whose notice offers Retry, and the estimates of its issue saved since.
-  const estimateRetries = new Map<PointsWrite, Array<PointsWrite>>()
+  // What each failed placement's notice says, with the Retry it offers, kept as the Plan page keeps
+  // them (`placementNotices`): the member's next placement of the issue takes the notice back
+  // (`placeWrites`), and so does a read of its plan that shows a placement it could not confirm
+  // saved, as each plan the Plan page shows reads it.
+  const placeNotices = placementNotices<PlacementNotice>(() => {})
+  // How each estimate went, and the notice of each that failed, kept as the Plan page keeps them
+  // (`estimateNotices`): what the notice says of it, and whether it is still shown.
+  const estimateNews = estimateNotices<"failed" | "unknown">(() => {})
+  // What the Plan page says of each estimate the server saved (`estimateSavedNotice`).
+  const savedEstimates = new Map<PointsWrite, ReturnType<typeof estimateSavedNotice>>()
+  readPlansInto(queryClient, org, placeNotices, estimateNews)
+  const placing = (write: PlaceWrite) => enqueue(placements, write)
   const reads = { board: fetchBoard, plan: fetchPlan }
   const moves = {
     ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), reads),
@@ -336,20 +431,33 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       moveRetries.set(write, retryMove(write, error, orgQueue(queryClient, org).created)),
   }
   const placements = {
-    ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult)),
+    ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult), reads, placeNotices),
     onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
-    onError: (_: Error, write: PlaceWrite) =>
-      placeRetries.set(write, retryPlacement(write, orgQueue(queryClient, org).created)),
+    // The notice the page shows and the Retry it offers, for no placement a later placement of
+    // the same issue on its way decides.
+    onError: (error: Error, write: PlaceWrite) => {
+      if (placedAgain(write, pendingWrites(queryClient, org))) return
+      const queue = orgQueue(queryClient, org)
+      const now = sprintNow(queryClient, org)
+      const sprints = views().plans.get(write.board)?.sprints ?? []
+      const read = queryClient.getQueryData<Plan>(planQueryKey(org, write.board))
+      const outcome = placementOutcome({ write, error }, queue)
+      const notice = placementFailedNotice(outcome, sprints, now, read)
+      if (notice !== undefined) placeNotices.shown(placedIssue(write), notice, { write, error })
+    },
   }
   const estimates = {
-    ...pointsWrites(org, sending("/api/plan/points", PlanResult)),
+    ...pointsWrites(queryClient, org, sending("/api/plan/points", PlanResult), reads, estimateNews),
     onSuccess: (result: PlanResult, write: PointsWrite) => {
-      for (const [failed, savedSince] of estimateRetries) {
-        if (failed.key === write.key) savedSince.push(write)
-      }
       storePlan(queryClient, org, result)
+      estimateNews.saved(write, pendingWrites(queryClient, org))
+      savedEstimates.set(write, estimateSavedNotice(write, result.plan))
     },
-    onError: (_: Error, write: PointsWrite) => estimateRetries.set(write, []),
+    onError: (error: Error, write: PointsWrite) => {
+      const newest = orgReads(queryClient, org).known.get(identityOf(write))
+      const outcome = estimateNews.failed(write, error, pendingWrites(queryClient, org), newest)
+      if (outcome !== undefined) estimateNews.shown(write, outcome)
+    },
   }
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
@@ -360,6 +468,42 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     ...settingsWrites(queryClient, org, async (request) => (await saveRequest(request)).board),
     onSuccess: (saved: SavedBoard) => storeSavedBoard(queryClient, org, saved),
   }
+  const sprintSends: SprintSends = {
+    create: async (request) => (await sending("/api/sprints", SprintResult)(request)).sprint,
+    update: async (request) => (await sending("/api/sprints/update", SprintResult)(request)).sprint,
+    start: async (request) => (await sending("/api/sprints/start", SprintResult)(request)).sprint,
+    delete: sending("/api/sprints/delete", SprintDeleted),
+  }
+  /**
+   * By board, the ids of the sprints the member's adds were saved as, as the Plan page keeps them:
+   * each enters as the server answers an add, or as `settles` shows an add saved.
+   */
+  const savedAdds = new Map<string, ReadonlySet<number>>()
+  const sprints = {
+    ...sprintWrites(queryClient, org, sprintSends, reads),
+    onSuccess: (sprint: Sprint | SprintDeleted, write: SprintWrite) => {
+      if ("returned" in sprint) {
+        storeSprintDeleted(queryClient, org, write.sprint, sprint)
+        return
+      }
+      storeSprint(queryClient, org, sprint)
+      if (write._tag === "SprintCreate") {
+        savedAdds.set(write.board, new Set([...(savedAdds.get(write.board) ?? []), sprint.id]))
+      }
+    },
+  }
+  /**
+   * Whether a read's `sprints` show a sprint write that failed saved, as the Plan page judges it
+   * (`settledAsRead`): an add it shows saved takes the sprint it was saved as.
+   */
+  const settles = (error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) => {
+    const taken = settledAsRead(error, write, sprints, savedAdds.get(write.board) ?? new Set())
+    if (taken === undefined) return false
+    savedAdds.set(write.board, taken)
+    return true
+  }
+  /** The ids of the sprints of `board` the member's adds were saved as (`settles`). */
+  const addedSprints = (board: string): ReadonlySet<number> => savedAdds.get(board) ?? new Set()
   const deleteRequest = sending("/api/boards/delete", Schema.Unknown)
   const deletes = {
     ...boardDeletes(queryClient, org, async (request: DeleteBoardRequest) => {
@@ -403,7 +547,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const drop = (
     board: string,
     at: CardDrop,
-    visible: (card: BoardCard) => boolean = () => true,
+    visible: (card: ShownCard) => boolean = () => true,
   ): MoveWrite | undefined => {
     const landing = cardLanding(shownBoard(board).cards, visible, at)
     return landing.move === null ? undefined : move(board, landing.move)
@@ -427,59 +571,81 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
 
   /** A placement made on the plan of `board` as it shows now. */
-  const place = (board: string, placement: Placement): PlaceWrite => {
+  const place = (board: string, placement: Placement, picked?: PickedIssue): PlaceWrite => {
     const shown = views().plans.get(board)
     if (shown === undefined) throw new Error(`the plan of ${board} is not cached`)
-    const made = planPlacement(shown, placement)
+    const issue =
+      picked ?? shown.items.filter(isAnswered).find((item) => item.key === placement.key)
+    if (issue === undefined) throw new Error(`the plan of ${board} does not list ${placement.key}`)
+    const made = planPlacement(shown, placement, issue)
     if (made === undefined) throw new Error(`the placement of ${placement.key} does not fit`)
-    return enqueue(placements, madePlacement(made, writesAhead(queryClient, org)))
+    return placing(madePlacement(made, writesAhead(queryClient, org)))
+  }
+
+  /**
+   * A choice of `sprint`, or the backlog for null, in the Sprint picker of the preview of the issue
+   * `key` on the plan of `board` as it shows now: of `picked`, the issue the picker was opened on,
+   * by default the one the plan lists under the key now. As on the Plan page, it goes to the end
+   * the issue as the plan shows it now takes (`pickerEnd`).
+   */
+  const pickSprint = (
+    board: string,
+    key: string,
+    sprint: number | null,
+    picked?: PickedIssue,
+  ): PlaceWrite => {
+    const shown = views().plans.get(board)
+    if (shown === undefined) throw new Error(`the plan of ${board} is not cached`)
+    const issue = picked ?? shown.items.filter(isAnswered).find((item) => item.key === key)
+    if (issue === undefined) throw new Error(`the plan of ${board} does not list ${key}`)
+    const end = pickerEnd(shown, issue, sprint)
+    return place(board, { key, toSprint: sprint, target: { _tag: "End", end } }, issue)
   }
 
   /**
    * An estimate of `points` for the issue `key`, set in its preview on the plan of `board` as it
-   * shows now, and queued behind the writes on their way.
+   * shows now, and queued behind the writes on their way: of `picked`, the issue the preview's
+   * picker was opened on, by default the one the plan lists under the key now. As on the Plan page,
+   * nothing goes when the plan no longer lists that issue under its key (`pickedAs`).
    */
-  const estimate = (board: string, key: string, points: number | null): PointsWrite => {
-    const item = views()
-      .plans.get(board)
-      ?.items.find((each) => each.key === key)
-    if (item === undefined) throw new Error(`the plan of ${board} does not list ${key}`)
-    return enqueue(estimates, madeEstimate(itemEstimate(org, item, points)))
+  const estimate = (
+    board: string,
+    key: string,
+    points: number | null,
+    picked?: PickedIssue,
+  ): PointsWrite => {
+    const shown = views().plans.get(board)
+    const listed = shown?.items.find((each) => each.key === key)
+    const issue = picked ?? (listed !== undefined && isAnswered(listed) ? listed : undefined)
+    if (shown === undefined || issue === undefined) {
+      throw new Error(`the plan of ${board} does not list ${key} as an issue the server answered`)
+    }
+    const item = pickedAs(shown, issue)
+    if (item === undefined) throw new Error(`the plan of ${board} lists ${key} as another issue`)
+    const made = madeEstimate(itemEstimate(org, item, points))
+    estimateNews.saving(made)
+    return enqueue(estimates, made)
   }
 
   /**
-   * Retry of a move, placement, or estimate that failed, made as its notice makes it, whether or
-   * not its board or plan shows the issue. Retry of an Undo or of an estimate waits as Undo does,
-   * until no write of the organization is pending, and answers undefined meanwhile. Retry of an
-   * estimate makes nothing once a later estimate of its issue was saved, and answers why.
+   * Retry of a move or placement that failed, made as its notice makes it, whether or not its board
+   * or plan shows the issue. Retry of an Undo waits as Undo does, until no write of the
+   * organization is pending, and answers undefined meanwhile. A placement whose notice offers no
+   * Retry, or whose Retry would go into or out of a sprint the plans no longer list, and an
+   * estimate, whose notice never offers one, make nothing and answer null.
    */
-  const retry = (
-    write: MoveWrite | PlaceWrite | PointsWrite,
-  ): OrgWrite | EstimateOvertaken | undefined => {
+  const retry = (write: MoveWrite | PlaceWrite | PointsWrite): OrgWrite | undefined | null => {
     if (write._tag === "Move") {
       const again = moveRetries.get(write)
       if (again !== undefined) return write.origin === "undo" ? undo(again) : send(again, "retry")
     } else if (write._tag === "Place") {
-      const again = placeRetries.get(write)
-      if (again !== undefined) {
-        return enqueue(placements, madePlacement(again, writesAhead(queryClient, org)))
+      const again = placeNotices.retries(write)?.retry
+      if (again === undefined || retryWithheld(again, sprintNow(queryClient, org)) !== undefined) {
+        return null
       }
+      return placing(madePlacement(again, writesAhead(queryClient, org), "retry"))
     } else {
-      const savedSince = estimateRetries.get(write)
-      if (savedSince === undefined) throw new Error(`no Retry of ${writtenKey(write)} was offered`)
-      // Made as the notice makes it once it goes: by how the pages show the issue then.
-      let made: PointsWrite | EstimateOvertaken | undefined
-      undoWhenSaved(
-        queryClient,
-        org,
-        () => {
-          const again = retryEstimate(write, shownIssue(views(), write.key), savedSince)
-          made =
-            again instanceof EstimateOvertaken ? again : enqueue(estimates, madeEstimate(again))
-        },
-        () => {},
-      )
-      return made
+      return null
     }
     throw new Error(`no Retry of ${writtenKey(write)} was offered`)
   }
@@ -508,6 +674,40 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const deleteBoard = (board: string): DeleteBoardRequest =>
     enqueue(deletes, { org, board, version: shownBoard(board).board.version })
 
+  /** A sprint the member adds to `board` with the dialog, as its plan shows now. */
+  const addSprint = (board: string, fields: SprintFields): SprintCreate => {
+    const read = queryClient.getQueryData<Plan>(planQueryKey(org, board))
+    const shown = views().plans.get(board)
+    return enqueue(
+      sprints,
+      madeSprint(org, board, fields, [...(read?.sprints ?? []), ...(shown?.sprints ?? [])]),
+    )
+  }
+
+  /**
+   * A change of the sprint `id` as the plan of `board` shows it now, at the version it shows: a
+   * rename or redate with `fields`, otherwise a start or a delete.
+   */
+  const changeSprint = (
+    board: string,
+    id: number,
+    change: "SprintStart" | "SprintDelete" | SprintFields,
+  ): SprintWrite => {
+    const shown = views()
+      .plans.get(board)
+      ?.sprints.find((sprint) => sprint.id === id)
+    if (shown === undefined) throw new Error(`the plan of ${board} does not show sprint ${id}`)
+    const named = { org, board, sprint: id, version: shown.version }
+    return enqueue(
+      sprints,
+      change === "SprintStart"
+        ? { ...named, _tag: change }
+        : change === "SprintDelete"
+          ? { ...named, _tag: change }
+          : { ...named, _tag: "SprintUpdate", fields: change },
+    )
+  }
+
   /** A new issue made with the composer of a column on `board` as it shows now. */
   const create = (
     board: string,
@@ -532,19 +732,39 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     await answered()
     return settled
   }
-  /**
-   * Lets the next write go, and makes the request it sends, if it sends one, answer 502 without
-   * reaching the worker, as when Forgejo does not answer.
-   */
-  const fail = async () => {
+  /** Lets the next write go, and makes the request it sends, if it sends one, end as `how` says. */
+  const endAs = async (how: typeof ending) => {
     const { write, held } = turn()
-    failing = true
+    ending = how
     held.resolve()
     const settled = await write.result
-    failing = false
+    ending = "worker"
     await answered()
     return settled
   }
+  /**
+   * Lets the next write go, and makes the request it sends, if it sends one, answer Tabulo's 502
+   * without reaching the worker, as when Forgejo does not answer. A gateway may answer the same
+   * after a save, so the client takes it as one that may have been saved (`failedRequestAs`): its
+   * notice says it could not be confirmed and offers no Retry, and the member's placements after it
+   * take it as either (`endedAs`).
+   */
+  const fail = () => endAs("forgejo")
+  /**
+   * Lets the next write go, and makes the request it sends, if it sends one, answer a gateway's 403
+   * before it reaches the worker: a refusal below 500, so the client knows it was not saved.
+   */
+  const refuse = () => endAs("refused")
+  /**
+   * Lets the next write go, and makes the request it sends, if it sends one, answer a gateway's 502
+   * before it reaches the worker: the client cannot tell whether it was saved.
+   */
+  const failAtGateway = () => endAs("gateway")
+  /**
+   * Lets the next write go to the worker, and replaces the worker's answer with a gateway's 502
+   * that carries a code of the gateway's own: the client cannot tell whether it was saved.
+   */
+  const lose = () => endAs("lost")
   /**
    * Lets every write that waits go at once, as TanStack Query resumes every paused write when the
    * browser is back online, and answers how each ended, in the order made, once the reads they
@@ -579,25 +799,45 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     refresh,
     reading,
     land,
+    landAll,
     views,
     move,
     drop,
     undo,
     retry,
+    /** The notice the Plan page shows for a placement that failed; none for one it silenced. */
+    notice: (write: PlaceWrite) => placeNotices.retries(write),
+    /**
+     * What the notice the Plan page shows of `write`'s issue's failed estimate says, if one shows.
+     */
+    estimateNotice: (write: PointsWrite) => estimateNews.notice(write),
+    /** What the Plan page says once the server saved `write`, if anything. */
+    estimateSaved: (write: PointsWrite) => savedEstimates.get(write),
+    /** How the member's latest estimate of each issue went, by its identity, as previews say it. */
+    estimateNews: () => estimateNews.news(),
     place,
+    pickSprint,
     estimate,
     create,
     saveSettings,
     arrangeColumns,
     deleteBoard,
+    addSprint,
+    changeSprint,
+    settles,
+    addedSprints,
     step,
     fail,
+    failAtGateway,
+    refuse,
+    lose,
     online,
     settle,
     waiting,
     queued,
     sent,
     failedRequests,
+    lostAnswers,
     passTime,
   }
 }

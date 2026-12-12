@@ -6,6 +6,7 @@ import {
   AddCommentRequest,
   CreateBoardRequest,
   CreateCardRequest,
+  CreateSprintRequest,
   type Dashboard,
   DeleteBoardRequest,
   type Instance,
@@ -17,7 +18,9 @@ import {
   SetLabelRequest,
   SetMilestoneRequest,
   SetPointsRequest,
+  SprintVersionRequest,
   UpdateBoardRequest,
+  UpdateSprintRequest,
 } from "../shared/api.ts"
 import { beginLogin, completeLogin } from "./auth/oauth.ts"
 import { currentSession, withAccessToken } from "./auth/session.ts"
@@ -47,6 +50,7 @@ import { loadDashboardSections } from "./dashboard.ts"
 import { EpicsConfig, loadEpics } from "./epics.ts"
 import {
   type BoardChanged,
+  type BoardHasSprints,
   type BoardLimitReached,
   type BoardNotFound,
   type BoardReadFailed,
@@ -58,14 +62,22 @@ import {
   type ForgejoError,
   type ForgejoMovePartlyApplied,
   type IssueClosed,
+  type IssueReplaced,
+  type NeighbourMoved,
   type OAuthCallbackInvalid,
   type OAuthGrantRejected,
   type OAuthStateInvalid,
   type OffBoard,
   type PageBudgetExhausted,
   type PlanChanged,
+  type PlanLimitReached,
+  type PlanNotFound,
+  type RankTie,
   type RepoRenamed,
   type SessionNotFound,
+  type SprintClosed,
+  type SprintFull,
+  type SprintGone,
 } from "./errors.ts"
 import {
   type AccessToken,
@@ -86,6 +98,7 @@ import {
   SESSION_LIFETIME_MS,
   SessionStore,
 } from "./session-store.ts"
+import { createSprint, deleteSprint, startSprint, updateSprint } from "./sprints.ts"
 import { sha256Hex } from "./token-crypto.ts"
 
 export type Dependencies = {
@@ -97,6 +110,7 @@ export type Dependencies = {
 
 type AppError =
   | BoardChanged
+  | BoardHasSprints
   | BoardLimitReached
   | BoardNotFound
   | BoardReadFailed
@@ -106,6 +120,8 @@ type AppError =
   | ForgejoError
   | ForgejoMovePartlyApplied
   | IssueClosed
+  | IssueReplaced
+  | NeighbourMoved
   | OAuthCallbackInvalid
   | OAuthGrantRejected
   | OAuthStateInvalid
@@ -113,8 +129,14 @@ type AppError =
   | BoardWriteForbidden
   | PageBudgetExhausted
   | PlanChanged
+  | PlanLimitReached
+  | PlanNotFound
+  | RankTie
   | RepoRenamed
   | SessionNotFound
+  | SprintClosed
+  | SprintFull
+  | SprintGone
 
 type AppContext = Context<{ Bindings: Env }>
 
@@ -167,6 +189,42 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
       return c.json({ error: "The board changed since it was loaded", code: "board_changed" }, 409)
     case "PlanChanged":
       return c.json({ error: "The plan changed since it was loaded", code: "plan_changed" }, 409)
+    case "NeighbourMoved":
+      return c.json(
+        { error: "An issue it was dropped beside is no longer there", code: "neighbour_moved" },
+        409,
+      )
+    case "RankTie":
+      return c.json(
+        { error: "Two issues where it was dropped share a place in the order", code: "rank_tie" },
+        409,
+      )
+    case "IssueReplaced":
+      return c.json(
+        {
+          error: `${error.issue} is now another issue: its repository was renamed or replaced meanwhile`,
+          code: "issue_replaced",
+        },
+        409,
+      )
+    case "SprintClosed":
+      return c.json({ error: "The sprint is closed", code: "sprint_closed" }, 409)
+    case "SprintFull":
+      return c.json({ error: error.message, code: "sprint_full" }, 400)
+    case "SprintGone":
+      return c.json({ error: "There is no such sprint", code: "sprint_not_found" }, 409)
+    case "PlanNotFound":
+      return c.json({ error: "There is no such sprint", code: "sprint_not_found" }, 404)
+    case "PlanLimitReached":
+      return c.json({ error: error.message }, 400)
+    case "BoardHasSprints":
+      return c.json(
+        {
+          error: "Delete this board's planned and active sprints first",
+          code: "board_has_sprints",
+        },
+        409,
+      )
     case "BoardNotFound":
       return c.json({ error: "There is no such board", code: "board_not_found" }, 404)
     case "OffBoard":
@@ -193,7 +251,7 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "ForgejoRequestFailed":
     case "ForgejoUnreachable":
     case "ForgejoDecodeFailed":
-      return c.json({ error: describeForgejoError(error) }, 502)
+      return c.json({ error: describeForgejoError(error), code: "forgejo_failed" }, 502)
     case "ForgejoMovePartlyApplied":
       return c.json(
         {
@@ -204,7 +262,10 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
       )
     case "PageBudgetExhausted":
       return c.json(
-        { error: "Too many Forgejo pages for one request; choose fewer repositories" },
+        {
+          error: "Too many Forgejo pages for one request; choose fewer repositories",
+          code: "page_budget_exhausted",
+        },
         503,
       )
     case "ConfigInvalid":
@@ -542,6 +603,10 @@ export const createApp = (dependencies: Dependencies) => {
   app.post("/api/board/comment", jsonWrite(AddCommentRequest, addComment))
   app.post("/api/plan/place", jsonWrite(PlaceIssueRequest, placeIssue))
   app.post("/api/plan/points", jsonWrite(SetPointsRequest, setPoints))
+  app.post("/api/sprints", jsonWrite(CreateSprintRequest, createSprint))
+  app.post("/api/sprints/update", jsonWrite(UpdateSprintRequest, updateSprint))
+  app.post("/api/sprints/start", jsonWrite(SprintVersionRequest, startSprint))
+  app.post("/api/sprints/delete", jsonWrite(SprintVersionRequest, deleteSprint))
   app.post("/api/notifications/read", jsonWrite(MarkNotificationReadRequest, markNotificationRead))
 
   return app

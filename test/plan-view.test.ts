@@ -1,16 +1,28 @@
 import { describe, expect, it } from "vitest"
+import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
+import { columnCards } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
+  madeMove,
   madePlacement,
+  madeSprint,
   type NeighbourNotSaved,
+  NOTHING_AHEAD,
   type OrgWrite,
   type PlaceWrite,
   placedAgain,
   refusal,
+  type SprintDelete,
+  type SprintWrite,
   sentPlacement,
 } from "../src/client/board/writes.ts"
 import {
+  addedAs,
+  addsAgain,
   COMMON_POINTS,
+  dayRange,
+  daysLeft,
+  daysLeftLabel,
   dropIndex,
   dropNeighbours,
   dropPlace,
@@ -19,29 +31,66 @@ import {
   enteringRow,
   estimateSaid,
   findPlanPreview,
+  isNewSprint,
+  listedForAnotherAdd,
+  listName,
+  localDay,
+  moveEnd,
+  newsAsRead,
+  nextSprintDraft,
   type Placement,
+  type PlanListId,
   type PlannedPlace,
   parsePoints,
   placedPlan,
   placeScope,
   planLists,
   planPreviewMiss,
+  planSectionId,
   pointsChoice,
   pointsLabel,
   pointsStep,
   resolvePlace,
+  rowMoves,
+  type ShownPlan,
+  savedAsRead,
+  settledAsRead,
+  sprintDeletedNotice,
+  sprintDraftErrors,
+  sprintFailedNotice,
+  sprintFullNote,
+  sprintHints,
+  sprintIssues,
+  sprintListId,
+  sprintProgress,
+  startsLater,
   tabStop,
-  uncontradicted,
+  unconfirmedAdd,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
-import type { CardPlan, Plan, PlanItem } from "../src/shared/api.ts"
+import {
+  type Board,
+  type BoardCard,
+  type CardPlan,
+  type IdentityKey,
+  identityKey,
+  type Plan,
+  type PlanItem,
+  type Sprint,
+} from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
+
+/** No sprint taken by another add of the member's (`settledAsRead`). */
+const NONE: ReadonlySet<number> = new Set()
 
 const planned = (rank: string, rest: Partial<CardPlan> = {}): CardPlan => ({
   rank,
   sprint: null,
   points: null,
   epic: null,
+  listChanges: rest.sprint === undefined || rest.sprint === null ? 0 : 1,
+  revision: 1,
   ...rest,
 })
 
@@ -49,6 +98,7 @@ const item = (number: number, plan: CardPlan | null, createdAt = "2026-10-01T08:
   ({
     key: `acme/api#${number}`,
     repo: "api",
+    repoId: testRepoId("api"),
     number,
     title: `Issue ${number}`,
     url: `https://forgejo.example/acme/api/issues/${number}`,
@@ -86,6 +136,7 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   items,
   unlisted: {},
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 })
 
 const keys = (items: ReadonlyArray<{ readonly key: string }>) => items.map((each) => each.key)
@@ -93,9 +144,9 @@ const numbers = (items: ReadonlyArray<{ readonly number: number }>) =>
   items.map((each) => each.number)
 
 /** The backlog in plan order, as the page shows it. */
-const backlogOf = (plan: Plan) => numbers(planLists(plan).backlog)
+const backlogOf = (plan: ShownPlan) => numbers(planLists(plan).backlog)
 
-const rankOf = (plan: Plan, number: number) =>
+const rankOf = (plan: ShownPlan, number: number) =>
   plan.items.find((each) => each.number === number)?.plan?.rank
 
 // Backlog A (#1), B (#2), C (#3); #4 sits in another board's sprint; #5 and #6 are New.
@@ -121,6 +172,7 @@ const queuedViews = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<Pla
       boards: new Map(),
       plans: new Map([...plans].map(([id, plan]) => [id, { data: plan, readAt: 1 }] as const)),
       saved: new Map(),
+      known: new Map(),
     },
     { ...NO_WRITES, pending: writes },
   )
@@ -145,8 +197,14 @@ const placeWrite = (
       board,
       placement,
       shown: item(Number(placement.key.split("#")[1]), null),
+      sprints: [],
+      from: [{ sprint: null, listChanges: 0 }],
     },
-    { writes: ahead, placedBy: queuedViews(new Map([[board, backlog]]), ahead).placedBy },
+    {
+      ...NOTHING_AHEAD,
+      writes: ahead,
+      placedBy: queuedViews(new Map([[board, backlog]]), ahead).placedBy,
+    },
   )
 
 /** `plan` as it shows once the placement `drop`, made on it, is on its way. */
@@ -154,6 +212,7 @@ const applyPlace = (plan: Plan, drop: PlannedPlace) =>
   queuedPlans(new Map([[plan.board.id, plan]]), [
     placeWrite(plan.board.id, {
       key: drop.key,
+      toSprint: null,
       target: { _tag: "Between", afterKey: drop.afterKey, beforeKey: drop.beforeKey },
     }),
   ]).get(plan.board.id) as Plan
@@ -176,6 +235,48 @@ describe("planLists", () => {
     )
     expect(numbers(lists.backlog)).toEqual([8, 9])
     expect(numbers(lists.fresh)).toEqual([11, 12])
+  })
+})
+
+describe("sprintIssues", () => {
+  const sprint: Sprint = {
+    id: 4,
+    board: "default",
+    name: "Sprint 4",
+    startsOn: "2026-12-01",
+    endsOn: "2026-12-14",
+    state: "planned",
+    version: 1,
+  }
+  const plan = { ...planOf([item(1, planned("a1", { sprint: 4 }))]), sprints: [sprint] }
+
+  it("counts the issues the plan lists in the sprint and those it leaves out", () => {
+    expect(sprintIssues(planLists({ ...plan, unlisted: { 4: 2 } }), 4)).toBe(3)
+    expect(sprintIssues(planLists({ ...plan, items: [], unlisted: { 4: 0 } }), 4)).toBe(0)
+  })
+
+  it("cannot count them while the plan leaves the sprint's count out", () => {
+    expect(planLists(plan).planned[0]?.unlisted).toBeNull()
+    expect(sprintIssues(planLists(plan), 4)).toBeNull()
+  })
+
+  it("counts none of a sprint the page does not list", () => {
+    expect(sprintIssues(planLists(plan), 5)).toBe(0)
+    expect(sprintIssues(undefined, 4)).toBe(0)
+  })
+
+  it("says a sprint the page knows is full takes no issue until one leaves it, and no other does", () => {
+    const listOf = (unlisted: Record<number, number>) => {
+      const list = planLists({ ...plan, unlisted }).planned[0]
+      if (list === undefined) throw new Error("the plan lists no sprint")
+      return list
+    }
+    expect(sprintFullNote(listOf({ 4: 199 }))).toBe(
+      "Sprint 4 is full: a sprint holds at most 200 issues, so an issue must leave it before another can join.",
+    )
+    expect(sprintFullNote(listOf({ 4: 198 }))).toBeUndefined()
+    // The page cannot count the issues it leaves out.
+    expect(sprintFullNote(listOf({}))).toBeUndefined()
   })
 })
 
@@ -286,6 +387,8 @@ describe("a placement on its way", () => {
       sprint: null,
       points: null,
       epic: null,
+      listChanges: 0,
+      revision: 1,
     })
   })
 
@@ -306,7 +409,9 @@ describe("a placement on its way", () => {
   it("ranks a New issue after every other without neighbours, and keeps a planned one's rank", () => {
     const placed = applyPlace(backlog, place(6, null, null))
     expect(backlogOf(placed)).toEqual([1, 2, 3, 6])
-    expect(applyPlace(backlog, place(2, null, null))).toEqual(backlog)
+    const kept = applyPlace(backlog, place(2, null, null))
+    expect(backlogOf(kept)).toEqual(backlogOf(backlog))
+    expect(rankOf(kept, 2)).toBe(rankOf(backlog, 2))
   })
 
   it("ranks after the last issue of the backlog when the drop has no issue below", () => {
@@ -351,6 +456,7 @@ describe("placedPlan", () => {
 describe("withBoardCard", () => {
   const top = (number: number): Placement => ({
     key: `acme/api#${number}`,
+    toSprint: null,
     target: { _tag: "End", end: "top" },
   })
 
@@ -374,12 +480,14 @@ describe("withBoardCard", () => {
 describe("queuedPlans and resolvePlace", () => {
   const atEnd = (key: number, end: "top" | "bottom"): Placement => ({
     key: `acme/api#${key}`,
+    toSprint: null,
     target: { _tag: "End", end },
   })
   const between = (key: number, afterKey: number | null, beforeKey: number | null): Placement => {
     const { afterKey: after, beforeKey: before } = place(key, afterKey, beforeKey)
     return {
       key: `acme/api#${key}`,
+      toSprint: null,
       target: { _tag: "Between", afterKey: after, beforeKey: before },
     }
   }
@@ -500,10 +608,11 @@ describe("queuedPlans and resolvePlace", () => {
       ["api", onApi],
       ["default", onDefault],
     ])
-    const backlogKeys = (plan: Plan | undefined) =>
+    const backlogKeys = (plan: ShownPlan | undefined) =>
       plan === undefined ? undefined : keys(planLists(plan).backlog)
     const toBottomOnApi = placeWrite("api", {
       key: "acme/api#64",
+      toSprint: null,
       target: { _tag: "End", end: "bottom" },
     })
 
@@ -525,6 +634,7 @@ describe("queuedPlans and resolvePlace", () => {
         "default",
         {
           key: "acme/mobile#54",
+          toSprint: null,
           target: { _tag: "Between", afterKey: "acme/api#64", beforeKey: "acme/mobile#53" },
         },
         [toBottomOnApi],
@@ -541,6 +651,7 @@ describe("queuedPlans and resolvePlace", () => {
     it("shows an issue where its rank sorts on a plan that does not list its neighbours", () => {
       const afterMobile = placeWrite("default", {
         key: "acme/api#64",
+        toSprint: null,
         target: { _tag: "Between", afterKey: "acme/mobile#53", beforeKey: null },
       })
       const shown = queuedPlans(plans, [afterMobile])
@@ -576,16 +687,200 @@ describe("queuedPlans and resolvePlace", () => {
   })
 })
 
+describe("a drop beside an issue that no read lists any more", () => {
+  const SPRINT: Sprint = {
+    id: 7,
+    board: "default",
+    name: "Sprint 7",
+    startsOn: "2026-11-02",
+    endsOn: "2026-11-13",
+    state: "planned",
+    version: 1,
+  }
+  const web = (plan: CardPlan | null): PlanItem => ({
+    ...item(9, plan),
+    key: "acme/web#9",
+    repo: "web",
+    url: "https://forgejo.example/acme/web/issues/9",
+  })
+  const inSprint = planned("a2", { sprint: 7 })
+  /** The plan of a board that reads `repos`, listing `items`, read at `readAt`. */
+  const readOf = (repos: ReadonlyArray<string>, items: ReadonlyArray<PlanItem>, readAt: number) => {
+    const base = planOf(items)
+    return { data: { ...base, board: { ...base.board, repos }, sprints: [SPRINT] }, readAt }
+  }
+  // The member saw web#9 and api#1 in Sprint 7, and api#2 in the backlog, on a board that read
+  // api and web, and dropped api#2 between them.
+  const seen = readOf(
+    ["api", "web"],
+    [web(planned("a1", { sprint: 7 })), item(1, inSprint), item(2, planned("a3"))],
+    1,
+  )
+  const dropBy = (read: typeof seen) =>
+    madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#2",
+          toSprint: 7,
+          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+        },
+      },
+      {
+        ...NOTHING_AHEAD,
+        read: new Map(
+          read.data.items.map((each) => [each.key, { data: each, readAt: read.readAt }]),
+        ),
+      },
+    )
+  const drop = dropBy(seen)
+  const viewsOf = (read: typeof seen, write = drop) =>
+    project(
+      {
+        boards: new Map(),
+        plans: new Map([["default", read]]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      { ...NO_WRITES, pending: [write] },
+    )
+  const sprintOf = (views: ReturnType<typeof viewsOf>) =>
+    keys(planLists(views.plans.get("default") as Plan).planned[0]?.items ?? [])
+
+  it("shows it beside the issue as the drop kept it, once a read under settings without its repository replaced the only one that listed it", () => {
+    const views = viewsOf(readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 2))
+    expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(drop)
+    // The issue it was dropped beside shows on no plan.
+    expect(views.plans.get("default")?.items.map((each) => each.key)).not.toContain("acme/web#9")
+  })
+
+  it("shows it nowhere once a newer read that reads the issue's repository leaves the issue out", () => {
+    const views = viewsOf(readOf(["api", "web"], [item(1, inSprint), item(2, planned("a3"))], 2))
+    expect(sprintOf(views)).toEqual(["acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
+  it("takes the issue as a read that lists it has it over what the drop kept", () => {
+    // The member saw web#9 in the backlog; a read since lists it in the sprint.
+    const before = readOf(
+      ["api", "web"],
+      [web(planned("a0")), item(1, inSprint), item(2, planned("a3"))],
+      1,
+    )
+    const views = viewsOf(
+      readOf(
+        ["api", "web"],
+        [web(planned("a1", { sprint: 7 })), item(1, inSprint), item(2, planned("a3"))],
+        2,
+      ),
+      dropBy(before),
+    )
+    expect(sprintOf(views)).toEqual(["acme/web#9", "acme/api#2", "acme/api#1"])
+    // Kept alone, the issue would be in the backlog, and the drop shows nowhere.
+    const lost = viewsOf(
+      readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 2),
+      dropBy(before),
+    )
+    expect(sprintOf(lost)).toEqual(["acme/api#1"])
+  })
+
+  it("takes the issue as the drop kept it over an older read that lists it, which shows it as it has it", () => {
+    // Another board's plan, read before web#9 went into the sprint, lists it in the backlog.
+    const older = readOf(["api", "web"], [web(planned("a0"))], 0)
+    const other = { ...older, data: { ...older.data, board: { ...older.data.board, id: "other" } } }
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map([
+          ["other", other],
+          ["default", readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 2)],
+        ]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      { ...NO_WRITES, pending: [drop] },
+    )
+    expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(drop)
+    const shown = views.plans.get("other")?.items.find((each) => each.key === "acme/web#9")
+    expect(shown?.plan).toEqual(planned("a0"))
+  })
+
+  it("resolves a board move beside the card as the move kept it", () => {
+    const card = (number: number, rank: string, column: string): BoardCard => ({
+      ...item(number, planned(rank)),
+      column,
+    })
+    const webCard = { ...web(planned("a1")), column: "todo" }
+    const boardRead = (repos: ReadonlyArray<string>, cards: ReadonlyArray<BoardCard>): Board => ({
+      org: "acme",
+      board: { ...backlog.board, repos },
+      viewerCanArrange: true,
+      columns: backlog.columns,
+      allColumns: backlog.columns,
+      cards,
+      failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
+    })
+    const move = madeMove(
+      {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number: 3,
+        fromColumn: "done",
+        cardMove: {
+          key: "acme/api#3",
+          toColumn: "todo",
+          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+        },
+      },
+      {
+        ahead: { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: webCard, readAt: 1 }]]) },
+        origin: "board",
+        madeAt: "2026-11-09T12:00:00Z",
+      },
+    )
+    const views = project(
+      {
+        boards: new Map([
+          [
+            "default",
+            { data: boardRead(["api"], [card(1, "a2", "todo"), card(3, "a5", "done")]), readAt: 2 },
+          ],
+        ]),
+        plans: new Map(),
+        saved: new Map(),
+        known: new Map(),
+      },
+      { ...NO_WRITES, pending: [move] },
+    )
+    const todo = columnCards(views.boards.get("default")?.cards ?? [], "todo")
+    expect(todo.map((each) => each.key)).toEqual(["acme/api#3", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#3")?.rank).toBe(move)
+  })
+})
+
 describe("sentPlacement", () => {
   it("sends an end of the backlog as an end, which the server finds on the board's plan", () => {
-    const write = placeWrite("default", { key: "acme/api#3", target: { _tag: "End", end: "top" } })
+    const write = placeWrite("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
 
-    expect(sentPlacement(write, new Map())).toEqual({
+    expect(sentPlacement(write, NO_WRITES)).toEqual({
       org: "acme",
       board: "default",
       repo: "api",
       number: 3,
-      fromSprint: null,
+      repoId: testRepoId("api"),
+      from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
       place: { _tag: "End", end: "top" },
     })
@@ -594,10 +889,13 @@ describe("sentPlacement", () => {
   it("names the number a new issue got, where a drop named it before it had one", () => {
     const write = placeWrite("default", {
       key: "acme/api#3",
+      toSprint: null,
       target: { _tag: "Between", afterKey: "new:1", beforeKey: "acme/api#1" },
     })
 
-    expect(sentPlacement(write, new Map([["new:1", "acme/api#9"]])).place).toEqual({
+    expect(
+      sentPlacement(write, { ...NO_WRITES, created: new Map([["new:1", "acme/api#9"]]) }).place,
+    ).toEqual({
       _tag: "Between",
       afterKey: "acme/api#9",
       beforeKey: "acme/api#1",
@@ -633,7 +931,8 @@ describe("findPlanPreview and planPreviewMiss", () => {
   it("closes a preview the plan does not list, unless a repository failed to load", () => {
     expect(planPreviewMiss(backlog, "acme/api#77")).toEqual({
       title: "acme/api#77 is not in this plan",
-      detail: "It may be closed, a pull request, or in a repository the board does not show.",
+      detail:
+        "It may be closed, a pull request, in another board's sprint, or in a repository the board does not show.",
     })
     expect(
       planPreviewMiss({ ...backlog, failedRepos: [{ repo: "api", message: "down" }] }, "x"),
@@ -691,25 +990,70 @@ describe("the estimate a member types", () => {
     expect(estimateSaid(undefined, 5)).toBe("")
   })
 
+  it("says an estimate whose answer was lost could not be confirmed until the issue shows its points, then saved", () => {
+    expect(estimateSaid({ points: 8, outcome: "unknown" }, 5)).toBe(
+      "Estimate could not be confirmed",
+    )
+    expect(estimateSaid({ points: null, outcome: "unknown" }, 5)).toBe(
+      "Estimate could not be confirmed",
+    )
+    expect(estimateSaid({ points: 8, outcome: "unknown" }, 8)).toBe("8 points saved")
+    expect(estimateSaid({ points: null, outcome: "unknown" }, null)).toBe("Estimate cleared")
+  })
+
   it("says nothing of a saved estimate once the issue shows another, as someone else saved", () => {
     expect(estimateSaid({ points: 20, outcome: "saved" }, 5)).toBe("")
     expect(estimateSaid({ points: null, outcome: "saved" }, 5)).toBe("")
     expect(estimateSaid({ points: 20, outcome: "saved" }, null)).toBe("")
   })
 
+  /** Issue `number` of the repository `repoId`, by its identity. */
+  const issue = (number: number, repoId = 1) => identityKey("acme", { repoId, number })
+  /** Issue `number` of the repository `repoId`, listed under `name`, with `points`. */
+  const item = (number: number, points: number | null, repoId = 1, name = "api") => ({
+    key: `acme/${name}#${number}`,
+    repoId,
+    number,
+    plan: { points },
+  })
+  const plan = (...items: ReturnType<typeof item>[]) => ({ org: "acme", items }) as unknown as Plan
+
   it("forgets a saved estimate once the plan shows its issue with other points", () => {
-    const item = (key: string, points: number | null) => ({ key, plan: { points } })
-    const plan = (...items: ReturnType<typeof item>[]) => ({ items }) as unknown as Plan
-    const news = new Map<string, EstimateNews>([
-      ["a", { points: 20, outcome: "saved" }],
-      ["b", { points: 8, outcome: "saved" }],
-      ["c", { points: 3, outcome: "failed" }],
-      ["d", { points: 5, outcome: "saved" }],
+    const news = new Map<IdentityKey, EstimateNews>([
+      [issue(1), { points: 20, outcome: "saved" }],
+      [issue(2), { points: 8, outcome: "saved" }],
+      [issue(3), { points: 3, outcome: "failed" }],
+      [issue(4), { points: 5, outcome: "saved" }],
     ])
-    const kept = uncontradicted(news, plan(item("a", 5), item("b", 8), item("c", 1)))
-    expect([...kept.keys()]).toEqual(["b", "c", "d"])
-    expect(estimateSaid(kept.get("a"), 20)).toBe("")
-    expect(uncontradicted(kept, plan(item("b", 8)))).toBe(kept)
+    const kept = newsAsRead(news, plan(item(1, 5), item(2, 8), item(3, 1)))
+    expect([...kept.keys()]).toEqual([issue(2), issue(3), issue(4)])
+    expect(estimateSaid(kept.get(issue(1)), 20)).toBe("")
+    expect(newsAsRead(kept, plan(item(2, 8)))).toBe(kept)
+  })
+
+  it("takes an estimate that could not be confirmed as saved once the plan shows its points, so another's change since silences it", () => {
+    const news = new Map<IdentityKey, EstimateNews>([
+      [issue(1), { points: 8, outcome: "unknown" }],
+      [issue(2), { points: 3, outcome: "unknown" }],
+    ])
+    const read = newsAsRead(news, plan(item(1, 8), item(2, 1)))
+    expect(read.get(issue(1))).toEqual({ points: 8, outcome: "saved" })
+    expect(read.get(issue(2))).toEqual({ points: 3, outcome: "unknown" })
+    expect(estimateSaid(read.get(issue(1)), 8)).toBe("8 points saved")
+    // Someone else then sets 5: the member's estimate goes unsaid.
+    const changed = newsAsRead(read, plan(item(1, 5)))
+    expect(estimateSaid(changed.get(issue(1)), 5)).toBe("")
+  })
+
+  it("takes no estimate as saved by the points of another issue that took its name", () => {
+    // web#9 of repository 2 was estimated at 5, with its answer lost; then web was renamed away and
+    // next, whose #9 has 5 points, renamed to web.
+    const news = new Map<IdentityKey, EstimateNews>([
+      [issue(9, 2), { points: 5, outcome: "unknown" }],
+    ])
+    const read = newsAsRead(news, plan(item(9, 5, 4, "web"), item(9, null, 2, "legacy")))
+    expect(read).toBe(news)
+    expect(read.get(issue(9, 4))).toBeUndefined()
   })
 
   it("offers a planning-poker deck that ends at the most an estimate takes", () => {
@@ -741,5 +1085,676 @@ describe("arrow keys among the common estimates", () => {
     expect(pointsStep(7, "ArrowDown", false)).toEqual({ to: "pick", index: 7 })
     expect(pointsStep(2, "ArrowDown", false)).toEqual({ to: "pick", index: 7 })
     expect(pointsStep(2, "ArrowUp", false)).toEqual({ to: "field" })
+  })
+})
+
+describe("sprints on the Plan page", () => {
+  const sprint = (id: number, rest: Partial<Sprint> = {}): Sprint => ({
+    id,
+    board: "default",
+    name: `Sprint ${id}`,
+    startsOn: "2026-12-01",
+    endsOn: "2026-12-14",
+    state: "planned",
+    version: 1,
+    ...rest,
+  })
+  const closed = (number: number, plan: CardPlan) => ({
+    ...item(number, plan),
+    state: "closed" as const,
+    closedAt: "2026-11-06T09:00:00Z",
+    column: "done",
+  })
+  // Sprint 1 is active and holds #1 and the closed #7; sprint 2 is planned and holds #2; #4 sits
+  // in sprint 9 of another board; #3 is in the backlog and #5 is New.
+  const sprinted: Plan = {
+    ...planOf([
+      item(1, planned("a1", { sprint: 1, points: 3 })),
+      closed(7, planned("a0", { sprint: 1, points: 2 })),
+      item(2, planned("a2", { sprint: 2 })),
+      item(3, planned("a3")),
+      item(4, planned("a4", { sprint: 9 })),
+      item(5, null),
+    ]),
+    sprints: [sprint(2, { startsOn: "2027-01-04" }), sprint(1, { state: "active" })],
+    unlisted: { 1: 2, 2: 0 },
+  }
+  const plans = new Map([["default", sprinted]])
+  const sprintWrites = (writes: ReadonlyArray<SprintWrite>) =>
+    project(
+      {
+        boards: new Map(),
+        plans: new Map([["default", { data: sprinted, readAt: 1 }]]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      {
+        ...NO_WRITES,
+        changing: writes.map((write) => ({ _tag: "Sprint" as const, write, after: 0 })),
+      },
+    ).plans.get("default") as Plan
+
+  it("names each list, and moves an issue from a menu to the other sprints the server has", () => {
+    const shown = [...sprinted.sprints, sprint(-1, { name: "Sprint 3" })].map(({ id, name }) => ({
+      id,
+      name,
+      hint: null,
+    }))
+    const moves = (list: PlanListId) =>
+      rowMoves(list, { first: false, last: false }, shown).map((move) => move.label)
+
+    expect(
+      ["backlog", "fresh", sprintListId(2)].map((list) => planSectionId(list as never)),
+    ).toEqual(["backlog", "new", "sprint-2"])
+    expect([null, 2, 8].map((id) => listName(sprinted.sprints, id))).toEqual([
+      "the backlog",
+      "Sprint 2",
+      "a sprint",
+    ])
+    // A sprint on its way takes no issue until the server gives it an id.
+    expect(moves(sprintListId(1))).toEqual([
+      "Move to top",
+      "Move to bottom",
+      "Move to top of backlog",
+      "Move to Sprint 2",
+    ])
+    expect(moves("backlog")).toEqual([
+      "Move to top",
+      "Move to bottom",
+      "Move to Sprint 2",
+      "Move to Sprint 1",
+    ])
+    expect(moves("fresh")).toEqual([
+      "Add to top of backlog",
+      "Add to bottom of backlog",
+      "Add to Sprint 2",
+      "Add to Sprint 1",
+    ])
+    expect([moveEnd(null), moveEnd(2)]).toEqual(["top", "bottom"])
+  })
+
+  it("keys each move of a row's menu by where it goes, so two sprints of one name stay apart while it is open", () => {
+    const menu = (names: ReadonlyArray<string>) =>
+      rowMoves(
+        "backlog",
+        { first: true, last: true },
+        names.map((name, index) => ({ id: index + 3, name, hint: null })),
+      )
+    // Two planned sprints share a name, and the menu is open on a backlog issue.
+    const before = menu(["Sprint A", "Sprint A"])
+    expect(before.map((move) => move.label)).toEqual(["Move to Sprint A", "Move to Sprint A"])
+    expect(new Set(before.map((move) => move.key)).size).toBe(2)
+    // Grace renames the first to Sprint B, and the plan's refresh renders the open menu again: the
+    // Sprint A that remains keeps its key, so the menu's button for it still moves to its sprint.
+    const after = menu(["Sprint B", "Sprint A"])
+    const stays = after.find((move) => move.label === "Move to Sprint A")
+    expect(stays).toMatchObject({ toSprint: 4, end: "bottom" })
+    expect(stays?.key).toBe(before.find((move) => move.toSprint === 4)?.key)
+    expect(after.find((move) => move.key === before[0]?.key)).toMatchObject({
+      toSprint: 3,
+      label: "Move to Sprint B",
+    })
+    // Every move of a menu has a key of its own, also its own list's ends beside another's.
+    const own = rowMoves(sprintListId(3), { first: false, last: false }, [
+      { id: 3, name: "Sprint A", hint: null },
+      { id: 4, name: "Sprint A", hint: null },
+    ])
+    expect(new Set(own.map((move) => move.key)).size).toBe(own.length)
+  })
+
+  it("tells apart in a menu the sprints that share a name, by their days and then their order", () => {
+    const today = "2026-12-11"
+    const hints = sprintHints(
+      [
+        sprint(1, { name: "Sprint A", startsOn: "2026-12-01", endsOn: "2026-12-14" }),
+        sprint(2, { name: "Sprint A", startsOn: "2026-12-15", endsOn: "2026-12-28" }),
+        sprint(3, { name: "Sprint A", startsOn: "2026-12-15", endsOn: "2026-12-28" }),
+        sprint(4, { name: "Sprint B" }),
+        // On its way: no menu offers it, so it tells nothing apart and needs no hint.
+        sprint(-1, { name: "Sprint B", startsOn: "2026-12-15", endsOn: "2026-12-28" }),
+        sprint(-2, { name: "Sprint A", startsOn: "2026-12-15", endsOn: "2026-12-28" }),
+      ],
+      today,
+    )
+    const days = (startsOn: string, endsOn: string) => dayRange({ startsOn, endsOn }, today)
+    expect(Object.fromEntries(hints)).toEqual({
+      1: days("2026-12-01", "2026-12-14"),
+      2: `1 of 2 · ${days("2026-12-15", "2026-12-28")}`,
+      3: `2 of 2 · ${days("2026-12-15", "2026-12-28")}`,
+    })
+  })
+
+  it("shows a sprint's days with the years only when they are not this year's", () => {
+    expect(dayRange({ startsOn: "2026-12-01", endsOn: "2026-12-14" }, "2026-12-11")).toMatch(
+      /^Dec 1\s*–\s*14$/,
+    )
+    expect(dayRange({ startsOn: "2026-12-28", endsOn: "2027-01-08" }, "2026-12-11")).toMatch(
+      /2026.*2027/,
+    )
+  })
+
+  it("asks before it starts a sprint whose first day has not come", () => {
+    expect(startsLater({ startsOn: "2026-12-20" }, "2026-12-11")).toMatch(/^Dec 20$/)
+    expect(startsLater({ startsOn: "2027-01-08" }, "2026-12-11")).toMatch(/Jan 8.*2027/)
+    expect(startsLater({ startsOn: "2026-12-11" }, "2026-12-11")).toBeUndefined()
+    expect(startsLater({ startsOn: "2026-11-30" }, "2026-12-11")).toBeUndefined()
+  })
+
+  it("lists the active sprint, then the planned ones, each in plan order, and counts the others", () => {
+    const lists = planLists(sprinted)
+
+    expect(lists.active?.sprint.id).toBe(1)
+    expect(numbers(lists.active?.items ?? [])).toEqual([7, 1])
+    expect(lists.active?.unlisted).toBe(2)
+    expect(lists.planned.map((list) => [list.sprint.id, numbers(list.items)])).toEqual([[2, [2]]])
+    expect(numbers(lists.backlog)).toEqual([3])
+    expect(numbers(lists.fresh)).toEqual([5])
+    expect(lists.elsewhere).toBe(1)
+    expect(findPlanPreview("acme", lists, "acme/api#4")).toBeUndefined()
+    expect(findPlanPreview("acme", lists, "acme/api#2")).toMatchObject({
+      list: sprintListId(2),
+      index: 0,
+      count: 1,
+    })
+  })
+
+  it("places an issue between the issues of the sprint shown around the drop, closed ones too", () => {
+    const into = (target: Placement["target"], toSprint: number | null = 1): Placement => ({
+      key: "acme/api#3",
+      toSprint,
+      target,
+    })
+    const between = into({ _tag: "Between", afterKey: "acme/api#7", beforeKey: "acme/api#1" })
+
+    expect(resolvePlace(sprinted, between)).toEqual(place(3, 7, 1))
+    expect(resolvePlace(sprinted, into({ _tag: "End", end: "top" }))).toEqual(place(3, null, 7))
+    expect(resolvePlace(sprinted, into({ _tag: "End", end: "bottom" }, 2))).toEqual(
+      place(3, 2, null),
+    )
+    // #2 is in sprint 2, and sprint 9 is another board's.
+    expect(
+      resolvePlace(sprinted, into({ _tag: "Between", afterKey: "acme/api#2", beforeKey: null })),
+    ).toBeUndefined()
+    expect(resolvePlace(sprinted, into({ _tag: "End", end: "top" }, 9))).toBeUndefined()
+
+    const shown = queuedPlans(plans, [placeWrite("default", between)]).get("default") as Plan
+    expect(numbers(planLists(shown).active?.items ?? [])).toEqual([7, 3, 1])
+    expect(sentPlacement(placeWrite("default", between), NO_WRITES)).toMatchObject({
+      from: [{ sprint: null, listChanges: 0 }],
+      toSprint: 1,
+      place: { _tag: "Between", afterKey: "acme/api#7", beforeKey: "acme/api#1" },
+    })
+  })
+
+  it("finds the issues a drop names as it is told, as the server does, a closed one only in a sprint whose plan lists it", () => {
+    const into = (afterKey: string, toSprint: number | null): Placement => ({
+      key: "acme/api#3",
+      toSprint,
+      target: { _tag: "Between", afterKey, beforeKey: null },
+    })
+    // web#9 is in sprint 1, of a repository the plan does not list; #8 closed before the window
+    // of the plan's closed issues, and #6, in the backlog, closed within it.
+    const web: PlanItem = {
+      ...item(9, planned("a05", { sprint: 1 })),
+      key: "acme/web#9",
+      repo: "web",
+    }
+    const old = { ...closed(8, planned("a06", { sprint: 1 })), closedAt: "2026-10-01T09:00:00Z" }
+    const shown = new Map<string, PlanItem>(
+      [...sprinted.items, web, old, closed(6, planned("a35"))].map((each) => [each.key, each]),
+    )
+    const find = (key: string) => shown.get(key)
+
+    expect(resolvePlace(sprinted, into("acme/web#9", 1))).toBeUndefined()
+    expect(resolvePlace(sprinted, into("acme/web#9", 1), find)).toEqual({
+      key: "acme/api#3",
+      afterKey: "acme/web#9",
+      beforeKey: null,
+    })
+    expect(resolvePlace(sprinted, into("acme/api#7", 1), find)).toEqual(place(3, 7, null))
+    expect(resolvePlace(sprinted, into("acme/api#8", 1), find)).toBeUndefined()
+    expect(resolvePlace(sprinted, into("acme/api#6", null), find)).toBeUndefined()
+    expect(resolvePlace(sprinted, into("acme/web#9", 2), find)).toBeUndefined()
+  })
+
+  it("lists a closed card a board answers only in a sprint of the plan's board", () => {
+    const card = (sprintId: number | null) => closed(3, planned("a3", { sprint: sprintId }))
+
+    expect(numbers(withBoardCard(sprinted, card(2)).items)).toContain(3)
+    expect(numbers(withBoardCard(sprinted, card(null)).items)).not.toContain(3)
+    expect(numbers(withBoardCard(sprinted, card(9)).items)).not.toContain(3)
+  })
+
+  it("shows a new sprint at once, planned under an id below 0 that takes no issue", () => {
+    const write = madeSprint(
+      "acme",
+      "default",
+      { name: "Sprint 3", startsOn: "2027-02-01", endsOn: "2027-02-14" },
+      sprinted.sprints,
+    )
+
+    const shown = sprintWrites([write])
+
+    expect(isNewSprint(write.sprint)).toBe(true)
+    expect(shown.sprints.map((each) => each.id)).toEqual([1, 2, write.sprint])
+    expect(shown.sprints.at(-1)).toMatchObject({ name: "Sprint 3", state: "planned", version: 1 })
+    expect(
+      resolvePlace(shown, {
+        key: "acme/api#3",
+        toSprint: write.sprint,
+        target: { _tag: "End", end: "top" },
+      }),
+    ).toBeUndefined()
+  })
+
+  it("shows a rename and a start at the version the member saw, and nothing at another", () => {
+    const fields = { name: "Launch", startsOn: "2026-12-01", endsOn: "2026-12-20" }
+    const base = { org: "acme", board: "default" } as const
+
+    const renamed = sprintWrites([{ ...base, _tag: "SprintUpdate", sprint: 2, version: 1, fields }])
+    const stale = sprintWrites([{ ...base, _tag: "SprintUpdate", sprint: 2, version: 2, fields }])
+    // The board's sprint 1 is active, so the server refuses a second start.
+    const started = sprintWrites([{ ...base, _tag: "SprintStart", sprint: 2, version: 1 }])
+
+    expect(renamed.sprints.find((each) => each.id === 2)).toMatchObject({ ...fields, version: 2 })
+    expect(stale).toEqual(sprinted)
+    expect(started).toEqual(sprinted)
+  })
+
+  it("shows an issue the active sprint closed before the board's Done window only on the plan", () => {
+    // The plan lists closed sprint issues back to the active sprint's first day, the board only
+    // those of its Done window, so a newer board read that leaves #7 out does not mean it went.
+    const early = { ...closed(7, planned("a0", { sprint: 1 })), closedAt: "2026-10-20T09:00:00Z" }
+    const read: Plan = {
+      ...sprinted,
+      items: sprinted.items.map((each) => (each.number === 7 ? early : each)),
+      closedSince: "2026-10-18T00:00:00.000Z",
+    }
+    const board: Board = {
+      org: "acme",
+      board: read.board,
+      viewerCanArrange: true,
+      columns: read.columns,
+      allColumns: read.columns,
+      cards: read.items.filter((each) => each.number !== 7 && each.number !== 4),
+      failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
+    }
+
+    const views = project(
+      {
+        boards: new Map([["default", { data: board, readAt: 2 }]]),
+        plans: new Map([["default", { data: read, readAt: 1 }]]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      NO_WRITES,
+    )
+
+    expect(numbers(planLists(views.plans.get("default") as Plan).active?.items ?? [])).toEqual([
+      7, 1,
+    ])
+    expect(views.boards.get("default")?.cards.map((each) => each.number)).not.toContain(7)
+  })
+
+  it("returns a deleted sprint's issues to the backlog at their ranks and drops its closed ones", () => {
+    const deleted = sprintWrites([
+      { _tag: "SprintDelete", org: "acme", board: "default", sprint: 1, version: 1 },
+    ])
+
+    expect(deleted.sprints.map((each) => each.id)).toEqual([2])
+    expect(deleted.unlisted).toEqual({ 2: 0 })
+    expect(numbers(planLists(deleted).backlog)).toEqual([1, 3])
+    // One list change more than in the sprint.
+    expect(deleted.items.find((each) => each.number === 1)?.plan).toEqual(
+      planned("a1", { points: 3, listChanges: 2 }),
+    )
+    expect(numbers(deleted.items)).not.toContain(7)
+  })
+
+  it("counts a sprint's issues and points, done and in all, and those without an estimate", () => {
+    expect(sprintProgress(planLists(sprinted).active?.items ?? [])).toEqual({
+      issues: { done: 1, total: 2 },
+      points: { done: 2, total: 5 },
+      unestimated: 0,
+    })
+    expect(sprintProgress([item(1, planned("a1"))])).toMatchObject({ unestimated: 1 })
+  })
+
+  it("counts days left from the browser's date, the last day being 0", () => {
+    const fortnight = { startsOn: "2026-12-01", endsOn: "2026-12-14" }
+
+    expect(daysLeft(fortnight, "2026-12-10")).toBe(4)
+    expect(daysLeft(fortnight, "2026-12-14")).toBe(0)
+    expect(daysLeft(fortnight, "2026-12-16")).toBe(-2)
+    expect(daysLeftLabel(fortnight, "2026-11-30")).toBe("Starts tomorrow")
+    expect(daysLeftLabel(fortnight, "2026-12-13")).toBe("1 day left")
+    expect(daysLeftLabel(fortnight, "2026-12-14")).toBe("Last day")
+    expect(daysLeftLabel(fortnight, "2026-12-16")).toBe("Ended 2 days ago")
+    expect(localDay(new Date(2026, 11, 31, 23, 30).getTime())).toBe("2026-12-31")
+  })
+
+  it("proposes the next sprint after the last open one, for as many days, or two weeks from today", () => {
+    expect(nextSprintDraft([], "2026-12-11")).toEqual({
+      name: "Sprint 1",
+      startsOn: "2026-12-11",
+      endsOn: "2026-12-24",
+    })
+    expect(
+      nextSprintDraft(
+        [
+          sprint(1, { state: "active" }),
+          sprint(4, { name: "Sprint 4", startsOn: "2026-12-15", endsOn: "2026-12-21" }),
+        ],
+        "2026-12-11",
+      ),
+    ).toEqual({ name: "Sprint 5", startsOn: "2026-12-22", endsOn: "2026-12-28" })
+  })
+
+  it("says what is wrong with a draft as the server would refuse it", () => {
+    const ok = { name: "Sprint 1", startsOn: "2026-12-01", endsOn: "2026-12-01" }
+
+    expect(sprintDraftErrors(ok)).toEqual({
+      name: undefined,
+      startsOn: undefined,
+      endsOn: undefined,
+    })
+    expect(sprintDraftErrors({ ...ok, name: "  " }).name).toBe("Give the sprint a name.")
+    expect(sprintDraftErrors({ ...ok, name: "x".repeat(61) }).name).toBe(
+      "Use at most 60 characters.",
+    )
+    expect(sprintDraftErrors({ ...ok, startsOn: "2026-02-30" }).startsOn).toBe(
+      "Choose the first day.",
+    )
+    expect(sprintDraftErrors({ ...ok, endsOn: "2026-11-30" }).endsOn).toBe(
+      "The last day cannot come before the first.",
+    )
+  })
+})
+
+describe("sprintFailedNotice", () => {
+  const add = madeSprint(
+    "acme",
+    "default",
+    { name: "December release", startsOn: "2026-12-01", endsOn: "2026-12-14" },
+    [],
+  )
+  const change = (tag: "SprintUpdate" | "SprintStart" | "SprintDelete"): SprintWrite =>
+    tag === "SprintUpdate"
+      ? {
+          _tag: tag,
+          org: "acme",
+          board: "default",
+          sprint: 4,
+          version: 2,
+          fields: { name: "Sprint 4", startsOn: "2026-12-01", endsOn: "2026-12-14" },
+        }
+      : tag === "SprintStart"
+        ? { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2 }
+        : { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2 }
+  const badGateway = new RequestFailed("Bad gateway", 502, undefined)
+  // A gateway may answer JSON with a code of its own, which is none of Tabulo's.
+  const codedGateway = new RequestFailed("Upstream response lost", 502, "UPSTREAM_TIMEOUT")
+  const offline = new TypeError("Failed to fetch")
+  // Tabulo's own answer of 500 and above: a gateway may answer the same after a save.
+  const forgejo = new RequestFailed("Forgejo did not respond", 502, "forgejo_failed")
+
+  it("offers no Retry of an add that may have been saved, and says the plan shows it if it was", () => {
+    for (const error of [badGateway, codedGateway, forgejo, offline]) {
+      const notice = sprintFailedNotice(error, add, "December release")
+      expect(notice).toEqual({
+        tone: "warning",
+        title: "Could not confirm that December release was added",
+        detail: `${error.message}. If it was saved, the plan shows it once it reloads; if not, add it again.`,
+        key: `sprint:${add.sprint}`,
+      })
+      expect(unconfirmedAdd(error, add)).toBe(add)
+    }
+    const refused = new RequestFailed("Too many sprints", 409, "too_many_sprints")
+    expect(unconfirmedAdd(refused, add)).toBeUndefined()
+    expect(unconfirmedAdd(badGateway, change("SprintDelete"))).toBeUndefined()
+  })
+
+  it("says an add with the name and days of a sprint another add was saved as could not be confirmed, however many such sprints are listed", () => {
+    const saved: Sprint = {
+      id: 9,
+      board: "default",
+      ...add.fields,
+      state: "planned",
+      version: 1,
+    }
+    expect(listedForAnotherAdd(add, [saved], new Set([9]))).toBe(true)
+    // A sprint no add of the member's was saved as, or one with other days, is not another add's.
+    expect(listedForAnotherAdd(add, [saved], new Set())).toBe(false)
+    expect(listedForAnotherAdd(add, [{ ...saved, endsOn: "2026-12-15" }], new Set([9]))).toBe(false)
+    expect(listedForAnotherAdd(change("SprintStart"), [saved], new Set([9]))).toBe(false)
+    // A third add of the same sprint, with two listed, is another add's too, and the notice counts
+    // none.
+    expect(listedForAnotherAdd(add, [saved, { ...saved, id: 10 }], new Set([9, 10]))).toBe(true)
+    expect(sprintFailedNotice(badGateway, add, "December release", true)).toEqual({
+      tone: "warning",
+      title: "Could not confirm another December release sprint",
+      detail:
+        "The plan already lists December release with these days. This add may not have been saved: Bad gateway. Add it again if you need another.",
+      key: `sprint:${add.sprint}`,
+    })
+    expect(sprintFailedNotice(badGateway, add, "December release", false)).toMatchObject({
+      title: "Could not confirm that December release was added",
+    })
+  })
+
+  it("offers no Retry of a save, start, or deletion that may have been saved, and says it could not be confirmed", () => {
+    const words = {
+      SprintUpdate: ["saved", "The plan shows the sprint as it is once it reloads."],
+      SprintStart: ["started", "The plan shows whether it started once it reloads."],
+      SprintDelete: ["deleted", "If it was, the plan no longer shows it once it reloads."],
+    } as const
+    for (const tag of ["SprintUpdate", "SprintStart", "SprintDelete"] as const) {
+      for (const error of [badGateway, codedGateway, forgejo, offline]) {
+        const [done, after] = words[tag]
+        expect(sprintFailedNotice(error, change(tag), "Sprint 4")).toEqual({
+          tone: "warning",
+          title: `Could not confirm that Sprint 4 was ${done}`,
+          detail: `${error.message}. ${after}`,
+          key: "sprint:4",
+        })
+      }
+    }
+  })
+
+  it("knows a write that failed was not saved only on a refusal below 500", () => {
+    const answers = [
+      [new RequestFailed("The plan changed", 409, "plan_changed"), "notSaved"],
+      [new RequestFailed("There is no such sprint", 404, "sprint_not_found"), "notSaved"],
+      [new RequestFailed("The board no longer shows api", 409, "off_board"), "notSaved"],
+      [new RequestFailed("Not a member", 403, undefined), "notSaved"],
+      [new RequestFailed("Forgejo did not respond", 502, "forgejo_failed"), "unknown"],
+      [new RequestFailed("Could not read api", 503, "board_read_failed"), "unknown"],
+      [new RequestFailed("Too many Forgejo pages", 503, "page_budget_exhausted"), "unknown"],
+      [badGateway, "unknown"],
+      [new RequestFailed("Upstream response lost", 502, "UPSTREAM_TIMEOUT"), "unknown"],
+      [new RequestFailed("Applied in part", 502, "move_partly_applied"), "unknown"],
+      [new RequestFailed("Internal error", 500, undefined), "unknown"],
+      [offline, "unknown"],
+    ] as const
+    expect(answers.map(([error]) => failedRequestAs(error))).toEqual(
+      answers.map(([, outcome]) => outcome),
+    )
+  })
+
+  it("knows a sprint write that failed without saying so was saved by a read made after it", () => {
+    const fields = { name: "December release", startsOn: "2026-12-01", endsOn: "2026-12-14" }
+    const sprint = (id: number, rest: Partial<Sprint> = {}): Sprint => ({
+      id,
+      board: "default",
+      name: `Sprint ${id}`,
+      startsOn: "2026-12-01",
+      endsOn: "2026-12-14",
+      state: "planned",
+      version: 1,
+      ...rest,
+    })
+    const write = madeSprint("acme", "default", fields, [sprint(3)])
+    const saved = [sprint(3), sprint(5, fields)]
+    expect(savedAsRead(badGateway, write, saved, NONE)).toBe(true)
+    expect(savedAsRead(offline, write, [sprint(3)], NONE)).toBe(false)
+    // The server refused it, whatever a read shows; Tabulo's own 502 may follow a save.
+    const refused = new RequestFailed("Not a member", 403, undefined)
+    expect(savedAsRead(refused, write, saved, NONE)).toBe(false)
+    expect(savedAsRead(forgejo, write, saved, NONE)).toBe(true)
+    // Sprint 3 had that name and those days when the member added another.
+    const alike = madeSprint("acme", "default", fields, [sprint(3, fields)])
+    expect(savedAsRead(badGateway, alike, [sprint(3, fields)], NONE)).toBe(false)
+    expect(savedAsRead(badGateway, alike, [sprint(3, fields), sprint(5, fields)], NONE)).toBe(true)
+
+    const deletion = change("SprintDelete")
+    expect(savedAsRead(badGateway, deletion, [], NONE)).toBe(true)
+    expect(savedAsRead(badGateway, deletion, [sprint(4)], NONE)).toBe(false)
+    // change() names sprint 4 at version 2.
+    const start = change("SprintStart")
+    const started = sprint(4, { state: "active", version: 3 })
+    expect(savedAsRead(badGateway, start, [started], NONE)).toBe(true)
+    expect(savedAsRead(badGateway, start, [sprint(4, { version: 2 })], NONE)).toBe(false)
+    expect(savedAsRead(badGateway, start, [], NONE)).toBe(false)
+    expect(savedAsRead(refused, start, [started], NONE)).toBe(false)
+    const update = { ...change("SprintUpdate"), fields } as SprintWrite
+    expect(savedAsRead(badGateway, update, [sprint(4, { ...fields, version: 3 })], NONE)).toBe(true)
+    // Someone else's change, or the sprint as it was with the same days.
+    expect(savedAsRead(badGateway, update, [sprint(4, { name: "Other", version: 3 })], NONE)).toBe(
+      false,
+    )
+    expect(savedAsRead(badGateway, update, [sprint(4, { ...fields, version: 2 })], NONE)).toBe(
+      false,
+    )
+  })
+
+  it("knows an add whose answer was lost was saved once a read lists a sprint with its name and days the page did not know", () => {
+    const fields = { name: "Testing custom fields", startsOn: "2027-03-08", endsOn: "2027-03-22" }
+    const read = (sprints: ReadonlyArray<Partial<Sprint>>): ReadonlyArray<Sprint> =>
+      sprints.map((each, index) => ({
+        id: index + 1,
+        board: "default",
+        name: `Sprint ${index + 1}`,
+        startsOn: "2026-12-01",
+        endsOn: "2026-12-14",
+        state: "planned",
+        version: 1,
+        ...each,
+      }))
+    const add = { fields, known: [1] }
+    expect(addedAs(read([{ name: "Sprint 1" }]), add, NONE)).toBeUndefined()
+    expect(
+      addedAs(read([{ name: "Sprint 1" }, { ...fields, endsOn: "2027-03-21" }]), add, NONE),
+    ).toBeUndefined()
+    expect(addedAs(read([{ name: "Sprint 1" }, fields]), add, NONE)?.id).toBe(2)
+    expect(addedAs(read([fields]), add, NONE)).toBeUndefined()
+  })
+
+  it("settles each add whose answer was lost by a sprint no other add of the member's was saved as", () => {
+    const fields = { name: "Release", startsOn: "2027-01-01", endsOn: "2027-01-14" }
+    const sprint = (id: number, rest: Partial<Sprint> = {}): Sprint => ({
+      id,
+      board: "default",
+      ...fields,
+      state: "planned",
+      version: 1,
+      ...rest,
+    })
+    const add = madeSprint("acme", "default", fields, [sprint(1, { name: "Sprint 1" })])
+    const cases: ReadonlyArray<{
+      readonly read: ReadonlyArray<Sprint>
+      readonly taken: ReadonlyArray<number>
+      readonly settled: ReadonlyArray<number> | undefined
+    }> = [
+      // The read lists the sprint the add was saved as, which it takes.
+      { read: [sprint(1, { name: "Sprint 1" }), sprint(7)], taken: [], settled: [7] },
+      // Another add of the member's was saved as it, by its answer or a read.
+      { read: [sprint(1, { name: "Sprint 1" }), sprint(7)], taken: [7], settled: undefined },
+      // Two sprints alike, one taken: the other shows this add saved.
+      { read: [sprint(7), sprint(9)], taken: [7], settled: [7, 9] },
+      { read: [sprint(7), sprint(9)], taken: [7, 9], settled: undefined },
+      // A sprint the page knew when the member added it does not, whatever is taken.
+      { read: [sprint(1)], taken: [], settled: undefined },
+      // A taken sprint the read no longer lists stays taken.
+      { read: [sprint(9)], taken: [7], settled: [7, 9] },
+    ]
+    for (const { read, taken, settled } of cases) {
+      const after = settledAsRead(badGateway, add, read, new Set(taken))
+      expect(
+        after === undefined ? undefined : [...after].sort(),
+        JSON.stringify({ read, taken }),
+      ).toEqual(settled)
+    }
+    // A failure Tabulo said was not saved settles nothing, and a start takes no sprint.
+    const refused = new RequestFailed("Not a member", 403, undefined)
+    expect(settledAsRead(refused, add, [sprint(7)], NONE)).toBeUndefined()
+    const start = change("SprintStart")
+    expect(
+      settledAsRead(badGateway, start, [sprint(4, { state: "active", version: 3 })], new Set([7])),
+    ).toEqual(new Set([7]))
+  })
+
+  it("takes an add of the same name and days as the add whose answer was lost again", () => {
+    const fields = { name: "Release", startsOn: "2027-01-01", endsOn: "2027-01-14" }
+    const lost = madeSprint("acme", "default", fields, [])
+    expect(addsAgain(lost, fields)).toBe(true)
+    expect(addsAgain(lost, { ...fields, endsOn: "2027-01-15" })).toBe(false)
+    expect(addsAgain(lost, { ...fields, name: "Other" })).toBe(false)
+    expect(addsAgain({ ...change("SprintUpdate"), fields } as SprintWrite, fields)).toBe(false)
+  })
+
+  it("says that a deleted sprint's issues are back in the backlog only when its answer returned some", () => {
+    const deletion = change("SprintDelete") as SprintDelete
+    const returned = (count: number) => ({
+      returned: Array.from({ length: count }, (_, i) => ({
+        key: `acme/api#${i + 1}`,
+        repoId: testRepoId("api"),
+        number: i + 1,
+        plan: {
+          rank: `a${i}`,
+          sprint: null,
+          points: null,
+          epic: null,
+          listChanges: 2,
+          revision: 1,
+        },
+      })),
+    })
+    expect(sprintDeletedNotice(deletion, "Empty", returned(0))).toEqual({
+      tone: "success",
+      title: "Deleted Empty",
+      key: "sprint:4",
+    })
+    expect(sprintDeletedNotice(deletion, "Sprint 4", returned(2)).detail).toBe(
+      "Its issues are back in the backlog, in their order.",
+    )
+    // Its answer was lost: someone may have moved its issues out first, so it says only that the
+    // sprint was deleted.
+    expect(sprintDeletedNotice(deletion, "Sprint 4", undefined)).toEqual({
+      tone: "success",
+      title: "Deleted Sprint 4",
+      key: "sprint:4",
+    })
+  })
+
+  it("offers no Retry of a write the server refused, an add included", () => {
+    const full = new RequestFailed(
+      "A board can have at most 20 planned or active sprints",
+      400,
+      undefined,
+    )
+    expect(sprintFailedNotice(full, add, "December release")).toEqual({
+      tone: "warning",
+      title: "Could not add December release",
+      detail: "A board can have at most 20 planned or active sprints.",
+      key: `sprint:${add.sprint}`,
+    })
+    const gone = new RequestFailed("Not found", 404, "sprint_not_found")
+    expect(sprintFailedNotice(gone, change("SprintStart"), "Sprint 4")).toEqual({
+      tone: "warning",
+      title: "Could not start Sprint 4",
+      detail: "Someone deleted it meanwhile.",
+      key: "sprint:4",
+    })
   })
 })

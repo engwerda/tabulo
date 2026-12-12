@@ -10,6 +10,7 @@ import {
   NOTHING_AHEAD,
 } from "../src/client/board/writes.ts"
 import type { BoardCard } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 
 const TITLES: Record<string, string> = {
   todo: "Todo",
@@ -158,6 +159,7 @@ describe("a saved move's notice", () => {
   const card: BoardCard = {
     key: "acme/web#68",
     repo: "web",
+    repoId: testRepoId("web"),
     number: 68,
     title: "Fix the login",
     url: "https://forgejo.example/acme/web/issues/68",
@@ -171,7 +173,7 @@ describe("a saved move's notice", () => {
     updatedAt: "2026-11-09T12:00:00Z",
     closedAt: null,
     column: "todo",
-    plan: { rank: "a0", sprint: null, points: null, epic: null },
+    plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
     readOnlyReason: null,
   }
   const request = (fromColumn: string, toColumn: string) => ({

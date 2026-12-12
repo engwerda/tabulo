@@ -50,7 +50,9 @@ import {
   placementRank,
   planKey,
   type RankedNeighbour,
+  type SprintId,
   type StoredPlan,
+  UNPLANNED,
 } from "./plan-store.ts"
 
 // The board's writes that change the organization's one order: a card move and a new issue, and
@@ -81,18 +83,28 @@ export const boardTakes = (opened: OpenedBoard, repo: string, column?: BoardColu
   return Effect.void
 }
 
-/** A list of planned cards that a write can name an end of: a column of the board, or its backlog. */
+/**
+ * A list of planned cards that a write can name an end of: a column of the board, its backlog, or
+ * a planned or active sprint.
+ */
 export type PlannedList =
   | { readonly _tag: "Column"; readonly column: string }
   | { readonly _tag: "Backlog" }
+  | {
+      readonly _tag: "Sprint"
+      readonly sprint: SprintId
+      /** Since when the sprint's board lists its closed issues (`sprintWindowStart`). */
+      readonly closedSince: number
+    }
 
 /**
  * The planned issue at `end` of `list` on the board, as the user reads the board now, leaving out
  * `moved`: in a column, the issues the board shows there, those closed within the Done window in
- * Done, whatever their sprint; in the backlog, the open issues whose plan is in no sprint. Null
- * when the list has no planned issue. A repository of the board whose listing fails or is cut
- * short answers BoardReadFailed, since the end may be among its issues; repositories the user
- * cannot read do not count.
+ * Done, whatever their sprint; in the backlog, the open issues whose plan is in no sprint; in a
+ * sprint, its open issues and those closed since the list's `closedSince`, as the board's plan
+ * lists them. Null when the list has no planned issue. A repository of the board whose listing
+ * fails or is cut short answers BoardReadFailed, since the end may be among its issues;
+ * repositories the user cannot read do not count.
  */
 export const plannedEnd = (
   token: AccessToken,
@@ -103,13 +115,14 @@ export const plannedEnd = (
   moved: PlanIssue | null,
 ) =>
   Effect.gen(function* () {
-    const windowStart = yield* doneWindowStart
-    const inDone = list._tag === "Column" && list.column === DONE.key
+    const windowStart = list._tag === "Sprint" ? list.closedSince : yield* doneWindowStart
+    const withClosed =
+      (list._tag === "Column" && list.column === DONE.key) || list._tag === "Sprint"
     const results = yield* readBoardRepos(
       token,
       org,
       opened.board.repos,
-      inDone ? new Date(windowStart).toISOString() : null,
+      withClosed ? new Date(windowStart).toISOString() : null,
       opened.listed,
     )
     const failed = results.find((result) => result._tag === "Failed")
@@ -120,7 +133,9 @@ export const plannedEnd = (
     const inList = (issue: ForgejoRepoIssue) =>
       list._tag === "Backlog"
         ? issue.state === "open"
-        : shown(issue) && opened.layout.columnOf(issue) === list.column
+        : list._tag === "Sprint"
+          ? shown(issue)
+          : shown(issue) && opened.layout.columnOf(issue) === list.column
     const movedKey = moved === null ? null : planKey(moved)
     const listed = results.flatMap((result) =>
       result._tag === "Loaded"
@@ -141,9 +156,10 @@ export const plannedEnd = (
     const planned = listed
       .flatMap((each): Array<RankedNeighbour> => {
         const plan = plans.get(planKey(each.issue))
-        return plan === undefined || (list._tag === "Backlog" && plan.sprint !== null)
-          ? []
-          : [{ ...each, rank: plan.rank }]
+        const listed =
+          plan !== undefined &&
+          (list._tag === "Column" || plan.sprint === (list._tag === "Sprint" ? list.sprint : null))
+        return listed ? [{ ...each, rank: plan.rank }] : []
       })
       .sort(compareRanks)
     return (end === "top" ? planned[0] : planned.at(-1)) ?? null
@@ -163,7 +179,9 @@ type IssueWrite = (
   issue: ForgejoRepoIssue,
 ) => Effect.Effect<ForgejoRepoIssue, ForgejoError | ForgejoMovePartlyApplied, ForgejoClient>
 
-/** A step that runs after a write Forgejo already applied: its failure leaves the move half done. */
+/**
+ * A step that runs after a write Forgejo already applied: its failure leaves the move half done.
+ */
 const afterApplied = <A, R>(step: Effect.Effect<A, ForgejoError, R>) =>
   step.pipe(
     Effect.mapError(
@@ -402,9 +420,9 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
 
     // A move never changes the sprint: it places the plan in the one it is in. A placement the
     // statement refuses means the plan changed since it was read, so the answer reads it again.
-    const sprint = current?.sprint ?? null
+    const from = current ?? UNPLANNED
     const saved = yield* Effect.exit(
-      store.place(org, named, { from: sprint, to: sprint, rank }, login).pipe(
+      store.place(org, named, { from: [from], to: from.sprint, rank }, login).pipe(
         Effect.map((plan) => ({ plan, stored: true })),
         Effect.catchTag("PlanChanged", () =>
           Effect.map(store.plansOf(org, [named]), (plans) => ({
@@ -499,7 +517,7 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
           current: null,
         })
         if (rank === undefined) return yield* new PlanChanged()
-        return yield* store.place(org, named, { from: null, to: null, rank }, login)
+        return yield* store.place(org, named, { from: [UNPLANNED], to: null, rank }, login)
       }),
     )
     if (Exit.isFailure(saved)) console.error(`Storing the plan of ${card.key} failed`, saved.cause)

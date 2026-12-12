@@ -17,6 +17,7 @@ import {
 } from "../src/client/board/composer.ts"
 import { madeCreate } from "../src/client/board/writes.ts"
 import type { Board, BoardColumn } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const BLOCKED: BoardColumn = {
@@ -47,6 +48,7 @@ const boardShowing = (
   allColumns: [TODO, BLOCKED, DONE],
   cards: [],
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 })
 
 const failedCreate = madeCreate(
@@ -284,6 +286,7 @@ describe("a created issue's notice", () => {
     card: {
       key,
       repo: key.slice(key.indexOf("/") + 1, key.indexOf("#")),
+      repoId: testRepoId(key.slice(key.indexOf("/") + 1, key.indexOf("#"))),
       number: 12,
       title: "Fix the login",
       url: `https://forgejo.example/${key.replace("#", "/issues/")}`,

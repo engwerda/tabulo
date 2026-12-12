@@ -3,8 +3,10 @@ import type { OrgQueue } from "../src/client/board/writes.ts"
 /** An organization's writes when none is on its way and none has ended. */
 export const NO_WRITES: OrgQueue = {
   pending: [],
-  saving: [],
+  changing: [],
   failed: new Map(),
   unplaced: [],
   created: new Map(),
+  answers: new Map(),
+  deletions: new Map(),
 }

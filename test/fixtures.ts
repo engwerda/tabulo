@@ -230,3 +230,10 @@ export const acme = (repos: Array<FakeRepo>): FakeOrg => ({
   labels: [review, bug, backlog, inProgress, highPriority],
   repos,
 })
+
+/**
+ * The Forgejo id of a repository in a test that builds its cards itself: one per name, in any case,
+ * which a test of a rename does not use.
+ */
+export const testRepoId = (name: string) =>
+  [...name.toLowerCase()].reduce((id, char) => (id * 31 + char.charCodeAt(0)) % 1_000_003, 7)

@@ -1,11 +1,18 @@
 import {
   type BacklogPlace,
-  type BoardCard,
   type CardPlan,
+  type IdentityKey,
+  identityKey,
+  listMoved,
   MAX_POINTS,
+  MAX_SPRINT_ISSUES,
+  MAX_SPRINT_NAME,
   type Plan,
   type PlanItem,
   type PlanResult,
+  planList,
+  type Sprint,
+  type SprintDeleted,
 } from "../../shared/api.ts"
 import {
   compareCardOrder,
@@ -13,7 +20,18 @@ import {
   type RankedKey,
   rankOrder,
 } from "../../shared/card-order.ts"
-import { boardWriteKey, everyBoardQueryKey, readsRepo, withAnswers } from "../board/board-view.ts"
+import { listedSince } from "../../shared/closed-window.ts"
+import { failedRequestAs, RequestFailed } from "../api.ts"
+import {
+  boardWriteKey,
+  everyBoardQueryKey,
+  isAnswered,
+  readsRepo,
+  type ShownCard,
+  withAnswers,
+} from "../board/board-view.ts"
+import type { SprintCreate, SprintDelete, SprintFields, SprintWrite } from "../board/writes.ts"
+import { sentence } from "../format.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
 
@@ -29,37 +47,247 @@ export const planQueryKey = (org: string, board: string) =>
 /** The mutation key of an organization's placements, which are board writes. */
 export const placeMutationKey = (org: string) => [...boardWriteKey(org), "place"] as const
 
+/** The mutation key of an organization's sprint writes, which are board writes. */
+export const sprintMutationKey = (org: string) => [...boardWriteKey(org), "sprint"] as const
+
 /**
  * The scope that sends an organization's placements one at a time, in the order the member made
  * them, however the address spells its name.
  */
 export const placeScope = (org: string) => ({ id: placeMutationKey(org).join(":") })
 
+/** A plan as a page shows it, with the new issues on their way among its items. */
+export type ShownPlan = Omit<Plan, "items"> & { readonly items: ReadonlyArray<ShownCard> }
+
 /** An issue with a plan, which has a place in the organization's one order. */
-type PlannedItem = PlanItem & { readonly plan: CardPlan }
+type PlannedItem = ShownCard & { readonly plan: CardPlan }
+
+/** A sprint of the board, and the issues the plan lists in it in plan order. */
+export type SprintList = {
+  readonly sprint: Sprint
+  readonly items: ReadonlyArray<PlannedItem>
+  /**
+   * How many of its issues the plan leaves out (`Plan.unlisted`), which the page only counts; null
+   * when the page cannot count them until the plan reads itself again, as the plan says by leaving
+   * the sprint out of `unlisted`.
+   */
+  readonly unlisted: number | null
+}
 
 /** The Plan page's lists. */
 export type PlanLists = {
+  /** The board's active sprint, when it has one. */
+  readonly active: SprintList | null
+  /** The board's planned sprints, by first day. */
+  readonly planned: ReadonlyArray<SprintList>
   /** Planned issues outside a sprint, in plan order. */
   readonly backlog: ReadonlyArray<PlannedItem>
   /** Open issues without a plan, most recently created first. */
-  readonly fresh: ReadonlyArray<PlanItem>
+  readonly fresh: ReadonlyArray<ShownCard>
+  /** Issues in a planned or active sprint of another board; the page shows only the count. */
+  readonly elsewhere: number
 }
 
+/** The list of a sprint on the page. */
+export type SprintListId = `sprint:${number}`
+
 /** Which list an issue is in; the page names `fresh` New. */
-export type PlanListId = keyof PlanLists
+export type PlanListId = "backlog" | "fresh" | SprintListId
 
-const isPlanned = (item: PlanItem): item is PlannedItem => item.plan !== null
+export const sprintListId = (sprint: number): SprintListId => `sprint:${sprint}`
 
-const inBacklog = (item: PlanItem): item is PlannedItem => item.plan?.sprint === null
+/** The sprint whose list `list` is, or null for the backlog and New. */
+export const listSprint = (list: PlanListId): number | null =>
+  list === "backlog" || list === "fresh" ? null : Number(list.slice("sprint:".length))
+
+/**
+ * Whether a sprint is on its way to the server, which has not given it an id yet: it shows under
+ * an id below 0, takes no issues, and cannot change until the server answers.
+ */
+export const isNewSprint = (id: number) => id < 0
+
+/** The order the server answers a board's sprints in: the active one first, then by first day. */
+export const compareSprints = (a: Sprint, b: Sprint) =>
+  Number(a.state !== "active") - Number(b.state !== "active") ||
+  a.startsOn.localeCompare(b.startsOn) ||
+  // A sprint on its way gets an id after every other.
+  (isNewSprint(a.id) ? 2 ** 52 - a.id : a.id) - (isNewSprint(b.id) ? 2 ** 52 - b.id : b.id)
+
+const isPlanned = (item: ShownCard): item is PlannedItem => item.plan !== null
 
 const ranked = (item: PlannedItem): RankedKey => ({ key: item.key, rank: item.plan.rank })
 
-/** Splits the items into lists; a plan without a sprint is in the backlog. */
-export const planLists = (plan: Pick<Plan, "items">): PlanLists => ({
-  backlog: plan.items.filter(inBacklog).sort(compareCardOrder),
-  fresh: plan.items.filter((item) => item.plan === null).sort(compareCardOrder),
-})
+/** The issues of a list in plan order: a sprint's, or the backlog's for null. */
+const listOf = (items: ReadonlyArray<ShownCard>, sprint: number | null) =>
+  items.filter((item): item is PlannedItem => item.plan?.sprint === sprint).sort(compareCardOrder)
+
+/**
+ * Splits the items into lists: a plan without a sprint is in the backlog, one in a sprint of the
+ * board in that sprint's list, and one in a sprint of another board in none, which `elsewhere`
+ * counts.
+ */
+export const planLists = (plan: Pick<ShownPlan, "items" | "sprints" | "unlisted">): PlanLists => {
+  const sprints = [...plan.sprints].sort(compareSprints).map(
+    (sprint): SprintList => ({
+      sprint,
+      items: listOf(plan.items, sprint.id),
+      unlisted: plan.unlisted[sprint.id] ?? null,
+    }),
+  )
+  const shown = new Set(plan.sprints.map((sprint) => sprint.id))
+  return {
+    active: sprints.find((list) => list.sprint.state === "active") ?? null,
+    planned: sprints.filter((list) => list.sprint.state === "planned"),
+    backlog: listOf(plan.items, null),
+    fresh: plan.items.filter((item) => item.plan === null).sort(compareCardOrder),
+    elsewhere: plan.items.filter(
+      (item) => item.plan?.sprint != null && !shown.has(item.plan.sprint),
+    ).length,
+  }
+}
+
+/** The sprint lists of `lists`, the active one first, as the page shows them. */
+export const sprintLists = (lists: PlanLists): ReadonlyArray<SprintList> =>
+  lists.active === null ? lists.planned : [lists.active, ...lists.planned]
+
+/**
+ * How many issues the sprint `id` holds, listed or not, as the page shows it: null when it cannot
+ * count those the plan leaves out (`SprintList.unlisted`), and none when the page lists no sprint
+ * `id`.
+ */
+export const sprintIssues = (lists: PlanLists | undefined, id: number) => {
+  const list = lists && sprintLists(lists).find((each) => each.sprint.id === id)
+  if (list === undefined) return 0
+  return list.unlisted === null ? null : list.items.length + list.unlisted
+}
+
+/**
+ * What a sprint the page knows is full says in its drop area: the issues it lists and those it
+ * leaves out reach the most a sprint holds (`MAX_SPRINT_ISSUES`), so an issue must leave before
+ * another can join. Its own issues still move within it. Undefined for any other sprint, and for
+ * one whose issues the page cannot count.
+ */
+export const sprintFullNote = ({ sprint, items, unlisted }: SprintList) =>
+  unlisted !== null && items.length + unlisted >= MAX_SPRINT_ISSUES
+    ? `${sprint.name} is full: a sprint holds at most ${MAX_SPRINT_ISSUES} issues, so an issue must leave it before another can join.`
+    : undefined
+
+/** The id `previewSection` gives a list, which focus returns to after a preview. */
+export const planSectionId = (list: PlanListId) =>
+  list === "fresh" ? "new" : list === "backlog" ? "backlog" : `sprint-${listSprint(list)}`
+
+/** A list in a sentence: the backlog, or its sprint's name, or "a sprint" for one that is gone. */
+export const listName = (
+  sprints: ReadonlyArray<Pick<Sprint, "id" | "name">>,
+  sprint: number | null,
+) =>
+  sprint === null ? "the backlog" : (sprints.find((each) => each.id === sprint)?.name ?? "a sprint")
+
+/**
+ * The end of another list that a menu or a preview moves an issue to: the bottom of a sprint,
+ * after the work it holds, and the top of the backlog, where work that leaves a sprint comes next.
+ */
+export const moveEnd = (toSprint: number | null): BacklogEnd =>
+  toSprint === null ? "top" : "bottom"
+
+/**
+ * What tells apart in a menu each of `sprints` that shares its name with another: its days, as its
+ * header shows them, after its place among those that share the days too, in the order given, which
+ * is the page's, so a hint cut short keeps what tells it apart. A sprint whose name is its own needs
+ * none, and a sprint on its way counts for none, since no menu offers it.
+ */
+export const sprintHints = (
+  sprints: ReadonlyArray<Pick<Sprint, "id" | "name" | "startsOn" | "endsOn">>,
+  today: string,
+): ReadonlyMap<number, string> => {
+  const hints = new Map<number, string>()
+  const offered = sprints.filter((sprint) => !isNewSprint(sprint.id))
+  for (const sprint of offered) {
+    const named = offered.filter((other) => other.name === sprint.name)
+    if (named.length === 1) continue
+    const days = dayRange(sprint, today)
+    const sameDays = named.filter((other) => dayRange(other, today) === days)
+    hints.set(
+      sprint.id,
+      sameDays.length === 1
+        ? days
+        : `${sameDays.indexOf(sprint) + 1} of ${sameDays.length} · ${days}`,
+    )
+  }
+  return hints
+}
+
+/** A sprint a row's menu moves its issue to, with what tells it apart (`sprintHints`). */
+export type RowSprint = Pick<Sprint, "id" | "name"> & { readonly hint: string | null }
+
+/** Where a row's menu puts its issue: an end of a list, `toSprint`'s or the backlog's. */
+export type RowMove = {
+  /**
+   * The move by where it goes, which no other of the menu shares, and which stays the same while
+   * the menu is open, as a sprint renamed meanwhile keeps its id: never its label, since two
+   * sprints may share a name.
+   */
+  readonly key: string
+  readonly toSprint: number | null
+  readonly end: BacklogEnd
+  readonly label: string
+  readonly hint: string | null
+  readonly icon: "top" | "bottom" | "backlog" | "sprint"
+}
+
+/** Whether a row is the first or the last of its list, where a move to that end does nothing. */
+export type RowEdges = { readonly first: boolean; readonly last: boolean }
+
+/**
+ * The moves a row's menu offers its issue in `list`: to the ends of its own list where it is not
+ * already (`edges`), and to the other lists, a sprint's bottom or the backlog's top (`moveEnd`). A
+ * New issue goes to either end of the backlog, or to a sprint. A sprint on its way takes no issue
+ * until the server gives it an id.
+ */
+export const rowMoves = (
+  list: PlanListId,
+  edges: RowEdges,
+  sprints: ReadonlyArray<RowSprint>,
+): ReadonlyArray<RowMove> => {
+  const from = listSprint(list)
+  const move = (
+    toSprint: number | null,
+    end: BacklogEnd,
+    label: string,
+    icon: RowMove["icon"],
+    hint: string | null = null,
+  ): RowMove => ({ key: `${toSprint ?? "backlog"}:${end}`, toSprint, end, label, hint, icon })
+  const toSprints = sprints
+    .filter((sprint) => !isNewSprint(sprint.id) && (list === "fresh" || sprint.id !== from))
+    .map((sprint) =>
+      move(
+        sprint.id,
+        moveEnd(sprint.id),
+        `${list === "fresh" ? "Add" : "Move"} to ${sprint.name}`,
+        "sprint",
+        sprint.hint,
+      ),
+    )
+  if (list === "fresh") {
+    return [
+      move(null, "top", "Add to top of backlog", "top"),
+      move(null, "bottom", "Add to bottom of backlog", "bottom"),
+      ...toSprints,
+    ]
+  }
+  return [
+    ...(edges.first ? [] : [move(from, "top", "Move to top", "top")]),
+    ...(edges.last ? [] : [move(from, "bottom", "Move to bottom", "bottom")]),
+    ...(from === null ? [] : [move(null, moveEnd(null), "Move to top of backlog", "backlog")]),
+    ...toSprints,
+  ]
+}
+
+/** The issues of the list `list`, in the order the page shows them; none for a list it lacks. */
+export const listItems = (lists: PlanLists, list: PlanListId): ReadonlyArray<ShownCard> =>
+  list === "backlog" || list === "fresh"
+    ? lists[list]
+    : (sprintLists(lists).find((each) => sprintListId(each.sprint.id) === list)?.items ?? [])
 
 /**
  * Where `dragged` lands among the other keys of a list when dropped on `overKey`, as a sortable
@@ -85,16 +313,16 @@ export const tabStop = (keys: ReadonlyArray<string>, last: string | null): strin
 type RowBox = { readonly top: number; readonly height: number }
 
 /**
- * Where a New issue enters the backlog's rows when dragged over `over`, the row at `overIndex`:
- * after it when the dragged row's top is below its middle, before it otherwise. A keyboard drag
- * passes where the row started, as each key press puts the row right on a backlog row.
+ * Where an issue enters another list's rows when dragged over `over`, the row at `overIndex`:
+ * after it when the dragged row's top is below its middle, before it otherwise.
  */
 export const enteringIndex = (dragged: RowBox, over: RowBox, overIndex: number): number =>
   overIndex + (dragged.top > over.top + over.height / 2 ? 1 : 0)
 
 /**
- * The backlog row that a New issue's first keyboard move goes to, beside where its row started:
- * the first row whose middle is below the row's top, or `rows.length`, after the last row.
+ * The row of the sprints and the backlog that a New issue's first keyboard move goes to, beside
+ * where its row started: the first row whose middle is below the row's top, or `rows.length`, after
+ * the last row.
  */
 export const enteringRow = (rows: ReadonlyArray<RowBox>, dragged: RowBox): number => {
   const index = rows.findIndex((row) => enteringIndex(dragged, row, 0) === 0)
@@ -112,28 +340,40 @@ export const dropNeighbours = (
   return { afterKey: others[at - 1]?.key ?? null, beforeKey: others[at]?.key ?? null }
 }
 
-/** Where an issue goes in the backlog: between the issues directly around it. */
+/** Where an issue goes in its target list: between the issues directly around it. */
 export type PlannedPlace = {
   readonly key: string
   readonly afterKey: string | null
   readonly beforeKey: string | null
 }
 
-/** An end of the backlog, where a row's menu or a preview puts its issue. */
+/** An end of a list, where a row's menu or a preview puts its issue. */
 export type BacklogEnd = "top" | "bottom"
 
 /**
- * A member's placement of the issue `key`, with its place as the request carries it: between the
- * issues shown directly around a drop, or at an end of the backlog, which the server finds on the
- * board's plan when the placement comes.
+ * The issue a member picked up to place, as the plan showed it then: by its key, which names it to
+ * the member, and its identity, which a placement must still find under that key when it is made
+ * (`planPlacement`), since a refresh meanwhile may give the key to another issue.
  */
-export type Placement = { readonly key: string; readonly target: BacklogPlace }
+export type PickedIssue = Pick<PlanItem, "key" | "repo" | "repoId" | "number">
 
 /**
- * Where a drop with `neighbours` puts an issue: between them, or at the end of the backlog it was
+ * A member's placement of the issue `key` in a list, `toSprint`'s or the backlog for null, with its
+ * place as the request carries it: between the issues shown directly around a drop, or at an end
+ * of the list, which the server finds on the board's plan when the placement comes.
+ */
+export type Placement = {
+  readonly key: string
+  readonly toSprint: number | null
+  readonly target: BacklogPlace
+}
+
+/**
+ * Where a drop with `neighbours` puts an issue: between them, or at the end of the list it was
  * dropped at, the top with nothing above it and the bottom with nothing below it, as in an empty
- * backlog. The server finds an end when the placement comes, so it rests on no issue's place, and
- * the page hides no issue that could sit above or below it there.
+ * list. The server finds an end when the placement comes, so it rests on no issue's place, and
+ * the page hides no issue that could sit above or below it there: the server finds an end among
+ * the issues the plan lists.
  */
 export const dropPlace = ({
   afterKey,
@@ -147,25 +387,47 @@ export const dropPlace = ({
     : { _tag: "End", end: afterKey === null && beforeKey !== null ? "top" : "bottom" }
 
 /** The plan with `change` made to the item `key`; the plan itself when it does not list it. */
-export const replaceItem = (plan: Plan, key: string, change: (item: PlanItem) => PlanItem): Plan =>
+export const replaceItem = <P extends ShownPlan>(
+  plan: P,
+  key: string,
+  change: (item: P["items"][number]) => P["items"][number],
+): P =>
   plan.items.some((item) => item.key === key)
     ? { ...plan, items: plan.items.map((item) => (item.key === key ? change(item) : item)) }
     : plan
 
-const withItemPlan = (plan: Plan, key: string, itemPlan: CardPlan | null): Plan =>
+const withItemPlan = <P extends ShownPlan>(plan: P, key: string, itemPlan: CardPlan | null): P =>
   replaceItem(plan, key, (item) => ({ ...item, plan: itemPlan }))
 
+/** How a placement finds an issue it names as a neighbour, by key. */
+type FindIssue = (key: string) => ShownCard | undefined
+
 /**
- * The issue's plan after a placement, ranked by `optimisticRank` among the plans the page has.
- * Undefined when the placement does not fit `plan`, as the server then answers 409: an issue the
- * plan does not list, a neighbour outside the backlog, or no rank that fits.
+ * The issue's plan after a placement in the list of `toSprint`, ranked by `optimisticRank` among
+ * the plans the page has, with the neighbours it names as `find` has them. Undefined when the
+ * placement does not fit `plan`, as the server then answers 409: an issue the plan does not list,
+ * a neighbour outside the target list, or no rank that fits. As the server, it takes a neighbour
+ * that is closed only in a sprint, and only when the plan lists it (`listedSince`).
  */
-const placedItemPlan = (plan: Plan, place: PlannedPlace): CardPlan | undefined => {
+const placedItemPlan = (
+  plan: ShownPlan,
+  place: PlannedPlace,
+  toSprint: number | null,
+  find: FindIssue,
+): CardPlan | undefined => {
   const moved = plan.items.find((item) => item.key === place.key)
   if (moved === undefined) return undefined
   const others = plan.items.filter(isPlanned).filter((item) => item.key !== place.key)
-  const neighbour = (key: string | null) =>
-    key === null ? null : others.find((item) => item.key === key && inBacklog(item))
+  const neighbour = (key: string | null) => {
+    if (key === null) return null
+    const item = key === place.key ? undefined : find(key)
+    return item !== undefined &&
+      isPlanned(item) &&
+      item.plan.sprint === toSprint &&
+      (item.state === "open" || (toSprint !== null && listedSince(item, plan.closedSince)))
+      ? item
+      : undefined
+  }
   const after = neighbour(place.afterKey)
   const before = neighbour(place.beforeKey)
   if (after === undefined || before === undefined) return undefined
@@ -175,35 +437,63 @@ const placedItemPlan = (plan: Plan, place: PlannedPlace): CardPlan | undefined =
     current: moved.plan?.rank ?? null,
   })
   if (rank === undefined) return undefined
-  return { rank, sprint: null, points: moved.plan?.points ?? null, epic: moved.plan?.epic ?? null }
+  return {
+    rank,
+    ...listMoved(planList(moved.plan), toSprint),
+    points: moved.plan?.points ?? null,
+    epic: moved.plan?.epic ?? null,
+    revision: (moved.plan?.revision ?? 0) + 1,
+  }
 }
 
 /**
- * The neighbours a placement names in `plan`: an end of the backlog without the issue itself, or
- * the issues the member saw around a drop. Undefined when the placement does not fit `plan`, as
- * when a neighbour went back to New because a placement made before it failed.
+ * Whether a placement can name `sprint` on `plan`: a planned or active sprint of its board that the
+ * server has given an id, or null for the backlog.
  */
-export const resolvePlace = (plan: Plan, { key, target }: Placement): PlannedPlace | undefined => {
-  const others = () => planLists(plan).backlog.filter((item) => item.key !== key)
+export const takesPlacement = (plan: Pick<ShownPlan, "sprints">, sprint: number | null) =>
+  sprint === null ||
+  (!isNewSprint(sprint) &&
+    plan.sprints.some((each) => each.id === sprint && each.state !== "closed"))
+
+/**
+ * The neighbours a placement names in `plan`: an end of its target list without the issue itself,
+ * or the issues the member saw around a drop, as `find` has them, which looks them up in `plan`
+ * unless given. Undefined when the placement does not fit `plan`, as when a neighbour went back to
+ * New because a placement made before it failed, or its sprint is gone or still on its way.
+ */
+export const resolvePlace = (
+  plan: ShownPlan,
+  { key, toSprint, target }: Placement,
+  find: FindIssue = (named) => plan.items.find((item) => item.key === named),
+): PlannedPlace | undefined => {
+  if (!takesPlacement(plan, toSprint)) return undefined
+  const others = () => listOf(plan.items, toSprint).filter((item) => item.key !== key)
   const place =
     target._tag === "Between"
       ? { key, afterKey: target.afterKey, beforeKey: target.beforeKey }
       : target.end === "top"
         ? { key, afterKey: null, beforeKey: others()[0]?.key ?? null }
         : { key, afterKey: others().at(-1)?.key ?? null, beforeKey: null }
-  return placedItemPlan(plan, place) === undefined ? undefined : place
+  return placedItemPlan(plan, place, toSprint, find) === undefined ? undefined : place
 }
 
-/** The plan with the server's answer to a placement. */
-export const placedPlan = (plan: Plan, result: PlanResult): Plan =>
-  withItemPlan(plan, result.key, result.plan)
+/** The plan with the server's answer to a placement, or a placement's plan, by key. */
+export const placedPlan = <P extends ShownPlan>(
+  plan: P,
+  result: Pick<PlanResult, "key" | "plan">,
+): P => withItemPlan(plan, result.key, result.plan)
 
 /**
  * Whether the plan lists `card` as a board move or new issue answers it: the plan lists the open
- * issues of its board's repositories whose read did not fail.
+ * issues of its board's repositories whose read did not fail, and the closed ones of its planned
+ * and active sprints closed within the window of its read (`listedSince`).
  */
-export const listsCard = (plan: Plan, card: BoardCard) =>
-  card.state !== "closed" && readsRepo(plan, card.repo)
+export const listsCard = (plan: ShownPlan, card: ShownCard) =>
+  readsRepo(plan, card.repo) &&
+  (card.state !== "closed" ||
+    (card.plan?.sprint != null &&
+      plan.sprints.some((sprint) => sprint.id === card.plan?.sprint) &&
+      listedSince(card, plan.closedSince)))
 
 /**
  * The plan with each of `cards`, by key, as a board move or new issue answered it, or for a move
@@ -211,18 +501,22 @@ export const listsCard = (plan: Plan, card: BoardCard) =>
  * order as the server stored it: listed where the plan lists it (`listsCard`), whether or not it
  * did before, and left out otherwise, as when it was closed. The plan itself when nothing changes.
  */
-export const withBoardCards = (plan: Plan, cards: ReadonlyMap<string, BoardCard>): Plan => {
+export const withBoardCards = <P extends ShownPlan>(
+  plan: P,
+  cards: ReadonlyMap<string, P["items"][number]>,
+): P => {
   const items = withAnswers(plan.items, cards, (card) => listsCard(plan, card))
   return items === plan.items ? plan : { ...plan, items }
 }
 
 /** The plan with a card as a board move or new issue answered it (`withBoardCards`). */
-export const withBoardCard = (plan: Plan, card: BoardCard): Plan =>
+export const withBoardCard = <P extends ShownPlan>(plan: P, card: P["items"][number]): P =>
   withBoardCards(plan, new Map([[card.key, card]]))
 
 /** The issue a preview shows, and where the page lists it. */
 export type PlanPreview = {
   readonly issue: PanelIssue
+  /** An issue the server answered: a new issue on its way has no preview. */
   readonly item: PlanItem
   readonly list: PlanListId
   /** Its place in the list, from 0. */
@@ -232,7 +526,7 @@ export type PlanPreview = {
 }
 
 /** `owner/repo#number` of an item, as its row and `?item=` write it. */
-export const planItemRef = (org: string, item: Pick<PlanItem, "repo" | "number">) =>
+export const planItemRef = (org: string, item: Pick<ShownCard, "repo" | "number">) =>
   `${org}/${item.repo}#${item.number}`
 
 /** The preview of `ref` among the lists of `org`'s plan, matching without regard to case. */
@@ -242,11 +536,18 @@ export const findPlanPreview = (
   ref: string,
 ): PlanPreview | undefined => {
   const wanted = ref.toLowerCase()
-  for (const list of ["backlog", "fresh"] as const) {
-    const items: ReadonlyArray<PlanItem> = lists[list]
-    const index = items.findIndex((item) => planItemRef(org, item).toLowerCase() === wanted)
+  const shown: ReadonlyArray<PlanListId> = [
+    ...sprintLists(lists).map((each) => sprintListId(each.sprint.id)),
+    "backlog",
+    "fresh",
+  ]
+  for (const list of shown) {
+    const items = listItems(lists, list)
+    const index = items.findIndex(
+      (item) => isAnswered(item) && planItemRef(org, item).toLowerCase() === wanted,
+    )
     const item = items[index]
-    if (item !== undefined) {
+    if (item !== undefined && isAnswered(item)) {
       return {
         issue: panelIssue(`${org}/${item.repo}`, item.number, {
           kind: "issue",
@@ -268,12 +569,13 @@ export const findPlanPreview = (
  * The notice that closes a preview of `ref`, which the plan does not list; null while a
  * repository failed to load, as the next read may list it.
  */
-export const planPreviewMiss = (plan: Plan, ref: string): MissNotice | null =>
+export const planPreviewMiss = (plan: ShownPlan, ref: string): MissNotice | null =>
   plan.failedRepos.length > 0
     ? null
     : {
         title: `${ref} is not in this plan`,
-        detail: "It may be closed, a pull request, or in a repository the board does not show.",
+        detail:
+          "It may be closed, a pull request, in another board's sprint, or in a repository the board does not show.",
       }
 
 /** The estimates a member picks with one press: a planning-poker deck, ending at `MAX_POINTS`. */
@@ -285,17 +587,21 @@ export const POINTS_COLUMNS = 5
 /** An estimate in words. */
 export const pointsLabel = (points: number) => (points === 1 ? "1 point" : `${points} points`)
 
-/** How far an estimate got: on its way, saved by the server, or not saved. */
-export type EstimateOutcome = "saving" | "saved" | "failed"
+/**
+ * How far an estimate got: on its way, saved by the server, not saved, or ended in a way that does
+ * not tell whether it was saved (`failedRequestAs`).
+ */
+export type EstimateOutcome = "saving" | "saved" | "failed" | "unknown"
 
 /** How the latest estimate of an issue went: the points it sets, and how far it got. */
 export type EstimateNews = { readonly points: number | null; readonly outcome: EstimateOutcome }
 
 /**
  * What an issue's preview says to a screen reader about the latest estimate of the issue (`news`),
- * whether the picker or a notice's Retry sent it, while the preview shows the issue's estimate as
- * `shown`: that it is saving, the points once saved, or that it was not saved. A saved estimate
- * goes unsaid once the issue shows another, as after someone else changed it.
+ * while the preview shows the issue's estimate as `shown`: that it is saving, the points once
+ * saved, that it was not saved, or that it could not be confirmed until the issue shows its points,
+ * which a read of the plan then found saved. A saved estimate goes unsaid once the issue shows
+ * another, as after someone else changed it.
  */
 export const estimateSaid = (news: EstimateNews | undefined, shown: number | null) =>
   news === undefined || (news.outcome === "saved" && news.points !== shown)
@@ -304,27 +610,42 @@ export const estimateSaid = (news: EstimateNews | undefined, shown: number | nul
       ? "Saving the estimate"
       : news.outcome === "failed"
         ? "Estimate not saved"
-        : news.points === null
-          ? "Estimate cleared"
-          : `${pointsLabel(news.points)} saved`
+        : news.outcome === "unknown" && news.points !== shown
+          ? "Estimate could not be confirmed"
+          : news.points === null
+            ? "Estimate cleared"
+            : `${pointsLabel(news.points)} saved`
 
 /**
- * `news` without each saved estimate that `plan` shows its issue without: someone else changed the
- * estimate since, so the member's save is not said again if the estimate comes back to its points.
- * The same map when nothing goes, so a page that keeps it sees no change.
+ * `news`, by issue identity (`identityKey`), as `plan` shows its issues: an estimate whose end the
+ * page could not tell is saved once the plan shows its issue with its points, and a saved estimate
+ * goes once the plan shows its issue without them, since someone else changed the estimate since,
+ * so the member's save is not said again if the estimate comes back to its points. An issue that
+ * took the name of the estimated one says nothing of it. The same map when nothing changes, so a
+ * page that keeps it sees no change.
  */
-export const uncontradicted = (
-  news: ReadonlyMap<string, EstimateNews>,
-  plan: Plan,
-): ReadonlyMap<string, EstimateNews> => {
-  const shown = new Map(plan.items.map((item) => [item.key, item.plan?.points ?? null]))
-  const gone = [...news].filter(
-    ([key, each]) => each.outcome === "saved" && shown.has(key) && shown.get(key) !== each.points,
+export const newsAsRead = (
+  news: ReadonlyMap<IdentityKey, EstimateNews>,
+  plan: ShownPlan,
+): ReadonlyMap<IdentityKey, EstimateNews> => {
+  const shown = new Map(
+    plan.items.flatMap((item) =>
+      isAnswered(item) ? [[identityKey(plan.org, item), item.plan?.points ?? null] as const] : [],
+    ),
   )
-  if (gone.length === 0) return news
-  const kept = new Map(news)
-  for (const [key] of gone) kept.delete(key)
-  return kept
+  const changed = [...news].filter(
+    ([key, each]) =>
+      shown.has(key) &&
+      ((each.outcome === "saved" && shown.get(key) !== each.points) ||
+        (each.outcome === "unknown" && shown.get(key) === each.points)),
+  )
+  if (changed.length === 0) return news
+  const read = new Map(news)
+  for (const [key, each] of changed) {
+    if (each.outcome === "saved") read.delete(key)
+    else read.set(key, { ...each, outcome: "saved" })
+  }
+  return read
 }
 
 /**
@@ -396,4 +717,328 @@ export const pointsStep = (
     return clearable ? { to: "clear" } : pick(index)
   }
   return undefined
+}
+
+/** A sprint's listed issues and their points, done and in all, and those without an estimate. */
+export const sprintProgress = (items: ReadonlyArray<ShownCard>) => {
+  const done = items.filter((item) => item.state === "closed")
+  const points = (some: ReadonlyArray<ShownCard>) =>
+    some.reduce((sum, item) => sum + (item.plan?.points ?? 0), 0)
+  return {
+    issues: { done: done.length, total: items.length },
+    points: { done: points(done), total: points(items) },
+    unestimated: items.filter((item) => item.plan?.points == null).length,
+  }
+}
+
+const DAY_MS = 86_400_000
+
+/** A calendar day as `YYYY-MM-DD`, or undefined for text that is not one, such as 2026-02-30. */
+const dayNumber = (day: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined
+  const time = Date.parse(`${day}T00:00:00Z`)
+  return Number.isNaN(time) || new Date(time).toISOString().slice(0, 10) !== day
+    ? undefined
+    : time / DAY_MS
+}
+
+const dayOf = (number: number) => new Date(number * DAY_MS).toISOString().slice(0, 10)
+
+/** The browser's date at `time`, as `YYYY-MM-DD` in its own time zone. */
+export const localDay = (time: number) => {
+  const date = new Date(time)
+  const pad = (part: number) => String(part).padStart(2, "0")
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** Whole days from `today` to the sprint's last day: 0 on the last day, below 0 once it is over. */
+export const daysLeft = (sprint: Pick<Sprint, "endsOn">, today: string) =>
+  (dayNumber(sprint.endsOn) ?? 0) - (dayNumber(today) ?? 0)
+
+/** How many days a sprint runs, its first and last day included. */
+export const sprintDays = (sprint: Pick<Sprint, "startsOn" | "endsOn">) =>
+  (dayNumber(sprint.endsOn) ?? 0) - (dayNumber(sprint.startsOn) ?? 0) + 1
+
+const dayFormat = (withYear: boolean) =>
+  new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(withYear ? { year: "numeric" } : {}),
+    timeZone: "UTC",
+  })
+
+/** A sprint's days as its header shows them, with the years only when not all are `today`'s. */
+export const dayRange = (sprint: Pick<Sprint, "startsOn" | "endsOn">, today: string) => {
+  const year = today.slice(0, 4)
+  const withYear = sprint.startsOn.slice(0, 4) !== year || sprint.endsOn.slice(0, 4) !== year
+  const format = dayFormat(withYear)
+  const day = (text: string) => new Date(`${text}T00:00:00Z`)
+  return format.formatRange(day(sprint.startsOn), day(sprint.endsOn))
+}
+
+/**
+ * The first day of a sprint that has not come by `today`, as Start asks about it before it starts
+ * the sprint early, with the year only when it is not `today`'s; undefined once that day has come.
+ */
+export const startsLater = (sprint: Pick<Sprint, "startsOn">, today: string) =>
+  sprint.startsOn <= today
+    ? undefined
+    : dayFormat(sprint.startsOn.slice(0, 4) !== today.slice(0, 4)).format(
+        new Date(`${sprint.startsOn}T00:00:00Z`),
+      )
+
+/** A sprint's days left in words, as its header shows them. */
+export const daysLeftLabel = (sprint: Pick<Sprint, "startsOn" | "endsOn">, today: string) => {
+  const toStart = (dayNumber(sprint.startsOn) ?? 0) - (dayNumber(today) ?? 0)
+  const left = daysLeft(sprint, today)
+  if (left < 0) return left === -1 ? "Ended yesterday" : `Ended ${-left} days ago`
+  if (toStart > 0) return toStart === 1 ? "Starts tomorrow" : `Starts in ${toStart} days`
+  return left === 0 ? "Last day" : left === 1 ? "1 day left" : `${left} days left`
+}
+
+/** A sprint's name and days as the dialog holds them, which may not be valid yet. */
+export type SprintDraft = {
+  readonly name: string
+  readonly startsOn: string
+  readonly endsOn: string
+}
+
+/** A new sprint lasts as long as the last open one, or two weeks. */
+const DEFAULT_SPRINT_DAYS = 14
+
+/**
+ * The add dialog's defaults: the next number after the board's open sprints, from the day after
+ * the last of them ends for as many days, or from `today` for 14 days when the board has none.
+ */
+export const nextSprintDraft = (sprints: ReadonlyArray<Sprint>, today: string): SprintDraft => {
+  const open = sprints.filter((sprint) => sprint.state !== "closed")
+  const last = open.reduce<Sprint | undefined>(
+    (latest, sprint) => (latest === undefined || sprint.endsOn > latest.endsOn ? sprint : latest),
+    undefined,
+  )
+  const start = last === undefined ? (dayNumber(today) ?? 0) : (dayNumber(last.endsOn) ?? 0) + 1
+  const days = last === undefined ? DEFAULT_SPRINT_DAYS : sprintDays(last)
+  const numbers = sprints.flatMap((sprint) => {
+    const match = /^Sprint (\d+)$/.exec(sprint.name)
+    return match === null ? [] : [Number(match[1])]
+  })
+  return {
+    name: `Sprint ${Math.max(open.length, ...numbers) + 1}`,
+    startsOn: dayOf(start),
+    endsOn: dayOf(start + days - 1),
+  }
+}
+
+/** What is wrong with a draft, by field, as the server would refuse it; none when it is valid. */
+export const sprintDraftErrors = (draft: SprintDraft) => {
+  const name = draft.name.trim()
+  const start = dayNumber(draft.startsOn)
+  const end = dayNumber(draft.endsOn)
+  return {
+    name:
+      name === ""
+        ? "Give the sprint a name."
+        : name.length > MAX_SPRINT_NAME
+          ? `Use at most ${MAX_SPRINT_NAME} characters.`
+          : undefined,
+    startsOn: start === undefined ? "Choose the first day." : undefined,
+    endsOn:
+      end === undefined
+        ? "Choose the last day."
+        : start !== undefined && end < start
+          ? "The last day cannot come before the first."
+          : undefined,
+  }
+}
+
+/** A notice about a sprint write, as the toast shows it. */
+export type SprintNotice = {
+  readonly tone: "warning"
+  readonly title: string
+  readonly detail: string
+  readonly key: string
+}
+
+/** Whether `sprint` has the name and days `fields`. */
+const hasFields = (sprint: SprintFields, fields: SprintFields) =>
+  sprint.name === fields.name &&
+  sprint.startsOn === fields.startsOn &&
+  sprint.endsOn === fields.endsOn
+
+/**
+ * The sprint of `sprints`, those of a read of a board's plan, that an add whose answer was lost
+ * (`unconfirmedAdd`) was saved as: one with its name and days that the page did not know when the
+ * member made the add (`known`), and that no other add of the member's was saved as (`taken`). A
+ * sprint the page knew may have the same name and days, and one sprint shows one add saved.
+ */
+export const addedAs = (
+  sprints: ReadonlyArray<Sprint>,
+  add: Pick<SprintCreate, "fields" | "known">,
+  taken: ReadonlySet<number>,
+) =>
+  sprints.find(
+    (sprint) =>
+      !add.known.includes(sprint.id) && !taken.has(sprint.id) && hasFields(sprint, add.fields),
+  )
+
+/**
+ * Whether a read of the plan made after a sprint write failed without saying it was not saved
+ * (`failedRequestAs`) shows that the server saved it: it lists a sprint the add was saved as
+ * (`addedAs`, beside the sprints the member's other adds were saved as, `taken`), the started one
+ * active, the changed one with the change's name and days at a later version than the change named,
+ * or no longer the deleted one.
+ */
+export const savedAsRead = (
+  error: Error,
+  write: SprintWrite,
+  sprints: ReadonlyArray<Sprint>,
+  taken: ReadonlySet<number>,
+) => {
+  if (failedRequestAs(error) !== "unknown") return false
+  if (write._tag === "SprintCreate") return addedAs(sprints, write, taken) !== undefined
+  const read = sprints.find((sprint) => sprint.id === write.sprint)
+  switch (write._tag) {
+    case "SprintStart":
+      return read?.state === "active"
+    case "SprintUpdate":
+      return read !== undefined && read.version > write.version && hasFields(read, write.fields)
+    case "SprintDelete":
+      return read === undefined
+  }
+}
+
+/**
+ * How a read of the plan settles a sprint write that failed without saying it was not saved: not
+ * at all when it does not show it saved (`savedAsRead`); otherwise with the ids of the sprints the
+ * member's adds were saved as (`taken`), and the sprint this add was saved as among them, so the
+ * read settles no other add by it.
+ */
+export const settledAsRead = (
+  error: Error,
+  write: SprintWrite,
+  sprints: ReadonlyArray<Sprint>,
+  taken: ReadonlySet<number>,
+): ReadonlySet<number> | undefined => {
+  if (!savedAsRead(error, write, sprints, taken)) return undefined
+  const sprint = write._tag === "SprintCreate" ? addedAs(sprints, write, taken) : undefined
+  return sprint === undefined ? taken : new Set([...taken, sprint.id])
+}
+
+/**
+ * Whether `sprints`, those of a read of the board's plan, list a sprint with the name and days of
+ * the add `write` that another add of the member's was saved as (`taken`): the plan then shows a
+ * sprint like the one the add would make, which is not its own.
+ */
+export const listedForAnotherAdd = (
+  write: SprintWrite,
+  sprints: ReadonlyArray<Sprint>,
+  taken: ReadonlySet<number>,
+) =>
+  write._tag === "SprintCreate" &&
+  sprints.some((sprint) => taken.has(sprint.id) && hasFields(sprint, write.fields))
+
+/**
+ * Whether the member adds `fields` again after `write`, an add whose answer was lost with the same
+ * name and days: the new add stands in for it, so its warning goes.
+ */
+export const addsAgain = (write: SprintWrite, fields: SprintFields) =>
+  write._tag === "SprintCreate" && hasFields(write.fields, fields)
+
+/**
+ * What the plan says once a sprint's deletion is saved, naming the sprint as the page showed it
+ * when the member deleted it (`name`): that its issues are back in the backlog when its answer
+ * returned some. One that returned none returned no issue, as when someone moved them out first,
+ * and one whose answer was lost says only that the sprint was deleted, since the page cannot tell
+ * which issues it returned.
+ */
+export const sprintDeletedNotice = (
+  write: SprintDelete,
+  name: string,
+  answer: SprintDeleted | undefined,
+) => ({
+  tone: "success" as const,
+  title: `Deleted ${name}`,
+  ...(answer === undefined || answer.returned.length === 0
+    ? {}
+    : { detail: "Its issues are back in the backlog, in their order." }),
+  key: `sprint:${write.sprint}`,
+})
+
+/**
+ * The add `write` was, when its failure says nothing of how it went (`failedRequestAs`), as offline
+ * or on an error of 500 and above: the server may have saved it and lost its answer, so the page
+ * cannot tell whether the sprint exists.
+ */
+export const unconfirmedAdd = (error: Error, write: SprintWrite): SprintCreate | undefined =>
+  write._tag === "SprintCreate" && failedRequestAs(error) === "unknown" ? write : undefined
+
+/** What a sprint write did, as its notices name it. */
+const sprintVerb = (write: SprintWrite) => {
+  switch (write._tag) {
+    case "SprintCreate":
+      return { doing: "add", done: "added" }
+    case "SprintUpdate":
+      return { doing: "save", done: "saved" }
+    case "SprintStart":
+      return { doing: "start", done: "started" }
+    case "SprintDelete":
+      return { doing: "delete", done: "deleted" }
+  }
+}
+
+/**
+ * What the plan says about a sprint write that ended without being saved, naming the sprint as the
+ * page showed it when the member made the write (`name`). None offers Retry. The server refuses a
+ * write it refused once again. A write that failed any other way may have been saved with its
+ * answer lost (`failedRequestAs`), and sending it again could make a second sprint or undo another
+ * member's change since, so its notice says it could not be confirmed, and the plan, which reads
+ * itself again as the write ends, shows how it went. When the plan lists a sprint with an add's
+ * name and days that another add of the member's was saved as (`another`, `listedForAnotherAdd`),
+ * it says that such a sprint is listed already, however many are, and that this add may not have
+ * been saved.
+ */
+export const sprintFailedNotice = (
+  error: Error,
+  write: SprintWrite,
+  name: string,
+  another = false,
+): SprintNotice => {
+  const key = `sprint:${write.sprint}`
+  const { doing, done } = sprintVerb(write)
+  if (failedRequestAs(error) === "unknown") {
+    if (write._tag === "SprintCreate" && another) {
+      return {
+        tone: "warning",
+        title: `Could not confirm another ${name} sprint`,
+        detail: `The plan already lists ${name} with these days. This add may not have been saved: ${sentence(error.message)} Add it again if you need another.`,
+        key,
+      }
+    }
+    return {
+      tone: "warning",
+      title: `Could not confirm that ${name} was ${done}`,
+      detail: `${sentence(error.message)} ${UNCONFIRMED_SPRINT[write._tag]}`,
+      key,
+    }
+  }
+  const code = error instanceof RequestFailed ? error.code : undefined
+  const detail =
+    code === "sprint_not_found"
+      ? "Someone deleted it meanwhile."
+      : code === "board_not_found"
+        ? "Someone deleted this board meanwhile."
+        : code === "plan_changed"
+          ? write._tag === "SprintStart"
+            ? "Another sprint of the board started, or someone changed this one, meanwhile. The plan shows it as it is now."
+            : "Someone changed it meanwhile. The plan shows it as it is now."
+          : sentence(error.message)
+  return { tone: "warning", title: `Could not ${doing} ${name}`, detail, key }
+}
+
+/** What a sprint write's notice says the plan shows once it reads itself again. */
+const UNCONFIRMED_SPRINT: Record<SprintWrite["_tag"], string> = {
+  SprintCreate: "If it was saved, the plan shows it once it reloads; if not, add it again.",
+  SprintUpdate: "The plan shows the sprint as it is once it reloads.",
+  SprintStart: "The plan shows whether it started once it reloads.",
+  SprintDelete: "If it was, the plan no longer shows it once it reloads.",
 }

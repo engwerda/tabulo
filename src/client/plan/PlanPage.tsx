@@ -1,22 +1,31 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
-import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type Plan, type PlanItem } from "../../shared/api.ts"
-import { fetchOrgs, fetchPlan, placeIssue, RequestFailed, setPoints } from "../api.ts"
+import {
+  DEFAULT_BOARD_ID,
+  DEFAULT_BOARD_NAME,
+  type IdentityKey,
+  identityKey,
+  type PlanItem,
+  sameIssue,
+} from "../../shared/api.ts"
+import { fetchBoard, fetchOrgs, fetchPlan, placeIssue, RequestFailed, setPoints } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
   orgQueue,
+  orgReads,
   orgViews,
   pendingWrites,
   placeWrites,
   pointsWrites,
+  sprintNow,
   storeComment,
   storePlan,
-  undoWhenSaved,
   writesAhead,
   writingBoards,
 } from "../board/board-sync.ts"
-import { boardWriteKey } from "../board/board-view.ts"
+import { boardWriteKey, isAnswered, type ShownCard } from "../board/board-view.ts"
+import { moveToast } from "../board/card-notices.tsx"
 import {
   BoardNotFound,
   EmptyBoard,
@@ -27,23 +36,20 @@ import {
   useNow,
   useOnline,
 } from "../board/page-parts.tsx"
-import { shownIssue } from "../board/projection.ts"
+import { placementOutcome, retryWithheld } from "../board/placement-outcome.ts"
+import { identityOf } from "../board/projection.ts"
 import { useOrgViews } from "../board/use-org-views.ts"
 import {
-  EstimateOvertaken,
-  estimatedAgain,
-  type IssueEstimate,
   type IssuePlacement,
   itemEstimate,
   madeEstimate,
   madePlacement,
-  NeighbourNotSaved,
-  notSavedBeside,
-  type PointsWrite,
+  type PlaceOrigin,
+  type PlaceWrite,
+  pickedAs,
+  pickerEnd,
   placedAgain,
   planPlacement,
-  retryEstimate,
-  retryPlacement,
   writtenKey,
 } from "../board/writes.ts"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
@@ -64,23 +70,40 @@ import { IssueRef } from "../ui/IssueRef.tsx"
 import { buttonClass, cardClass, isTypingTarget, pageContainer } from "../ui/primitives.tsx"
 import { RepoPaletteProvider } from "../ui/repo-palette.tsx"
 import { type ToastInput, useToast } from "../ui/toast.tsx"
+import { estimateNotices, estimateSavedNotice } from "./estimate-notices.ts"
 import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
-import { PlanSections, SECTION_IDS } from "./PlanSections.tsx"
+import { PlanSections } from "./PlanSections.tsx"
+import {
+  didNotMoveNotice,
+  type FailedPlacement,
+  missedAs,
+  type NotSent,
+  notEstimatedNotice,
+  placedIssue,
+  placementFailedNotice,
+  placementNotices,
+  readPlansInto,
+  retryWithheldNotice,
+} from "./place-notices.ts"
 import {
   type BacklogEnd,
-  type EstimateNews,
-  type EstimateOutcome,
   estimateSaid,
   findPlanPreview,
+  listName,
+  localDay,
+  type PickedIssue,
   type Placement,
   planItemRef,
   planLists,
   planPreviewMiss,
   planQueryKey,
-  pointsLabel,
-  uncontradicted,
+  planSectionId,
+  type ShownPlan,
+  sprintLists,
 } from "./plan-view.ts"
+import { BoardSprints, NewSprintButton, OPEN_BOARD_LINK } from "./SprintSection.tsx"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
+import { useSprintWrites } from "./use-sprint-writes.tsx"
 
 // The panel and its HTML sanitizer load when a preview first opens, not with the page.
 const PlanPanel = lazy(() => import("./PlanPanel.tsx").then((m) => ({ default: m.PlanPanel })))
@@ -90,58 +113,23 @@ const REFRESH_MS = 60_000
 const LANDED_MS = 1600
 
 /**
- * Notices that a placement failed, by card key, which names the organization and the issue. A
- * later placement of the issue takes its notice back once the server stores it, on whichever
- * board's plan it was made, so the notices outlive the page that showed them.
+ * The notices that a placement failed, by the issue's identity in its organization
+ * (`placementNotices`): a later placement of the issue takes its notice and Retry back as the
+ * member makes it, on whichever board's plan it was made, so the notices outlive the page that
+ * showed them, and each lets go of what it holds once it leaves. Each is what dismisses its toast.
  */
-const failedNotices = new Map<string, () => void>()
+const failedNotices = placementNotices<{ dismiss: () => void }>((notice) => notice.dismiss())
 
 /**
- * A failed estimate's notice, or the notice its Retry shows while it waits, and the estimates of
- * its issue that the server saved since it failed, which Retry would undo (`retryEstimate`).
+ * How the member's latest estimate of each issue went, which the issue's preview says to a screen
+ * reader (`estimateSaid`), and what dismisses the notice of each that failed, by the issue's
+ * identity (`estimateNotices`). An estimate may end after the page that made it is gone, so both
+ * outlive it, and whichever Plan page shows the issue's preview says how the estimate went.
  */
-type FailedEstimate = {
-  readonly savedSince: Array<PointsWrite>
-  dismiss: () => void
-}
-
-/**
- * The notice of each failed estimate, by card key. A later estimate of the issue takes it back,
- * and its Retry with it, once the server stores it.
- */
-const failedEstimates = new Map<string, FailedEstimate>()
-
-/**
- * What each issue's preview says to a screen reader of the issue's latest estimate, by card key
- * (`estimateSaid`). A notice's Retry outlives the page that showed the notice, so the news does
- * too, and whichever Plan page shows the issue's preview says how the estimate went.
- */
-let estimateNews: ReadonlyMap<string, EstimateNews> = new Map()
-const estimateListeners = new Set<() => void>()
-
-const tellEstimate = (write: Pick<PointsWrite, "key" | "points">, outcome: EstimateOutcome) => {
-  estimateNews = new Map(estimateNews).set(write.key, { points: write.points, outcome })
-  for (const listener of estimateListeners) listener()
-}
-
-/** Forgets each saved estimate that `plan` contradicts (`uncontradicted`). */
-const forgetContradicted = (plan: Plan) => {
-  const kept = uncontradicted(estimateNews, plan)
-  if (kept === estimateNews) return
-  estimateNews = kept
-  for (const listener of estimateListeners) listener()
-}
-
-const listenToEstimates = (listener: () => void) => {
-  estimateListeners.add(listener)
-  return () => {
-    estimateListeners.delete(listener)
-  }
-}
+const estimates = estimateNotices<() => void>((dismiss) => dismiss())
 
 /** The toast key of an issue: a newer toast about it replaces an older one. */
-const aboutIssue = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
-  `plan:${repo}#${number}`
+const aboutIssue = (issue: IdentityKey) => `plan:${issue}`
 
 const LIST_GRID =
   "grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] lg:gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]"
@@ -209,7 +197,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const [dismissedFailures, setDismissedFailures] = useState<string | null>(null)
   const [landed, setLanded] = useState<string | null>(null)
   // How the latest estimate of each issue went, which only that issue's preview says.
-  const news = useSyncExternalStore(listenToEstimates, () => estimateNews)
+  const news = useSyncExternalStore(estimates.listen, estimates.news)
   // Where focus goes when the shortcuts dialog closes and what had it before is gone.
   const shortcutsOpener = useRef<HTMLElement | null>(null)
   const openShortcuts = () => {
@@ -239,13 +227,14 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   // The plan shows the organization's placements and board moves the server has not stored yet,
   // from the projection every board and plan of the organization shows, so they agree on the
   // order. A plan that answered 404 is left out, since nothing may act on its last answer.
-  const { views, writes: queued } = useOrgViews(org)
+  const { views, writes: queued, queue } = useOrgViews(org)
   const data = views.plans.get(boardId)
   const lists = useMemo(() => (data === undefined ? undefined : planLists(data)), [data])
-  // A saved estimate someone else changed since is not said again if it comes back.
-  useEffect(() => {
-    if (data !== undefined) forgetContradicted(data)
-  }, [data])
+  // A placement that could not be confirmed says nothing more once a read of its plan shows its
+  // issue where the member put it. An estimate that could not be confirmed is said saved, and its
+  // notice closes, once a read shows its points, and a saved one someone else changed since is not
+  // said again if it comes back.
+  useEffect(() => readPlansInto(queryClient, org, failedNotices, estimates), [queryClient, org])
   const boardMissing = plan.error instanceof RequestFailed && plan.error.code === "board_not_found"
   const orgMissing =
     plan.error instanceof RequestFailed &&
@@ -299,35 +288,33 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   // Issues whose placement or move the server has not confirmed yet, for example while offline.
   const saving = new Set(queued.map(writtenKey))
 
-  const placeFailed = (item: Pick<PlanItem, "key">, notice: ToastInput) =>
-    failedNotices.set(item.key, toast(notice))
+  /**
+   * Shows `notice` about the placement of `issue`, which tells of `failed`'s failure when given.
+   */
+  const placeFailed = (issue: IdentityKey, notice: ToastInput, failed?: FailedPlacement) => {
+    const shown = { dismiss: () => {} }
+    shown.dismiss = toast({ ...notice, onDismiss: () => failedNotices.gone(issue, shown) })
+    failedNotices.shown(issue, shown, failed)
+  }
 
-  const didNotMove = (
-    item: Pick<PlanItem, "key" | "repo" | "number">,
-    beside?: NeighbourNotSaved,
-  ) =>
-    placeFailed(item, {
-      tone: "warning",
-      title: (
-        <>
-          <IssueRef repo={item.repo} number={item.number} /> did not move
-        </>
-      ),
-      detail:
-        beside === undefined
-          ? "The issues around the place you chose changed before it was saved."
-          : notSavedBeside(beside),
-      key: aboutIssue(item),
-    })
+  /** Says that `picked`, the issue the member picked up, did not move, and why. */
+  const didNotMove = (picked: PickedIssue, why: NotSent) => {
+    const issue = identityKey(data?.org ?? org, picked)
+    placeFailed(issue, moveToast({ ...didNotMoveNotice(picked, why), key: aboutIssue(issue) }))
+  }
 
   const place = useMutation({
     // One at a time with the board's writes, in the order the member made them: a placement can
     // name an issue that the one before it put in the backlog, and a later move of the same issue
     // must land last.
-    ...placeWrites(queryClient, org, placeIssue),
+    ...placeWrites(
+      queryClient,
+      org,
+      placeIssue,
+      { board: fetchBoard, plan: fetchPlan },
+      failedNotices,
+    ),
     onSuccess: (result, { shown, placement }) => {
-      failedNotices.get(placement.key)?.()
-      failedNotices.delete(placement.key)
       // Every plan and board of the organization shares the one order.
       storePlan(queryClient, org, result)
       if (shown.plan !== null) return
@@ -335,216 +322,156 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         tone: "success",
         title: (
           <>
-            Added <IssueRef repo={shown.repo} number={shown.number} /> to the backlog
+            Added <IssueRef repo={shown.repo} number={shown.number} /> to{" "}
+            {listName(shownPlan()?.sprints ?? [], placement.toSprint)}
           </>
         ),
         detail: shown.title,
-        key: aboutIssue(shown),
+        key: aboutIssue(identityKey(org, shown)),
       })
     },
     // The issue goes back to where the plan has it, as it leaves the queue the page shows.
     onError: (error, write) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
-      const { shown } = write
-      const again = retryPlacement(write, orgQueue(queryClient, org).created)
-      if (error instanceof NeighbourNotSaved) {
-        didNotMove(shown, error)
-        return
-      }
-      // A settings save took the issue's repository off the board, or someone deleted the board,
-      // after the member placed it.
-      if (
-        error instanceof RequestFailed &&
-        (error.code === "off_board" || error.code === "board_not_found")
-      ) {
-        const adding = shown.plan === null
-        placeFailed(shown, {
-          tone: "warning",
-          title: adding
-            ? "The board changed before the issue could be added"
-            : "The board changed before the move could be saved",
-          detail: `${error.code === "off_board" ? sentence(error.message) : "Someone deleted this board meanwhile."} ${shown.repo}#${shown.number} ${adding ? "was not added to the backlog" : "did not move"}.`,
-          key: aboutIssue(shown),
-        })
-        return
-      }
-      // Someone closed the issue after the plan listed it, and a plan places only open issues.
-      if (error instanceof RequestFailed && error.code === "issue_closed") {
-        placeFailed(shown, {
-          tone: "warning",
-          title: (
-            <>
-              <IssueRef repo={shown.repo} number={shown.number} /> is closed
-            </>
-          ),
-          detail: `It was closed after the plan listed it, so it ${shown.plan === null ? "was not added to the backlog" : "did not move"}.`,
-          key: aboutIssue(shown),
-        })
-        return
-      }
-      // The same placement would answer 409 again, as with two neighbours that share a rank, so
-      // the plan reads itself again, once no write is on its way, and the member places the issue
-      // anew.
-      if (error instanceof RequestFailed && error.code === "plan_changed") {
-        const adding = shown.plan === null
-        placeFailed(shown, {
-          tone: "warning",
-          title: adding
-            ? "The plan changed before the issue could be added"
-            : "The plan changed before the move could be saved",
-          detail: `${shown.repo}#${shown.number} ${adding ? "was not added to the backlog" : "did not move"}. The plan reads itself again to show it as it is now.`,
-          key: aboutIssue(shown),
-        })
-        return
-      }
-      const name = <IssueRef repo={shown.repo} number={shown.number} />
-      placeFailed(shown, {
-        tone: "error",
-        title:
-          shown.plan === null ? (
-            <>Could not add {name} to the backlog</>
-          ) : (
-            <>Could not move {name}</>
-          ),
-        detail: error.message,
-        key: aboutIssue(shown),
-        action: { label: "Retry", run: () => sendPlacement(again) },
-      })
+      const queue = orgQueue(queryClient, org)
+      const told = placementFailedNotice(
+        placementOutcome({ write, error }, queue),
+        shownPlan()?.sprints ?? [],
+        sprintNow(queryClient, org),
+        // The plan read itself again before the write ended, and may show it saved.
+        queryClient.getQueryData<ShownPlan>(planQueryKey(org, write.board)),
+      )
+      if (told === undefined) return
+      const { retry, ...notice } = told
+      const issue = placedIssue(write)
+      placeFailed(
+        issue,
+        {
+          ...moveToast({ ...notice, key: aboutIssue(issue) }),
+          ...(retry === undefined
+            ? {}
+            : { action: { label: "Retry", run: () => retryPlacementNow(retry, write) } }),
+        },
+        { write, error },
+      )
     },
   })
 
   const estimate = useMutation({
     // In the one queue with the board's moves and the page's placements: an estimate of a New
     // issue puts it in the backlog, and a placement beside it may follow.
-    ...pointsWrites(org, setPoints),
+    ...pointsWrites(queryClient, org, setPoints, { board: fetchBoard, plan: fetchPlan }, estimates),
     onSuccess: (result, write) => {
-      const failure = failedEstimates.get(write.key)
-      failure?.savedSince.push(write)
-      failure?.dismiss()
-      failedEstimates.delete(write.key)
       storePlan(queryClient, org, result)
-      // A later estimate of the same issue on its way decides its points, and says how it went.
-      if (!estimatedAgain(write, pendingWrites(queryClient, org))) tellEstimate(write, "saved")
-      if (!write.fromNew || result.plan?.points == null) return
-      toast({
-        tone: "success",
-        title: (
-          <>
-            Added <IssueRef repo={write.repo} number={write.number} /> to the backlog
-          </>
-        ),
-        detail: `Estimated at ${pointsLabel(result.plan.points)}.`,
-        key: aboutIssue(write),
-      })
+      estimates.saved(write, pendingWrites(queryClient, org))
+      const saved = estimateSavedNotice(write, result.plan)
+      if (saved === undefined) return
+      toast(moveToast({ ...saved, key: aboutIssue(identityKey(write.org, write)) }))
     },
-    // The issue shows its estimate as the plan has it, as the write leaves the queue.
+    // The issue shows its estimate as the plan has it, as the write leaves the queue. None offers
+    // Retry: the server refuses a refused one again, and one that may have been saved would undo
+    // another member's estimate since, so the plan reads itself again and shows the issue's points.
     onError: (error, write) => {
       // A later estimate of the same issue decides its points, and tells how that went.
-      if (estimatedAgain(write, pendingWrites(queryClient, org))) return
-      tellEstimate(write, "failed")
+      // The boards and plans read themselves again before the write ended, and may show it saved.
+      const newest = orgReads(queryClient, org).known.get(identityOf(write))
+      const outcome = estimates.failed(write, error, pendingWrites(queryClient, org), newest)
+      if (outcome === undefined) return
+      const unknown = outcome === "unknown"
       const name = <IssueRef repo={write.repo} number={write.number} />
       // The server refused it, as for an archived or renamed repository, and would again.
-      const refused = error instanceof RequestFailed && error.status < 500
       const stays =
         write.fromNew && write.points !== null ? "It stays New." : "It keeps the estimate it had."
-      const failure: FailedEstimate = { savedSince: [], dismiss: () => {} }
-      failure.dismiss = toast({
-        tone: refused ? "warning" : "error",
-        title: <>Could not save the estimate of {name}</>,
-        detail: `${sentence(error.message)} ${stays}`,
-        key: `${aboutIssue(write)}:points`,
-        ...(refused
-          ? {}
+      const shown = { dismiss: () => {} }
+      shown.dismiss = toast({
+        tone: "warning",
+        ...(unknown
+          ? {
+              title: <>Could not confirm the estimate of {name}</>,
+              detail: `${sentence(error.message)} Refreshing the plan…`,
+            }
           : {
-              action: { label: "Retry", run: () => retryWhenSaved(write, failure) },
+              title: <>Could not save the estimate of {name}</>,
+              detail: `${sentence(error.message)} ${stays}`,
             }),
+        key: `${aboutIssue(identityKey(write.org, write))}:points`,
+        onDismiss: () => estimates.gone(write, shown.dismiss),
       })
-      failedEstimates.set(write.key, failure)
+      estimates.shown(write, shown.dismiss)
     },
   })
 
+  const today = localDay(now)
+  const sprintPage = useSprintWrites(org, boardId, {
+    read: plan.data,
+    plan: data,
+    lists,
+    changing: queue.changing,
+    today,
+    offlineNotice,
+  })
+
+  /** New sprint where the page has no backlog to show it in, below an empty state's words. */
+  const newSprint = (look: string) => (
+    <NewSprintButton
+      openSprints={data?.sprints.length ?? 0}
+      onAdd={sprintPage.actions.add}
+      className={`${look} mt-6`}
+    />
+  )
+
   /**
-   * Queues an estimate behind the organization's other writes; every board and plan shows it at
-   * once, and a New issue moves to the bottom of the backlog. Retry names its issue, so it goes
-   * whether or not the plan lists it, and the server decides. Its notices tell how it went, and
-   * the issue's preview says so to a screen reader.
+   * Sets the estimate of `picked`, the issue whose preview's picker the member opened, queued
+   * behind the organization's other writes; every board and plan shows it at once, and a New issue
+   * moves to the bottom of the backlog, where the page shows it landed. Its notices tell how it
+   * went, and the issue's preview says so to a screen reader. Nothing goes, and a notice says so,
+   * when the plan no longer lists that issue under its key (`pickedAs`), as once another issue took
+   * its name while the picker was open.
    */
-  const sendEstimate = (made: IssueEstimate) => {
+  const estimateItem = (picked: PlanItem, points: number | null) => {
+    const shown = shownPlan()
+    if (shown === undefined) return
+    const item = pickedAs(shown, picked)
+    if (item === undefined) {
+      const issue = identityKey(data?.org ?? org, picked)
+      toast(
+        moveToast({
+          ...notEstimatedNotice(picked, missedAs(shown, picked)),
+          key: `${aboutIssue(issue)}:points`,
+        }),
+      )
+      return
+    }
+    if (item.plan === null && points !== null) setLanded(item.key)
+    const made = itemEstimate(data?.org ?? org, item, points)
     if (!navigator.onLine) {
       offlineNotice(
         `The estimate of ${made.repo}#${made.number} is saved once you are back online.`,
       )
     }
-    tellEstimate(made, "saving")
+    estimates.saving(made)
     estimate.mutate(madeEstimate(made))
-  }
-
-  /**
-   * Retry of a failed estimate. It goes only once no write of the organization is pending, so
-   * whether it puts the issue in the backlog comes from how the pages show the issue once the
-   * writes before it ended (`retryEstimate`); until then its notice says so and offers it again,
-   * and a later estimate of the issue that the server stores takes that notice back too. It sends
-   * nothing once such an estimate was saved, which it would undo, and says so.
-   */
-  const retryWhenSaved = (write: PointsWrite, failure: FailedEstimate) =>
-    undoWhenSaved(
-      queryClient,
-      org,
-      () => {
-        const shown = shownIssue(orgViews(queryClient, org), write.key)
-        const again = retryEstimate(write, shown, failure.savedSince)
-        if (!(again instanceof EstimateOvertaken)) {
-          sendEstimate(again)
-          return
-        }
-        const { points } = again.later
-        toast({
-          tone: "info",
-          title: (
-            <>
-              <IssueRef repo={write.repo} number={write.number} /> keeps its later estimate
-            </>
-          ),
-          detail: `${points === null ? "Its estimate was cleared" : `${pointsLabel(points)} was saved`} after this one failed, so Retry sent nothing.`,
-          key: `${aboutIssue(write)}:points`,
-        })
-      },
-      (again) => {
-        const online = navigator.onLine
-        failure.dismiss = toast({
-          tone: "info",
-          title: online ? "The plan is still being saved" : "You are offline",
-          detail: online
-            ? "Try again once it is saved."
-            : "Retry works once you are back online and the plan is saved.",
-          key: `${aboutIssue(write)}:points`,
-          action: { label: "Retry", run: again },
-        })
-        failedEstimates.set(write.key, failure)
-      },
-    )
-
-  /** Sets the estimate of an issue the plan shows, from its preview. */
-  const estimateItem = (item: PlanItem, points: number | null) => {
-    // A New issue it plans shows where it went in the backlog.
-    if (item.plan === null && points !== null) setLanded(item.key)
-    sendEstimate(itemEstimate(data?.org ?? org, item, points))
   }
 
   /** The plan as the page shows it now, with every write of the organization on its way. */
   const shownPlan = () => orgViews(queryClient, org).plans.get(boardId)
 
   /**
-   * A placement of an issue the plan shows, from a drop, its row's menu, or its preview. False when
-   * it did not start, as when the issues around the place changed, which a notice says.
+   * A placement of `picked`, an issue the plan shows, from a drop, its row's menu, or its preview.
+   * False when it did not start, as when the plan no longer lists the issue under the key it had
+   * when the member picked it up, or the issues around the place changed, which a notice says.
    */
-  const startPlace = (placement: Placement) => {
+  const startPlace = (placement: Placement, picked: PickedIssue) => {
     const shown = shownPlan()
-    const made = shown === undefined ? undefined : planPlacement(shown, placement)
+    if (shown === undefined) return false
+    if (pickedAs(shown, picked) === undefined) {
+      didNotMove(picked, missedAs(shown, picked))
+      return false
+    }
+    const made = planPlacement(shown, placement, picked)
     if (made === undefined) {
-      const item = shown?.items.find((each) => each.key === placement.key)
-      if (item !== undefined) didNotMove(item)
+      didNotMove(picked, "around")
       return false
     }
     sendPlacement(made)
@@ -556,26 +483,47 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
    * can, and a refusal puts the issue back. Retry names its issue, so it goes whether or not the
    * plan lists it, and the server decides.
    */
-  const sendPlacement = (made: IssuePlacement) => {
+  const sendPlacement = (made: IssuePlacement, origin: PlaceOrigin = "plan") => {
     const { repo, number } = made.shown
     if (!navigator.onLine) {
       offlineNotice(`${repo}#${number} takes its place in the plan once you are back online.`)
     }
-    place.mutate(madePlacement(made, writesAhead(queryClient, org)))
+    const write = madePlacement(made, writesAhead(queryClient, org), origin)
+    // As it goes, it closes the issue's earlier notice and Retry (`placeWrites`).
+    place.mutate(write)
   }
 
   /**
-   * Puts an issue at an end of the backlog, from its menu or its preview. Focus that was on its
-   * row follows it within the backlog; out of New, it goes to the next New issue, so triage
-   * goes on from there.
+   * Retry of the failed placement `failed`, which sends nothing once its notice is gone, as when
+   * the member placed its issue again since (`failedNotices`), or once a sprint it names is gone or
+   * going.
    */
-  const placeAt = (item: PlanItem, end: BacklogEnd) => {
+  const retryPlacementNow = (retry: IssuePlacement, failed: PlaceWrite) => {
+    if (failedNotices.retries(failed) === undefined) return
+    const withheld = retryWithheld(retry, sprintNow(queryClient, org))
+    if (withheld !== undefined) {
+      const issue = placedIssue(retry)
+      placeFailed(
+        issue,
+        moveToast({ ...retryWithheldNotice(retry, withheld), key: aboutIssue(issue) }),
+      )
+      return
+    }
+    sendPlacement(retry, "retry")
+  }
+
+  /**
+   * Puts an issue at an end of a list, `toSprint`'s or the backlog's, from its menu or its
+   * preview. Focus that was on its row follows it; out of New, it goes to the next New issue, so
+   * triage goes on from there.
+   */
+  const placeIn = (item: ShownCard, toSprint: number | null, end: BacklogEnd) => {
     const shown = shownPlan()
-    if (shown === undefined) return
+    if (shown === undefined || !isAnswered(item)) return
     const { fresh } = planLists(shown)
     const hadFocus = rowOf(item.key)?.contains(document.activeElement) === true
     const freshIndex = fresh.findIndex((other) => other.key === item.key)
-    if (!startPlace({ key: item.key, target: { _tag: "End", end } })) return
+    if (!startPlace({ key: item.key, toSprint, target: { _tag: "End", end } }, item)) return
     setLanded(item.key)
     if (freshIndex !== -1) {
       // Before the row leaves New, so focus never drops to the page.
@@ -583,7 +531,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       const nextNew = fresh.filter((other) => other.key !== item.key)
       const nextFocus = nextNew[Math.min(freshIndex, nextNew.length - 1)]
       if (nextFocus !== undefined) focusRow(nextFocus.key)
-      else document.getElementById(`plan-${SECTION_IDS.fresh}-heading`)?.focus()
+      else document.getElementById(`plan-${planSectionId("fresh")}-heading`)?.focus()
       return
     }
     requestAnimationFrame(() => {
@@ -592,12 +540,21 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     })
   }
 
+  /**
+   * Moves `picked`, the issue the preview's Sprint picker was opened on, to `sprint`, or the
+   * backlog for null, at the end the issue as the plan shows it now takes (`pickerEnd`).
+   */
+  const pickSprint = (picked: PlanItem, sprint: number | null) => {
+    const shown = shownPlan()
+    if (shown !== undefined) placeIn(picked, sprint, pickerEnd(shown, picked, sprint))
+  }
+
   const preview = useIssuePreview({
     find: (ref) =>
       data === undefined || lists === undefined ? undefined : findPlanPreview(data.org, lists, ref),
     fresh: plan.isFetchedAfterMount && plan.isSuccess,
     missing: (ref) => (data === undefined ? null : planPreviewMiss(data, ref)),
-    homeSection: (previewed) => SECTION_IDS[previewed.list],
+    homeSection: (previewed) => planSectionId(previewed.list),
     render: (previewed, controls) =>
       data !== undefined &&
       lists !== undefined && (
@@ -612,13 +569,16 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           board={data.board}
           columns={data.columns}
           viewerCanArrange={data.viewerCanArrange}
-          onAddToBacklog={(item) => placeAt(item, "bottom")}
+          sprints={lists === undefined ? [] : sprintLists(lists).map((each) => each.sprint)}
+          today={today}
+          onPlaceIn={placeIn}
+          onPickSprint={pickSprint}
           onEstimate={estimateItem}
           estimating={queued.some(
-            (write) => write._tag === "Points" && write.key === previewed.item.key,
+            (write) => write._tag === "Points" && sameIssue(write, previewed.item),
           )}
           estimateSaid={estimateSaid(
-            news.get(previewed.item.key),
+            news.get(identityKey(data.org, previewed.item)),
             previewed.item.plan?.points ?? null,
           )}
           onCommented={(key) => storeComment(queryClient, org, key)}
@@ -637,13 +597,13 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const latestActions = useRef<RowActions | null>(null)
   latestActions.current = {
     preview: preview.open,
-    placeAt,
+    placeIn,
     copyLink: (item) => copyIssueLink(toast, item.url, "issue"),
   }
   const actions = useMemo<RowActions>(
     () => ({
       preview: (ref, link) => latestActions.current?.preview(ref, link),
-      placeAt: (item, end) => latestActions.current?.placeAt(item, end),
+      placeIn: (item, toSprint, end) => latestActions.current?.placeIn(item, toSprint, end),
       copyLink: (item) => latestActions.current?.copyLink(item),
     }),
     [],
@@ -669,6 +629,18 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const orgTitle =
     orgs.data?.find((candidate) => candidate.name.toLowerCase() === org.toLowerCase())?.fullName ||
     org
+  // The board's sprints, with their menus, whatever else the page shows instead of its lists, so a
+  // member can always manage what keeps the board from being deleted.
+  const boardSprints = lists !== undefined && data !== undefined && (
+    <BoardSprints
+      sprints={sprintLists(lists)}
+      activeSprint={lists.active?.sprint ?? null}
+      today={today}
+      arrangeable={data.viewerCanArrange}
+      saving={sprintPage.saving}
+      actions={sprintPage.actions}
+    />
+  )
   const failures = data?.failedRepos ?? []
   const failureId = failures.map((failure) => `${failure.repo}:${failure.message}`).join("|")
   const allFailed =
@@ -780,47 +752,63 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
               <PlanSkeleton />
             )
           ) : allFailed ? (
-            <ErrorNotice
-              title={
-                failures.length === 1
-                  ? `Could not load ${failures[0]?.repo}`
-                  : "Could not load any of the repositories"
-              }
-              onRetry={refresh}
-              retrying={plan.isFetching}
-            >
-              <FailedRepos failures={failures} named={failures.length === 1} />
-            </ErrorNotice>
-          ) : data.board.repos.length === 0 ? (
-            data.board.unreadableRepos > 0 ? (
-              <EmptyBoard title="You cannot read this board's repositories">
-                {data.board.name} shows{" "}
-                {data.board.unreadableRepos === 1
-                  ? "1 repository"
-                  : `${data.board.unreadableRepos} repositories`}{" "}
-                that your Forgejo account cannot read.
-              </EmptyBoard>
-            ) : (
-              <EmptyBoard
-                title="This board has no repositories yet"
-                action={
-                  data.viewerCanArrange && (
-                    <Link
-                      href={boardViewHref("board", org, boardId)}
-                      className={`${buttonClass.primary} mt-6`}
-                    >
-                      Open the board
-                    </Link>
-                  )
+            <>
+              <ErrorNotice
+                title={
+                  failures.length === 1
+                    ? `Could not load ${failures[0]?.repo}`
+                    : "Could not load any of the repositories"
                 }
+                onRetry={refresh}
+                retrying={plan.isFetching}
               >
-                {data.viewerCanArrange
-                  ? `Choose the repositories of ${data.board.name} on the board. Its plan shows their open issues.`
-                  : `A member of ${orgTitle} can choose its repositories.`}
-              </EmptyBoard>
-            )
-          ) : data.items.length === 0 ? (
-            <EmptyBoard title="No open issues to plan">
+                <FailedRepos failures={failures} named={failures.length === 1} />
+              </ErrorNotice>
+              {data.viewerCanArrange && (
+                <div className="flex justify-center">{newSprint(buttonClass.secondary)}</div>
+              )}
+              <div className="mt-6">{boardSprints}</div>
+            </>
+          ) : data.board.repos.length === 0 ? (
+            <>
+              {data.board.unreadableRepos > 0 ? (
+                <EmptyBoard
+                  title="You cannot read this board's repositories"
+                  action={data.viewerCanArrange && newSprint(buttonClass.secondary)}
+                >
+                  {data.board.name} shows{" "}
+                  {data.board.unreadableRepos === 1
+                    ? "1 repository"
+                    : `${data.board.unreadableRepos} repositories`}{" "}
+                  that your Forgejo account cannot read.
+                </EmptyBoard>
+              ) : (
+                <EmptyBoard
+                  title="This board has no repositories yet"
+                  action={
+                    data.viewerCanArrange && (
+                      <Link
+                        id={OPEN_BOARD_LINK}
+                        href={boardViewHref("board", org, boardId)}
+                        className={`${buttonClass.primary} mt-6`}
+                      >
+                        Open the board
+                      </Link>
+                    )
+                  }
+                >
+                  {data.viewerCanArrange
+                    ? `Choose the repositories of ${data.board.name} on the board. Its plan shows their open issues.`
+                    : `A member of ${orgTitle} can choose its repositories.`}
+                </EmptyBoard>
+              )}
+              {boardSprints}
+            </>
+          ) : data.items.length === 0 && data.sprints.length === 0 ? (
+            <EmptyBoard
+              title="No open issues to plan"
+              action={data.viewerCanArrange && newSprint(buttonClass.secondary)}
+            >
               When someone opens an issue in one of the board's repositories, it shows up here as
               New.
             </EmptyBoard>
@@ -828,10 +816,13 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
             <PlanSections
               plan={data}
               lists={lists}
+              today={today}
               saving={saving}
+              sprintsSaving={sprintPage.saving}
               landed={landed}
               selectedKey={selectedKey}
               actions={actions}
+              sprintActions={sprintPage.actions}
               onPlace={startPlace}
               onDragChange={(isDragging) => {
                 setDragging(isDragging)
@@ -841,6 +832,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           )}
         </div>
         {preview.panel}
+        {sprintPage.dialogs}
         <ShortcutsDialog
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}

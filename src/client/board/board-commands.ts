@@ -1,12 +1,18 @@
-import type { BoardCard } from "../../shared/api.ts"
 import type { PaletteItem } from "../palette/item.ts"
 import type { GroupSpec } from "../palette/rank.ts"
-import { type BoardFilters, filterChoices, ME, NONE, toggled } from "./board-view.ts"
+import {
+  type BoardFilters,
+  filterChoices,
+  ME,
+  NONE,
+  type ShownCard,
+  toggled,
+} from "./board-view.ts"
 
 /** What the board's commands in the command menu read and do; the N, M, R, and / keys do the same. */
 export type BoardCommandsInput = {
   readonly filtersShown: boolean
-  readonly cards: ReadonlyArray<BoardCard>
+  readonly cards: ReadonlyArray<ShownCard>
   readonly filters: BoardFilters
   /** The column a new issue goes to, or null when the viewer cannot add one. */
   readonly newIssueColumn: string | null

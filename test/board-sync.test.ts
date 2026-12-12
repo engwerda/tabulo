@@ -10,6 +10,7 @@ import {
   storeBoardCard,
   storeComment,
   storePlan,
+  storeSprintDeleted,
   syncBoardsWithWrites,
   undoWhenSaved,
 } from "../src/client/board/board-sync.ts"
@@ -19,9 +20,12 @@ import {
   boardWriteKey,
   type CardMove,
   columnCards,
+  isAnswered,
   replaceCard,
+  type ShownBoard,
+  type ShownCard,
 } from "../src/client/board/board-view.ts"
-import { project } from "../src/client/board/projection.ts"
+import { overlappingReads, project } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type CreateWrite,
@@ -29,6 +33,8 @@ import {
   type MoveWrite,
   madeCreate,
   madeMove,
+  NOTHING_AHEAD,
+  type OrgQueue,
   type OrgWrite,
   type PlaceWrite,
   type PointsWrite,
@@ -52,6 +58,7 @@ import type {
   Plan,
   PlanItem,
 } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const deferred = <A>() => {
@@ -217,6 +224,7 @@ describe("board writes", () => {
 const issue = (number: number, rank: string | null): BoardCard => ({
   key: `acme/api#${number}`,
   repo: "api",
+  repoId: testRepoId("api"),
   number,
   title: `Issue ${number}`,
   url: "",
@@ -230,7 +238,10 @@ const issue = (number: number, rank: string | null): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: null,
   column: "todo",
-  plan: rank === null ? null : { rank, sprint: null, points: null, epic: null },
+  plan:
+    rank === null
+      ? null
+      : { rank, sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
   readOnlyReason: null,
 })
 
@@ -259,6 +270,7 @@ const boardOf = (cards: ReadonlyArray<BoardCard>): Board => ({
   allColumns: [TODO, BLOCKED],
   cards,
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 })
 
 const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
@@ -270,9 +282,10 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   items,
   unlisted: {},
   failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
 })
 
-const rankIn = (cards: ReadonlyArray<BoardCard> | undefined, number: number) =>
+const rankIn = (cards: ReadonlyArray<ShownCard> | undefined, number: number) =>
   cards?.find((card) => card.number === number)?.plan?.rank
 
 describe("a confirmed write of the one order", () => {
@@ -318,7 +331,9 @@ describe("a confirmed write of the one order", () => {
 
     storePlan(queryClient, "Acme", {
       key: "acme/api#2",
-      plan: { rank: "a0V", sprint: null, points: null, epic: null },
+      repoId: testRepoId("api"),
+      number: 2,
+      plan: { rank: "a0V", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
     })
 
     const plan = queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
@@ -328,36 +343,79 @@ describe("a confirmed write of the one order", () => {
       rankIn(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards, 2),
     ).toBe("a0V")
   })
+
+  it("puts an answered plan on no card of its key that is another issue, of a repository renamed away since", () => {
+    const queryClient = new QueryClient()
+    // The board's read has the first api#2; the plan's has the issue of the repository that took
+    // the name since.
+    const first = issue(2, "a1")
+    const taken = { ...issue(2, null), repoId: testRepoId("next") }
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf([first]))
+    queryClient.setQueryData(planQueryKey("acme", "default"), planOf([taken]))
+    const answer = { key: "acme/api#2", repoId: taken.repoId, number: 2 }
+    const plan = { sprint: 4, points: null, epic: null, listChanges: 1, revision: 1 }
+
+    storePlan(queryClient, "acme", { ...answer, plan: { ...plan, rank: "a0V" } })
+    storeSprintDeleted(queryClient, "acme", 4, {
+      returned: [
+        { ...answer, plan: { ...plan, rank: "a0W", sprint: null, listChanges: 2, revision: 2 } },
+      ],
+    })
+
+    expect(
+      queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards[0]?.plan,
+    ).toEqual(first.plan)
+    expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.items[0]?.plan).toEqual(
+      {
+        ...plan,
+        rank: "a0W",
+        sprint: null,
+        listChanges: 2,
+        revision: 2,
+      },
+    )
+  })
 })
 
 /** A card move as the board makes it on `board`, which shows the writes `ahead` on their way. */
 const moveOn = (
-  board: Board,
+  board: ShownBoard,
   cardMove: CardMove,
   ahead: ReadonlyArray<OrgWrite> = [],
 ): MoveWrite => {
   const move = boardMove(board, cardMove)
   if (move === undefined) throw new Error(`no card ${cardMove.key}`)
   return madeMove(move, {
-    ahead: { writes: ahead, placedBy: viewsWith(board, ahead).placedBy },
+    ahead: { ...NOTHING_AHEAD, writes: ahead, placedBy: viewsWith(board, ahead).placedBy },
     origin: "board",
     madeAt: "2026-11-09T12:00:00Z",
   })
 }
 
-/** `board`, and what puts each card where it shows it, with `writes`, moves made on it, on their way. */
-const viewsWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+/** Whether `board` shows no new issue on its way, as a read shows none. */
+const isRead = (board: ShownBoard): board is Board => board.cards.every(isAnswered)
+
+/** `board` as read: `board` itself when it shows no new issue on its way. */
+const asRead = (board: ShownBoard): Board =>
+  isRead(board) ? board : { ...board, cards: board.cards.filter(isAnswered) }
+
+/**
+ * `board`, and what puts each card where it shows it, with `writes`, moves made on it, on their
+ * way.
+ */
+const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
   project(
     {
-      boards: new Map([[board.board.id, { data: board, readAt: 1 }]]),
+      boards: new Map([[board.board.id, { data: asRead(board), readAt: 1 }]]),
       plans: new Map(),
       saved: new Map(),
+      known: new Map(),
     },
     { ...NO_WRITES, pending: writes },
   )
 
 /** `board` as it shows with `writes`, moves made on it, on their way. */
-const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+const shownWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
   viewsWith(board, writes).boards.get(board.board.id) ?? board
 
 /** Reads for writes that never read a board or plan again. */
@@ -464,7 +522,7 @@ describe("a confirmed card move or new issue", () => {
     storeComment(queryClient, "acme", "acme/api#1")
 
     const shown = project(orgReads(queryClient, "acme"), NO_WRITES)
-    const comments = (items: ReadonlyArray<BoardCard> | undefined) =>
+    const comments = (items: ReadonlyArray<ShownCard> | undefined) =>
       items?.map((card) => `${card.number}: ${card.comments}`)
     expect(comments(shown.boards.get("default")?.cards)).toEqual(["1: 1", "2: 0"])
     expect(comments(shown.plans.get("default")?.items)).toEqual(["1: 1", "2: 0"])
@@ -490,7 +548,7 @@ const inColumn = (card: BoardCard, column: string): BoardCard => ({
 })
 
 describe("a move that Forgejo applied only in part", () => {
-  it("reads the boards and plans a page shows or a write was made on before a new issue queued behind it, past a write that starts meanwhile", async () => {
+  it("reads the boards and plans a page shows, a write was made on, or that list the card, before a new issue queued behind it, past a write that starts meanwhile", async () => {
     const queryClient = new QueryClient()
     syncBoardsWithWrites(queryClient)
     const cards = [
@@ -501,13 +559,15 @@ describe("a move that Forgejo applied only in part", () => {
     const board = fullBoard(cards)
     queryClient.setQueryData(boardQueryKey("acme", "default"), board)
     queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards.slice(1)))
-    // The Plan page shows the plan; a board no page shows and no write was made on stays cached.
+    // The Plan page shows the plan. No page shows the side board, which lists #57, nor the other,
+    // which does not, and no write was made on either.
     new QueryObserver(queryClient, {
       queryKey: planQueryKey("acme", "default"),
       queryFn: () => planOf(cards.slice(1)),
       staleTime: Number.POSITIVE_INFINITY,
     }).subscribe(() => {})
-    queryClient.setQueryData(boardQueryKey("acme", "other"), board)
+    queryClient.setQueryData(boardQueryKey("acme", "side"), board)
+    queryClient.setQueryData(boardQueryKey("acme", "other"), fullBoard(cards.slice(1)))
     // Forgejo added Blocked to #57, then refused to reopen it, so #57 stays in Done.
     const now = replaceCard(board, "acme/api#57", (card) => ({ ...card, labels: [BLOCKED_LABEL] }))
     const read = deferred<Board>()
@@ -576,9 +636,11 @@ describe("a move that Forgejo applied only in part", () => {
     saving.resolve()
     await saved
 
+    // The board the new issue was made on and the plan the page shows first, then the side board.
     expect(happened).toEqual([
       "read board acme default",
       "read plan acme default",
+      "read board acme side",
       "create in Status/Blocked",
     ])
     const stored = queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))
@@ -711,7 +773,9 @@ describe("a confirmed write", () => {
     storeBoardCard(queryClient, "acme", issue(1, "a3"))
     storePlan(queryClient, "acme", {
       key: "acme/api#2",
-      plan: { rank: "a0", sprint: null, points: null, epic: null },
+      repoId: testRepoId("api"),
+      number: 2,
+      plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
     })
 
     const { boards, plans } = orgReads(queryClient, "acme")
@@ -727,8 +791,61 @@ describe("what a write sends", () => {
     expectTypeOf(sentMove).parameters.toEqualTypeOf<[MoveWrite, ReadonlyMap<string, string>]>()
     expectTypeOf(sentCreate).parameters.toEqualTypeOf<[CreateWrite]>()
     expectTypeOf(sentPlacement).parameters.toEqualTypeOf<
-      [PlaceWrite, ReadonlyMap<string, string>]
+      [PlaceWrite, Pick<OrgQueue, "created" | "answers" | "failed" | "deletions">]
     >()
     expectTypeOf(sentEstimate).parameters.toEqualTypeOf<[PointsWrite]>()
+  })
+})
+
+describe("two reads on their way together that both list an issue", () => {
+  /** A board read and a plan read of `board` sent at 1 and 2 that both landed at 3. */
+  const overlapping = (
+    boards: ReadonlyArray<readonly [string, Board]>,
+    plans: ReadonlyArray<readonly [string, Plan]>,
+  ) =>
+    overlappingReads({
+      boards: new Map(boards.map(([id, data]) => [id, { data, readAt: 1, landedAt: 3 }])),
+      plans: new Map(plans.map(([id, data]) => [id, { data, readAt: 2, landedAt: 3 }])),
+      saved: new Map(),
+      known: new Map(),
+    })
+  const other = { ...SAVED, id: "other" }
+  const blocked = { ...issue(1, "a1"), column: "Status/Blocked" }
+
+  it("overlap when they say otherwise of what Forgejo decides", () => {
+    const closed = { ...issue(1, "a1"), state: "closed" as const, closedAt: "2026-11-02T00:00:00Z" }
+    expect(
+      overlapping([["default", boardOf([issue(1, "a1")])]], [["default", planOf([closed])]]),
+    ).toEqual([
+      {
+        key: "acme/api#1",
+        other: { kind: "board", board: "default" },
+        newest: { kind: "plan", board: "default" },
+      },
+    ])
+  })
+
+  it("overlap when a board and its own plan put it in other columns", () => {
+    expect(
+      overlapping([["default", boardOf([blocked])]], [["default", planOf([issue(1, "a1")])]]),
+    ).toHaveLength(1)
+  })
+
+  it("do not overlap when two boards put it in other columns, as each lays out its own", () => {
+    expect(
+      overlapping(
+        [["default", boardOf([blocked])]],
+        [["other", { ...planOf([issue(1, "a1")]), board: other }]],
+      ),
+    ).toEqual([])
+  })
+
+  it("do not overlap when they say the same", () => {
+    expect(
+      overlapping(
+        [["default", boardOf([issue(1, "a1")])]],
+        [["default", planOf([issue(1, "a1")])]],
+      ),
+    ).toEqual([])
   })
 })

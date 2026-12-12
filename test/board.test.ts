@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers"
+import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { CardPlan, Plan } from "../src/shared/api.ts"
+import { Board, type CardPlan, type Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import {
@@ -138,6 +139,7 @@ describe("GET /api/board", () => {
       {
         key: "acme/api#1",
         repo: "api",
+        repoId: expect.any(Number),
         number: 1,
         title: "Plain open issue",
         url: "https://forgejo.example/acme/api/issues/1",
@@ -157,6 +159,7 @@ describe("GET /api/board", () => {
       {
         key: "acme/api#2",
         repo: "api",
+        repoId: expect.any(Number),
         number: 2,
         title: "Retry failed webhooks",
         url: "https://forgejo.example/acme/api/issues/2",
@@ -187,6 +190,7 @@ describe("GET /api/board", () => {
       {
         key: "acme/web#9",
         repo: "web",
+        repoId: expect.any(Number),
         number: 9,
         title: "Dark mode toggle",
         url: "https://forgejo.example/acme/web/issues/9",
@@ -237,6 +241,7 @@ describe("GET /api/board", () => {
     const { forgejo, call, cookie, move } = await boardSession({ orgs: [org], maxPageSize: 2 })
     const tooManyPages = {
       error: "Too many Forgejo pages for one request; choose fewer repositories",
+      code: "page_budget_exhausted",
     }
 
     const board = await call("/api/board?org=acme", { headers: { cookie } })
@@ -384,6 +389,25 @@ describe("GET /api/board", () => {
     const board = (await response.json()) as BoardBody & { org: string }
     expect(board.org).toBe("acme")
     expect(board.cards.map((card) => card.key)).toContain("acme/web#9")
+  })
+
+  it("answers every card with its repository's id, and the client refuses a card without one", async () => {
+    const forgejo = createFakeForgejo({ orgs: [boardOrg()] })
+    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const cookie = await signIn(call, forgejo)
+
+    const response = await call("/api/board?org=acme", { headers: { cookie } })
+
+    const json = (await response.json()) as { readonly cards: ReadonlyArray<object> }
+    const board = Schema.decodeUnknownSync(Board)(json)
+    expect(board.cards.length).toBeGreaterThan(0)
+    const [first, ...rest] = json.cards
+    const { repoId: _, ...withoutId } = first as { readonly repoId: unknown }
+    for (const card of [withoutId, { ...first, repoId: null }]) {
+      expect(() => Schema.decodeUnknownSync(Board)({ ...json, cards: [card, ...rest] })).toThrow(
+        /repoId/,
+      )
+    }
   })
 
   it.each([
@@ -957,26 +981,34 @@ const placingPlans = (
   outcome: "fail" | "refuse",
   db: D1Database,
   meanwhile: () => Promise<unknown> = async () => {},
-): D1Database =>
-  new Proxy(db, {
+): D1Database => {
+  const placements = new WeakSet<object>()
+  return new Proxy(db, {
     get: (target, property) => {
       if (property === "prepare") {
-        return (sql: string) =>
-          sql.startsWith("INSERT INTO issue_plans")
-            ? {
-                bind: () => ({
-                  first: () =>
-                    outcome === "fail"
-                      ? Promise.reject(new Error("D1 is unavailable"))
-                      : meanwhile().then(() => null),
-                }),
-              }
-            : target.prepare(sql)
+        return (sql: string) => {
+          if (!sql.startsWith("INSERT INTO issue_plans")) return target.prepare(sql)
+          const placement = { bind: () => placement }
+          placements.add(placement)
+          return placement
+        }
+      }
+      if (property === "batch") {
+        // The placement's statement runs in a batch with the read of why it found no row, which
+        // reads D1 as the refusal left it.
+        return async (statements: Array<D1PreparedStatement>) => {
+          const [first, ...rest] = statements
+          if (first === undefined || !placements.has(first)) return target.batch(statements)
+          if (outcome === "fail") throw new Error("D1 is unavailable")
+          await meanwhile()
+          return [{ results: [] }, ...(rest.length === 0 ? [] : await target.batch(rest))]
+        }
       }
       const value: unknown = Reflect.get(target, property)
       return typeof value === "function" ? value.bind(target) : value
     },
   })
+}
 
 /** The keys of a column's cards in the order the board answers them. */
 const columnOrder = (body: BoardBody, column: string) =>
@@ -1059,6 +1091,8 @@ describe("card order", () => {
       sprint: null,
       points: null,
       epic: null,
+      listChanges: 0,
+      revision: 1,
     })
     expect(view.cards.find((card) => card.key === "acme/web#1")?.plan).toBeNull()
     expect(view.cards.some((card) => "rank" in card)).toBe(false)
@@ -1450,6 +1484,7 @@ describe("POST /api/board/issues", () => {
       card: {
         key: "acme/api#4",
         repo: "api",
+        repoId: expect.any(Number),
         number: 4,
         title: "Write the changelog",
         url: "https://forgejo.example/acme/api/issues/4",
@@ -1463,7 +1498,14 @@ describe("POST /api/board/issues", () => {
         updatedAt: "2026-11-07T09:00:00Z",
         closedAt: null,
         column: "todo",
-        plan: { rank: expect.any(String), sprint: null, points: null, epic: null },
+        plan: {
+          rank: expect.any(String),
+          sprint: null,
+          points: null,
+          epic: null,
+          listChanges: 0,
+          revision: 1,
+        },
         readOnlyReason: null,
       },
       orderSaved: true,

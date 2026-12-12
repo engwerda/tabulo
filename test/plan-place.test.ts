@@ -1,22 +1,31 @@
 import { env } from "cloudflare:workers"
+import { generateNKeysBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { PlaceIssueRequest, PlanItem } from "../src/shared/api.ts"
+import { MAX_FROM_LISTS, type PlaceIssueRequest, type PlanItem } from "../src/shared/api.ts"
 import { compareCardOrder } from "../src/shared/card-order.ts"
+import { PLAN_SQL } from "../src/worker/plan-store.ts"
 import type { FakeIssue } from "./fake-forgejo.ts"
 import { boardIssue, boardRepo } from "./fixtures.ts"
 import {
+  addSprint,
   backlogPlacement,
   clearPlanTables,
+  PLAN_REPO_IDS,
   plan,
   planOrg,
   saveDefault,
   session,
+  sprintPlacement,
+  stay,
   storedRows,
 } from "./plan-session.ts"
 
 beforeEach(clearPlanTables)
 
-type Placed = { key: string; plan: { rank: string; sprint: number | null; points: number | null } }
+type Placed = {
+  key: string
+  plan: { rank: string; sprint: number | null; points: number | null; listChanges: number }
+}
 
 /**
  * A placement's fields: between `afterKey` and `beforeKey` when it names either, otherwise at
@@ -55,7 +64,12 @@ const placing = async (issues: ReadonlyArray<FakeIssue> = []) => {
   ) =>
     context.post(
       "/api/plan/place",
-      { ...backlogPlacement(repo, number), ...placeOf(fields) },
+      {
+        ...backlogPlacement(repo, number),
+        // planOrg's repository, or the id Forgejo gave one a test added.
+        repoId: PLAN_REPO_IDS[repo] ?? context.forgejo.issue("acme", repo, number)?.repository.id,
+        ...placeOf(fields),
+      },
       cookie,
     )
   const placed = async (response: Response) => {
@@ -81,7 +95,16 @@ describe("POST /api/plan/place", () => {
 
     expect(answer).toEqual({
       key: "acme/api#1",
-      plan: { rank: expect.any(String), sprint: null, points: null, epic: null },
+      repoId: expect.any(Number),
+      number: 1,
+      plan: {
+        rank: expect.any(String),
+        sprint: null,
+        points: null,
+        epic: null,
+        listChanges: 0,
+        revision: 1,
+      },
     })
   })
 
@@ -167,7 +190,7 @@ describe("POST /api/plan/place", () => {
     expect(await backlog()).toHaveLength(4)
   })
 
-  it("answers plan_changed and changes nothing for a drop between neighbours of equal rank", async () => {
+  it("answers rank_tie and changes nothing for a drop between neighbours of equal rank", async () => {
     const { place, placed } = await placing()
     const first = await placed(await place("api", 1))
     await placed(await place("api", 2))
@@ -180,8 +203,12 @@ describe("POST /api/plan/place", () => {
     const above = await place("web", 9, { beforeKey: "acme/api#2" })
 
     expect(between.status).toBe(409)
-    expect(await between.json()).toMatchObject({ code: "plan_changed" })
+    expect(await between.json()).toEqual({
+      error: "Two issues where it was dropped share a place in the order",
+      code: "rank_tie",
+    })
     expect(above.status).toBe(409)
+    expect(await above.json()).toMatchObject({ code: "rank_tie" })
     expect(await storedRows()).toEqual(before)
   })
 
@@ -199,13 +226,34 @@ describe("POST /api/plan/place", () => {
     expect(await backlog()).toEqual(["acme/api#1", "acme/web#9", "acme/api#2"])
   })
 
+  const PLAN_CHANGED = {
+    status: 409,
+    body: { error: "The plan changed since it was loaded", code: "plan_changed" },
+  }
+  const NEIGHBOUR_MOVED = {
+    status: 409,
+    body: { error: "An issue it was dropped beside is no longer there", code: "neighbour_moved" },
+  }
+  const NO_SPRINT = {
+    status: 409,
+    body: { error: "There is no such sprint", code: "sprint_not_found" },
+  }
+
   it.each([
-    ["a fromSprint the issue is not in", "api", 1, { fromSprint: 3 }],
+    ["a stay the issue is not in", "api", 1, { from: [stay(3, 0)] }, PLAN_CHANGED],
+    [
+      "the issue's list at a count it does not have",
+      "api",
+      1,
+      { from: [stay(null, 1)] },
+      PLAN_CHANGED,
+    ],
     [
       "an afterKey of a New issue, which is not in the backlog",
       "api",
       2,
       { afterKey: "acme/web#9" },
+      NEIGHBOUR_MOVED,
     ],
     [
       "a beforeKey that sorts before afterKey",
@@ -215,9 +263,10 @@ describe("POST /api/plan/place", () => {
         afterKey: "acme/api#2",
         beforeKey: "acme/api#1",
       },
+      NEIGHBOUR_MOVED,
     ],
-    ["a toSprint, since no sprint exists", "web", 9, { toSprint: 1 }],
-  ])("answers plan_changed and changes nothing for %s", async (_, repo, number, fields) => {
+    ["a toSprint, since no sprint exists", "web", 9, { toSprint: 1 }, NO_SPRINT],
+  ])("answers and changes nothing for %s", async (_, repo, number, fields, refused) => {
     const { place, placed } = await placing()
     await placed(await place("api", 1))
     await placed(await place("api", 2))
@@ -225,11 +274,8 @@ describe("POST /api/plan/place", () => {
 
     const response = await place(repo, number, fields)
 
-    expect(response.status).toBe(409)
-    expect(await response.json()).toEqual({
-      error: "The plan changed since it was loaded",
-      code: "plan_changed",
-    })
+    expect(response.status).toBe(refused.status)
+    expect(await response.json()).toEqual(refused.body)
     expect(await storedRows()).toEqual(before)
   })
 
@@ -240,7 +286,8 @@ describe("POST /api/plan/place", () => {
   ])(
     "answers issue_closed and changes nothing for %s someone closed since",
     async (_, repo, number, fields) => {
-      // Round 16: Retry of a failed placement put an issue someone had closed meanwhile in the plan.
+      // Round 16: Retry of a failed placement put an issue someone had closed meanwhile in the
+      // plan.
       const { place, placed, forgejo } = await placing()
       await placed(await place("api", 1))
       await placed(await place("api", 2))
@@ -277,7 +324,7 @@ describe("POST /api/plan/place", () => {
     const response = await place("web", 9, { afterKey: "acme/api#1", beforeKey: "acme/api#2" })
 
     expect(response.status).toBe(409)
-    expect(await response.json()).toMatchObject({ code: "plan_changed" })
+    expect(await response.json()).toMatchObject({ code: "neighbour_moved" })
     expect(await storedRows()).toEqual(before)
   })
 
@@ -294,7 +341,7 @@ describe("POST /api/plan/place", () => {
     expect(await storedRows()).toEqual(before)
   })
 
-  it("answers plan_changed for a toSprint before reading the neighbours", async () => {
+  it("answers sprint_not_found for a toSprint before reading the neighbours", async () => {
     const org = planOrg()
     org.repos.push(
       boardRepo("flaky", {
@@ -313,7 +360,7 @@ describe("POST /api/plan/place", () => {
     })
 
     expect(response.status).toBe(409)
-    expect(await response.json()).toMatchObject({ code: "plan_changed" })
+    expect(await response.json()).toMatchObject({ code: "sprint_not_found" })
     expect(await storedRows()).toEqual(before)
   })
 
@@ -362,4 +409,464 @@ describe("POST /api/plan/place", () => {
     expect(response.status).toBe(status)
     expect(await storedRows()).toEqual(before)
   })
+
+  /** `count` stays of the backlog, at 0 to `count - 1` list changes. */
+  const backlogStays = (count: number) =>
+    Array.from({ length: count }, (_, listChanges) => stay(null, listChanges))
+
+  it.each([
+    ["no list", [], 400],
+    [`${MAX_FROM_LISTS} lists`, backlogStays(MAX_FROM_LISTS), 200],
+    [`${MAX_FROM_LISTS + 1} lists`, backlogStays(MAX_FROM_LISTS + 1), 400],
+    ["a negative count", [stay(null, -1)], 400],
+    ["a count that is not whole", [stay(null, 0.5)], 400],
+    ["a list twice", [stay(null, 0), stay(null, 0)], 200],
+  ] as const)("answers a placement that names %s with %i", async (_, from, status) => {
+    const { post } = await session()
+    const before = await storedRows()
+
+    const response = await post("/api/plan/place", sprintPlacement("api", 1, null, { from }))
+
+    expect(response.status).toBe(status)
+    if (status === 400) expect(await storedRows()).toEqual(before)
+  })
+
+  it("answers 400 to a placement that names the list it goes from as fromSprint, as before the counts", async () => {
+    const { post } = await session()
+    const { from: _, ...placement } = sprintPlacement("api", 1, null)
+    const before = await storedRows()
+
+    const response = await post("/api/plan/place", { ...placement, fromSprint: null })
+
+    expect(response.status).toBe(400)
+    expect(await storedRows()).toEqual(before)
+  })
 })
+
+describe("POST /api/plan/place of an issue whose repository's name another repository took", () => {
+  it("answers 409 issue_replaced and changes neither issue's plan", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
+    const { post, forgejo, cookies } = await session({ orgs: [org] })
+    const sprint = await addSprint(post)
+    const nextId = forgejo.issue("acme", "next", 9)?.repository.id
+    for (const [name, repoId] of [
+      ["web", PLAN_REPO_IDS.web],
+      ["next", nextId],
+    ] as const) {
+      const placement = sprintPlacement(name, 9, null, { repoId })
+      expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+    }
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const before = await storedRows()
+
+    // Ada moves the issue she saw as web#9, whose repository is now legacy.
+    const response = await post(
+      "/api/plan/place",
+      sprintPlacement("web", 9, sprint.id, { from: [stay(null, 1)] }),
+    )
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({
+      code: "issue_replaced",
+      error: "acme/web#9 is now another issue: its repository was renamed or replaced meanwhile",
+    })
+    expect(await storedRows()).toEqual(before)
+  })
+})
+
+describe("POST /api/plan/place into a sprint", () => {
+  /** A session with one planned sprint of the default board. */
+  const sprinting = async () => {
+    const context = await placing()
+    const sprint = await addSprint(context.post)
+    /** The keys of a list of the board's plan in order: a sprint's, or the backlog's for null. */
+    const list = async (id: number | null) => {
+      const answer = await plan(await context.get("/api/plan?org=acme&board=default"))
+      return answer.items
+        .filter((item: PlanItem) => item.plan !== null && item.plan.sprint === id)
+        .sort(compareCardOrder)
+        .map((item) => item.key)
+    }
+    const closeIssue = (repo: string, number: number, closedAt: string) =>
+      Object.assign(context.forgejo.issue("acme", repo, number) ?? {}, {
+        state: "closed",
+        closed_at: closedAt,
+        updated_at: closedAt,
+      })
+    return {
+      ...context,
+      sprint,
+      list,
+      closeIssue,
+      // Where an issue placed into the sprint from New is, and stays when it moves within it.
+      within: { from: [stay(sprint.id, 1)], toSprint: sprint.id },
+    }
+  }
+
+  it("puts an issue placed into a planned sprint in that sprint, apart from the backlog", async () => {
+    const { place, placed, sprint, list } = await sprinting()
+    await placed(await place("api", 2))
+
+    const answer = await placed(await place("api", 1, { toSprint: sprint.id }))
+
+    expect(answer.plan.sprint).toBe(sprint.id)
+    expect(await list(sprint.id)).toEqual(["acme/api#1"])
+    expect(await list(null)).toEqual(["acme/api#2"])
+  })
+
+  it("reorders an issue within its sprint, between its issues and at either end", async () => {
+    const { place, placed, sprint, list, within } = await sprinting()
+    await placed(await place("api", 1, { toSprint: sprint.id }))
+    await placed(await place("api", 2, { toSprint: sprint.id }))
+
+    await placed(await place("api", 1, { ...within, afterKey: "acme/api#2" }))
+    expect(await list(sprint.id)).toEqual(["acme/api#2", "acme/api#1"])
+
+    await placed(await place("web", 9, { toSprint: sprint.id, end: "top" }))
+    expect(await list(sprint.id)).toEqual(["acme/web#9", "acme/api#2", "acme/api#1"])
+
+    await placed(await place("web", 9, { ...within, end: "bottom" }))
+    expect(await list(sprint.id)).toEqual(["acme/api#2", "acme/api#1", "acme/web#9"])
+  })
+
+  it("counts each change of the issue's list in its answer, and no move within a list", async () => {
+    const { place, placed, sprint } = await sprinting()
+    const counts = []
+    counts.push((await placed(await place("api", 1))).plan)
+    counts.push((await placed(await place("api", 1, { toSprint: sprint.id }))).plan)
+    counts.push(
+      (
+        await placed(
+          await place("api", 1, { from: [stay(sprint.id, 1)], toSprint: sprint.id, end: "top" }),
+        )
+      ).plan,
+    )
+    counts.push((await placed(await place("api", 1, { from: [stay(sprint.id, 1)] }))).plan)
+
+    expect(counts.map(({ sprint, listChanges }) => [sprint, listChanges])).toEqual([
+      [null, 0],
+      [sprint.id, 1],
+      [sprint.id, 1],
+      [null, 2],
+    ])
+  })
+
+  it("answers plan_changed to a placement from the issue's list at the count it had before it left and came back", async () => {
+    const { place, placed, sprint } = await sprinting()
+    await placed(await place("api", 1, { toSprint: sprint.id }))
+    await placed(await place("api", 1, { from: [stay(sprint.id, 1)] }))
+    await placed(await place("api", 1, { from: [stay(null, 2)], toSprint: sprint.id }))
+    const before = await storedRows()
+
+    const stale = await place("api", 1, { from: [stay(sprint.id, 1)] })
+
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({ code: "plan_changed" })
+    expect(await storedRows()).toEqual(before)
+    // Any one of the stays it names that the issue is in places it.
+    const named = [stay(sprint.id, 1), stay(null, 2), stay(sprint.id, 3)]
+    expect((await placed(await place("api", 1, { from: named }))).plan).toMatchObject({
+      sprint: null,
+      listChanges: 4,
+    })
+  })
+
+  it("returns an issue from its sprint to the place in the backlog the drop names", async () => {
+    const { place, placed, sprint, list } = await sprinting()
+    await placed(await place("api", 2))
+    await placed(await place("web", 9))
+    await placed(await place("api", 1, { toSprint: sprint.id }))
+
+    await placed(
+      await place("api", 1, {
+        from: [stay(sprint.id, 1)],
+        afterKey: "acme/api#2",
+        beforeKey: "acme/web#9",
+      }),
+    )
+
+    expect(await list(null)).toEqual(["acme/api#2", "acme/api#1", "acme/web#9"])
+    expect(await list(sprint.id)).toEqual([])
+  })
+
+  it.each([
+    ["a sprint deleted since", "api", 1, {}, true, [409, "sprint_not_found"]],
+    [
+      "an issue of the sprint that the placement names in the backlog",
+      "api",
+      2,
+      {},
+      false,
+      [409, "plan_changed"],
+    ],
+    [
+      "a neighbour in the backlog, which is not in the sprint",
+      "web",
+      9,
+      { afterKey: "acme/api#1" },
+      false,
+      [409, "neighbour_moved"],
+    ],
+  ] as const)(
+    "answers and changes nothing for %s",
+    async (_, repo, number, fields, deleteFirst, [status, code]) => {
+      const { post, place, placed, sprint } = await sprinting()
+      await placed(await place("api", 1))
+      await placed(await place("api", 2, { toSprint: sprint.id }))
+      if (deleteFirst) {
+        const deleted = await post("/api/sprints/delete", {
+          org: "acme",
+          sprint: sprint.id,
+          version: 1,
+        })
+        expect(deleted.status).toBe(200)
+      }
+      const before = await storedRows()
+
+      const response = await place(repo, number, { toSprint: sprint.id, ...fields })
+
+      expect(response.status).toBe(status)
+      expect(await response.json()).toMatchObject({ code })
+      expect(await storedRows()).toEqual(before)
+    },
+  )
+
+  it("answers sprint_closed and changes nothing for a sprint that closed since", async () => {
+    const { place, placed, sprint } = await sprinting()
+    await placed(await place("api", 1))
+    await env.DB.prepare(
+      "UPDATE sprints SET state = 'closed', closed_at = 1, done_issues = 0, done_points = 0 WHERE id = ?1",
+    )
+      .bind(sprint.id)
+      .run()
+    const before = await storedRows()
+
+    const response = await place("api", 1, { toSprint: sprint.id })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: "The sprint is closed", code: "sprint_closed" })
+    expect(await storedRows()).toEqual(before)
+  })
+
+  it("answers sprint_full to a 201st issue of a sprint and still reorders its own", async () => {
+    const { place, placed, sprint, list, within } = await sprinting()
+    await placed(await place("api", 1, { toSprint: sprint.id }))
+    await placed(await place("api", 2, { toSprint: sprint.id }))
+    // 198 issues of a repository the board does not read fill the sprint, below the others.
+    await env.DB.batch(
+      generateNKeysBetween(null, "a0", 198).map((rank, index) =>
+        env.DB.prepare(
+          `INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+           VALUES ('acme', 999999, ?1, ?2, ?3, 0, 'ada')`,
+        ).bind(index + 1, rank, sprint.id),
+      ),
+    )
+    const before = await storedRows()
+
+    const full = await place("web", 9, { toSprint: sprint.id })
+
+    expect(full.status).toBe(400)
+    expect(await full.json()).toEqual({
+      error: "A sprint holds at most 200 issues",
+      code: "sprint_full",
+    })
+    expect(await storedRows()).toEqual(before)
+    await placed(await place("api", 1, { ...within, afterKey: "acme/api#2" }))
+    expect(await list(sprint.id)).toEqual(["acme/api#2", "acme/api#1"])
+  })
+
+  it("tells a full sprint by the plan its write found, though someone frees a place right after", async () => {
+    // D1 for the Worker, which lets an issue of the sprint go back to the backlog once the first
+    // placement statement has run: alone, or in a batch with what runs after it.
+    let free: (() => Promise<unknown>) | undefined
+    const freeOnce = async () => {
+      const freeing = free
+      free = undefined
+      await freeing?.()
+    }
+    const placing = new WeakSet<object>()
+    const db = new Proxy(env.DB, {
+      get(target, property) {
+        if (property === "prepare") {
+          return (sql: string) => {
+            const statement = target.prepare(sql)
+            if (sql !== PLAN_SQL["plan-place"]) return statement
+            const bind = statement.bind.bind(statement)
+            statement.bind = (...values: Array<unknown>) => {
+              const bound = bind(...values)
+              const first = bound.first.bind(bound)
+              bound.first = (async () => {
+                const row = await first()
+                await freeOnce()
+                return row
+              }) as typeof bound.first
+              placing.add(bound)
+              return bound
+            }
+            return statement
+          }
+        }
+        if (property === "batch") {
+          return async (statements: Array<D1PreparedStatement>) => {
+            const results = await target.batch(statements)
+            if (statements.some((statement) => placing.has(statement))) await freeOnce()
+            return results
+          }
+        }
+        const value = Reflect.get(target, property)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    const { post } = await session({}, { DB: db })
+    const sprint = await addSprint(post)
+    await env.DB.batch(
+      generateNKeysBetween(null, "a0", 200).map((rank, index) =>
+        env.DB.prepare(
+          `INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+           VALUES ('acme', 999999, ?1, ?2, ?3, 0, 'ada')`,
+        ).bind(index + 1, rank, sprint.id),
+      ),
+    )
+    free = () =>
+      env.DB.prepare(
+        "UPDATE issue_plans SET sprint_id = NULL WHERE repo_id = 999999 AND number = 1",
+      ).run()
+
+    const full = await post("/api/plan/place", sprintPlacement("web", 9, sprint.id))
+
+    expect(free).toBeUndefined()
+    expect(full.status).toBe(400)
+    expect(await full.json()).toMatchObject({ code: "sprint_full" })
+  })
+
+  it("answers 400 and changes nothing for an issue of a repository a stored sprint's board does not list", async () => {
+    const { post, place } = await sprinting()
+    const apiOnly = await addBoard(post, ["api"])
+    const sprint = await addSprint(post, { board: apiOnly, name: "API sprint" })
+    const before = await storedRows()
+
+    // The unchanged default board, which the placement names, reads acme/web; the sprint's board
+    // does not.
+    const response = await place("web", 9, { toSprint: sprint.id })
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      error: "API sprint takes only issues of its board's repositories, which leave out web",
+    })
+    expect(await storedRows()).toEqual(before)
+  })
+
+  it("answers 400 and changes nothing for an issue of a repository the unchanged default board does not list", async () => {
+    // The unchanged default board of an organization with more than 20 repositories lists none.
+    const org = planOrg()
+    org.repos.push(...Array.from({ length: 18 }, (_, index) => boardRepo(`extra${index}`)))
+    const { post } = await session({ orgs: [org] })
+    const sprint = await addSprint(post)
+    const apiOnly = await addBoard(post, ["api"])
+    const before = await storedRows()
+
+    const response = await post("/api/plan/place", {
+      ...sprintPlacement("api", 1, sprint.id),
+      board: apiOnly,
+    })
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      error: "Sprint 1 takes only issues of its board's repositories, which leave out api",
+    })
+    expect(await storedRows()).toEqual(before)
+  })
+
+  it("takes a neighbour in the sprint closed within the Done window, and not one closed before", async () => {
+    const { place, placed, sprint, list, within, closeIssue } = await sprinting()
+    await placed(await place("api", 1, { toSprint: sprint.id }))
+    await placed(await place("api", 2, { toSprint: sprint.id }))
+    closeIssue("api", 1, "2026-11-06T09:00:00Z")
+
+    await placed(
+      await place("web", 9, {
+        toSprint: sprint.id,
+        afterKey: "acme/api#1",
+        beforeKey: "acme/api#2",
+      }),
+    )
+    expect(await list(sprint.id)).toEqual(["acme/api#1", "acme/web#9", "acme/api#2"])
+
+    closeIssue("api", 1, "2026-10-01T09:00:00Z")
+    const before = await storedRows()
+    const stale = await place("web", 9, { ...within, afterKey: "acme/api#1" })
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({ code: "neighbour_moved" })
+    expect(await storedRows()).toEqual(before)
+  })
+
+  it("takes a neighbour and an end of the active sprint closed since its first day", async () => {
+    const { post, place, placed, sprint, list, within, closeIssue } = await sprinting()
+    // Today is 2026-11-07: the sprint started 20 days ago, before the 14 days of the Done window.
+    const redated = await post("/api/sprints/update", {
+      org: "acme",
+      sprint: sprint.id,
+      version: 1,
+      name: sprint.name,
+      startsOn: "2026-10-18",
+      endsOn: "2026-11-13",
+    })
+    expect(redated.status).toBe(200)
+    const started = await post("/api/sprints/start", { org: "acme", sprint: sprint.id, version: 2 })
+    expect(started.status).toBe(200)
+    await placed(await place("api", 1, { toSprint: sprint.id }))
+    await placed(await place("api", 2, { toSprint: sprint.id }))
+    closeIssue("api", 1, "2026-10-20T09:00:00Z")
+    closeIssue("api", 2, "2026-10-20T09:00:00Z")
+
+    await placed(await place("web", 9, { toSprint: sprint.id, afterKey: "acme/api#1" }))
+    expect(await list(sprint.id)).toEqual(["acme/api#1", "acme/web#9", "acme/api#2"])
+
+    await placed(await place("web", 9, { ...within, end: "bottom" }))
+    expect(await list(sprint.id)).toEqual(["acme/api#1", "acme/api#2", "acme/web#9"])
+
+    closeIssue("api", 1, "2026-10-17T09:00:00Z")
+    const before = await storedRows()
+    const stale = await place("web", 9, { ...within, afterKey: "acme/api#1" })
+    expect(stale.status).toBe(409)
+    expect(await storedRows()).toEqual(before)
+  })
+
+  it("keeps an issue's sprint when its points are set or its card moves on the board", async () => {
+    const { post, place, placed, sprint } = await sprinting()
+    await placed(await place("api", 1, { toSprint: sprint.id }))
+
+    const estimated = await post("/api/plan/points", {
+      org: "acme",
+      repo: "api",
+      number: 1,
+      repoId: PLAN_REPO_IDS.api,
+      points: 3,
+    })
+    const moved = await post("/api/board/move", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number: 1,
+      fromColumn: "todo",
+      toColumn: "Status/Review",
+      place: { _tag: "End", end: "top" },
+    })
+
+    expect((await placed(estimated)).plan.sprint).toBe(sprint.id)
+    expect(moved.status).toBe(200)
+    expect(((await moved.json()) as { card: Placed }).card.plan.sprint).toBe(sprint.id)
+  })
+})
+
+/** A board ada adds with the given repositories, answered with its id. */
+const addBoard = async (
+  post: (path: string, body: unknown) => Promise<Response>,
+  repos: ReadonlyArray<string>,
+) => {
+  const response = await post("/api/boards", { org: "acme", name: "API", repos })
+  expect(response.status).toBe(200)
+  return ((await response.json()) as { board: { id: string } }).board.id
+}
