@@ -1,6 +1,15 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
-import { boardQueryKey, isNewIssue } from "../src/client/board/board-view.ts"
+import {
+  boardQueryKey,
+  heldBoard,
+  isAnswered,
+  isNewIssue,
+  matchesFilters,
+  readFilters,
+  type ShownCard,
+} from "../src/client/board/board-view.ts"
+import { cardPlan } from "../src/client/board/card-plan.ts"
 import type { Board, CreateCardResult, Sprint } from "../src/shared/api.ts"
 import type { createFakeForgejo, FakeForgejoFixtures } from "./fake-forgejo.ts"
 import { type OrgClient, orgClient } from "./org-client.ts"
@@ -474,5 +483,46 @@ describe("the board's sprint on the client", () => {
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     const items = (await client.fetchPlan("default")).items
     expect(items.find((item) => item.title === "New")?.plan?.sprint).toBe(planned.id)
+  })
+})
+
+describe("the card panel's sprint and estimate", () => {
+  /** The board's filters with nothing chosen, judged by the active sprint of `board`. */
+  const sprintView = (board: { readonly sprint: Sprint | null }) => (card: ShownCard) =>
+    matchesFilters(card, readFilters(new URLSearchParams()), "ada", board.sprint?.id ?? null)
+
+  it("shows and writes from where the plan has the issue now, though a held board shows it elsewhere", async () => {
+    const { post, call, cookies } = await session()
+    const a = await addSprint(post, { name: "A" })
+    const b = await addSprint(post, { name: "B" })
+    await placeIn(post, "api", 1, a.id)
+    await start(post, a)
+    const client = orgClient(call, cookies.ada)
+    const was = await client.readBoard("default")
+    await client.readPlan("default")
+    // Grace moves the issue to B, which the board's next read shows while the member uses it.
+    const moved = await post(
+      "/api/plan/place",
+      sprintPlacement("api", 1, b.id, { from: [{ sprint: a.id, listChanges: 1 }] }),
+      cookies.grace,
+    )
+    expect(moved.status).toBe(200)
+    await client.readBoard("default")
+    const live = client.views().boards.get("default")
+    if (live === undefined) throw new Error("the board is not cached")
+    const held = heldBoard(was, live, sprintView(was))
+    const card = held.cards.find((each) => each.key === "acme/api#1")
+    if (card === undefined || !isAnswered(card)) throw new Error("the held board lost api#1")
+    expect(card.plan?.sprint).toBe(a.id)
+
+    const panel = cardPlan(client.views().plans.get("default"), card)
+    expect(panel).toMatchObject({ listed: true, sprint: b.id, fresh: false })
+    expect(panel.issue.plan?.listChanges).toBe(2)
+    const write = client.pickSprint("default", "acme/api#1", null, panel.issue)
+    // What the panel shows is where the placement leaves from.
+    expect(write.from).toEqual([{ sprint: panel.sprint, listChanges: 2 }])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    const fresh = (await client.fetchPlan("default")).items.find((i) => i.key === "acme/api#1")
+    expect(fresh?.plan).toMatchObject({ sprint: null, listChanges: 3 })
   })
 })

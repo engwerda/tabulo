@@ -15,6 +15,7 @@
     "src/client/board/board-settings.ts",
     "src/client/board/board-sync.ts",
     "src/client/board/board-view.ts",
+    "src/client/board/card-plan.ts",
     "src/client/board/composer.ts",
     "src/client/board/drafts.ts",
     "src/client/board/move-notices.ts",

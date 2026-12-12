@@ -100,6 +100,7 @@ import {
 } from "./board-view.ts"
 import { CardPanel } from "./CardPanel.tsx"
 import { moveToast } from "./card-notices.tsx"
+import { cardPlan } from "./card-plan.ts"
 import { aboutCard, movedNotice, moveFailedNotice } from "./move-notices.ts"
 import {
   BoardNotFound,
@@ -123,7 +124,6 @@ import {
   type MoveOrigin,
   madeMove,
   movedAgain,
-  pickedAs,
   pickerEnd,
   retryMove,
   seenFrom,
@@ -702,38 +702,39 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         : "filters"
 
   /**
-   * The open card's sprint and estimate, which a member sets once the board's plan lists the card
-   * (`pickedAs`); until then they show as the board knows them: its active sprint, and the points.
+   * The open card's sprint and estimate, which a member sets once the board's plan lists the card;
+   * the panel shows and writes them from the issue as the plan lists it now, whatever a held board
+   * shows (`cardPlan`). Until then they show as the board knows them: its active sprint, and the
+   * points.
    */
   const planRows = (card: BoardCard) => {
     const shown = views.plans.get(boardId)
-    const listed = shown !== undefined && pickedAs(shown, card) !== undefined
+    const { issue, listed, sprint, points, fresh } = cardPlan(shown, card)
     const active = data?.sprint ?? null
-    const inActive = active !== null && card.plan?.sprint === active.id
+    const inActive = active !== null && sprint === active.id
     const sprints =
       shown !== undefined
         ? sprintLists(planLists(shown)).map((each) => each.sprint)
         : inActive
           ? [active]
           : []
-    const arrange = data?.viewerCanArrange === true && card.readOnlyReason === null && listed
-    const points = card.plan?.points ?? null
+    const arrange = data?.viewerCanArrange === true && issue.readOnlyReason === null && listed
     return (
       <PlanProperties
         // A picker belongs to one issue, by its identity, so nothing it holds or says reaches
         // another's panel.
         key={identityKey(org, card)}
-        issue={card}
+        issue={issue}
         points={points}
-        fresh={card.plan === null}
+        fresh={fresh}
         editable={arrange}
-        estimating={queued.some((write) => write._tag === "Points" && sameIssue(write, card))}
-        said={estimateSaid(planWrites.news.get(identityKey(data?.org ?? org, card)), points)}
+        estimating={queued.some((write) => write._tag === "Points" && sameIssue(write, issue))}
+        said={estimateSaid(planWrites.news.get(identityKey(data?.org ?? org, issue)), points)}
         onEstimate={planWrites.estimateItem}
-        sprint={shown !== undefined || inActive ? (card.plan?.sprint ?? null) : null}
+        sprint={shown !== undefined || inActive ? sprint : null}
         sprints={sprints}
         sprintHints={sprintHints(sprints, today)}
-        movable={arrange && card.state === "open"}
+        movable={arrange && issue.state === "open"}
         onSprint={(picked, sprint) => {
           const plan = planWrites.shownPlan()
           if (plan === undefined) return
