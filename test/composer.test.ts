@@ -331,6 +331,21 @@ describe("a created issue's notice", () => {
     expect(createdDetail(created("acme/web#12", false), inSprint)).toBe(
       "Its place at the top of the column and in the sprint was not saved, so it may show lower down or only under All issues.",
     )
+    // Someone else's plan of the issue, saved while Forgejo created it, stays.
+    const theirs = created("acme/web#12", false)
+    const kept = {
+      ...theirs,
+      card: {
+        ...theirs.card,
+        plan: { rank: "a5", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
+      },
+    }
+    for (const write of [inSprint, failedCreate]) {
+      expect(createdAsMade(kept, write)).toBe(false)
+      expect(createdDetail(kept, write)).toBe(
+        "Someone else planned it before its plan was saved, so it stays where they put it.",
+      )
+    }
     // Without a sprint, the backlog is where it was made to go.
     expect(createdAsMade(backlog, failedCreate)).toBe(true)
   })

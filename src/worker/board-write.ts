@@ -506,7 +506,8 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
  * write the repository's issues, and the card then lands in Todo, after every plan. With `sprint`,
  * the plan is in that sprint, which must belong to a board that lists the repository; when the
  * sprint closed, went, or holds 200 issues by then, the plan is in the backlog at the same rank,
- * and `planSaved` is false.
+ * and `planSaved` is false. A plan someone else saved for the new issue meanwhile stays, and the
+ * answer names it, with `orderSaved` and `planSaved` false.
  */
 export const createCard = (token: AccessToken, login: string, request: CreateCardRequest) =>
   Effect.gen(function* () {
@@ -577,20 +578,22 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
           current: null,
         })
         if (rank === undefined) return yield* new PlanChanged()
-        const place = (to: SprintId | null) =>
-          store.place(org, named, { from: [UNPLANNED], to, rank }, login)
+        const create = (to: SprintId | null) => store.create(org, named, { to, rank }, login)
         return sprint === undefined || sprint.state === "closed"
-          ? yield* place(null)
-          : yield* place(sprint.id).pipe(
-              Effect.catchTag(["SprintGone", "SprintClosed", "SprintFull"], () => place(null)),
+          ? yield* create(null)
+          : yield* create(sprint.id).pipe(
+              Effect.catchTag(["SprintGone", "SprintClosed", "SprintFull"], () => create(null)),
             )
       }),
     )
     if (Exit.isFailure(saved)) console.error(`Storing the plan of ${card.key} failed`, saved.cause)
-    const plan = Exit.isSuccess(saved) ? toCardPlan(saved.value) : null
+    // A plan someone else saved for the issue meanwhile stays, and the answer names it.
+    const stored = Exit.isSuccess(saved) ? saved.value : undefined
+    const plan = stored === undefined ? null : toCardPlan(stored.plan)
+    const planned = stored?.created === true
     return {
       card: { ...card, plan },
-      orderSaved: plan !== null,
-      planSaved: plan !== null && plan.sprint === (request.sprint ?? null),
+      orderSaved: planned,
+      planSaved: planned && plan?.sprint === (request.sprint ?? null),
     } satisfies CreateCardResult
   })

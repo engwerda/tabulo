@@ -18,10 +18,13 @@ import type {
   CreateCardResult,
   Sprint,
 } from "../src/shared/api.ts"
+import { createFakeClock } from "./fake-clock.ts"
 import type { createFakeForgejo, FakeForgejoFixtures } from "./fake-forgejo.ts"
+import { postJson, tabulo } from "./harness.ts"
 import { type OrgClient, orgClient } from "./org-client.ts"
 import {
   addSprint,
+  backlogPlacement,
   clearPlanTables,
   PLAN_REPO_IDS,
   plan,
@@ -303,6 +306,47 @@ describe("POST /api/board/issues with a sprint", () => {
       meanwhile.card.key,
       before.card.key,
     ])
+  })
+
+  it("keeps a plan someone saved for the new issue while Forgejo created it, and answers that plan", async () => {
+    const { get, post, forgejo, cookies } = await session()
+    const sprint = await start(post, await addSprint(post))
+    let saved: { readonly plan: { readonly rank: string } } | undefined
+    // Forgejo creates the issue; before Tabulo hears back, Grace sees it as New on her plan and
+    // adds it to the bottom of the backlog.
+    const slow = tabulo(
+      async (request) => {
+        const response = await forgejo.fetch(request)
+        const { pathname } = new URL(request.url)
+        if (request.method === "POST" && pathname === "/api/v1/repos/acme/api/issues") {
+          const { number } = (await response.clone().json()) as { number: number }
+          const placed = await post(
+            "/api/plan/place",
+            backlogPlacement("api", number),
+            cookies.grace,
+          )
+          expect(placed.status).toBe(200)
+          saved = (await placed.json()) as typeof saved
+        }
+        return response
+      },
+      { clock: createFakeClock().clock },
+    )
+
+    const answer = await created(
+      await postJson(slow, cookies.ada, "/api/board/issues", createRequest({ sprint: sprint.id })),
+    )
+
+    const rank = saved?.plan.rank
+    expect(rank).toBeDefined()
+    expect(answer).toMatchObject({
+      orderSaved: false,
+      planSaved: false,
+      card: { plan: { sprint: null, rank, listChanges: 0, revision: 1 } },
+    })
+    const items = (await plan(await get("/api/plan?org=acme&board=default"))).items
+    const item = items.find((each) => each.key === answer.card.key)
+    expect(item?.plan).toMatchObject({ sprint: null, rank, listChanges: 0, revision: 1 })
   })
 
   it("answers 400 and creates nothing for a sprint of a board that does not list the repository", async () => {

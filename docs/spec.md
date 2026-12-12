@@ -352,7 +352,8 @@ the board.
   showed when the member made it, and shows in that sprint until the server answers, unless a
   close or deletion of the sprint made before it, or a read since, takes the sprint off the board.
   When the sprint closed, was deleted, or holds 200 issues when the server creates the issue, the
-  issue gets a backlog plan at the same place, and its notice says it is in the backlog. The card
+  issue gets a backlog plan at the same place, and its notice says it is in the backlog; when
+  someone else planned the issue first, it stays where they put it, and its notice says so. The card
   panel shows and sets the issue's sprint and estimate as the board's plan, which the page reads
   while a panel is open, lists the issue now, whatever a held board shows; until then it shows them
   as the board read them, and a sprint no read names as unavailable, never none. An issue in another
@@ -579,9 +580,11 @@ server makes every check, and reads the column's top, before Forgejo creates the
    When the column has no planned card, or the issue landed in another column, it ranks after
    every other plan, which shows it first in a column without planned cards. With `sprint`, the
    plan is in that sprint; when the sprint closed, was deleted, or holds 200 issues by then, the
-   plan is in the backlog at the same rank. If D1 fails or refuses the placement here, it answers
-   200 with `orderSaved: false` and a card without a plan. `planSaved` says whether the plan is in
-   the list the request named: the sprint, or the backlog without one.
+   plan is in the backlog at the same rank. The write only inserts: a plan someone saved for the
+   new issue meanwhile, as an Add to backlog of it as New, stays, and the answer's card has that
+   plan, with `orderSaved` and `planSaved` false. If D1 fails or refuses the placement here, it
+   answers 200 with `orderSaved: false` and a card without a plan. `planSaved` says whether the
+   plan Tabulo created is in the list the request named: the sprint, or the backlog without one.
 
 The card edits `POST /api/board/assignees`, `labels`, `milestone`, and `comment` take
 `{ org, repo, number }` and their own fields. Each answers 400 to an invalid name, number, or

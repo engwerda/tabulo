@@ -250,3 +250,26 @@ describe("plansOf", () => {
     expect(reads.statements).toBe(4)
   })
 })
+
+describe("create", () => {
+  it("gives a new issue its first plan and keeps one saved for it meanwhile", async () => {
+    const store = makePlanStore(env.DB)
+    const issue: PlanIssue = { repoId: toRepoId(11), number: 70 }
+    const theirs = await Effect.runPromise(
+      store.place("acme", issue, { from: [UNPLANNED], to: null, rank: "a5" }, "grace"),
+    )
+
+    const answer = await Effect.runPromise(
+      store.create("acme", issue, { to: null, rank: "a0" }, "ada"),
+    )
+
+    expect(answer).toEqual({ plan: theirs, created: false })
+    const fresh = { repoId: toRepoId(11), number: 71 }
+    expect(
+      await Effect.runPromise(store.create("acme", fresh, { to: null, rank: "a0" }, "ada")),
+    ).toEqual({
+      plan: { rank: "a0", sprint: null, points: null, listChanges: 0, revision: 1 },
+      created: true,
+    })
+  })
+})

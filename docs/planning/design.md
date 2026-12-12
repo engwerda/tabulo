@@ -482,12 +482,13 @@ Each row names what enforces it; the ids match the check names that `sql/run-che
 | P4 | A rank is a non-empty base-62 key. | `CHECK` on `rank` |
 | P5 | An estimate is a whole number from 0 to 100, or none; ids are whole numbers. | `CHECK` on `points`, `repo_id`, `number` |
 | P6 | A placement does not undo a concurrent one: it applies only while the issue is in a list the client names, at the count of list changes it has there. | `plan-place.sql`: the `?6` test in the `SELECT` and in `DO UPDATE ... WHERE` |
-| P7 | An issue joins only a planned or active sprint of its organization. | `plan-place.sql`: `EXISTS (... state <> 'closed')` |
-| P8 | A sprint holds at most 200 issues. | `plan-place.sql` count; `sprint-close-1.sql` count of the target plus the sprint's issues outside `?4` |
+| P7 | An issue joins only a planned or active sprint of its organization. | `plan-place.sql` and `plan-create.sql`: `EXISTS (... state <> 'closed')` |
+| P8 | A sprint holds at most 200 issues. | `plan-place.sql` and `plan-create.sql` count; `sprint-close-1.sql` count of the target plus the sprint's issues outside `?4` |
 | P9 | An issue joins only an open epic of its organization. | `plan-epic.sql`: `EXISTS (... state = 'open')` |
 | P10 | An epic holds at most 200 issues. | `plan-epic.sql` count; `epic-import-2.sql` per-epic count |
 | L | Every change of an issue's list adds one to its `list_changes`, and nothing else changes it; no statement deletes a plan. | `plan-place.sql`, `sprint-delete-1.sql`, `sprint-close-1.sql`, `sprint-close-3.sql` add one where `sprint_id` changes; no `DELETE FROM issue_plans` |
 | P11 | Clearing an estimate or an epic gives an issue without a plan none; it stays New. | `plan-points.sql`: insert only when the points are not NULL; `plan-points-clear.sql`: an `UPDATE`, which inserts nothing; `plan-epic.sql`: insert only when the value is not NULL or the issue's plan `EXISTS` |
+| P12 | A new issue's first plan does not replace a plan saved for it meanwhile. | `plan-create.sql`: `ON CONFLICT ... DO NOTHING` |
 | S1 | A sprint's board exists. | `sprint-create.sql`: `default` or `EXISTS` in `boards` |
 | S2 | A board has at most 20 planned or active sprints. | `sprint-create.sql` count |
 | S3 | A sprint's name has 1 to 60 characters, its days are calendar days, the last not before the first, and its board id is well formed. | `CHECK`s on `sprints` |

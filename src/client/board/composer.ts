@@ -236,12 +236,15 @@ export const createdAsMade = ({ orderSaved, planSaved }: CreateCardResult, write
  * What the notice of a created issue says below its title: the title itself, or why the board does
  * not show the issue where the member made it to go. Forgejo creates an issue whose repository was
  * renamed or transferred since in the repository under its new name, which the board no longer
- * shows; any other new issue without a plan may show lower down, and one the sprint did not take
- * is in the backlog.
+ * shows; any other new issue without a plan may show lower down, one the sprint did not take is in
+ * the backlog, and one someone else planned meanwhile stays where they put it.
  */
 export const createdDetail = (answer: CreateCardResult, write: CreateWrite) => {
   const { card, orderSaved } = answer
   if (createdAsMade(answer, write)) return card.title
+  if (!orderSaved && card.plan !== null) {
+    return "Someone else planned it before its plan was saved, so it stays where they put it."
+  }
   if (orderSaved) {
     return "It is in the backlog, since the sprint ended, was deleted, or filled up before it was created."
   }
