@@ -67,14 +67,15 @@ export type Read<A> = { readonly data: A; readonly readAt: number; readonly land
 export type ReadRef = { readonly kind: "board" | "plan"; readonly board: string }
 
 /**
- * Two reads on their way together that disagree about the issue `key`: one lists it, the other
- * leaves it out although it would show it as the listing one has it (`goneIssues`). Either may have
- * reached the server last.
+ * Two reads on their way together that disagree about the issue `key` (`goneIssues`): the newest
+ * read that lists it, by when it was sent, whose facts the views show (`newest`), and another that
+ * leaves it out although it would show it as that one has it, or lists it with other facts of
+ * Forgejo's (`other`). Either may have reached the server last.
  */
 export type Overlap = {
   readonly key: string
-  readonly omitting: ReadRef
-  readonly listing: ReadRef
+  readonly other: ReadRef
+  readonly newest: ReadRef
 }
 
 /**
@@ -219,13 +220,42 @@ const accessLost = (reads: OrgReads, { data, readAt, by }: KeptCard) => {
   )
 }
 
+/** Whether `a` and `b` are reads of one view. */
+const sameRead = (a: ReadRef, b: ReadRef) => a.kind === b.kind && a.board === b.board
+
+const sameLabels = (a: BoardCard["labels"], b: BoardCard["labels"]) =>
+  a.length === b.length &&
+  a.every((label, index) => label.name === b[index]?.name && label.color === b[index]?.color)
+
+const sameAssignees = (a: BoardCard["assignees"], b: BoardCard["assignees"]) =>
+  a.length === b.length && a.every((person, index) => person.login === b[index]?.login)
+
+/**
+ * Whether two reads' cards of an issue say the same of what Forgejo decides: which issue has the
+ * name, its state, title, labels, assignees, milestone, and comments, and when it was updated and
+ * closed; and its column when both are reads of one board, its own and its plan's (`columns`),
+ * since a board lays out its columns by its own settings.
+ */
+const sameFacts = (a: BoardCard, b: BoardCard, columns: boolean) =>
+  sameIssue(a, b) &&
+  a.state === b.state &&
+  a.title === b.title &&
+  a.milestone === b.milestone &&
+  a.comments === b.comments &&
+  a.updatedAt === b.updatedAt &&
+  a.closedAt === b.closedAt &&
+  sameLabels(a.labels, b.labels) &&
+  sameAssignees(a.assignees, b.assignees) &&
+  (!columns || a.column === b.column)
+
 /**
  * The issues that a read leaves out although it would show them as the newest read that lists
  * them has them, and that was sent after that read's answer came, so the server answered it later:
  * someone moved or closed them since, and no read has shown where they went (`gone`). Two reads
- * that were on their way together may have reached the server in either order, so the issue shows
- * as the listing read has it, and the two overlap (`overlaps`) until the views of both are read
- * again (`settleOverlappingReads`).
+ * that were on their way together may have reached the server in either order, so when one leaves
+ * out an issue the other lists, or both list it and say otherwise of what Forgejo decides
+ * (`sameFacts`), the issue shows as the newest read that lists it has it, and the two overlap
+ * (`overlaps`) until the views of both are read again (`settleOverlappingReads`).
  */
 const goneIssues = (
   reads: OrgReads,
@@ -233,34 +263,44 @@ const goneIssues = (
 ) => {
   const gone = new Set<string>()
   const overlaps: Array<Overlap> = []
-  const leftOut = <A>(
-    omitting: ReadRef,
+  const compare = <A>(
+    other: ReadRef,
     { data, readAt, landedAt = readAt }: Read<A>,
     cards: ReadonlyArray<BoardCard>,
     shows: (data: A, card: BoardCard) => boolean,
   ) => {
-    const listed = new Set(cards.map((card) => card.key))
+    const listed = new Map(cards.map((card) => [card.key, card]))
     for (const [key, card] of newest) {
-      if (listed.has(key) || !shows(data, card.data)) continue
+      const own = listed.get(key)
+      const { from } = card
+      if (own !== undefined) {
+        // The newest read that lists it was sent before this one's answer came.
+        if (from === undefined || sameRead(from, other) || card.readAt > landedAt) continue
+        if (!sameFacts(own, card.data, from.board === other.board)) {
+          overlaps.push({ key, other, newest: from })
+        }
+        continue
+      }
+      if (!shows(data, card.data)) continue
       if (readAt > (card.landedAt ?? card.readAt)) gone.add(key)
-      else if (card.readAt <= landedAt && card.from !== undefined) {
-        overlaps.push({ key, omitting, listing: card.from })
+      else if (card.readAt <= landedAt && from !== undefined) {
+        overlaps.push({ key, other, newest: from })
       }
     }
   }
   for (const [board, read] of reads.boards) {
-    leftOut({ kind: "board", board }, read, read.data.cards, showsCard)
+    compare({ kind: "board", board }, read, read.data.cards, showsCard)
   }
   for (const [board, read] of reads.plans) {
-    leftOut({ kind: "plan", board }, read, read.data.items, listsCard)
+    compare({ kind: "plan", board }, read, read.data.items, listsCard)
   }
   return { gone, overlaps }
 }
 
 /**
- * The reads of `reads` that were on their way together and disagree about an issue, one listing it
- * and the other leaving it out (`Overlap`): the views show it as the listing read has it until
- * reads of both views that overlap neither land.
+ * The reads of `reads` that were on their way together and disagree about an issue, one leaving it
+ * out or saying otherwise of it than the newest read that lists it (`Overlap`): the views show it as
+ * that read has it until reads of both views that overlap neither land.
  */
 export const overlappingReads = (reads: OrgReads): ReadonlyArray<Overlap> =>
   goneIssues(reads, newestCards(reads)).overlaps

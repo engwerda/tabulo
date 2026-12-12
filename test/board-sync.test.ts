@@ -25,7 +25,7 @@ import {
   type ShownBoard,
   type ShownCard,
 } from "../src/client/board/board-view.ts"
-import { project } from "../src/client/board/projection.ts"
+import { overlappingReads, project } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type CreateWrite,
@@ -793,5 +793,58 @@ describe("what a write sends", () => {
       [PlaceWrite, Pick<OrgQueue, "created" | "answers" | "failed" | "deletions">]
     >()
     expectTypeOf(sentEstimate).parameters.toEqualTypeOf<[PointsWrite]>()
+  })
+})
+
+describe("two reads on their way together that both list an issue", () => {
+  /** A board read and a plan read of `board` sent at 1 and 2 that both landed at 3. */
+  const overlapping = (
+    boards: ReadonlyArray<readonly [string, Board]>,
+    plans: ReadonlyArray<readonly [string, Plan]>,
+  ) =>
+    overlappingReads({
+      boards: new Map(boards.map(([id, data]) => [id, { data, readAt: 1, landedAt: 3 }])),
+      plans: new Map(plans.map(([id, data]) => [id, { data, readAt: 2, landedAt: 3 }])),
+      saved: new Map(),
+      known: new Map(),
+    })
+  const other = { ...SAVED, id: "other" }
+  const blocked = { ...issue(1, "a1"), column: "Status/Blocked" }
+
+  it("overlap when they say otherwise of what Forgejo decides", () => {
+    const closed = { ...issue(1, "a1"), state: "closed" as const, closedAt: "2026-11-02T00:00:00Z" }
+    expect(
+      overlapping([["default", boardOf([issue(1, "a1")])]], [["default", planOf([closed])]]),
+    ).toEqual([
+      {
+        key: "acme/api#1",
+        other: { kind: "board", board: "default" },
+        newest: { kind: "plan", board: "default" },
+      },
+    ])
+  })
+
+  it("overlap when a board and its own plan put it in other columns", () => {
+    expect(
+      overlapping([["default", boardOf([blocked])]], [["default", planOf([issue(1, "a1")])]]),
+    ).toHaveLength(1)
+  })
+
+  it("do not overlap when two boards put it in other columns, as each lays out its own", () => {
+    expect(
+      overlapping(
+        [["default", boardOf([blocked])]],
+        [["other", { ...planOf([issue(1, "a1")]), board: other }]],
+      ),
+    ).toEqual([])
+  })
+
+  it("do not overlap when they say the same", () => {
+    expect(
+      overlapping(
+        [["default", boardOf([issue(1, "a1")])]],
+        [["default", planOf([issue(1, "a1")])]],
+      ),
+    ).toEqual([])
   })
 })

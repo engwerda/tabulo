@@ -1,7 +1,12 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed, Unauthenticated } from "../src/client/api.ts"
-import { columnCards, isAnswered } from "../src/client/board/board-view.ts"
+import {
+  columnCards,
+  isAnswered,
+  type ShownBoard,
+  type ShownCard,
+} from "../src/client/board/board-view.ts"
 import {
   madeSprint,
   NeighbourNotSaved,
@@ -2688,6 +2693,91 @@ describe("reads on their way together that disagree about an issue", () => {
     client.close(board)
     client.close(plan)
   })
+  it.each(
+    (["active", "planned"] as const).flatMap((sprint) =>
+      (["before", "after"] as const).flatMap((hold) =>
+        [false, true].flatMap((back) =>
+          (["plan", "board"] as const).map((first) => ({ sprint, hold, back, first })),
+        ),
+      ),
+    ),
+  )(
+    "settles an issue of a $sprint sprint that closed while the board's read waited $hold the worker, returned to the backlog: $back, the $first read landing first",
+    async ({ sprint, hold, back, first }) => {
+      const { post, forgejo, cookies } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      if (sprint === "active") {
+        const started = { org: "acme", sprint: a.id, version: a.version }
+        expect((await post("/api/sprints/start", started)).status).toBe(200)
+      }
+      expect((await post("/api/plan/place", sprintPlacement("api", 1, a.id))).status).toBe(200)
+      const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+      // The board's first read waits before it reaches the worker, or once the worker answered it.
+      const boardSent = deferred()
+      const release = deferred()
+      const planAnswered = deferred()
+      let holding = true
+      const client = orgClient(async (path, init) => {
+        const held = holding && path.startsWith("/api/board?")
+        if (held) holding = false
+        if (held && hold === "before") boardSent.resolve()
+        if (held && hold === "before") await release.promise
+        const response = await worker(path, init)
+        if (held && hold === "after") boardSent.resolve()
+        if (held && hold === "after") await release.promise
+        if (path.startsWith("/api/plan?")) planAnswered.resolve()
+        return response
+      }, cookies.ada)
+      // Grace returns api#1 to the backlog, or does not, and someone closes it.
+      const change = async () => {
+        if (back) {
+          const placement = sprintPlacement("api", 1, null, { from: [stay(a.id, 1)] })
+          expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+        }
+        Object.assign(forgejo.issue("acme", "api", 1) ?? {}, {
+          state: "closed",
+          closed_at: "2026-11-07T08:59:58Z",
+          updated_at: "2026-11-07T08:59:58Z",
+        })
+      }
+      const boardOpened = client.open(board)
+      await boardSent.promise
+      client.close(board)
+      if (hold === "after") await change()
+      const planOpened = client.open(plan)
+      await planAnswered.promise
+      if (hold === "before") await change()
+      release.resolve()
+      await Promise.all([boardOpened, planOpened])
+      await client.land(first === "plan" ? plan : board)
+      await client.land(first === "plan" ? board : plan)
+      await client.landAll()
+
+      expect(client.waiting()).toEqual([])
+      expect(client.reading()).toEqual([])
+      /** api#1 as a board and a plan show it, and the issues of Sprint A with their states. */
+      const seen = (shownBoard: ShownBoard | undefined, shownPlan: ShownPlan | undefined) => {
+        const of = (cards: ReadonlyArray<ShownCard> | undefined) =>
+          cards
+            ?.filter((card) => card.key === "acme/api#1")
+            .map((card) => [card.state, card.plan?.sprint, card.plan?.revision])
+        const sprintA =
+          shownPlan === undefined
+            ? undefined
+            : sprintLists(planLists(shownPlan)).find((each) => each.sprint.id === a.id)
+        return {
+          board: of(shownBoard?.cards),
+          plan: of(shownPlan?.items),
+          sprintA: sprintA?.items.map((item) => [item.key, item.state]),
+        }
+      }
+      const views = client.views()
+      expect(seen(views.boards.get("default"), views.plans.get("default"))).toEqual(
+        seen(await client.fetchBoard("default"), await client.fetchPlan("default")),
+      )
+      client.close(plan)
+    },
+  )
 })
 
 describe("reads that land in another order than they were sent", () => {

@@ -230,12 +230,13 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
 
 /**
  * Reads again, once, the views of two reads of an organization that were on their way together and
- * disagree about an issue, one listing it and the other leaving it out (`overlappingReads`): either
- * may have reached the server last, so the views show the issue as the listing read has it until
- * reads that overlap neither land. It reads the omitting read's view first, then the listing one's,
- * one after the other, so the two new reads do not overlap; a read that lands meanwhile is looked
- * at once they did. It reads nothing while a write of the organization is pending, whose end reads
- * the boards and plans again, nor a view no page read itself.
+ * disagree about an issue, one leaving it out or saying otherwise of what Forgejo decides than the
+ * newest read that lists it (`overlappingReads`): either may have reached the server last, so the
+ * views show the issue as the newest read that lists it has it until reads that overlap neither
+ * land. It reads the other read's view first, then the newest one's, one after the other, so the
+ * two new reads do not overlap; a read that lands meanwhile is looked at once they did. It reads
+ * nothing while a write of the organization is pending, whose end reads the boards and plans
+ * again, nor a view no page read itself.
  */
 export const settleOverlappingReads = (queryClient: QueryClient) => {
   const settling = new Set<string>()
@@ -249,10 +250,10 @@ export const settleOverlappingReads = (queryClient: QueryClient) => {
     const name = (ref: ReadRef) => JSON.stringify([org, ref.kind, ref.board])
     const fresh = (ref: ReadRef) => settled.get(name(ref)) !== sentAt(ref)
     const views = new Map<string, ReadRef>()
-    for (const { omitting, listing } of overlappingReads(reads)) {
-      if (fresh(omitting) || fresh(listing)) {
-        views.set(name(omitting), omitting)
-        views.set(name(listing), listing)
+    for (const { other, newest } of overlappingReads(reads)) {
+      if (fresh(other) || fresh(newest)) {
+        views.set(name(other), other)
+        views.set(name(newest), newest)
       }
     }
     if (views.size === 0) return
