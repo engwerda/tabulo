@@ -23,7 +23,7 @@ Do not run `npm run deploy` or `wrangler deploy` unless the maintainer asks.
 Tabulo uses Effect 4, TypeScript 7, Vite 8, vitest 4, and Tailwind CSS 4. Effect 4 changed
 services (`Context.Service`), Schema, and errors (`Schema.TaggedError`) relative to Effect 3.
 Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
-`node_modules/effect/AGENTS.md` before you use an API, not your memory of an older major version.
+`node_modules/effect/AGENTS.md` before you use an API.
 
 ## Boundaries
 
@@ -143,7 +143,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   at most 90 days back. A plan read names its window (`closedSince`), and a board read the Done
   window, its active sprint, and since when Done shows that sprint's issues (`sprintSince`, from
   `sprintListedSince`); `listedSince` and `inBoardWindow` in `src/shared/closed-window.ts` decide by
-  them whether a read lists a closed issue, on the server and the client (`listsCard`, `showsCard`).
+  them whether a read lists a closed issue, on the server and the client (`listsCard`, `showsCard`),
+  and `coversSprint` (`sprintLimit`) whether it lists all its sprint's.
 - `src/client/board/board-view.ts` owns the board's pure view logic: column order, filters, and
   where a dropped card lands. `columnLandings` is the one rule for a drop. The drag's gap, its
   announcements, its keyboard moves, and the drop all follow it, and a drop that leaves the card
@@ -162,8 +163,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   of its own (`isNewIssue`): `cardName` names it by its title, and the issue panel's previous and
   next skip it (`panelCards`). The board shows its active sprint's cards unless `sprint=all`
   (`matchesFilters`), which `shownSprint` names for a new issue to join; `withActiveSprint` and
-  `withSprintEnded` show a sprint write on a board. `sprintBar` (`board-sprint.ts`) calls a sprint
-  empty only once the board read every repository and column.
+  `withSprintEnded` show a sprint write on a board. `unloadedColumns` of the shown board decides
+  empty columns and `sprintBar` (`board-sprint.ts`).
 - `src/client/board/board-settings.ts` owns the settings dialog's draft, its requests, and the
   rebase after a 409, and the column drag's order (`dropColumn`, `placeColumnAsIn`,
   `withColumnOrder`) and save (`columnSave`), which starts from the newest settings the member sees.
@@ -337,7 +338,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
   composes it with the status menu, the pickers, the sprint and estimate as the plan now lists
-  them (`PlanProperties`, `cardPlan`), and previous and next; the dashboard's
+  them (`PlanProperties`, `cardPlan`: another board's sprint by `otherSprints`, else unavailable),
+  and previous and next; the dashboard's
   `DashboardPanel` with read-only properties and Mark read; the Epics page's `EpicPanel` with
   read-only properties, Part of, and Open on board; the Plan page's `PlanPanel` with the issue's
   place in the plan, Add to backlog, its estimate (`PlanProperties`),
@@ -355,7 +357,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   a preview, and `notificationState` says whether Mark read applies. `findEpicPreview`,
   `epicPreviewMiss`, and `epicPreviewHome` in `src/client/epics/epics-view.ts` are the Epics
   page's side. `PanelIssue` and `panelIssue` live in `src/client/issue/panel-issue.ts`, so the
-  worker tsconfig can compile these modules for tests without React.
+  worker tsconfig compiles these modules without React.
 - `src/client/scope/` owns the organization scope of the org-level views: `ORG_VIEWS` in
   `views.ts` lists them with their routes, `orgViewHref` builds every link to a view,
   `useRepoSelection` owns the `?repos=` of insights and epics, `remembered.ts` owns the remembered
