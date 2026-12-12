@@ -6,6 +6,7 @@ import type { BoardColumn } from "../../shared/api.ts"
 import { CollapseIcon, ExpandIcon, GripIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
 import { ColumnDot } from "./BoardCardView.tsx"
+import type { Unloaded } from "./board-view.ts"
 
 // A board column as it shows: its header, its cards' list, and the copy a column drag carries.
 
@@ -276,28 +277,30 @@ export const PlanDivider = ({ id }: { id: string }) => {
 export type CardsHidden = "filters" | "sprint" | null
 
 /**
- * What an empty column says: that the filters hide its cards, that its cards have not loaded yet
- * (`loading`), that the sprint hides them, which a column whose cards may not all have loaded
- * never says, or that it holds none.
+ * What an empty column says: that the filters hide its cards, that some could not load or have not
+ * loaded yet (`unloaded`), that the sprint hides them, which a column whose cards may not all have
+ * loaded never says, or that it holds none.
  */
 export const EmptyColumn = ({
   hidden,
-  loading,
+  unloaded,
   column,
 }: {
   readonly hidden: CardsHidden
-  readonly loading: boolean
+  readonly unloaded: Unloaded | undefined
   readonly column: BoardColumn
 }) => (
   <li className="px-3 py-5 text-center text-xs text-zinc-600 dark:text-zinc-400">
     {hidden === "filters"
       ? "No cards match the filters"
-      : loading
-        ? "The cards have not loaded yet"
-        : hidden === "sprint"
-          ? "No sprint issues"
-          : column._tag === "Done"
-            ? "Nothing closed recently"
-            : "No cards"}
+      : unloaded === "failed"
+        ? "Some cards could not load"
+        : unloaded === "pending"
+          ? "The cards have not loaded yet"
+          : hidden === "sprint"
+            ? "No sprint issues"
+            : column._tag === "Done"
+              ? "Nothing closed recently"
+              : "No cards"}
   </li>
 )

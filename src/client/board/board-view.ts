@@ -648,31 +648,43 @@ export const readsRepo = (
 }
 
 /**
+ * Why a column of a board may not show every card it has: a repository's read failed or was cut
+ * short (`failed`), or no read has listed its cards yet (`pending`).
+ */
+export type Unloaded = "failed" | "pending"
+
+/** Whether `view` names `repo` among the repositories whose read failed. */
+const failedIn = (view: { readonly failedRepos: ReadonlyArray<{ readonly repo: string }> }) => {
+  const failed = new Set(view.failedRepos.map((failure) => failure.repo.toLowerCase()))
+  return (repo: string) => failed.has(repo.toLowerCase())
+}
+
+/**
  * The columns of `shown`, a board as it shows by its newest settings, whose cards it may not all
- * show: every column when `shown` reads a repository that `read`, the board's own read, did not
- * list, as one that failed, or that failed in the read `shown` takes its settings from, as a newer
- * plan read; each column that `read` hid; and Done while the closed listings did not reach back as
- * far as `shown`'s active sprint needs (`coversSprint`). Empty when the board has not been read.
+ * show, and why: every column when a repository `shown` reads failed in `read`, the board's own
+ * read, or in the read `shown` takes its settings from, as a newer plan read; every column when
+ * `read` did not list a repository `shown` reads, as while a save that adds it waits; each column
+ * that `read` hid; and Done while the closed listings did not reach back as far as `shown`'s
+ * active sprint needs (`coversSprint`). Empty when the board has not been read.
  */
 export const unloadedColumns = (
   shown: ShownBoard | undefined,
   read: ShownBoard | undefined,
-): ReadonlySet<string> => {
-  if (shown === undefined || read === undefined) return new Set()
-  const listed = new Set(
-    read.board.repos.filter((repo) => readsRepo(read, repo)).map((repo) => repo.toLowerCase()),
-  )
+): ReadonlyMap<string, Unloaded> => {
+  if (shown === undefined || read === undefined) return new Map()
+  const listed = new Set(read.board.repos.map((repo) => repo.toLowerCase()))
+  const [failedInRead, failedInShown] = [failedIn(read), failedIn(shown)]
+  const failed = shown.board.repos.some((repo) => failedInRead(repo) || failedInShown(repo))
+  const unlisted = shown.board.repos.some((repo) => !listed.has(repo.toLowerCase()))
   const readColumns = new Set(read.columns.map((column) => column.key))
-  const everyColumn = shown.board.repos.some(
-    (repo) => !listed.has(repo.toLowerCase()) || !readsRepo(shown, repo),
-  )
   const covered = coversSprint(shown)
-  return new Set(
-    shown.columns.flatMap((column) =>
-      everyColumn || !readColumns.has(column.key) || (!covered && column._tag === "Done")
-        ? [column.key]
-        : [],
-    ),
+  return new Map(
+    shown.columns.flatMap((column): Array<[string, Unloaded]> => {
+      if (failed) return [[column.key, "failed"]]
+      return unlisted || !readColumns.has(column.key) || (!covered && column._tag === "Done")
+        ? [[column.key, "pending"]]
+        : []
+    }),
   )
 }
 

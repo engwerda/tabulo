@@ -270,8 +270,9 @@ the board.
     sends, the counts of each sprint's issues the plan leaves out among them.
     The new-issue composer offers those repositories; when the one the member chose leaves
     the board, it asks for another rather than pick one. A column whose cards the board's own read
-    did not list, as while a save that adds a repository waits or after a repository failed to list,
-    says that its cards have not loaded yet rather than that it has none. A move, new issue, or
+    did not list, as while a save that adds a repository waits, says that its cards have not loaded
+    yet rather than that it has none; after a repository failed to list or was cut short, in the
+    board's read or a newer read of its plan, it says that some cards could not load. A move, new issue, or
     placement names the board it was made on, and the server checks it against the board's settings
     when it comes: one made after a settings save comes once the save is answered. One in a
     repository the board no longer reads, or to a column it no longer shows, changes nothing, and a

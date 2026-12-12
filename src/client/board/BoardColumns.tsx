@@ -67,6 +67,7 @@ import {
   type ShownBoard,
   type ShownCard,
   sameLanding,
+  type Unloaded,
 } from "./board-view.ts"
 
 type DragKind = "card" | "column"
@@ -272,8 +273,8 @@ const GRIP_INSTRUCTIONS =
 
 type BoardColumnsProps = {
   readonly board: ShownBoard
-  /** The columns whose cards the board's read did not list, which say so when empty. */
-  readonly unloaded: ReadonlySet<string>
+  /** The columns whose cards the board may not all show, and why, which say so when empty. */
+  readonly unloaded: ReadonlyMap<string, Unloaded>
   /** Cards that pass the filters. Moves are computed against every card of the board. */
   readonly visible: (card: ShownCard) => boolean
   readonly hidden: CardsHidden
@@ -840,7 +841,7 @@ export const BoardColumns = ({
                     {cards.length === 0 && !isComposing && (
                       <EmptyColumn
                         hidden={all.length > 0 ? hidden : null}
-                        loading={unloaded.has(column.key)}
+                        unloaded={unloaded.get(column.key)}
                         column={column}
                       />
                     )}

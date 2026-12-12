@@ -262,7 +262,7 @@ describe("GET /api/board and the active sprint", () => {
     expect(begin).toBeUndefined()
     expect(shownBoard(client).sprint?.id).toBe(sprint.id)
     expect(barOf(client)).toMatchObject({ complete: false, empty: false })
-    expect([...unloaded()]).toEqual(["done"])
+    expect([...unloaded()]).toEqual([["done", "pending"]])
 
     await client.readBoard("default")
     expect(barOf(client)).toMatchObject({
@@ -801,7 +801,7 @@ describe("the board's sprint bar", () => {
     await client.readPlan("default")
     expect(shownBoard(client).failedRepos.map((failure) => failure.repo)).toEqual(["api"])
     expect(barOf(client)).toMatchObject({ complete: false, empty: false })
-    expect([...unloaded()]).toEqual(every)
+    expect([...unloaded()]).toEqual(every.map((key) => [key, "failed"]))
 
     // The board read fails api, and the plan read after it lists api.
     await client.readBoard("default")
@@ -809,7 +809,7 @@ describe("the board's sprint bar", () => {
     await client.readPlan("default")
     expect(shownBoard(client).failedRepos).toEqual([])
     expect(barOf(client)).toMatchObject({ complete: false, empty: false })
-    expect([...unloaded()]).toEqual(every)
+    expect([...unloaded()]).toEqual(every.map((key) => [key, "failed"]))
 
     // Once both read every repository, an empty sprint is empty.
     const from = await readNow("api", 1, sprint.id)
