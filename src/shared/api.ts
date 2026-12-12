@@ -681,10 +681,11 @@ export type ImportEpicsRequest = typeof ImportEpicsRequest.Type
 /**
  * What a dry run answers: each epic an import would add now, with the title it would get and
  * whether its issue's repository is private, since the title becomes readable to everyone who can
- * see the organization.
+ * see the organization, and the children the import would skip unread.
  */
 export const ImportEpicsPreview = Schema.Struct({
   preview: Schema.Array(Schema.Struct({ title: Schema.String, private: Schema.Boolean })),
+  unread: Schema.Number,
 })
 export type ImportEpicsPreview = typeof ImportEpicsPreview.Type
 
@@ -699,6 +700,8 @@ export const ImportEpicsResult = Schema.Struct({
     pulls: Schema.Number,
     /** Children the user cannot read, which the answer does not name. */
     unavailable: Schema.Number,
+    /** Children the import had no Forgejo page left to look up, which the answer cannot name. */
+    unread: Schema.Number,
     /** Children another epic of the import, or an epic they have already, holds. */
     claimed: Schema.Number,
     /** Children beyond an epic's 200. */

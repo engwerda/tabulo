@@ -23,7 +23,7 @@ beforeEach(clearPlanTables)
 
 type FakeForgejo = ReturnType<typeof createFakeForgejo>
 
-const NONE_SKIPPED = { pulls: 0, unavailable: 0, claimed: 0, full: 0 }
+const NONE_SKIPPED = { pulls: 0, unavailable: 0, unread: 0, claimed: 0, full: 0 }
 
 /** acme's repository ids here, which plan-session's placements name. */
 const API = 1
@@ -315,9 +315,10 @@ describe("POST /api/epics/import", () => {
         { title: "Platform", private: false },
         { title: "Checkout", private: true },
       ],
+      unread: 0,
     })
     expect(unchanged).toEqual([[], [], []])
-    expect(second).toEqual({ preview: [{ title: "Platform", private: false }] })
+    expect(second).toEqual({ preview: [{ title: "Platform", private: false }], unread: 0 })
     expect(await everyRow()).toEqual(before)
   })
 
@@ -641,7 +642,7 @@ describe("an imported epic's title", () => {
     const preview = await importEpics({ dryRun: true })
     await imported(await importEpics())
 
-    expect(await preview.json()).toEqual({ preview: [{ title: stored, private: true }] })
+    expect(await preview.json()).toEqual({ preview: [{ title: stored, private: true }], unread: 0 })
     const open = (await (await get("/api/epics/open?org=acme")).json()) as OpenEpics
     expect(open.epics.map(({ title }) => title)).toEqual([stored])
     const closed = await post("/api/epics/update", {
@@ -980,6 +981,83 @@ describe("children named by a repository's other names", () => {
   })
 })
 
+/**
+ * acme, whose web has `epics` open epics from web#1001 on, each listing `each` issues of web closed
+ * on 2026-09-01, before the Done window, so no listing holds them and each needs a lookup.
+ */
+const longDoneEpics = (epics: number, each: number) => {
+  const done = { state: "closed" as const, closed_at: "2026-09-01T08:00:00Z" }
+  const children = (epic: number) =>
+    Array.from({ length: each }, (_, child) => 1_100 + epic * each + child)
+  return acme([
+    boardRepo("web", {
+      id: WEB,
+      issues: [
+        ...Array.from({ length: epics }, (_, epic) =>
+          epicIssue("web", 1_001 + epic, {
+            title: `Epic ${epic}`,
+            body: children(epic)
+              .map((number) => `- #${number}`)
+              .join("\n"),
+          }),
+        ),
+        ...Array.from({ length: epics * each }, (_, child) =>
+          boardIssue("web", 1_100 + child, { ...done, updated_at: done.closed_at }),
+        ),
+      ],
+    }),
+  ])
+}
+
+describe("children past the detector's 200 lookups", () => {
+  it("looks them up from the pages left, and adds them", async () => {
+    const { importEpics } = await importing({ orgs: [longDoneEpics(2, 110)] })
+
+    const preview = await importEpics({ repos: ["web"], dryRun: true })
+    const answer = await imported(await importEpics({ repos: ["web"] }))
+
+    expect(await preview.json()).toMatchObject({ unread: 0 })
+    expect(answer).toEqual({ epics: 2, issues: 220, skipped: NONE_SKIPPED })
+    expect(await imported(await importEpics({ repos: ["web"] }))).toEqual({
+      epics: 0,
+      issues: 0,
+      skipped: NONE_SKIPPED,
+    })
+  })
+
+  it("adds what it read, and counts the children no page was left for as unread, on a dry run too", {
+    timeout: 60_000,
+  }, async () => {
+    const { importEpics, forgejo } = await importing({ orgs: [longDoneEpics(4, 200)] })
+    const lookups = () =>
+      forgejo.requests.filter(({ path }) => /^\/api\/v1\/repos\/acme\/web\/issues\/\d+$/.test(path))
+        .length
+
+    const preview = await importEpics({ repos: ["web"], dryRun: true })
+    const read = lookups()
+    const answer = await imported(await importEpics({ repos: ["web"] }))
+
+    // 800 pages: a page each of labels, open issues, and closed issues, 4 timelines, the timelines'
+    // repository read again, and 792 lookups, of which the detector makes 200.
+    expect(read).toBe(792)
+    expect(await preview.json()).toEqual({
+      preview: [0, 1, 2, 3].map((epic) => ({ title: `Epic ${epic}`, private: true })),
+      unread: 8,
+    })
+    expect(answer).toEqual({ epics: 4, issues: 792, skipped: { ...NONE_SKIPPED, unread: 8 } })
+    const held = await env.DB.prepare(
+      `SELECT epics.title, count(*) AS held FROM issue_plans
+       JOIN epics ON epics.id = issue_plans.epic_id GROUP BY epics.title ORDER BY epics.title`,
+    ).all()
+    expect(held.results).toEqual([
+      { title: "Epic 0", held: 200 },
+      { title: "Epic 1", held: 200 },
+      { title: "Epic 2", held: 200 },
+      { title: "Epic 3", held: 192 },
+    ])
+  })
+})
+
 describe("a read that fails or is cut short", () => {
   const UNREAD = {
     status: 503,
@@ -1021,16 +1099,13 @@ describe("a read that fails or is cut short", () => {
     expect(await everyRow()).toEqual([[], [], []])
   })
 
-  it("answers 503 when more children need a lookup than it may make, and writes nothing", async () => {
-    const list = (from: number, count: number) =>
-      Array.from({ length: count }, (_, index) => `- api#${from + index}`).join("\n")
+  it("answers 503 when a lookup it makes past the detector's fails, and writes nothing", async () => {
     const { importEpics } = await importing({
-      orgs: [
-        importOrg({
-          epic: { body: list(100, 150) },
-          web: [epicIssue("web", 5, { title: "More", body: list(250, 60) })],
-        }),
-      ],
+      orgs: [longDoneEpics(2, 110)],
+      intercept: (_, path) =>
+        path === "/api/v1/repos/acme/web/issues/1319"
+          ? new Response(null, { status: 500 })
+          : undefined,
     })
 
     expect(await errorOf(await importEpics({ repos: ["web"] }))).toEqual(UNREAD)

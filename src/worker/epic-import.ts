@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect"
 import { generateNKeysBetween } from "fractional-indexing"
 import {
   type Epic,
+  type EpicChild,
   type Epics,
   EpicTitle,
   type ImportEpicsPreview,
@@ -10,7 +11,7 @@ import {
   MAX_EPIC_TITLE,
 } from "../shared/api.ts"
 import { rankSuffix } from "../shared/card-order.ts"
-import { parseName, requireVisibleMember } from "./board.ts"
+import { cardIssue, cardKey, parseName, requireVisibleMember } from "./board.ts"
 import {
   EpicImportIncomplete,
   EpicImportReposUnavailable,
@@ -46,6 +47,18 @@ type IssueAnswer = {
 /** How many of the import's own reads run at once, as the detector's do. */
 const READ_CONCURRENCY = 4
 
+/**
+ * What the import read of a child: the address and kind of the issue Forgejo answered, that
+ * Forgejo answered 403 or 404, or nothing, since no page was left to look it up.
+ */
+type ChildRead =
+  | { readonly _tag: "Read"; readonly url: string; readonly kind: "issue" | "pull" }
+  | { readonly _tag: "Unavailable" }
+  | { readonly _tag: "Unread" }
+
+const UNAVAILABLE: ChildRead = { _tag: "Unavailable" }
+const UNREAD: ChildRead = { _tag: "Unread" }
+
 /** A repository's path, `owner/name`, as Forgejo matches it: ignoring case. */
 const pathOf = ({ owner, name }: RepoRef) => `${owner}/${name}`.toLowerCase()
 
@@ -65,6 +78,7 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
   let renamed = false
   const sources = new Map<string, ForgejoRepo>()
   const timelines = new Map<string, RepoRef>()
+  const looked = new Set<string>()
   const refused = new Set<string>()
   const named = (path: string, id: number) => {
     const known = ids.get(path.toLowerCase())
@@ -108,7 +122,10 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
         ),
       ),
     issue: (token, ref, number) =>
-      Effect.tap(forgejo.issue(token, ref, number), (issue) => keep(ref, [issue])),
+      Effect.andThen(
+        Effect.sync(() => looked.add(cardKey(ref.owner, ref.name, number))),
+        Effect.tap(forgejo.issue(token, ref, number), (issue) => keep(ref, [issue])),
+      ),
   }
   /** The issue at `url` and when it closed, as the reads answered it. */
   const issueAt = (url: string) => {
@@ -149,6 +166,10 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
     client,
     issueAt,
     settle,
+    /** The pages `settle` reads. */
+    settling: () => timelines.size,
+    /** Whether a child of `ref`, a card key, was looked up. */
+    looked: (ref: string) => looked.has(ref),
     isPrivate: (issue: PlanIssue) => repos.get(issue.repoId) ?? true,
     /** Whether Forgejo answered a read of the repository 403 or 404. */
     refused: (ref: RepoRef) => refused.has(pathOf(ref)),
@@ -160,12 +181,71 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
   }
 }
 
-/** Whether the detector read everything its answer depends on. */
+/**
+ * How the import reads each child of `epics`: as the detector read it or, for a child the
+ * detector had no lookup left for (it looks up at most 200, and shows the rest unavailable), by
+ * its own lookup, from the pages left after those `settle` reads. A child no page was left for is
+ * unread.
+ */
+const readChildren = (
+  token: AccessToken,
+  reads: ReturnType<typeof keepingAnswers>,
+  epics: ReadonlyArray<Epic>,
+  pool: PageBudget,
+) =>
+  Effect.gen(function* () {
+    const unlooked = [
+      ...new Set(
+        epics.flatMap(({ children }) =>
+          children.flatMap((child) =>
+            child._tag === "Unavailable" && !reads.looked(child.ref) ? [child.ref] : [],
+          ),
+        ),
+      ),
+    ].slice(0, Math.max(0, pool.remaining - reads.settling()))
+    pool.remaining -= unlooked.length
+    const lookUp = (ref: string): Effect.Effect<ChildRead, EpicImportIncomplete | ForgejoError> => {
+      const named = cardIssue(ref)
+      // Forgejo holds no repository or issue by a name or number a card key cannot hold.
+      if (named === undefined) return Effect.succeed(UNAVAILABLE)
+      return reads.client.issue(token, named.repo, named.number).pipe(
+        Effect.map(
+          (issue): ChildRead => ({
+            _tag: "Read",
+            url: issue.html_url,
+            kind: issue.pull_request == null ? "issue" : "pull",
+          }),
+        ),
+        Effect.catchTag(FORGEJO_READ_ERRORS, (error) =>
+          error._tag === "ForgejoForbidden" || error._tag === "ForgejoNotFound"
+            ? Effect.succeed(UNAVAILABLE)
+            : Effect.fail(new EpicImportIncomplete({ reason: "unread" })),
+        ),
+      )
+    }
+    const lookedUp = new Map(
+      yield* Effect.forEach(
+        unlooked,
+        (ref) => Effect.map(lookUp(ref), (read) => [ref, read] as const),
+        {
+          concurrency: READ_CONCURRENCY,
+        },
+      ),
+    )
+    return (child: EpicChild): ChildRead =>
+      child._tag === "Issue"
+        ? { _tag: "Read", url: child.url, kind: child.kind }
+        : reads.looked(child.ref)
+          ? (lookedUp.get(child.ref) ?? UNAVAILABLE)
+          : UNREAD
+  })
+
+/**
+ * Whether the detector read every repository, listing, and timeline it needed. The children it
+ * had no lookup left for, the import looks up itself.
+ */
 const readWhole = ({ failedRepos, incomplete }: Epics) =>
-  failedRepos.length === 0 &&
-  incomplete.listings.length === 0 &&
-  incomplete.children === 0 &&
-  incomplete.backlinks.length === 0
+  failedRepos.length === 0 && incomplete.listings.length === 0 && incomplete.backlinks.length === 0
 
 /** The order in which epics take the children they list: open first, then updated last. */
 const byImportOrder = (a: Epic, b: Epic) =>
@@ -234,6 +314,8 @@ export const importEpics = (
       return yield* new EpicImportReposUnavailable({ org, unreadable, moved })
     }
     if (!readWhole(parsed)) return yield* new EpicImportIncomplete({ reason: "unread" })
+    const sorted = parsed.epics.toSorted(byImportOrder)
+    const childRead = yield* readChildren(token, reads, sorted, pool)
     yield* reads.settle(token, pool)
     const epics: Array<ImportedEpic & { readonly private: boolean }> = []
     // Each issue once for every epic that lists it, and where each issue first appears.
@@ -243,8 +325,8 @@ export const importEpics = (
       readonly at: number
     }> = []
     const firstAt = new Map<string, number>()
-    const skipped = { pulls: 0, unavailable: 0 }
-    for (const epic of parsed.epics.toSorted(byImportOrder)) {
+    const skipped = { pulls: 0, unavailable: 0, unread: 0 }
+    for (const epic of sorted) {
       const own = yield* reads.issueAt(epic.url)
       // Two names of one repository list its epics twice.
       if (epics.some(({ issue }) => planKey(issue) === planKey(own.issue))) continue
@@ -257,14 +339,16 @@ export const importEpics = (
       })
       const listed = new Set<string>()
       for (const child of epic.children) {
-        if (child._tag === "Unavailable") skipped.unavailable += 1
+        const read = childRead(child)
+        if (read._tag === "Unavailable") skipped.unavailable += 1
+        else if (read._tag === "Unread") skipped.unread += 1
         else {
           // Two names of one repository can list one issue or pull request twice.
-          const { issue } = yield* reads.issueAt(child.url)
+          const { issue } = yield* reads.issueAt(read.url)
           const key = planKey(issue)
           if (listed.has(key)) continue
           listed.add(key)
-          if (child.kind === "pull") skipped.pulls += 1
+          if (read.kind === "pull") skipped.pulls += 1
           else {
             const at = firstAt.get(key) ?? firstAt.size
             firstAt.set(key, at)
@@ -278,6 +362,7 @@ export const importEpics = (
       const fresh = yield* store.newEpics(org, epics)
       return {
         preview: fresh.map(({ title, private: hidden }) => ({ title, private: hidden })),
+        unread: skipped.unread,
       } satisfies ImportEpicsPreview
     }
     const [first] = issues
