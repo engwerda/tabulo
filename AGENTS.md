@@ -307,9 +307,10 @@ major version.
   identity, since an estimate may end after the page that made it is gone: a saved estimate of the
   issue closes its notice, and so does a read of a plan that shows the points of one that could not
   be confirmed (`readPlansInto`).
-- A placement places the issue the member picked up (`PickedIssue`): a drag keeps it from its start
-  and a row's menu from its opening, and `planPlacement` makes none when the plan no longer lists
-  it under its key (`pickedAs`), which the page says.
+- `PickedIssue` in `src/client/plan/plan-view.ts` is the issue the member picked up: a drag keeps
+  it from its start, and a row's menu and a preview's pickers from their opening. `pickedAs` in
+  `src/client/board/writes.ts` finds it by key and identity; a placement (`planPlacement`) or
+  estimate sends nothing when it misses, which the page says (`didNotMoveNotice`).
 - `src/client/plan/PlanProperties.tsx` is the plan's own properties in an issue's preview: its
   sprint and its estimate. `PlanSection.tsx` is a list's frame and drop target, `SprintSection.tsx`
   a sprint's header, menu, progress, and empty state, the New sprint button, and the sprints a plan

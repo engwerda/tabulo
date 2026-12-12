@@ -235,9 +235,10 @@ const placementWording = (
   const target = listName(sprints, write.placement.toSprint)
   const adding = shown.plan === null
   const outcome = adding ? `was not added to ${target}` : "did not move"
+  const own = reasonOf(error, target)
   // The member's placement before it failed too, and its own notice is silenced, so this one tells
   // both, whatever this one failed for, and a reason they share once.
-  const told = earlier === undefined ? undefined : earlierSaid(earlier, sprints)
+  const told = earlier === undefined ? undefined : earlierSaid(earlier, sprints, own)
   // This one's reason, and what Retry needs before it goes (`hint`), then that one's, which may
   // name another sprint.
   const both = (own: string, hint = "") =>
@@ -253,7 +254,6 @@ const placementWording = (
       detail: both(notSavedBeside(error)),
     }
   }
-  const own = reasonOf(error, target)
   // Before any refusal by its code: a gateway's answer may carry any code, and says nothing of
   // whether the server saved the placement.
   // It may have been saved with its answer lost, so the plan, which reads itself again, may show it
@@ -364,9 +364,10 @@ const placementWording = (
 /**
  * What a placement's notice says of the member's placement before it that failed too
  * (`PlacementOutcome.earlier`): whether it added the issue (`added`), that it was not saved and why
- * (`why`), or that it may not have been.
+ * (`why`), or that it may not have been. `own` is the notice's own reason, which may already say how
+ * many issues a sprint holds.
  */
-const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<SprintName>) => {
+const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<SprintName>, own: string) => {
   const added = earlier.write.shown.plan === null
   const target = listName(sprints, earlier.write.placement.toSprint)
   if (!earlier.notSaved) {
@@ -379,16 +380,18 @@ const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<SprintName>
     }
   }
   const why = reasonOf(earlier.error, target)
-  // A full or closed sprint is named once.
+  // A full or closed sprint is named once, and how many issues a sprint holds is said once.
   switch (refusedAs(earlier.error)) {
-    case "sprint_full":
+    case "sprint_full": {
+      const limit = own !== why && own.endsWith(HOLDS) ? "." : `: ${HOLDS}`
       return {
         added,
         said: added
-          ? `It was not added to ${target}, which is full: ${HOLDS}`
-          : `Its move to ${target}, which is full, was not saved: ${HOLDS}`,
+          ? `It was not added to ${target}, which is full${limit}`
+          : `Its move to ${target}, which is full, was not saved${limit}`,
         why,
       }
+    }
     case "sprint_closed":
       return {
         added,
@@ -423,14 +426,13 @@ export const retryWithheldNotice = (
  * The notices about the member's placements that show, one per issue, by its identity
  * (`identityKey`), never its key, each with the failed placement it tells of, if any, whose Retry
  * it may send again: a placement of an issue that took the name of the placed one closes no notice
- * of it, and its Retry stays the placed issue's. The member's next placement
- * of the issue decides where it ends, so it closes the issue's notice, whose Retry would name the
- * list the issue was in before (`close`, which `placeWrites` calls as the member makes one); a
- * newer notice of the issue takes the place of the one before (`shown`), a read of the plan closes
- * one that could not confirm a placement once it shows the issue where the member put it (`read`),
- * and a notice that leaves the page, dismissed or timed out, lets go of what it held (`gone`). A
- * Retry sends only while its notice shows (`retries`). The Plan page and the tests' client both
- * keep their notices so.
+ * of it, and its Retry stays the placed issue's. The member's next placement of the issue decides
+ * where it ends, so it closes the issue's notice, whose Retry would name the list the issue was in
+ * before (`close`, which `placeWrites` calls as the member makes one); a newer notice of the issue
+ * takes the place of the one before (`shown`), a read of the plan closes one that could not confirm
+ * a placement once it shows the issue where the member put it (`read`), and a notice that leaves
+ * the page, dismissed or timed out, lets go of what it held (`gone`). A Retry sends only while its
+ * notice shows (`retries`). The Plan page and the tests' client both keep their notices so.
  */
 export const placementNotices = <N>(dismiss: (notice: N) => void): PlacementNotices<N> => {
   const live = new Map<IdentityKey, { readonly notice: N; readonly failed?: FailedPlacement }>()

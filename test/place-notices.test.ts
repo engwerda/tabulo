@@ -751,6 +751,26 @@ describe("placementFailedNotice", () => {
       detail: "Its move to Sprint 1 was not saved: Gateway refused the request.",
       retry: fromBacklog,
     })
+    // Both into full sprints: how many issues a sprint holds is said once.
+    expect(notice(full, full)).toEqual({
+      tone: "error",
+      title,
+      detail:
+        "Sprint 2 is full: a sprint holds at most 200 issues. Move an issue out of Sprint 2, then Retry. Its move to Sprint 1, which is full, was not saved.",
+      retry: fromBacklog,
+    })
+    // Both into the same full sprint, as a move within it after the member added the issue there.
+    const into = placing(null, 2)
+    const within = placing(2, 2, [into])
+    expect(
+      noticeFor(
+        placementOutcome({ write: within, error: full }, queueWith([[into, full]])),
+        SPRINTS,
+        listed,
+      ).detail,
+    ).toBe(
+      "Its move to Sprint 2, which is full, was not saved: a sprint holds at most 200 issues. Move an issue out of Sprint 2, then Retry.",
+    )
     expect(notice(full, refused)).toEqual({
       tone: "error",
       title,

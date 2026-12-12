@@ -110,7 +110,8 @@ const REPO_CONCURRENCY = 6
 /**
  * How many repositories' issues a deletion names at most: two Forgejo reads of each, 48 in all,
  * besides the read of the organization, the reads of the user's organizations that check the
- * membership, one for each page of them, and a refresh of the session's token, which takes two.
+ * membership, one for each page of them, and a refresh of the session's token, which takes two,
+ * so a deletion stays within the 50 subrequests of a Worker.
  */
 export const MAX_NAMED_REPOS = 24
 
