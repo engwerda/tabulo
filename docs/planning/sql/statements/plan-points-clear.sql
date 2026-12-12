@@ -4,4 +4,7 @@
 UPDATE issue_plans SET points = NULL, revision = revision + 1, updated_at = ?4,
   updated_by = ?5
 WHERE org = ?1 AND repo_id = ?2 AND number = ?3
-RETURNING rank, sprint_id, points, epic_id, list_changes, revision;
+RETURNING rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;

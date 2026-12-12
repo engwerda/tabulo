@@ -322,13 +322,14 @@ does not list `repo`."
 
 > ### Epics
 >
-> An epic is a Tabulo record of one organization: a title of 1 to 255 characters, open or closed,
-> and its issues. An issue belongs to at most one epic, an epic holds at most 200 issues, and an
-> organization has at most 100 open epics. An epic is not an issue, so epics do not nest. An epic
-> imported from a labeled issue names that issue, which describes it; only the import sets this
-> link. That issue is not one of its issues unless it is added, and an issue describes at most one
-> epic. An epic's title belongs to the organization: everyone who can see the organization reads
-> it, also when it was copied from an issue they cannot read.
+> An epic is a Tabulo record of one organization: a title of 1 to 255 characters, with no space at
+> either end, no NUL character, and no lone surrogate, open or closed, and its issues. An issue
+> belongs to at most one epic, an epic holds at most 200 issues, and an organization has at most 100
+> open epics. An epic is not an issue, so epics do not nest. An epic imported from a labeled issue
+> names that issue, which describes it; only the import sets this link. That issue is not one of its
+> issues unless it is added, and an issue describes at most one epic. An epic's title belongs to the
+> organization: everyone who can see the organization reads it, also when it was copied from an
+> issue they cannot read.
 >
 > - **Membership.** Only members of the organization add epics, change them, or change their
 >   issues. Adding an issue to an epic moves it out of any other. A closed epic takes no issues.
@@ -361,23 +362,25 @@ does not list `repo`."
 > | Endpoint | Result |
 > |---|---|
 > | `GET /api/epics?org=` | `{ org, columns, epics, failedRepos, incomplete }`, with `incomplete` as `{ children }`. |
-> | `GET /api/epics/open?org=` | `{ epics }`, the open epics as `{ id, title }` by title, for pickers. |
+> | `GET /api/epics/open?org=` | `{ epics }`, the open epics as `{ id, title }` by title, case and accents aside, then by id, for pickers. |
 > | `POST /api/epics` | Adds an open epic and answers with `{ epic }`. |
 > | `POST /api/epics/update` | Renames, closes, or reopens an epic and answers with `{ epic }`. |
 > | `POST /api/epics/delete` | Deletes an epic and answers with `{}`. |
-> | `POST /api/plan/epic` | Adds an issue to an epic, or removes it with `epic: null`, and answers with `{ key, plan }`. |
+> | `POST /api/plan/epic` | Adds an issue to an epic, or removes it with `epic: null`, and answers with `{ key, repoId, number, plan }`. |
 >
 > An epic in `GET /api/epics` is `{ id, title, state, version, updatedAt, issue, progress,
 > issues }`. `issue` is null, `{ _tag: "Issue", key, repo, number, url }`, or
 > `{ _tag: "Unavailable" }`. The epic writes answer `{ epic }` as `{ id, title, state, version }`.
 > `POST /api/epics` takes `{ org, title }`. `POST /api/epics/update` takes
 > `{ org, epic, version, title, state }` and keeps the link. `POST /api/epics/delete` takes
-> `{ org, epic, version }`. `POST /api/plan/epic` takes `{ org, repo, number, epic }`; removing
-> the epic of an issue without a plan changes nothing and answers `plan: null`. The server answers
-> 400 to an invalid title, 403 to a non-member, 404 with the code `epic_not_found` for an epic the
-> organization does not have, and 409 with the code `plan_changed` to a stale version and to
-> adding an issue to a closed epic. It answers 400 to a 101st open epic, to reopening one when 100
-> are open, and to a 201st issue of an epic.
+> `{ org, epic, version }`. `POST /api/plan/epic` takes `{ org, repo, number, repoId, epic }`, where
+> `repoId` is the Forgejo id of the repository the member saw the issue in (409 with the code
+> `issue_replaced` when another repository has its name now); removing the epic of an issue without
+> a plan changes nothing and answers `plan: null`. The server answers 400 to an invalid title, 403
+> to a non-member, 404 with the code `epic_not_found` for an epic the organization does not have,
+> and 409 with the code `plan_changed` to a stale version and to adding an issue to a closed epic.
+> It answers 400 to a 101st open epic, to reopening one when 100 are open, and to a 201st issue of
+> an epic.
 
 ### 1.10 Importing parsed epics (temporary; #29 deletes it)
 
@@ -484,10 +487,10 @@ Each row names what enforces it; the ids match the check names that `sql/run-che
 | P6 | A placement does not undo a concurrent one: it applies only while the issue is in a list the client names, at the count of list changes it has there. | `plan-place.sql`: the `?6` test in the `SELECT` and in `DO UPDATE ... WHERE` |
 | P7 | An issue joins only a planned or active sprint of its organization. | `plan-place.sql` and `plan-create.sql`: `EXISTS (... state <> 'closed')` |
 | P8 | A sprint holds at most 200 issues. | `plan-place.sql` and `plan-create.sql` count; `sprint-close-1.sql` count of the target plus the sprint's issues outside `?4` |
-| P9 | An issue joins only an open epic of its organization. | `plan-epic.sql`: `EXISTS (... state = 'open')` |
-| P10 | An epic holds at most 200 issues. | `plan-epic.sql` count; `epic-import-2.sql` per-epic count |
+| P9 | An issue joins only an open epic of its organization. | `plan-epic.sql`: `EXISTS (... state = 'open')`; `plan-epic-refusal.sql` in the same batch tells a gone, closed, or full epic apart |
+| P10 | An epic holds at most 200 issues. | `plan-epic.sql` count of the epic's other issues; `epic-import-2.sql` per-epic count |
 | L | Every change of an issue's list adds one to its `list_changes`, and nothing else changes it; no statement deletes a plan. | `plan-place.sql`, `sprint-delete-1.sql`, `sprint-close-1.sql`, `sprint-close-3.sql` add one where `sprint_id` changes; no `DELETE FROM issue_plans` |
-| P11 | Clearing an estimate or an epic gives an issue without a plan none; it stays New. | `plan-points.sql`: insert only when the points are not NULL; `plan-points-clear.sql`: an `UPDATE`, which inserts nothing; `plan-epic.sql`: insert only when the value is not NULL or the issue's plan `EXISTS` |
+| P11 | Clearing an estimate or an epic gives an issue without a plan none; it stays New. | `plan-points.sql`: insert only when the points are not NULL; `plan-points-clear.sql`: an `UPDATE`, which inserts nothing; `plan-epic-clear.sql`: an `UPDATE`, which inserts nothing |
 | P12 | A new issue's first plan does not replace a plan saved for it meanwhile. | `plan-create.sql`: `ON CONFLICT ... DO NOTHING` |
 | S1 | A sprint's board exists. | `sprint-create.sql`: `default` or `EXISTS` in `boards` |
 | S2 | A board has at most 20 planned or active sprints. | `sprint-create.sql` count |
@@ -504,10 +507,11 @@ Each row names what enforces it; the ids match the check names that `sql/run-che
 | S13 | A deleted board's closed sprints are deleted after it; the default board's never are. | `board-delete-sprints.sql`: `state = 'closed'`, `NOT EXISTS` in `boards`, `?2 <> 'default'` |
 | E1 | An epic's title has 1 to 255 characters, `closed_at` is set exactly when closed, and a link has both parts. | `CHECK`s on `epics` |
 | E2 | An organization has at most 100 open epics. | Counts in `epic-create.sql`, `epic-update.sql` (reopen), `epic-import-1.sql` (all or none) |
-| E3 | An issue describes at most one epic of an organization. | `epics_by_issue` partial unique index; `NOT EXISTS` in create and update |
-| E4 | Epic writes compare and swap on the version. | `WHERE version = ?` |
+| E3 | An issue describes at most one epic of an organization. | `epics_by_issue` partial unique index; `NOT EXISTS` in `epic-import-1.sql`, the only statement that sets a link |
+| E4 | Epic writes compare and swap on the version. | `WHERE version = ?` in `epic-rename.sql`, `epic-update.sql`, and `epic-delete-1/2.sql`; `epic-refusal.sql` in the same batch tells a gone epic, another version, and a reopening past 100 apart |
 | E5 | An epic is deleted only together with clearing its issues. | `NO ACTION` foreign key; `epic-delete-1/2.sql` in one batch |
 | E6 | The import can rerun: it adds only epics no epic describes yet, and an issue keeps an epic it has. | `epic-import-1.sql` `NOT EXISTS`; `epic-import-2.sql` `DO UPDATE ... WHERE epic_id IS NULL` |
+| E7 | A plan's answer carries its epic's title, so a rename adds one to the revision of each of the epic's plans and writes nothing else of them; no other epic update touches a plan. | `epic-rename.sql`, first in `updateEpic`'s batch, under `epic-update.sql`'s guards and `title <> ?3`, naming the plans through `issue_plans_by_epic` |
 
 Two SQLite facts the counts rely on, both checked: an uncorrelated subquery in an `UPDATE` is
 evaluated once, before the first row changes, and `INSERT ... SELECT` that reads its own table
@@ -638,8 +642,9 @@ export class PlanStore extends Context.Service<
      * The plans of the given issues, by `planKey`; issues without a plan are absent. One
      * `read-plans.sql` statement per repository and per 98 issues, with the numbers as bound
      * parameters, all in one `db.batch`, which D1 counts as one query. Each is a primary key
-     * probe per issue with no join. Then one row per distinct
-     * sprint (`read-sprint-states.sql`) and epic (`read-epic-titles.sql`). A plan whose sprint
+     * probe per issue with no join; a correlated subquery reads the title of the plan's epic
+     * in the same statement, one row per plan in an epic, so a plan and its title are of one
+     * moment. Then one row per distinct sprint (`read-sprint-states.sql`). A plan whose sprint
      * is closed answers `sprint: null`, as the backlog.
      */
     readonly plansOf: (
@@ -741,7 +746,10 @@ export class PlanStore extends Context.Service<
     ) => Effect.Effect<StoredPlan | null>
     /** `board-delete-sprints.sql`: the closed sprints of a board that no longer exists. */
     readonly deleteBoardSprints: (org: string, board: BoardId) => Effect.Effect<void>
-    // #26: setEpic, createEpic, updateEpic, deleteEpic, openEpics, shownEpics, epicIssues.
+    // Epic writes (#26): createEpic, updateEpic, deleteEpic, setEpic, and clearEpic, each one
+    // statement or one batch with its refusal read, and openEpics. #28 adds shownEpics and
+    // epicIssues. Every statement that returns a plan reads its epic's title too, and a rename
+    // adds one to the revision of each of the epic's plans (E7).
   }
 >()("tabulo/PlanStore") {}
 
@@ -902,12 +910,13 @@ numbers are inferred, not measured):
 
 | Request | Statements | Rows read |
 |---|---|---|
-| `GET /api/board`, every refresh | `activeSprint`, `plansOf(cards)` | 1, plus one row per answered card and one more per card with a plan, plus one per distinct sprint and epic among them. A board of 300 cards with 60 planned in 2 sprints and 5 epics reads about 368; with all 300 planned, about 608. |
-| `GET /api/plan` | `openSprints`, `plansOf(items)`, `sprintIssues(open sprints)` | At most 20 + 1 per item + 1 per planned item + distinct sprints and epics + the open sprints' issues (at most 20 × 200; typically 2 sprints of 30). |
+| `GET /api/board`, every refresh | `activeSprint`, `plansOf(cards)` | 1, plus one row per answered card, one more per card with a plan, one per card in an epic, and one per distinct sprint among them. A board of 300 cards with 60 planned in 2 sprints, 30 of them in epics, reads about 393; with all 300 planned and in epics, about 903. |
+| `GET /api/plan` | `openSprints`, `plansOf(items)`, `sprintIssues(open sprints)` | At most 20 + 1 per item + 1 per planned item + 1 per item in an epic + distinct sprints + the open sprints' issues (at most 20 × 200; typically 2 sprints of 30). |
 | `GET /api/sprints` | `boardSprints(12)`, one batch | At most 33, read with the plan, every minute while the Plan page shows. |
 | `GET /api/epics`, every minute while open | `shownEpics`, `epicIssues` | The shown epics plus their issues: at most 100 × 200, typically 10 epics of 15 issues. |
 | `POST /api/plan/place` | `plansOf(3)`, one rank seek, the upsert; for an end, also `plansOf` of the board's open issues | About 5 between issues, plus the target sprint's index entries counted by the 200 guard; an end adds one row per listed issue of the board. |
 | `POST /api/sprints/close` | `sprint`, `sprintIssues`, two batch statements | About 3 × the sprint's issues. |
+| `POST /api/epics/update`, a rename | `epic-rename`, `epic-update`, `epic-refusal`, one batch | The epic's plans through the epic index, at most 200 written: 804 rows read for 200 plans beside 2,000 others (measured). A change of state alone writes no plan. |
 
 No read happens per issue the board does not show, and no read touches closed sprints' history:
 `sprintIssues` and `plansOf` filter by sprint id and by the issues passed in. Plans are never
@@ -916,20 +925,21 @@ written during a read, unlike the card ranks they replace.
 The board is the hot path. D1 counts the rows a statement visits. Measured on miniflare's D1
 (the engine the tests run on), with planned and unplanned issues mixed in the same
 repositories: `read-plans.sql` reads one row per issue passed plus one per plan found, so 300
-issues with 60 plans read 360 rows. A repository without any plan costs almost nothing. Two other
+issues with 60 plans read 360 rows, and 390 when 30 of the plans are in an epic (#26). A
+repository without any plan costs almost nothing. Two other
 shapes were measured for the same 300 issues: single-key lookups in one batch read only the 60
 plans but took 650 ms against 11 ms in local miniflare, and an `OR` of key pairs read 2,800 rows.
 The `IN` list stays for its speed; on Workers Paid rows read are cheap (25 billion a month are
 included), and on Workers Free the read stays bounded by the cards on screen.
 
 With ten people keeping one board of 300 cards open eight hours at one refresh a minute (4,800
-refreshes a day), the plan reads add about 1.8 million rows a day with 60 planned and about 2.9
-million with all 300 planned (inferred from the measured rule). Today's `CardRanks.forOrg` reads
-every rank of the organization on every refresh, so for an organization whose one board ranks
-300 cards it reads 300 rows a refresh. The plan read can cost up to twice that for the same
-board, but it no longer grows with the organization's other boards, and the board read stops
-writing. #30 deletes `forOrg`. #21's tests hold `plansOf` to the measured rule with
-`meta.rows_read` on the test D1.
+refreshes a day), the plan reads add about 1.9 million rows a day with 60 planned, 30 of them in
+epics (393 a refresh), and about 4.3 million with all 300 planned and in epics (903 a refresh),
+inferred from the measured rule. Today's `CardRanks.forOrg` reads every rank of the organization
+on every refresh, so for an organization whose one board ranks 300 cards it reads 300 rows a
+refresh. The plan read can cost up to three times that for the same board, but it no longer grows
+with the organization's other boards, and the board read stops writing. #30 deletes `forOrg`.
+#21's tests hold `plansOf` to the measured rule with `meta.rows_read` on the test D1.
 
 Forgejo requests do not change for the board. `GET /api/plan` makes the board's Forgejo
 requests. Closing makes one open listing per board repository. `GET /api/epics` stays within
@@ -955,10 +965,12 @@ const SprintName = Schema.String.check(
   Schema.isNonEmpty(),
   Schema.isMaxLength(MAX_SPRINT_NAME),
 )
+/** What D1 stores and answers unchanged, counted in code points as `length()` counts them. */
 const EpicTitle = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isNonEmpty(),
-  Schema.isMaxLength(MAX_EPIC_TITLE),
+  Schema.makeFilter((title: string) => !/[\0\p{Cs}]/u.test(title)),
+  Schema.makeFilter((title: string) => [...title].length <= MAX_EPIC_TITLE),
 )
 const PlanId = Schema.Int.check(Schema.isGreaterThan(0))
 /** The version the client loaded; another answers 409 and changes nothing. */
@@ -1077,9 +1089,19 @@ export const PlaceIssueRequest = Schema.Struct({
   place: BacklogPlace,
 })
 export const SetPointsRequest = Schema.Struct({ ...IssueRef, points: Schema.NullOr(Points) })
-export const SetEpicRequest = Schema.Struct({ ...IssueRef, epic: Schema.NullOr(PlanId) })
+/** The issue, also by its repository's Forgejo id, which `readPlanIssue` checks (#26). */
+export const SetEpicRequest = Schema.Struct({
+  ...IssueRef,
+  repoId: Schema.Int.check(Schema.isGreaterThan(0)),
+  epic: Schema.NullOr(PlanId),
+})
 /** The issue's plan after the write; null when clearing left an issue without a plan. */
-export const PlanResult = Schema.Struct({ key: Schema.String, plan: Schema.NullOr(CardPlan) })
+export const PlanResult = Schema.Struct({
+  key: Schema.String,
+  repoId: Schema.Number,
+  number: Schema.Number,
+  plan: Schema.NullOr(CardPlan),
+})
 
 // CreateCardRequest (#25) gains: sprint: Schema.optionalKey(Schema.NullOr(PlanId))
 // CreateCardResult (#25) gains: planSaved: Schema.Boolean
@@ -1213,8 +1235,8 @@ the schema above (400 on failure). "Member" means `requireMember`; "visible" mea
 | `POST /api/boards/delete` | member | adds 409 `board_has_sprints` |
 | `GET /api/epics?org=` | visible | 404, 503 |
 | `GET /api/epics/open?org=` | visible | 404 |
-| `POST /api/epics`, `/update`, `/delete` | member, linked issue readable | 400 title, 101st open; 403; 404 `epic_not_found`, issue; 409 `plan_changed` |
-| `POST /api/plan/epic` | member, issue readable | 400 201st issue; 403; 404 `epic_not_found`; 409 closed epic |
+| `POST /api/epics`, `/update`, `/delete` | visible, member | 400 title, 101st open, reopening past 100; 403; 404, 404 `epic_not_found`; 409 `plan_changed` |
+| `POST /api/plan/epic` | member, issue readable | 400 201st issue, pull request; 403 non-member, archived; 404 `epic_not_found`, issue; 409 `plan_changed` (closed epic), `issue_replaced`, `off_board` |
 | `POST /api/epics/import` | member | 400 repositories; 403; 404; 503 |
 
 A Forgejo read failure in any route answers as today (`errorResponse`), and an expired token

@@ -32,4 +32,7 @@ WHERE EXISTS (SELECT 1 FROM json_each(?6) AS seen
                                      WHERE sprints.org = issue_plans.org
                                        AND sprints.id = issue_plans.sprint_id
                                        AND sprints.state = 'closed'))))
-RETURNING rank, sprint_id, points, epic_id, list_changes, revision;
+RETURNING rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;

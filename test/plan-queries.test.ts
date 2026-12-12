@@ -17,6 +17,7 @@ import {
 
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM issue_plans").run()
+  await env.DB.prepare("DELETE FROM epics").run()
 })
 
 /** The values for the `?N` parameters of `sql`, all null. */
@@ -82,15 +83,20 @@ const fullReads = async (sql: string) => {
 }
 
 /**
- * The foreign key check of issue_plans that D1 runs when a statement inserts or deletes a sprint.
- * Without statistics SQLite plans it by the organization alone, whatever index issue_plans has.
- * sprint-create's check runs only while a violation is outstanding (`FkIfZero`), which immediate
- * keys never leave. sprint-delete-2's and board-delete-sprints' read every plan of the
- * organization once per sprint deleted, which members do rarely; no statement Tabulo can write
- * avoids it.
+ * The foreign key check of issue_plans that D1 runs when a statement inserts or deletes a sprint or
+ * an epic. Without statistics SQLite plans it by the organization alone, whatever index issue_plans
+ * has. An insert's check runs only while a violation is outstanding (`FkIfZero`), which immediate
+ * keys never leave. A deletion's reads every plan of the organization once per sprint or epic
+ * deleted, which members do rarely; no statement Tabulo can write avoids it.
  */
-const SPRINT_KEY_CHECK = "SEARCH issue_plans USING PRIMARY KEY (org=?)"
-const WRITES_A_SPRINT = new Set(["sprint-create", "sprint-delete-2", "board-delete-sprints"])
+const PARENT_KEY_CHECK = "SEARCH issue_plans USING PRIMARY KEY (org=?)"
+const WRITES_A_PARENT = new Set([
+  "sprint-create",
+  "sprint-delete-2",
+  "board-delete-sprints",
+  "epic-create",
+  "epic-delete-2",
+])
 
 /**
  * The steps that read more of a stored table than the statement's keys name: a full read of a
@@ -104,7 +110,7 @@ const wideReads = async (name: string, sql: string) => {
     ...(await fullReads(sql)),
     ...steps.filter((step) => {
       const index = / USING INDEX (\S+)/.exec(step)?.[1]
-      if (WRITES_A_SPRINT.has(name) && step === SPRINT_KEY_CHECK) return false
+      if (WRITES_A_PARENT.has(name) && step === PARENT_KEY_CHECK) return false
       return (
         // read-last-rank reads one entry from the end of the organization's ranks.
         (name !== "read-last-rank" && /^SEARCH .*\(org[<>=]+\?( AND org[<>=]+\?)?\)$/.test(step)) ||
@@ -216,7 +222,7 @@ const measured = (db: D1Database) => {
 }
 
 describe("plansOf", () => {
-  it("reads one row per issue passed and one per plan found", async () => {
+  it("reads one row per issue passed, one per plan found, and one per epic title", async () => {
     const store = makePlanStore(env.DB)
     const issue = (repo: number, number: number): PlanIssue => ({
       repoId: toRepoId(repo),
@@ -239,13 +245,22 @@ describe("plansOf", () => {
       rank = generateKeyBetween(rank, null)
       await Effect.runPromise(store.place(org, plan, { from: [UNPLANNED], to: null, rank }, "ada"))
     }
+    // Every other plan found is in an epic, as is every plan of the other repository.
+    const epic = await Effect.runPromise(store.createEpic("acme", "Checkout", "ada"))
+    const inEpic = planned.filter((plan) => plan.number % 10 === 0)
+    for (const plan of [...inEpic, ...elsewhere.slice(0, 50)]) {
+      await Effect.runPromise(store.setEpic("acme", plan, epic.id, "a0", "ada"))
+    }
     const { db, reads } = measured(env.DB)
 
     const plans = await Effect.runPromise(makePlanStore(db).plansOf("acme", passed))
 
     expect(planned).toHaveLength(60)
     expect([...plans.keys()].sort()).toEqual(planned.map(planKey).sort())
-    expect(reads.rows).toBeLessThanOrEqual(passed.length + planned.length)
+    expect(inEpic.map((plan) => plans.get(planKey(plan))?.epic)).toEqual(
+      inEpic.map(() => ({ id: epic.id, title: "Checkout" })),
+    )
+    expect(reads.rows).toBeLessThanOrEqual(passed.length + planned.length + inEpic.length)
     // Each repository's 150 numbers take two statements of at most 98, all in one batch.
     expect(reads.statements).toBe(4)
   })
@@ -270,10 +285,46 @@ describe("create", () => {
         store.create("acme", DEFAULT_BOARD, fresh, { to: null, rank: "a0" }, "ada"),
       ),
     ).toEqual({
-      plan: { rank: "a0", sprint: null, points: null, listChanges: 0, revision: 1 },
+      plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
       created: true,
       joined: null,
       active: undefined,
     })
+  })
+})
+
+describe("updateEpic", () => {
+  it("reads a renamed epic's plans through the epic's index, whatever else the organization plans", async () => {
+    const store = makePlanStore(env.DB)
+    const epic = await Effect.runPromise(store.createEpic("acme", "Checkout", "ada"))
+    // The epic holds its limit of 200 issues, and the organization plans 2,000 others.
+    await env.DB.prepare(
+      `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 2200)
+       INSERT INTO issue_plans (org, repo_id, number, rank, epic_id, updated_at, updated_by)
+       SELECT 'acme', 11, x, 'a' || x, CASE WHEN x <= 200 THEN ?1 END, 0, 'ada' FROM n`,
+    )
+      .bind(epic.id)
+      .run()
+    const { db, reads } = measured(env.DB)
+
+    await Effect.runPromise(
+      makePlanStore(db).updateEpic(
+        "acme",
+        { id: epic.id, version: 1 },
+        { title: "Payments", state: "open" },
+        "ada",
+      ),
+    )
+
+    const revisions = await env.DB.prepare(
+      "SELECT epic_id IS NOT NULL AS inEpic, revision, count(*) AS plans FROM issue_plans GROUP BY 1, 2 ORDER BY 1",
+    ).all()
+    expect(revisions.results).toEqual([
+      { inEpic: 0, revision: 1, plans: 2000 },
+      { inEpic: 1, revision: 2, plans: 200 },
+    ])
+    expect(reads.statements).toBe(3)
+    // 804 on miniflare's D1: four rows for each of the epic's 200 plans, and four for the epic.
+    expect(reads.rows).toBeLessThanOrEqual(4 * 200 + 10)
   })
 })

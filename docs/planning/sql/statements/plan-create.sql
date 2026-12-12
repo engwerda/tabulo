@@ -12,4 +12,7 @@ WHERE ?5 IS NULL OR (
     EXISTS (SELECT 1 FROM sprints WHERE org = ?1 AND id = ?5 AND state <> 'closed')
     AND (SELECT count(*) FROM issue_plans WHERE org = ?1 AND sprint_id = ?5) < 200)
 ON CONFLICT (org, repo_id, number) DO NOTHING
-RETURNING rank, sprint_id, points, epic_id, list_changes, revision;
+RETURNING rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;

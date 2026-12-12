@@ -1,5 +1,11 @@
 import { Clock, Context, Effect, Schema } from "effect"
-import { MAX_OPEN_SPRINTS, MAX_SPRINT_ISSUES, type MovePlace } from "../shared/api.ts"
+import {
+  MAX_EPIC_ISSUES,
+  MAX_OPEN_EPICS,
+  MAX_OPEN_SPRINTS,
+  MAX_SPRINT_ISSUES,
+  type MovePlace,
+} from "../shared/api.ts"
 import { compareRanks, type RankedKey, rankBetween, rankSuffix } from "../shared/card-order.ts"
 import { type BoardId, BoardIdText } from "./board-store.ts"
 import {
@@ -21,6 +27,12 @@ export const SprintIdNumber = Schema.Int.check(Schema.isGreaterThan(0)).pipe(
 )
 export type SprintId = typeof SprintIdNumber.Type
 
+export const EpicIdNumber = Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.brand("EpicId"))
+export type EpicId = typeof EpicIdNumber.Type
+
+/** The epic a plan names, with its title as the read or write of the plan found it. */
+export type PlanEpic = { readonly id: EpicId; readonly title: string }
+
 /** An issue as a plan names it: its repository's Forgejo id, which a rename keeps, and its number. */
 export type PlanIssue = { readonly repoId: RepoId; readonly number: number }
 
@@ -32,6 +44,8 @@ export type StoredPlan = {
   /** The planned or active sprint the issue is in; null in the backlog, also after its sprint closed. */
   readonly sprint: SprintId | null
   readonly points: number | null
+  /** The epic the issue belongs to, with its title of the same moment as the plan. */
+  readonly epic: PlanEpic | null
   /**
    * How many times the issue changed lists, which only grows: a list repeats when someone moves
    * the issue away and back, and the count does not.
@@ -101,6 +115,22 @@ export type StoredClose = {
   readonly kept: ReadonlyArray<ReturnedIssue>
 }
 
+export type EpicState = "open" | "closed"
+
+/** An epic of an organization, as stored. */
+export type EpicRecord = {
+  readonly id: EpicId
+  readonly title: string
+  readonly state: EpicState
+  readonly version: number
+}
+
+/** What a member sets of an epic: its title and whether it is open. */
+export type EpicFields = Pick<EpicRecord, "title" | "state">
+
+/** An epic at the version its writer read, which a write compares and swaps on (E4). */
+export type EpicVersion = Pick<EpicRecord, "id" | "version">
+
 /** Where a placement puts the issue: a planned or active sprint, or null for the backlog. */
 export type Placement = {
   readonly to: SprintId | null
@@ -124,7 +154,10 @@ export type RankSeek = { readonly above: RankedIssue } | { readonly below: Ranke
 // The single copy of the plan SQL, by the name of its file in docs/planning/sql/statements/.
 // test/plan-sql.test.ts holds each one to its file, and test/plan-queries.test.ts to its query plan.
 export const PLAN_SQL = {
-  "read-plans": `SELECT repo_id, number, rank, points, sprint_id, epic_id, list_changes, revision
+  "read-plans": `SELECT repo_id, number, rank, points, sprint_id, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision
 FROM issue_plans
 WHERE org = ?1 AND repo_id = ?2 AND number IN (?3, ?4, ?5);`,
   "read-sprint-states": `SELECT sprints.id, sprints.board_id, sprints.state, sprints.name
@@ -163,7 +196,10 @@ WHERE EXISTS (SELECT 1 FROM json_each(?6) AS seen
                                      WHERE sprints.org = issue_plans.org
                                        AND sprints.id = issue_plans.sprint_id
                                        AND sprints.state = 'closed'))))
-RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
+RETURNING rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;`,
   "plan-place-refusal": `SELECT (SELECT state FROM sprints WHERE org = ?1 AND id = ?5) AS state,
   (SELECT count(*) FROM issue_plans
    WHERE org = ?1 AND sprint_id = ?5 AND NOT (repo_id = ?2 AND number = ?3)) AS others;`,
@@ -174,8 +210,13 @@ WHERE ?5 IS NULL OR (
     EXISTS (SELECT 1 FROM sprints WHERE org = ?1 AND id = ?5 AND state <> 'closed')
     AND (SELECT count(*) FROM issue_plans WHERE org = ?1 AND sprint_id = ?5) < 200)
 ON CONFLICT (org, repo_id, number) DO NOTHING
-RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
-  "plan-create-refusal": `SELECT plan.rank, plan.sprint_id, plan.points, plan.list_changes, plan.revision,
+RETURNING rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;`,
+  "plan-create-refusal": `SELECT plan.rank, plan.sprint_id, plan.points, plan.epic_id,
+  (SELECT title FROM epics WHERE epics.org = plan.org AND epics.id = plan.epic_id) AS epic_title,
+  plan.list_changes, plan.revision,
   (SELECT state FROM sprints WHERE org = ?1 AND id = ?5) AS state,
   (SELECT count(*) FROM issue_plans WHERE org = ?1 AND sprint_id = ?5) AS others
 FROM (SELECT 1) LEFT JOIN issue_plans AS plan
@@ -187,11 +228,17 @@ WHERE ?5 IS NOT NULL
 ON CONFLICT (org, repo_id, number) DO UPDATE SET points = excluded.points,
   revision = issue_plans.revision + 1,
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
-RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
+RETURNING rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;`,
   "plan-points-clear": `UPDATE issue_plans SET points = NULL, revision = revision + 1, updated_at = ?4,
   updated_by = ?5
 WHERE org = ?1 AND repo_id = ?2 AND number = ?3
-RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
+RETURNING rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;`,
   "read-active-sprint": `SELECT id, board_id, name, starts_on, ends_on, state, version FROM sprints
 WHERE org = ?1 AND board_id = ?2 AND state = 'active';`,
   "read-open-sprints": `SELECT id, board_id, name, starts_on, ends_on, state, version FROM sprints
@@ -224,7 +271,10 @@ WHERE org = ?1
                             WHERE org = ?1 AND sprint_id = ?2)
   AND EXISTS (SELECT 1 FROM sprints
               WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed')
-RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes, revision;`,
+RETURNING repo_id, number, rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;`,
   "sprint-delete-2": `DELETE FROM sprints WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed';`,
   "sprint-close-1": `UPDATE issue_plans SET sprint_id = ?3, list_changes = list_changes + 1,
   revision = revision + 1, updated_at = ?5, updated_by = ?6
@@ -245,7 +295,10 @@ WHERE org = ?1
            AND (repo_id, number) NOT IN (SELECT json_extract(value, '$[0]'),
                                                 json_extract(value, '$[1]')
                                          FROM json_each(?4))) <= 200))
-RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes, revision;`,
+RETURNING repo_id, number, rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;`,
   "sprint-close-2": `UPDATE sprints SET state = 'closed', closed_at = ?5,
   (done_issues, done_points) = (SELECT count(*), coalesce(sum(points), 0) FROM issue_plans
                                 WHERE org = ?1 AND sprint_id = ?2),
@@ -267,7 +320,10 @@ WHERE org = ?1
                             WHERE org = ?1 AND sprint_id = ?2)
   AND EXISTS (SELECT 1 FROM sprints
               WHERE org = ?1 AND id = ?2 AND version = ?7 + 1 AND state = 'closed')
-RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes, revision;`,
+RETURNING repo_id, number, rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;`,
   "sprint-close-refusal": `SELECT (SELECT state FROM sprints WHERE org = ?1 AND id = ?2) AS state,
   (SELECT version FROM sprints WHERE org = ?1 AND id = ?2) AS version,
   ?3 IS NULL OR EXISTS (SELECT 1 FROM sprints AS target
@@ -288,6 +344,58 @@ LIMIT ?3;`,
   "board-delete-sprints": `DELETE FROM sprints
 WHERE ?2 <> 'default' AND org = ?1 AND board_id = ?2 AND state = 'closed'
   AND NOT EXISTS (SELECT 1 FROM boards WHERE org = ?1 AND id = ?2);`,
+  "plan-epic": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at,
+  updated_by)
+SELECT ?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?7
+WHERE EXISTS (SELECT 1 FROM epics WHERE org = ?1 AND id = ?5 AND state = 'open')
+  AND (SELECT count(*) FROM issue_plans
+       WHERE org = ?1 AND epic_id = ?5 AND NOT (repo_id = ?2 AND number = ?3)) < 200
+ON CONFLICT (org, repo_id, number) DO UPDATE SET epic_id = excluded.epic_id,
+  revision = issue_plans.revision + 1,
+  updated_at = excluded.updated_at, updated_by = excluded.updated_by
+RETURNING rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;`,
+  "plan-epic-refusal": `SELECT (SELECT state FROM epics WHERE org = ?1 AND id = ?5) AS state,
+  (SELECT count(*) FROM issue_plans
+   WHERE org = ?1 AND epic_id = ?5 AND NOT (repo_id = ?2 AND number = ?3)) AS others;`,
+  "plan-epic-clear": `UPDATE issue_plans SET epic_id = NULL, revision = revision + 1, updated_at = ?4,
+  updated_by = ?5
+WHERE org = ?1 AND repo_id = ?2 AND number = ?3
+RETURNING rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;`,
+  "read-open-epics": `SELECT id, title FROM epics WHERE org = ?1 AND state = 'open';`,
+  "epic-create": `INSERT INTO epics (org, title, state, closed_at, issue_repo_id, issue_number, version,
+  updated_at, updated_by)
+SELECT ?1, ?2, 'open', NULL, NULL, NULL, 1, ?3, ?4
+WHERE (SELECT count(*) FROM epics WHERE org = ?1 AND state = 'open') < 100
+RETURNING id, title, state, version;`,
+  "epic-rename": `UPDATE issue_plans SET revision = revision + 1
+WHERE org = ?1
+  AND (repo_id, number) IN (SELECT repo_id, number FROM issue_plans
+                            WHERE org = ?1 AND epic_id = ?2)
+  AND EXISTS (SELECT 1 FROM epics
+              WHERE org = ?1 AND id = ?2 AND version = ?7 AND title <> ?3
+                AND (?4 = 'closed' OR state = 'open'
+                     OR (SELECT count(*) FROM epics WHERE org = ?1 AND state = 'open') < 100));`,
+  "epic-update": `UPDATE epics SET title = ?3, state = ?4,
+  closed_at = CASE WHEN ?4 = 'closed' THEN coalesce(closed_at, ?5) END,
+  version = version + 1, updated_at = ?5, updated_by = ?6
+WHERE org = ?1 AND id = ?2 AND version = ?7
+  AND (?4 = 'closed' OR state = 'open'
+       OR (SELECT count(*) FROM epics WHERE org = ?1 AND state = 'open') < 100)
+RETURNING id, title, state, version;`,
+  "epic-refusal": `SELECT (SELECT version FROM epics WHERE org = ?1 AND id = ?2) AS version;`,
+  "epic-delete-1": `UPDATE issue_plans SET epic_id = NULL, revision = revision + 1, updated_at = ?3,
+  updated_by = ?4
+WHERE org = ?1
+  AND (repo_id, number) IN (SELECT repo_id, number FROM issue_plans
+                            WHERE org = ?1 AND epic_id = ?2)
+  AND EXISTS (SELECT 1 FROM epics WHERE org = ?1 AND id = ?2 AND version = ?5);`,
+  "epic-delete-2": `DELETE FROM epics WHERE org = ?1 AND id = ?2 AND version = ?5;`,
 } as const
 
 // D1 binds at most 100 parameters, and read-plans binds the organization and the repository.
@@ -307,8 +415,9 @@ export class PlanStore extends Context.Service<
   {
     /**
      * The plans of the given issues, by `planKey`; issues without a plan are absent. One
-     * read-plans statement per repository and per 98 issues, all in one batch, then one row per
-     * distinct sprint the plans name. A plan whose sprint closed answers `sprint: null`.
+     * read-plans statement per repository and per 98 issues, which reads each plan's epic title
+     * too, all in one batch, then one row per distinct sprint the plans name. A plan whose sprint
+     * closed answers `sprint: null`.
      */
     readonly plansOf: (
       org: string,
@@ -483,11 +592,77 @@ export class PlanStore extends Context.Service<
       issue: PlanIssue,
       updatedBy: string,
     ) => Effect.Effect<StoredPlan | null>
+    /** The organization's open epics, at most 100 (E2), in no order. */
+    readonly openEpics: (
+      org: string,
+    ) => Effect.Effect<ReadonlyArray<Pick<EpicRecord, "id" | "title">>>
+    /** Adds an open epic at version 1. PlanLimitReached when 100 are open (E2). */
+    readonly createEpic: (
+      org: string,
+      title: string,
+      updatedBy: string,
+    ) => Effect.Effect<EpicRecord, PlanLimitReached>
+    /**
+     * Renames, closes, or reopens the epic at `current.version` (E4), and adds one to the revision
+     * of each of its plans when it renames it (E7). PlanNotFound when the organization has no such
+     * epic, PlanChanged when it is at another version, and PlanLimitReached when reopening it would
+     * pass 100 open epics (E2).
+     */
+    readonly updateEpic: (
+      org: string,
+      current: EpicVersion,
+      fields: EpicFields,
+      updatedBy: string,
+    ) => Effect.Effect<EpicRecord, PlanChanged | PlanNotFound | PlanLimitReached>
+    /**
+     * Deletes the epic at `current.version` and takes its issues out of it, in one batch (E5).
+     * PlanNotFound when the organization has no such epic, PlanChanged when it is at another
+     * version.
+     */
+    readonly deleteEpic: (
+      org: string,
+      current: EpicVersion,
+      updatedBy: string,
+    ) => Effect.Effect<void, PlanChanged | PlanNotFound>
+    /**
+     * Adds the issue to `epic`, which takes it out of any other, and answers its plan; an issue
+     * without a plan gets one, in the backlog at `newRank`. PlanNotFound when the organization has
+     * no such epic, PlanChanged when it is closed, and PlanLimitReached when it holds 200 other
+     * issues (P9, P10).
+     */
+    readonly setEpic: (
+      org: string,
+      issue: PlanIssue,
+      epic: EpicId,
+      newRank: string,
+      updatedBy: string,
+    ) => Effect.Effect<StoredPlan, PlanChanged | PlanNotFound | PlanLimitReached>
+    /**
+     * Takes a plan the issue has out of its epic and answers the plan, or null for an issue
+     * without one, which stays New (P11).
+     */
+    readonly clearEpic: (
+      org: string,
+      issue: PlanIssue,
+      updatedBy: string,
+    ) => Effect.Effect<StoredPlan | null>
   }
 >()("tabulo/PlanStore") {}
 
 const SprintRef = Schema.NullOr(SprintIdNumber)
 const Points = Schema.NullOr(Schema.Int)
+
+/** A plan's epic as a statement reads it: its id and its title, or neither. */
+const EpicColumns = Schema.Union([
+  Schema.Struct({ epic_id: Schema.Null, epic_title: Schema.Null }),
+  Schema.Struct({ epic_id: EpicIdNumber, epic_title: Schema.String }),
+])
+
+/** The epic a row of a plan names. */
+const toPlanEpic = (row: unknown): PlanEpic | null => {
+  const columns = Schema.decodeUnknownSync(EpicColumns)(row)
+  return columns.epic_id === null ? null : { id: columns.epic_id, title: columns.epic_title }
+}
 
 const PlanRow = Schema.Struct({
   repo_id: RepoIdNumber,
@@ -575,17 +750,41 @@ const PlacedRow = Schema.Struct({
   revision: Schema.Int,
 })
 
-/** The plan a write's RETURNING row names. */
+/** The plan a write's RETURNING row names, or a read's row. */
 const toStoredPlan = (row: unknown): StoredPlan => {
   const placed = Schema.decodeUnknownSync(PlacedRow)(row)
   return {
     rank: placed.rank,
     sprint: placed.sprint_id,
     points: placed.points,
+    epic: toPlanEpic(row),
     listChanges: placed.list_changes,
     revision: placed.revision,
   }
 }
+
+const EpicRow = Schema.Struct({
+  id: EpicIdNumber,
+  title: Schema.String,
+  state: Schema.Literals(["open", "closed"]),
+  version: Schema.Int,
+})
+
+const toEpicRecord = (row: unknown): EpicRecord => Schema.decodeUnknownSync(EpicRow)(row)
+
+const OpenEpicRow = Schema.Struct({ id: EpicIdNumber, title: Schema.String })
+
+/** Why an epic write changed nothing, as epic-refusal reads it in the same batch. */
+const EpicRefusalRow = Schema.Struct({ version: Schema.NullOr(Schema.Int) })
+
+/** Why an issue did not join an epic, as plan-epic-refusal reads it in the same batch. */
+const EpicJoinRefusalRow = Schema.Struct({
+  state: Schema.NullOr(Schema.Literals(["open", "closed"])),
+  others: Schema.Int,
+})
+
+const OPEN_EPICS_FULL = `An organization can have at most ${MAX_OPEN_EPICS} open epics`
+const EPIC_FULL = `An epic holds at most ${MAX_EPIC_ISSUES} issues`
 
 /** An issue a write of its sprint moved, as its RETURNING row names it with its plan. */
 const toReturnedIssue = (row: unknown): ReturnedIssue => {
@@ -646,9 +845,12 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
       const results = batch.length === 0 ? [] : yield* query(() => db.batch(batch))
       const activeRow = active === undefined ? undefined : results.at(-1)?.results[0]
       const sprint = activeRow === undefined ? undefined : toSprintRecord(activeRow)
-      const rows = results
-        .slice(0, statements.length)
-        .flatMap((result) => decode(PlanRow, result.results))
+      const rows = results.slice(0, statements.length).flatMap((result) =>
+        result.results.map((row) => ({
+          ...Schema.decodeUnknownSync(PlanRow)(row),
+          epic: toPlanEpic(row),
+        })),
+      )
       const named = [...new Set(rows.flatMap((row) => row.sprint_id ?? []))]
       const open = yield* openSprintsAmong(
         org,
@@ -664,6 +866,7 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
                 ? row.sprint_id
                 : null,
             points: row.points,
+            epic: row.epic,
             listChanges: row.list_changes,
             revision: row.revision,
           } satisfies StoredPlan,
@@ -919,8 +1122,9 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
         }
         if (why.rank !== null && why.list_changes !== null && why.revision !== null) {
           const { rank, sprint_id, points, list_changes, revision } = why
+          const epic = toPlanEpic(refusal?.results[0])
           return {
-            plan: { rank, sprint: sprint_id, points, listChanges: list_changes, revision },
+            plan: { rank, sprint: sprint_id, points, epic, listChanges: list_changes, revision },
             created: false,
             active,
           } as const
@@ -951,6 +1155,104 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
         const row = yield* query(() =>
           db
             .prepare(PLAN_SQL["plan-points-clear"])
+            .bind(org, issue.repoId, issue.number, now, updatedBy)
+            .first(),
+        )
+        return row === null ? null : toStoredPlan(row)
+      }),
+
+    openEpics: (org) =>
+      query(() => db.prepare(PLAN_SQL["read-open-epics"]).bind(org).all()).pipe(
+        Effect.map(({ results }) => decode(OpenEpicRow, results)),
+      ),
+
+    createEpic: (org, title, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const row = yield* query(() =>
+          db.prepare(PLAN_SQL["epic-create"]).bind(org, title, now, updatedBy).first(),
+        )
+        // The statement refuses only a 101st open epic.
+        return row === null
+          ? yield* new PlanLimitReached({ message: OPEN_EPICS_FULL })
+          : toEpicRecord(row)
+      }),
+
+    updateEpic: (org, current, fields, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const values = [
+          org,
+          current.id,
+          fields.title,
+          fields.state,
+          now,
+          updatedBy,
+          current.version,
+        ]
+        // A rename writes the epic's plans first, under the update's guards. The read after the
+        // write sees the epic as the write found it when it changed nothing.
+        const [, written, refusal] = yield* query(() =>
+          db.batch([
+            db.prepare(PLAN_SQL["epic-rename"]).bind(...values),
+            db.prepare(PLAN_SQL["epic-update"]).bind(...values),
+            db.prepare(PLAN_SQL["epic-refusal"]).bind(org, current.id),
+          ]),
+        )
+        const [row] = written?.results ?? []
+        if (row !== undefined) return toEpicRecord(row)
+        const why = Schema.decodeUnknownSync(EpicRefusalRow)(refusal?.results[0])
+        if (why.version === null) return yield* new PlanNotFound({ what: "epic" })
+        // At the version the member read, only a reopening past the limit changes nothing.
+        return yield* why.version === current.version
+          ? new PlanLimitReached({ message: OPEN_EPICS_FULL })
+          : new PlanChanged()
+      }),
+
+    deleteEpic: (org, current, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const values = [org, current.id, now, updatedBy, current.version]
+        const [, deleted, refusal] = yield* query(() =>
+          db.batch([
+            db.prepare(PLAN_SQL["epic-delete-1"]).bind(...values),
+            db.prepare(PLAN_SQL["epic-delete-2"]).bind(...values),
+            db.prepare(PLAN_SQL["epic-refusal"]).bind(org, current.id),
+          ]),
+        )
+        if ((deleted?.meta.changes ?? 0) > 0) return
+        const why = Schema.decodeUnknownSync(EpicRefusalRow)(refusal?.results[0])
+        return yield* why.version === null ? new PlanNotFound({ what: "epic" }) : new PlanChanged()
+      }),
+
+    setEpic: (org, issue, epic, newRank, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const values = [org, issue.repoId, issue.number, newRank, epic, now, updatedBy]
+        // The read in the same batch sees the epic as the write did, and tells a gone, closed, or
+        // full epic apart.
+        const [written, refusal] = yield* query(() =>
+          db.batch([
+            db.prepare(PLAN_SQL["plan-epic"]).bind(...values),
+            db.prepare(PLAN_SQL["plan-epic-refusal"]).bind(...values.slice(0, 5)),
+          ]),
+        )
+        const [row] = written?.results ?? []
+        if (row !== undefined) return toStoredPlan(row)
+        const why = Schema.decodeUnknownSync(EpicJoinRefusalRow)(refusal?.results[0])
+        if (why.state === null) return yield* new PlanNotFound({ what: "epic" })
+        if (why.state === "closed") return yield* new PlanChanged()
+        return yield* why.others >= MAX_EPIC_ISSUES
+          ? new PlanLimitReached({ message: EPIC_FULL })
+          : new PlanChanged()
+      }),
+
+    clearEpic: (org, issue, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const row = yield* query(() =>
+          db
+            .prepare(PLAN_SQL["plan-epic-clear"])
             .bind(org, issue.repoId, issue.number, now, updatedBy)
             .first(),
         )

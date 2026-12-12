@@ -11,4 +11,7 @@ WHERE org = ?1
                             WHERE org = ?1 AND sprint_id = ?2)
   AND EXISTS (SELECT 1 FROM sprints
               WHERE org = ?1 AND id = ?2 AND version = ?7 + 1 AND state = 'closed')
-RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes, revision;
+RETURNING repo_id, number, rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;

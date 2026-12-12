@@ -7,20 +7,24 @@ import {
   CloseSprintRequest,
   CreateBoardRequest,
   CreateCardRequest,
+  CreateEpicRequest,
   CreateSprintRequest,
   type Dashboard,
   DeleteBoardRequest,
+  DeleteEpicRequest,
   type Instance,
   MAX_BOARDS,
   MarkNotificationReadRequest,
   MoveCardRequest,
   PlaceIssueRequest,
   SetAssigneeRequest,
+  SetEpicRequest,
   SetLabelRequest,
   SetMilestoneRequest,
   SetPointsRequest,
   SprintVersionRequest,
   UpdateBoardRequest,
+  UpdateEpicRequest,
   UpdateSprintRequest,
 } from "../shared/api.ts"
 import { beginLogin, completeLogin } from "./auth/oauth.ts"
@@ -48,7 +52,7 @@ import { createCard, moveCard } from "./board-write.ts"
 import { createBoard, deleteBoard, listBoards, updateBoard } from "./boards.ts"
 import { loadConfig } from "./config.ts"
 import { loadDashboardSections } from "./dashboard.ts"
-import { EpicsConfig, loadEpics } from "./epics.ts"
+import { createEpic, deleteEpic, listOpenEpics, updateEpic } from "./epics.ts"
 import {
   type BoardChanged,
   type BoardHasSprints,
@@ -91,7 +95,8 @@ import {
 } from "./forgejo/client.ts"
 import { loadActivity, loadInsights, parseInsightsQuery, parseTimeZone } from "./load-insights.ts"
 import { markNotificationRead } from "./notifications.ts"
-import { loadPlan, placeIssue, setPoints } from "./plan.ts"
+import { EpicsConfig, loadEpics } from "./parsed-epics.ts"
+import { loadPlan, placeIssue, setEpic, setPoints } from "./plan.ts"
 import { makePlanStore, PlanStore } from "./plan-store.ts"
 import { parseSearchQuery, searchItems } from "./search.ts"
 import {
@@ -224,7 +229,10 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "SprintGone":
       return c.json({ error: "There is no such sprint", code: "sprint_not_found" }, 409)
     case "PlanNotFound":
-      return c.json({ error: "There is no such sprint", code: "sprint_not_found" }, 404)
+      return c.json(
+        { error: `There is no such ${error.what}`, code: `${error.what}_not_found` },
+        404,
+      )
     case "PlanLimitReached":
       return c.json({ error: error.message }, 400)
     case "BoardHasSprints":
@@ -529,6 +537,17 @@ export const createApp = (dependencies: Dependencies) => {
     ),
   )
 
+  app.get("/api/epics/open", (c) =>
+    run(
+      c,
+      withAccessToken(getCookie(c, SESSION_COOKIE), (token) =>
+        listOpenEpics(token, { org: c.req.query("org") }).pipe(
+          Effect.map((epics) => c.json(epics)),
+        ),
+      ),
+    ),
+  )
+
   app.get("/api/board/issue", (c) =>
     run(
       c,
@@ -632,6 +651,10 @@ export const createApp = (dependencies: Dependencies) => {
   app.post("/api/board/comment", jsonWrite(AddCommentRequest, addComment))
   app.post("/api/plan/place", jsonWrite(PlaceIssueRequest, placeIssue))
   app.post("/api/plan/points", jsonWrite(SetPointsRequest, setPoints))
+  app.post("/api/plan/epic", jsonWrite(SetEpicRequest, setEpic))
+  app.post("/api/epics", jsonWrite(CreateEpicRequest, createEpic))
+  app.post("/api/epics/update", jsonWrite(UpdateEpicRequest, updateEpic))
+  app.post("/api/epics/delete", jsonWrite(DeleteEpicRequest, deleteEpic))
   app.post("/api/sprints", jsonWrite(CreateSprintRequest, createSprint))
   app.post("/api/sprints/update", jsonWrite(UpdateSprintRequest, updateSprint))
   app.post("/api/sprints/start", jsonWrite(SprintVersionRequest, startSprint))

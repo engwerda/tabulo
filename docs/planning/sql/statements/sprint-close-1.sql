@@ -26,4 +26,7 @@ WHERE org = ?1
            AND (repo_id, number) NOT IN (SELECT json_extract(value, '$[0]'),
                                                 json_extract(value, '$[1]')
                                          FROM json_each(?4))) <= 200))
-RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes, revision;
+RETURNING repo_id, number, rank, sprint_id, points, epic_id,
+  (SELECT title FROM epics
+   WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
+  list_changes, revision;

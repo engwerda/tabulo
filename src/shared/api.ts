@@ -508,7 +508,9 @@ const SprintName = Schema.String.check(
   Schema.isNonEmpty(),
   Schema.isMaxLength(MAX_SPRINT_NAME),
 )
-/** The version of a sprint the client loaded; another answers 409 and changes nothing. */
+/**
+ * The version of a sprint or an epic the client loaded; another answers 409 and changes nothing.
+ */
 const PlanVersion = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
 /**
@@ -597,6 +599,71 @@ export const CloseSprintResult = Schema.Struct({
   moved: Schema.Array(MovedIssue),
 })
 export type CloseSprintResult = typeof CloseSprintResult.Type
+
+// Epics: records of an organization that hold its issues through their plans.
+
+/** The most open epics an organization has. */
+export const MAX_OPEN_EPICS = 100
+/** The most issues an epic holds. */
+export const MAX_EPIC_ISSUES = 200
+/** The longest title an epic has, in characters (code points), as D1's `length()` counts them. */
+export const MAX_EPIC_TITLE = 255
+
+/**
+ * A title D1 stores and answers unchanged: well-formed, since D1 replaces a lone surrogate, and
+ * without NUL, at which SQLite's `length()` stops counting.
+ */
+const EpicTitle = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isNonEmpty(),
+  Schema.makeFilter((title: string) =>
+    /[\0\p{Cs}]/u.test(title) ? "Expected a title without NUL or a lone surrogate" : undefined,
+  ),
+  Schema.makeFilter(
+    (title: string) =>
+      [...title].length <= MAX_EPIC_TITLE ||
+      `Expected a title of at most ${MAX_EPIC_TITLE} characters`,
+  ),
+)
+
+/** An organization's open epics, by title, for pickers. */
+export const OpenEpics = Schema.Struct({
+  epics: Schema.Array(Schema.Struct({ id: Schema.Number, title: Schema.String })),
+})
+export type OpenEpics = typeof OpenEpics.Type
+
+/** What an epic write answers: the epic as stored, without reading Forgejo. */
+export const EpicResult = Schema.Struct({
+  epic: Schema.Struct({
+    id: Schema.Number,
+    title: Schema.String,
+    state: Schema.Literals(["open", "closed"]),
+    version: Schema.Number,
+  }),
+})
+export type EpicResult = typeof EpicResult.Type
+
+/** Adds an open epic to an organization. */
+export const CreateEpicRequest = Schema.Struct({ org: Schema.String, title: EpicTitle })
+export type CreateEpicRequest = typeof CreateEpicRequest.Type
+
+/** Renames, closes, or reopens an epic at the version the member read. */
+export const UpdateEpicRequest = Schema.Struct({
+  org: Schema.String,
+  epic: PlanId,
+  version: PlanVersion,
+  title: EpicTitle,
+  state: Schema.Literals(["open", "closed"]),
+})
+export type UpdateEpicRequest = typeof UpdateEpicRequest.Type
+
+/** Deletes an epic at the version the member read; its issues keep the rest of their plans. */
+export const DeleteEpicRequest = Schema.Struct({
+  org: Schema.String,
+  epic: PlanId,
+  version: PlanVersion,
+})
+export type DeleteEpicRequest = typeof DeleteEpicRequest.Type
 
 /** An issue on the Plan page is a board card: its plan, or null for a New issue. */
 export const PlanItem = BoardCard
@@ -761,6 +828,17 @@ export const SetPointsRequest = Schema.Struct({
   points: Schema.NullOr(Points),
 })
 export type SetPointsRequest = typeof SetPointsRequest.Type
+
+/**
+ * Adds an issue to an epic of its organization, which takes it out of any other, or takes it out of
+ * its epic with null. Adding gives an issue without a plan one, after every other plan of the
+ * organization; taking it out changes only a plan it has.
+ */
+export const SetEpicRequest = Schema.Struct({
+  ...PlannedIssueRef,
+  epic: Schema.NullOr(PlanId),
+})
+export type SetEpicRequest = typeof SetEpicRequest.Type
 
 /** The issue's plan after the write; null when clearing left an issue without a plan. */
 export const PlanResult = Schema.Struct({

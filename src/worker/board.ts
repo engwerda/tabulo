@@ -8,7 +8,6 @@ import type {
   BoardLabel,
   CardComment,
   CardDetail,
-  CardPlan,
   CardPullRequest,
   CardPullRequests,
   CardUpdateResult,
@@ -236,8 +235,6 @@ export const planIssueOf = (issue: ForgejoRepoIssue): PlanIssue => ({
   number: issue.number,
 })
 
-export const toCardPlan = (plan: StoredPlan): CardPlan => ({ ...plan, epic: null })
-
 /** A sprint as an answer names it, with what it finished once it closed (`done`). */
 export const toSprint = (
   { id, board, name, startsOn, endsOn, state, version }: SprintRecord,
@@ -274,10 +271,8 @@ export const toBoardCard = (
 })
 
 /** The issue's plan among `plans`, a `plansOf` answer, as a card shows it. */
-const cardPlanIn = (plans: ReadonlyMap<string, StoredPlan>, issue: ForgejoRepoIssue) => {
-  const plan = plans.get(planKey(planIssueOf(issue)))
-  return plan === undefined ? null : toCardPlan(plan)
-}
+const cardPlanIn = (plans: ReadonlyMap<string, StoredPlan>, issue: ForgejoRepoIssue) =>
+  plans.get(planKey(planIssueOf(issue))) ?? null
 
 /**
  * Each issue with its card, which carries its stored plan or null, and the open sprints the plans

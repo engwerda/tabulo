@@ -476,7 +476,7 @@ INSERT INTO result SELECT 'P12 a new issue''s plan does not replace the plan it 
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 INSERT INTO result SELECT 'P12 the refusal of a new issue''s plan reads the plan it has',
   trim(readfile('refusal.tmp'), char(10))
-    = 'e0|' || (SELECT id FROM sprints WHERE name = 'Sprint 1') || '||1|1||0'
+    = 'e0|' || (SELECT id FROM sprints WHERE name = 'Sprint 1') || '||||1|1||0'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?3 61
 .output discard.tmp
@@ -495,7 +495,7 @@ INSERT INTO result SELECT 'P12 a new issue gets its first plan in the backlog, a
 .output stdout
 INSERT INTO result SELECT 'P8 a new issue does not join a sprint with 200 issues',
   (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 62) = 0
-  AND trim(readfile('refusal.tmp'), char(10)) = '|||||planned|200'
+  AND trim(readfile('refusal.tmp'), char(10)) = '|||||||planned|200'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Old')"
 .output discard.tmp
@@ -505,7 +505,7 @@ INSERT INTO result SELECT 'P8 a new issue does not join a sprint with 200 issues
 .output stdout
 INSERT INTO result SELECT 'P7 a new issue does not join a closed sprint',
   (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 62) = 0
-  AND trim(readfile('refusal.tmp'), char(10)) = '|||||closed|'
+  AND trim(readfile('refusal.tmp'), char(10)) = '|||||||closed|'
     || (SELECT count(*) FROM issue_plans
         WHERE sprint_id = (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Old'))
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
@@ -517,7 +517,7 @@ INSERT INTO result SELECT 'P7 a new issue does not join a closed sprint',
 .output stdout
 INSERT INTO result SELECT 'P7 a new issue does not join a sprint of another organization',
   (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 62) = 0
-  AND trim(readfile('refusal.tmp'), char(10)) = '||||||0'
+  AND trim(readfile('refusal.tmp'), char(10)) = '||||||||0'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 -- The later checks count the plans of Sprint 1 and the backlog as they had them.
 DELETE FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number IN (60, 61);
@@ -603,7 +603,7 @@ INSERT INTO result SELECT 'P11 clearing the estimate of a New issue gives it no 
 INSERT INTO result SELECT 'P11 clearing the estimate of a planned issue clears it and keeps its plan',
   (SELECT points IS NULL AND rank = 'd0' AND updated_at = 4400
    FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 46)
-  AND trim(readfile('points-cleared.tmp'), char(10)) = 'd0||||0|2'
+  AND trim(readfile('points-cleared.tmp'), char(10)) = 'd0|||||0|2'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 SELECT '== Closing a sprint';
@@ -767,12 +767,13 @@ INSERT INTO result SELECT 'S12 closing returns the issues read as closed to the 
 INSERT INTO result SELECT 'S11 closing freezes the count and points of the issues left in the sprint, no estimate counting 0',
   done_issues = 2 AND done_points = 3 FROM sprints WHERE id = ?2
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
--- Each line a close statement answers is `repo_id|number|rank|sprint_id|points|epic_id|list_changes|revision`.
+-- Each line a close statement answers is
+-- `repo_id|number|rank|sprint_id|points|epic_id|epic_title|list_changes|revision`.
 INSERT INTO result SELECT 'S9 closing answers each issue it rolled over with its plan, and no other',
   (SELECT count(*) = 4
      AND sum(instr(char(10) || readfile('moved-1.tmp'),
                    char(10) || repo_id || '|' || number || '|' || rank || '|' || sprint_id || '|'
-                     || coalesce(points, '') || '||' || list_changes || '|' || revision || char(10))
+                     || coalesce(points, '') || '|||' || list_changes || '|' || revision || char(10))
              > 0) = 4
    FROM issue_plans WHERE org = 'acme' AND sprint_id = ?3 AND updated_at = 5000)
   AND length(readfile('moved-1.tmp')) - length(replace(readfile('moved-1.tmp'), char(10), '')) = 4
@@ -781,7 +782,7 @@ INSERT INTO result SELECT 'S12 closing answers each issue it kept and returned t
   (SELECT count(*) = 2
      AND sum(instr(char(10) || readfile('moved-3.tmp'),
                    char(10) || repo_id || '|' || number || '|' || rank || '||'
-                     || coalesce(points, '') || '||' || list_changes || '|' || revision || char(10))
+                     || coalesce(points, '') || '|||' || list_changes || '|' || revision || char(10))
              > 0) = 2
    FROM issue_plans
    WHERE org = 'acme' AND sprint_id IS NULL AND updated_at = 5000 AND repo_id = 11
@@ -1047,30 +1048,26 @@ SELECT '== Epics';
 .parameter clear
 .parameter set ?1 "'acme'"
 .parameter set ?2 "'Checkout redesign'"
-.parameter set ?3 11
-.parameter set ?4 50
-.parameter set ?5 9000
-.parameter set ?6 "'ada'"
-.output discard.tmp
+.parameter set ?3 9000
+.parameter set ?4 "'ada'"
+.output epic-created.tmp
 .read statements/epic-create.sql
 .output stdout
-INSERT INTO result SELECT 'E3 an epic is added with the issue that describes it', count(*) = 1 FROM epics
-  WHERE title = 'Checkout redesign' AND issue_repo_id = 11 AND issue_number = 50
-    AND state = 'open' AND version = 1
+INSERT INTO result SELECT 'E1 an epic is added open at version 1, names no issue, and is answered',
+  (SELECT count(*) = 1 FROM epics
+   WHERE org = 'acme' AND title = 'Checkout redesign' AND state = 'open' AND closed_at IS NULL
+     AND issue_repo_id IS NULL AND issue_number IS NULL AND version = 1 AND updated_at = 9000)
+  AND trim(readfile('epic-created.tmp'), char(10))
+    = (SELECT id || '|Checkout redesign|open|1' FROM epics WHERE title = 'Checkout redesign')
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?2 "'Copy'"
-.output discard.tmp
-.read statements/epic-create.sql
-.output stdout
-INSERT INTO result SELECT 'E3 a second epic of the same issue is refused', count(*) = 0 FROM epics
-  WHERE title = 'Copy' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- Only the import names the issue that describes an epic; Checkout redesign gets 11#50 here.
+UPDATE epics SET issue_repo_id = 11, issue_number = 50
+WHERE org = 'acme' AND title = 'Checkout redesign';
 INSERT INTO epics (org, title, state, issue_repo_id, issue_number, version, updated_at, updated_by)
 VALUES ('acme', 'Copy', 'open', 11, 50, 1, 0, 'ada');
-INSERT INTO result SELECT 'E3 the epics_by_issue index refuses it written directly', count(*) = 0
+INSERT INTO result SELECT 'E3 the epics_by_issue index refuses a second epic of the same issue', count(*) = 0
   FROM epics WHERE title = 'Copy' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 "'Search'"
-.parameter set ?3 NULL
-.parameter set ?4 NULL
 .output discard.tmp
 .read statements/epic-create.sql
 .output stdout
@@ -1078,8 +1075,14 @@ INSERT INTO result SELECT 'E3 the epics_by_issue index refuses it written direct
 .output discard.tmp
 .read statements/epic-create.sql
 .output stdout
-INSERT INTO result SELECT 'E3 epics without an issue do not collide', count(*) = 2 FROM epics
-  WHERE title IN ('Search', 'Onboarding') RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?1 "'dup'"
+.parameter set ?2 "'Same'"
+.output discard.tmp
+.read statements/epic-create.sql
+.read statements/epic-create.sql
+.output stdout
+INSERT INTO result SELECT 'E1 two epics of an organization may share a title', count(*) = 2 FROM epics
+  WHERE org = 'dup' AND title = 'Same' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 INSERT INTO epics (org, title, state, version, updated_at, updated_by)
 VALUES ('acme', '', 'open', 1, 0, 'ada');
@@ -1091,7 +1094,8 @@ INSERT INTO result SELECT 'E1 a title has 1 to 255 characters, closed_at is set 
   count(*) = 0 FROM epics WHERE title IN ('', 'Closed, no time', 'Half a link')
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
--- P9, P10, P2: membership. 11#3 is in the backlog with rank e3 and 5 points since Sprint 3 closed.
+-- P9, P10, P2: membership. 11#3 is in the backlog with rank e3 and 5 points since Sprint 3 closed,
+-- after two changes of list.
 .parameter clear
 .parameter set ?1 "'acme'"
 .parameter set ?2 11
@@ -1100,12 +1104,17 @@ INSERT INTO result SELECT 'E1 a title has 1 to 255 characters, closed_at is set 
 .parameter set ?5 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign')"
 .parameter set ?6 9100
 .parameter set ?7 "'ada'"
-.output discard.tmp
+.output epic-joined.tmp
 .read statements/plan-epic.sql
 .output stdout
-INSERT INTO result SELECT 'P9 a planned issue joins an open epic and keeps its rank, sprint, and estimate',
-  epic_id = ?5 AND rank = 'e3' AND sprint_id IS NULL AND points = 5
+INSERT INTO result SELECT 'P9 a planned issue joins an open epic and keeps its rank, sprint, estimate, and count of list changes',
+  epic_id = ?5 AND rank = 'e3' AND sprint_id IS NULL AND points = 5 AND list_changes = 2
   FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 3
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'P9 joining an epic answers the plan with the epic''s title',
+  trim(readfile('epic-joined.tmp'), char(10))
+    = (SELECT 'e3||5|' || ?5 || '|Checkout redesign|2|' || revision
+       FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 3)
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?5 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Search')"
 .output discard.tmp
@@ -1114,34 +1123,59 @@ INSERT INTO result SELECT 'P9 a planned issue joins an open epic and keeps its r
 INSERT INTO result SELECT 'P2 joining another epic leaves the first: an issue has one epic',
   epic_id = ?5 FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 3
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 64
+.output epic-joined.tmp
+.read statements/plan-epic.sql
+.output stdout
+INSERT INTO result SELECT 'P9 a New issue that joins an epic gets a plan in the backlog at the rank given',
+  (SELECT epic_id = ?5 AND rank = 'f0' AND sprint_id IS NULL AND points IS NULL
+     AND list_changes = 0 AND revision = 1
+   FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 64)
+  AND trim(readfile('epic-joined.tmp'), char(10)) = 'f0|||' || ?5 || '|Search|0|1'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+DELETE FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 64;
 UPDATE epics SET state = 'closed', closed_at = 1 WHERE title = 'Onboarding';
 .parameter set ?3 60
 .parameter set ?5 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Onboarding')"
-.output discard.tmp
+.output epic-joined.tmp
 .read statements/plan-epic.sql
+.output refusal.tmp
+.read statements/plan-epic-refusal.sql
 .output stdout
-INSERT INTO result SELECT 'P9 nothing joins a closed epic', count(*) = 0 FROM issue_plans
-  WHERE org = 'acme' AND repo_id = 11 AND number = 60 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'P9 nothing joins a closed epic, and the refusal reads it closed',
+  (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 60) = 0
+  AND trim(readfile('epic-joined.tmp'), char(10)) = ''
+  AND trim(readfile('refusal.tmp'), char(10)) = 'closed|0'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 INSERT INTO epics (org, title, state, version, updated_at, updated_by)
 VALUES ('other', 'Theirs', 'open', 1, 0, 'eve');
 .parameter set ?5 "(SELECT id FROM epics WHERE org = 'other' AND title = 'Theirs')"
 .output discard.tmp
 .read statements/plan-epic.sql
+.output refusal.tmp
+.read statements/plan-epic-refusal.sql
 .output stdout
-INSERT INTO result SELECT 'P9 nothing joins an epic of another organization', count(*) = 0
-  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 60
+INSERT INTO result SELECT 'P9 nothing joins an epic of another organization, and the refusal finds no such epic',
+  (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 60) = 0
+  AND trim(readfile('refusal.tmp'), char(10)) = '|0'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 INSERT INTO issue_plans (org, repo_id, number, rank, epic_id, updated_at, updated_by)
 SELECT 'acme', 11, 60, 'f0', id, 0, 'ada' FROM epics WHERE org = 'other' AND title = 'Theirs';
 INSERT INTO result SELECT 'P3 the foreign key refuses an epic of another organization written directly',
   count(*) = 0 FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 60
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- P11: taking an issue out of its epic.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 11
 .parameter set ?3 62
-.parameter set ?5 NULL
+.parameter set ?4 9100
+.parameter set ?5 "'ada'"
 .output epic-cleared.tmp
-.read statements/plan-epic.sql
+.read statements/plan-epic-clear.sql
 .output stdout
-INSERT INTO result SELECT 'P11 removing a New issue from an epic gives it no plan and answers no row',
+INSERT INTO result SELECT 'P11 taking a New issue out of an epic gives it no plan and answers no row',
   (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 62) = 0
   AND trim(readfile('epic-cleared.tmp'), char(10)) = ''
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
@@ -1152,46 +1186,69 @@ WHERE org = 'acme' AND repo_id = 12 AND number = 300;
 .parameter set ?2 12
 .parameter set ?3 300
 .output epic-cleared.tmp
-.read statements/plan-epic.sql
+.read statements/plan-epic-clear.sql
 .output stdout
-INSERT INTO result SELECT 'P11 removing a planned issue from its epic clears the epic and keeps its plan',
+INSERT INTO result SELECT 'P11 taking a planned issue out of its epic clears the epic and keeps its plan',
   (SELECT epic_id IS NULL AND rank = 'c200' AND updated_at = 9100
    FROM issue_plans WHERE org = 'acme' AND repo_id = 12 AND number = 300)
-  AND trim(readfile('epic-cleared.tmp'), char(10)) = 'c200||||1|4'
+  AND trim(readfile('epic-cleared.tmp'), char(10)) = 'c200|||||1|4'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?2 11
 
 -- P10: Search holds 200 issues (11#3 and 12#101 to 12#299).
 UPDATE issue_plans SET epic_id = (SELECT id FROM epics WHERE title = 'Search'),
   revision = revision + 1
 WHERE org = 'acme' AND repo_id = 12 AND number BETWEEN 101 AND 299;
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 11
 .parameter set ?3 61
+.parameter set ?4 "'f0'"
 .parameter set ?5 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Search')"
+.parameter set ?6 9100
+.parameter set ?7 "'ada'"
 .output discard.tmp
 .read statements/plan-epic.sql
+.output refusal.tmp
+.read statements/plan-epic-refusal.sql
 .output stdout
-INSERT INTO result SELECT 'P10 an epic with 200 issues takes no 201st',
+INSERT INTO result SELECT 'P10 an epic with 200 issues takes no 201st, and the refusal counts them',
   (SELECT count(*) FROM issue_plans WHERE epic_id = ?5) = 200
   AND (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 61) = 0
+  AND trim(readfile('refusal.tmp'), char(10)) = 'open|200'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 3
+.output epic-joined.tmp
+.read statements/plan-epic.sql
+.output stdout
+INSERT INTO result SELECT 'P10 an issue of an epic with 200 issues joins it again, as one of the 200',
+  (SELECT count(*) FROM issue_plans WHERE epic_id = ?5) = 200
+  AND trim(readfile('epic-joined.tmp'), char(10)) LIKE 'e3||5|' || ?5 || '|Search|2|%'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
--- E2: at most 100 open epics. acme has 2 open (Checkout redesign, Search); 98 more make 100.
-WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 98)
+-- E2: at most 100 open epics. acme has 2 open (Checkout redesign, Search); 97 more make 99.
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 97)
 INSERT INTO epics (org, title, state, version, updated_at, updated_by)
 SELECT 'acme', 'Filler ' || i, 'open', 1, 0, 'ada' FROM n;
 .parameter clear
 .parameter set ?1 "'acme'"
-.parameter set ?2 "'One too many'"
-.parameter set ?3 NULL
-.parameter set ?4 NULL
-.parameter set ?5 9200
-.parameter set ?6 "'ada'"
+.parameter set ?2 "'The hundredth'"
+.parameter set ?3 9200
+.parameter set ?4 "'ada'"
 .output discard.tmp
 .read statements/epic-create.sql
 .output stdout
-INSERT INTO result SELECT 'E2 an organization with 100 open epics gets no 101st',
+INSERT INTO result SELECT 'E2 an organization with 99 open epics gets a 100th',
+  (SELECT count(*) FROM epics WHERE org = 'acme' AND state = 'open') = 100
+  AND (SELECT count(*) FROM epics WHERE title = 'The hundredth') = 1
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "'One too many'"
+.output epic-created.tmp
+.read statements/epic-create.sql
+.output stdout
+INSERT INTO result SELECT 'E2 an organization with 100 open epics gets no 101st, and the insert answers no row',
   (SELECT count(*) FROM epics WHERE org = 'acme' AND state = 'open') = 100
   AND (SELECT count(*) FROM epics WHERE title = 'One too many') = 0
+  AND trim(readfile('epic-created.tmp'), char(10)) = ''
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 -- E2, E4: update. Close Checkout redesign, fill its place, then try to reopen it.
@@ -1201,50 +1258,150 @@ INSERT INTO result SELECT 'E2 an organization with 100 open epics gets no 101st'
 .parameter set ?3 "'Checkout redesign'"
 .parameter set ?4 "'closed'"
 .parameter set ?5 9300
-.parameter set ?6 0
-.parameter set ?7 NULL
-.parameter set ?8 NULL
-.parameter set ?9 "'ada'"
-.parameter set ?10 4
+.parameter set ?6 "'ada'"
+.parameter set ?7 4
+.output epic-updated.tmp
+.read statements/epic-update.sql
+.output refusal.tmp
+.read statements/epic-refusal.sql
+.output stdout
+INSERT INTO result SELECT 'E4 an epic update with a stale version changes nothing, and the refusal reads the version',
+  (SELECT state = 'open' AND version = 1 FROM epics WHERE id = ?2)
+  AND trim(readfile('epic-updated.tmp'), char(10)) = ''
+  AND trim(readfile('refusal.tmp'), char(10)) = '1'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?7 1
+.output epic-updated.tmp
+.read statements/epic-update.sql
+.output stdout
+INSERT INTO result SELECT 'E1 closing an epic stamps closed_at, keeps its link, and answers it',
+  (SELECT state = 'closed' AND closed_at = 9300 AND issue_number = 50 AND version = 2
+   FROM epics WHERE id = ?2)
+  AND trim(readfile('epic-updated.tmp'), char(10)) = ?2 || '|Checkout redesign|closed|2'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 9350
+.parameter set ?7 2
 .output discard.tmp
 .read statements/epic-update.sql
 .output stdout
-INSERT INTO result SELECT 'E4 an epic update with a stale version changes nothing', state = 'open'
-  FROM epics WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?10 1
-.output discard.tmp
-.read statements/epic-update.sql
-.output stdout
-INSERT INTO result SELECT 'E1 closing an epic stamps closed_at and keeps its link',
-  state = 'closed' AND closed_at = 9300 AND issue_number = 50 AND version = 2
-  FROM epics WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'E1 closing a closed epic again keeps the time it first closed',
+  state = 'closed' AND closed_at = 9300 AND version = 3 FROM epics WHERE id = ?2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 INSERT INTO epics (org, title, state, version, updated_at, updated_by)
 VALUES ('acme', 'Filler 99', 'open', 1, 0, 'ada');
 .parameter set ?4 "'open'"
-.parameter set ?10 2
-.output discard.tmp
+.parameter set ?7 3
+.output epic-updated.tmp
 .read statements/epic-update.sql
+.output refusal.tmp
+.read statements/epic-refusal.sql
 .output stdout
-INSERT INTO result SELECT 'E2 an epic does not reopen while 100 others are open', state = 'closed'
-  FROM epics WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?2 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Search')"
-.parameter set ?3 "'Search'"
-.parameter set ?6 1
-.parameter set ?7 11
-.parameter set ?8 50
-.parameter set ?10 1
-.output discard.tmp
-.read statements/epic-update.sql
-.output stdout
-INSERT INTO result SELECT 'E3 an epic cannot take an issue another epic already names',
-  issue_repo_id IS NULL AND version = 1 FROM epics WHERE id = ?2
+INSERT INTO result SELECT 'E2 an epic does not reopen while 100 others are open, and the refusal reads the version it was at',
+  (SELECT state = 'closed' AND version = 3 FROM epics WHERE id = ?2)
+  AND (SELECT count(*) FROM epics WHERE org = 'acme' AND state = 'open') = 100
+  AND trim(readfile('epic-updated.tmp'), char(10)) = ''
+  AND trim(readfile('refusal.tmp'), char(10)) = '3'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?8 51
+UPDATE epics SET state = 'closed', closed_at = 9360 WHERE org = 'acme' AND title = 'Filler 99';
+.parameter set ?3 "'Checkout'"
+.output epic-updated.tmp
+.read statements/epic-update.sql
+.output stdout
+INSERT INTO result SELECT 'E2 an epic reopens as the 100th open one, renamed, with no closed_at',
+  (SELECT state = 'open' AND closed_at IS NULL AND title = 'Checkout' AND version = 4
+     AND issue_number = 50
+   FROM epics WHERE id = ?2)
+  AND (SELECT count(*) FROM epics WHERE org = 'acme' AND state = 'open') = 100
+  AND trim(readfile('epic-updated.tmp'), char(10)) = ?2 || '|Checkout|open|4'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?2 "(SELECT id FROM epics WHERE org = 'other' AND title = 'Theirs')"
+.parameter set ?7 1
+.output epic-updated.tmp
+.read statements/epic-update.sql
+.output refusal.tmp
+.read statements/epic-refusal.sql
+.output stdout
+INSERT INTO result SELECT 'E4 an epic of another organization is not updated, and the refusal finds no such epic',
+  (SELECT title = 'Theirs' AND version = 1 FROM epics WHERE id = ?2)
+  AND trim(readfile('epic-updated.tmp'), char(10)) = ''
+  AND trim(readfile('refusal.tmp'), char(10)) = ''
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+-- E7: a rename adds one to the revision of each of the epic's plans, and only a rename that
+-- epic-update.sql makes does. Onboarding (version 1, closed) holds 11#5 and 11#8; Search holds 200
+-- other plans, and acme has 100 open epics.
+UPDATE issue_plans SET revision = revision + 1,
+  epic_id = (SELECT id FROM epics WHERE org = 'acme' AND title = 'Onboarding')
+WHERE org = 'acme' AND repo_id = 11 AND number IN (5, 8);
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Onboarding')"
+.parameter set ?3 "'Payments'"
+.parameter set ?4 "'closed'"
+.parameter set ?5 9370
+.parameter set ?6 "'ada'"
+.parameter set ?7 2
+DELETE FROM snapshot_plans; INSERT INTO snapshot_plans SELECT * FROM issue_plans;
+BEGIN;
+.read statements/epic-rename.sql
 .output discard.tmp
 .read statements/epic-update.sql
 .output stdout
-INSERT INTO result SELECT 'E3 an epic takes an issue no other epic names', issue_number = 51
-  AND version = 2 FROM epics WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+COMMIT;
+.parameter set ?1 "'other'"
+.parameter set ?7 1
+BEGIN;
+.read statements/epic-rename.sql
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+COMMIT;
+.parameter set ?1 "'acme'"
+.parameter set ?4 "'open'"
+BEGIN;
+.read statements/epic-rename.sql
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'E7 a rename at a stale version, of another organization''s epic, or that reopens past 100 open epics touches no plan',
+  (SELECT title = 'Onboarding' AND state = 'closed' AND version = 1 FROM epics WHERE id = ?2)
+  AND NOT EXISTS (SELECT * FROM issue_plans EXCEPT SELECT * FROM snapshot_plans)
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+UPDATE epics SET state = 'closed', closed_at = 9370 WHERE org = 'acme' AND title = 'Filler 97';
+.parameter set ?3 "'Onboarding'"
+BEGIN;
+.read statements/epic-rename.sql
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'E7 an update that keeps the title, here a reopening, touches no plan',
+  (SELECT title = 'Onboarding' AND state = 'open' AND version = 2 FROM epics WHERE id = ?2)
+  AND NOT EXISTS (SELECT * FROM issue_plans EXCEPT SELECT * FROM snapshot_plans)
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 "'Payments'"
+.parameter set ?7 2
+BEGIN;
+.read statements/epic-rename.sql
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'E7 renaming an epic adds one to the revision of each of its plans and changes nothing else',
+  (SELECT title = 'Payments' AND version = 3 FROM epics WHERE id = ?2)
+  AND (SELECT count(*) FROM issue_plans WHERE epic_id = ?2) = 2
+  AND NOT EXISTS (SELECT 1 FROM snapshot_plans AS was
+                  JOIN issue_plans AS now USING (org, repo_id, number)
+                  WHERE was.epic_id = ?2
+                    AND NOT (now.revision = was.revision + 1 AND now.epic_id = ?2
+                             AND now.rank = was.rank AND now.sprint_id IS was.sprint_id
+                             AND now.points IS was.points AND now.list_changes = was.list_changes
+                             AND now.updated_at = was.updated_at
+                             AND now.updated_by = was.updated_by))
+  AND NOT EXISTS (SELECT * FROM issue_plans WHERE epic_id IS NOT ?2
+                  EXCEPT SELECT * FROM snapshot_plans)
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 -- E5: delete Search, which 200 issues name.
 .parameter clear
@@ -1253,26 +1410,41 @@ INSERT INTO result SELECT 'E3 an epic takes an issue no other epic names', issue
 .parameter set ?3 9400
 .parameter set ?4 "'ada'"
 .parameter set ?5 5
+DELETE FROM snapshot_plans; INSERT INTO snapshot_plans SELECT * FROM issue_plans;
 BEGIN;
 .read statements/epic-delete-1.sql
 .read statements/epic-delete-2.sql
+.output refusal.tmp
+.read statements/epic-refusal.sql
+.output stdout
 COMMIT;
-INSERT INTO result SELECT 'E4 an epic delete with a stale version changes nothing',
+INSERT INTO result SELECT 'E4 an epic delete with a stale version changes nothing, and the refusal reads the version',
   (SELECT count(*) FROM epics WHERE id = ?2) = 1
   AND (SELECT count(*) FROM issue_plans WHERE epic_id = ?2) = 200
+  AND trim(readfile('refusal.tmp'), char(10)) = '1'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 DELETE FROM epics WHERE id = ?2;
 INSERT INTO result SELECT 'E5 the foreign key refuses deleting an epic that issues name', count(*) = 1
   FROM epics WHERE id = ?2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?5 2
+.parameter set ?5 1
 BEGIN;
 .read statements/epic-delete-1.sql
 .read statements/epic-delete-2.sql
 COMMIT;
-INSERT INTO result SELECT 'E5 deleting an epic takes it off its issues and keeps their plans',
-  (SELECT count(*) FROM epics WHERE title = 'Search') = 0
-  AND (SELECT count(*) FROM issue_plans
-       WHERE org = 'acme' AND repo_id = 12 AND number BETWEEN 101 AND 299 AND epic_id IS NULL) = 199
+INSERT INTO result SELECT 'E5 deleting an epic takes it off its issues, adds one to their revisions, and keeps the rest of their plans',
+  (SELECT count(*) FROM epics WHERE id = ?2) = 0
+  AND (SELECT count(*) FROM snapshot_plans WHERE epic_id = ?2) = 200
+  AND NOT EXISTS (SELECT 1 FROM snapshot_plans AS was
+                  JOIN issue_plans AS now USING (org, repo_id, number)
+                  WHERE was.epic_id = ?2
+                    AND NOT (now.epic_id IS NULL AND now.revision = was.revision + 1
+                             AND now.rank = was.rank AND now.sprint_id IS was.sprint_id
+                             AND now.points IS was.points AND now.list_changes = was.list_changes
+                             AND now.updated_at = 9400))
+  AND NOT EXISTS (SELECT * FROM issue_plans
+                  WHERE (org, repo_id, number) NOT IN (SELECT org, repo_id, number
+                                                       FROM snapshot_plans WHERE epic_id = ?2)
+                  EXCEPT SELECT * FROM snapshot_plans WHERE epic_id IS NOT ?2)
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 SELECT '== Importing parsed epics';
@@ -1405,10 +1577,10 @@ DELETE FROM issue_plans WHERE org = 'rk' AND number IN (4, 5);
 INSERT INTO result SELECT 'R a new plan ranks after the last rank of its own organization',
   trim(readfile('last-rank.tmp'), char(10)) = 'a2' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 -- 11#3 (5 points) and 12#300 have no sprint and no epic, 12#400 is in the planned Cap 1 of
--- another board and in the closed epic Checkout redesign, and 11#99 has no plan.
+-- another board and in the epic Checkout, and 11#99 has no plan.
 INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, epic_id, updated_at, updated_by)
 SELECT 'acme', 12, 400, 'g0', (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1'),
-  (SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign'), 0, 'ada';
+  (SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout'), 0, 'ada';
 .parameter clear
 .parameter set ?1 "'acme'"
 .parameter set ?2 11
@@ -1423,12 +1595,12 @@ SELECT 'acme', 12, 400, 'g0', (SELECT id FROM sprints WHERE org = 'acme' AND nam
 .parameter set ?5 400
 .read statements/read-plans.sql
 .output stdout
-INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen and none for a New one, with the sprint and epic it names',
+INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen and none for a New one, with the sprint and epic it names and the epic''s title',
   trim(readfile('plans.tmp'), char(10)) =
-    '11|3|e3|5|||2|6' || char(10)
-    || '12|300|c200||||1|4' || char(10)
+    '11|3|e3|5||||2|7' || char(10)
+    || '12|300|c200|||||1|4' || char(10)
     || '12|400|g0||' || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|'
-    || (SELECT id FROM epics WHERE title = 'Checkout redesign') || '|0|1'
+    || (SELECT id FROM epics WHERE title = 'Checkout') || '|Checkout|0|1'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 11
 .parameter set ?3 3
@@ -1464,13 +1636,25 @@ INSERT INTO result SELECT 'R sprint answers one sprint of the organization, and 
      FROM sprints WHERE name = 'Cap 1')
   AND trim(readfile('sprint-other.tmp'), char(10)) = ''
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?2 "json_array((SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign'), (SELECT id FROM epics WHERE org = 'other' AND title = 'Theirs'), (SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign'))"
-.output epic-titles.tmp
-.read statements/read-epic-titles.sql
+INSERT INTO epics (org, title, state, version, updated_at, updated_by)
+VALUES ('dup', 'Alpha', 'open', 1, 0, 'ada');
+INSERT INTO epics (org, title, state, closed_at, version, updated_at, updated_by)
+VALUES ('dup', 'Archived', 'closed', 1, 1, 0, 'ada');
+.parameter set ?1 "'dup'"
+.mode json
+.output open-epics.tmp
+.read statements/read-open-epics.sql
 .output stdout
-INSERT INTO result SELECT 'R epicTitles answers each named epic of the organization once, with its title',
-  trim(readfile('epic-titles.tmp'), char(10)) =
-    (SELECT id FROM epics WHERE title = 'Checkout redesign') || '|Checkout redesign'
+.mode list
+.parameter set ?1 "'acme'"
+-- The statement orders nothing (listOpenEpics does), so the check compares the rows by id.
+INSERT INTO result SELECT 'R openEpics answers the organization''s open epics, and none closed or of another organization',
+  (SELECT group_concat(id || '|' || title, char(10))
+   FROM (SELECT value ->> 'id' AS id, value ->> 'title' AS title
+         FROM json_each(readfile('open-epics.tmp')) ORDER BY id)) =
+    (SELECT group_concat(id || '|' || title, char(10))
+     FROM (SELECT id, title FROM epics WHERE org = 'dup' AND title <> 'Archived' ORDER BY id))
+  AND (SELECT count(*) FROM epics WHERE org = 'dup') = 4
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 "(SELECT json_group_array(id) FROM sprints WHERE org = 'acme' AND name IN ('Cap 1', 'Cap 2', 'Sprint 1'))"
 .output sprint-issues.tmp
@@ -1595,7 +1779,7 @@ INSERT INTO result SELECT 'L a New issue placed in a sprint starts with one list
 INSERT INTO result SELECT 'L a placement from the backlog into a sprint counts one list change and answers the count',
   (SELECT sprint_id = ?5 AND list_changes = 1
    FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1)
-  AND trim(readfile('placed.tmp'), char(10)) = 'a0|' || ?5 || '|||1|2'
+  AND trim(readfile('placed.tmp'), char(10)) = 'a0|' || ?5 || '||||1|2'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?4 "'a1'"
 .parameter set ?6 "json_array(json_array(1, (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L1')))"
@@ -1696,8 +1880,8 @@ INSERT INTO result SELECT 'L an estimate counts no list change, gives a New issu
   AND (SELECT sprint_id IS NULL AND list_changes = 0
        FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 3)
   AND trim(readfile('points.tmp'), char(10)) =
-    'a1|' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || '|3||4|8' || char(10)
-    || 'z0||3||0|1'
+    'a1|' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || '|3|||4|8' || char(10)
+    || 'z0||3|||0|1'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter clear
 .parameter set ?1 "'lc'"
@@ -1712,7 +1896,7 @@ INSERT INTO result SELECT 'L clearing an estimate counts no list change and answ
   (SELECT list_changes = 4 AND points IS NULL
    FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1)
   AND trim(readfile('points.tmp'), char(10)) =
-    'a1|' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || '|||4|9'
+    'a1|' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || '||||4|9'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 -- Deleting L1 returns 21#2 to the backlog; 21#1 (in L3) and 21#3 (in the backlog) stay.
@@ -1736,7 +1920,7 @@ INSERT INTO result SELECT 'L deleting a sprint counts one list change for each o
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 INSERT INTO result SELECT 'L deleting a sprint answers each issue it returned with its plan, and no other',
   trim(readfile('returned.tmp'), char(10))
-    = (SELECT '21|2|' || rank || '||' || coalesce(points, '') || '|' || coalesce(epic_id, '') || '|2|2'
+    = (SELECT '21|2|' || rank || '||' || coalesce(points, '') || '|' || coalesce(epic_id, '') || '||2|2'
        FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 2)
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 

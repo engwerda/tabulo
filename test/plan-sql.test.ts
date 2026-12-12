@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest"
 import boardDelete from "../docs/planning/sql/statements/board-delete.sql?raw"
 import boardDeleteSprints from "../docs/planning/sql/statements/board-delete-sprints.sql?raw"
+import epicCreate from "../docs/planning/sql/statements/epic-create.sql?raw"
+import epicDelete1 from "../docs/planning/sql/statements/epic-delete-1.sql?raw"
+import epicDelete2 from "../docs/planning/sql/statements/epic-delete-2.sql?raw"
+import epicRefusal from "../docs/planning/sql/statements/epic-refusal.sql?raw"
+import epicRename from "../docs/planning/sql/statements/epic-rename.sql?raw"
+import epicUpdate from "../docs/planning/sql/statements/epic-update.sql?raw"
 import planCreate from "../docs/planning/sql/statements/plan-create.sql?raw"
 import planCreateRefusal from "../docs/planning/sql/statements/plan-create-refusal.sql?raw"
+import planEpic from "../docs/planning/sql/statements/plan-epic.sql?raw"
+import planEpicClear from "../docs/planning/sql/statements/plan-epic-clear.sql?raw"
+import planEpicRefusal from "../docs/planning/sql/statements/plan-epic-refusal.sql?raw"
 import planPlace from "../docs/planning/sql/statements/plan-place.sql?raw"
 import planPlaceRefusal from "../docs/planning/sql/statements/plan-place-refusal.sql?raw"
 import planPoints from "../docs/planning/sql/statements/plan-points.sql?raw"
@@ -10,6 +19,7 @@ import planPointsClear from "../docs/planning/sql/statements/plan-points-clear.s
 import readActiveSprint from "../docs/planning/sql/statements/read-active-sprint.sql?raw"
 import readClosedSprints from "../docs/planning/sql/statements/read-closed-sprints.sql?raw"
 import readLastRank from "../docs/planning/sql/statements/read-last-rank.sql?raw"
+import readOpenEpics from "../docs/planning/sql/statements/read-open-epics.sql?raw"
 import readOpenSprints from "../docs/planning/sql/statements/read-open-sprints.sql?raw"
 import readPlans from "../docs/planning/sql/statements/read-plans.sql?raw"
 import readRankAbove from "../docs/planning/sql/statements/read-rank-above.sql?raw"
@@ -34,8 +44,17 @@ import { PLAN_SQL } from "../src/worker/plan-store.ts"
 
 const FILES: Record<keyof typeof PLAN_SQL, string> = {
   "board-delete-sprints": boardDeleteSprints,
+  "epic-create": epicCreate,
+  "epic-delete-1": epicDelete1,
+  "epic-delete-2": epicDelete2,
+  "epic-refusal": epicRefusal,
+  "epic-rename": epicRename,
+  "epic-update": epicUpdate,
   "plan-create": planCreate,
   "plan-create-refusal": planCreateRefusal,
+  "plan-epic": planEpic,
+  "plan-epic-clear": planEpicClear,
+  "plan-epic-refusal": planEpicRefusal,
   "plan-place": planPlace,
   "plan-place-refusal": planPlaceRefusal,
   "plan-points": planPoints,
@@ -43,6 +62,7 @@ const FILES: Record<keyof typeof PLAN_SQL, string> = {
   "read-active-sprint": readActiveSprint,
   "read-closed-sprints": readClosedSprints,
   "read-last-rank": readLastRank,
+  "read-open-epics": readOpenEpics,
   "read-open-sprints": readOpenSprints,
   "read-plans": readPlans,
   "read-rank-above": readRankAbove,

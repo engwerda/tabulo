@@ -21,7 +21,7 @@ Do not run `npm run deploy` or `wrangler deploy` unless the maintainer asks.
 ## Library versions
 
 Tabulo uses Effect 4, TypeScript 7, Vite 8, vitest 4, and Tailwind CSS 4. Effect 4 changed
-services (`Context.Service`), Schema, and errors (`Schema.TaggedError`) relative to Effect 3.
+services (`Context.Service`), Schema, and errors (`Schema.TaggedError`) since Effect 3.
 Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 `node_modules/effect/AGENTS.md` before you use an API.
 
@@ -29,7 +29,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 
 - Hono is the HTTP layer. Effect runs the Forgejo client, session storage, crypto, and errors.
   Domain errors become HTTP responses only in `errorResponse` in `src/worker/app.ts`.
-- Forgejo responses are decoded with Effect Schema in `src/worker/forgejo/`. Declare only the
+- Effect Schema decodes Forgejo responses in `src/worker/forgejo/`. Declare only the
   fields Tabulo reads. Code past the decoder trusts the decoded types.
 - Outbound HTTP goes through the `fetch` passed to `createApp`. Tests pass the fake Forgejo
   from `test/fake-forgejo.ts`. Never mock Tabulo's own modules.
@@ -47,7 +47,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `card_ranks` stays in the schema, unread and unwritten, until #29 drops it, because a migration
   runs before the Worker deploys.
 - `parseEpicChildren` and `parseEpicParents` in `src/worker/epic-links.ts` own the epic link
-  grammar; `referenceOf` is the only parser of a reference.
+  grammar; `referenceOf` is the only parser of a reference. `src/worker/parsed-epics.ts` parses
+  the epics `GET /api/epics` answers.
 - `BoardStore` in `src/worker/board-store.ts` owns the `boards` table. Its writes compare and
   swap on the version the writer read, and its insert enforces the board limit. Board CRUD lives
   in `src/worker/boards.ts`, which checks membership and repository access and does every Forgejo
@@ -55,24 +56,26 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `migrations/0005_plans.sql` holds the plan tables: `epics`, `sprints`, and `issue_plans`. A plan
   names an issue by its repository's Forgejo id (`ForgejoRepo.id`, `repository.id` on an issue) and
   its number, never by a name, so a rename keeps it; plans belong to an organization, so a transfer
-  does not take them along. `migrations/0006_list_changes.sql` adds `issue_plans.list_changes`, how
-  many times the issue changed lists: each statement that changes `sprint_id` adds one
-  (`plan-place.sql`, `sprint-delete-1.sql`, `sprint-close-1.sql`, `sprint-close-3.sql`), a new plan
-  in a sprint starts at one, an issue without a plan is in the backlog at 0, and a move within a
-  list, a board move, and an estimate add none. No statement deletes a plan row, so a count never
-  starts again. It also adds `issue_plans.revision`: every statement that writes a plan adds one, a
-  new plan starts at 1, and an issue without one is at 0; `checks.sql` fails a statement that does
-  not (`revision_faults`). `docs/planning/sql/schema.sql` is the schema after both migrations. Each
-  invariant is a constraint or one conditional statement; `docs/planning/sql/checks.sql` exercises
-  them, and `test/plan-schema.test.ts` proves the constraints on D1. The fake Forgejo keeps a
-  repository's id across `renameRepo` and serves `GET /api/v1/repositories/{id}`.
+  leaves them. `migrations/0006_list_changes.sql` adds `issue_plans.list_changes`, how many times
+  the issue changed lists: each statement that changes `sprint_id` adds one (`plan-place.sql`,
+  `sprint-delete-1.sql`, `sprint-close-1.sql`, `sprint-close-3.sql`) and no other does, a new plan
+  in a sprint starts at one, and an issue without a plan is in the backlog at 0. No statement
+  deletes a plan row, so no count restarts. It also adds `issue_plans.revision`: every statement
+  that writes a plan adds one, `epic-rename.sql` to each plan of a renamed epic, a new plan starts
+  at 1, and an issue without one is at 0; `checks.sql` fails a statement that does not
+  (`revision_faults`). `docs/planning/sql/schema.sql`
+  is the schema after both migrations. Each invariant is a constraint or one conditional statement;
+  `docs/planning/sql/checks.sql` exercises them, and `test/plan-schema.test.ts` proves the
+  constraints on D1. The fake Forgejo keeps a repository's id across `renameRepo` and serves
+  `GET /api/v1/repositories/{id}`.
 - `PlanStore` in `src/worker/plan-store.ts` owns the plan tables; nothing else writes them. Its
   `PLAN_SQL` is the single copy of their SQL in code, keyed by the statement's file in
-  `docs/planning/sql/statements/`. `test/plan-sql.test.ts` fails when a constant differs from
-  its file outside comments, and `test/plan-queries.test.ts` fails when D1 runs one by reading
-  all of a stored table or index, or every plan of an organization, except the foreign key check of
-  `issue_plans` that D1 runs when a statement adds or deletes a sprint (`WRITES_A_SPRINT`). Change a
-  statement's file and its constant together, and run `docs/planning/sql/run-checks.sh`.
+  `docs/planning/sql/statements/`. A plan and its epic's title come from one statement.
+  `test/plan-sql.test.ts` fails when a constant differs from its file outside comments, and
+  `test/plan-queries.test.ts` fails when D1 runs one by reading all of a stored table or index, or
+  every plan of an organization, except the foreign key check of `issue_plans` when a statement adds
+  or deletes a sprint or an epic (`WRITES_A_PARENT`). Change a statement's file and its constant
+  together, and run `docs/planning/sql/run-checks.sh`.
 - Plan reads and writes live in `src/worker/plan.ts`. Every Forgejo read comes before the one D1
   write.
   - `readPlanIssue` is the one read of the issue a plan write names: as the user, by its
@@ -83,34 +86,35 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`issue_closed`).
   - A neighbour counts by whether its list holds it; a sprint's list also holds its issues closed
     within the plan's window (`readNeighbour`), as `loadPlan` lists them.
-  - A sprint takes only issues of its own board's repositories, which may be another board than the
-    one the placement names (`sprintTakes`).
-  - An estimate names no board, so `setPoints` checks membership (`requireMember`) before
-    `readPlanIssue`.
+  - A sprint takes only issues of its own board's repositories, whichever board the placement names
+    (`sprintTakes`).
+  - `setPoints` and `setEpic` name no board: they check membership (`requireMember`) before
+    `readPlanIssue`, and write one field.
   - A placement's refusals: 409 `plan_changed` only when the issue is in none of the lists `from`
     names, `neighbour_moved` when a neighbour is not in the target list or the two are out of
     order, `rank_tie` when no rank fits between them, `sprint_closed` and `sprint_not_found`
     (`SprintGone`) for its sprint, and 400 `sprint_full`. `PlanStore.place` tells them apart by
     `plan-place-refusal.sql`, in the write's batch.
-  - A sprint write answers 404 `sprint_not_found` (`PlanNotFound`).
+  - `PlanNotFound` answers 404 `sprint_not_found` or `epic_not_found`.
   - `placementRank` in `src/worker/plan-store.ts` is the one rule that ranks a drop, for plan
     placements and board moves alike; `readShownIssue` in `src/worker/board.ts` is the one read of
     a drop's neighbour.
-- `src/worker/sprints.ts` holds the sprint writes: add, update, start, close, and delete. Each
-  checks its fields, then the organization and membership (`requireVisibleMember`), and makes one
-  `PlanStore` write, whose statement decides the version, the state, the one active sprint of a
-  board, and the limit of open sprints. A deletion first reads the sprint's issues and each of their
-  repositories as the user (`issueReadableRepos`: by id, in the organization, then one of its issues
-  in the sprint by name, which must be of that id; at most `MAX_NAMED_REPOS`, those with most issues
-  first), and answers each issue it returned to the backlog of a repository whose issues the user
-  can read, with its plan (`SprintDeleted`, `sprint-delete-1.sql`'s `RETURNING`). A close lists the
-  board's open issues as the user (`readBoardRepos`); a held issue of a loaded repository missing
-  there is finished only when its own read answers it closed (`confirmIssue`), and rolls over
-  unnamed when that read cannot confirm it. Listings and issue reads share one `PAGE_BUDGET` pool; a
-  failure or overrun is `CloseReadFailed`. The answer names only loaded repositories' issues
-  (`CloseSprintResult.moved`); `sprint-close-refusal.sql` tells its refusals apart. `BoardStore`'s
-  delete refuses a board with a planned or active sprint (`BoardHasSprints`, 409
-  `board_has_sprints`); `deleteBoard` then deletes its closed sprints.
+- `src/worker/sprints.ts` holds the sprint writes: add, update, start, close, and delete;
+  `src/worker/epics.ts` the epic records' writes. Each checks its fields, then the organization and
+  membership (`requireVisibleMember`), and makes one `PlanStore` write, whose statement decides the
+  version, the state, the one active sprint of a board, and the limits. A deletion first reads the
+  sprint's issues and each of their repositories as the user (`issueReadableRepos`: by id, in the
+  organization, then one of its issues in the sprint by name, which must be of that id; at most
+  `MAX_NAMED_REPOS`, those with most issues first), and answers each issue it returned to the
+  backlog of a repository whose issues the user can read, with its plan (`SprintDeleted`,
+  `sprint-delete-1.sql`'s `RETURNING`). A close lists the board's open issues as the user
+  (`readBoardRepos`); a held issue of a loaded repository missing there is finished only when its
+  own read answers it closed (`confirmIssue`), and rolls over unnamed when that read cannot confirm
+  it. Listings and issue reads share one `PAGE_BUDGET` pool; a failure or overrun is
+  `CloseReadFailed`. The answer names only loaded repositories' issues (`CloseSprintResult.moved`);
+  `sprint-close-refusal.sql` tells its refusals apart. `BoardStore`'s delete refuses a board with a
+  planned or active sprint (`BoardHasSprints`, 409 `board_has_sprints`); `deleteBoard` then deletes
+  its closed sprints.
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
   `readBoardRepos` in `src/worker/board-read.ts` a board's per-repository reads, so every reader
   of a board treats renamed, unreadable, and failed repositories alike. A listing cut
@@ -222,7 +226,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
-  writes. Every board and plan read stays in the cache for the session, also once no page shows it
+  writes. Every board and plan read stays cached for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold an
   issue's newest facts or a board's newest settings. A gone board's cached reads are dropped
   (`dropBoardReads`). A write that changes what boards show (a card move, new issue, card
@@ -237,7 +241,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `storeSavedBoard`, which keeps a save's answer apart from the board's read (`savedBoardQueryKey`),
   so the read keeps the settings it was listed under. No store lowers a plan's revision
   (`laterPlan`), puts a plan on another issue's card (`sameIssue`), or touches a board or plan that
-  answered 404. Moves, new issues, placements, and estimates start again the reads in flight. A read
+  answered 404. Moves, new issues, placements, and estimates restart the reads in flight. A read
   is dated by when it was sent and when its answer came (`ReadTimes`, `sentRead` in
   `src/client/api.ts`, read back by `orgReads`), which order only Forgejo's facts, `goneIssues`, and
   lost sprint ends (`sprintEndNow`); `keepBoardReads` and `editCached` keep those dates. A read
@@ -252,8 +256,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   it.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `settingsWrites`, `sprintWrites`, and
   `boardDeletes` in `board-sync.ts` share one mutation scope per organization (`placeScope`,
-  whatever the spelling of its name), so the writes reach the server one at a time in the order
-  made. `orgQueue` reads from the mutation cache the settings saves and sprint writes on their way,
+  whatever the spelling of its name), so the writes reach the server one at a time, in
+  order. `orgQueue` reads from the mutation cache the settings saves and sprint writes on their way,
   and the moves, new issues, placements, estimates, and sprint deletions and closes, each kept with
   how it ended until no write of the organization is pending (`KEPT_WRITES`), however long a write
   waits; `syncBoardsWithWrites` then lets them go. Undo and
@@ -379,6 +383,6 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   only for a refusal below 500. Any other failure, Tabulo's own errors of 500 and above among
   them, may follow a saved write, since a gateway can answer any status and body after a save.
 - Deployment values (hosts, the OAuth client ID, the D1 `database_id`) go in the gitignored
-  `wrangler.deploy.jsonc`, never in `wrangler.jsonc`, which is the public template.
+  `wrangler.deploy.jsonc`, never in the public template `wrangler.jsonc`.
   `vite.config.ts` merges it into the build.
 - Imports use explicit `.ts` extensions so `scripts/` runs under Node without a build step.

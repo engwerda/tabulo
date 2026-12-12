@@ -1086,12 +1086,13 @@ plan is in the backlog at 0. No write deletes a plan, so a count never starts ag
 counts how many times the plan was written: every write of it adds one, a new plan starts at 1, and
 an issue without a plan is at 0, so of two answers about an issue's plan the one of the higher
 revision is newer. `repoId` and `number` name the issue by its repository's Forgejo id, which a
-rename keeps, beside its `key`. No epic exists yet, so every `epic` is null. An item is a board
-card: its `plan`, or null for a New issue. `columns` holds every column in the board's order, hidden
-ones included. `sprints` holds the board's active sprint first, then its planned sprints by first
-day. `items` holds the open issues of the board's repositories that the user can read, and those of
-the board's planned and active sprints that closed since `closedSince`, the start of the plan's
-window as an ISO time. An item in another board's sprint names that sprint, which `sprints` does not
+rename keeps, beside its `key`. `epic` has the title the same read found, and a rename of the epic
+counts as a write of each of its plans. An item is a board card: its `plan`, or null for a New
+issue. `columns` holds every column in the board's order, hidden ones included. `sprints` holds the
+board's active sprint first, then its planned sprints by first day. `items` holds the open issues of
+the board's repositories that the user can read, and those of the board's planned and active sprints
+that closed since `closedSince`, the start of the plan's window as an ISO time. An item in another
+board's sprint names that sprint, which `sprints` does not
 hold and `otherSprints` does, with its `id`, `board`, `name`, and `state`, as the read of the items'
 plans found it, by id. It names no other sprint, so only a sprint of an issue the user can read,
 which that board's plan shows anyone who sees the organization. `unlisted` counts, by sprint id, the
