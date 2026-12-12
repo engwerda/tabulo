@@ -234,9 +234,10 @@ describe("POST /api/sprints/close", () => {
     expect(list.closed).toEqual([
       { ...active, state: "closed", version: active.version + 1, done: { issues: 1, points: 3 } },
     ])
-    expect(itemOf(await plan(await get("/api/plan?org=acme")), "acme/web#9")?.plan).toMatchObject(
-      { sprint: next.id, points: 8 },
-    )
+    expect(itemOf(await plan(await get("/api/plan?org=acme")), "acme/web#9")?.plan).toMatchObject({
+      sprint: next.id,
+      points: 8,
+    })
   })
 
   describe("changes nothing", () => {

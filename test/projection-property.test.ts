@@ -14,6 +14,7 @@ import {
 } from "../src/client/board/board-view.ts"
 import { newestCards, type OrgViews, project, shownIssue } from "../src/client/board/projection.ts"
 import {
+  endsSprint,
   type IssueMove,
   issueMove,
   MoveSkipped,
@@ -616,6 +617,13 @@ const LIST_SEEDS = [
 ]
 
 /**
+ * Seeds that plan sprints as the list seeds do, with rolls of their own above the lists', in which
+ * the member closes the active sprint of a board, into a planned sprint or the backlog, while
+ * placements and other writes wait before and after it, and its answer is sometimes lost.
+ */
+const CLOSE_SEEDS = [...Array.from({ length: 16 }, (_, index) => index * 5003 + 97)]
+
+/**
  * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
  * estimates, then writing an issue again, then moving it to a lone end, then planning sprints, then
  * someone else moving an issue to another list of a plan. Each adds rolls of its own at the top, so
@@ -629,6 +637,7 @@ const ROLLS = {
   sprints: 200,
   lost: 200,
   lists: 208,
+  closes: 256,
 } as const
 type Rolls = keyof typeof ROLLS
 
@@ -704,6 +713,8 @@ type EventKind =
   | "sprint add"
   | "sprint change"
   | "sprint delete"
+  | "sprint close"
+  | "sprint closed"
   | "sprint saved"
   | "sprint refused"
   | "retry offers none"
@@ -1013,7 +1024,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       }
     }
   }
-  if (rolls === "sprints" || rolls === "lost" || rolls === "lists") {
+  if (rolls === "sprints" || rolls === "lost" || rolls === "lists" || rolls === "closes") {
     // The default board and the first other one start with sprints, the first often active, each
     // with some of the board's planned issues.
     for (const board of boards.slice(0, 2)) {
@@ -1166,7 +1177,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /** The writes that ended without being saved, and those saved without their place. */
   const rejected = new Set<OrgWrite>()
   const unplaced = new Set<OrgWrite>()
-  /** The sprint deletions on their way when each write was made, and those that were not saved. */
+  /**
+   * The sprint deletions and closes on their way when each write was made, and those that were not
+   * saved.
+   */
   const sprintDeletesAhead = new Map<OrgWrite, ReadonlyArray<SprintWrite>>()
   const sprintDeletesRejected = new Set<SprintWrite>()
   /**
@@ -1511,7 +1525,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       write,
       client
         .queued()
-        .filter((each): each is SprintWrite => isSprintWrite(each) && each._tag === "SprintDelete"),
+        .filter((each): each is SprintWrite => isSprintWrite(each) && endsSprint(each)),
     )
     madeAt.set(write, event)
     forgottenWhenMade.set(write, new Set(forgottenNow()))
@@ -2015,15 +2029,17 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const savedThere = settled.status === "fulfilled" || lostAnswerOf(how)?.status === 200
     count(savedThere ? "sprint saved" : "sprint refused")
     if (how === "lose") count("lost")
-    if (!savedThere && write._tag === "SprintDelete") sprintDeletesRejected.add(write)
+    if (!savedThere && endsSprint(write)) sprintDeletesRejected.add(write)
     noteSprints()
     // A write whose answer says nothing of whether it was saved reads every plan again, which
     // brings what someone else changed too.
     const unknown = settled.status === "rejected" && failedRequestAs(settled.reason) === "unknown"
-    return {
-      settled,
-      except: write._tag === "SprintDelete" || unknown ? null : new Set<string>(),
-    }
+    // A close the server answered shows its issues where the page showed them while it waited, but
+    // for issues someone else changed (`mayMove`); a deletion's are judged by the writes after it.
+    const judged =
+      write._tag === "SprintClose" ? settled.status === "fulfilled" : !endsSprint(write)
+    if (write._tag === "SprintClose" && judged && !unknown) count("sprint closed")
+    return { settled, except: !judged || unknown ? null : new Set<string>() }
   }
 
   /**
@@ -2624,6 +2640,42 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /**
+   * The member closes the active sprint of the plan of `wanted`, or of the default board when the
+   * pages hold no sprint of it, into one of the board's planned sprints or the backlog; without an active
+   * sprint that no write is on its way of, they start a planned one. Answers what they did.
+   */
+  const sprintCloseOn = (wanted: string) => {
+    const plans = client.views().plans
+    const board = [wanted, "default"].find(
+      (each) => !deleted.has(each) && (plans.get(each)?.sprints.length ?? 0) > 0,
+    )
+    const plan = board === undefined ? undefined : plans.get(board)
+    if (board === undefined || plan === undefined) return undefined
+    const { changing } = orgQueue(client.queryClient, "acme")
+    const free = plan.sprints.filter(
+      (sprint) => !isNewSprint(sprint.id) && !sprintSaving(changing, sprint.id),
+    )
+    const active = free.find((sprint) => sprint.state === "active")
+    if (active === undefined) {
+      const planned = pick(
+        random,
+        free.filter((sprint) => sprint.state === "planned"),
+      )
+      if (planned === undefined || plan.sprints.some((sprint) => sprint.state === "active")) {
+        return undefined
+      }
+      client.changeSprint(board, planned.id, "SprintStart")
+      return "sprint change" as const
+    }
+    const into = pick(
+      random,
+      plan.sprints.filter((sprint) => sprint.state === "planned" && !isNewSprint(sprint.id)),
+    )
+    client.changeSprint(board, active.id, { rollover: random(3) === 0 ? null : (into?.id ?? null) })
+    return "sprint close" as const
+  }
+
+  /**
    * The member sets an issue's estimate in its preview on the plan of `board`: mostly a common
    * one, sometimes another number, and sometimes none. An estimate of a New issue puts it after
    * every plan, where the member then sees it.
@@ -3156,7 +3208,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         const lostHow =
           rolls === "lost" && (sprint || write?._tag === "Place")
             ? ([undefined, "gateway", "lose", "lose"] as const)[random(4)]
-            : rolls === "lists" && (sprint || write?._tag === "Place")
+            : (rolls === "lists" || rolls === "closes") && (sprint || write?._tag === "Place")
               ? ([undefined, undefined, undefined, "gateway", "lose", "lose"] as const)[random(6)]
               : undefined
         const held = lostHow === undefined && (how ?? "step") === "step" && holdsAnswer(write)
@@ -3231,6 +3283,14 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       }
     } else if (roll < 109) {
       if (await deleteOne(board)) except = null
+    } else if (roll >= ROLLS.lists) {
+      // The member closes a board's active sprint, which moves its issues to the sprint they pick
+      // or the backlog, and takes the closed ones off the plan.
+      const kind = sprintCloseOn(board)
+      if (kind !== undefined) {
+        count(kind)
+        except = null
+      }
     } else if (roll >= ROLLS.sprints) {
       // Someone else moves an issue to another list of the default board's plan while the member's
       // writes wait, often one a placement of the member's on its way places.
@@ -3447,7 +3507,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     boards
       .reduce((out, id, index) => (index === 0 ? out : out.replaceAll(id, `board-${index}`)), text)
       .replace(
-        /"(toSprint|sprint)":(\d+)/g,
+        /"(toSprint|sprint|rollover)":(\d+)/g,
         (whole, field: string, id: string) =>
           `"${field}":${JSON.stringify(sprintNames.get(Number(id)) ?? whole)}`,
       )
@@ -3494,6 +3554,7 @@ describe("the projection of an organization's writes on their way", () => {
       ...SPRINT_SEEDS.map((seed) => ({ seed, rolls: "sprints" as const })),
       ...LOST_SEEDS.map((seed) => ({ seed, rolls: "lost" as const })),
       ...LIST_SEEDS.map((seed) => ({ seed, rolls: "lists" as const })),
+      ...CLOSE_SEEDS.map((seed) => ({ seed, rolls: "closes" as const })),
     ]
     for (const { seed, rolls } of runs) {
       try {
@@ -3561,6 +3622,14 @@ describe("the projection of an organization's writes on their way", () => {
     },
   )
 
+  it.each(CLOSE_SEEDS)(
+    "matches the server at every step when sprints close, whatever the caches hold (seed %i)",
+    (seed) => {
+      const outcome = outcomes.get(runName(seed, "closes"))
+      if (outcome !== undefined) throw outcome
+    },
+  )
+
   it("covers different boards and every kind of event across its seeds", () => {
     const shapes = [
       ...SEEDS,
@@ -3615,6 +3684,8 @@ describe("the projection of an organization's writes on their way", () => {
       "sprint add",
       "sprint change",
       "sprint delete",
+      "sprint close",
+      "sprint closed",
       "sprint saved",
       "sprint refused",
       "lost",
