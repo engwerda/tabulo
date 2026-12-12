@@ -470,9 +470,9 @@ export type PlaceWrite = {
 }
 
 /**
- * Whether a later placement of the same issue (`sameIssue`) is on its way, so that one decides where
- * the issue ends and a failure of `write` needs no notice. An organization's writes go one at a
- * time, so every other placement of the issue in `pending` was made after `write`.
+ * Whether a later placement of the same issue (`sameIssue`) is on its way, so that one decides
+ * where the issue ends and a failure of `write` needs no notice. An organization's writes go one at
+ * a time, so every other placement of the issue in `pending` was made after `write`.
  */
 export const placedAgain = (write: PlaceWrite, pending: ReadonlyArray<OrgWrite>) =>
   pending.some(

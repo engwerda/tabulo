@@ -92,8 +92,8 @@ export const writingBoards = (queryClient: QueryClient, org: string) =>
 const isAnswer = (data: unknown): data is object => typeof data === "object" && data !== null
 
 /**
- * TanStack Query's structural sharing, which dates what it keeps by when the read of `next` was sent
- * (`sentAtOf`): `previous` itself, when the answers are equal, is now the newer read's.
+ * TanStack Query's structural sharing, which dates what it keeps by when the read of `next` was
+ * sent (`sentAtOf`): `previous` itself, when the answers are equal, is now the newer read's.
  */
 const sharedAsSent = (previous: unknown, next: unknown) => {
   const shared = replaceEqualDeep(previous, next)
@@ -182,9 +182,9 @@ const editEveryCached = <A>(
  * Shows a board move or new issue as the server answered it on every cached plan and board of the
  * organization: in its column and at its rank on every board read that shows that column and its
  * repository, by the settings it was listed under or by the board's newest settings, and off every
- * other. A read so keeps every card its own settings show, or the views would take the card for
- * one someone moved since (`project`), and a board whose newest settings read a repository that
- * its read did not still holds the card, as a closed one that no plan lists. A read that has a later
+ * other. A read so keeps every card its own settings show, or the views would take the card for one
+ * someone moved since (`project`), and a board whose newest settings read a repository that its
+ * read did not still holds the card, as a closed one that no plan lists. A read that has a later
  * plan of the issue than the answer (`laterPlan`) was made after it, and keeps its plan. A move on
  * its way shows on them by the same rules (`project`).
  */
@@ -388,7 +388,7 @@ const isOrgWrite = (variables: unknown): variables is OrgWrite => {
   return tag === "Move" || tag === "Place" || tag === "Create" || tag === "Points"
 }
 
-/** The organization's writes as the mutation cache holds them, in the order the member made them. */
+/** The organization's writes as the mutation cache holds them, in the order made. */
 export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const pending: Array<OrgWrite> = []
   const changing: Array<BoardChange> = []
@@ -563,10 +563,10 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
 
 /**
  * Sends a placement, estimate, or sprint write with `send`. When it fails in a way that does not
- * say the server did not save it (`failedRequestAs`), as offline or on an error of 500 and above, the server may
- * have saved it, so the boards and plans are read again (`readBoardsAgain`) before the write queued
- * behind it starts, and the pages show what the server has. A read that fails leaves its board or
- * plan as it was, and the queue goes on.
+ * say the server did not save it (`failedRequestAs`), as offline or on an error of 500 and above,
+ * the server may have saved it, so the boards and plans are read again (`readBoardsAgain`) before
+ * the write queued behind it starts, and the pages show what the server has. A read that fails
+ * leaves its board or plan as it was, and the queue goes on.
  */
 const readAgainUnlessNotSaved = async <A>(
   queryClient: QueryClient,

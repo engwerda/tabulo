@@ -95,10 +95,10 @@ const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${number}`
 /**
  * Each issue as the newest read that lists it has it, and when; a tie keeps the read met first. A
  * read sent later may still reach the server first, so that order decides only Forgejo's facts of
- * the issue and which reads leave it out (`goneIssues`). Its plan is the one of the highest revision
- * that any read that lists the same issue has (`laterPlan`), whatever order the reads reached the
- * server in. Plans are compared by the issue's identity, never by its key, which names another
- * issue once a repository takes the name of one renamed away.
+ * the issue and which reads leave it out (`goneIssues`). Its plan is the one of the highest
+ * revision that any read that lists the same issue has (`laterPlan`), whatever order the reads
+ * reached the server in. Plans are compared by the issue's identity, never by its key, which names
+ * another issue once a repository takes the name of one renamed away.
  */
 export const newestCards = (reads: OrgReads) => {
   const newest = new Map<string, SeenCard>()

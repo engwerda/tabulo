@@ -425,9 +425,9 @@ major version.
   epics. The board's header composes the same `OrgSwitcher` with `BoardSwitcher`. A view added to
   `ORG_VIEWS` appears in the header, and `ORG_VIEW_PAGES` in `src/client/App.tsx` then requires
   its page.
-- `browserStorage` in `src/client/stored-data.ts` reads and writes what the board and the scope keep
-  in the page's storage: drafts, remembered repositories and boards, and collapsed columns. A storage
-  that is missing or refuses answers null and keeps nothing.
+- `browserStorage` in `src/client/stored-data.ts` reads and writes what the board and the scope
+  keep in the page's storage: drafts, remembered repositories and boards, and collapsed columns. A
+  storage that is missing or refuses answers null and keeps nothing.
 - `src/client/theme.ts` owns the light, dark, and system theme. `public/theme-init.js` applies
   it before first paint with the same storage key. Chart colors are the `--chart-*` properties
   in `src/client/styles.css`.

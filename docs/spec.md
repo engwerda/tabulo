@@ -633,7 +633,8 @@ the issue was added. For a screen reader the issue's preview says that the estim
 names the points once the server saved them while the issue shows them, says that they were not
 saved, or, when the answer was lost, that the estimate could not be confirmed until a read of the
 plan shows the issue with those points, and then names them as saved; it says so also once the
-member left the page and came back to the preview, and another issue's preview says nothing of it. Each row of a backlog issue
+member left the page and came back to the preview, and another issue's preview says nothing of it.
+Each row of a backlog issue
 with an estimate shows it at its end, in a slot that rows without one keep empty, so the assignees
 line up, and its link names the estimate. **Open on board** goes to the issue's card on the board
 while the board shows its repository and column. When a refresh no longer lists the issue, the
@@ -665,7 +666,8 @@ member's placement of that issue there or deletion of its sprint failed, goes al
 server refuses it, as below. An estimate
 the server refused says so and that the issue keeps the estimate it had, or stays New. One that
 failed any other way may have been saved: its notice says it could not be confirmed, and "Refreshing
-the plan…" while the plan reads itself again to show the issue's estimate. Neither offers Retry: the server refuses a refused
+the plan…" while the plan reads itself again to show the issue's estimate. Neither offers Retry: the
+server refuses a refused
 estimate again, and one sent again after a save could undo another member's estimate since. A
 failed estimate says nothing while a later estimate of the same issue is on its way, and a stored
 estimate takes back every earlier notice that one failed.
@@ -936,7 +938,8 @@ plan, so the member's next placement of it goes from the backlog at that count. 
 Forgejo refuses either read of goes unnamed, as one hidden from the user or one whose issues the
 user's teams cannot read, and so does one that no longer belongs to the organization, one whose
 name another repository took between the two reads, one past the first 24, and one the deletion
-did not read because its issue joined the sprint meanwhile. An issue that was no longer in the sprint is not named either, so the
+did not read because its issue joined the sprint meanwhile. An issue that was no longer in the
+sprint is not named either, so the
 page cannot tell from the answer whether it returned an issue it does not name.
 
 `POST /api/boards/delete` answers 409 with the code `board_has_sprints` and changes nothing when

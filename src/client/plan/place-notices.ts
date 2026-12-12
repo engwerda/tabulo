@@ -91,7 +91,8 @@ const CHANGED_BY_EITHER =
  * reads itself again, may show it saved. A Retry into or out of a sprint that the plans no longer
  * list, or that a deletion of the member's on its way removes, is not offered, and the notice says
  * which (`now`). None shows for one that may have been saved when `read`, the plan of its board as
- * read once it ended, shows its issue where the member put it (`placedAsRead`), as for sprint writes.
+ * read once it ended, shows its issue where the member put it (`placedAsRead`), as for sprint
+ * writes.
  */
 export const placementFailedNotice = (
   outcome: PlacementOutcome,
@@ -111,8 +112,8 @@ export const placementFailedNotice = (
 }
 
 /**
- * Whether a placement that failed with `error` may have been saved: it was sent, and its answer says
- * nothing of whether the server saved it (`failedRequestAs`). Its notice says it could not be
+ * Whether a placement that failed with `error` may have been saved: it was sent, and its answer
+ * says nothing of whether the server saved it (`failedRequestAs`). Its notice says it could not be
  * confirmed.
  */
 const lostPlacement = (error: Error) =>
