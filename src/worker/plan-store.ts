@@ -174,6 +174,8 @@ RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
   updated_by = ?5
 WHERE org = ?1 AND repo_id = ?2 AND number = ?3
 RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
+  "read-active-sprint": `SELECT id, board_id, name, starts_on, ends_on, state, version FROM sprints
+WHERE org = ?1 AND board_id = ?2 AND state = 'active';`,
   "read-open-sprints": `SELECT id, board_id, name, starts_on, ends_on, state, version FROM sprints
 WHERE org = ?1 AND board_id = ?2 AND state IN ('planned', 'active')
 ORDER BY state = 'planned', starts_on, id;`,
@@ -294,6 +296,20 @@ export class PlanStore extends Context.Service<
       org: string,
       issues: ReadonlyArray<PlanIssue>,
     ) => Effect.Effect<ReadonlyMap<string, StoredPlan>>
+    /**
+     * `plansOf` with the board's active sprint read in the same batch, so the plans and the sprint
+     * are of one moment: a plan that names the sprint is in it, and the sprint was active then.
+     */
+    readonly boardPlans: (
+      org: string,
+      board: BoardId,
+      issues: ReadonlyArray<PlanIssue>,
+    ) => Effect.Effect<{
+      readonly plans: ReadonlyMap<string, StoredPlan>
+      readonly active: SprintRecord | undefined
+    }>
+    /** The board's active sprint; undefined when it has none. */
+    readonly activeSprint: (org: string, board: BoardId) => Effect.Effect<SprintRecord | undefined>
     /**
      * The nearest rank of another plan at or above, or at or below, the seek's issue, skipping
      * `moved`, or the organization's last rank. A rank equal to the seek's is a tie.
@@ -540,6 +556,55 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
       Effect.map((row) => (row === null ? undefined : toSprintRecord(row))),
     )
 
+  /**
+   * The plans of `issues`, by `planKey`: one read-plans statement per repository and per 98 issues,
+   * all in one batch with `active`, a read-active-sprint statement, when given, then one row per
+   * distinct sprint the plans name besides the active one, which the batch read active. A plan whose
+   * sprint closed answers `sprint: null`.
+   */
+  const plansRead = (org: string, issues: ReadonlyArray<PlanIssue>, active?: D1PreparedStatement) =>
+    Effect.gen(function* () {
+      const byRepo = new Map<RepoId, Set<number>>()
+      for (const { repoId, number } of issues) {
+        byRepo.set(repoId, (byRepo.get(repoId) ?? new Set()).add(number))
+      }
+      const statements = [...byRepo].flatMap(([repoId, repoNumbers]) => {
+        const numbers = [...repoNumbers]
+        return Array.from({ length: Math.ceil(numbers.length / NUMBERS_PER_READ) }, (_, chunk) => {
+          const part = numbers.slice(chunk * NUMBERS_PER_READ, (chunk + 1) * NUMBERS_PER_READ)
+          return db.prepare(readPlansSql(part.length)).bind(org, repoId, ...part)
+        })
+      })
+      const batch = active === undefined ? statements : [...statements, active]
+      const results = batch.length === 0 ? [] : yield* query(() => db.batch(batch))
+      const activeRow = active === undefined ? undefined : results.at(-1)?.results[0]
+      const sprint = activeRow === undefined ? undefined : toSprintRecord(activeRow)
+      const rows = results
+        .slice(0, statements.length)
+        .flatMap((result) => decode(PlanRow, result.results))
+      const named = [...new Set(rows.flatMap((row) => row.sprint_id ?? []))]
+      const open = yield* openSprintsAmong(
+        org,
+        named.filter((id) => id !== sprint?.id),
+      )
+      const plans = new Map(
+        rows.map((row) => [
+          planKey({ repoId: row.repo_id, number: row.number }),
+          {
+            rank: row.rank,
+            sprint:
+              row.sprint_id !== null && (open.has(row.sprint_id) || row.sprint_id === sprint?.id)
+                ? row.sprint_id
+                : null,
+            points: row.points,
+            listChanges: row.list_changes,
+            revision: row.revision,
+          } satisfies StoredPlan,
+        ]),
+      )
+      return { plans: plans as ReadonlyMap<string, StoredPlan>, active: sprint }
+    })
+
   const sprintIssuesOf = (org: string, sprints: ReadonlyArray<SprintId>) =>
     sprints.length === 0
       ? Effect.succeed([])
@@ -699,41 +764,15 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
         Effect.asVoid,
       ),
 
-    plansOf: (org, issues) =>
-      Effect.gen(function* () {
-        const byRepo = new Map<RepoId, Set<number>>()
-        for (const { repoId, number } of issues) {
-          byRepo.set(repoId, (byRepo.get(repoId) ?? new Set()).add(number))
-        }
-        const statements = [...byRepo].flatMap(([repoId, repoNumbers]) => {
-          const numbers = [...repoNumbers]
-          return Array.from(
-            { length: Math.ceil(numbers.length / NUMBERS_PER_READ) },
-            (_, chunk) => {
-              const part = numbers.slice(chunk * NUMBERS_PER_READ, (chunk + 1) * NUMBERS_PER_READ)
-              return db.prepare(readPlansSql(part.length)).bind(org, repoId, ...part)
-            },
-          )
-        })
-        if (statements.length === 0) return new Map<string, StoredPlan>()
-        const rows = (yield* query(() => db.batch(statements))).flatMap((result) =>
-          decode(PlanRow, result.results),
-        )
-        const named = [...new Set(rows.flatMap((row) => row.sprint_id ?? []))]
-        const open = yield* openSprintsAmong(org, named)
-        return new Map(
-          rows.map((row) => [
-            planKey({ repoId: row.repo_id, number: row.number }),
-            {
-              rank: row.rank,
-              sprint: row.sprint_id !== null && open.has(row.sprint_id) ? row.sprint_id : null,
-              points: row.points,
-              listChanges: row.list_changes,
-              revision: row.revision,
-            },
-          ]),
-        )
-      }),
+    plansOf: (org, issues) => Effect.map(plansRead(org, issues), ({ plans }) => plans),
+
+    boardPlans: (org, board, issues) =>
+      plansRead(org, issues, db.prepare(PLAN_SQL["read-active-sprint"]).bind(org, board)),
+
+    activeSprint: (org, board) =>
+      query(() => db.prepare(PLAN_SQL["read-active-sprint"]).bind(org, board).first()).pipe(
+        Effect.map((row) => (row === null ? undefined : toSprintRecord(row))),
+      ),
 
     neighbourRank: (org, moved, seek) => {
       const around = (sql: string, { issue, rank }: RankedIssue) =>

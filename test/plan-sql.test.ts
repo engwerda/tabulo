@@ -5,6 +5,7 @@ import planPlace from "../docs/planning/sql/statements/plan-place.sql?raw"
 import planPlaceRefusal from "../docs/planning/sql/statements/plan-place-refusal.sql?raw"
 import planPoints from "../docs/planning/sql/statements/plan-points.sql?raw"
 import planPointsClear from "../docs/planning/sql/statements/plan-points-clear.sql?raw"
+import readActiveSprint from "../docs/planning/sql/statements/read-active-sprint.sql?raw"
 import readClosedSprints from "../docs/planning/sql/statements/read-closed-sprints.sql?raw"
 import readLastRank from "../docs/planning/sql/statements/read-last-rank.sql?raw"
 import readOpenSprints from "../docs/planning/sql/statements/read-open-sprints.sql?raw"
@@ -35,6 +36,7 @@ const FILES: Record<keyof typeof PLAN_SQL, string> = {
   "plan-place-refusal": planPlaceRefusal,
   "plan-points": planPoints,
   "plan-points-clear": planPointsClear,
+  "read-active-sprint": readActiveSprint,
   "read-closed-sprints": readClosedSprints,
   "read-last-rank": readLastRank,
   "read-open-sprints": readOpenSprints,
