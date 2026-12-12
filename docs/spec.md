@@ -686,7 +686,9 @@ to Sprint 1 may not have been saved. The plan reads itself again to show it as i
 request could not name every such list (below), the notice says "The plan changed meanwhile, by
 someone else or by your own earlier moves of the issue." The server says, and the notice with it,
 when an issue the placement was dropped beside moved ("An issue it was dropped beside moved
-meanwhile."), when the issues around the drop share a place in the order, and when the sprint it
+meanwhile."), when two issues where it was dropped share a place in the order ("Two issues where
+it was dropped share a place in the order.": the two it was dropped between, or one of them and
+the issue next to it), and when the sprint it
 goes to closed ("Sprint 2 closed meanwhile.") or is full ("Sprint 2 is full. A sprint holds at most
 200 issues."). A notice
 names a sprint deleted since as the page showed it when the member made the move it tells. Retry

@@ -841,7 +841,7 @@ describe("placementFailedNotice", () => {
     for (const [code, said] of [
       ["plan_changed", "Someone else changed the plan meanwhile"],
       ["neighbour_moved", "An issue it was dropped beside moved meanwhile"],
-      ["rank_tie", "The issues it was dropped beside share a place in the order"],
+      ["rank_tie", "Two issues where it was dropped share a place in the order"],
     ]) {
       expect(alone(new RequestFailed("Refused", 409, code))).toEqual({
         tone: "warning",

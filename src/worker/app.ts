@@ -194,7 +194,7 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
       )
     case "RankTie":
       return c.json(
-        { error: "The issues it was dropped beside share a place in the order", code: "rank_tie" },
+        { error: "Two issues where it was dropped share a place in the order", code: "rank_tie" },
         409,
       )
     case "SprintClosed":

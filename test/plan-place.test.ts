@@ -191,7 +191,7 @@ describe("POST /api/plan/place", () => {
 
     expect(between.status).toBe(409)
     expect(await between.json()).toEqual({
-      error: "The issues it was dropped beside share a place in the order",
+      error: "Two issues where it was dropped share a place in the order",
       code: "rank_tie",
     })
     expect(above.status).toBe(409)

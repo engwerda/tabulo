@@ -58,7 +58,7 @@ const reasonOf = (error: Error, target: string, capped: boolean) => {
     case "neighbour_moved":
       return "An issue it was dropped beside moved meanwhile."
     case "rank_tie":
-      return "The issues it was dropped beside share a place in the order."
+      return "Two issues where it was dropped share a place in the order."
     case "sprint_closed":
       return `${target} closed meanwhile.`
     case "sprint_full":
