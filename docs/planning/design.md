@@ -841,6 +841,8 @@ export const setPoints: (token: AccessToken, login: string, request: SetPointsRe
   `loadBoard` derives them), and the write answers 400 unless they include the issue's
   repository, compared by name without regard to case. Then `neighbourRank` and
   `rankBetween(lower, upper, suffix)`, then `PlanStore.place`, whose statement is the guard (P6, P7, P8).
+  `plan-place-refusal.sql` runs in the same batch, so when the guard returns no row, it reads why
+  from the plan the guard saw: a gone, closed, or full sprint, or else a stale `from`.
   The board check is a rule of the worker, not an invariant of the database: `issue_plans` names
   repositories by id and `boards` by name, and the default board has no row. A member who drops
   the repository from the board after the check leaves the issue in the sprint, where it counts

@@ -137,6 +137,9 @@ WHERE EXISTS (SELECT 1 FROM json_each(?6) AS seen
                                        AND sprints.id = issue_plans.sprint_id
                                        AND sprints.state = 'closed'))))
 RETURNING rank, sprint_id, points, epic_id, list_changes;`,
+  "plan-place-refusal": `SELECT (SELECT state FROM sprints WHERE org = ?1 AND id = ?5) AS state,
+  (SELECT count(*) FROM issue_plans
+   WHERE org = ?1 AND sprint_id = ?5 AND NOT (repo_id = ?2 AND number = ?3)) AS others;`,
   "plan-points": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at,
   updated_by)
 SELECT ?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6, ?7
@@ -312,6 +315,12 @@ const SprintStateRow = Schema.Struct({
 })
 
 const RankRow = Schema.Struct({ rank: Schema.String })
+
+/** Why a placement found no row, as plan-place-refusal reads it in the same batch. */
+const RefusalRow = Schema.Struct({
+  state: Schema.NullOr(Schema.Literals(["planned", "active", "closed"])),
+  others: Schema.Int,
+})
 
 const SprintRow = Schema.Struct({
   id: SprintIdNumber,
@@ -549,31 +558,32 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
     place: (org, issue, placement, updatedBy) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
-        const row = yield* query(() =>
-          db
-            .prepare(PLAN_SQL["plan-place"])
-            .bind(
-              org,
-              issue.repoId,
-              issue.number,
-              placement.rank,
-              placement.to,
-              JSON.stringify(placement.from.map((seen) => [seen.listChanges, seen.sprint])),
-              now,
-              updatedBy,
-            )
-            .first(),
+        const values = [
+          org,
+          issue.repoId,
+          issue.number,
+          placement.rank,
+          placement.to,
+          JSON.stringify(placement.from.map((seen) => [seen.listChanges, seen.sprint])),
+          now,
+          updatedBy,
+        ]
+        // The statement refuses a stale `from`, a gone or closed `to`, and a full `to`. The read in
+        // the same batch sees the plan as the write did, and tells them apart, so that only a stale
+        // `from` says someone else moved the issue.
+        const [written, refusal] = yield* query(() =>
+          db.batch([
+            db.prepare(PLAN_SQL["plan-place"]).bind(...values),
+            db.prepare(PLAN_SQL["plan-place-refusal"]).bind(...values.slice(0, 5)),
+          ]),
         )
-        if (row !== null) return toStoredPlan(row)
-        // The statement refuses a stale `from`, a gone or closed `to`, and a full `to`. These
-        // reads tell them apart, so that only a stale `from` says someone else moved the issue.
+        const [row] = written?.results ?? []
+        if (row !== undefined) return toStoredPlan(row)
         if (placement.to === null) return yield* new PlanChanged()
-        const to = yield* sprintById(org, placement.to)
-        if (to === undefined) return yield* new SprintGone()
-        if (to.state === "closed") return yield* new SprintClosed()
-        const held = yield* sprintIssuesOf(org, [to.id])
-        const others = held.filter((each) => planKey(each) !== planKey(issue))
-        return yield* others.length >= MAX_SPRINT_ISSUES
+        const why = Schema.decodeUnknownSync(RefusalRow)(refusal?.results[0])
+        if (why.state === null) return yield* new SprintGone()
+        if (why.state === "closed") return yield* new SprintClosed()
+        return yield* why.others >= MAX_SPRINT_ISSUES
           ? new SprintFull({ message: SPRINT_FULL })
           : new PlanChanged()
       }),

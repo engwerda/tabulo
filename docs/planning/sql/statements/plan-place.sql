@@ -1,12 +1,13 @@
--- PlanStore.place(org ?1, repoId ?2, number ?3, rank ?4, toSprint ?5 or NULL, from ?6, now ?7,
--- login ?8). `from` is every stay the writer's own writes can have left the issue in, as
--- [[listChanges, sprint or null], ...]: an open sprint, or null for the backlog and New, which is
--- no row, no sprint, or a closed sprint, with the times the issue had changed lists there, 0 for
--- an issue without a plan. A writer names more than one when it cannot tell which of its own
--- writes were saved. The issue is placed only while it is in one of them: a list repeats when
--- someone moves the issue away and back, and the count does not. An issue in none of them, a
--- closed or foreign `toSprint`, or a full `toSprint` returns no row. A change of `sprint_id`
--- counts one in `list_changes`; a new plan in a sprint starts at one.
+-- PlanStore.place, batch statement 1 of 2 (org ?1, repoId ?2, number ?3, rank ?4, toSprint ?5 or
+-- NULL, from ?6, now ?7, login ?8). `from` is every stay the writer's own writes can have left the
+-- issue in, as [[listChanges, sprint or null], ...]: an open sprint, or null for the backlog and
+-- New, which is no row, no sprint, or a closed sprint, with the times the issue had changed lists
+-- there, 0 for an issue without a plan. A writer names more than one when it cannot tell which of
+-- its own writes were saved. The issue is placed only while it is in one of them: a list repeats
+-- when someone moves the issue away and back, and the count does not. An issue in none of them, a
+-- closed or foreign `toSprint`, or a full `toSprint` returns no row, and plan-place-refusal.sql,
+-- statement 2, tells which. A change of `sprint_id` counts one in `list_changes`; a new plan in a
+-- sprint starts at one.
 INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, list_changes,
   updated_at, updated_by)
 SELECT ?1, ?2, ?3, ?4, NULL, ?5, NULL, ?5 IS NOT NULL, ?7, ?8

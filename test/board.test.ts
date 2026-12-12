@@ -958,26 +958,34 @@ const placingPlans = (
   outcome: "fail" | "refuse",
   db: D1Database,
   meanwhile: () => Promise<unknown> = async () => {},
-): D1Database =>
-  new Proxy(db, {
+): D1Database => {
+  const placements = new WeakSet<object>()
+  return new Proxy(db, {
     get: (target, property) => {
       if (property === "prepare") {
-        return (sql: string) =>
-          sql.startsWith("INSERT INTO issue_plans")
-            ? {
-                bind: () => ({
-                  first: () =>
-                    outcome === "fail"
-                      ? Promise.reject(new Error("D1 is unavailable"))
-                      : meanwhile().then(() => null),
-                }),
-              }
-            : target.prepare(sql)
+        return (sql: string) => {
+          if (!sql.startsWith("INSERT INTO issue_plans")) return target.prepare(sql)
+          const placement = { bind: () => placement }
+          placements.add(placement)
+          return placement
+        }
+      }
+      if (property === "batch") {
+        // The placement's statement runs in a batch with the read of why it found no row, which
+        // reads D1 as the refusal left it.
+        return async (statements: Array<D1PreparedStatement>) => {
+          const [first, ...rest] = statements
+          if (first === undefined || !placements.has(first)) return target.batch(statements)
+          if (outcome === "fail") throw new Error("D1 is unavailable")
+          await meanwhile()
+          return [{ results: [] }, ...(rest.length === 0 ? [] : await target.batch(rest))]
+        }
       }
       const value: unknown = Reflect.get(target, property)
       return typeof value === "function" ? value.bind(target) : value
     },
   })
+}
 
 /** The keys of a column's cards in the order the board answers them. */
 const columnOrder = (body: BoardBody, column: string) =>

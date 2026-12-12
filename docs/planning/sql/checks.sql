@@ -343,6 +343,12 @@ INSERT INTO result SELECT 'P6 an issue without a plan that the client showed in 
 .output stdout
 INSERT INTO result SELECT 'P7 nothing joins a closed sprint', count(*) = 0 FROM issue_plans
   WHERE org = 'acme' AND repo_id = 11 AND number = 2 RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.output refusal.tmp
+.read statements/plan-place-refusal.sql
+.output stdout
+INSERT INTO result SELECT 'P7 the refusal of a placement into a closed sprint reads it closed',
+  trim(readfile('refusal.tmp'), char(10)) = 'closed|0'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, version, updated_at, updated_by)
 VALUES ('other', 'default', 'Other org', '2026-12-01', '2026-12-14', 'planned', 1, 0, 'eve');
 .parameter set ?5 "(SELECT id FROM sprints WHERE org = 'other' AND name = 'Other org')"
@@ -351,6 +357,12 @@ VALUES ('other', 'default', 'Other org', '2026-12-01', '2026-12-14', 'planned', 
 .output stdout
 INSERT INTO result SELECT 'P7 nothing joins a sprint of another organization', count(*) = 0
   FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 2
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.output refusal.tmp
+.read statements/plan-place-refusal.sql
+.output stdout
+INSERT INTO result SELECT 'P7 the refusal of a placement into a sprint of another organization reads no sprint',
+  trim(readfile('refusal.tmp'), char(10)) = '|0'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
 SELECT 'acme', 11, 2, 'b0', id, 0, 'ada' FROM sprints WHERE org = 'other' AND name = 'Other org';
@@ -400,6 +412,12 @@ SELECT 'acme', 12, 100 + i, 'c' || i, (SELECT id FROM sprints WHERE name = 'Spri
 INSERT INTO result SELECT 'P8 a sprint with 200 issues takes no 201st',
   (SELECT count(*) FROM issue_plans WHERE sprint_id = ?5) = 200
   AND (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 3) = 0
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.output refusal.tmp
+.read statements/plan-place-refusal.sql
+.output stdout
+INSERT INTO result SELECT 'P8 the refusal of a 201st issue reads the sprint holding 200 others',
+  trim(readfile('refusal.tmp'), char(10)) = 'planned|200'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 12
 .parameter set ?3 101

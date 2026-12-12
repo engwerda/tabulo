@@ -3,6 +3,7 @@ import { generateNKeysBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
 import { MAX_FROM_LISTS, type PlaceIssueRequest, type PlanItem } from "../src/shared/api.ts"
 import { compareCardOrder } from "../src/shared/card-order.ts"
+import { PLAN_SQL } from "../src/worker/plan-store.ts"
 import type { FakeIssue } from "./fake-forgejo.ts"
 import { boardIssue, boardRepo } from "./fixtures.ts"
 import {
@@ -625,6 +626,70 @@ describe("POST /api/plan/place into a sprint", () => {
     expect(await storedRows()).toEqual(before)
     await placed(await place("api", 1, { ...within, afterKey: "acme/api#2" }))
     expect(await list(sprint.id)).toEqual(["acme/api#2", "acme/api#1"])
+  })
+
+  it("tells a full sprint by the plan its write found, though someone frees a place right after", async () => {
+    // D1 for the Worker, which lets an issue of the sprint go back to the backlog once the first
+    // placement statement has run: alone, or in a batch with what runs after it.
+    let free: (() => Promise<unknown>) | undefined
+    const freeOnce = async () => {
+      const freeing = free
+      free = undefined
+      await freeing?.()
+    }
+    const placing = new WeakSet<object>()
+    const db = new Proxy(env.DB, {
+      get(target, property) {
+        if (property === "prepare") {
+          return (sql: string) => {
+            const statement = target.prepare(sql)
+            if (sql !== PLAN_SQL["plan-place"]) return statement
+            const bind = statement.bind.bind(statement)
+            statement.bind = (...values: Array<unknown>) => {
+              const bound = bind(...values)
+              const first = bound.first.bind(bound)
+              bound.first = (async () => {
+                const row = await first()
+                await freeOnce()
+                return row
+              }) as typeof bound.first
+              placing.add(bound)
+              return bound
+            }
+            return statement
+          }
+        }
+        if (property === "batch") {
+          return async (statements: Array<D1PreparedStatement>) => {
+            const results = await target.batch(statements)
+            if (statements.some((statement) => placing.has(statement))) await freeOnce()
+            return results
+          }
+        }
+        const value = Reflect.get(target, property)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    const { post } = await session({}, { DB: db })
+    const sprint = await addSprint(post)
+    await env.DB.batch(
+      generateNKeysBetween(null, "a0", 200).map((rank, index) =>
+        env.DB.prepare(
+          `INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+           VALUES ('acme', 999999, ?1, ?2, ?3, 0, 'ada')`,
+        ).bind(index + 1, rank, sprint.id),
+      ),
+    )
+    free = () =>
+      env.DB.prepare(
+        "UPDATE issue_plans SET sprint_id = NULL WHERE repo_id = 999999 AND number = 1",
+      ).run()
+
+    const full = await post("/api/plan/place", sprintPlacement("web", 9, sprint.id))
+
+    expect(free).toBeUndefined()
+    expect(full.status).toBe(400)
+    expect(await full.json()).toMatchObject({ code: "sprint_full" })
   })
 
   it("answers 400 and changes nothing for an issue of a repository a stored sprint's board does not list", async () => {
