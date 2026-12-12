@@ -1,4 +1,5 @@
-import type { Sprint } from "../../shared/api.ts"
+import { matchQuery, type QueryClient } from "@tanstack/react-query"
+import { MAX_SPRINT_ISSUES, type Plan, type Sprint, sameIssue } from "../../shared/api.ts"
 import { failedRequestAs, RequestFailed } from "../api.ts"
 import type { NoticeTitle } from "../board/move-notices.ts"
 import {
@@ -14,7 +15,7 @@ import {
   type PlaceWrite,
 } from "../board/writes.ts"
 import { sentence } from "../format.ts"
-import { listName } from "./plan-view.ts"
+import { everyPlanQueryKey, listItems, listName, planLists, sprintListId } from "./plan-view.ts"
 
 // What the Plan page says about a placement that was not saved, and the Retry it offers.
 
@@ -27,7 +28,7 @@ export type PlacementNotice = {
   readonly retry?: IssuePlacement
 }
 
-const READS_AGAIN = "The plan reads itself again to show it as it is now."
+const READS_AGAIN = "Refreshing the plan…"
 
 /** A sprint as a notice names it. */
 type SprintName = Pick<Sprint, "id" | "name">
@@ -62,7 +63,7 @@ const reasonOf = (error: Error, target: string, capped: boolean) => {
     case "sprint_closed":
       return `${target} closed meanwhile.`
     case "sprint_full":
-      return `${target} is full. ${sentence(error.message)}`
+      return `${target} is full: a sprint holds at most ${MAX_SPRINT_ISSUES} issues.`
   }
   return sentence(error.message)
 }
@@ -89,19 +90,51 @@ const CHANGED_BY_EITHER =
  * (`reasonOf`). One that may have been saved says it could not be confirmed, as the plan, which
  * reads itself again, may show it saved. A Retry into or out of a sprint that the plans no longer
  * list, or that a deletion of the member's on its way removes, is not offered, and the notice says
- * which (`now`).
+ * which (`now`). None shows for one that may have been saved when `read`, the plan of its board as
+ * read once it ended, shows its issue where the member put it (`placedAsRead`), as for sprint writes.
  */
 export const placementFailedNotice = (
   outcome: PlacementOutcome,
   sprints: ReadonlyArray<SprintName>,
   now: (sprint: number) => SprintNow,
-): PlacementNotice => {
+  read: Plan | undefined,
+): PlacementNotice | undefined => {
+  if (lostPlacement(outcome.error) && read !== undefined && placedAsRead(outcome.write, read)) {
+    return undefined
+  }
   const { retry } = outcome
   const withheld = retry === undefined ? undefined : retryWithheld(retry, now)
   const offered = withheld === undefined ? retry : undefined
   const named = namedSprints(sprints, outcome)
   const notice = placementWording(outcome, named, offered !== undefined, withheld)
   return offered === undefined ? notice : { ...notice, retry: offered }
+}
+
+/**
+ * Whether a placement that failed with `error` may have been saved: it was sent, and its answer says
+ * nothing of whether the server saved it (`failedRequestAs`). Its notice says it could not be
+ * confirmed.
+ */
+const lostPlacement = (error: Error) =>
+  !(error instanceof NeighbourNotSaved) && failedRequestAs(error) === "unknown"
+
+/**
+ * Whether `read`, a read of the plan `write` was made on, shows its issue where the member put it:
+ * in the list it names, at the end it names or below the issue it was dropped under and above the
+ * one it was dropped over, where the read lists them there, with a plan written since the member
+ * saw it (`CardPlan.revision`). A sprint the read does not list holds nothing.
+ */
+export const placedAsRead = (write: PlaceWrite, read: Plan) => {
+  if (read.board.id !== write.board) return false
+  const { toSprint, target } = write.placement
+  const list = listItems(planLists(read), toSprint === null ? "backlog" : sprintListId(toSprint))
+  const at = list.findIndex((item) => sameIssue(item, write.shown))
+  const plan = list[at]?.plan
+  if (plan == null || plan.revision <= (write.shown.plan?.revision ?? 0)) return false
+  if (target._tag === "End") return at === (target.end === "top" ? 0 : list.length - 1)
+  const above = list.findIndex((item) => item.key === target.afterKey)
+  const below = list.findIndex((item) => item.key === target.beforeKey)
+  return above < at && (below === -1 || at < below)
 }
 
 /**
@@ -154,7 +187,7 @@ const placementWording = (
   // whether the server saved the placement.
   // It may have been saved with its answer lost, so the plan, which reads itself again, may show it
   // where it went.
-  if (failedRequestAs(error) === "unknown") {
+  if (lostPlacement(error)) {
     const added = told?.added ?? adding
     return {
       tone: "warning",
@@ -165,7 +198,7 @@ const placementWording = (
             issue,
             after: told === undefined ? "" : ` to ${target}`,
           },
-      detail: `${both(own)} The plan reads itself again to show where ${ref} is now.`,
+      detail: `${both(own)} ${READS_AGAIN}`,
     }
   }
   const code = error instanceof RequestFailed ? error.code : undefined
@@ -218,7 +251,10 @@ const placementWording = (
       detail: both(`${target} closed meanwhile, so ${ref} ${outcome}.`),
     }
   }
-  const after = withheld !== undefined ? ` ${WITHHELD[withheld]}` : offered ? "" : ` ${READS_AGAIN}`
+  // Retry of a placement into a full sprint goes once an issue left it.
+  const retryHint = offered && code === "sprint_full" ? " Move an issue out, then Retry." : ""
+  const after =
+    withheld !== undefined ? ` ${WITHHELD[withheld]}` : offered ? retryHint : ` ${READS_AGAIN}`
   if (told !== undefined) {
     return {
       tone: offered ? "error" : "warning",
@@ -246,7 +282,7 @@ const placementWording = (
     title: adding
       ? { before: "Could not add ", issue, after: ` to ${target}` }
       : { before: "Could not move ", issue, after: "" },
-    detail: `${own}${withheld === undefined ? "" : ` ${WITHHELD[withheld]}`}`,
+    detail: `${own}${withheld === undefined ? retryHint : ` ${WITHHELD[withheld]}`}`,
   }
 }
 
@@ -291,35 +327,76 @@ export const retryWithheldNotice = (
 
 /**
  * The notices about the member's placements that show, one per issue, by card key, each with the
- * failed placement its Retry sends again, if any. The member's next placement of the issue decides
- * where it ends, so it closes the issue's notice, whose Retry would name the list the issue was in
- * before (`close`), as a saved placement of it does; a newer notice of the issue takes the place of
- * the one before (`shown`), and a notice that leaves the page, dismissed or timed out, lets go of
- * what it held (`gone`). A Retry sends only while its notice shows (`retries`). The Plan page and
- * the tests' client both keep their notices so.
+ * failed placement it tells of, if any, whose Retry it may send again. The member's next placement
+ * of the issue decides where it ends, so it closes the issue's notice, whose Retry would name the
+ * list the issue was in before (`close`, which `placeWrites` calls as the member makes one); a
+ * newer notice of the issue takes the place of the one before (`shown`), a read of the plan closes
+ * one that could not confirm a placement once it shows the issue where the member put it (`read`),
+ * and a notice that leaves the page, dismissed or timed out, lets go of what it held (`gone`). A
+ * Retry sends only while its notice shows (`retries`). The Plan page and the tests' client both
+ * keep their notices so.
  */
-export const placementNotices = <N>(dismiss: (notice: N) => void) => {
-  const live = new Map<string, { readonly notice: N; readonly failed?: PlaceWrite }>()
+export const placementNotices = <N>(dismiss: (notice: N) => void): PlacementNotices<N> => {
+  const live = new Map<string, { readonly notice: N; readonly failed?: FailedPlacement }>()
   const close = (key: string) => {
     const shown = live.get(key)
     live.delete(key)
     if (shown !== undefined) dismiss(shown.notice)
   }
   return {
-    /** Shows `notice` about the issue `key`, which tells of `failed`'s failure when given. */
-    shown: (key: string, notice: N, failed?: PlaceWrite) => {
+    shown: (key, notice, failed) => {
       close(key)
       live.set(key, failed === undefined ? { notice } : { notice, failed })
     },
     close,
-    /** `notice` left the page. */
-    gone: (key: string, notice: N) => {
+    read: (read) => {
+      for (const [key, { failed }] of live) {
+        if (failed === undefined || !lostPlacement(failed.error)) continue
+        if (placedAsRead(failed.write, read)) close(key)
+      }
+    },
+    gone: (key, notice) => {
       if (live.get(key)?.notice === notice) live.delete(key)
     },
-    /** The notice that tells of `failed`'s failure while it shows, whose Retry may send. */
-    retries: (failed: PlaceWrite) => {
+    retries: (failed) => {
       const shown = live.get(failed.placement.key)
-      return shown?.failed === failed ? shown.notice : undefined
+      return shown?.failed?.write === failed ? shown.notice : undefined
     },
   }
+}
+
+/**
+ * Lets `notices` read each plan of `org` that the cache stores, a read or a store of an answer
+ * (`PlacementNotices.read`), from now on; answers what stops it.
+ */
+export const readPlansInto = (
+  queryClient: QueryClient,
+  org: string,
+  notices: Pick<PlacementNotices<unknown>, "read">,
+) =>
+  queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return
+    if (!matchQuery({ queryKey: everyPlanQueryKey(org) }, event.query)) return
+    const plan: Plan | undefined = event.query.state.data
+    if (plan !== undefined) notices.read(plan)
+  })
+
+/** A placement that failed, and how. */
+export type FailedPlacement = { readonly write: PlaceWrite; readonly error: Error }
+
+/** The notices about the member's placements that show (`placementNotices`). */
+export type PlacementNotices<N> = {
+  /** Shows `notice` about the issue `key`, which tells of `failed`'s failure when given. */
+  readonly shown: (key: string, notice: N, failed?: FailedPlacement) => void
+  /** Closes the notice about the issue `key`. */
+  readonly close: (key: string) => void
+  /**
+   * `read`, a read of a board's plan, came: the notices it shows confirmed by it close
+   * (`placedAsRead`).
+   */
+  readonly read: (read: Plan) => void
+  /** `notice` left the page. */
+  readonly gone: (key: string, notice: N) => void
+  /** The notice that tells of `failed`'s failure while it shows, whose Retry may send. */
+  readonly retries: (failed: PlaceWrite) => N | undefined
 }

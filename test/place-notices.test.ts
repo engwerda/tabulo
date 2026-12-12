@@ -14,6 +14,7 @@ import {
   sentPlacement,
 } from "../src/client/board/writes.ts"
 import {
+  placedAsRead,
   placementFailedNotice,
   placementNotices,
   retryWithheldNotice,
@@ -22,6 +23,7 @@ import {
   type InList,
   type KnownIssue,
   MAX_FROM_LISTS,
+  type Plan,
   type PlanItem,
   planList,
   type Sprint,
@@ -30,6 +32,15 @@ import {
 import { testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 import { stay } from "./plan-session.ts"
+
+/** What a placement's notice says when no read of its plan since it ended shows it saved. */
+const noticeFor = (
+  ...told: Parameters<typeof placementFailedNotice> extends [...infer A, unknown] ? A : never
+) => {
+  const said = placementFailedNotice(...told, undefined)
+  if (said === undefined) throw new Error("the placement has no notice")
+  return said
+}
 
 /** The issue the member places throughout. */
 const KEY = "acme/api#2"
@@ -639,7 +650,7 @@ describe("placementFailedNotice", () => {
     shown: ReadonlyArray<Sprint> = SPRINTS,
     deleting: ReadonlyArray<number> = [],
   ) =>
-    placementFailedNotice(
+    noticeFor(
       placementOutcome(
         { write: failing, error },
         queueWith(firstError === undefined ? [] : [[first, firstError]]),
@@ -659,8 +670,8 @@ describe("placementFailedNotice", () => {
     from: [stay(null, 0)],
     placement: failing.placement,
   })
-  const readsAgain = "The plan reads itself again to show it as it is now."
-  const showsWhere = "The plan reads itself again to show where api#2 is now."
+  const readsAgain = "Refreshing the plan…"
+  const showsWhere = "Refreshing the plan…"
 
   it("says the placement before it, which put the issue in the list the page showed, was not saved and why, with its own reason", () => {
     expect(notice(planChanged, refused)).toEqual({
@@ -678,10 +689,10 @@ describe("placementFailedNotice", () => {
       { write: placing(1, 2, [added]), error: planChanged },
       queueWith([[added, full]]),
     )
-    expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
+    expect(noticeFor(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not add ", issue, after: " to Sprint 2" },
-      detail: `Someone else changed the plan meanwhile. It was not added to Sprint 1: Sprint 1 is full. A sprint holds at most 200 issues. ${readsAgain}`,
+      detail: `Someone else changed the plan meanwhile. It was not added to Sprint 1: Sprint 1 is full: a sprint holds at most 200 issues. ${readsAgain}`,
     })
   })
 
@@ -690,7 +701,7 @@ describe("placementFailedNotice", () => {
     const after: PlaceWrite = { ...placing(null, 2, [first]), before: [first, gone] }
     // It named every list those writes may have left the issue in, so someone else moved it.
     const refusedAfter = (deleted: Error, firstError?: Error) =>
-      placementFailedNotice(
+      noticeFor(
         placementOutcome(
           { write: after, error: planChanged },
           {
@@ -726,7 +737,7 @@ describe("placementFailedNotice", () => {
         [second, planChanged],
       ]),
     )
-    expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
+    expect(noticeFor(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not move ", issue, after: " to Sprint 3" },
       detail: `Its move to Sprint 2 was not saved: Someone else changed the plan meanwhile. ${readsAgain}`,
@@ -745,7 +756,7 @@ describe("placementFailedNotice", () => {
       tone: "error",
       title,
       detail:
-        "Sprint 2 is full. A sprint holds at most 200 issues. Its move to Sprint 1 was not saved: Gateway refused the request.",
+        "Sprint 2 is full: a sprint holds at most 200 issues. Its move to Sprint 1 was not saved: Gateway refused the request. Move an issue out, then Retry.",
       retry: fromBacklog,
     })
     expect(notice(refused, planChanged)).toEqual({
@@ -783,7 +794,7 @@ describe("placementFailedNotice", () => {
       { write: placing(1, 2, [added]), error: refused },
       queueWith([[added, gateway]]),
     )
-    expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
+    expect(noticeFor(outcome, SPRINTS, listed)).toEqual({
       tone: "error",
       title: { before: "Could not add ", issue, after: " to Sprint 2" },
       detail: "Gateway refused the request. It may not have been added to Sprint 1.",
@@ -811,11 +822,7 @@ describe("placementFailedNotice", () => {
     })
     const adding = placing("new", 1)
     expect(
-      placementFailedNotice(
-        placementOutcome({ write: adding, error: gateway }, queueWith()),
-        SPRINTS,
-        listed,
-      ),
+      noticeFor(placementOutcome({ write: adding, error: gateway }, queueWith()), SPRINTS, listed),
     ).toEqual({
       tone: "warning",
       title: { before: "Could not confirm that ", issue, after: " was added to Sprint 1" },
@@ -823,7 +830,7 @@ describe("placementFailedNotice", () => {
     })
     const added = placing("new", 1)
     expect(
-      placementFailedNotice(
+      noticeFor(
         placementOutcome(
           { write: placing(1, 2, [added]), error: offline },
           queueWith([[added, gateway]]),
@@ -844,7 +851,7 @@ describe("placementFailedNotice", () => {
       { write: hidden, error: planChanged },
       queueWith([[first, refused]]),
     )
-    expect(placementFailedNotice(outcome, SPRINTS, listed)).toEqual({
+    expect(noticeFor(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title,
       detail: `Someone else changed the plan meanwhile. Its move to Sprint 1 was not saved: Gateway refused the request. ${readsAgain}`,
@@ -853,11 +860,7 @@ describe("placementFailedNotice", () => {
 
   it("says someone else changed the plan only when the issue is in none of the lists it named, and why otherwise", () => {
     const alone = (error: Error) =>
-      placementFailedNotice(
-        placementOutcome({ write: placing(1, 2), error }, queueWith()),
-        SPRINTS,
-        listed,
-      )
+      noticeFor(placementOutcome({ write: placing(1, 2), error }, queueWith()), SPRINTS, listed)
     const changed = "The plan changed before the move could be saved"
     for (const [code, said] of [
       ["plan_changed", "Someone else changed the plan meanwhile"],
@@ -905,7 +908,7 @@ describe("placementFailedNotice", () => {
     const outcome = placementOutcome({ write: last, error: planChanged }, queueWith(unknown))
     expect(outcome.capped).toBe(true)
     const named = sprints.map((id) => ({ ...SPRINTS[0], id, name: `Sprint ${id}` }) as Sprint)
-    const said = placementFailedNotice(outcome, named, () => "listed")
+    const said = noticeFor(outcome, named, () => "listed")
     expect(said.detail).toBe(
       `The plan changed meanwhile, by someone else or by your own earlier moves of the issue. Its move to Sprint 16 may not have been saved. ${readsAgain}`,
     )
@@ -919,14 +922,14 @@ describe("placementFailedNotice", () => {
 
   it("offers no Retry of a bare plan_changed, and Retry of a refusal below 500 it would not give again", () => {
     const alone = placementOutcome({ write: placing(1, 2), error: planChanged }, queueWith())
-    expect(placementFailedNotice(alone, SPRINTS, listed)).toEqual({
+    expect(noticeFor(alone, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: "The plan changed before the move could be saved",
       detail: `Someone else changed the plan meanwhile, so api#2 did not move. ${readsAgain}`,
     })
     for (const [error, detail] of [
       [refused, "Gateway refused the request."],
-      [full, "Sprint 2 is full. A sprint holds at most 200 issues."],
+      [full, "Sprint 2 is full: a sprint holds at most 200 issues. Move an issue out, then Retry."],
     ] as const) {
       expect(notice(error)).toEqual({
         tone: "error",
@@ -947,7 +950,7 @@ describe("placementFailedNotice", () => {
     const renamed = SPRINTS.flatMap((each) =>
       each.id === 1 ? [] : [each.id === 3 ? { ...each, name: "Sprint Three" } : each],
     )
-    expect(placementFailedNotice(outcome, renamed, listed)).toEqual({
+    expect(noticeFor(outcome, renamed, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not move ", issue, after: " to Sprint Three" },
       detail: `Someone else changed the plan meanwhile. Its move to Sprint 1 may not have been saved. ${readsAgain}`,
@@ -970,7 +973,7 @@ describe("placementFailedNotice", () => {
     })
     // Out of a sprint gone since: every list it names is that sprint.
     const withoutOne = SPRINTS.filter((each) => each.id !== 1)
-    const outOfOne = placementFailedNotice(
+    const outOfOne = noticeFor(
       placementOutcome({ write: failing, error: refused }, queueWith([], [[first, stay(1, 1)]])),
       withoutOne,
       nowIn(withoutOne),
@@ -993,7 +996,7 @@ describe("placementFailedNotice", () => {
       title: { before: "Could not move ", issue, after: "" },
       detail: `Gateway refused the request. ${deleting}`,
     })
-    const outOfOne = placementFailedNotice(
+    const outOfOne = noticeFor(
       placementOutcome({ write: failing, error: refused }, queueWith([], [[first, stay(1, 1)]])),
       SPRINTS,
       nowIn(SPRINTS, [1]),
@@ -1103,7 +1106,7 @@ describe("placementNotices", () => {
   it("takes back an issue's notice and its Retry once the member places the issue again", () => {
     const { dismissed, shown } = notices()
     const failed = placing(null, 1)
-    shown.shown(KEY, "failed", failed)
+    shown.shown(KEY, "failed", { write: failed, error: refused })
 
     expect(shown.retries(failed)).toBe("failed")
     shown.close(KEY)
@@ -1116,8 +1119,8 @@ describe("placementNotices", () => {
     const { dismissed, shown } = notices()
     const first = placing(null, 1)
     const second = placing(null, 2)
-    shown.shown(KEY, "first", first)
-    shown.shown(KEY, "second", second)
+    shown.shown(KEY, "first", { write: first, error: refused })
+    shown.shown(KEY, "second", { write: second, error: refused })
 
     expect(dismissed).toEqual(["first"])
     expect([shown.retries(first), shown.retries(second)]).toEqual([undefined, "second"])
@@ -1136,5 +1139,125 @@ describe("placementNotices", () => {
     shown.close(KEY)
 
     expect(dismissed).toEqual(["did not move"])
+  })
+})
+
+/**
+ * A read of the default board's plan that lists `items`, of `board` when given, with the sprints
+ * `SPRINTS`.
+ */
+const readOf = (items: ReadonlyArray<PlanItem>, board = "default"): Plan => ({
+  org: "acme",
+  board: {
+    id: board,
+    name: "Board",
+    repos: ["api"],
+    unreadableRepos: 0,
+    columns: ["todo", "done"],
+    hidden: [],
+    version: 1,
+  },
+  viewerCanArrange: true,
+  columns: [
+    { _tag: "Todo", key: "todo", title: "Todo" },
+    { _tag: "Done", key: "done", title: "Done" },
+  ],
+  sprints: SPRINTS,
+  items,
+  unlisted: {},
+  failedRepos: [],
+  closedSince: "2026-10-24T09:00:00.000Z",
+})
+
+/** api#`number` in the list `sprint` at `rank`, its plan written `revision` times. */
+const issueAt = (number: number, sprint: number | null, rank: string, revision = 2): PlanItem => ({
+  ...shownIn(sprint),
+  key: `acme/api#${number}`,
+  number,
+  plan: { rank, sprint, points: null, epic: null, listChanges: 2, revision },
+})
+
+/** api#2's placement to the backlog between api#3 and api#4, from Sprint 1. */
+const between: PlaceWrite = {
+  ...placing(1, null),
+  placement: {
+    key: KEY,
+    toSprint: null,
+    target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#4" },
+  },
+}
+
+describe("placedAsRead", () => {
+  it("takes a placement to an end as read once the read has its issue at that end of the list it names, written since the member saw it", () => {
+    const toBottom = placing(1, 2)
+    expect(placedAsRead(toBottom, readOf([issueAt(3, 2, "a0"), issueAt(2, 2, "a1")]))).toBe(true)
+    // Not at the bottom, in another list, as the member saw it, or another board's read.
+    expect(placedAsRead(toBottom, readOf([issueAt(2, 2, "a0"), issueAt(3, 2, "a1")]))).toBe(false)
+    expect(placedAsRead(toBottom, readOf([issueAt(2, 1, "a0")]))).toBe(false)
+    expect(placedAsRead(toBottom, readOf([issueAt(2, 2, "a1", 1)]))).toBe(false)
+    expect(placedAsRead(toBottom, readOf([issueAt(2, 2, "a1")], "ops"))).toBe(false)
+    // A sprint the read does not list holds nothing.
+    expect(placedAsRead(toBottom, { ...readOf([issueAt(2, 2, "a1")]), sprints: [] })).toBe(false)
+  })
+
+  it("takes no other repository's issue of the same number for the issue placed", () => {
+    const toBottom = placing(1, 2)
+    const another = { ...issueAt(2, 2, "a1"), repoId: testRepoId("web") }
+    expect(placedAsRead(toBottom, readOf([another]))).toBe(false)
+  })
+
+  it("takes a drop between two issues as read where the read lists them in its list", () => {
+    const read = (...items: ReadonlyArray<PlanItem>) => placedAsRead(between, readOf(items))
+    expect(read(issueAt(3, null, "a0"), issueAt(2, null, "a1"), issueAt(4, null, "a2"))).toBe(true)
+    expect(read(issueAt(2, null, "a0"), issueAt(3, null, "a1"), issueAt(4, null, "a2"))).toBe(false)
+    expect(read(issueAt(3, null, "a0"), issueAt(4, null, "a1"), issueAt(2, null, "a2"))).toBe(false)
+    // api#4 left the backlog, and api#3 too.
+    expect(read(issueAt(3, null, "a0"), issueAt(2, null, "a1"), issueAt(4, 1, "a2"))).toBe(true)
+    expect(read(issueAt(2, null, "a1"))).toBe(true)
+  })
+})
+
+describe("a placement that may have been saved, once a read shows its issue where the member put it", () => {
+  const write = placing(1, 2)
+  const there = readOf([issueAt(3, 2, "a0"), issueAt(2, 2, "a1")])
+  const notThere = readOf([issueAt(2, 1, "a0")])
+
+  it("has no notice when the plan read as it ended shows it so, and a refused one still has", () => {
+    const told = (error: Error, read: Plan | undefined) =>
+      placementFailedNotice(
+        placementOutcome({ write, error }, queueWith()),
+        SPRINTS,
+        () => "listed",
+        read,
+      )
+    for (const error of [gateway, forgejo]) {
+      expect(told(error, there)).toBeUndefined()
+      expect(told(error, notThere)?.title).toMatchObject({
+        before: "Could not confirm the move of ",
+      })
+      expect(told(error, undefined)?.title).toMatchObject({
+        before: "Could not confirm the move of ",
+      })
+    }
+    expect(told(refused, there)?.title).toMatchObject({ before: "Could not move " })
+  })
+
+  it("closes its notice once a later read shows it so, and no notice of a refused one", () => {
+    for (const error of [gateway, forgejo]) {
+      const dismissed: Array<string> = []
+      const notices = placementNotices<string>((notice) => dismissed.push(notice))
+      notices.shown(KEY, "lost", { write, error })
+      notices.read(notThere)
+      expect(dismissed).toEqual([])
+      notices.read(there)
+      expect(dismissed).toEqual(["lost"])
+      expect(notices.retries(write)).toBeUndefined()
+    }
+    const dismissed: Array<string> = []
+    const notices = placementNotices<string>((notice) => dismissed.push(notice))
+    notices.shown(KEY, "refused", { write, error: refused })
+    notices.read(there)
+    expect(dismissed).toEqual([])
+    expect(notices.retries(write)).toBe("refused")
   })
 })

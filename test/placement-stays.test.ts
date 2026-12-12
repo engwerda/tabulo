@@ -22,7 +22,7 @@ import { addSprint, PLAN_REPO_IDS, session, sprintPlacement, stay } from "./plan
 beforeEach(clearQueuedPlan)
 
 const BOTTOM = { _tag: "End", end: "bottom" } as const
-const READS_AGAIN = "The plan reads itself again to show it as it is now."
+const READS_AGAIN = "Refreshing the plan…"
 
 /** The list the plan has `key` in: a sprint's id, null for the backlog, undefined for none. */
 const listOf = (plan: Plan | undefined, key: string) =>
@@ -358,30 +358,45 @@ describe("a placement after the member's deletion of the sprint its issue was in
 })
 
 describe("a placement's notice after a gateway's answer", () => {
+  /**
+   * ada moves api#2 from the backlog to Sprint A, then on to Sprint B, which the server saves and a
+   * gateway answers 502 with `code`, and fails the plan's reads while `readsFail`.
+   */
+  const lostOnward = async (code: string, readsFail: boolean) => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    expect((await post("/api/plan/place", sprintPlacement("api", 2, null))).status).toBe(200)
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    let placed = 0
+    const reads = { fail: false }
+    const client = orgClient(async (path, init) => {
+      if (reads.fail && path.startsWith("/api/plan?")) {
+        return Response.json({ error: "Bad gateway" }, { status: 502 })
+      }
+      const response = await worker(path, init)
+      if (path !== "/api/plan/place" || ++placed !== 2) return response
+      expect(response.status).toBe(200)
+      reads.fail = readsFail
+      return Response.json({ error: "Gateway lost the upstream response", code }, { status: 502 })
+    }, cookies.ada)
+    await client.readPlan("default")
+    const put = (toSprint: number) =>
+      client.place("default", { key: "acme/api#2", toSprint, target: BOTTOM })
+    put(a.id)
+    const onward = put(b.id)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 502, code },
+    })
+    return { client, onward, reads, b }
+  }
+
   for (const code of ["sprint_not_found", "UPSTREAM_TIMEOUT"]) {
-    it(`says a placement saved behind a gateway's 502 with ${code} could not be confirmed`, async () => {
-      const { post, cookies, forgejo } = await session()
-      const a = await addSprint(post, { name: "Sprint A" })
-      const b = await addSprint(post, { name: "Sprint B" })
-      expect((await post("/api/plan/place", sprintPlacement("api", 2, null))).status).toBe(200)
-      const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-      let placed = 0
-      const client = orgClient(async (path, init) => {
-        const response = await worker(path, init)
-        if (path !== "/api/plan/place" || ++placed !== 2) return response
-        expect(response.status).toBe(200)
-        return Response.json({ error: "Gateway lost the upstream response", code }, { status: 502 })
-      }, cookies.ada)
-      await client.readPlan("default")
-      const put = (toSprint: number) =>
-        client.place("default", { key: "acme/api#2", toSprint, target: BOTTOM })
-      put(a.id)
-      const onward = put(b.id)
-      expect(await client.step()).toMatchObject({ status: "fulfilled" })
-      expect(await client.step()).toMatchObject({
-        status: "rejected",
-        reason: { status: 502, code },
-      })
+    it(`says a placement saved behind a gateway's 502 with ${code} could not be confirmed, until a read of the plan shows the issue where ada put it`, async () => {
+      const { client, onward, reads, b } = await lostOnward(code, true)
+
       expect(client.notice(onward)).toEqual({
         tone: "warning",
         title: {
@@ -389,13 +404,21 @@ describe("a placement's notice after a gateway's answer", () => {
           issue: { repo: "api", number: 2 },
           after: "",
         },
-        detail:
-          "Gateway lost the upstream response. The plan reads itself again to show where api#2 is now.",
+        detail: "Gateway lost the upstream response. Refreshing the plan…",
       })
-      const plan = await client.fetchPlan("default")
+      reads.fail = false
+      const plan = await client.readPlan("default")
       expect(listOf(plan, "acme/api#2")).toBe(b.id)
+      expect(client.notice(onward)).toBeUndefined()
     })
   }
+
+  it("says nothing of a placement saved behind a gateway's 502 once the plan, read again as it ended, shows the issue where ada put it", async () => {
+    const { client, onward, b } = await lostOnward("UPSTREAM_TIMEOUT", false)
+
+    expect(listOf(client.views().plans.get("default"), "acme/api#2")).toBe(b.id)
+    expect(client.notice(onward)).toBeUndefined()
+  })
 
   it("says the sprint is being deleted when it withholds Retry into a sprint the member's deletion on its way removes, which may still fail", async () => {
     const { client, sprint } = await setUp()
@@ -631,22 +654,27 @@ describe("a placement's notice after one of Tabulo's own errors of 500 and above
       expect((await post("/api/plan/place", sprintPlacement("api", number, a.id))).status).toBe(200)
     }
     const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const order = async () =>
+      (await client.fetchPlan("default")).items
+        .filter((item) => item.plan?.sprint === a.id)
+        .sort((x, y) => ((x.plan?.rank ?? "") < (y.plan?.rank ?? "") ? -1 : 1))
+        .map((item) => item.number)
+    // grace puts api#2 back below api#1, which keeps its list and count, before the plan reads
+    // itself again, so the read shows api#2 where ada's lost move did not put it.
+    const back = sprintPlacement("api", 2, a.id, { from: [stay(a.id, 1)], place: BOTTOM })
     let lose = true
     const client = orgClient(async (path, init) => {
       const answer = await worker(path, init)
       if (path !== "/api/plan/place" || !lose) return answer
       lose = false
       expect(answer.status).toBe(200)
+      expect(await order()).toEqual([2, 1])
+      expect((await post("/api/plan/place", back, cookies.grace)).status).toBe(200)
       return Response.json(
         { error: "Forgejo did not answer.", code: "forgejo_failed" },
         { status: 502 },
       )
     }, cookies.ada)
-    const order = async () =>
-      (await client.fetchPlan("default")).items
-        .filter((item) => item.plan?.sprint === a.id)
-        .sort((x, y) => ((x.plan?.rank ?? "") < (y.plan?.rank ?? "") ? -1 : 1))
-        .map((item) => item.number)
     await client.readPlan("default")
     const first = client.place("default", {
       key: "acme/api#2",
@@ -654,10 +682,6 @@ describe("a placement's notice after one of Tabulo's own errors of 500 and above
       target: { _tag: "End", end: "top" },
     })
     expect(await client.step()).toMatchObject({ reason: { status: 502 } })
-    expect(await order()).toEqual([2, 1])
-    // grace puts api#2 back below api#1, which keeps its list and count.
-    const back = sprintPlacement("api", 2, a.id, { from: [stay(a.id, 1)], place: BOTTOM })
-    expect((await post("/api/plan/place", back, cookies.grace)).status).toBe(200)
 
     expect(client.notice(first)).toMatchObject({
       tone: "warning",

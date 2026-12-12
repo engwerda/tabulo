@@ -222,7 +222,10 @@ major version.
     reads itself again.
 - `src/client/plan/place-notices.ts` holds a failed placement's notice.
   - `placementNotices`, shared by the Plan page and `test/org-client.ts`: a new placement of the
-    issue takes back its notice and Retry; a toast that leaves runs `onDismiss`, which lets it go.
+    issue takes back its notice and Retry as `placeWrites` makes it (`onMutate`); a read of a plan
+    closes one that could not be confirmed once it shows the issue where the member put it
+    (`readPlansInto`, `placedAsRead`), and `placementFailedNotice` shows none when the read as it
+    ended shows it so; a toast that leaves runs `onDismiss`, which lets it go.
   - `placementFailedNotice` words each code as the server means it: `plan_changed` as someone
     else's change, or either when `capped`.
   - It names a sprint gone since as the page showed it then (`PlaceWrite.sprints`), and withholds
@@ -353,7 +356,7 @@ major version.
 - `src/client/plan/plan-view.ts` owns the Plan page's pure logic.
   - Lists (`planLists`): the board's sprints, the backlog, New, and how many issues are in other
     boards' sprints. `sprintIssues` counts a sprint's issues, or null while the page cannot count
-    those it leaves out.
+    those it leaves out, and `sprintFullNote` says a full one takes no issue until one leaves.
   - A drop's place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`): a
     drop with a neighbour on one side only names the end of its list, since the page hides no issue
     beyond it. The menu's moves to another list: `moveTargets`, `moveEnd`.

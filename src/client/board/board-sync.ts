@@ -625,20 +625,23 @@ export const moveWrites = (
  * writes can have left its issue in: the one the newest read had it in when the member made it, as
  * the member's placements of the issue and deletions of sprints on their way then left it by how
  * each ended (`placedFrom`), so the server refuses it only once someone else moved the issue since
- * or a neighbour is in another list. It is not sent when it was dropped beside
- * an issue whose move or placement made before it was not saved (`NeighbourNotSaved`). One that
- * may have been saved is read again with `reads` before the write queued behind it starts
- * (`readAgainUnlessNotSaved`).
+ * or a neighbour is in another list. It is not sent when it was dropped beside an issue whose move
+ * or placement made before it was not saved (`NeighbourNotSaved`). One that may have been saved is
+ * read again with `reads` before the write queued behind it starts (`readAgainUnlessNotSaved`). As
+ * the member makes it, it decides where its issue ends, so it closes the notice about the issue
+ * (`notices`, `placementNotices`), whose Retry would name the lists the issue was in before.
  */
 export const placeWrites = (
   queryClient: QueryClient,
   org: string,
   send: (request: PlaceIssueRequest) => Promise<PlanResult>,
   reads: BoardReads,
+  notices: { readonly close: (key: string) => void },
 ) => ({
   mutationKey: placeMutationKey(org),
   scope: placeScope(org),
   ...KEPT_WRITES,
+  onMutate: (write: PlaceWrite) => notices.close(write.placement.key),
   mutationFn: async (write: PlaceWrite) => {
     const queue = orgQueue(queryClient, org)
     const refused = refusal(write, queue)

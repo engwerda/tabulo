@@ -6,6 +6,7 @@ import {
   type KnownIssue,
   listMoved,
   MAX_POINTS,
+  MAX_SPRINT_ISSUES,
   MAX_SPRINT_NAME,
   type Plan,
   type PlanItem,
@@ -150,6 +151,17 @@ export const sprintIssues = (lists: PlanLists | undefined, id: number) => {
   if (list === undefined) return 0
   return list.unlisted === null ? null : list.items.length + list.unlisted
 }
+
+/**
+ * What a sprint the page knows is full says in its drop area: the issues it lists and those it
+ * leaves out reach the most a sprint holds (`MAX_SPRINT_ISSUES`), so an issue must leave before
+ * another can join. Its own issues still move within it. Undefined for any other sprint, and for
+ * one whose issues the page cannot count.
+ */
+export const sprintFullNote = ({ sprint, items, unlisted }: SprintList) =>
+  unlisted !== null && items.length + unlisted >= MAX_SPRINT_ISSUES
+    ? `${sprint.name} is full: a sprint holds at most ${MAX_SPRINT_ISSUES} issues, so an issue must leave it before another can join.`
+    : undefined
 
 /** The id `previewSection` gives a list, which focus returns to after a preview. */
 export const planSectionId = (list: PlanListId) =>

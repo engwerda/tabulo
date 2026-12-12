@@ -76,6 +76,7 @@ import {
   type PlacementNotice,
   placementFailedNotice,
   placementNotices,
+  readPlansInto,
 } from "../src/client/plan/place-notices.ts"
 import { type Placement, planQueryKey, settledAsRead } from "../src/client/plan/plan-view.ts"
 import {
@@ -383,13 +384,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   // What each failed move's Retry makes again, as its page's notice offers it.
   const moveRetries = new Map<MoveWrite, IssueMove>()
   // What each failed placement's notice says, with the Retry it offers, kept as the Plan page keeps
-  // them (`placementNotices`): the member's next placement of the issue takes the notice back.
+  // them (`placementNotices`): the member's next placement of the issue takes the notice back
+  // (`placeWrites`), and so does a read of its plan that shows a placement it could not confirm
+  // saved, as each plan the Plan page shows reads it.
   const placeNotices = placementNotices<PlacementNotice>(() => {})
-  /** Queues a placement as the Plan page does, which takes back the notice of its issue. */
-  const placing = (write: PlaceWrite) => {
-    placeNotices.close(write.placement.key)
-    return enqueue(placements, write)
-  }
+  readPlansInto(queryClient, org, placeNotices)
+  const placing = (write: PlaceWrite) => enqueue(placements, write)
   const reads = { board: fetchBoard, plan: fetchPlan }
   const moves = {
     ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), reads),
@@ -398,11 +398,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       moveRetries.set(write, retryMove(write, error, orgQueue(queryClient, org).created)),
   }
   const placements = {
-    ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult), reads),
-    onSuccess: (result: PlanResult) => {
-      placeNotices.close(result.key)
-      storePlan(queryClient, org, result)
-    },
+    ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult), reads, placeNotices),
+    onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
     // The notice the page shows and the Retry it offers, for no placement a later placement of
     // the same issue on its way decides.
     onError: (error: Error, write: PlaceWrite) => {
@@ -410,16 +407,15 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       const queue = orgQueue(queryClient, org)
       const now = sprintNow(queryClient, org)
       const sprints = views().plans.get(write.board)?.sprints ?? []
-      const notice = placementFailedNotice(placementOutcome({ write, error }, queue), sprints, now)
-      placeNotices.shown(write.placement.key, notice, write)
+      const read = queryClient.getQueryData<Plan>(planQueryKey(org, write.board))
+      const outcome = placementOutcome({ write, error }, queue)
+      const notice = placementFailedNotice(outcome, sprints, now, read)
+      if (notice !== undefined) placeNotices.shown(write.placement.key, notice, { write, error })
     },
   }
   const estimates = {
     ...pointsWrites(queryClient, org, sending("/api/plan/points", PlanResult), reads),
-    onSuccess: (result: PlanResult) => {
-      placeNotices.close(result.key)
-      storePlan(queryClient, org, result)
-    },
+    onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
   }
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
@@ -672,9 +668,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   /**
    * Lets the next write go, and makes the request it sends, if it sends one, answer Tabulo's 502
-   * without reaching the worker, as when Forgejo does not answer: its notice says it was not saved
-   * and offers Retry, but the member's placements after it take it as one that may have been, since
-   * a gateway may answer the same after a save (`endedAs`).
+   * without reaching the worker, as when Forgejo does not answer. A gateway may answer the same after
+   * a save, so the client takes it as one that may have been saved (`failedRequestAs`): its notice
+   * says it could not be confirmed and offers no Retry, and the member's placements after it take it
+   * as either (`endedAs`).
    */
   const fail = () => endAs("forgejo")
   /**

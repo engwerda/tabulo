@@ -10,6 +10,7 @@ import {
   isNewSprint,
   pointsLabel,
   type SprintList,
+  sprintFullNote,
   sprintListId,
   sprintProgress,
 } from "./plan-view.ts"
@@ -234,25 +235,30 @@ export const EmptySprint = ({
   /** Whether issues drop into it here. */
   arrangeable: boolean
   over: boolean
-}) => (
-  <li
-    className={`m-3 rounded-lg border-2 border-dashed px-6 py-6 text-center text-sm text-pretty transition-colors ${
-      over
-        ? "border-indigo-300 bg-indigo-50/60 text-indigo-700 dark:border-indigo-400/50 dark:bg-indigo-500/[0.08] dark:text-indigo-200"
-        : `border-zinc-200 dark:border-zinc-800 ${muted}`
-    }`}
-  >
-    {isNewSprint(sprint.id)
-      ? "Issues go in once the sprint is saved."
-      : !arrangeable
-        ? unlisted === 0
-          ? "No issues in this sprint yet."
-          : "The plan lists none of its issues."
-        : over
-          ? `Drop to add it to ${sprint.name}`
-          : "Drag issues here from the backlog or New."}
-  </li>
-)
+}) => {
+  const full = sprintFullNote({ sprint, items: [], unlisted })
+  return (
+    <li
+      className={`m-3 rounded-lg border-2 border-dashed px-6 py-6 text-center text-sm text-pretty transition-colors ${
+        over
+          ? "border-indigo-300 bg-indigo-50/60 text-indigo-700 dark:border-indigo-400/50 dark:bg-indigo-500/[0.08] dark:text-indigo-200"
+          : `border-zinc-200 dark:border-zinc-800 ${muted}`
+      }`}
+    >
+      {isNewSprint(sprint.id)
+        ? "Issues go in once the sprint is saved."
+        : !arrangeable
+          ? unlisted === 0
+            ? "No issues in this sprint yet."
+            : "The plan lists none of its issues."
+          : full !== undefined
+            ? full
+            : over
+              ? `Drop to add it to ${sprint.name}`
+              : "Drag issues here from the backlog or New."}
+    </li>
+  )
+}
 
 /**
  * A sprint of the board as the Plan page lists it: its name, state, and days, its progress while
@@ -282,6 +288,8 @@ export const SprintSection = ({
 }) => {
   const { sprint, items, unlisted } = sprintList
   const active = sprint.state === "active"
+  // An empty sprint's drop area says it itself.
+  const full = items.length === 0 ? undefined : sprintFullNote(sprintList)
   const { points } = sprintProgress(items)
   const description = [
     dayRange(sprint, today),
@@ -329,14 +337,16 @@ export const SprintSection = ({
       }
       banner={active && items.length > 0 && <Progress list={sprintList} />}
       footer={
-        unlisted !== null &&
-        unlisted > 0 && (
-          <SectionNote>
-            {unlisted === 1
-              ? "1 more issue in this sprint is not listed here: it closed too long ago for the plan to list, or its repository failed to load or is one this board does not show you."
-              : `${unlisted} more issues in this sprint are not listed here: they closed too long ago for the plan to list, or their repositories failed to load or are ones this board does not show you.`}
-          </SectionNote>
-        )
+        <>
+          {full !== undefined && arrangeable && <SectionNote>{full}</SectionNote>}
+          {unlisted !== null && unlisted > 0 && (
+            <SectionNote>
+              {unlisted === 1
+                ? "1 more issue in this sprint is not listed here: it closed too long ago for the plan to list, or its repository failed to load or is one this board does not show you."
+                : `${unlisted} more issues in this sprint are not listed here: they closed too long ago for the plan to list, or their repositories failed to load or are ones this board does not show you.`}
+            </SectionNote>
+          )}
+        </>
       }
     >
       {children}

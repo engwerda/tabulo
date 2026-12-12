@@ -56,6 +56,7 @@ import {
   sprintDeletedNotice,
   sprintDraftErrors,
   sprintFailedNotice,
+  sprintFullNote,
   sprintIssues,
   sprintListId,
   sprintProgress,
@@ -249,6 +250,20 @@ describe("sprintIssues", () => {
   it("counts none of a sprint the page does not list", () => {
     expect(sprintIssues(planLists(plan), 5)).toBe(0)
     expect(sprintIssues(undefined, 4)).toBe(0)
+  })
+
+  it("says a sprint the page knows is full takes no issue until one leaves it, and no other does", () => {
+    const listOf = (unlisted: Record<number, number>) => {
+      const list = planLists({ ...plan, unlisted }).planned[0]
+      if (list === undefined) throw new Error("the plan lists no sprint")
+      return list
+    }
+    expect(sprintFullNote(listOf({ 4: 199 }))).toBe(
+      "Sprint 4 is full: a sprint holds at most 200 issues, so an issue must leave it before another can join.",
+    )
+    expect(sprintFullNote(listOf({ 4: 198 }))).toBeUndefined()
+    // The page cannot count the issues it leaves out.
+    expect(sprintFullNote(listOf({}))).toBeUndefined()
   })
 })
 

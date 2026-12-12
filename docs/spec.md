@@ -664,8 +664,8 @@ it was placed next to. A drop beside an issue that is in another list than the d
 member's placement of that issue there or deletion of its sprint failed, goes all the same, and the
 server refuses it, as below. An estimate
 the server refused says so and that the issue keeps the estimate it had, or stays New. One that
-failed any other way may have been saved: its notice says it could not be confirmed, and the plan
-reads itself again to show the issue's estimate. Neither offers Retry: the server refuses a refused
+failed any other way may have been saved: its notice says it could not be confirmed, and "Refreshing
+the plan…" while the plan reads itself again to show the issue's estimate. Neither offers Retry: the server refuses a refused
 estimate again, and one sent again after a save could undo another member's estimate since. A
 failed estimate says nothing while a later estimate of the same issue is on its way, and a stored
 estimate takes back every earlier notice that one failed.
@@ -682,9 +682,9 @@ safe. When the member's last placement of the issue that was on its way when the
 failed too, wherever the page showed the issue, one notice says both, since a later placement of an
 issue silences the notice of the one before it: this one's reason first when the two differ, such as
 "Could not move api#2 to Sprint 2. Someone else changed the plan meanwhile. Its move to Sprint 1 was
-not saved: Sprint 1 is full. A sprint holds at most 200 issues." When that one failed in a way that
+not saved: Sprint 1 is full: a sprint holds at most 200 issues." When that one failed in a way that
 says nothing of whether it was saved, the notice says it may not have been saved after the
-placement's own reason, such as "Sprint 2 is full. A sprint holds at most 200 issues. Its move to
+placement's own reason, such as "Sprint 2 is full: a sprint holds at most 200 issues. Its move to
 Sprint 1 may not have been saved." It says so whatever this one failed for, as when the server
 refused it for its board, its closed issue, or a deleted sprint, or the page did not send it beside
 a write that was not saved, such as "It was closed after the plan listed it, so it did not move. Its
@@ -693,21 +693,26 @@ of the member's placements before it. A placement names every list the member's 
 left its issue in, so the server refuses it with `plan_changed` for someone else's change, and its
 notice says so, also after a placement of the member's that may not have been saved, such as "Could
 not move api#2 to Sprint 2. Someone else changed the plan meanwhile. Its move to Sprint 1 may not
-have been saved. The plan reads itself again to show it as it is now." When the request could not
+have been saved. Refreshing the plan…" When the request could not
 name every such list (below), the notice says "The plan changed meanwhile, by someone else or by
 your own earlier moves of the issue." The server says, and the notice with it, when an issue the
 placement was dropped beside moved ("An issue it was dropped beside moved meanwhile."), when two
 issues where it was dropped share a place in the order ("Two issues where it was dropped share a
 place in the order.": the two it was dropped between, or one of them and the issue next to it), and
-when the sprint it goes to closed ("Sprint 2 closed meanwhile.") or is full ("Sprint 2 is full. A
-sprint holds at most 200 issues."). A notice names a sprint deleted since as the page showed it when
+when the sprint it goes to closed ("Sprint 2 closed meanwhile.") or is full ("Sprint 2 is full: a
+sprint holds at most 200 issues. Move an issue out, then Retry.", the last only while it offers
+Retry). A notice names a sprint deleted since as the page showed it when
 the member made the move it tells. Retry goes only once the server refused the placement below 500.
 A placement that failed any other way, offline or with an answer of 500 and above, Tabulo's own
 among them, as when a gateway lost the answer, may have been saved, and another member may have
 moved the issue back or reordered the list since, so the server would take it twice: its notice
 offers no Retry and says the move could not be confirmed, such as "Could not confirm the move of
-api#1. Upstream response lost. The plan reads itself again to show where api#1 is now." It says so
-whatever code the answer carries, since a gateway may answer any status with any code. The server
+api#1. Upstream response lost. Refreshing the plan…" It says so
+whatever code the answer carries, since a gateway may answer any status with any code. As for sprint
+writes, the notice closes once a read of the plan it was made on shows the issue where the member
+put it: in the list, at the end or between the issues it was dropped between where the read lists
+them there, written since the member saw it. None shows when the plan, read again as the placement
+ended, shows it so already. The server
 refuses a Retry when the issue is in none of the lists it names, as once someone else moved it. A
 placement the server refused with `plan_changed` offers no Retry, since it would be refused again,
 and neither does one refused because an issue it was dropped beside moved or shares its place, or
@@ -845,7 +850,10 @@ the page shows the placements of its issue made on top of it from where the issu
 - **Sprints.** A sprint has a name of 1 to 60 characters, a first and a last day as
   `YYYY-MM-DD` with the last not before the first, and a state: planned, active, or closed. A
   board has at most 20 planned or active sprints and at most one active sprint. A sprint holds
-  at most 200 issues, and takes only issues of its board's repositories. An issue whose
+  at most 200 issues, and takes only issues of its board's repositories. A sprint the page knows
+  is full, the issues it lists and those it leaves out together, says so where issues drop into
+  it, "Sprint A is full: a sprint holds at most 200 issues, so an issue must leave it before
+  another can join.", and its own issues still move within it. An issue whose
   repository later leaves the board stays in the sprint, counts in `unlisted`, and shows again
   when the repository is back on the board. On an unchanged default board of an organization
   with more than 20 repositories, which lists none, a sprint can be added but takes no issues.

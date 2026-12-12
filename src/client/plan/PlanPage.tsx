@@ -79,7 +79,13 @@ import { RepoPaletteProvider } from "../ui/repo-palette.tsx"
 import { type ToastInput, useToast } from "../ui/toast.tsx"
 import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections } from "./PlanSections.tsx"
-import { placementFailedNotice, placementNotices, retryWithheldNotice } from "./place-notices.ts"
+import {
+  type FailedPlacement,
+  placementFailedNotice,
+  placementNotices,
+  readPlansInto,
+  retryWithheldNotice,
+} from "./place-notices.ts"
 import {
   type BacklogEnd,
   type EstimateNews,
@@ -259,6 +265,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   useEffect(() => {
     if (data !== undefined) readEstimateNews(data)
   }, [data])
+  // A placement that could not be confirmed says nothing more once a read of its plan shows its
+  // issue where the member put it.
+  useEffect(() => readPlansInto(queryClient, org, failedNotices), [queryClient, org])
   const boardMissing = plan.error instanceof RequestFailed && plan.error.code === "board_not_found"
   const orgMissing =
     plan.error instanceof RequestFailed &&
@@ -313,7 +322,11 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const saving = new Set(queued.map(writtenKey))
 
   /** Shows `notice` about `item`'s placement, which tells of `failed`'s failure when given. */
-  const placeFailed = (item: Pick<PlanItem, "key">, notice: ToastInput, failed?: PlaceWrite) => {
+  const placeFailed = (
+    item: Pick<PlanItem, "key">,
+    notice: ToastInput,
+    failed?: FailedPlacement,
+  ) => {
     const shown = { dismiss: () => {} }
     shown.dismiss = toast({ ...notice, onDismiss: () => failedNotices.gone(item.key, shown) })
     failedNotices.shown(item.key, shown, failed)
@@ -341,9 +354,14 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // One at a time with the board's writes, in the order the member made them: a placement can
     // name an issue that the one before it put in the backlog, and a later move of the same issue
     // must land last.
-    ...placeWrites(queryClient, org, placeIssue, { board: fetchBoard, plan: fetchPlan }),
+    ...placeWrites(
+      queryClient,
+      org,
+      placeIssue,
+      { board: fetchBoard, plan: fetchPlan },
+      failedNotices,
+    ),
     onSuccess: (result, { shown, placement }) => {
-      failedNotices.close(placement.key)
       // Every plan and board of the organization shares the one order.
       storePlan(queryClient, org, result)
       if (shown.plan !== null) return
@@ -364,11 +382,15 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
       const queue = orgQueue(queryClient, org)
-      const { retry, ...notice } = placementFailedNotice(
+      const told = placementFailedNotice(
         placementOutcome({ write, error }, queue),
         shownPlan()?.sprints ?? [],
         sprintNow(queryClient, org),
+        // The plan read itself again before the write ended, and may show it saved.
+        queryClient.getQueryData<Plan>(planQueryKey(org, write.board)),
       )
+      if (told === undefined) return
+      const { retry, ...notice } = told
       placeFailed(
         write.shown,
         {
@@ -377,7 +399,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
             ? {}
             : { action: { label: "Retry", run: () => retryPlacementNow(retry, write) } }),
         },
-        write,
+        { write, error },
       )
     },
   })
@@ -420,7 +442,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           toast({
             tone: "warning",
             title: <>Could not confirm the estimate of {name}</>,
-            detail: `${sentence(error.message)} The plan reads itself again to show its estimate.`,
+            detail: `${sentence(error.message)} Refreshing the plan…`,
             key,
           }),
         )
@@ -508,8 +530,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       offlineNotice(`${repo}#${number} takes its place in the plan once you are back online.`)
     }
     const write = madePlacement(made, writesAhead(queryClient, org), origin)
-    // This placement decides where the issue ends, so an earlier one's notice goes with its Retry.
-    failedNotices.close(made.placement.key)
+    // As it goes, it closes the issue's earlier notice and Retry (`placeWrites`).
     place.mutate(write)
   }
 

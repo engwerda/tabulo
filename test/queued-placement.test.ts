@@ -243,9 +243,34 @@ describe("the last of three placements of an issue made at once", () => {
   })
 })
 
+describe("a placement's notice once the member places its issue again", () => {
+  it("goes with its Retry as the member makes the new placement, before it is sent", async () => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    const put = (toSprint: number) =>
+      client.place("default", { key: "acme/api#1", toSprint, target: BOTTOM })
+    const first = put(a.id)
+    expect(await client.refuse()).toMatchObject({ reason: { code: "proxy_refusal" } })
+    expect(client.notice(first)).toMatchObject({
+      tone: "error",
+      retry: { placement: { toSprint: a.id } },
+    })
+
+    put(b.id)
+    expect(client.notice(first)).toBeUndefined()
+    expect(client.retry(first)).toBeNull()
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent).toHaveLength(1)
+    expect(await storedList(1)).toBe(b.id)
+  })
+})
+
 describe("a placement saved with its answer lost", () => {
   for (const fromBacklog of [false, true]) {
-    it(`offers no Retry, says the move could not be confirmed, and leaves another member's return of the issue to ${fromBacklog ? "the backlog" : "the sprint it came from"}`, async () => {
+    it(`offers no Retry, says nothing once the plan read again shows the issue where the member put it, and leaves another member's return of the issue to ${fromBacklog ? "the backlog" : "the sprint it came from"}`, async () => {
       const { post, cookies, forgejo, readNow } = await session()
       const a = await addSprint(post, { name: "Sprint A" })
       const b = await addSprint(post, { name: "Sprint B" })
@@ -261,17 +286,9 @@ describe("a placement saved with its answer lost", () => {
       const write = client.place("default", { key, toSprint: to, target: BOTTOM })
       expect(await client.lose()).toMatchObject({ status: "rejected" })
       expect(client.lostAnswers.at(-1)?.status).toBe(200)
-      // The plan read itself again, and shows api#1 where the server put it, as the notice says.
+      // The plan read itself again, and shows api#1 where the server put it, which says it all.
       expect(listOf(client.views().plans.get("default"), key)).toBe(to)
-      expect(client.notice(write)).toEqual({
-        tone: "warning",
-        title: {
-          before: "Could not confirm the move of ",
-          issue: { repo: "api", number: 1 },
-          after: "",
-        },
-        detail: "Upstream response lost. The plan reads itself again to show where api#1 is now.",
-      })
+      expect(client.notice(write)).toBeUndefined()
       const back = sprintPlacement("api", 1, from, { from: await readNow("api", 1, to) })
       expect((await post("/api/plan/place", back, cookies.grace)).status).toBe(200)
 
@@ -736,8 +753,7 @@ describe("a placement's Retry, which sends the request that failed again", () =>
       expect(notice).toEqual({
         tone: "warning",
         title: { before: "Could not confirm the move of ", issue, after: " to Sprint B" },
-        detail:
-          "Bad gateway. Its move to Sprint A may not have been saved. The plan reads itself again to show where api#2 is now.",
+        detail: "Bad gateway. Its move to Sprint A may not have been saved. Refreshing the plan…",
       })
       expect(client.retry(onward)).toBeNull()
       expect(client.queued()).toEqual([])
