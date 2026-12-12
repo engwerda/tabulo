@@ -209,13 +209,15 @@ const readChildren = (
           ),
         ),
       ),
-    ].slice(0, pool.remaining)
-    pool.remaining -= unlooked.length
-    const lookUp = (ref: string): Effect.Effect<ChildRead, EpicImportIncomplete | ForgejoError> => {
-      const named = cardIssue(ref)
-      // Forgejo holds no repository or issue by a name or number a card key cannot hold.
-      if (named === undefined) return Effect.succeed(UNAVAILABLE)
-      return reads.client.issue(token, named.repo, named.number).pipe(
+    ].map((ref) => ({ ref, named: cardIssue(ref) }))
+    // Forgejo holds no repository or issue by a name or number a card key cannot hold, so such a
+    // child is unavailable without a lookup, and takes no page.
+    const lookups = unlooked
+      .flatMap(({ ref, named }) => (named === undefined ? [] : [{ ref, ...named }]))
+      .slice(0, pool.remaining)
+    pool.remaining -= lookups.length
+    const lookUp = (repo: RepoRef, number: number) =>
+      reads.client.issue(token, repo, number).pipe(
         Effect.map(
           (issue): ChildRead => ({
             _tag: "Read",
@@ -229,22 +231,21 @@ const readChildren = (
             : Effect.fail(new EpicImportIncomplete({ reason: "unread" })),
         ),
       )
-    }
-    const lookedUp = new Map(
-      yield* Effect.forEach(
-        unlooked,
-        (ref) => Effect.map(lookUp(ref), (read) => [ref, read] as const),
-        {
-          concurrency: READ_CONCURRENCY,
-        },
+    const lookedUp = new Map<string, ChildRead>([
+      ...unlooked.flatMap(({ ref, named }) =>
+        named === undefined ? [[ref, UNAVAILABLE] as const] : [],
       ),
-    )
+      ...(yield* Effect.forEach(
+        lookups,
+        ({ ref, repo, number }) => Effect.map(lookUp(repo, number), (read) => [ref, read] as const),
+        { concurrency: READ_CONCURRENCY },
+      )),
+    ])
+    // A child the import did not look up is unavailable when the detector did, and else unread.
     return (child: EpicChild): ChildRead =>
       child._tag === "Issue"
         ? { _tag: "Read", url: child.url, kind: child.kind }
-        : reads.looked(child.ref)
-          ? (lookedUp.get(child.ref) ?? UNAVAILABLE)
-          : UNREAD
+        : (lookedUp.get(child.ref) ?? (reads.looked(child.ref) ? UNAVAILABLE : UNREAD))
   })
 
 /**

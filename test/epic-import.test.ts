@@ -1183,6 +1183,95 @@ describe("children past the detector's 200 lookups", () => {
   })
 })
 
+describe("a reference that no issue can have", () => {
+  // #12345678901 parses as a reference, but no card key, so no issue, has 11 digits.
+  const NO_ISSUE = 12_345_678_901
+  const range = (from: number, count: number) =>
+    Array.from({ length: count }, (_, index) => from + index)
+  const listing = (numbers: ReadonlyArray<number>) =>
+    numbers.map((number) => `- #${number}`).join("\n")
+  /** Issues of web closed in 2025, before the Done window, so each needs a lookup. */
+  const longDone = (numbers: ReadonlyArray<number>) =>
+    numbers.map((number) =>
+      boardIssue("web", number, {
+        state: "closed",
+        closed_at: "2025-01-01T09:00:00Z",
+        updated_at: "2025-01-01T09:00:00Z",
+      }),
+    )
+
+  it("counts it unavailable past the detector's lookups, on a dry run too", async () => {
+    const org = acme([
+      boardRepo("web", {
+        id: WEB,
+        issues: [
+          epicIssue("web", 1, { title: "First", body: listing(range(10, 200)) }),
+          epicIssue("web", 2, { title: "Second", body: listing([NO_ISSUE]) }),
+          ...longDone(range(10, 200)),
+        ],
+      }),
+    ])
+    const { importEpics } = await importing({ orgs: [org] })
+
+    const preview = await importEpics({ repos: ["web"], dryRun: true })
+    const answer = await imported(await importEpics({ repos: ["web"] }))
+
+    expect(await preview.json()).toMatchObject({ unread: 0 })
+    expect(answer).toEqual({ epics: 2, issues: 200, skipped: { ...NONE_SKIPPED, unavailable: 1 } })
+  })
+
+  it("leaves its page to a child that can be read", { timeout: 60_000 }, async () => {
+    const children = range(10, 792)
+    const listed = [...children.slice(0, 200), NO_ISSUE, ...children.slice(200)]
+    const org = acme([
+      boardRepo("web", {
+        id: WEB,
+        issues: [
+          ...range(1, 4).map((epic) =>
+            epicIssue("web", epic, {
+              title: `Epic ${epic}`,
+              body: listing(listed.slice(200 * (epic - 1), 200 * epic)),
+            }),
+          ),
+          // A second page of open issues leaves 792 of the 800 pages to the lookups, besides the
+          // labels, the closed issues, and 4 timelines: one for each child that can be read.
+          ...range(2_000, 47).map((number) => boardIssue("web", number)),
+          ...longDone(children),
+        ],
+      }),
+    ])
+    const { importEpics } = await importing({ orgs: [org] })
+
+    const answer = await imported(await importEpics({ repos: ["web"] }))
+
+    expect(answer).toEqual({ epics: 4, issues: 792, skipped: { ...NONE_SKIPPED, unavailable: 1 } })
+    expect(await planOf(`${WEB}#801`)).toMatchObject({ epic: "Epic 4" })
+  })
+
+  it.each([
+    ["among the detector's lookups", 1],
+    ["past the detector's lookups", 5],
+  ])("counts it unavailable %s, after open issues", async (_, listedIn) => {
+    const body = (epic: number) =>
+      epic === listedIn ? listing([...range(500, 199), NO_ISSUE]) : listing(range(100, 200))
+    const org = importOrg({
+      epic: { body: body(1), timeline: [] },
+      web: [
+        epicIssue("web", 5, { title: "More", body: body(5) }),
+        ...longDone(range(100, 200)),
+        ...range(500, 199).map((number) => boardIssue("web", number)),
+      ],
+    })
+    const { importEpics } = await importing({ orgs: [org] })
+
+    const preview = await importEpics({ repos: ["web"], dryRun: true })
+    const answer = await imported(await importEpics({ repos: ["web"] }))
+
+    expect(await preview.json()).toMatchObject({ unread: 0 })
+    expect(answer).toEqual({ epics: 2, issues: 399, skipped: { ...NONE_SKIPPED, unavailable: 1 } })
+  })
+})
+
 /**
  * acme, whose web holds an open epic for each count of `lists`, from web#1 "Epic 1" on, each
  * listing that many issues of web closed on 2026-09-01, before the Done window, and `fillers`
