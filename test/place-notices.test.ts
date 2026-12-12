@@ -73,7 +73,10 @@ const shownIn = (
   closedAt: null,
   column: "todo",
   readOnlyReason: null,
-  plan: list === "new" ? null : { rank: "a0", sprint: list, points: null, epic: null, listChanges },
+  plan:
+    list === "new"
+      ? null
+      : { rank: "a0", sprint: list, points: null, epic: null, listChanges, revision: 1 },
 })
 
 /** A deletion of the sprint `sprint` by the member. */
@@ -129,7 +132,10 @@ const queueWith = (
   answers: new Map(
     saved.map(([write, at]) => [
       write,
-      { key: write.placement.key, plan: { rank: "a0", points: null, epic: null, ...at } },
+      {
+        key: write.placement.key,
+        plan: { rank: "a0", points: null, epic: null, revision: 1, ...at },
+      },
     ]),
   ),
   deletions: new Map(deletions),
@@ -482,7 +488,7 @@ describe("placedFrom", () => {
           key: KEY,
           repoId: testRepoId("api"),
           number: 2,
-          plan: { rank: "a", sprint: null, points: null, epic: null, listChanges: 2 },
+          plan: { rank: "a", sprint: null, points: null, epic: null, listChanges: 2, revision: 1 },
         },
       ],
     }

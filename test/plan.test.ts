@@ -134,6 +134,7 @@ describe("GET /api/plan", () => {
       points: null,
       epic: null,
       listChanges: 0,
+      revision: 1,
     })
   })
 

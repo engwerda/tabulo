@@ -119,6 +119,12 @@ export const CardPlan = Schema.Struct({
    * does not, so of two answers about the issue's list, the one with the higher count is newer.
    */
   listChanges: Schema.Number,
+  /**
+   * How many times the plan was written, from 1: every write of it counts one, so of two answers
+   * about the issue's plan, the one of the higher revision is newer, whichever read reached the
+   * server first. An issue without a plan has none, as if at 0.
+   */
+  revision: Schema.Number,
 })
 export type CardPlan = typeof CardPlan.Type
 
@@ -560,12 +566,12 @@ export const planList = (plan: Pick<CardPlan, "sprint" | "listChanges"> | null):
 })
 
 /**
- * Whether `plan` is a later plan of an issue than `than`, whatever order the answers that hold them
- * arrived in: it counts more list changes, since a count only grows, or the issue had no plan, since
- * no statement deletes one. Neither is on a tie.
+ * Whether `plan` is a later plan of an issue than `than`, whatever order the reads that hold them
+ * reached the server in: it has the higher revision, since every write of a plan counts one, or the
+ * issue had no plan, since no statement deletes one. Plans of one revision are the same plan.
  */
 export const laterPlan = (plan: CardPlan | null, than: CardPlan | null) =>
-  plan !== null && (than === null || plan.listChanges > than.listChanges)
+  plan !== null && (than === null || plan.revision > than.revision)
 
 /**
  * An issue's identity: its repository's Forgejo id and its number. A new issue on its way has no

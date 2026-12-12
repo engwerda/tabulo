@@ -6,8 +6,8 @@
 -- rollover ends with at most 200 issues. Each issue's change of list counts one. Uncorrelated
 -- subqueries see the table as it was before the statement. The sprint's issues are named by key so
 -- that SQLite reads them from the sprint's index, not from every plan of the organization.
-UPDATE issue_plans SET sprint_id = ?3, list_changes = list_changes + 1, updated_at = ?5,
-  updated_by = ?6
+UPDATE issue_plans SET sprint_id = ?3, list_changes = list_changes + 1,
+  revision = revision + 1, updated_at = ?5, updated_by = ?6
 WHERE org = ?1
   AND (repo_id, number) IN (SELECT repo_id, number FROM issue_plans
                             WHERE org = ?1 AND sprint_id = ?2)

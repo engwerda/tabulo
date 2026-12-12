@@ -55,11 +55,18 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: column === "done" ? "2026-11-08T00:00:00Z" : null,
   column,
-  plan: { rank, sprint: null, points: null, epic: null, listChanges: 0 },
+  plan: { rank, sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
   readOnlyReason: null,
 })
 
-const planned = (rank: string) => ({ rank, sprint: null, points: null, epic: null, listChanges: 0 })
+const planned = (rank: string) => ({
+  rank,
+  sprint: null,
+  points: null,
+  epic: null,
+  listChanges: 0,
+  revision: 1,
+})
 
 const loaded: Board = {
   org: "acme",
@@ -161,6 +168,7 @@ describe("a move on its way ranks the card as the server will", () => {
       points: null,
       epic: null,
       listChanges: 0,
+      revision: 1,
     })
     expect(rankOf(moved, 2) > "a3").toBe(true)
     expect(rankOf(shownWith(loaded, [between(1, "Status/Review", null, null)]), 1)).toBe("a0")
@@ -466,9 +474,12 @@ describe("a card the server answers, or a move on its way places", () => {
 })
 
 describe("two reads that disagree on a card's plan", () => {
-  it("show the plan of the newer read on every board and plan", () => {
-    // The plan was read after api#1 went below api#2; the board was read before.
-    const later = replaceCard(loaded, "acme/api#1", (each) => ({ ...each, plan: planned("a15") }))
+  it("show the plan of the higher revision on every board and plan, whichever read was sent first", () => {
+    // The plan's read has api#1 below api#2, written after the plan the board's read has.
+    const later = replaceCard(loaded, "acme/api#1", (each) => ({
+      ...each,
+      plan: { ...planned("a15"), revision: 2 },
+    }))
     const plan: Plan = {
       org: "acme",
       board: { ...loaded.board, id: "default" },
@@ -480,19 +491,27 @@ describe("two reads that disagree on a card's plan", () => {
       failedRepos: [],
       closedSince: "2026-10-24T09:00:00.000Z",
     }
-    const reads = (boardReadAt: number) => ({
-      boards: new Map([[loaded.board.id, { data: loaded, readAt: boardReadAt }]]),
+    const reads = (board: Board, boardReadAt: number) => ({
+      boards: new Map([[loaded.board.id, { data: board, readAt: boardReadAt }]]),
       plans: new Map([["default", { data: plan, readAt: 2 }]]),
       saved: new Map(),
     })
     const todo = (views: ReturnType<typeof project>) =>
       columnCards(views.boards.get(loaded.board.id)?.cards ?? [], "todo").map((each) => each.number)
 
-    expect(todo(project(reads(1), NO_WRITES))).toEqual([2, 1])
-    expect(rankOf(project(reads(1), NO_WRITES).boards.get(loaded.board.id), 1)).toBe("a15")
-    // Read again later, the board's own read wins.
-    expect(todo(project(reads(3), NO_WRITES))).toEqual([1, 2])
-    expect(project(reads(3), NO_WRITES).boards.get(loaded.board.id)).toBe(loaded)
+    // The board's read was sent first, or sent last and reached the server first.
+    for (const boardReadAt of [1, 3]) {
+      const views = project(reads(loaded, boardReadAt), NO_WRITES)
+      expect(todo(views)).toEqual([2, 1])
+      expect(rankOf(views.boards.get(loaded.board.id), 1)).toBe("a15")
+    }
+    // A read of a plan written after that one shows it.
+    const again = replaceCard(loaded, "acme/api#1", (each) => ({
+      ...each,
+      plan: each.plan && { ...each.plan, revision: 3 },
+    }))
+    expect(todo(project(reads(again, 3), NO_WRITES))).toEqual([1, 2])
+    expect(project(reads(again, 3), NO_WRITES).boards.get(loaded.board.id)).toBe(again)
   })
 
   it("show a move on its way with the card as the newer read has it", () => {

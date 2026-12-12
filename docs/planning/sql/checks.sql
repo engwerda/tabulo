@@ -32,6 +32,20 @@ BEGIN
   INSERT INTO count_faults
   VALUES (NEW.org, NEW.repo_id, NEW.number, OLD.list_changes, NEW.list_changes);
 END;
+-- `revision_faults` records every write of a plan in this file, by a statement or a fixture, that
+-- does not add one to its revision, and every new plan that does not start at 1. The last checks of
+-- '== Revisions' read it.
+CREATE TEMP TABLE revision_faults (org TEXT, repo_id INTEGER, number INTEGER, was INTEGER, now INTEGER);
+CREATE TEMP TRIGGER revision_one_more AFTER UPDATE ON issue_plans
+WHEN NEW.revision IS NOT OLD.revision + 1
+BEGIN
+  INSERT INTO revision_faults VALUES (NEW.org, NEW.repo_id, NEW.number, OLD.revision, NEW.revision);
+END;
+CREATE TEMP TRIGGER revision_starts_at_one AFTER INSERT ON issue_plans
+WHEN NEW.revision IS NOT 1
+BEGIN
+  INSERT INTO revision_faults VALUES (NEW.org, NEW.repo_id, NEW.number, NULL, NEW.revision);
+END;
 
 INSERT INTO boards VALUES ('acme', 'team0001', 'Team', '["web"]', '[]', '[]', 1, 0, 'ada');
 INSERT INTO boards VALUES ('acme', 'cap00001', 'Cap', '["web"]', '[]', '[]', 1, 0, 'ada');
@@ -511,7 +525,7 @@ INSERT INTO result SELECT 'P11 clearing the estimate of a New issue gives it no 
 INSERT INTO result SELECT 'P11 clearing the estimate of a planned issue clears it and keeps its plan',
   (SELECT points IS NULL AND rank = 'd0' AND updated_at = 4400
    FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 46)
-  AND trim(readfile('points-cleared.tmp'), char(10)) = 'd0||||0'
+  AND trim(readfile('points-cleared.tmp'), char(10)) = 'd0||||0|2'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 SELECT '== Closing a sprint';
@@ -617,7 +631,7 @@ INSERT INTO result SELECT 'S9 a close with every issue finished and a rollover o
 
 -- Before the close lands, someone moves 11#4 (open) and 11#9 (closed) to the backlog and adds
 -- 11#8 (open, 2 points) to the sprint. The closer read none of that.
-UPDATE issue_plans SET sprint_id = NULL, list_changes = list_changes + 1
+UPDATE issue_plans SET sprint_id = NULL, list_changes = list_changes + 1, revision = revision + 1
 WHERE org = 'acme' AND repo_id = 11 AND number IN (4, 9);
 INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, updated_at, updated_by)
 SELECT 'acme', 11, 8, 'e8', 2, id, 0, 'ada' FROM sprints WHERE org = 'acme' AND name = 'Sprint 1';
@@ -1002,7 +1016,8 @@ INSERT INTO result SELECT 'P11 removing a New issue from an epic gives it no pla
   AND trim(readfile('epic-cleared.tmp'), char(10)) = ''
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 -- 12#300 (rank c200) is in Checkout redesign.
-UPDATE issue_plans SET epic_id = (SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign')
+UPDATE issue_plans SET revision = revision + 1,
+  epic_id = (SELECT id FROM epics WHERE org = 'acme' AND title = 'Checkout redesign')
 WHERE org = 'acme' AND repo_id = 12 AND number = 300;
 .parameter set ?2 12
 .parameter set ?3 300
@@ -1012,12 +1027,13 @@ WHERE org = 'acme' AND repo_id = 12 AND number = 300;
 INSERT INTO result SELECT 'P11 removing a planned issue from its epic clears the epic and keeps its plan',
   (SELECT epic_id IS NULL AND rank = 'c200' AND updated_at = 9100
    FROM issue_plans WHERE org = 'acme' AND repo_id = 12 AND number = 300)
-  AND trim(readfile('epic-cleared.tmp'), char(10)) = 'c200||||1'
+  AND trim(readfile('epic-cleared.tmp'), char(10)) = 'c200||||1|4'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 11
 
 -- P10: Search holds 200 issues (11#3 and 12#101 to 12#299).
-UPDATE issue_plans SET epic_id = (SELECT id FROM epics WHERE title = 'Search')
+UPDATE issue_plans SET epic_id = (SELECT id FROM epics WHERE title = 'Search'),
+  revision = revision + 1
 WHERE org = 'acme' AND repo_id = 12 AND number BETWEEN 101 AND 299;
 .parameter set ?3 61
 .parameter set ?5 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Search')"
@@ -1279,10 +1295,10 @@ SELECT 'acme', 12, 400, 'g0', (SELECT id FROM sprints WHERE org = 'acme' AND nam
 .output stdout
 INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen and none for a New one, with the sprint and epic it names',
   trim(readfile('plans.tmp'), char(10)) =
-    '11|3|e3|5|||2' || char(10)
-    || '12|300|c200||||1' || char(10)
+    '11|3|e3|5|||2|6' || char(10)
+    || '12|300|c200||||1|4' || char(10)
     || '12|400|g0||' || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|'
-    || (SELECT id FROM epics WHERE title = 'Checkout redesign') || '|0'
+    || (SELECT id FROM epics WHERE title = 'Checkout redesign') || '|0|1'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 11
 .parameter set ?3 3
@@ -1449,7 +1465,7 @@ INSERT INTO result SELECT 'L a New issue placed in a sprint starts with one list
 INSERT INTO result SELECT 'L a placement from the backlog into a sprint counts one list change and answers the count',
   (SELECT sprint_id = ?5 AND list_changes = 1
    FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1)
-  AND trim(readfile('placed.tmp'), char(10)) = 'a0|' || ?5 || '|||1'
+  AND trim(readfile('placed.tmp'), char(10)) = 'a0|' || ?5 || '|||1|2'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?4 "'a1'"
 .parameter set ?6 "json_array(json_array(1, (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L1')))"
@@ -1550,8 +1566,8 @@ INSERT INTO result SELECT 'L an estimate counts no list change, gives a New issu
   AND (SELECT sprint_id IS NULL AND list_changes = 0
        FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 3)
   AND trim(readfile('points.tmp'), char(10)) =
-    'a1|' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || '|3||4' || char(10)
-    || 'z0||3||0'
+    'a1|' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || '|3||4|8' || char(10)
+    || 'z0||3||0|1'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter clear
 .parameter set ?1 "'lc'"
@@ -1566,7 +1582,7 @@ INSERT INTO result SELECT 'L clearing an estimate counts no list change and answ
   (SELECT list_changes = 4 AND points IS NULL
    FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 1)
   AND trim(readfile('points.tmp'), char(10)) =
-    'a1|' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || '|||4'
+    'a1|' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || '|||4|9'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 -- Deleting L1 returns 21#2 to the backlog; 21#1 (in L3) and 21#3 (in the backlog) stay.
@@ -1590,7 +1606,7 @@ INSERT INTO result SELECT 'L deleting a sprint counts one list change for each o
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 INSERT INTO result SELECT 'L deleting a sprint answers each issue it returned with its plan, and no other',
   trim(readfile('returned.tmp'), char(10))
-    = (SELECT '21|2|' || rank || '||' || coalesce(points, '') || '|' || coalesce(epic_id, '') || '|2'
+    = (SELECT '21|2|' || rank || '||' || coalesce(points, '') || '|' || coalesce(epic_id, '') || '|2|2'
        FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 2)
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
@@ -1635,6 +1651,19 @@ INSERT INTO result SELECT 'L no statement deletes or replaces a plan, so a count
             OR upper(CAST(data AS TEXT)) GLOB '*OR REPLACE*'
             OR upper(CAST(data AS TEXT)) GLOB '*REPLACE INTO*') = 0
   FROM fsdir('statements') WHERE name GLOB 'statements/*.sql'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
+SELECT '== Revisions';
+
+INSERT INTO result SELECT 'R every write of a plan in this file adds one to its revision, and every new plan starts at 1',
+  NOT EXISTS (SELECT 1 FROM revision_faults) RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- So the check above sees every statement that writes a plan.
+INSERT INTO result SELECT 'R every statement that writes a plan runs in this file',
+  count(*) > 0 AND total(instr(readfile('checks.sql'), '.read ' || name || char(10)) = 0) = 0
+  FROM fsdir('statements')
+  WHERE name GLOB 'statements/*.sql'
+    AND (upper(replace(CAST(data AS TEXT), char(10), ' ')) GLOB '*INSERT INTO ISSUE_PLANS*'
+         OR upper(replace(CAST(data AS TEXT), char(10), ' ')) GLOB '*UPDATE ISSUE_PLANS*')
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 SELECT '== Summary';

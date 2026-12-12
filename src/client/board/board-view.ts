@@ -296,7 +296,17 @@ export const plannedMove = (
   return { key, toColumn, target: { _tag: "Between", afterKey, beforeKey: below } }
 }
 
-const NEW_PLAN = { sprint: null, points: null, epic: null, listChanges: 0 } as const
+const NEW_PLAN = { sprint: null, points: null, epic: null, listChanges: 0, revision: 0 } as const
+
+/**
+ * `plan`, or a new one in the backlog, ranked `rank`, as the server stores it once it writes it:
+ * at the next revision.
+ */
+const rankedPlan = (plan: CardPlan | null, rank: string): CardPlan => ({
+  ...(plan ?? NEW_PLAN),
+  rank,
+  revision: (plan?.revision ?? 0) + 1,
+})
 
 /** The planned cards a move names as its neighbours, with their ranks, and the rank it names. */
 export type MovePlacement = {
@@ -344,7 +354,7 @@ export const movedCard = (
   return {
     ...card,
     column: toColumn,
-    plan: { ...(card.plan ?? NEW_PLAN), rank },
+    plan: rankedPlan(card.plan, rank),
     state: closed ? "closed" : "open",
     closedAt: closed ? (card.closedAt ?? madeAt) : null,
   }
@@ -472,7 +482,7 @@ const columnLandings = (
       const index = drop.afterKey === null ? 0 : (intoIndex.get(drop.afterKey) ?? -1) + 1
       return { move, index, above: into[index - 1]?.key ?? null }
     }
-    const landed = { ...card, column: toColumn, plan: { ...(card.plan ?? NEW_PLAN), rank } }
+    const landed = { ...card, column: toColumn, plan: rankedPlan(card.plan, rank) }
     if (!visible(landed)) return { move, index: -1, above: null }
     const index = orderIndex(into, landed)
     return { move, index, above: into[index - 1]?.key ?? null }

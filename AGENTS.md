@@ -60,8 +60,10 @@ major version.
   `sprint_id` adds one (`plan-place.sql`, `sprint-delete-1.sql`, `sprint-close-1.sql`,
   `sprint-close-3.sql`), a new plan in a sprint starts at one, an issue without a plan is in the
   backlog at 0, and a move within a list, a board move, and an estimate add none. No statement
-  deletes a plan row, so a count never starts again. `docs/planning/sql/schema.sql` is the schema
-  after both migrations. Each invariant is a constraint or one conditional statement;
+  deletes a plan row, so a count never starts again. It also adds `issue_plans.revision`: every
+  statement that writes a plan adds one, a new plan starts at 1, and an issue without one is at 0;
+  `checks.sql` fails a statement that does not (`revision_faults`). `docs/planning/sql/schema.sql`
+  is the schema after both migrations. Each invariant is a constraint or one conditional statement;
   `docs/planning/sql/checks.sql` exercises them, and `test/plan-schema.test.ts` proves the
   constraints on D1. The fake Forgejo keeps a repository's
   id across `renameRepo` and serves `GET /api/v1/repositories/{id}`.
@@ -239,7 +241,7 @@ major version.
   - A write sends nothing from the projection but where the page showed the issue (`seenFrom`,
     `from`).
   - Each issue shows as the newest read that lists it has it (`withCards`, `withBoardCards`), with
-    the plan of most list changes, the newest read on a tie (`newestCards`, `laterPlan`).
+    the plan of the highest revision any read has (`newestCards`, `laterPlan`).
   - Plans match by `repoId` and number (`sameIssue`), never by key, and so do a placement's or
     estimate's target and the member's other writes of its issue (`PlaceWrite.shown`, `endedAs`).
     A new issue on its way has `repoId` null (`KnownIssue`, `isKnownIssue`).
@@ -291,7 +293,7 @@ major version.
     of a repository that only its newest settings read.
   - `storePlan` (the plan stored for a placement or estimate) and `storeComment` (a comment's
     count) go on them too.
-  - No store replaces a cached plan with one of fewer list changes (`laterPlan`; a move's answer
+  - No store replaces a cached plan with one of a lower revision (`laterPlan`; a move's answer
     still takes the rest), or puts a plan on a cached card of its key that is another issue
     (`sameIssue`).
   - Moves, new issues, placements, and estimates start again the reads in flight, whose answers
@@ -299,9 +301,11 @@ major version.
   - `storeSprint` puts a saved sprint on every cached plan of its board. `storeSprintDeleted` takes
     a deleted one off them and puts the issues its answer names in the backlog with the plans it
     answered, on every board and plan, one cached as New among them.
-  - A board or plan read is as new as when it was sent, never when its answer landed (`sentRead` in
-    `src/client/api.ts`, which `fetchBoard` and `fetchPlan` use; `orgReads` reads it back).
-    Structural sharing (`keepBoardReads`) and `editCached` keep that date.
+  - A board or plan read is dated by when it was sent, never when its answer landed (`sentRead` in
+    `src/client/api.ts`, which `fetchBoard` and `fetchPlan` use; `orgReads` reads it back). A read
+    sent later may reach the server first, so that date orders only Forgejo's facts and what a read
+    leaves out (`goneIssues`); the revision orders plans. Structural sharing (`keepBoardReads`) and
+    `editCached` keep that date.
   - The stores leave a board or plan that answered 404 alone, which would otherwise count as
     current again.
   - A settings save, a column drag's included, stores the answer apart from the board's read

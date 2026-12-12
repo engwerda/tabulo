@@ -20,7 +20,7 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: null,
   column,
-  plan: { rank, sprint: null, points: null, epic: null, listChanges: 0 },
+  plan: { rank, sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
   readOnlyReason: null,
 })
 

@@ -319,11 +319,20 @@ describe("the sprint writes", () => {
     )
     expect(after.sprints).toEqual([])
     expect(after.unlisted).toEqual({})
-    // Each issue of the sprint changed lists once more, and every other issue kept its count.
+    // Each issue of the sprint changed lists once more, in one more write of its plan, and every
+    // other issue kept its plan.
     expect(after.items).toEqual(
       before.items.map((item) =>
         item.plan?.sprint === sprint.id
-          ? { ...item, plan: { ...item.plan, sprint: null, listChanges: 2 } }
+          ? {
+              ...item,
+              plan: {
+                ...item.plan,
+                sprint: null,
+                listChanges: 2,
+                revision: item.plan.revision + 1,
+              },
+            }
           : item,
       ),
     )

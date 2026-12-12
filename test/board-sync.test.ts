@@ -235,7 +235,10 @@ const issue = (number: number, rank: string | null): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: null,
   column: "todo",
-  plan: rank === null ? null : { rank, sprint: null, points: null, epic: null, listChanges: 0 },
+  plan:
+    rank === null
+      ? null
+      : { rank, sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
   readOnlyReason: null,
 })
 
@@ -327,7 +330,7 @@ describe("a confirmed write of the one order", () => {
       key: "acme/api#2",
       repoId: testRepoId("api"),
       number: 2,
-      plan: { rank: "a0V", sprint: null, points: null, epic: null, listChanges: 0 },
+      plan: { rank: "a0V", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
     })
 
     const plan = queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
@@ -347,11 +350,13 @@ describe("a confirmed write of the one order", () => {
     queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf([first]))
     queryClient.setQueryData(planQueryKey("acme", "default"), planOf([taken]))
     const answer = { key: "acme/api#2", repoId: taken.repoId, number: 2 }
-    const plan = { sprint: 4, points: null, epic: null, listChanges: 1 }
+    const plan = { sprint: 4, points: null, epic: null, listChanges: 1, revision: 1 }
 
     storePlan(queryClient, "acme", { ...answer, plan: { ...plan, rank: "a0V" } })
     storeSprintDeleted(queryClient, "acme", 4, {
-      returned: [{ ...answer, plan: { ...plan, rank: "a0W", sprint: null, listChanges: 2 } }],
+      returned: [
+        { ...answer, plan: { ...plan, rank: "a0W", sprint: null, listChanges: 2, revision: 2 } },
+      ],
     })
 
     expect(
@@ -363,6 +368,7 @@ describe("a confirmed write of the one order", () => {
         rank: "a0W",
         sprint: null,
         listChanges: 2,
+        revision: 2,
       },
     )
   })
@@ -751,7 +757,7 @@ describe("a confirmed write", () => {
       key: "acme/api#2",
       repoId: testRepoId("api"),
       number: 2,
-      plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0 },
+      plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
     })
 
     const { boards, plans } = orgReads(queryClient, "acme")

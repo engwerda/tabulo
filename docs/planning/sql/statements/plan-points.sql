@@ -6,5 +6,6 @@ INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id,
 SELECT ?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6, ?7
 WHERE ?5 IS NOT NULL
 ON CONFLICT (org, repo_id, number) DO UPDATE SET points = excluded.points,
+  revision = issue_plans.revision + 1,
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
-RETURNING rank, sprint_id, points, epic_id, list_changes;
+RETURNING rank, sprint_id, points, epic_id, list_changes, revision;

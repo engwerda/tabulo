@@ -173,7 +173,7 @@ describe("a saved move's notice", () => {
     updatedAt: "2026-11-09T12:00:00Z",
     closedAt: null,
     column: "todo",
-    plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0 },
+    plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
     readOnlyReason: null,
   }
   const request = (fromColumn: string, toColumn: string) => ({

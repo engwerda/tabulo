@@ -97,7 +97,14 @@ describe("POST /api/plan/place", () => {
       key: "acme/api#1",
       repoId: expect.any(Number),
       number: 1,
-      plan: { rank: expect.any(String), sprint: null, points: null, epic: null, listChanges: 0 },
+      plan: {
+        rank: expect.any(String),
+        sprint: null,
+        points: null,
+        epic: null,
+        listChanges: 0,
+        revision: 1,
+      },
     })
   })
 

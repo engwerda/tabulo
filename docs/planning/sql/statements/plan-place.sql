@@ -22,6 +22,7 @@ WHERE (EXISTS (SELECT 1 FROM issue_plans WHERE org = ?1 AND repo_id = ?2 AND num
 ON CONFLICT (org, repo_id, number) DO UPDATE SET rank = excluded.rank,
   sprint_id = excluded.sprint_id,
   list_changes = issue_plans.list_changes + (issue_plans.sprint_id IS NOT excluded.sprint_id),
+  revision = issue_plans.revision + 1,
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
 WHERE EXISTS (SELECT 1 FROM json_each(?6) AS seen
               WHERE json_extract(seen.value, '$[0]') = issue_plans.list_changes
@@ -31,4 +32,4 @@ WHERE EXISTS (SELECT 1 FROM json_each(?6) AS seen
                                      WHERE sprints.org = issue_plans.org
                                        AND sprints.id = issue_plans.sprint_id
                                        AND sprints.state = 'closed'))))
-RETURNING rank, sprint_id, points, epic_id, list_changes;
+RETURNING rank, sprint_id, points, epic_id, list_changes, revision;

@@ -1072,6 +1072,7 @@ describe("card order", () => {
       points: null,
       epic: null,
       listChanges: 0,
+      revision: 1,
     })
     expect(view.cards.find((card) => card.key === "acme/web#1")?.plan).toBeNull()
     expect(view.cards.some((card) => "rank" in card)).toBe(false)
@@ -1477,7 +1478,14 @@ describe("POST /api/board/issues", () => {
         updatedAt: "2026-11-07T09:00:00Z",
         closedAt: null,
         column: "todo",
-        plan: { rank: expect.any(String), sprint: null, points: null, epic: null, listChanges: 0 },
+        plan: {
+          rank: expect.any(String),
+          sprint: null,
+          points: null,
+          epic: null,
+          listChanges: 0,
+          revision: 1,
+        },
         readOnlyReason: null,
       },
       orderSaved: true,

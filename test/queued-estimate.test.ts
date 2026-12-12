@@ -8,7 +8,13 @@ import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, review } from "./fixtures.ts"
 import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
-import { orgClient } from "./org-client.ts"
+import { deferred, type OrgClient, orgClient } from "./org-client.ts"
+import {
+  addSprint,
+  PLAN_REPO_IDS,
+  session as planSession,
+  sprintPlacement,
+} from "./plan-session.ts"
 
 // An estimate set in the Plan page's preview goes in the organization's one queue with the board's
 // moves and the Plan page's placements, shows at once on every board and plan through the
@@ -466,5 +472,93 @@ describe("a failed estimate", () => {
     const shown = client.views().plans.get("default")
     expect(listsOf(shown).backlog).toEqual(["api#1", "api#3"])
     expect(pointsOf(shown)).toMatchObject({ "api#3": 5 })
+  })
+})
+
+describe("an estimate another member saved while the page read the board and the plan", () => {
+  const boardPage = { kind: "board", board: "default" } as const
+  const planPage = { kind: "plan", board: "default" } as const
+  const pointsOf = (cards: ReadonlyArray<{ readonly key: string; readonly plan: unknown }>) =>
+    (cards.find((card) => card.key === "acme/api#2")?.plan as { points: number | null } | null)
+      ?.points
+  /**
+   * Ada's client of a session in which api#2 is in a sprint, with `hold` deciding which of its
+   * requests wait for `release` before they reach the worker, and `grace`, who estimates api#2 at
+   * 5 points.
+   */
+  const reading = async (hold: (path: string) => boolean) => {
+    const { post, forgejo, cookies } = await planSession()
+    const sprint = await addSprint(post)
+    expect((await post("/api/plan/place", sprintPlacement("api", 2, sprint.id))).status).toBe(200)
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const sent = deferred()
+    const release = deferred()
+    const planRead = deferred()
+    const client = orgClient(async (path, init) => {
+      if (hold(path)) {
+        sent.resolve()
+        await release.promise
+      }
+      const response = await worker(path, init)
+      if (path.startsWith("/api/plan?")) planRead.resolve()
+      return response
+    }, cookies.ada)
+    const grace = async () =>
+      expect(
+        (
+          await post(
+            "/api/plan/points",
+            { org: "acme", repo: "api", number: 2, repoId: PLAN_REPO_IDS.api, points: 5 },
+            cookies.grace,
+          )
+        ).status,
+      ).toBe(200)
+    return {
+      client,
+      sent: sent.promise,
+      release: release.resolve,
+      planRead: planRead.promise,
+      grace,
+    }
+  }
+  const settlesOnFive = (client: OrgClient) => {
+    const views = client.views()
+    expect(client.reading()).toEqual([])
+    expect(pointsOf(views.boards.get("default")?.cards ?? [])).toBe(5)
+    expect(pointsOf(views.plans.get("default")?.items ?? [])).toBe(5)
+  }
+
+  it("shows it on both once the board's read, sent first, reached the server after it", async () => {
+    const { client, sent, release, planRead, grace } = await reading((path) =>
+      path.startsWith("/api/board?"),
+    )
+    const board = client.open(boardPage)
+    await sent
+    client.close(boardPage)
+    // The plan's read reaches the server first and answers no points.
+    const plan = client.open(planPage)
+    await planRead
+    try {
+      await grace()
+    } finally {
+      release()
+    }
+    await Promise.all([board, plan])
+    await client.land(planPage)
+    await client.land(boardPage)
+    settlesOnFive(client)
+    client.close(planPage)
+  })
+
+  it("shows it on both once the plan's read, which reached the server first, landed last", async () => {
+    const { client, grace } = await reading(() => false)
+    await client.open(planPage)
+    await grace()
+    await client.open(boardPage)
+    await client.land(boardPage)
+    await client.land(planPage)
+    settlesOnFive(client)
+    client.close(planPage)
+    client.close(boardPage)
   })
 })

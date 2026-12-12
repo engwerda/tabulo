@@ -323,6 +323,7 @@ const placedItemPlan = (
     ...listMoved(planList(moved.plan), toSprint),
     points: moved.plan?.points ?? null,
     epic: moved.plan?.epic ?? null,
+    revision: (moved.plan?.revision ?? 0) + 1,
   }
 }
 

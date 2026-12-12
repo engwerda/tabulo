@@ -77,6 +77,7 @@ const planned = (rank: string, rest: Partial<CardPlan> = {}): CardPlan => ({
   points: null,
   epic: null,
   listChanges: rest.sprint === undefined || rest.sprint === null ? 0 : 1,
+  revision: 1,
   ...rest,
 })
 
@@ -359,6 +360,7 @@ describe("a placement on its way", () => {
       points: null,
       epic: null,
       listChanges: 0,
+      revision: 1,
     })
   })
 
@@ -379,7 +381,9 @@ describe("a placement on its way", () => {
   it("ranks a New issue after every other without neighbours, and keeps a planned one's rank", () => {
     const placed = applyPlace(backlog, place(6, null, null))
     expect(backlogOf(placed)).toEqual([1, 2, 3, 6])
-    expect(applyPlace(backlog, place(2, null, null))).toEqual(backlog)
+    const kept = applyPlace(backlog, place(2, null, null))
+    expect(backlogOf(kept)).toEqual(backlogOf(backlog))
+    expect(rankOf(kept, 2)).toBe(rankOf(backlog, 2))
   })
 
   it("ranks after the last issue of the backlog when the drop has no issue below", () => {
@@ -1554,7 +1558,14 @@ describe("sprintFailedNotice", () => {
         key: `acme/api#${i + 1}`,
         repoId: testRepoId("api"),
         number: i + 1,
-        plan: { rank: `a${i}`, sprint: null, points: null, epic: null, listChanges: 2 },
+        plan: {
+          rank: `a${i}`,
+          sprint: null,
+          points: null,
+          epic: null,
+          listChanges: 2,
+          revision: 1,
+        },
       })),
     })
     expect(sprintDeletedNotice(deletion, "Empty", returned(0))).toEqual({

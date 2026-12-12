@@ -42,16 +42,17 @@ beforeEach(async () => {
 })
 
 describe("the plan tables", () => {
-  it("start a plan written without a count of list changes at none", async () => {
+  it("start a plan written without a count of list changes or a revision at none and 1", async () => {
     await env.DB.prepare(
       `INSERT INTO issue_plans (org, repo_id, number, rank, updated_at, updated_by)
        VALUES ('acme', 11, 46, 'a0', 0, 'ada')`,
     ).run()
 
     const row = await env.DB.prepare(
-      "SELECT list_changes FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 46",
+      `SELECT list_changes, revision FROM issue_plans
+       WHERE org = 'acme' AND repo_id = 11 AND number = 46`,
     ).first()
-    expect(row).toEqual({ list_changes: 0 })
+    expect(row).toEqual({ list_changes: 0, revision: 1 })
   })
 
   it("store a valid epic, a planned, active, and closed sprint, and a plan", async () => {
@@ -141,6 +142,12 @@ describe("the plan tables", () => {
       refused: `a count of list changes of ${count}`,
       sql: `INSERT INTO issue_plans (org, repo_id, number, rank, list_changes, updated_at, updated_by)
             VALUES ('acme', 11, 45, 'a0', ${count}, 0, 'ada')`,
+      error: /constraint failed/,
+    })),
+    ...[0, 2.5, "'x'", "NULL"].map((revision) => ({
+      refused: `a revision of ${revision}`,
+      sql: `INSERT INTO issue_plans (org, repo_id, number, rank, revision, updated_at, updated_by)
+            VALUES ('acme', 11, 45, 'a0', ${revision}, 0, 'ada')`,
       error: /constraint failed/,
     })),
     {

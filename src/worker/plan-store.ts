@@ -37,6 +37,8 @@ export type StoredPlan = {
    * the issue away and back, and the count does not.
    */
   readonly listChanges: number
+  /** How many times the plan was written, from 1: every statement that writes it adds one. */
+  readonly revision: number
 }
 
 /**
@@ -98,7 +100,7 @@ export type RankSeek = { readonly above: RankedIssue } | { readonly below: Ranke
 // The single copy of the plan SQL, by the name of its file in docs/planning/sql/statements/.
 // test/plan-sql.test.ts holds each one to its file, and test/plan-queries.test.ts to its query plan.
 export const PLAN_SQL = {
-  "read-plans": `SELECT repo_id, number, rank, points, sprint_id, epic_id, list_changes
+  "read-plans": `SELECT repo_id, number, rank, points, sprint_id, epic_id, list_changes, revision
 FROM issue_plans
 WHERE org = ?1 AND repo_id = ?2 AND number IN (?3, ?4, ?5);`,
   "read-sprint-states": `SELECT sprints.id, sprints.board_id, sprints.state
@@ -127,6 +129,7 @@ WHERE (EXISTS (SELECT 1 FROM issue_plans WHERE org = ?1 AND repo_id = ?2 AND num
 ON CONFLICT (org, repo_id, number) DO UPDATE SET rank = excluded.rank,
   sprint_id = excluded.sprint_id,
   list_changes = issue_plans.list_changes + (issue_plans.sprint_id IS NOT excluded.sprint_id),
+  revision = issue_plans.revision + 1,
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
 WHERE EXISTS (SELECT 1 FROM json_each(?6) AS seen
               WHERE json_extract(seen.value, '$[0]') = issue_plans.list_changes
@@ -136,7 +139,7 @@ WHERE EXISTS (SELECT 1 FROM json_each(?6) AS seen
                                      WHERE sprints.org = issue_plans.org
                                        AND sprints.id = issue_plans.sprint_id
                                        AND sprints.state = 'closed'))))
-RETURNING rank, sprint_id, points, epic_id, list_changes;`,
+RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
   "plan-place-refusal": `SELECT (SELECT state FROM sprints WHERE org = ?1 AND id = ?5) AS state,
   (SELECT count(*) FROM issue_plans
    WHERE org = ?1 AND sprint_id = ?5 AND NOT (repo_id = ?2 AND number = ?3)) AS others;`,
@@ -145,11 +148,13 @@ RETURNING rank, sprint_id, points, epic_id, list_changes;`,
 SELECT ?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6, ?7
 WHERE ?5 IS NOT NULL
 ON CONFLICT (org, repo_id, number) DO UPDATE SET points = excluded.points,
+  revision = issue_plans.revision + 1,
   updated_at = excluded.updated_at, updated_by = excluded.updated_by
-RETURNING rank, sprint_id, points, epic_id, list_changes;`,
-  "plan-points-clear": `UPDATE issue_plans SET points = NULL, updated_at = ?4, updated_by = ?5
+RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
+  "plan-points-clear": `UPDATE issue_plans SET points = NULL, revision = revision + 1, updated_at = ?4,
+  updated_by = ?5
 WHERE org = ?1 AND repo_id = ?2 AND number = ?3
-RETURNING rank, sprint_id, points, epic_id, list_changes;`,
+RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
   "read-open-sprints": `SELECT id, board_id, name, starts_on, ends_on, state, version FROM sprints
 WHERE org = ?1 AND board_id = ?2 AND state IN ('planned', 'active')
 ORDER BY state = 'planned', starts_on, id;`,
@@ -173,14 +178,14 @@ WHERE org = ?1 AND id = ?2 AND version = ?5 AND state = 'planned'
                   WHERE active.org = sprints.org AND active.board_id = sprints.board_id
                     AND active.state = 'active')
 RETURNING id, board_id, name, starts_on, ends_on, state, version;`,
-  "sprint-delete-1": `UPDATE issue_plans SET sprint_id = NULL, list_changes = list_changes + 1, updated_at = ?3,
-  updated_by = ?4
+  "sprint-delete-1": `UPDATE issue_plans SET sprint_id = NULL, list_changes = list_changes + 1,
+  revision = revision + 1, updated_at = ?3, updated_by = ?4
 WHERE org = ?1
   AND (repo_id, number) IN (SELECT repo_id, number FROM issue_plans
                             WHERE org = ?1 AND sprint_id = ?2)
   AND EXISTS (SELECT 1 FROM sprints
               WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed')
-RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes;`,
+RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes, revision;`,
   "sprint-delete-2": `DELETE FROM sprints WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed';`,
 } as const
 
@@ -307,6 +312,7 @@ const PlanRow = Schema.Struct({
   points: Points,
   sprint_id: SprintRef,
   list_changes: Schema.Int,
+  revision: Schema.Int,
 })
 
 const SprintStateRow = Schema.Struct({
@@ -354,6 +360,7 @@ const PlacedRow = Schema.Struct({
   sprint_id: SprintRef,
   points: Points,
   list_changes: Schema.Int,
+  revision: Schema.Int,
 })
 
 /** The plan a write's RETURNING row names. */
@@ -364,6 +371,7 @@ const toStoredPlan = (row: unknown): StoredPlan => {
     sprint: placed.sprint_id,
     points: placed.points,
     listChanges: placed.list_changes,
+    revision: placed.revision,
   }
 }
 
@@ -536,6 +544,7 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
               sprint: row.sprint_id !== null && open.has(row.sprint_id) ? row.sprint_id : null,
               points: row.points,
               listChanges: row.list_changes,
+              revision: row.revision,
             },
           ]),
         )

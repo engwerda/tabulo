@@ -143,8 +143,8 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
 }
 
 /**
- * Changes a cached board or plan without changing when its read was sent, which says whose plans
- * are newest when two caches disagree (`project`). Nothing when it is not cached.
+ * Changes a cached board or plan without changing when its read was sent, which says whose
+ * Forgejo facts are newest when two caches disagree (`project`). Nothing when it is not cached.
  */
 export const editCached = <A>(
   queryClient: QueryClient,
@@ -273,8 +273,8 @@ export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprin
  * plan it answered, as the server did, one a cache has as New among them, but not on a cached card
  * of the key that is another issue (`sameIssue`); a plan lists its closed ones no more. An issue it
  * does not name stays as cached until a read shows where it is (`sprintWrites` reads again when a
- * cache has one in the sprint), and so does one a cache counts as many list changes of or more,
- * which a read made after the deletion has.
+ * cache has one in the sprint), and so does one a cache has no earlier plan of (`laterPlan`), as a
+ * read made after the deletion has.
  */
 export const storeSprintDeleted = (
   queryClient: QueryClient,
@@ -285,9 +285,7 @@ export const storeSprintDeleted = (
   const answers = new Map(answered.map((each) => [each.key, each]))
   const returned = (card: BoardCard): BoardCard => {
     const answer = answers.get(card.key)
-    return answer === undefined ||
-      !sameIssue(card, answer) ||
-      (card.plan !== null && card.plan.listChanges >= answer.plan.listChanges)
+    return answer === undefined || !sameIssue(card, answer) || !laterPlan(answer.plan, card.plan)
       ? card
       : { ...card, plan: answer.plan }
   }
@@ -331,10 +329,10 @@ const readAgainInFlight = (queryClient: QueryClient, org: string) => {
 
 /**
  * The organization's cached boards, plans, and saved settings as the server answered them, and
- * when: a board or plan by when its read was sent (`sentAtOf`), since a read sent later says what
- * the server had later whichever lands first, and saved settings, or a read the page did not date,
- * by when the answer landed. A board that answered 404 keeps its last answer in the cache, which
- * nothing may act on.
+ * when: a board or plan by when its read was sent (`sentAtOf`), the page's best guess at which read
+ * the server answered later, whichever lands first, and saved settings, or a read the page did not
+ * date, by when the answer landed. A board that answered 404 keeps its last answer in the cache,
+ * which nothing may act on.
  */
 export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
   const boards = new Map<string, Read<Board>>()

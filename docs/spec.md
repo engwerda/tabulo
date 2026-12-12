@@ -235,13 +235,17 @@ the board.
     when the member made it, so a wrong picture lasts only until the next read, or the server
     refuses the write.
   - **Newest reads.** Every board and plan shows an issue as the newest read of it has it, also
-    one that another page made: its column, its labels, whether it is open, and its place in the
-    order. A read is as new as when the page sent it, not when its answer landed: a read sent later
-    says what the server had later, and answers may land in another order. When a newer read leaves
-    out an issue that it would show where the other pages have it, someone moved or closed it, and
-    it shows on no board or plan until a read shows where it went. An older read that lands last
-    hides nothing a newer one lists, so once every read has landed and no write waits, the page
-    shows what the server has.
+    one that another page made: its column, its labels, and whether it is open. Reads are ordered
+    by when the page sent them, not when their answers landed, which may be in another order. A
+    read sent later may still reach the server first, which the page cannot see, so that order is
+    the page's best guess, and decides only what Forgejo says of an issue and which reads leave it
+    out. Its plan, its list, its place in the order, and its estimate, is the one of the highest
+    revision any read has: the server counts one for every write of a plan, so the plan of the
+    higher revision is newer, whichever read reached the server first. When a newer read leaves out
+    an issue that it would show where the other pages have it, someone moved or closed it, and it
+    shows on no board or plan until a read shows where it went. An older read that lands last hides
+    nothing a newer one lists, so once every read has landed and no write waits, the page shows
+    each plan as the server has it.
   - **Newest settings.** A board and its plan show by the newest settings of the board that the page
     has read, on the board or on the Plan page: its repositories, its columns, and those it hides,
     also for a card of a repository that only a newer read could read, once its move is saved. Of
@@ -820,9 +824,9 @@ the drop shows beside it as the page knew it, and the issue itself shows as thos
 nowhere when none lists it. A newer read of the drop's board under the settings the page showed then
 that no longer names the issue's repository says the member can no longer read it, so the drop shows
 nowhere. These rules decide only what the page shows while a drop waits, never what a later
-placement of its issue names. Reads may land in another order than they were made, so the page shows
-each issue's plan as the read with the most list changes of it has it, the newest read on a tie, and
-an answer the page stores never replaces a plan with one of fewer list changes. Once a write fails,
+placement of its issue names. Reads may reach the server and land in another order than they were
+made, so the page shows each issue's plan as the read of its highest revision has it, and an answer
+the page stores never replaces a plan with one of a lower revision. Once a write fails,
 the page shows the placements of its issue made on top of it from where the issue is.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
