@@ -1,14 +1,13 @@
-import { useQuery } from "@tanstack/react-query"
+import type { UseQueryResult } from "@tanstack/react-query"
 import { useId } from "react"
-import { MAX_SPRINT_HISTORY } from "../../shared/api.ts"
-import { fetchSprints } from "../api.ts"
+import { type BoardSprintList, MAX_SPRINT_HISTORY } from "../../shared/api.ts"
 import { ChartCard } from "../charts/ChartCard.tsx"
 import { StackedColumns } from "../charts/columns.tsx"
 import { DataTable } from "../charts/DataTable.tsx"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ClockIcon } from "../ui/icons.tsx"
 import { cardClass } from "../ui/primitives.tsx"
-import { dayRange, historyQueryKey, pointsLabel, velocity } from "./plan-view.ts"
+import { dayRange, pointsLabel, velocity } from "./plan-view.ts"
 
 const muted = "text-zinc-500 dark:text-zinc-400"
 
@@ -25,23 +24,17 @@ const axisLabel = (name: string) => (name.length > 12 ? `${name.slice(0, 11)}…
 /**
  * The board's closed sprints: the points each finished, oldest first, with their mean (its
  * velocity), and each sprint's days and totals, latest first. The totals are those frozen when the
- * sprint closed. It reads the board's history on its own (`historyQueryKey`), which a saved close
- * or deletion reads again.
+ * sprint closed. The page reads the board's history (`historyQueryKey`, `useSprintWrites`), and a
+ * saved close or deletion reads it again.
  */
 export const SprintHistory = ({
-  org,
-  board,
+  history,
   today,
 }: {
-  org: string
-  board: string
+  history: UseQueryResult<BoardSprintList>
   /** The browser's date, by which a sprint's days leave out the year of this one. */
   today: string
 }) => {
-  const history = useQuery({
-    queryKey: historyQueryKey(org, board),
-    queryFn: () => fetchSprints(org, board),
-  })
   const descriptionId = useId()
   const closed = history.data?.closed
   const { sprints, mean } = velocity(closed ?? [])

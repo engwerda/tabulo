@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type UseQueryResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState } from "react"
-import type { CloseSprintResult, Sprint, SprintDeleted } from "../../shared/api.ts"
+import type { BoardSprintList, CloseSprintResult, Sprint, SprintDeleted } from "../../shared/api.ts"
 import {
   closeSprint,
   createSprint,
@@ -182,6 +182,8 @@ export const useSprintWrites = (
   /** The sprints with a write on its way, which take no other until it ends. */
   readonly saving: ReadonlySet<number>
   readonly dialogs: ReactNode
+  /** The board's sprint history, which History shows. */
+  readonly history: UseQueryResult<BoardSprintList>
 } => {
   const queryClient = useQueryClient()
   const toast = useToast()
@@ -487,5 +489,6 @@ export const useSprintWrites = (
       changing.flatMap((change) => (change._tag === "Sprint" ? [change.write.sprint] : [])),
     ),
     dialogs,
+    history,
   }
 }
