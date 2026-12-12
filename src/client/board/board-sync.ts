@@ -36,7 +36,14 @@ import {
   laterPlan,
   sameIssue,
 } from "../../shared/api.ts"
-import { failedRequestAs, isNotFound, keepReadTimes, RequestFailed, readTimesOf } from "../api.ts"
+import {
+  failedRequestAs,
+  isNotFound,
+  keepReadTimes,
+  RequestFailed,
+  readClock,
+  readTimesOf,
+} from "../api.ts"
 import {
   compareSprints,
   everyPlanQueryKey,
@@ -56,6 +63,7 @@ import {
   everyBoardOnly,
   everyBoardQueryKey,
   moveMutationKey,
+  orgKey,
   replaceCard,
   savedBoardQueryKey,
   settingsMutationKey,
@@ -158,7 +166,7 @@ const learnPlans = (
 ) => {
   const orgs = newestPlans.get(queryClient)
   if (orgs === undefined) return
-  const name = org.toLowerCase()
+  const name = orgKey(org)
   const kept = orgs.get(name) ?? new Map<string, CardPlan>()
   let learnt: Map<string, CardPlan> | undefined
   for (const answer of answered) {
@@ -177,7 +185,7 @@ const NO_PLANS: ReadonlyMap<string, CardPlan> = new Map()
 
 /** The newest plan the server answered of each issue of `org` this session (`keepNewestPlans`). */
 const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, CardPlan> =>
-  newestPlans.get(queryClient)?.get(org.toLowerCase()) ?? NO_PLANS
+  newestPlans.get(queryClient)?.get(orgKey(org)) ?? NO_PLANS
 
 /**
  * Keeps, for the session, the newest plan the server answered of each issue of every organization,
@@ -415,6 +423,21 @@ export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprin
 }
 
 /**
+ * By query client and sprint id, when `storeSprintEnded` took a sprint off the cached plans, on the
+ * clock that dates reads. Its edit keeps each plan's read times (`editCached`), so only this says
+ * since when a plan without the sprint shows it ended (`sprintTakenOffAt`).
+ */
+const sprintsTakenOff = new WeakMap<QueryClient, Map<number, number>>()
+
+/**
+ * When the answer to a deletion or close of `sprint`, or reads that decided one whose answer was
+ * lost, took it off the cached plans (`storeSprintEnded`), on the clock that dates reads; undefined
+ * when nothing did.
+ */
+export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
+  sprintsTakenOff.get(queryClient)?.get(sprint)
+
+/**
  * Takes a sprint the server deleted or closed (`ended`) off every cached plan of the organization,
  * and puts the issues the answer names (`movedBy`) where it moved them on every cached plan and
  * board with the plan it answered, as the server did, one a cache has as New among them, but not
@@ -435,6 +458,8 @@ export const storeSprintEnded = (
   answer: SprintEnded | undefined,
 ) => {
   const { sprint } = ended
+  const takenOff = sprintsTakenOff.get(queryClient) ?? new Map<number, number>()
+  sprintsTakenOff.set(queryClient, takenOff.set(sprint, readClock()))
   const answered = answer === undefined ? [] : movedBy(answer)
   learnPlans(queryClient, org, answered)
   const rollover = ended._tag === "SprintClose" ? ended.rollover : null

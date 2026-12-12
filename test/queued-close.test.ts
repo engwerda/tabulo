@@ -15,6 +15,7 @@ import {
   sprintEndedNotice,
   sprintFailedNotice,
 } from "../src/client/plan/plan-view.ts"
+import { sprintEndNow } from "../src/client/plan/sprint-ends.ts"
 import {
   type BoardSprintList,
   MAX_SPRINT_HISTORY,
@@ -476,6 +477,63 @@ describe("a deletion or close whose answer was lost", () => {
     expect(client.lostEnds()).toEqual([])
     await client.landAll()
     expect(client.endsTold()).toEqual([])
+  })
+
+  it.each([
+    ["spells the organization otherwise", "Acme"],
+    ["spells it alike", "acme"],
+  ])(
+    "lets a deletion whose answer was lost go, saying nothing, once the member's close of the sprint is saved from an address that %s",
+    async (_, first) => {
+      const { client, active } = await closing()
+      // On /plan/<first>, the member's deletion of Sprint 1 never reaches the server.
+      await client.openPlanPage("default", first)
+      await client.landAll()
+      const deletion = client.changeSprint("default", active.id, "SprintDelete", first)
+      await client.failAtGateway()
+      await client.landAll()
+      expect(client.lostEnds()).toEqual([deletion])
+
+      // On /plan/acme, from the organization picker, the plan reads itself, then History.
+      client.leavePlanPage("default")
+      await client.openPlanPage("default", "acme")
+      await client.landAll()
+      for (const kind of ["plan", "history"] as const) {
+        await client.refresh({ kind, board: "default" })
+        await client.land({ kind, board: "default" })
+      }
+      // The member closes Sprint 1 and leaves before the answer comes.
+      client.changeSprint("default", active.id, { rollover: null }, "acme")
+      client.leavePlanPage("default")
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect(client.lostEnds()).toEqual([])
+
+      // Back on /plan/<first>, which shows the plan and History as cached before they read again.
+      await client.openPlanPage("default", first)
+      await client.landAll()
+      expect(client.endsTold()).toEqual([])
+      expect(client.lostEnds()).toEqual([])
+    },
+  )
+
+  it("takes a plan a store took the sprint off for a read of it then, so a history read before it tells nothing", async () => {
+    const { client, active, next } = await closing()
+    await client.readHistory("default")
+    expect(sprintEndNow(client.queryClient, "acme", "default", active.id)).toBe("open")
+
+    // The member's close is saved; its answer takes Sprint 1 off the plan, which keeps its read.
+    client.changeSprint("default", active.id, { rollover: next.id })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(
+      client
+        .views()
+        .plans.get("default")
+        ?.sprints.map((sprint) => sprint.id),
+    ).toEqual([next.id])
+
+    expect(sprintEndNow(client.queryClient, "acme", "default", active.id)).toBe("unread")
+    await client.readHistory("default")
+    expect(sprintEndNow(client.queryClient, "acme", "default", active.id)).toBe("closed")
   })
 })
 

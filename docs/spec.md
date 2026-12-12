@@ -836,18 +836,20 @@ once a later read of the plan shows it so. A deletion or close that failed so sa
 not confirm it, and that the plan no longer shows the sprint once it reloads if it was; it promises
 nothing of History. A plan lists no closed sprint, and neither a deletion nor a close is ever
 undone, so once a read of the plan lists the sprint no more, a read of the board's history sent
-after that plan read's answer came decides how it ended, and the page reads it again when the one
-it has was sent before. When that history lists the sprint, it was closed; when it lists fewer than
-its 12 sprints, so every closed one, it was deleted. The notice then goes, and the page says
+after that plan read's answer came decides how it ended, and the page reads it again when the one it
+has was sent before. A plan that the answer of a deletion or close took the sprint off counts as
+read when that answer came. When that history lists the sprint, it was closed; when it lists fewer
+than its 12 sprints, so every closed one, it was deleted. The notice then goes, and the page says
 "Deleted Sprint 1" or "Closed Sprint 1" when the sprint ended as the write would end it, or that the
 write was not saved: "Could not delete Sprint 1. It was closed meanwhile, so History lists it." or
 "Could not close Sprint 1. It was deleted meanwhile." When that history lists 12 sprints without it,
 the sprint may be closed among older ones, and the page says only "Sprint 1 is no longer open. This
 page cannot tell whether it was deleted or closed: History lists only the board's 12 latest closed
 sprints." When the reads before the next write already decide it, the page says so in place of the
-notice. A later write of the member's to the sprint that the server saves shows that the deletion or
-close was not, since the server refuses every write to a deleted or closed sprint; the notice then
-goes, and the page says nothing more of it. An add that failed so says
+notice. A later write of the member's to the sprint that the server saves, from an address that
+spells the organization in any case, shows that the deletion or close was not, since the server
+refuses every write to a deleted or closed sprint; the notice then goes, and the page says nothing
+more of it. An add that failed so says
 it could not be confirmed: the plan reads again and shows the sprint if it was saved, and the member
 adds it again if not. The notice goes away once a read of the plan lists a sprint with that name and
 those days that the page did not know when the member added it, since another sprint may have them,

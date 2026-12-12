@@ -151,7 +151,8 @@ export type ReadTimes = { readonly sentAt: number; readonly landedAt: number }
 // made again is dated by the fetch whose answer the page keeps.
 const readTimes = new WeakMap<object, ReadTimes>()
 let lastTick = 0
-const tick = () => {
+/** Now on the clock that dates reads (`ReadTimes`), later than every time it gave before. */
+export const readClock = () => {
   lastTick = Math.max(Date.now(), lastTick + 0.001)
   return lastTick
 }
@@ -160,9 +161,9 @@ const tick = () => {
  * `read`'s answer, which keeps when it was sent, later than every read sent before it, and came.
  */
 export const sentRead = async <A extends object>(read: () => Promise<A>): Promise<A> => {
-  const sentAt = tick()
+  const sentAt = readClock()
   const answer = await read()
-  readTimes.set(answer, { sentAt, landedAt: tick() })
+  readTimes.set(answer, { sentAt, landedAt: readClock() })
   return answer
 }
 

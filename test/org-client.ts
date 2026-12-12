@@ -262,6 +262,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     queryClient.setQueryData(planQueryKey(org, board), read, { updatedAt: clock++ })
     return read
   }
+  const readHistory = async (board: string) => {
+    const read = await fetchHistory(org, board)
+    queryClient.setQueryData(historyQueryKey(org, board), read, { updatedAt: clock++ })
+    return read
+  }
 
   // Reads as the pages make them. Each read takes the worker's answer when it starts, then waits
   // for `land`; a read started again replaces the one it stopped.
@@ -311,9 +316,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * reconnecting refresh them. TanStack Query runs no refetch interval outside a browser
    * (`isServer`), so each read's interval runs on the fake timers here, as it would there. While it
    * is open, each read of either that lands may decide a deletion or close whose answer was lost
-   * (`lostSprintEnds`).
+   * (`lostSprintEnds`). The page's address may spell the organization otherwise (`spelling`).
    */
-  const openPlanPage = async (board: string) => {
+  const openPlanPage = async (board: string, spelling = org) => {
     queryClient.mount()
     const pageReads = () =>
       planPageReads(org, board, !writingBoards(queryClient, org), {
@@ -339,12 +344,19 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     }
     render()
     const rendered = queryClient.getMutationCache().subscribe(render)
-    const watched = lostEnds.watch(queryClient, org, board, tellEnded)
+    const watched = lostEnds.watch(queryClient, spelling, board, tellEnded)
     opened.set(`page:${board}`, () => {
       rendered()
       watched()
       for (const { interval } of observers) timeoutManager.clearInterval(interval as number)
     })
+  }
+  /** Leaves the Plan page of `board`, whose plan and history stay in the cache. */
+  const leavePlanPage = (board: string) => {
+    close({ kind: "plan", board })
+    close({ kind: "history", board })
+    opened.get(`page:${board}`)?.()
+    opened.delete(`page:${board}`)
   }
   /** Closes a board or plan, which stays in the cache as long as one that no page shows does. */
   const close = (view: ViewId) => {
@@ -782,18 +794,19 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   /**
    * A change of the sprint `id` as the plan of `board` shows it now, at the version it shows: a
    * rename or redate with `fields`, a close that rolls its unfinished issues over to `rollover`,
-   * otherwise a start or a delete.
+   * otherwise a start or a delete, from a page whose address spells the organization `spelling`.
    */
   const changeSprint = (
     board: string,
     id: number,
     change: "SprintStart" | "SprintDelete" | { readonly rollover: number | null } | SprintFields,
+    spelling = org,
   ): SprintWrite => {
     const shown = views()
       .plans.get(board)
       ?.sprints.find((sprint) => sprint.id === id)
     if (shown === undefined) throw new Error(`the plan of ${board} does not show sprint ${id}`)
-    const named = { org, board, sprint: id, version: shown.version }
+    const named = { org: spelling, board, sprint: id, version: shown.version }
     return enqueue(
       sprints,
       change === "SprintStart"
@@ -890,10 +903,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     queryClient,
     readBoard,
     readPlan,
+    readHistory,
     fetchBoard: (board: string) => fetchBoard(org, board),
     fetchPlan: (board: string) => fetchPlan(org, board),
     open,
     openPlanPage,
+    leavePlanPage,
     close,
     refresh,
     reading,

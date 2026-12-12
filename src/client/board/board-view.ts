@@ -7,9 +7,13 @@ import {
 } from "../../shared/card-order.ts"
 import { listedSince } from "../../shared/closed-window.ts"
 
-// Organization names compare without regard to case, and the board's own `org` is lowercased
-// while the address keeps the case it was typed in.
-export const everyBoardQueryKey = (org: string) => ["board", org.toLowerCase()] as const
+/**
+ * An organization as the client keys and compares it. Organization names compare without regard to
+ * case, and the board's own `org` is lowercased while the address keeps the case it was typed in.
+ */
+export const orgKey = (org: string) => org.toLowerCase()
+
+export const everyBoardQueryKey = (org: string) => ["board", orgKey(org)] as const
 
 export const boardQueryKey = (org: string, board: string) =>
   [...everyBoardQueryKey(org), board] as const
@@ -32,7 +36,7 @@ export const everyBoardOnly = (org: string) => ({
     queryKey.length === boardQueryKey(org, "").length,
 })
 
-export const boardWriteKey = (org: string) => ["board-write", org.toLowerCase()] as const
+export const boardWriteKey = (org: string) => ["board-write", orgKey(org)] as const
 
 export const moveMutationKey = (org: string) => [...boardWriteKey(org), "move"] as const
 

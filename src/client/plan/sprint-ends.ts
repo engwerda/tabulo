@@ -1,7 +1,8 @@
 import { matchQuery, type QueryClient, type QueryKey } from "@tanstack/react-query"
 import type { BoardSprintList, Plan } from "../../shared/api.ts"
 import { isNotFound, readTimesOf } from "../api.ts"
-import { storeSprintEnded, writingBoards } from "../board/board-sync.ts"
+import { sprintTakenOffAt, storeSprintEnded, writingBoards } from "../board/board-sync.ts"
+import { orgKey } from "../board/board-view.ts"
 import type { SprintEnd, SprintWrite } from "../board/writes.ts"
 import {
   historyQueryKey,
@@ -14,7 +15,8 @@ import {
  * What the cached reads of `board`'s plan and history show became of `sprint`, which a deletion or
  * close whose answer was lost named (`sprintEndAsRead`), each dated by its read (`readTimesOf`), or
  * by when it landed when the page did not date it; undefined while no plan of the board is cached,
- * or the board answered 404.
+ * or the board answered 404. A plan a store took the sprint off (`sprintTakenOffAt`) counts as
+ * read when it did, so only a history sent since tells how it ended.
  */
 export const sprintEndNow = (
   queryClient: QueryClient,
@@ -33,9 +35,13 @@ export const sprintEndNow = (
     }
   }
   const plan = dated<Plan>(planQueryKey(org, board))
-  return plan === undefined
-    ? undefined
-    : sprintEndAsRead(sprint, plan, dated<BoardSprintList>(historyQueryKey(org, board)))
+  if (plan === undefined) return undefined
+  const takenOff = sprintTakenOffAt(queryClient, sprint) ?? plan.landedAt
+  return sprintEndAsRead(
+    sprint,
+    { ...plan, landedAt: Math.max(plan.landedAt, takenOff) },
+    dated<BoardSprintList>(historyQueryKey(org, board)),
+  )
 }
 
 /** Says how reads decided `write`, a deletion or close whose answer was lost. */
@@ -75,7 +81,7 @@ export const lostSprintEnds = <N>(dismiss: (notice: N) => void) => {
    */
   const read = (queryClient: QueryClient, org: string, board: string, tell: Tell) => {
     const outcomes = waiting.flatMap((each) =>
-      each.write.org === org && each.write.board === board
+      orgKey(each.write.org) === orgKey(org) && each.write.board === board
         ? [{ ...each, outcome: sprintEndNow(queryClient, org, board, each.write.sprint) }]
         : [],
     )
@@ -122,7 +128,8 @@ export const lostSprintEnds = <N>(dismiss: (notice: N) => void) => {
     /** The server saved `write`: no deletion or close of its sprint that waits was saved. */
     saved: (write: SprintWrite) => {
       const before = waiting.filter(
-        (each) => each.write.org === write.org && each.write.sprint === write.sprint,
+        (each) =>
+          orgKey(each.write.org) === orgKey(write.org) && each.write.sprint === write.sprint,
       )
       waiting = waiting.filter((each) => !before.includes(each))
       for (const { notice } of before) dismiss(notice)
