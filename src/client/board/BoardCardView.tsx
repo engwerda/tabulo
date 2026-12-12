@@ -13,6 +13,7 @@ import {
 import type { BoardColumn } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { absoluteTime, shortAge } from "../format.ts"
+import { pointsLabel } from "../plan/plan-view.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import {
   ArchiveIcon,
@@ -282,7 +283,7 @@ const focusNeighbour = (link: HTMLElement, key: string) => {
 
 /**
  * The card's face, shared by the sortable card and the drag overlay: the issue's reference and
- * assignees, its title, then one quiet line of labels, milestone, comments, and age.
+ * assignees, its title, then one quiet line of labels, milestone, comments, estimate, and age.
  */
 const CardFace = ({
   card,
@@ -331,6 +332,15 @@ const CardFace = ({
               <CommentIcon className="size-3.5" />
               {card.comments}
               <span className="sr-only">{card.comments === 1 ? " comment" : " comments"}</span>
+            </span>
+          )}
+          {card.plan?.points != null && (
+            <span
+              title={pointsLabel(card.plan.points)}
+              className="inline-flex h-4.5 min-w-5 items-center justify-center rounded-md bg-zinc-100 px-1 text-2xs font-semibold text-zinc-600 tabular-nums ring-1 ring-zinc-200/80 ring-inset dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/70"
+            >
+              {card.plan.points}
+              <span className="sr-only">{card.plan.points === 1 ? " point" : " points"}</span>
             </span>
           )}
           <time

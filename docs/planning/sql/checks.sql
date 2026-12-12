@@ -444,6 +444,84 @@ INSERT INTO result SELECT 'P8 an issue of a full sprint can still move within it
   FROM issue_plans WHERE org = 'acme' AND repo_id = 12 AND number = 101
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
+-- P12, P7, P8: a new issue's first plan only inserts, so a plan saved meanwhile stays.
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 11
+.parameter set ?3 60
+.parameter set ?4 "'e0'"
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 1')"
+.parameter set ?6 4250
+.parameter set ?7 "'ada'"
+.output discard.tmp
+.read statements/plan-create.sql
+.output stdout
+INSERT INTO result SELECT 'P12 a new issue gets its first plan in an open sprint, at one change of list',
+  sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 1') AND rank = 'e0'
+  AND list_changes = 1 AND revision = 1
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 60
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?4 "'e1'"
+.parameter set ?5 NULL
+.output created-again.tmp
+.read statements/plan-create.sql
+.output refusal.tmp
+.read statements/plan-create-refusal.sql
+.output stdout
+INSERT INTO result SELECT 'P12 a new issue''s plan does not replace the plan it has, and answers no row',
+  (SELECT sprint_id = (SELECT id FROM sprints WHERE name = 'Sprint 1') AND rank = 'e0'
+     AND list_changes = 1 AND revision = 1
+   FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 60)
+  AND trim(readfile('created-again.tmp'), char(10)) = ''
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+INSERT INTO result SELECT 'P12 the refusal of a new issue''s plan reads the plan it has',
+  trim(readfile('refusal.tmp'), char(10))
+    = 'e0|' || (SELECT id FROM sprints WHERE name = 'Sprint 1') || '||1|1||0'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 61
+.output discard.tmp
+.read statements/plan-create.sql
+.output stdout
+INSERT INTO result SELECT 'P12 a new issue gets its first plan in the backlog, at no change of list',
+  sprint_id IS NULL AND rank = 'e1' AND list_changes = 0 AND revision = 1
+  FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 61
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 62
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 2 renamed')"
+.output discard.tmp
+.read statements/plan-create.sql
+.output refusal.tmp
+.read statements/plan-create-refusal.sql
+.output stdout
+INSERT INTO result SELECT 'P8 a new issue does not join a sprint with 200 issues',
+  (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 62) = 0
+  AND trim(readfile('refusal.tmp'), char(10)) = '|||||planned|200'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Old')"
+.output discard.tmp
+.read statements/plan-create.sql
+.output refusal.tmp
+.read statements/plan-create-refusal.sql
+.output stdout
+INSERT INTO result SELECT 'P7 a new issue does not join a closed sprint',
+  (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 62) = 0
+  AND trim(readfile('refusal.tmp'), char(10)) = '|||||closed|'
+    || (SELECT count(*) FROM issue_plans
+        WHERE sprint_id = (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Old'))
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?5 "(SELECT id FROM sprints WHERE org = 'other' AND name = 'Other org')"
+.output discard.tmp
+.read statements/plan-create.sql
+.output refusal.tmp
+.read statements/plan-create-refusal.sql
+.output stdout
+INSERT INTO result SELECT 'P7 a new issue does not join a sprint of another organization',
+  (SELECT count(*) FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 62) = 0
+  AND trim(readfile('refusal.tmp'), char(10)) = '||||||0'
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- The later checks count the plans of Sprint 1 and the backlog as they had them.
+DELETE FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number IN (60, 61);
+
 -- P1, P4, P5: the primary key and the CHECKs.
 INSERT INTO issue_plans (org, repo_id, number, rank, updated_at, updated_by)
 VALUES ('acme', 11, 1, 'z0', 0, 'ada');
@@ -1367,10 +1445,10 @@ INSERT INTO result SELECT 'R plansOf answers no plan of another organization',
 .output sprint-states.tmp
 .read statements/read-sprint-states.sql
 .output stdout
-INSERT INTO result SELECT 'R sprintStates answers each named sprint of the organization once, with its board and state',
+INSERT INTO result SELECT 'R sprintStates answers each named sprint of the organization once, with its board, state, and name',
   trim(readfile('sprint-states.tmp'), char(10)) =
-    (SELECT id FROM sprints WHERE name = 'Sprint 3') || '|default|closed' || char(10)
-    || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|cap00001|planned'
+    (SELECT id FROM sprints WHERE name = 'Sprint 3') || '|default|closed|Sprint 3' || char(10)
+    || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|cap00001|planned|Cap 1'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1')"
 .output sprint.tmp

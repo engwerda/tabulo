@@ -7,7 +7,6 @@ import { SearchField } from "../ui/SearchField.tsx"
 import { LabelName } from "./BoardCardView.tsx"
 import {
   type BoardFilters,
-  FILTER_PARAMS,
   filterChoices,
   isFiltered,
   ME,
@@ -15,6 +14,7 @@ import {
   type ShownCard,
   toggled,
   withFilter,
+  withoutFilters,
 } from "./board-view.ts"
 
 type Choice = {
@@ -312,15 +312,7 @@ export const BoardFiltersBar = ({
         ),
       { replace: true },
     )
-  const clear = () =>
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        for (const param of Object.values(FILTER_PARAMS)) next.delete(param)
-        return next
-      },
-      { replace: true },
-    )
+  const clear = () => setParams((current) => withoutFilters(current), { replace: true })
   const mine = filters.assignee.includes(ME)
   const others = filters.assignee.filter((assignee) => assignee !== ME)
   const toggleMine = () => set("assignee", mine ? others : [ME, ...others])

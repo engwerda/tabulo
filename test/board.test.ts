@@ -1509,6 +1509,9 @@ describe("POST /api/board/issues", () => {
         readOnlyReason: null,
       },
       orderSaved: true,
+      planSaved: true,
+      sprintState: null,
+      activeSprint: null,
     })
     expect(created.card.plan).toEqual(await planFor("acme/api#4"))
     const ranks = (await planRows()).map((row) => String(row.rank)).sort()

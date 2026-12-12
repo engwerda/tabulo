@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { type Ended, namedLists, placedFrom } from "../src/client/board/placed-from.ts"
-import { placementOutcome, type SprintNow } from "../src/client/board/placement-outcome.ts"
+import {
+  placementOutcome,
+  retryWithheld,
+  type SprintNow,
+} from "../src/client/board/placement-outcome.ts"
 import {
   endedAs,
   madePlacement,
@@ -1026,6 +1030,29 @@ describe("placementFailedNotice", () => {
     }
   })
 
+  it("calls no sprint deleted or closed that the page never listed, and says the server's own refusal with its Retry", () => {
+    // The issue is in sprint 9, of another board, which no plan the page read lists; the member
+    // moves it into Sprint 2, which is full.
+    const fromElsewhere = placing(9, 2)
+    const told = noticeFor(
+      placementOutcome({ write: fromElsewhere, error: full }, queueWith()),
+      SPRINTS,
+      listed,
+    )
+    expect(told).toMatchObject({
+      detail:
+        "Sprint 2 is full: a sprint holds at most 200 issues. Move an issue out of Sprint 2, then Retry.",
+      retry: expect.objectContaining({ from: [stay(9, 1)], placement: fromElsewhere.placement }),
+    })
+    expect(told.detail).not.toContain("deleted or closed")
+    const { retry } = placementOutcome({ write: fromElsewhere, error: full }, queueWith())
+    if (retry === undefined) throw new Error("no Retry")
+    expect(retryWithheld(retry, listed)).toBeUndefined()
+    // Once the page listed a sprint, a plan that no longer lists it says it ended.
+    const listedThen = [...SPRINTS, { id: 9, name: "Elsewhere" }]
+    expect(retryWithheld({ ...retry, sprints: listedThen }, listed)).toBe("gone")
+  })
+
   it("says the member's deletion or close on its way of the sprint it would go into or out of, not that the sprint was deleted", () => {
     const deleting = "The sprint is being deleted, so Retry would change nothing."
     expect(notice(refused, undefined, SPRINTS, [2])).toEqual({
@@ -1216,6 +1243,7 @@ const readOf = (items: ReadonlyArray<PlanItem>, board = "default"): Plan => ({
   sprints: SPRINTS,
   items,
   unlisted: {},
+  otherSprints: [],
   failedRepos: [],
   closedSince: "2026-10-24T09:00:00.000Z",
 })

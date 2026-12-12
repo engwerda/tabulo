@@ -5,7 +5,7 @@ import { rankSections } from "../src/client/palette/rank.ts"
 const input = (overrides: Partial<BoardCommandsInput> = {}): BoardCommandsInput => ({
   filtersShown: true,
   cards: [],
-  filters: { assignee: [], milestone: null, label: [], text: "" },
+  filters: { assignee: [], milestone: null, label: [], text: "", sprint: null },
   newIssueColumn: "Todo",
   newIssue: () => {},
   toggleMine: () => {},
@@ -48,7 +48,9 @@ describe("the board's commands", () => {
   })
 
   it("lists Edit board and New board in the empty palette when every command is offered", () => {
-    const filtered = { filters: { assignee: [], milestone: null, label: ["Kind/Bug"], text: "" } }
+    const filtered = {
+      filters: { assignee: [], milestone: null, label: ["Kind/Bug"], text: "", sprint: null },
+    }
     expect(boardIds(filtered)).toHaveLength(10)
     expect(emptyPalette(filtered)).toEqual(
       expect.arrayContaining(["board:new-issue", "board:edit", "board:new"]),

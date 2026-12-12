@@ -53,6 +53,11 @@ export const UNPLANNED: InList = { sprint: null, listChanges: 0 }
 
 export type SprintState = "planned" | "active" | "closed"
 
+/** An open sprint as a plan read names it: its board, name, and state. */
+export type OpenSprint = Pick<SprintRecord, "id" | "board" | "name"> & {
+  readonly state: "planned" | "active"
+}
+
 /** A sprint of a board, as stored. */
 export type SprintRecord = {
   readonly id: SprintId
@@ -122,7 +127,7 @@ export const PLAN_SQL = {
   "read-plans": `SELECT repo_id, number, rank, points, sprint_id, epic_id, list_changes, revision
 FROM issue_plans
 WHERE org = ?1 AND repo_id = ?2 AND number IN (?3, ?4, ?5);`,
-  "read-sprint-states": `SELECT sprints.id, sprints.board_id, sprints.state
+  "read-sprint-states": `SELECT sprints.id, sprints.board_id, sprints.state, sprints.name
 FROM (SELECT DISTINCT value FROM json_each(?2)) AS named
 CROSS JOIN sprints ON sprints.id = named.value AND sprints.org = ?1;`,
   "read-last-rank": `SELECT rank FROM issue_plans WHERE org = ?1 ORDER BY rank DESC LIMIT 1;`,
@@ -162,6 +167,19 @@ RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
   "plan-place-refusal": `SELECT (SELECT state FROM sprints WHERE org = ?1 AND id = ?5) AS state,
   (SELECT count(*) FROM issue_plans
    WHERE org = ?1 AND sprint_id = ?5 AND NOT (repo_id = ?2 AND number = ?3)) AS others;`,
+  "plan-create": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, list_changes,
+  updated_at, updated_by)
+SELECT ?1, ?2, ?3, ?4, NULL, ?5, NULL, ?5 IS NOT NULL, ?6, ?7
+WHERE ?5 IS NULL OR (
+    EXISTS (SELECT 1 FROM sprints WHERE org = ?1 AND id = ?5 AND state <> 'closed')
+    AND (SELECT count(*) FROM issue_plans WHERE org = ?1 AND sprint_id = ?5) < 200)
+ON CONFLICT (org, repo_id, number) DO NOTHING
+RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
+  "plan-create-refusal": `SELECT plan.rank, plan.sprint_id, plan.points, plan.list_changes, plan.revision,
+  (SELECT state FROM sprints WHERE org = ?1 AND id = ?5) AS state,
+  (SELECT count(*) FROM issue_plans WHERE org = ?1 AND sprint_id = ?5) AS others
+FROM (SELECT 1) LEFT JOIN issue_plans AS plan
+  ON plan.org = ?1 AND plan.repo_id = ?2 AND plan.number = ?3;`,
   "plan-points": `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at,
   updated_by)
 SELECT ?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6, ?7
@@ -174,6 +192,8 @@ RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
   updated_by = ?5
 WHERE org = ?1 AND repo_id = ?2 AND number = ?3
 RETURNING rank, sprint_id, points, epic_id, list_changes, revision;`,
+  "read-active-sprint": `SELECT id, board_id, name, starts_on, ends_on, state, version FROM sprints
+WHERE org = ?1 AND board_id = ?2 AND state = 'active';`,
   "read-open-sprints": `SELECT id, board_id, name, starts_on, ends_on, state, version FROM sprints
 WHERE org = ?1 AND board_id = ?2 AND state IN ('planned', 'active')
 ORDER BY state = 'planned', starts_on, id;`,
@@ -295,6 +315,31 @@ export class PlanStore extends Context.Service<
       issues: ReadonlyArray<PlanIssue>,
     ) => Effect.Effect<ReadonlyMap<string, StoredPlan>>
     /**
+     * `plansOf` with each open sprint the plans name, by id, as the read that decides whether a
+     * plan is in one found it, so a plan names a sprint exactly when `sprints` has it.
+     */
+    readonly plansNaming: (
+      org: string,
+      issues: ReadonlyArray<PlanIssue>,
+    ) => Effect.Effect<{
+      readonly plans: ReadonlyMap<string, StoredPlan>
+      readonly sprints: ReadonlyMap<SprintId, OpenSprint>
+    }>
+    /**
+     * `plansOf` with the board's active sprint read in the same batch, so the plans and the sprint
+     * are of one moment: a plan that names the sprint is in it, and the sprint was active then.
+     */
+    readonly boardPlans: (
+      org: string,
+      board: BoardId,
+      issues: ReadonlyArray<PlanIssue>,
+    ) => Effect.Effect<{
+      readonly plans: ReadonlyMap<string, StoredPlan>
+      readonly active: SprintRecord | undefined
+    }>
+    /** The board's active sprint; undefined when it has none. */
+    readonly activeSprint: (org: string, board: BoardId) => Effect.Effect<SprintRecord | undefined>
+    /**
      * The nearest rank of another plan at or above, or at or below, the seek's issue, skipping
      * `moved`, or the organization's last rank. A rank equal to the seek's is a tie.
      */
@@ -394,6 +439,31 @@ export class PlanStore extends Context.Service<
       updatedBy: string,
     ) => Effect.Effect<StoredPlan, PlanChanged | SprintGone | SprintClosed | SprintFull>
     /**
+     * Gives an issue Tabulo just created on `board` its first plan, at `rank` in `to`, or the
+     * backlog for null, and answers it, `created`, with the state of `to` as the write's batch read
+     * it (`joined`), null for the backlog. An issue that has a plan by then keeps it, which it
+     * answers, not created. Either answer names the board's active sprint as the batch read it
+     * (`active`). SprintGone, SprintClosed, or SprintFull when `to` is gone, closed, or holds 200
+     * issues.
+     */
+    readonly create: (
+      org: string,
+      board: BoardId,
+      issue: PlanIssue,
+      placement: { readonly to: SprintId | null; readonly rank: string },
+      updatedBy: string,
+    ) => Effect.Effect<
+      (
+        | {
+            readonly plan: StoredPlan
+            readonly created: true
+            readonly joined: "planned" | "active" | null
+          }
+        | { readonly plan: StoredPlan; readonly created: false }
+      ) & { readonly active: SprintRecord | undefined },
+      PlanChanged | SprintGone | SprintClosed | SprintFull
+    >
+    /**
      * Stores the issue's estimate and answers its plan. An issue without a plan gets one, in the
      * backlog at `newRank`.
      */
@@ -431,13 +501,26 @@ const PlanRow = Schema.Struct({
 
 const SprintStateRow = Schema.Struct({
   id: SprintIdNumber,
+  board_id: BoardIdText,
   state: Schema.Literals(["planned", "active", "closed"]),
+  name: Schema.String,
 })
 
 const RankRow = Schema.Struct({ rank: Schema.String })
 
 /** Why a placement found no row, as plan-place-refusal reads it in the same batch. */
 const RefusalRow = Schema.Struct({
+  state: Schema.NullOr(Schema.Literals(["planned", "active", "closed"])),
+  others: Schema.Int,
+})
+
+/** Why a new issue's plan was not created, as plan-create-refusal reads it in the same batch. */
+const CreateRefusalRow = Schema.Struct({
+  rank: Schema.NullOr(Schema.String),
+  sprint_id: SprintRef,
+  points: Points,
+  list_changes: Schema.NullOr(Schema.Int),
+  revision: Schema.NullOr(Schema.Int),
   state: Schema.NullOr(Schema.Literals(["planned", "active", "closed"])),
   others: Schema.Int,
 })
@@ -518,18 +601,18 @@ const decode = <S extends Schema.Decoder<unknown>>(schema: S, rows: ReadonlyArra
 const query = <A>(run: () => Promise<A>) => Effect.promise(run)
 
 export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
-  /** The sprints among `ids` that are still planned or active. */
+  /** The sprints among `ids` that are still planned or active, by id. */
   const openSprintsAmong = (org: string, ids: ReadonlyArray<SprintId>) =>
     ids.length === 0
-      ? Effect.succeed(new Set<SprintId>())
+      ? Effect.succeed(new Map<SprintId, OpenSprint>())
       : query(() =>
           db.prepare(PLAN_SQL["read-sprint-states"]).bind(org, JSON.stringify(ids)).all(),
         ).pipe(
           Effect.map(
             ({ results }) =>
-              new Set(
-                decode(SprintStateRow, results).flatMap((row) =>
-                  row.state === "closed" ? [] : [row.id],
+              new Map(
+                decode(SprintStateRow, results).flatMap(({ id, board_id, state, name }) =>
+                  state === "closed" ? [] : [[id, { id, board: board_id, name, state }] as const],
                 ),
               ),
           ),
@@ -539,6 +622,59 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
     query(() => db.prepare(PLAN_SQL["read-sprint"]).bind(org, id).first()).pipe(
       Effect.map((row) => (row === null ? undefined : toSprintRecord(row))),
     )
+
+  /**
+   * The plans of `issues`, by `planKey`: one read-plans statement per repository and per 98 issues,
+   * all in one batch with `active`, a read-active-sprint statement, when given, then one row per
+   * distinct sprint the plans name besides the active one, which the batch read active. A plan whose
+   * sprint closed answers `sprint: null`; the others' sprints are `sprints`.
+   */
+  const plansRead = (org: string, issues: ReadonlyArray<PlanIssue>, active?: D1PreparedStatement) =>
+    Effect.gen(function* () {
+      const byRepo = new Map<RepoId, Set<number>>()
+      for (const { repoId, number } of issues) {
+        byRepo.set(repoId, (byRepo.get(repoId) ?? new Set()).add(number))
+      }
+      const statements = [...byRepo].flatMap(([repoId, repoNumbers]) => {
+        const numbers = [...repoNumbers]
+        return Array.from({ length: Math.ceil(numbers.length / NUMBERS_PER_READ) }, (_, chunk) => {
+          const part = numbers.slice(chunk * NUMBERS_PER_READ, (chunk + 1) * NUMBERS_PER_READ)
+          return db.prepare(readPlansSql(part.length)).bind(org, repoId, ...part)
+        })
+      })
+      const batch = active === undefined ? statements : [...statements, active]
+      const results = batch.length === 0 ? [] : yield* query(() => db.batch(batch))
+      const activeRow = active === undefined ? undefined : results.at(-1)?.results[0]
+      const sprint = activeRow === undefined ? undefined : toSprintRecord(activeRow)
+      const rows = results
+        .slice(0, statements.length)
+        .flatMap((result) => decode(PlanRow, result.results))
+      const named = [...new Set(rows.flatMap((row) => row.sprint_id ?? []))]
+      const open = yield* openSprintsAmong(
+        org,
+        named.filter((id) => id !== sprint?.id),
+      )
+      const plans = new Map(
+        rows.map((row) => [
+          planKey({ repoId: row.repo_id, number: row.number }),
+          {
+            rank: row.rank,
+            sprint:
+              row.sprint_id !== null && (open.has(row.sprint_id) || row.sprint_id === sprint?.id)
+                ? row.sprint_id
+                : null,
+            points: row.points,
+            listChanges: row.list_changes,
+            revision: row.revision,
+          } satisfies StoredPlan,
+        ]),
+      )
+      return {
+        plans: plans as ReadonlyMap<string, StoredPlan>,
+        active: sprint,
+        sprints: open as ReadonlyMap<SprintId, OpenSprint>,
+      }
+    })
 
   const sprintIssuesOf = (org: string, sprints: ReadonlyArray<SprintId>) =>
     sprints.length === 0
@@ -699,41 +835,18 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
         Effect.asVoid,
       ),
 
-    plansOf: (org, issues) =>
-      Effect.gen(function* () {
-        const byRepo = new Map<RepoId, Set<number>>()
-        for (const { repoId, number } of issues) {
-          byRepo.set(repoId, (byRepo.get(repoId) ?? new Set()).add(number))
-        }
-        const statements = [...byRepo].flatMap(([repoId, repoNumbers]) => {
-          const numbers = [...repoNumbers]
-          return Array.from(
-            { length: Math.ceil(numbers.length / NUMBERS_PER_READ) },
-            (_, chunk) => {
-              const part = numbers.slice(chunk * NUMBERS_PER_READ, (chunk + 1) * NUMBERS_PER_READ)
-              return db.prepare(readPlansSql(part.length)).bind(org, repoId, ...part)
-            },
-          )
-        })
-        if (statements.length === 0) return new Map<string, StoredPlan>()
-        const rows = (yield* query(() => db.batch(statements))).flatMap((result) =>
-          decode(PlanRow, result.results),
-        )
-        const named = [...new Set(rows.flatMap((row) => row.sprint_id ?? []))]
-        const open = yield* openSprintsAmong(org, named)
-        return new Map(
-          rows.map((row) => [
-            planKey({ repoId: row.repo_id, number: row.number }),
-            {
-              rank: row.rank,
-              sprint: row.sprint_id !== null && open.has(row.sprint_id) ? row.sprint_id : null,
-              points: row.points,
-              listChanges: row.list_changes,
-              revision: row.revision,
-            },
-          ]),
-        )
-      }),
+    plansOf: (org, issues) => Effect.map(plansRead(org, issues), ({ plans }) => plans),
+
+    plansNaming: (org, issues) =>
+      Effect.map(plansRead(org, issues), ({ plans, sprints }) => ({ plans, sprints })),
+
+    boardPlans: (org, board, issues) =>
+      plansRead(org, issues, db.prepare(PLAN_SQL["read-active-sprint"]).bind(org, board)),
+
+    activeSprint: (org, board) =>
+      query(() => db.prepare(PLAN_SQL["read-active-sprint"]).bind(org, board).first()).pipe(
+        Effect.map((row) => (row === null ? undefined : toSprintRecord(row))),
+      ),
 
     neighbourRank: (org, moved, seek) => {
       const around = (sql: string, { issue, rank }: RankedIssue) =>
@@ -775,6 +888,44 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
         if (row !== undefined) return toStoredPlan(row)
         if (placement.to === null) return yield* new PlanChanged()
         const why = Schema.decodeUnknownSync(RefusalRow)(refusal?.results[0])
+        if (why.state === null) return yield* new SprintGone()
+        if (why.state === "closed") return yield* new SprintClosed()
+        return yield* why.others >= MAX_SPRINT_ISSUES
+          ? new SprintFull({ message: SPRINT_FULL })
+          : new PlanChanged()
+      }),
+
+    create: (org, board, issue, { to, rank }, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const values = [org, issue.repoId, issue.number, rank, to, now, updatedBy]
+        // The statement only inserts. The read in the same batch sees the plan as the write did,
+        // so a plan someone saved meanwhile is the one answered, and tells a refused `to` apart.
+        const [written, refusal, activeRead] = yield* query(() =>
+          db.batch([
+            db.prepare(PLAN_SQL["plan-create"]).bind(...values),
+            db.prepare(PLAN_SQL["plan-create-refusal"]).bind(...values.slice(0, 5)),
+            db.prepare(PLAN_SQL["read-active-sprint"]).bind(org, board),
+          ]),
+        )
+        const [row] = written?.results ?? []
+        const why = Schema.decodeUnknownSync(CreateRefusalRow)(refusal?.results[0])
+        const [activeRow] = activeRead?.results ?? []
+        const active = activeRow === undefined ? undefined : toSprintRecord(activeRow)
+        if (row !== undefined) {
+          // The batch read `to` after the write took the issue into it, null for the backlog.
+          const joined = why.state === "planned" || why.state === "active" ? why.state : null
+          return { plan: toStoredPlan(row), created: true, joined, active } as const
+        }
+        if (why.rank !== null && why.list_changes !== null && why.revision !== null) {
+          const { rank, sprint_id, points, list_changes, revision } = why
+          return {
+            plan: { rank, sprint: sprint_id, points, listChanges: list_changes, revision },
+            created: false,
+            active,
+          } as const
+        }
+        if (to === null) return yield* new PlanChanged()
         if (why.state === null) return yield* new SprintGone()
         if (why.state === "closed") return yield* new SprintClosed()
         return yield* why.others >= MAX_SPRINT_ISSUES

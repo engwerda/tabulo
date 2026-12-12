@@ -6,18 +6,23 @@ import {
   afterCreateFailure,
   askComposer,
   composerTitles,
+  createdAsMade,
   createdDetail,
   createFailedNotice,
   discardTitle,
   dismissCreateFailure,
   editOnBoard,
   keepCreateFailure,
+  type SprintsNow,
   showingBoard,
   takeComposerRequest,
 } from "../src/client/board/composer.ts"
 import { madeCreate } from "../src/client/board/writes.ts"
 import type { Board, BoardColumn } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
+
+/** A board with no active sprint, on a page that shows the sprint's issues once it has one. */
+const NO_SPRINT: SprintsNow = { active: null, all: false, sprints: [] }
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const BLOCKED: BoardColumn = {
@@ -49,6 +54,9 @@ const boardShowing = (
   cards: [],
   failedRepos: [],
   closedSince: "2026-10-24T09:00:00.000Z",
+  sprint: null,
+  sprintSince: null,
+  sprintLimit: "2026-08-09T09:00:00.000Z",
 })
 
 const failedCreate = madeCreate(
@@ -304,15 +312,104 @@ describe("a created issue's notice", () => {
       readOnlyReason: null,
     },
     orderSaved,
+    planSaved: orderSaved,
+    sprintState: null,
+    activeSprint: null,
   })
 
   it("says where the issue is when Forgejo created it under its repository's new name", () => {
-    expect(createdDetail(created("acme/web#12", true), failedCreate)).toBe("Fix the login")
-    expect(createdDetail(created("acme/web#12", false), failedCreate)).toBe(
+    expect(createdDetail(created("acme/web#12", true), failedCreate, NO_SPRINT)).toBe(
+      "Fix the login",
+    )
+    expect(createdDetail(created("acme/web#12", false), failedCreate, NO_SPRINT)).toBe(
       "Its place at the top of the column was not saved, so it may show lower down.",
     )
-    expect(createdDetail(created("acme/site#12", false), failedCreate)).toBe(
+    expect(createdDetail(created("acme/site#12", false), failedCreate, NO_SPRINT)).toBe(
       "It is in acme/site, the repository's new name, which this board does not show.",
+    )
+  })
+
+  it("says a new issue made in a sprint went to the backlog when the sprint did not take it", () => {
+    const inSprint = { ...failedCreate, sprint: 7 }
+    const backlog = { ...created("acme/web#12", true), planSaved: false }
+    expect(createdAsMade(created("acme/web#12", true), inSprint)).toBe(true)
+    expect(createdAsMade(backlog, inSprint)).toBe(false)
+    expect(createdDetail(backlog, inSprint, NO_SPRINT)).toBe(
+      "It is in the backlog, since the sprint ended, was deleted, or filled up before it was created.",
+    )
+    expect(createdDetail(created("acme/web#12", false), inSprint, NO_SPRINT)).toBe(
+      "Its place at the top of the column and in the sprint was not saved, so it may show lower down or only under All issues.",
+    )
+    // Someone else's plan of the issue, saved while Forgejo created it, stays.
+    const theirs = created("acme/web#12", false)
+    const kept = {
+      ...theirs,
+      card: {
+        ...theirs.card,
+        plan: { rank: "a5", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
+      },
+    }
+    for (const write of [inSprint, failedCreate]) {
+      expect(createdAsMade(kept, write)).toBe(false)
+      expect(createdDetail(kept, write, NO_SPRINT)).toBe(
+        "Someone else planned it before its plan was saved, so it stays where they put it.",
+      )
+    }
+    // Without a sprint, the backlog is where it was made to go.
+    expect(createdAsMade(backlog, failedCreate)).toBe(true)
+  })
+
+  it("names the sprint a new issue joined when the board does not show it as active, by the state its answer read", () => {
+    const inSprint = { ...failedCreate, sprint: 7 }
+    const made = created("acme/web#12", true)
+    const card = {
+      ...made.card,
+      plan: { rank: "a5", sprint: 7, points: null, epic: null, listChanges: 1, revision: 1 },
+    }
+    const planned = { ...made, card, sprintState: "planned" as const }
+    const started = { ...made, card, sprintState: "active" as const }
+    const sprint4 = { id: 7, name: "Sprint 4" }
+    const sprint5 = { id: 8, name: "Sprint 5" }
+    expect(createdAsMade(planned, inSprint)).toBe(true)
+    expect(createdDetail(planned, inSprint, { active: 7, all: false, sprints: [sprint4] })).toBe(
+      "Fix the login",
+    )
+    expect(createdDetail(planned, inSprint, { active: null, all: false, sprints: [sprint4] })).toBe(
+      "It is in Sprint 4, which has not started.",
+    )
+    expect(
+      createdDetail(planned, inSprint, { active: 8, all: false, sprints: [sprint5, sprint4] }),
+    ).toBe("It is in Sprint 4, which has not started, so the board shows it only under All issues.")
+    expect(createdDetail(planned, inSprint, { active: 8, all: false, sprints: [sprint5] })).toBe(
+      "It is in a sprint that has not started, so the board shows it only under All issues.",
+    )
+    // Someone else started the sprint meanwhile: the cached plan's planned state is not its state.
+    expect(createdDetail(started, inSprint, { active: null, all: false, sprints: [sprint4] })).toBe(
+      "It is in Sprint 4.",
+    )
+    expect(createdDetail(started, inSprint, { active: 8, all: false, sprints: [sprint5] })).toBe(
+      "It is in the board's active sprint.",
+    )
+  })
+
+  it("says a new backlog issue is in the backlog while the board shows only the issues of the sprint its answer read active", () => {
+    const made = { ...created("acme/web#12", true), activeSprint: { id: 7, name: "Sprint 4" } }
+    const sprint4 = { id: 7, name: "Sprint 4" }
+    expect(createdAsMade(made, failedCreate)).toBe(true)
+    // A sprint started while the member typed, and the board shows its issues alone, though the
+    // page has not read the start yet.
+    for (const now of [NO_SPRINT, { active: 7, all: false, sprints: [sprint4] }]) {
+      expect(createdDetail(made, failedCreate, now)).toBe(
+        "It is in the backlog; the board now shows Sprint 4.",
+      )
+    }
+    // Under All issues the board shows it.
+    expect(createdDetail(made, failedCreate, { ...NO_SPRINT, all: true })).toBe("Fix the login")
+    // A board without an active sprint shows every issue, whatever sprint the page read before.
+    const none = created("acme/web#12", true)
+    expect(createdDetail(none, failedCreate, NO_SPRINT)).toBe("Fix the login")
+    expect(createdDetail(none, failedCreate, { active: 7, all: false, sprints: [sprint4] })).toBe(
+      "Fix the login",
     )
   })
 })

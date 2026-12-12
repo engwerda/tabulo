@@ -441,6 +441,9 @@ describe("a board once the server answers a save of its settings", () => {
     cards: [card("1", "todo"), card("2", "done"), card("3", "Status/Review", "mobile")],
     failedRepos: [{ repo: "docs", message: "Forgejo answered 500" }],
     closedSince: "2026-10-24T09:00:00.000Z",
+    sprint: null,
+    sprintSince: null,
+    sprintLimit: "2026-08-09T09:00:00.000Z",
   }
   /**
    * `read` as every view shows it once the server answered a save with `answer`, which came after
@@ -536,6 +539,9 @@ describe("withColumnOrder", () => {
     cards: [],
     failedRepos: [],
     closedSince: "2026-10-24T09:00:00.000Z",
+    sprint: null,
+    sprintSince: null,
+    sprintLimit: "2026-08-09T09:00:00.000Z",
   }
 
   it("orders every column and keeps showing the same ones", () => {

@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers"
 import { Effect } from "effect"
 import { generateKeyBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
-import { BOARD_DELETE_SQL } from "../src/worker/board-store.ts"
+import { BOARD_DELETE_SQL, DEFAULT_BOARD } from "../src/worker/board-store.ts"
 import {
   makePlanStore,
   PLAN_SQL,
@@ -248,5 +248,32 @@ describe("plansOf", () => {
     expect(reads.rows).toBeLessThanOrEqual(passed.length + planned.length)
     // Each repository's 150 numbers take two statements of at most 98, all in one batch.
     expect(reads.statements).toBe(4)
+  })
+})
+
+describe("create", () => {
+  it("gives a new issue its first plan and keeps one saved for it meanwhile", async () => {
+    const store = makePlanStore(env.DB)
+    const issue: PlanIssue = { repoId: toRepoId(11), number: 70 }
+    const theirs = await Effect.runPromise(
+      store.place("acme", issue, { from: [UNPLANNED], to: null, rank: "a5" }, "grace"),
+    )
+
+    const answer = await Effect.runPromise(
+      store.create("acme", DEFAULT_BOARD, issue, { to: null, rank: "a0" }, "ada"),
+    )
+
+    expect(answer).toEqual({ plan: theirs, created: false, active: undefined })
+    const fresh = { repoId: toRepoId(11), number: 71 }
+    expect(
+      await Effect.runPromise(
+        store.create("acme", DEFAULT_BOARD, fresh, { to: null, rank: "a0" }, "ada"),
+      ),
+    ).toEqual({
+      plan: { rank: "a0", sprint: null, points: null, listChanges: 0, revision: 1 },
+      created: true,
+      joined: null,
+      active: undefined,
+    })
   })
 })

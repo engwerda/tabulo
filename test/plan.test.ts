@@ -3,6 +3,7 @@ import type { Board, Plan } from "../src/shared/api.ts"
 import type { FakeForgejoFixtures } from "./fake-forgejo.ts"
 import { boardIssue, boardRepo } from "./fixtures.ts"
 import {
+  addSprint,
   backlogPlacement,
   clearPlanTables,
   plan,
@@ -10,6 +11,7 @@ import {
   renamedBetweenReads,
   saveDefault,
   session,
+  sprintPlacement,
   storedRows,
 } from "./plan-session.ts"
 
@@ -151,6 +153,54 @@ describe("GET /api/plan", () => {
       error: "There is no such board",
       code: "board_not_found",
     })
+  })
+
+  it("names the other boards' open sprints its items are in, and only those the user reads an item of", async () => {
+    const { get, post, cookies, forgejo } = await session()
+    const boardOf = async (name: string, repos: ReadonlyArray<string>) =>
+      ((await (await post("/api/boards", { org: "acme", name, repos })).json()) as Board).board.id
+    const apiBoard = await boardOf("API", ["api"])
+    const secretBoard = await boardOf("Secret", ["secret"])
+    const theirs = await addSprint(post, { board: apiBoard, name: "Theirs" })
+    await addSprint(post, { board: apiBoard, name: "Empty" })
+    const hidden = await addSprint(post, { board: secretBoard, name: "Hidden" })
+    const own = await addSprint(post, { name: "Own" })
+    const placeIn = async (board: string, repo: string, number: number, sprint: number) =>
+      expect(
+        (await post("/api/plan/place", { ...sprintPlacement(repo, number, sprint), board })).status,
+      ).toBe(200)
+    await placeIn(apiBoard, "api", 1, theirs.id)
+    await placeIn(secretBoard, "secret", 4, hidden.id)
+    await placeIn("default", "web", 9, own.id)
+
+    const answer = await plan(await get("/api/plan?org=acme"))
+    expect(answer.otherSprints).toEqual([
+      { id: theirs.id, board: apiBoard, name: "Theirs", state: "planned" },
+      { id: hidden.id, board: secretBoard, name: "Hidden", state: "planned" },
+    ])
+    // Grace cannot read secret, so no item of hers is in Hidden, which her answer does not name.
+    const hers = await plan(await get("/api/plan?org=acme", cookies.grace))
+    expect(hers.otherSprints).toEqual([
+      { id: theirs.id, board: apiBoard, name: "Theirs", state: "planned" },
+    ])
+    // A board's own plan names its sprints in `sprints`, never in `otherSprints`.
+    const apiPlan = await plan(await get(`/api/plan?org=acme&board=${apiBoard}`))
+    expect(apiPlan.otherSprints).toEqual([])
+
+    // The plan lists a closed issue only in a sprint of its own board, so once acme/api#1 closed,
+    // no item is in Theirs, which the answer no longer names.
+    const closed = forgejo.issue("acme", "api", 1)
+    if (closed === undefined) throw new Error("acme/api#1 is not in the fake")
+    Object.assign(closed, {
+      state: "closed",
+      closed_at: "2026-11-06T10:00:00Z",
+      updated_at: "2026-11-06T10:00:00Z",
+    })
+    const after = await plan(await get("/api/plan?org=acme"))
+    expect(after.items.map((item) => item.key)).not.toContain("acme/api#1")
+    expect(after.otherSprints).toEqual([
+      { id: hidden.id, board: secretBoard, name: "Hidden", state: "planned" },
+    ])
   })
 
   it("writes no row", async () => {

@@ -1,4 +1,4 @@
-import type { CreateCardResult } from "../../shared/api.ts"
+import type { CreateCardResult, Sprint } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
@@ -226,18 +226,98 @@ export const afterCreateFailure = (
 }
 
 /**
- * What the notice of a created issue says below its title: the title itself, or why the board does
- * not show the issue first in its column, which the member made it to do. Forgejo creates an issue
- * whose repository was renamed or transferred since in the repository under its new name, which
- * the board no longer shows; any other new issue without a plan may show lower down.
+ * Whether a created issue went where the member made it to go: first in its column, and into the
+ * sprint the board showed, if it showed one.
  */
-export const createdDetail = ({ card, orderSaved }: CreateCardResult, write: CreateWrite) => {
-  if (orderSaved) return card.title
+export const createdAsMade = ({ orderSaved, planSaved }: CreateCardResult, write: CreateWrite) =>
+  orderSaved && (write.sprint === null || planSaved)
+
+/** The sprints of the board a new issue was made on, as the page shows them when it is created. */
+export type SprintsNow = {
+  /** The board's active sprint, or null. */
+  readonly active: number | null
+  /** Whether the page shows every issue, as `sprint=all` asks, rather than an active sprint's. */
+  readonly all: boolean
+  readonly sprints: ReadonlyArray<Pick<Sprint, "id" | "name">>
+}
+
+/**
+ * The sprints of `board`, as the page shows it, and of its plan, `plan`, when it shows one; `all`
+ * when the page shows every issue rather than the board's active sprint's.
+ */
+export const sprintsNow = (
+  board: ShownBoard | undefined,
+  plan: { readonly sprints: ReadonlyArray<Sprint> } | undefined,
+  all = false,
+): SprintsNow => {
+  const active = board?.sprint ?? null
+  const sprints = plan?.sprints ?? []
+  return {
+    active: active?.id ?? null,
+    all,
+    sprints: active === null ? sprints : [active, ...sprints],
+  }
+}
+
+/**
+ * Where a new issue went that joined `sprint`, a sprint the board does not show as active (`now`),
+ * by its state as the write that saved the plan read it (`state`), never as a cache has it: the
+ * server puts a new issue in a sprint that has not closed, so one whose start was refused takes it,
+ * whether it has not started or someone else started it meanwhile. One read active is the board's
+ * active sprint by then, which the board shows once it reads itself again.
+ */
+const joinedSprint = (sprint: number, state: CreateCardResult["sprintState"], now: SprintsNow) => {
+  const name = now.sprints.find((each) => each.id === sprint)?.name
+  if (state === "planned") {
+    const where =
+      name === undefined
+        ? "It is in a sprint that has not started"
+        : `It is in ${name}, which has not started`
+    return now.active === null
+      ? `${where}.`
+      : `${where}, so the board shows it only under All issues.`
+  }
+  if (name !== undefined) return `It is in ${name}.`
+  return state === "active" ? "It is in the board's active sprint." : "It is in a sprint."
+}
+
+/**
+ * What the notice of a created issue says below its title: the title itself, or why the board does
+ * not show the issue where the member made it to go. Forgejo creates an issue whose repository was
+ * renamed or transferred since in the repository under its new name, which the board no longer
+ * shows; any other new issue without a plan may show lower down, one the sprint did not take is in
+ * the backlog, one in the backlog says so and names the sprint the answer read active, whose
+ * issues alone the board shows unless the page shows all (`now`), as after a sprint started
+ * meanwhile, one in a sprint the board does not show as active names that sprint and says it has
+ * not started only when the answer read it planned, and one someone else planned meanwhile stays
+ * where they put it.
+ */
+export const createdDetail = (answer: CreateCardResult, write: CreateWrite, now: SprintsNow) => {
+  const { card, orderSaved } = answer
+  if (createdAsMade(answer, write)) {
+    const sprint = card.plan?.sprint ?? null
+    if (sprint === null) {
+      // Made while the board showed every issue, as before a sprint started, which the page may not
+      // have read yet, since reads wait while a write is on its way.
+      const active = answer.activeSprint
+      if (active === null || now.all) return card.title
+      return `It is in the backlog; the board now shows ${active.name}.`
+    }
+    return sprint === now.active ? card.title : joinedSprint(sprint, answer.sprintState, now)
+  }
+  if (!orderSaved && card.plan !== null) {
+    return "Someone else planned it before its plan was saved, so it stays where they put it."
+  }
+  if (orderSaved) {
+    return "It is in the backlog, since the sprint ended, was deleted, or filled up before it was created."
+  }
   const repo = card.key.slice(0, card.key.lastIndexOf("#"))
   if (repo !== `${write.org}/${write.repo}`.toLowerCase()) {
     return `It is in ${repo}, the repository's new name, which this board does not show.`
   }
-  return "Its place at the top of the column was not saved, so it may show lower down."
+  return write.sprint === null
+    ? "Its place at the top of the column was not saved, so it may show lower down."
+    : "Its place at the top of the column and in the sprint was not saved, so it may show lower down or only under All issues."
 }
 
 /** A notice about a new issue that was not created, as the toast shows it. */

@@ -11,13 +11,11 @@ import {
   answersAs,
   boardRepos,
   cardKey,
-  type OpenedBoard,
   openBoard,
   parseName,
   parsePlace,
   planIssueOf,
   plannedCards,
-  readBoardRecord,
   readShownIssue,
   refuseArchived,
   requireMember,
@@ -28,7 +26,7 @@ import {
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
 import type { BoardId } from "./board-store.ts"
-import { boardTakes, openBoardToWrite, plannedEnd } from "./board-write.ts"
+import { boardTakes, openBoardToWrite, plannedEnd, sprintTakes } from "./board-write.ts"
 import {
   BoardRequestInvalid,
   ForgejoNotFound,
@@ -61,8 +59,9 @@ import {
  * The board's plan: every open issue of its repositories that the user can read, whatever
  * columns the board hides, and the closed issues of its planned and active sprints closed since
  * `sprintWindowStart`, each with its plan or null. The board's open sprints, and how many issues of
- * each the answer leaves out (`unlisted`), which it never names. Reads the board as `loadBoard`
- * does and writes nothing.
+ * each the answer leaves out (`unlisted`), which it never names. The other boards' open sprints its
+ * items are in (`otherSprints`), which anyone who sees the organization may read on those boards'
+ * plans. Reads the board as `loadBoard` does and writes nothing.
  */
 export const loadPlan = (
   token: AccessToken,
@@ -90,7 +89,7 @@ export const loadPlan = (
         ? result.issues.filter(shown).map((issue) => ({ repo: result.repo, issue }))
         : [],
     )
-    const [cards, sprintIssues] = yield* Effect.all(
+    const [{ cards, sprints: named }, sprintIssues] = yield* Effect.all(
       [
         plannedCards(layout, query.org, read),
         store.sprintIssues(
@@ -104,10 +103,12 @@ export const loadPlan = (
       card.plan?.sprint != null && sprintIds.has(card.plan.sprint)
     const items: Array<BoardCard> = []
     const itemIssues = new Set<string>()
+    const itemSprints = new Set<number>()
     for (const { issue, card } of cards) {
       if (card.state === "closed" && !inOpenSprint(card)) continue
       items.push(card)
       itemIssues.add(planKey(planIssueOf(issue)))
+      if (card.plan?.sprint != null) itemSprints.add(card.plan.sprint)
     }
     // A sprint's issues that no item is, by identity: a placement made between the two reads
     // moves an issue into a list, and counting would make a sprint hold fewer than none.
@@ -124,6 +125,11 @@ export const loadPlan = (
       columns: layout.columns,
       sprints: sprints.map((sprint) => toSprint(sprint)),
       items,
+      // Every item's sprint is one of `sprints` or named here, as the plans' own read found it,
+      // and no other sprint is: a closed issue the plan leaves out names none.
+      otherSprints: [...named.values()]
+        .filter((sprint) => sprint.board !== board.id && itemSprints.has(sprint.id))
+        .sort((a, b) => a.id - b.id),
       unlisted,
       closedSince: new Date(windowStart).toISOString(),
     } satisfies Plan
@@ -248,34 +254,6 @@ const sprintListedSince = (org: string, sprint: SprintRecord) =>
         PlanStore.use((store) => store.openSprints(org, sprint.board)),
         (open) => sprintWindowStart(open.find((each) => each.state === "active")),
       )
-
-/**
- * Refuses a placement into `sprint` of an issue of `repo` when the sprint's board does not list
- * the repository, compared by name without regard to case: the board the placement names, or
- * another board of the organization, whose repositories `loadBoard` would derive alike. The
- * unchanged default board lists the organization's repositories as the user reads them.
- */
-const sprintTakes = (
-  token: AccessToken,
-  org: string,
-  opened: OpenedBoard,
-  sprint: SprintRecord,
-  repo: string,
-) =>
-  Effect.gen(function* () {
-    const repos =
-      sprint.board === opened.board.id
-        ? opened.board.repos
-        : yield* readBoardRecord(token, org, sprint.board).pipe(
-            Effect.map(({ board }) => board.repos),
-            Effect.catchTag("BoardNotFound", () => Effect.succeed([])),
-          )
-    if (!repos.includes(repo.toLowerCase())) {
-      return yield* new BoardRequestInvalid({
-        message: `${sprint.name} takes only issues of its board's repositories, which leave out ${repo}`,
-      })
-    }
-  })
 
 /**
  * Puts an open issue in the backlog or a planned or active sprint (`toSprint`), at a place in the

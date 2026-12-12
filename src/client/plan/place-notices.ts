@@ -155,8 +155,9 @@ const refusedAs = (error: Error) =>
  * lists it names (`plan_changed`) says the issue's place no longer matches the move; a neighbour no
  * longer there, a shared rank, and a closed or full sprint say so instead (`reasonOf`). One that
  * may have been saved says it could not be confirmed, as the plan, which reads itself again, may
- * show it saved. A Retry into or out of a sprint that the plans no longer list, or that a deletion
- * of the member's on its way removes, is not offered, and the notice says which (`now`). None shows
+ * show it saved. A Retry into or out of a sprint known to have ended, one the page listed as the
+ * member made the placement and the plans no longer list, or one a deletion of the member's on its
+ * way removes, is not offered, and the notice says which (`retryWithheld`). None shows
  * for one that may have been saved when `read`, the plan of its board as read once it ended, shows
  * its issue where the member put it (`placedAsRead`), as for sprint writes.
  */

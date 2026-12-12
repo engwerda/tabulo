@@ -370,6 +370,11 @@ export type CreateWrite = {
   readonly repo: string
   readonly title: string
   readonly column: string
+  /**
+   * The sprint it joins: the board's active sprint while the board showed only that sprint's issues
+   * when the member made it, and null otherwise, for the backlog.
+   */
+  readonly sprint: number | null
   /** When it was made, which shows as the issue's creation until the server answers. */
   readonly madeAt: string
 }
@@ -377,7 +382,12 @@ export type CreateWrite = {
 /** The new issue a member makes in a column of `on`, a board, which goes first in the column. */
 export const madeCreate = (
   on: { readonly org: string; readonly board: string },
-  issue: { readonly repo: string; readonly title: string; readonly column: string },
+  issue: {
+    readonly repo: string
+    readonly title: string
+    readonly column: string
+    readonly sprint?: number | null
+  },
   madeAt: string,
 ): CreateWrite => ({
   _tag: "Create",
@@ -387,12 +397,14 @@ export const madeCreate = (
   repo: issue.repo,
   title: issue.title,
   column: issue.column,
+  sprint: issue.sprint ?? null,
   madeAt,
 })
 
 /**
- * What a new issue sends when its turn comes: its board, repository, title, and column. The server
- * puts it at the top of the column on the board as it is then.
+ * What a new issue sends when its turn comes: its board, repository, title, column, and the sprint
+ * the board showed when the member made it, never one a cache has then. The server puts it at the
+ * top of the column on the board as it is then, in that sprint while it takes issues.
  */
 export const sentCreate = ({
   org,
@@ -400,12 +412,14 @@ export const sentCreate = ({
   repo,
   title,
   column,
+  sprint,
 }: CreateWrite): CreateCardRequest => ({
   org,
   board,
   repo,
   title,
   column,
+  ...(sprint === null ? {} : { sprint }),
 })
 
 /**

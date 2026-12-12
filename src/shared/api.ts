@@ -245,6 +245,29 @@ export const DeleteBoardRequest = Schema.Struct({
 })
 export type DeleteBoardRequest = typeof DeleteBoardRequest.Type
 
+/** The id of a sprint or an epic. */
+const PlanId = Schema.Int.check(Schema.isGreaterThan(0))
+
+/** A sprint of a board, as every answer names it. */
+export const Sprint = Schema.Struct({
+  id: Schema.Number,
+  /** The board's id. */
+  board: Schema.String,
+  name: Schema.String,
+  /** `YYYY-MM-DD`. */
+  startsOn: Schema.String,
+  endsOn: Schema.String,
+  state: Schema.Literals(["planned", "active", "closed"]),
+  /** 1 for a new sprint; every change adds 1. */
+  version: Schema.Number,
+  /**
+   * What a closed sprint finished, frozen when it closed: the issues it kept and the sum of their
+   * points, an issue without an estimate counting 0. Null until it closes.
+   */
+  done: Schema.NullOr(Schema.Struct({ issues: Schema.Number, points: Schema.Number })),
+})
+export type Sprint = typeof Sprint.Type
+
 export const Board = Schema.Struct({
   org: Schema.String,
   board: SavedBoard,
@@ -262,6 +285,20 @@ export const Board = Schema.Struct({
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
   /** When the Done window of the read starts, as an ISO time: Done lists issues closed since. */
   closedSince: Schema.String,
+  /** The board's active sprint, read with the cards' plans; null when it has none. */
+  sprint: Schema.NullOr(Sprint),
+  /**
+   * Since when Done also lists the closed issues of `sprint`, as an ISO time: its first day (UTC),
+   * or the start of the read's closed listings when that is later. Null without a sprint.
+   */
+  sprintSince: Schema.NullOr(Schema.String),
+  /**
+   * How far back a read lists a sprint's closed issues at most, as an ISO time: 90 days before the
+   * read. The read lists every closed issue of `sprint` that Done shows when `sprintSince` is no
+   * later than the sprint's first day, or than this for a sprint that began earlier
+   * (`coversSprint`).
+   */
+  sprintLimit: Schema.String,
 })
 export type Board = typeof Board.Type
 
@@ -315,6 +352,11 @@ export const CreateCardRequest = Schema.Struct({
   title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(255)),
   /** A Todo or Status column key; Done is refused. */
   column: Schema.String,
+  /**
+   * The sprint the new issue joins, which the board showed; its board must list `repo`. Absent or
+   * null for the backlog.
+   */
+  sprint: Schema.optionalKey(Schema.NullOr(PlanId)),
 })
 export type CreateCardRequest = typeof CreateCardRequest.Type
 
@@ -323,6 +365,22 @@ export const CreateCardResult = Schema.Struct({
   card: BoardCard,
   /** False when Forgejo created the issue but Tabulo could not store the card's plan. */
   orderSaved: Schema.Boolean,
+  /**
+   * False when the card has no plan in the list the request named: in the backlog because the
+   * sprint closed, went, or filled up meanwhile, or without a plan (`orderSaved` false).
+   */
+  planSaved: Schema.Boolean,
+  /**
+   * The state of the sprint the card joined, as the write that saved its plan read it: planned or
+   * active. Null when the plan is in no sprint or was not saved.
+   */
+  sprintState: Schema.NullOr(Schema.Literals(["planned", "active"])),
+  /**
+   * The board's active sprint, its id and name, as the write of the card's plan read it, or null
+   * when the board had none or no write of the plan answered. A new issue in the backlog does not
+   * show while the board shows only that sprint's issues.
+   */
+  activeSprint: Schema.NullOr(Schema.Struct({ id: PlanId, name: Schema.String })),
 })
 export type CreateCardResult = typeof CreateCardResult.Type
 
@@ -435,8 +493,6 @@ export type MarkNotificationReadRequest = typeof MarkNotificationReadRequest.Typ
 
 // Plans.
 
-const PlanId = Schema.Int.check(Schema.isGreaterThan(0))
-
 /** The most planned and active sprints a board has. */
 export const MAX_OPEN_SPRINTS = 20
 /** The most issues a sprint holds. */
@@ -454,25 +510,6 @@ const SprintName = Schema.String.check(
 )
 /** The version of a sprint the client loaded; another answers 409 and changes nothing. */
 const PlanVersion = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
-
-export const Sprint = Schema.Struct({
-  id: Schema.Number,
-  /** The board's id. */
-  board: Schema.String,
-  name: Schema.String,
-  /** `YYYY-MM-DD`. */
-  startsOn: Schema.String,
-  endsOn: Schema.String,
-  state: Schema.Literals(["planned", "active", "closed"]),
-  /** 1 for a new sprint; every change adds 1. */
-  version: Schema.Number,
-  /**
-   * What a closed sprint finished, frozen when it closed: the issues it kept and the sum of their
-   * points, an issue without an estimate counting 0. Null until it closes.
-   */
-  done: Schema.NullOr(Schema.Struct({ issues: Schema.Number, points: Schema.Number })),
-})
-export type Sprint = typeof Sprint.Type
 
 /**
  * A board's sprints: its planned and active ones, the active one first and the others by first
@@ -579,6 +616,19 @@ export const Plan = Schema.Struct({
    * its planned and active sprints closed since `closedSince`.
    */
   items: Schema.Array(PlanItem),
+  /**
+   * The open sprints of other boards that `items` are in, as the read of their plans found them, so
+   * a refresh of the plan renews their names.
+   */
+  otherSprints: Schema.Array(
+    Schema.Struct({
+      id: Schema.Number,
+      /** The board's id. */
+      board: Schema.String,
+      name: Schema.String,
+      state: Schema.Literals(["planned", "active"]),
+    }),
+  ),
   /**
    * By sprint id: issues of each open sprint that `items` leaves out, never named. The server
    * answers every sprint of `sprints`; the page leaves out one whose count it cannot know.

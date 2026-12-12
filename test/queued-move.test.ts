@@ -1400,14 +1400,15 @@ describe("the ranks a projection gives", () => {
       nextHold(
         NO_HOLD,
         client.views().boards.get(api),
+        client.queryClient.getQueryData<Board>(boardQueryKey("acme", api)),
         {
           using: true,
           writing: true,
           reading: false,
         },
-        () => true,
+        () => () => true,
       ),
-    ).toEqual({ snapshot: null, following: "write" })
+    ).toEqual({ snapshot: null, read: undefined, following: "write" })
 
     const ended = await client.settle()
     const undos = ended.flatMap((result) => {
@@ -2513,7 +2514,7 @@ describe("a write made after a settings save on its way", () => {
 })
 
 describe("a board that shows what its own read did not list", () => {
-  it("says its empty columns have not loaded yet while a repository fails to list", async () => {
+  it("says its empty columns could not all load while a repository fails to list", async () => {
     // Round 15: Done said "Nothing closed recently" while web, whose issue was closed, failed.
     let down = true
     const { client } = await session(
@@ -2527,7 +2528,7 @@ describe("a board that shows what its own read did not list", () => {
     const read = () => client.queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))
     const unloaded = () => [...unloadedColumns(client.views().boards.get("default"), read())]
     expect(read()?.failedRepos).toMatchObject([{ repo: "web" }])
-    expect(unloaded()).toContain("done")
+    expect(unloaded()).toContainEqual(["done", "failed"])
 
     down = false
     await client.readBoard("default")
@@ -2543,12 +2544,14 @@ describe("a board that shows what its own read did not list", () => {
     const narrow = await boardOver("Mobile", ["mobile"], [REVIEW])
     await client.readBoard(narrow)
     const read = () => client.queryClient.getQueryData<Board>(boardQueryKey("acme", narrow))
-    const unloaded = () => [...unloadedColumns(client.views().boards.get(narrow), read())]
+    const unloaded = () => [...unloadedColumns(client.views().boards.get(narrow), read()).keys()]
     expect(unloaded()).toEqual([])
 
-    // A save that shows Review waits: only Review's cards are unknown.
+    // A save that shows Review waits: only Review's cards are unknown, and not yet read.
     client.saveSettings(narrow, { hidden: [] })
-    expect(unloaded()).toEqual([REVIEW])
+    expect([...unloadedColumns(client.views().boards.get(narrow), read()).entries()]).toEqual([
+      [REVIEW, "pending"],
+    ])
     // One that also adds web: every column's are.
     client.saveSettings(narrow, { repos: ["mobile", "web"], hidden: [] })
     const columns = client

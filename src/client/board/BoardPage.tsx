@@ -2,16 +2,20 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useSearchParams } from "wouter"
 import {
+  type BoardCard,
   type CardUpdateResult,
   DEFAULT_BOARD_ID,
   DEFAULT_BOARD_NAME,
+  identityKey,
   MAX_BOARDS,
+  sameIssue,
 } from "../../shared/api.ts"
 import {
   fetchBoard,
   fetchOrgRepos,
   fetchOrgs,
   fetchPlan,
+  fetchSprints,
   moveCard,
   RequestFailed,
   setAssignee,
@@ -20,6 +24,9 @@ import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
+import { PlanProperties } from "../plan/PlanProperties.tsx"
+import { estimateSaid, localDay, planPageReads, sprintHints } from "../plan/plan-view.ts"
+import { usePlanWrites } from "../plan/use-plan-writes.tsx"
 import { ORGS, OrgSwitcher } from "../scope/OrgPicker.tsx"
 import { forgetBoard, rememberBoard } from "../scope/remembered.ts"
 import {
@@ -40,6 +47,7 @@ import type { CardActions } from "./BoardCardView.tsx"
 import { BoardColumns } from "./BoardColumns.tsx"
 import { BoardFiltersBar } from "./BoardFiltersBar.tsx"
 import { BoardSettingsDialog, type SettingsMode } from "./BoardSettingsDialog.tsx"
+import { BoardSprint } from "./BoardSprint.tsx"
 import { BoardSwitcher, useBoardList } from "./BoardSwitcher.tsx"
 import { boardCommands } from "./board-commands.ts"
 import {
@@ -50,6 +58,7 @@ import {
   placeColumnAsIn,
   toUpdateRequest,
 } from "./board-settings.ts"
+import { sprintBar } from "./board-sprint.ts"
 import {
   moveWrites,
   orgQueue,
@@ -62,24 +71,30 @@ import {
   writingBoards,
 } from "./board-sync.ts"
 import {
+  ALL_ISSUES,
   boardQueryKey,
   boardWriteKey,
   type CardMove,
   FILTER_PARAMS,
+  isAnswered,
   isFiltered,
   isNewIssue,
   ME,
   matchesFilters,
   panelCards,
   readFilters,
+  type ShownBoard,
   type ShownCard,
   sameKeys,
   settingsMutationKey,
+  shownSprint,
   unloadedColumns,
   withFilter,
+  withoutFilters,
 } from "./board-view.ts"
-import { CardPanel } from "./CardPanel.tsx"
+import { CardPanel, focusCardOrBoard } from "./CardPanel.tsx"
 import { moveToast } from "./card-notices.tsx"
+import { cardPlan } from "./card-plan.ts"
 import { aboutCard, movedNotice, moveFailedNotice } from "./move-notices.ts"
 import {
   BoardNotFound,
@@ -103,6 +118,7 @@ import {
   type MoveOrigin,
   madeMove,
   movedAgain,
+  pickerEnd,
   retryMove,
   seenFrom,
   undoMove,
@@ -274,18 +290,23 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // the server's answer, so a save that fails leaves nothing to put back.
   const { views, writes: queued } = useOrgViews(org)
   const live = views.boards.get(boardId)
-  const visible = (card: ShownCard) => matchesFilters(card, boardFilters, viewer.login)
+  // The filters on a board: its active sprint's cards alone unless the address asks for all.
+  const visibleOn = (shown: ShownBoard) => (card: ShownCard) =>
+    matchesFilters(card, boardFilters, viewer.login, shown.sprint?.id ?? null)
   // Judged on the live board: a held board keeps showing a column that a settings save hid, and
   // with it the composer, which would hold the board for good.
   const composerShown =
     composing !== null && live?.columns.some((column) => column.key === composing) === true
   const {
     shown: data,
+    read: shownRead,
+    visible,
     waiting,
     announcement,
     land,
   } = useHeldBoard(
     live,
+    board.data,
     {
       using: columnsArea.inUse || composerShown || dragging,
       writing: moving,
@@ -293,7 +314,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       // A failed read counts as fetched in TanStack Query, but shows nothing new.
       fetched: board.isFetchedAfterMount && !board.isError,
     },
-    visible,
+    visibleOn,
   )
   const shownBoard = useRef(data)
   shownBoard.current = data
@@ -357,6 +378,18 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       dismissOffline.current = null
     }
   }, [online])
+
+  // The card panel's Sprint and Points rows place and estimate the card on the board's plan, as
+  // the Plan page does, which the page reads while a card's panel is open.
+  useQuery({
+    ...planPageReads(org, boardId, settled, {
+      plan: () => fetchPlan(org, boardId),
+      history: () => fetchSprints(org, boardId),
+    }).plan,
+    enabled: selectedRef !== null,
+  })
+  const planWrites = usePlanWrites(org, boardId, { offlineNotice, landed: () => {} })
+  const today = localDay(now)
 
   // Cards whose move or placement the server has not confirmed yet.
   const saving = new Set(queued.map(writtenKey))
@@ -634,8 +667,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const firstCreatable = data?.columns.find((column) => column._tag !== "Done")
   // The columns whose cards the board's own read did not list: every column while the board shows
   // a repository that read did not list, as one that failed or while a save that adds one waits,
-  // and a column that read hid. Empty, they have not loaded yet rather than hold no cards.
-  const unloaded = unloadedColumns(data, board.data)
+  // and a column that read hid. Empty, they have not loaded yet rather than hold no cards. A held
+  // board is judged by the read its cards came from.
+  const unloaded = unloadedColumns(data, shownRead)
 
   const selectedCard =
     selectedRef === null || data === undefined
@@ -655,6 +689,52 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const step = (offset: -1 | 1) => {
     const target = selectedColumn[selectedIndex + offset]
     if (target !== undefined) setCardParam(cardRef(target), true)
+  }
+  // What hides the open card from the columns: the filters, or the sprint alone.
+  const selectedHidden =
+    selectedCard === undefined || visible(selectedCard)
+      ? null
+      : matchesFilters(selectedCard, { ...boardFilters, sprint: ALL_ISSUES }, viewer.login)
+        ? "sprint"
+        : "filters"
+
+  /**
+   * The open card's sprint and estimate, which a member sets once the board's plan lists the card;
+   * the panel shows and writes them from the issue as the plan lists it now, whatever a held board
+   * shows (`cardPlan`). Until then they show as the board knows them, and a sprint the plan does
+   * not list as the page's reads name it.
+   */
+  const planRows = (card: BoardCard) => {
+    const { issue, listed, sprint, sprints, points, fresh } = cardPlan(
+      views.plans.get(boardId),
+      card,
+      { org, board: boardId, active: data?.sprint ?? null, boards: boards.data?.boards ?? [] },
+    )
+    const arrange = data?.viewerCanArrange === true && issue.readOnlyReason === null && listed
+    return (
+      <PlanProperties
+        // A picker belongs to one issue, by its identity, so nothing it holds or says reaches
+        // another's panel.
+        key={identityKey(org, card)}
+        issue={issue}
+        points={points}
+        fresh={fresh}
+        editable={arrange}
+        estimating={queued.some((write) => write._tag === "Points" && sameIssue(write, issue))}
+        said={estimateSaid(planWrites.news.get(identityKey(data?.org ?? org, issue)), points)}
+        onEstimate={planWrites.estimateItem}
+        sprint={sprint}
+        sprints={sprints}
+        sprintHints={sprintHints(sprints, today)}
+        movable={arrange && issue.state === "open"}
+        onSprint={(picked, sprint) => {
+          const plan = planWrites.shownPlan()
+          if (plan === undefined) return
+          const target = { _tag: "End", end: pickerEnd(plan, picked, sprint) } as const
+          planWrites.startPlace({ key: picked.key, toSprint: sprint, target }, picked)
+        }}
+      />
+    )
   }
 
   // Opening the panel adds a history entry, so Back closes it. Closing goes back to that entry
@@ -689,18 +769,13 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   })
   const openPanel = (card: ShownCard) => setCardParam(cardRef(card), selectedRef !== null)
   const closePanel = () => {
-    const key = selectedCard?.key
     if (pushedFrom.current !== null && pushedFrom.current === boardAddress()) {
       window.history.back()
     } else {
       setCardParam(null, true)
     }
     pushedFrom.current = null
-    if (key !== undefined) {
-      document
-        .querySelector<HTMLElement>(`[data-card-key="${CSS.escape(key)}"] a[data-card-link]`)
-        ?.focus()
-    }
+    if (selectedCard !== undefined) focusCardOrBoard(selectedCard.key, selectedCard.column)
   }
 
   // A card in the address that the board does not have, such as a closed issue's old link.
@@ -840,19 +915,17 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       },
     })
   }
-  const clearFilters = () =>
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        for (const param of Object.values(FILTER_PARAMS)) next.delete(param)
-        return next
-      },
-      { replace: true },
-    )
+  const clearFilters = () => setParams((current) => withoutFilters(current), { replace: true })
 
   const failures = data?.failedRepos ?? []
   const failureId = failures.map((failure) => `${failure.repo}:${failure.message}`).join("|")
   const filtered = isFiltered(boardFilters)
+  // The sprint the board shows the issues of, which a new issue joins; null while it shows all.
+  const sprint = data === undefined ? null : shownSprint(data, filters.sprint)
+  const bar = data?.sprint == null ? undefined : sprintBar(data, shownRead, data.sprint)
+  const sprintEmpty = sprint !== null && bar?.empty === true
+  const showAll = (all: boolean) =>
+    setParams((current) => withFilter(current, "sprint", all ? [ALL_ISSUES] : []))
   const shownCount = data === undefined ? 0 : data.cards.filter(visible).length
   const onlyDefaultColumns = data?.allColumns.every((column) => column._tag !== "Status")
   const noMatches = filtered && shownCount === 0 && data !== undefined && data.cards.length > 0
@@ -864,6 +937,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           canCreate,
           filteredOut: noMatches,
           repos: creatableRepos,
+          sprint,
+          allIssues: filters.sprint === ALL_ISSUES,
           pending: queued,
           offlineNotice,
           openCard: openPanel,
@@ -1041,6 +1116,41 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           </p>
         </div>
 
+        {filtersShown && data.sprint !== null && bar !== undefined && (
+          <BoardSprint
+            sprint={data.sprint}
+            bar={bar}
+            today={today}
+            all={sprint === null}
+            onShowAll={showAll}
+            className="mx-4 mb-3 sm:mx-6"
+          />
+        )}
+        {filtersShown && sprintEmpty && !filtered && (
+          <Notice className="mx-4 mb-3 sm:mx-6">
+            {data.sprint?.name} has no issues on this board yet. Add some on the{" "}
+            <a
+              href={boardViewHref("plan", org, boardId)}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+                event.preventDefault()
+                navigate(boardViewHref("plan", org, boardId))
+              }}
+              className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+            >
+              Plan page
+            </a>
+            , create one here, or{" "}
+            <button
+              type="button"
+              onClick={() => showAll(true)}
+              className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+            >
+              show all issues
+            </button>
+            .
+          </Notice>
+        )}
         {refreshFailed && (
           <ErrorNotice
             tone="warning"
@@ -1220,7 +1330,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                 saving={saving}
                 panelOpen={selectedCard !== undefined}
                 visible={visible}
-                filtered={filtered}
+                hidden={filtered ? "filters" : sprint !== null ? "sprint" : null}
                 viewer={viewer.login}
                 selectedKey={selectedCard?.key ?? null}
                 collapsed={collapsed}
@@ -1254,8 +1364,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
               position={{
                 index: selectedIndex,
                 count: selectedColumn.length,
-                hiddenByFilters: !visible(selectedCard),
+                hidden: selectedHidden,
               }}
+              plan={isAnswered(selectedCard) ? planRows(selectedCard) : null}
               onStep={step}
               onMoveTo={(column) => moveToTop(selectedCard, column)}
               onToggleAssigned={() => toggleAssigned(selectedCard)}

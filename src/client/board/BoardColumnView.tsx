@@ -6,6 +6,7 @@ import type { BoardColumn } from "../../shared/api.ts"
 import { CollapseIcon, ExpandIcon, GripIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
 import { ColumnDot } from "./BoardCardView.tsx"
+import type { Unloaded } from "./board-view.ts"
 
 // A board column as it shows: its header, its cards' list, and the copy a column drag carries.
 
@@ -138,6 +139,8 @@ export const Column = ({
         <ColumnDot column={column} />
         <h2
           id={headingId}
+          data-column-key={column.key}
+          tabIndex={-1}
           className="text-sm font-semibold text-zinc-700 [writing-mode:vertical-rl] dark:text-zinc-300"
         >
           {column.title}
@@ -160,6 +163,8 @@ export const Column = ({
         <ColumnDot column={column} />
         <h2
           id={headingId}
+          data-column-key={column.key}
+          tabIndex={-1}
           className="truncate text-sm font-semibold text-zinc-800 dark:text-zinc-200"
         >
           {column.title}
@@ -266,25 +271,36 @@ export const PlanDivider = ({ id }: { id: string }) => {
 }
 
 /**
- * What an empty column says: that the filters hide its cards, that its cards have not loaded yet
- * (`loading`), or that it holds none.
+ * What hides cards of the board: the filters, the active sprint, whose issues alone the board
+ * shows, or nothing.
+ */
+export type CardsHidden = "filters" | "sprint" | null
+
+/**
+ * What an empty column says: that the filters hide its cards, that some could not load or have not
+ * loaded yet (`unloaded`), that the sprint hides them, which a column whose cards may not all have
+ * loaded never says, or that it holds none.
  */
 export const EmptyColumn = ({
-  filtered,
-  loading,
+  hidden,
+  unloaded,
   column,
 }: {
-  readonly filtered: boolean
-  readonly loading: boolean
+  readonly hidden: CardsHidden
+  readonly unloaded: Unloaded | undefined
   readonly column: BoardColumn
 }) => (
   <li className="px-3 py-5 text-center text-xs text-zinc-600 dark:text-zinc-400">
-    {filtered
+    {hidden === "filters"
       ? "No cards match the filters"
-      : loading
-        ? "The cards have not loaded yet"
-        : column._tag === "Done"
-          ? "Nothing closed recently"
-          : "No cards"}
+      : unloaded === "failed"
+        ? "Some cards could not load"
+        : unloaded === "pending"
+          ? "The cards have not loaded yet"
+          : hidden === "sprint"
+            ? "No sprint issues"
+            : column._tag === "Done"
+              ? "Nothing closed recently"
+              : "No cards"}
   </li>
 )

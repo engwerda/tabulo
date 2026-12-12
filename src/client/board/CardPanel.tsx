@@ -11,6 +11,7 @@ import { LabelChip, LabelList } from "../ui/LabelChip.tsx"
 import { buttonClass, MenuOption, Popover, propertyTrigger } from "../ui/primitives.tsx"
 import { SearchField } from "../ui/SearchField.tsx"
 import { ColumnDot, LabelName, RepoIssueRef } from "./BoardCardView.tsx"
+import type { CardsHidden } from "./BoardColumnView.tsx"
 import type { CardUpdate } from "./BoardPage.tsx"
 import type { ShownCard } from "./board-view.ts"
 
@@ -160,13 +161,15 @@ type CardPanelProps = {
   readonly movable: boolean
   /**
    * Position among the shown cards of its column, for the previous and next buttons. A card the
-   * filters hide still counts, so stepping starts from it.
+   * filters or the sprint hide (`hidden`) still counts, so stepping starts from it.
    */
   readonly position: {
     readonly index: number
     readonly count: number
-    readonly hiddenByFilters: boolean
+    readonly hidden: CardsHidden
   }
+  /** The card's sprint and estimate (`PlanProperties`), after its status. */
+  readonly plan: ReactNode
   readonly onStep: (step: -1 | 1) => void
   readonly onMoveTo: (column: string) => void
   readonly onToggleAssigned: () => void
@@ -178,6 +181,18 @@ type CardPanelProps = {
   readonly onClose: () => void
 }
 
+/**
+ * Focuses the link of the card `key` on the board, or, once the board no longer shows the card, as
+ * one the member moved out of the sprint the board shows, the sprint switch, or else the heading
+ * of the card's `column`.
+ */
+export const focusCardOrBoard = (key: string, column: string) =>
+  (
+    document.querySelector<HTMLElement>(`[data-card-key="${CSS.escape(key)}"] a[data-card-link]`) ??
+    document.querySelector<HTMLElement>('[data-board-sprint] button[aria-pressed="true"]') ??
+    document.querySelector<HTMLElement>(`h2[data-column-key="${CSS.escape(column)}"]`)
+  )?.focus()
+
 /** The issue panel with the board's own controls: the card's column, its edits, and stepping. */
 export const CardPanel = ({
   org,
@@ -186,6 +201,7 @@ export const CardPanel = ({
   viewer,
   movable,
   position,
+  plan,
   onStep,
   onMoveTo,
   onToggleAssigned,
@@ -276,13 +292,19 @@ export const CardPanel = ({
       canComment={editable}
       headerControls={
         <>
-          <span className="mr-1.5 hidden text-xs text-zinc-500 tabular-nums sm:inline dark:text-zinc-400">
-            {position.hiddenByFilters
+          {/* Why the board does not show the card, at every width, and said as it changes. */}
+          <span aria-live="polite" className="mr-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+            {position.hidden === "filters"
               ? "Hidden by filters"
-              : position.count > 0 &&
-                position.index >= 0 &&
-                `${position.index + 1} of ${position.count}`}
+              : position.hidden === "sprint"
+                ? "Not in the sprint"
+                : null}
           </span>
+          {position.hidden === null && position.count > 0 && position.index >= 0 && (
+            <span className="mr-1.5 hidden text-xs text-zinc-500 tabular-nums sm:inline dark:text-zinc-400">
+              {`${position.index + 1} of ${position.count}`}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => onStep(-1)}
@@ -355,6 +377,7 @@ export const CardPanel = ({
               </span>
             )}
           </Property>
+          {plan}
 
           <Property name="Assignees">
             <div className="flex flex-wrap items-center gap-1">
@@ -544,11 +567,7 @@ export const CardPanel = ({
         </>
       }
       onCommented={() => onCommented(card.key)}
-      restoreFocus={() =>
-        document
-          .querySelector<HTMLElement>(`[data-card-key="${CSS.escape(card.key)}"] a[data-card-link]`)
-          ?.focus()
-      }
+      restoreFocus={() => focusCardOrBoard(card.key, card.column)}
       onClose={onClose}
     />
   )

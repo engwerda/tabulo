@@ -1,5 +1,7 @@
 import { type KeyboardEvent, useId, useRef, useState } from "react"
+import { Link } from "wouter"
 import { MAX_POINTS, type PlanItem, type Sprint } from "../../shared/api.ts"
+import type { IssueSprint } from "../board/card-plan.ts"
 import { Property } from "../issue/IssuePanel.tsx"
 import { BacklogAddIcon, ChevronDownIcon, EnterIcon, RefreshIcon, XIcon } from "../ui/icons.tsx"
 import { inputClass, MenuOption, Popover, propertyTrigger } from "../ui/primitives.tsx"
@@ -394,6 +396,44 @@ const SprintValue = ({ sprint }: { sprint: Sprint | undefined }) =>
     <span className="truncate font-medium text-zinc-900 dark:text-zinc-50">{sprint.name}</span>
   )
 
+/**
+ * A sprint the board's plan does not list, which no picker here changes: another board's, by name
+ * as the plan names it, whose board's Plan page changes an open issue's sprint, which the row links
+ * to; or one the plan does not name, which is unavailable.
+ */
+const OutsideSprint = ({
+  sprint,
+  open,
+}: {
+  sprint: Exclude<IssueSprint, { _tag: "Board" }>
+  /** The issue is open, so a plan places it. */
+  open: boolean
+}) =>
+  sprint._tag === "Unknown" ? (
+    <span className={`block px-1.5 py-1 ${muted}`}>Unavailable</span>
+  ) : (
+    <span className="flex min-w-0 flex-col gap-0.5 px-1.5 py-1">
+      <span className="min-w-0 break-words">
+        <span className="font-medium text-zinc-900 dark:text-zinc-50">{sprint.name}</span>
+        <span className={muted}> on {sprint.board.name ?? "another board"}</span>
+      </span>
+      {open && (
+        <span className={`text-xs ${muted}`}>
+          Change it on{" "}
+          <Link
+            href={sprint.board.plan}
+            className="rounded-sm font-medium text-indigo-700 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center dark:text-indigo-300"
+          >
+            {sprint.board.name === null
+              ? "that board's Plan page"
+              : `${sprint.board.name}'s Plan page`}
+          </Link>
+          .
+        </span>
+      )}
+    </span>
+  )
+
 type PlanPropertiesProps = {
   /** The issue the preview shows, which a picker keeps from its opening. */
   readonly issue: PlanItem
@@ -409,8 +449,11 @@ type PlanPropertiesProps = {
   readonly said: string
   /** Sends the estimate of `picked`, the issue the picker was opened on. */
   readonly onEstimate: (picked: PlanItem, points: number | null) => void
-  /** The issue's sprint, or null in the backlog or New. */
-  readonly sprint: number | null
+  /**
+   * The issue's sprint: one of `sprints`, or none in the backlog or New, which the picker changes,
+   * or one the board's plan does not list, which it never does.
+   */
+  readonly sprint: IssueSprint
   /** The board's sprints. */
   readonly sprints: ReadonlyArray<Sprint>
   /** What tells apart each sprint that shares its name with another (`sprintHints`). */
@@ -425,7 +468,8 @@ type PlanPropertiesProps = {
 
 /**
  * The issue's plan as its preview shows it beside the description, besides its place: its
- * estimate and its sprint, which a member changes here. A board without sprints shows no sprint.
+ * estimate and its sprint, which a member changes here unless the board's plan does not list the
+ * sprint. A board without sprints shows no sprint for an issue in none.
  */
 export const PlanProperties = ({
   issue,
@@ -442,12 +486,14 @@ export const PlanProperties = ({
   onSprint,
 }: PlanPropertiesProps) => (
   <>
-    {(sprint !== null || sprints.length > 0) && (
+    {(sprint._tag !== "Board" || sprint.id !== null || sprints.length > 0) && (
       <Property name="Sprint">
-        {movable ? (
+        {sprint._tag !== "Board" ? (
+          <OutsideSprint sprint={sprint} open={issue.state === "open"} />
+        ) : movable ? (
           <SprintPicker
             issue={issue}
-            sprint={sprint}
+            sprint={sprint.id}
             fresh={fresh}
             sprints={sprints}
             hints={sprintHints}
@@ -455,7 +501,7 @@ export const PlanProperties = ({
           />
         ) : (
           <span className="block px-1.5 py-1">
-            <SprintValue sprint={sprints.find((each) => each.id === sprint)} />
+            <SprintValue sprint={sprints.find((each) => each.id === sprint.id)} />
           </span>
         )}
       </Property>

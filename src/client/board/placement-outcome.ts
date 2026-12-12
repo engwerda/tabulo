@@ -99,22 +99,29 @@ export const placementOutcome = (
 
 /**
  * A sprint as the client holds it now: listed by a cached read of a plan, being deleted or closed
- * by a write of the member's on its way, or gone, as once someone deleted or closed it or the server
- * saved the member's deletion or close of it.
+ * by a write of the member's on its way, or listed by none, as once someone deleted or closed it,
+ * the server saved the member's deletion or close of it, or no page read it at all.
  */
 export type SprintNow = "listed" | "deleting" | "closing" | "gone"
 
 /**
- * Why Retry of `retry` is withheld, if it is: it would go into a sprint the plans no longer list,
- * or out of none but such sprints, which the server would refuse; `now` says what became of each.
- * A sprint being deleted or closed decides only when no sprint it names is gone.
+ * Why Retry of `retry` is withheld, if it is: it would go into a sprint known to have ended, or out
+ * of none but such sprints, which the server would refuse; `now` says what became of each. A sprint
+ * no cached plan lists is gone only when the page listed it as the member made the placement
+ * (`IssuePlacement.sprints`); one it never listed, as another board's, may well be there, so the
+ * server decides. A sprint being deleted or closed decides only when no sprint it names is gone.
  */
 export const retryWithheld = (
   retry: IssuePlacement,
   now: (sprint: number) => SprintNow,
 ): Exclude<SprintNow, "listed"> | undefined => {
-  const states = (sprints: ReadonlyArray<number | null>) =>
-    sprints.map((sprint) => (sprint === null ? "listed" : now(sprint)))
+  const listedThen = new Set(retry.sprints.map((sprint) => sprint.id))
+  const stateOf = (sprint: number | null): SprintNow => {
+    if (sprint === null) return "listed"
+    const state = now(sprint)
+    return state === "gone" && !listedThen.has(sprint) ? "listed" : state
+  }
+  const states = (sprints: ReadonlyArray<number | null>) => sprints.map(stateOf)
   const into = states([retry.placement.toSprint])
   const out = states(retry.from.map((each) => each.sprint))
   const withheld = into[0] !== "listed" ? into : out.every((state) => state !== "listed") ? out : []

@@ -1,11 +1,11 @@
-import type { Board, BoardCard, CardPlan, MovePlace } from "../../shared/api.ts"
+import type { Board, BoardCard, CardPlan, MovePlace, Sprint } from "../../shared/api.ts"
 import {
   compareCardOrder,
   optimisticRank,
   type RankedKey,
   rankOrder,
 } from "../../shared/card-order.ts"
-import { listedSince } from "../../shared/closed-window.ts"
+import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
 
 /**
  * An organization as the client keys and compares it. Organization names compare without regard to
@@ -55,7 +55,12 @@ export type BoardFilters = {
   /** Full label names or NONE; a card matches when it has any of them. Empty means any. */
   readonly label: ReadonlyArray<string>
   readonly text: string
+  /** ALL_ISSUES shows every card; null only the active sprint's while the board has one. */
+  readonly sprint: typeof ALL_ISSUES | null
 }
+
+/** The sprint filter's value in the address that shows every issue of a board with a sprint. */
+export const ALL_ISSUES = "all"
 
 /** Filter values that are not names. Logins cannot contain @; a milestone titled @none loses. */
 export const ME = "@me"
@@ -66,6 +71,7 @@ export const FILTER_PARAMS = {
   milestone: "milestone",
   label: "label",
   text: "q",
+  sprint: "sprint",
 } as const satisfies Record<keyof BoardFilters, string>
 
 export const readFilters = (params: URLSearchParams): BoardFilters => ({
@@ -73,6 +79,7 @@ export const readFilters = (params: URLSearchParams): BoardFilters => ({
   milestone: params.get(FILTER_PARAMS.milestone),
   label: params.getAll(FILTER_PARAMS.label),
   text: params.get(FILTER_PARAMS.text) ?? "",
+  sprint: params.get(FILTER_PARAMS.sprint) === ALL_ISSUES ? ALL_ISSUES : null,
 })
 
 /** `params` with `filter` set to `values`; no values remove the filter. */
@@ -87,10 +94,33 @@ export const withFilter = (
   return next
 }
 
+/**
+ * `params` without the filters that `isFiltered` counts, as Clear leaves them: the board keeps
+ * showing the sprint or all issues, as the member chose.
+ */
+export const withoutFilters = (params: URLSearchParams) => {
+  const next = new URLSearchParams(params)
+  for (const [filter, param] of Object.entries(FILTER_PARAMS)) {
+    if (filter !== "sprint") next.delete(param)
+  }
+  return next
+}
+
 /** `values` with `value` added, or removed when it is there. */
 export const toggled = (values: ReadonlyArray<string>, value: string) =>
   values.includes(value) ? values.filter((other) => other !== value) : [...values, value]
 
+/**
+ * The sprint whose issues `board` shows, which a new issue made on it joins: its active sprint,
+ * unless the address shows all issues (`sprint`, the filter).
+ */
+export const shownSprint = (board: ShownBoard, sprint: BoardFilters["sprint"]) =>
+  sprint === ALL_ISSUES ? null : board.sprint
+
+/**
+ * Whether filters other than the sprint's narrow the board: showing the active sprint is the
+ * board's own view, not a filter to clear.
+ */
 export const isFiltered = (filters: BoardFilters) =>
   filters.assignee.length > 0 ||
   filters.milestone !== null ||
@@ -120,8 +150,17 @@ const matchesText = (card: ShownCard, query: string) => {
   )
 }
 
-/** `viewer` is the signed-in login, which ME stands for. */
-export const matchesFilters = (card: ShownCard, filters: BoardFilters, viewer: string) =>
+/**
+ * `viewer` is the signed-in login, which ME stands for, and `sprint` the id of the board's active
+ * sprint, whose cards alone match unless the filters show ALL_ISSUES; null without one.
+ */
+export const matchesFilters = (
+  card: ShownCard,
+  filters: BoardFilters,
+  viewer: string,
+  sprint: number | null = null,
+) =>
+  (filters.sprint === ALL_ISSUES || sprint === null || card.plan?.sprint === sprint) &&
   (filters.assignee.length === 0 ||
     filters.assignee.some((assignee) => matchesAssignee(card, assignee, viewer))) &&
   (filters.milestone === null ||
@@ -609,25 +648,43 @@ export const readsRepo = (
 }
 
 /**
- * The columns of `shown`, a board as it shows by its newest settings, whose cards `read`, the
- * board's own read, did not list: every column when `shown` reads a repository that `read` did
- * not list, as one that failed, and each column that `read` hid. Empty when the board has not
- * been read.
+ * Why a column of a board may not show every card it has: a repository's read failed or was cut
+ * short (`failed`), or no read has listed its cards yet (`pending`).
+ */
+export type Unloaded = "failed" | "pending"
+
+/** Whether `view` names `repo` among the repositories whose read failed. */
+const failedIn = (view: { readonly failedRepos: ReadonlyArray<{ readonly repo: string }> }) => {
+  const failed = new Set(view.failedRepos.map((failure) => failure.repo.toLowerCase()))
+  return (repo: string) => failed.has(repo.toLowerCase())
+}
+
+/**
+ * The columns of `shown`, a board as it shows by its newest settings, whose cards it may not all
+ * show, and why: every column when a repository `shown` reads failed in `read`, the board's own
+ * read, or in the read `shown` takes its settings from, as a newer plan read; every column when
+ * `read` did not list a repository `shown` reads, as while a save that adds it waits; each column
+ * that `read` hid; and Done while the closed listings did not reach back as far as `shown`'s
+ * active sprint needs (`coversSprint`). Empty when the board has not been read.
  */
 export const unloadedColumns = (
   shown: ShownBoard | undefined,
   read: ShownBoard | undefined,
-): ReadonlySet<string> => {
-  if (shown === undefined || read === undefined) return new Set()
-  const listed = new Set(
-    read.board.repos.filter((repo) => readsRepo(read, repo)).map((repo) => repo.toLowerCase()),
-  )
+): ReadonlyMap<string, Unloaded> => {
+  if (shown === undefined || read === undefined) return new Map()
+  const listed = new Set(read.board.repos.map((repo) => repo.toLowerCase()))
+  const [failedInRead, failedInShown] = [failedIn(read), failedIn(shown)]
+  const failed = shown.board.repos.some((repo) => failedInRead(repo) || failedInShown(repo))
+  const unlisted = shown.board.repos.some((repo) => !listed.has(repo.toLowerCase()))
   const readColumns = new Set(read.columns.map((column) => column.key))
-  const everyColumn = shown.board.repos.some((repo) => !listed.has(repo.toLowerCase()))
-  return new Set(
-    shown.columns.flatMap((column) =>
-      everyColumn || !readColumns.has(column.key) ? [column.key] : [],
-    ),
+  const covered = coversSprint(shown)
+  return new Map(
+    shown.columns.flatMap((column): Array<[string, Unloaded]> => {
+      if (failed) return [[column.key, "failed"]]
+      return unlisted || !readColumns.has(column.key) || (!covered && column._tag === "Done")
+        ? [[column.key, "pending"]]
+        : []
+    }),
   )
 }
 
@@ -649,12 +706,13 @@ export const composerRepo = (
 /**
  * Whether the board shows `card` where a move or new issue puts it: in its column when the board
  * shows that column and the card's repository, whose read did not fail, and a closed card only
- * when it closed within the Done window of the board's read (`listedSince`).
+ * when the window of the board's read shows it (`inBoardWindow`): closed within the Done window,
+ * or in the board's active sprint since `sprintSince`.
  */
 export const showsCard = (board: ShownBoard, card: ShownCard) =>
   board.columns.some((column) => column.key === card.column) &&
   readsRepo(board, card.repo) &&
-  listedSince(card, board.closedSince)
+  inBoardWindow(card, board)
 
 /**
  * `listed` with each of `answers`, by key, where `shows` puts it, whether or not `listed` had it
@@ -702,6 +760,35 @@ export const withCards = <B extends ShownBoard>(
   return next === board.cards ? board : { ...board, cards: next }
 }
 
+/**
+ * `board` with `sprint`, a sprint of it that is active as a write the server answered or the
+ * projection shows it: one it starts, or its own renamed or redated. Its closed issues show since
+ * its first day or the start of the board's closed listings, whichever is later
+ * (`sprintListedSince`), since the read lists none closed before, and a card the board then no
+ * longer shows (`showsCard`), as one closed before a later first day, leaves, as the next read
+ * leaves it out. A sprint of another board, one not active, or one no newer than the board's own
+ * changes nothing.
+ */
+export const withActiveSprint = <B extends ShownBoard>(board: B, sprint: Sprint): B => {
+  const own = board.sprint
+  if (sprint.board !== board.board.id || sprint.state !== "active") return board
+  if (own !== null && (own.id !== sprint.id || own.version >= sprint.version)) return board
+  const listedFrom = own === null ? board.closedSince : (board.sprintSince ?? board.closedSince)
+  const active = { ...board, sprint, sprintSince: sprintListedSince(listedFrom, sprint.startsOn) }
+  const cards = active.cards.filter((card) => showsCard(active, card))
+  return cards.length === active.cards.length ? active : { ...active, cards }
+}
+
+/**
+ * `board` once its active sprint `id` was closed or deleted: no active sprint, and none of the
+ * sprint's issues closed before the Done window.
+ */
+export const withSprintEnded = <B extends ShownBoard>(board: B, id: number): B => {
+  if (board.sprint?.id !== id) return board
+  const ended = { ...board, sprint: null, sprintSince: null }
+  return { ...ended, cards: ended.cards.filter((card) => showsCard(ended, card)) }
+}
+
 /** The board with `card` where a move or new issue puts it (`withCards`). */
 export const withCard = <B extends ShownBoard>(board: B, card: B["cards"][number]): B =>
   withCards(board, new Map([[card.key, card]]))
@@ -736,40 +823,62 @@ const heldPlan = (held: CardPlan | null, live: CardPlan | null): CardPlan | null
 }
 
 /**
- * The board with `held`'s layout, its columns and where each card is, and everything else from
- * `live`. A card that only `live` has waits, and one that `live` no longer has stays. So does
- * all of `held`'s version of a card that `visible`, the board's filters, judges differently in
- * the two, so another person's change neither shows nor hides it. `live` itself when the layouts
- * are the same, so nothing waits, and `held` itself when it already is the result, so holding
- * the held board again changes nothing.
+ * The board's filters as they judge a card of `board`: by the board's own active sprint, whose
+ * cards alone show unless the address shows all issues (`matchesFilters`).
  */
-export const heldBoard = (
-  held: ShownBoard,
-  live: ShownBoard,
-  visible: (card: ShownCard) => boolean,
-): ShownBoard => {
+export type VisibleOn = (board: ShownBoard) => (card: ShownCard) => boolean
+
+/**
+ * The board with `held`'s layout, its columns, its active sprint, and where each card is, and
+ * everything else from `live`. A card that only `live` has waits, and one that `live` no longer
+ * has stays. So does all of `held`'s version of a card that the filters (`visibleOn`), judging it
+ * by `held`'s sprint, judge differently in the two, as one whose plan left the active sprint, so
+ * another person's change neither shows nor hides it. A change of the active sprint changes the
+ * layout, so `held`'s sprint stays while `live` has another. The cards are `held`'s, so the
+ * failures and the closed listings' reach that judge whether they are all (`unloadedColumns`)
+ * stay `held`'s too. `live` itself when the layouts are the same, each board judged by its own
+ * sprint, so nothing waits, and `held` itself when it already is the result, so holding the held
+ * board again changes nothing.
+ */
+export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: VisibleOn): ShownBoard => {
+  const seen = visibleOn(held)
+  const shows = visibleOn(live)
   const liveCards = new Map(live.cards.map((card) => [card.key, card] as const))
   const heldKeys = new Set(held.cards.map((card) => card.key))
+  const sameSprint = held.sprint?.id === live.sprint?.id
   // Cards the filters hide in both boards cannot move anything on screen, so they never wait.
   const sameLayout =
+    sameSprint &&
     sameKeys(held.columns, live.columns) &&
     sameKeys(held.allColumns, live.allColumns) &&
     held.cards.every((card) => {
       const now = liveCards.get(card.key)
-      if (now === undefined) return !visible(card)
-      return visible(card) === visible(now) && (!visible(card) || samePlacement(card, now))
+      if (now === undefined) return !seen(card)
+      return seen(card) === shows(now) && (!seen(card) || samePlacement(card, now))
     }) &&
-    live.cards.every((card) => heldKeys.has(card.key) || !visible(card))
+    live.cards.every((card) => heldKeys.has(card.key) || !shows(card))
   if (sameLayout) return live
+  // The failures of the read the held cards came from, of the repositories the board still reads.
+  const repos = new Set(live.board.repos.map((repo) => repo.toLowerCase()))
+  const failedRepos = held.failedRepos.filter((failure) => repos.has(failure.repo.toLowerCase()))
+  // The result keeps `held`'s sprint, so its filters judge a card as they judge one of `held`.
   const cards = held.cards.map((card) => {
     const now = liveCards.get(card.key)
-    if (now === undefined || visible(card) !== visible(now)) return card
+    if (now === undefined || seen(card) !== seen(now)) return card
     if (samePlacement(card, now)) return now
     const { column, state, closedAt } = card
     const placed = { ...now, column, plan: heldPlan(card.plan, now.plan), state, closedAt }
     return sameFields(placed, card) ? card : placed
   })
-  const board = { ...live, columns: held.columns, allColumns: held.allColumns }
+  const board = {
+    ...live,
+    columns: held.columns,
+    allColumns: held.allColumns,
+    sprint: sameSprint ? live.sprint : held.sprint,
+    sprintSince: held.sprintSince,
+    sprintLimit: held.sprintLimit,
+    failedRepos: failedRepos.length === held.failedRepos.length ? held.failedRepos : failedRepos,
+  }
   return cards.every((card, index) => card === held.cards[index]) &&
     sameFields({ ...board, cards: held.cards }, held)
     ? held
@@ -783,14 +892,17 @@ type LayoutChanges = {
   readonly moved: number
 }
 
-/** What changed among the cards that `visible`, the board's filters, shows in each board. */
+/**
+ * What changed among the cards that the board's filters (`visibleOn`) show in each board, each
+ * judged by its own active sprint.
+ */
 export const layoutChanges = (
   before: ShownBoard,
   after: ShownBoard,
-  visible: (card: ShownCard) => boolean,
+  visibleOn: VisibleOn,
 ): LayoutChanges => {
   const columns = (board: ShownBoard) =>
-    new Map(board.cards.filter(visible).map((card) => [card.key, card.column] as const))
+    new Map(board.cards.filter(visibleOn(board)).map((card) => [card.key, card.column] as const))
   const columnBefore = columns(before)
   const columnAfter = columns(after)
   const keysOnly = (a: Map<string, string>, b: Map<string, string>) =>
@@ -818,16 +930,18 @@ export const announceLayout = ({ added, moved, removed }: LayoutChanges) => {
 
 /**
  * `snapshot` is the board as it last showed while the person uses the board, null when nothing
- * is held. `following` says why the hold takes every board as it is read: a write of the
- * person's own, while it is pending and until the read that follows it lands, or Refresh, until
- * its read lands.
+ * is held, and `read` the board's own read its cards came from, which judges with it whether they
+ * are all (`unloadedColumns`). `following` says why the hold takes every board as it is read: a
+ * write of the person's own, while it is pending and until the read that follows it lands, or
+ * Refresh, until its read lands.
  */
 export type BoardHold = {
   readonly snapshot: ShownBoard | null
+  readonly read: ShownBoard | undefined
   readonly following: false | "write" | "refresh"
 }
 
-export const NO_HOLD: BoardHold = { snapshot: null, following: false }
+export const NO_HOLD: BoardHold = { snapshot: null, read: undefined, following: false }
 
 /** What the board is doing at one step: in use by the person, writing, or reading. */
 export type BoardActivity = {
@@ -837,18 +951,20 @@ export type BoardActivity = {
 }
 
 /**
- * The hold once the board is `live`. Use keeps the layout of the moment it began, and its end
- * lets the latest layout land. A write makes the hold follow `live` until the write has ended and
- * the read after it has landed, so the person's own changes, their rollbacks, and the board as
- * the server then has it show at once. While a write is pending nothing is held, so a held board
- * never keeps a rank that only the writes on their way give a card. `visible` is the board's
- * filters.
+ * The hold once the board is `live`, whose own read is `read`. Use keeps the layout of the moment
+ * it began, and its end lets the latest layout land. A write makes the hold follow `live` until
+ * the write has ended and the read after it has landed, so the person's own changes, their
+ * rollbacks, and the board as the server then has it show at once. While a write is pending
+ * nothing is held, so a held board never keeps a rank that only the writes on their way give a
+ * card. A held board keeps the read its cards came from until it takes `live`'s. `visibleOn` is
+ * the board's filters.
  */
 export const nextHold = (
   hold: BoardHold,
   live: ShownBoard | undefined,
+  read: ShownBoard | undefined,
   { using, writing, reading }: BoardActivity,
-  visible: (card: ShownCard) => boolean,
+  visibleOn: VisibleOn,
 ): BoardHold => {
   const following = writing ? "write" : reading ? hold.following : false
   const snapshot =
@@ -856,9 +972,22 @@ export const nextHold = (
       ? null
       : hold.following !== false || hold.snapshot === null
         ? live
-        : heldBoard(hold.snapshot, live, visible)
-  return snapshot === hold.snapshot && following === hold.following ? hold : { snapshot, following }
+        : heldBoard(hold.snapshot, live, visibleOn)
+  const listed = snapshot === null ? undefined : snapshot === live ? read : hold.read
+  return snapshot === hold.snapshot && listed === hold.read && following === hold.following
+    ? hold
+    : { snapshot, read: listed, following }
 }
+
+/**
+ * What the board page shows through `hold` of `live`, whose own read is `read`: the held board and
+ * the read its cards came from, or, with nothing held, `live` and `read`.
+ */
+export const shownThrough = (
+  hold: BoardHold,
+  live: ShownBoard | undefined,
+  read: ShownBoard | undefined,
+) => (hold.snapshot === null ? { board: live, read } : { board: hold.snapshot, read: hold.read })
 
 /**
  * The hold once Refresh asks for what waits, and the board's next read, to show at once. A
@@ -882,8 +1011,8 @@ export type BoardSeen = {
 }
 
 /**
- * What screen readers are told once `now` shows, counting the cards that `visible`, the board's
- * filters, shows. A layout change is announced unless the person's own write brought it, while
+ * What screen readers are told once `now` shows, counting the cards that the board's filters
+ * (`visibleOn`) show on each board by its own active sprint. A layout change is announced unless the person's own write brought it, while
  * pending, as it ends, or with the read after it, or no read since the page opened had shown
  * yet, as when it opens on a board read before. `now.fetched` says whether the board was read
  * since the page opened; that read has shown once `now.board` is `live`, not a held board.
@@ -892,7 +1021,7 @@ export const nextSeen = (
   seen: BoardSeen,
   now: Omit<BoardSeen, "announcement">,
   live: ShownBoard | undefined,
-  visible: (card: ShownCard) => boolean,
+  visibleOn: VisibleOn,
 ): BoardSeen => {
   const fetched = seen.fetched || (now.fetched && now.board === live)
   if (seen.board === now.board && seen.following === now.following && seen.fetched === fetched) {
@@ -906,7 +1035,7 @@ export const nextSeen = (
     now.following === "write" ||
     !seen.fetched
       ? null
-      : announceLayout(layoutChanges(seen.board, now.board, visible))
+      : announceLayout(layoutChanges(seen.board, now.board, visibleOn))
   return {
     board: now.board,
     following: now.following,

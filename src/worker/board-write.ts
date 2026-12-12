@@ -1,4 +1,4 @@
-import { Effect, Exit } from "effect"
+import { Effect, Exit, Schema } from "effect"
 import type {
   BoardColumn,
   BoardLabel,
@@ -13,13 +13,14 @@ import {
   type BoardLayout,
   cardKey,
   DONE,
-  doneWindowStart,
   labelIdentifier,
   type OpenedBoard,
   openBoard,
   parseName,
   parsePlace,
   planIssueOf,
+  readBoardCards,
+  readBoardRecord,
   readShownIssue,
   type ShownIssue,
   shownSince,
@@ -51,9 +52,13 @@ import {
   planKey,
   type RankedNeighbour,
   type SprintId,
+  SprintIdNumber,
+  type SprintRecord,
   type StoredPlan,
   UNPLANNED,
 } from "./plan-store.ts"
+
+const toSprintId = Schema.decodeUnknownSync(SprintIdNumber)
 
 // The board's writes that change the organization's one order: a card move and a new issue, and
 // the checks every write that names a board makes before it writes.
@@ -84,6 +89,34 @@ export const boardTakes = (opened: OpenedBoard, repo: string, column?: BoardColu
 }
 
 /**
+ * Refuses a write that puts an issue of `repo` in `sprint` when the sprint's board does not list
+ * the repository, compared by name without regard to case: the board the write names, or another
+ * board of the organization, whose repositories `loadBoard` would derive alike. The unchanged
+ * default board lists the organization's repositories as the user reads them.
+ */
+export const sprintTakes = (
+  token: AccessToken,
+  org: string,
+  opened: OpenedBoard,
+  sprint: SprintRecord,
+  repo: string,
+) =>
+  Effect.gen(function* () {
+    const repos =
+      sprint.board === opened.board.id
+        ? opened.board.repos
+        : yield* readBoardRecord(token, org, sprint.board).pipe(
+            Effect.map(({ board }) => board.repos),
+            Effect.catchTag("BoardNotFound", () => Effect.succeed([])),
+          )
+    if (!repos.includes(repo.toLowerCase())) {
+      return yield* new BoardRequestInvalid({
+        message: `${sprint.name} takes only issues of its board's repositories, which leave out ${repo}`,
+      })
+    }
+  })
+
+/**
  * A list of planned cards that a write can name an end of: a column of the board, its backlog, or
  * a planned or active sprint.
  */
@@ -99,9 +132,9 @@ export type PlannedList =
 
 /**
  * The planned issue at `end` of `list` on the board, as the user reads the board now, leaving out
- * `moved`: in a column, the issues the board shows there, those closed within the Done window in
- * Done, whatever their sprint; in the backlog, the open issues whose plan is in no sprint; in a
- * sprint, its open issues and those closed since the list's `closedSince`, as the board's plan
+ * `moved`: in a column, the cards the board shows there (`readBoardCards`), in Done those its
+ * window shows, whatever their sprint; in the backlog, the open issues whose plan is in no sprint;
+ * in a sprint, its open issues and those closed since the list's `closedSince`, as the board's plan
  * lists them. Null when the list has no planned issue. A repository of the board whose listing
  * fails or is cut short answers BoardReadFailed, since the end may be among its issues;
  * repositories the user cannot read do not count.
@@ -115,36 +148,57 @@ export const plannedEnd = (
   moved: PlanIssue | null,
 ) =>
   Effect.gen(function* () {
-    const windowStart = list._tag === "Sprint" ? list.closedSince : yield* doneWindowStart
-    const withClosed =
-      (list._tag === "Column" && list.column === DONE.key) || list._tag === "Sprint"
-    const results = yield* readBoardRepos(
-      token,
-      org,
-      opened.board.repos,
-      withClosed ? new Date(windowStart).toISOString() : null,
-      opened.listed,
-    )
+    const movedKey = moved === null ? null : planKey(moved)
+    const { results, planned } =
+      list._tag === "Column"
+        ? yield* columnPlanned(token, org, opened, list.column)
+        : yield* listPlanned(token, org, opened, list)
     const failed = results.find((result) => result._tag === "Failed")
     if (failed !== undefined) {
       return yield* new BoardReadFailed({ repo: failed.name, message: failed.message })
     }
-    const shown = shownSince(windowStart)
-    const inList = (issue: ForgejoRepoIssue) =>
-      list._tag === "Backlog"
-        ? issue.state === "open"
-        : list._tag === "Sprint"
-          ? shown(issue)
-          : shown(issue) && opened.layout.columnOf(issue) === list.column
-    const movedKey = moved === null ? null : planKey(moved)
+    const ordered = planned.filter((each) => planKey(each.issue) !== movedKey).sort(compareRanks)
+    return (end === "top" ? ordered[0] : ordered.at(-1)) ?? null
+  })
+
+/** The planned cards the board shows in `column`, as `GET /api/board` reads them. */
+const columnPlanned = (token: AccessToken, org: string, opened: OpenedBoard, column: string) =>
+  Effect.map(readBoardCards(token, org, opened, column === DONE.key), ({ results, cards }) => ({
+    results,
+    planned: cards.flatMap(
+      ({ issue, card }): Array<RankedNeighbour> =>
+        card.column === column && card.plan !== null
+          ? [{ key: card.key, issue: planIssueOf(issue), rank: card.plan.rank }]
+          : [],
+    ),
+  }))
+
+/** The planned issues of the backlog or a sprint on the board's plan. */
+const listPlanned = (
+  token: AccessToken,
+  org: string,
+  opened: OpenedBoard,
+  list: Exclude<PlannedList, { readonly _tag: "Column" }>,
+) =>
+  Effect.gen(function* () {
+    const closedSince = list._tag === "Sprint" ? list.closedSince : null
+    const results = yield* readBoardRepos(
+      token,
+      org,
+      opened.board.repos,
+      closedSince === null ? null : new Date(closedSince).toISOString(),
+      opened.listed,
+    )
+    const inList =
+      closedSince === null
+        ? (issue: ForgejoRepoIssue) => issue.state === "open"
+        : shownSince(closedSince)
     const listed = results.flatMap((result) =>
       result._tag === "Loaded"
-        ? result.issues.filter(inList).flatMap((issue) => {
-            const named = planIssueOf(issue)
-            return planKey(named) === movedKey
-              ? []
-              : [{ key: cardKey(org, result.repo.name, issue.number), issue: named }]
-          })
+        ? result.issues.filter(inList).map((issue) => ({
+            key: cardKey(org, result.repo.name, issue.number),
+            issue: planIssueOf(issue),
+          }))
         : [],
     )
     const plans = yield* PlanStore.use((store) =>
@@ -153,16 +207,14 @@ export const plannedEnd = (
         listed.map(({ issue }) => issue),
       ),
     )
-    const planned = listed
-      .flatMap((each): Array<RankedNeighbour> => {
+    const sprint = list._tag === "Sprint" ? list.sprint : null
+    return {
+      results,
+      planned: listed.flatMap((each): Array<RankedNeighbour> => {
         const plan = plans.get(planKey(each.issue))
-        const listed =
-          plan !== undefined &&
-          (list._tag === "Column" || plan.sprint === (list._tag === "Sprint" ? list.sprint : null))
-        return listed ? [{ ...each, rank: plan.rank }] : []
-      })
-      .sort(compareRanks)
-    return (end === "top" ? planned[0] : planned.at(-1)) ?? null
+        return plan !== undefined && plan.sprint === sprint ? [{ ...each, rank: plan.rank }] : []
+      }),
+    }
   })
 
 /** The shown issue with its rank among `plans`, a `plansOf` answer; undefined without a plan. */
@@ -451,7 +503,12 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
  * Only organization members may add cards, never to an archived repository, and only on a board
  * that reads the repository and shows the column. Every check, and the read of the column's top,
  * comes before Forgejo creates the issue. Forgejo drops the status label when the user cannot
- * write the repository's issues, and the card then lands in Todo, after every plan.
+ * write the repository's issues, and the card then lands in Todo, after every plan. With `sprint`,
+ * the plan is in that sprint, which must belong to a board that lists the repository; when the
+ * sprint closed, went, or holds 200 issues by then, the plan is in the backlog at the same rank,
+ * and `planSaved` is false. A plan someone else saved for the new issue meanwhile stays, and the
+ * answer names it, with `orderSaved` and `planSaved` false. `sprintState` is the state of the sprint
+ * the new plan joined, and `activeSprint` the board's active sprint, as the plan's write read them.
  */
 export const createCard = (token: AccessToken, login: string, request: CreateCardRequest) =>
   Effect.gen(function* () {
@@ -483,6 +540,11 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     const column = opened.layout.column(request.column)
     if (column === undefined) return yield* new BoardChanged()
     yield* boardTakes(opened, repoRef.name, column)
+    const store = yield* PlanStore
+    // A sprint that went is no refusal: the issue goes to the backlog, as for one that closed.
+    const sprint =
+      request.sprint == null ? undefined : yield* store.sprint(org, toSprintId(request.sprint))
+    if (sprint !== undefined) yield* sprintTakes(token, org, opened, sprint, repoRef.name)
     const top = yield* plannedEnd(
       token,
       org,
@@ -492,7 +554,6 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
       null,
     )
 
-    const store = yield* PlanStore
     const created = yield* forgejo.createIssue(token, repoRef, {
       title: request.title,
       labelIds: column._tag === "Status" ? [column.label.id] : [],
@@ -505,6 +566,9 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
       return {
         card: { ...toBoardCard(opened.layout, owner, { ...repo, name }, created), plan: null },
         orderSaved: false,
+        planSaved: false,
+        sprintState: null,
+        activeSprint: null,
       } satisfies CreateCardResult
     }
     const card = toBoardCard(opened.layout, org, repo, created)
@@ -517,12 +581,26 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
           current: null,
         })
         if (rank === undefined) return yield* new PlanChanged()
-        return yield* store.place(org, named, { from: [UNPLANNED], to: null, rank }, login)
+        const create = (to: SprintId | null) =>
+          store.create(org, opened.board.id, named, { to, rank }, login)
+        return sprint === undefined || sprint.state === "closed"
+          ? yield* create(null)
+          : yield* create(sprint.id).pipe(
+              Effect.catchTag(["SprintGone", "SprintClosed", "SprintFull"], () => create(null)),
+            )
       }),
     )
     if (Exit.isFailure(saved)) console.error(`Storing the plan of ${card.key} failed`, saved.cause)
+    // A plan someone else saved for the issue meanwhile stays, and the answer names it.
+    const stored = Exit.isSuccess(saved) ? saved.value : undefined
+    const plan = stored === undefined ? null : toCardPlan(stored.plan)
+    const planned = stored?.created === true
+    const active = stored?.active
     return {
-      card: { ...card, plan: Exit.isSuccess(saved) ? toCardPlan(saved.value) : null },
-      orderSaved: Exit.isSuccess(saved),
+      card: { ...card, plan },
+      orderSaved: planned,
+      planSaved: planned && plan?.sprint === (request.sprint ?? null),
+      sprintState: stored?.created === true ? stored.joined : null,
+      activeSprint: active === undefined ? null : { id: active.id, name: active.name },
     } satisfies CreateCardResult
   })
