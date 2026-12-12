@@ -366,19 +366,21 @@ does not list `repo`."
 > | `POST /api/epics` | Adds an open epic and answers with `{ epic }`. |
 > | `POST /api/epics/update` | Renames, closes, or reopens an epic and answers with `{ epic }`. |
 > | `POST /api/epics/delete` | Deletes an epic and answers with `{}`. |
-> | `POST /api/plan/epic` | Adds an issue to an epic, or removes it with `epic: null`, and answers with `{ key, plan }`. |
+> | `POST /api/plan/epic` | Adds an issue to an epic, or removes it with `epic: null`, and answers with `{ key, repoId, number, plan }`. |
 >
 > An epic in `GET /api/epics` is `{ id, title, state, version, updatedAt, issue, progress,
 > issues }`. `issue` is null, `{ _tag: "Issue", key, repo, number, url }`, or
 > `{ _tag: "Unavailable" }`. The epic writes answer `{ epic }` as `{ id, title, state, version }`.
 > `POST /api/epics` takes `{ org, title }`. `POST /api/epics/update` takes
 > `{ org, epic, version, title, state }` and keeps the link. `POST /api/epics/delete` takes
-> `{ org, epic, version }`. `POST /api/plan/epic` takes `{ org, repo, number, epic }`; removing
-> the epic of an issue without a plan changes nothing and answers `plan: null`. The server answers
-> 400 to an invalid title, 403 to a non-member, 404 with the code `epic_not_found` for an epic the
-> organization does not have, and 409 with the code `plan_changed` to a stale version and to
-> adding an issue to a closed epic. It answers 400 to a 101st open epic, to reopening one when 100
-> are open, and to a 201st issue of an epic.
+> `{ org, epic, version }`. `POST /api/plan/epic` takes `{ org, repo, number, repoId, epic }`, where
+> `repoId` is the Forgejo id of the repository the member saw the issue in (409 with the code
+> `issue_replaced` when another repository has its name now); removing the epic of an issue without
+> a plan changes nothing and answers `plan: null`. The server answers 400 to an invalid title, 403
+> to a non-member, 404 with the code `epic_not_found` for an epic the organization does not have,
+> and 409 with the code `plan_changed` to a stale version and to adding an issue to a closed epic.
+> It answers 400 to a 101st open epic, to reopening one when 100 are open, and to a 201st issue of
+> an epic.
 
 ### 1.10 Importing parsed epics (temporary; #29 deletes it)
 
@@ -930,13 +932,13 @@ The `IN` list stays for its speed; on Workers Paid rows read are cheap (25 billi
 included), and on Workers Free the read stays bounded by the cards on screen.
 
 With ten people keeping one board of 300 cards open eight hours at one refresh a minute (4,800
-refreshes a day), the plan reads add about 1.8 million rows a day with 60 planned and about 2.9
-million with all 300 planned (inferred from the measured rule). Today's `CardRanks.forOrg` reads
-every rank of the organization on every refresh, so for an organization whose one board ranks
-300 cards it reads 300 rows a refresh. The plan read can cost up to twice that for the same
-board, but it no longer grows with the organization's other boards, and the board read stops
-writing. #30 deletes `forOrg`. #21's tests hold `plansOf` to the measured rule with
-`meta.rows_read` on the test D1.
+refreshes a day), the plan reads add about 1.9 million rows a day with 60 planned, 30 of them in
+epics (393 a refresh), and about 4.3 million with all 300 planned and in epics (903 a refresh),
+inferred from the measured rule. Today's `CardRanks.forOrg` reads every rank of the organization
+on every refresh, so for an organization whose one board ranks 300 cards it reads 300 rows a
+refresh. The plan read can cost up to three times that for the same board, but it no longer grows
+with the organization's other boards, and the board read stops writing. #30 deletes `forOrg`.
+#21's tests hold `plansOf` to the measured rule with `meta.rows_read` on the test D1.
 
 Forgejo requests do not change for the board. `GET /api/plan` makes the board's Forgejo
 requests. Closing makes one open listing per board repository. `GET /api/epics` stays within
@@ -1086,9 +1088,19 @@ export const PlaceIssueRequest = Schema.Struct({
   place: BacklogPlace,
 })
 export const SetPointsRequest = Schema.Struct({ ...IssueRef, points: Schema.NullOr(Points) })
-export const SetEpicRequest = Schema.Struct({ ...IssueRef, epic: Schema.NullOr(PlanId) })
+/** The issue, also by its repository's Forgejo id, which `readPlanIssue` checks (#26). */
+export const SetEpicRequest = Schema.Struct({
+  ...IssueRef,
+  repoId: Schema.Int.check(Schema.isGreaterThan(0)),
+  epic: Schema.NullOr(PlanId),
+})
 /** The issue's plan after the write; null when clearing left an issue without a plan. */
-export const PlanResult = Schema.Struct({ key: Schema.String, plan: Schema.NullOr(CardPlan) })
+export const PlanResult = Schema.Struct({
+  key: Schema.String,
+  repoId: Schema.Number,
+  number: Schema.Number,
+  plan: Schema.NullOr(CardPlan),
+})
 
 // CreateCardRequest (#25) gains: sprint: Schema.optionalKey(Schema.NullOr(PlanId))
 // CreateCardResult (#25) gains: planSaved: Schema.Boolean

@@ -60,9 +60,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   the issue changed lists: each statement that changes `sprint_id` adds one (`plan-place.sql`,
   `sprint-delete-1.sql`, `sprint-close-1.sql`, `sprint-close-3.sql`) and no other does, a new plan
   in a sprint starts at one, and an issue without a plan is in the backlog at 0. No statement
-  deletes a plan row, so a count never starts again. It also adds `issue_plans.revision`: every
-  statement that writes a plan adds one, a new plan starts at 1, and an issue without one is at 0;
-  `checks.sql` fails a statement that does not (`revision_faults`). `docs/planning/sql/schema.sql`
+  deletes a plan row, so no count restarts. It also adds `issue_plans.revision`: every statement
+  that writes a plan adds one, `epic-rename.sql` to each plan of a renamed epic, a new plan starts
+  at 1, and an issue without one is at 0; `checks.sql` fails a statement that does not
+  (`revision_faults`). `docs/planning/sql/schema.sql`
   is the schema after both migrations. Each invariant is a constraint or one conditional statement;
   `docs/planning/sql/checks.sql` exercises them, and `test/plan-schema.test.ts` proves the
   constraints on D1. The fake Forgejo keeps a repository's id across `renameRepo` and serves
@@ -85,8 +86,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`issue_closed`).
   - A neighbour counts by whether its list holds it; a sprint's list also holds its issues closed
     within the plan's window (`readNeighbour`), as `loadPlan` lists them.
-  - A sprint takes only issues of its own board's repositories, which may be another board than the
-    one the placement names (`sprintTakes`).
+  - A sprint takes only issues of its own board's repositories, whichever board the placement names
+    (`sprintTakes`).
   - `setPoints` and `setEpic` name no board: they check membership (`requireMember`) before
     `readPlanIssue`, and write one field.
   - A placement's refusals: 409 `plan_changed` only when the issue is in none of the lists `from`
