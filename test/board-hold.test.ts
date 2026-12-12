@@ -208,16 +208,34 @@ describe("heldBoard while someone uses the board", () => {
   })
 
   it("keeps the failures and the closed listings' reach of the read its cards came from", () => {
+    const both = { ...held.board, repos: ["api", "web"] }
     const partial: Board = {
       ...held,
+      board: both,
       failedRepos: [{ repo: "web", message: "Forgejo answered 500" }],
       sprintLimit: "2026-08-10T09:00:00.000Z",
     }
-    const live = { ...toReview(held, 1), failedRepos: [] }
+    const live = { ...toReview(held, 1), board: both, failedRepos: [] }
     const shown = heldBoard(partial, live, anyCard)
     expect(shown.failedRepos).toBe(partial.failedRepos)
     expect(shown.sprintLimit).toBe(partial.sprintLimit)
     expect(heldBoard(partial, { ...partial, failedRepos: [] }, anyCard).failedRepos).toEqual([])
+  })
+
+  it("drops a held failure of a repository the board no longer reads, whatever its spelling", () => {
+    const partial: Board = {
+      ...held,
+      board: { ...held.board, repos: ["api", "Web"] },
+      failedRepos: [{ repo: "Web", message: "Forgejo answered 500" }],
+    }
+    // Someone saved the board with only api; the read after it still lays out card 1 elsewhere.
+    const live = { ...toReview(held, 1), failedRepos: [] }
+    const shown = heldBoard(partial, live, anyCard)
+    expect(shown.board.repos).toEqual(["api"])
+    expect(shown.failedRepos).toEqual([])
+    expect(find(shown, 1)?.column).toBe("todo")
+    const stillOn = { ...live, board: { ...live.board, repos: ["api", "web"] } }
+    expect(heldBoard(partial, stillOn, anyCard).failedRepos).toBe(partial.failedRepos)
   })
 })
 

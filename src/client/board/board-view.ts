@@ -858,6 +858,9 @@ export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: Visible
     }) &&
     live.cards.every((card) => heldKeys.has(card.key) || !shows(card))
   if (sameLayout) return live
+  // The failures of the read the held cards came from, of the repositories the board still reads.
+  const repos = new Set(live.board.repos.map((repo) => repo.toLowerCase()))
+  const failedRepos = held.failedRepos.filter((failure) => repos.has(failure.repo.toLowerCase()))
   // The result keeps `held`'s sprint, so its filters judge a card as they judge one of `held`.
   const cards = held.cards.map((card) => {
     const now = liveCards.get(card.key)
@@ -874,7 +877,7 @@ export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: Visible
     sprint: sameSprint ? live.sprint : held.sprint,
     sprintSince: held.sprintSince,
     sprintLimit: held.sprintLimit,
-    failedRepos: held.failedRepos,
+    failedRepos: failedRepos.length === held.failedRepos.length ? held.failedRepos : failedRepos,
   }
   return cards.every((card, index) => card === held.cards[index]) &&
     sameFields({ ...board, cards: held.cards }, held)
