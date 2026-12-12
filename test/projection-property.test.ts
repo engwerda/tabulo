@@ -41,6 +41,7 @@ import {
 import {
   type Board,
   type BoardCard,
+  type CloseSprintResult,
   type DeleteBoardRequest,
   type MoveCardResult,
   type MovePlace,
@@ -625,6 +626,9 @@ const CLOSE_SEEDS = [
   ...Array.from({ length: 16 }, (_, index) => index * 5003 + 97),
   // A move of an issue of the active sprint into Done waits before its close, which finishes it.
   2139899098,
+  // Someone else moves an issue, and the close's answer brings its plan while a new issue at the
+  // top of its column waits, which shows beside it as the server has it.
+  198425782,
 ]
 
 /**
@@ -2044,7 +2048,18 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const judged =
       write._tag === "SprintClose" ? settled.status === "fulfilled" : !endsSprint(write)
     if (write._tag === "SprintClose" && judged && !unknown) count("sprint closed")
-    return { settled, except: !judged || unknown ? null : new Set<string>() }
+    // A close's answer brings the plans of the issues it moved as the server has them, so, as a
+    // read does (`brought`), it may bring what someone else changed, and every write on its way
+    // may then show where the server will put it: beside such an issue, or at an end it is now.
+    const broughtForeign =
+      settled.status === "fulfilled" &&
+      write._tag === "SprintClose" &&
+      (settled.value as CloseSprintResult).moved.some((issue) => foreign.has(issue.key))
+    if (!judged || unknown) return { settled, except: null }
+    return {
+      settled,
+      except: new Set(broughtForeign ? queuedWrites().map(writtenKey) : []),
+    }
   }
 
   /**
