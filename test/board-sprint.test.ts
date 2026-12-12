@@ -12,6 +12,7 @@ import {
   type ShownCard,
 } from "../src/client/board/board-view.ts"
 import { cardPlan, readNames } from "../src/client/board/card-plan.ts"
+import { createdDetail, sprintsNow } from "../src/client/board/composer.ts"
 import type {
   Board,
   BoardCard,
@@ -494,6 +495,40 @@ describe("the board's sprint on the client", () => {
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     const items = (await client.fetchPlan("default")).items
     expect(items.find((item) => item.title === "New")?.plan?.sprint).toBeNull()
+  })
+
+  it("keeps a new issue in the sprint it was made in when that sprint's start is refused, as the server does, and says it has not started", async () => {
+    const { post, call, cookies } = await session()
+    const a = await addSprint(post, { name: "A" })
+    const b = await addSprint(post, { name: "B" })
+    const client = orgClient(call, cookies.ada)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Someone else starts B, which the member's pages have not read.
+    await start(post, b)
+    client.changeSprint("default", a.id, "SprintStart")
+    expect(shownBoard(client).sprint?.id).toBe(a.id)
+    const write = client.create("default", { repo: "api", title: "New", column: "todo" })
+    expect(write.sprint).toBe(a.id)
+
+    expect(await client.step()).toMatchObject({ status: "rejected" })
+    expect(shownBoard(client).sprint).toBeNull()
+    expect(newIssueShown(client)).toEqual(["New", a.id])
+    const listed = client.views().plans.get("default")
+    expect(listed?.items.find((item) => item.title === "New")?.plan?.sprint).toBe(a.id)
+
+    const ended = await client.step()
+    if (ended.status !== "fulfilled") throw new Error("the new issue was not created")
+    const answer = ended.value as CreateCardResult
+    expect(answer.card.plan?.sprint).toBe(a.id)
+    const views = client.views()
+    expect(
+      createdDetail(
+        answer,
+        write,
+        sprintsNow(views.boards.get("default"), views.plans.get("default")),
+      ),
+    ).toBe("It is in A, which has not started.")
   })
 
   it("takes the board's sprint and its finished work before the Done window off once a close or deletion is on its way, and after", async () => {

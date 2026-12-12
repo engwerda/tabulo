@@ -557,8 +557,10 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) =
 
 /**
  * A new issue, first in its column on the board it was made on as that board shows it so far,
- * ranked among every plan, in the sprint it was made in while the board has that sprint active so
- * far, and placed on every board and plan under the key it shows with until the server answers.
+ * ranked among every plan, in the sprint it was made in while the board shows that sprint active
+ * so far or its plan lists it planned, as when the member's start of it was refused, since the
+ * server puts it in a sprint that is not closed, and placed on every board and plan under the key
+ * it shows with until the server answers.
  */
 const projectCreate = (projecting: Projecting, write: CreateWrite) => {
   const madeOn = projecting.boards.get(write.board)
@@ -571,9 +573,15 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
   ) {
     return
   }
-  // The server puts it in the sprint the board showed while that sprint is still its active one,
-  // and in the backlog once it was closed or deleted.
-  const sprint = write.sprint !== null && madeOn.sprint?.id === write.sprint ? write.sprint : null
+  // The server puts it in the sprint the board showed while that sprint is not closed, and in the
+  // backlog once it was closed or deleted. The board showed it active when the member made it, so
+  // once the board no longer does, a read shows it ended, unless the member's start of it was
+  // refused, which leaves it planned in its plan.
+  const open =
+    madeOn.sprint?.id === write.sprint ||
+    projecting.lists.get(write.board)?.sprints.find((each) => each.id === write.sprint)?.state ===
+      "planned"
+  const sprint = write.sprint !== null && open ? write.sprint : null
   const before = rankedIn(projecting.plans, plannedEnd(madeOn.cards, column, "top"))
   const rank =
     before === undefined

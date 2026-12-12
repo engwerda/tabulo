@@ -351,11 +351,14 @@ the board.
   them all and the sprint has no issues on it, a notice links to the Plan page and offers to show
   all issues, and an empty column says "No sprint issues". A card shows its estimate as a quiet badge. A new issue made from the board while
   it shows the sprint joins the sprint, which its composer says: it sends the sprint the board
-  showed when the member made it, and shows in that sprint until the server answers, unless a
-  close or deletion of the sprint made before it, or a read since, takes the sprint off the board.
-  When the sprint closed, was deleted, or holds 200 issues when the server creates the issue, the
-  issue gets a backlog plan at the same place, and its notice says it is in the backlog; when
-  someone else planned the issue first, it stays where they put it, and its notice says so. The card
+  showed when the member made it, and shows in that sprint until the server answers while the
+  board shows the sprint active or its plan lists it not closed, a start of it that was refused
+  included, unless a close or deletion of the sprint made before it, or a read since, takes the
+  sprint off the board. When the sprint closed, was deleted, or holds 200 issues when the server
+  creates the issue, the issue gets a backlog plan at the same place, and its notice says it is in
+  the backlog; when someone else planned the issue first, it stays where they put it, and its
+  notice says so. When the sprint it joined is not the board's active one by then, its notice names
+  it, for example "It is in Sprint 4, which has not started". The card
   panel shows and sets the issue's sprint and estimate as the board's plan, which the page reads
   while a panel is open, lists the issue now, whatever a held board shows; until then it shows them
   as the board read them, and a sprint no read names as unavailable, never none. An issue in another

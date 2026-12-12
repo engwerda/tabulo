@@ -657,6 +657,9 @@ const CLOSE_SEEDS = [
   // Someone else moves an issue to another sprint; the member's close of the sprint the pages show
   // it in reads the boards again, which brings it, and a move on its way beside it is refused.
   336004811,
+  // The member's start of a sprint is refused, and a new issue made while the board showed it
+  // active goes to it all the same, since the server puts a new issue in a sprint not closed.
+  1408101303,
 ]
 
 /**

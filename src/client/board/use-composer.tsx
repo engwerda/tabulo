@@ -24,6 +24,7 @@ import {
   keepCreateFailure,
   rememberedComposerRepo,
   showingBoard,
+  sprintsNow,
   takeComposerRequest,
 } from "./composer.ts"
 import { aboutCard } from "./move-notices.ts"
@@ -89,6 +90,8 @@ export const useComposer = (org: string, board: string) => {
     onSuccess: (answer, write) => {
       const { card } = answer
       storeBoardCard(queryClient, org, card)
+      const views = orgViews(queryClient, org)
+      const now = sprintsNow(views.boards.get(write.board), views.plans.get(write.board))
       composerTitles.edit({ org, board: write.board, column: write.column }, (title) =>
         draftAfterCreate(title, write.title),
       )
@@ -100,7 +103,7 @@ export const useComposer = (org: string, board: string) => {
           </>
         ),
         key: aboutCard(card),
-        detail: createdDetail(answer, write),
+        detail: createdDetail(answer, write, now),
         action: { label: "Open", run: () => page.current?.openCard(card) },
       })
     },

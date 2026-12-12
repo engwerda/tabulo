@@ -1,4 +1,4 @@
-import type { CreateCardResult } from "../../shared/api.ts"
+import type { CreateCardResult, Sprint } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
@@ -232,16 +232,54 @@ export const afterCreateFailure = (
 export const createdAsMade = ({ orderSaved, planSaved }: CreateCardResult, write: CreateWrite) =>
   orderSaved && (write.sprint === null || planSaved)
 
+/** The sprints of the board a new issue was made on, as the page shows them when it is created. */
+export type SprintsNow = {
+  /** The board's active sprint, or null. */
+  readonly active: number | null
+  readonly sprints: ReadonlyArray<Pick<Sprint, "id" | "name" | "state">>
+}
+
+/** The sprints of `board`, as the page shows it, and of its plan, `plan`, when it shows one. */
+export const sprintsNow = (
+  board: ShownBoard | undefined,
+  plan: { readonly sprints: ReadonlyArray<Sprint> } | undefined,
+): SprintsNow => {
+  const active = board?.sprint ?? null
+  const sprints = plan?.sprints ?? []
+  return { active: active?.id ?? null, sprints: active === null ? sprints : [active, ...sprints] }
+}
+
+/**
+ * Where a new issue went that joined `sprint`, a sprint the board does not show as active (`now`):
+ * the server puts one in a sprint that has not closed, so one whose start was refused takes it.
+ */
+const joinedSprint = (sprint: number, now: SprintsNow) => {
+  const known = now.sprints.find((each) => each.id === sprint)
+  const where =
+    known === undefined
+      ? "It is in a sprint that is not the board's active one"
+      : known.state === "planned"
+        ? `It is in ${known.name}, which has not started`
+        : `It is in ${known.name}, which is not the board's active sprint`
+  return now.active === null
+    ? `${where}.`
+    : `${where}, so the board shows it only under All issues.`
+}
+
 /**
  * What the notice of a created issue says below its title: the title itself, or why the board does
  * not show the issue where the member made it to go. Forgejo creates an issue whose repository was
  * renamed or transferred since in the repository under its new name, which the board no longer
  * shows; any other new issue without a plan may show lower down, one the sprint did not take is in
- * the backlog, and one someone else planned meanwhile stays where they put it.
+ * the backlog, one in a sprint the board does not show as active (`now`) names that sprint, and one
+ * someone else planned meanwhile stays where they put it.
  */
-export const createdDetail = (answer: CreateCardResult, write: CreateWrite) => {
+export const createdDetail = (answer: CreateCardResult, write: CreateWrite, now: SprintsNow) => {
   const { card, orderSaved } = answer
-  if (createdAsMade(answer, write)) return card.title
+  if (createdAsMade(answer, write)) {
+    const sprint = card.plan?.sprint ?? null
+    return sprint === null || sprint === now.active ? card.title : joinedSprint(sprint, now)
+  }
   if (!orderSaved && card.plan !== null) {
     return "Someone else planned it before its plan was saved, so it stays where they put it."
   }

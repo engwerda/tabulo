@@ -13,12 +13,16 @@ import {
   dismissCreateFailure,
   editOnBoard,
   keepCreateFailure,
+  type SprintsNow,
   showingBoard,
   takeComposerRequest,
 } from "../src/client/board/composer.ts"
 import { madeCreate } from "../src/client/board/writes.ts"
 import type { Board, BoardColumn } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
+
+/** A board with no active sprint and no sprint the page shows. */
+const NO_SPRINT: SprintsNow = { active: null, sprints: [] }
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const BLOCKED: BoardColumn = {
@@ -311,11 +315,13 @@ describe("a created issue's notice", () => {
   })
 
   it("says where the issue is when Forgejo created it under its repository's new name", () => {
-    expect(createdDetail(created("acme/web#12", true), failedCreate)).toBe("Fix the login")
-    expect(createdDetail(created("acme/web#12", false), failedCreate)).toBe(
+    expect(createdDetail(created("acme/web#12", true), failedCreate, NO_SPRINT)).toBe(
+      "Fix the login",
+    )
+    expect(createdDetail(created("acme/web#12", false), failedCreate, NO_SPRINT)).toBe(
       "Its place at the top of the column was not saved, so it may show lower down.",
     )
-    expect(createdDetail(created("acme/site#12", false), failedCreate)).toBe(
+    expect(createdDetail(created("acme/site#12", false), failedCreate, NO_SPRINT)).toBe(
       "It is in acme/site, the repository's new name, which this board does not show.",
     )
   })
@@ -325,10 +331,10 @@ describe("a created issue's notice", () => {
     const backlog = { ...created("acme/web#12", true), planSaved: false }
     expect(createdAsMade(created("acme/web#12", true), inSprint)).toBe(true)
     expect(createdAsMade(backlog, inSprint)).toBe(false)
-    expect(createdDetail(backlog, inSprint)).toBe(
+    expect(createdDetail(backlog, inSprint, NO_SPRINT)).toBe(
       "It is in the backlog, since the sprint ended, was deleted, or filled up before it was created.",
     )
-    expect(createdDetail(created("acme/web#12", false), inSprint)).toBe(
+    expect(createdDetail(created("acme/web#12", false), inSprint, NO_SPRINT)).toBe(
       "Its place at the top of the column and in the sprint was not saved, so it may show lower down or only under All issues.",
     )
     // Someone else's plan of the issue, saved while Forgejo created it, stays.
@@ -342,11 +348,36 @@ describe("a created issue's notice", () => {
     }
     for (const write of [inSprint, failedCreate]) {
       expect(createdAsMade(kept, write)).toBe(false)
-      expect(createdDetail(kept, write)).toBe(
+      expect(createdDetail(kept, write, NO_SPRINT)).toBe(
         "Someone else planned it before its plan was saved, so it stays where they put it.",
       )
     }
     // Without a sprint, the backlog is where it was made to go.
     expect(createdAsMade(backlog, failedCreate)).toBe(true)
+  })
+
+  it("names the sprint a new issue joined when the board does not show it as active", () => {
+    const inSprint = { ...failedCreate, sprint: 7 }
+    const made = created("acme/web#12", true)
+    const joined = {
+      ...made,
+      card: {
+        ...made.card,
+        plan: { rank: "a5", sprint: 7, points: null, epic: null, listChanges: 1, revision: 1 },
+      },
+    }
+    const planned = { id: 7, name: "Sprint 4", state: "planned" as const }
+    const active = { id: 8, name: "Sprint 5", state: "active" as const }
+    expect(createdAsMade(joined, inSprint)).toBe(true)
+    expect(createdDetail(joined, inSprint, { active: 7, sprints: [planned] })).toBe("Fix the login")
+    expect(createdDetail(joined, inSprint, { active: null, sprints: [planned] })).toBe(
+      "It is in Sprint 4, which has not started.",
+    )
+    expect(createdDetail(joined, inSprint, { active: 8, sprints: [active, planned] })).toBe(
+      "It is in Sprint 4, which has not started, so the board shows it only under All issues.",
+    )
+    expect(createdDetail(joined, inSprint, { active: 8, sprints: [active] })).toBe(
+      "It is in a sprint that is not the board's active one, so the board shows it only under All issues.",
+    )
   })
 })
