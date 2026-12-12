@@ -2,10 +2,10 @@ import { useId, useRef, useState } from "react"
 import { MAX_SPRINT_ISSUES } from "../../shared/api.ts"
 import { buttonClass } from "../ui/primitives.tsx"
 import {
+  closeFinishedNote,
   closePreview,
   dayRange,
   isNewSprint,
-  pointsLabel,
   rolloverChoice,
   rolloverMayOverflow,
   type SprintList,
@@ -53,7 +53,8 @@ export const CloseSprintDialog = ({
     today,
   )
   const { sprint } = closing
-  const { finished, points, unfinished, unlisted } = closePreview(closing)
+  const preview = closePreview(closing)
+  const { unfinished, unlisted } = preview
   const into = targets.find((list) => list.sprint.id === rollover)
   const intoHint = into === undefined ? undefined : hints.get(into.sprint.id)
   const intoName =
@@ -79,11 +80,7 @@ export const CloseSprintDialog = ({
             Close {sprint.name}?
           </h2>
           <div id={`${id}-detail`} className="mt-1.5 grid gap-1 text-sm text-pretty">
-            <p className="text-zinc-600 dark:text-zinc-400">
-              {finished === 0
-                ? "It has no finished issues, so it closes with 0 points."
-                : `${issues(finished)} finished, for ${pointsLabel(points)}. ${finished === 1 ? "It counts" : "They count"} in History and ${finished === 1 ? "leaves" : "leave"} the plan.`}
-            </p>
+            <p className="text-zinc-600 dark:text-zinc-400">{closeFinishedNote(preview)}</p>
             <p className="text-zinc-600 dark:text-zinc-400">
               {unfinished === 0
                 ? "No open issue is left in it."

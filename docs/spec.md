@@ -790,7 +790,10 @@ says how many issues go back to the backlog in their order and that this cannot 
 deleted, a notice says so, and that its issues are back in the backlog unless the deletion returned
 none, as when someone moved them out first, or its answer was lost. The active sprint's menu closes
 it after a confirmation, focused on Keep it open, that says how many of its listed issues Forgejo
-has closed and their points, which count in History, and how many open ones move on, and asks where:
+has closed and their points, which count in History, and how many open ones move on, and asks where.
+When the plan leaves out an issue of the sprint, as one closed before the plan's window, or cannot
+count those it leaves out, the confirmation promises no totals: it says what the issues listed
+finished, and that the close counts the rest as Forgejo has them, so History may show more. It asks:
 to a planned sprint of the board, the next one by default, each with its days, after its place among
 those that share its name and days, as a menu says it, or to the backlog, in their place. A board
 without a planned sprint sends them to the backlog and says so. When someone deletes or starts the

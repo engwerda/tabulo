@@ -20,6 +20,7 @@ import {
   addedAs,
   addsAgain,
   COMMON_POINTS,
+  closeFinishedNote,
   closePreview,
   dayRange,
   daysLeft,
@@ -1472,6 +1473,26 @@ describe("sprints on the Plan page", () => {
     expect(rolloverMayOverflow({ ...next, unlisted: 197 }, active)).toBe(true)
     // A rollover the page cannot count may hold anything; the server decides.
     expect(rolloverMayOverflow({ ...next, unlisted: null }, active)).toBe(false)
+  })
+
+  it("promises a close's totals only when the plan lists every issue of the sprint", () => {
+    const note = (finished: number, points: number, unlisted: number | null) =>
+      closeFinishedNote({ finished, points, unfinished: 1, unlisted })
+    expect(note(0, 0, 0)).toBe("It has no finished issues, so it closes with 0 points.")
+    expect(note(1, 3, 0)).toBe(
+      "1 issue finished, for 3 points. It counts in History and leaves the plan.",
+    )
+    expect(note(2, 5, 0)).toBe(
+      "2 issues finished, for 5 points. They count in History and leave the plan.",
+    )
+    for (const unlisted of [1, null]) {
+      expect(note(0, 0, unlisted)).toBe(
+        "No issue listed here is finished. The close counts the issues the plan leaves out as Forgejo has them, so History may show more.",
+      )
+      expect(note(2, 5, unlisted)).toBe(
+        "2 issues listed here are finished, for 5 points. The close counts the issues the plan leaves out as Forgejo has them, so History may show more.",
+      )
+    }
   })
 
   it("sends a close's unfinished issues where its dialog shows them, the next planned sprint once someone deletes or starts the chosen one", () => {

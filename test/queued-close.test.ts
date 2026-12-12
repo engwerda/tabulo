@@ -5,9 +5,12 @@ import { refreshPlanPage } from "../src/client/board/board-sync.ts"
 import type { ShownBoard } from "../src/client/board/board-view.ts"
 import type { SprintEnd } from "../src/client/board/writes.ts"
 import {
+  closeFinishedNote,
+  closePreview,
   historyQueryKey,
   historyView,
   PLAN_REFRESH_MS,
+  planLists,
   planQueryKey,
   sprintEndedNotice,
   sprintFailedNotice,
@@ -116,6 +119,34 @@ describe("a close of the active sprint on its way", () => {
       expect(shown).toEqual(server)
     },
   )
+
+  it("promises no totals for a sprint whose issue Forgejo closed before the plan's window, which the plan leaves out and the close finishes", async () => {
+    const { client, ok, forgejo, active, next } = await closing()
+    await ok("/api/plan/place", {
+      ...sprintPlacement("api", 3, active.id, { repoId: API }),
+      from: [stay(null, 0)],
+    })
+    await ok("/api/plan/points", { org: "acme", repo: "api", number: 3, repoId: API, points: 3 })
+    const old = forgejo.issue("acme", "api", 3)
+    if (old === undefined) throw new Error("acme/api#3 is not in the fake")
+    old.state = "closed"
+    old.closed_at = "2026-01-05T08:00:00Z"
+    old.updated_at = "2026-01-05T08:00:00Z"
+    const plan = await client.readPlan("default")
+    const shown = planLists(plan).active
+    if (shown === null) throw new Error("Sprint 1 is active")
+
+    const preview = closePreview(shown)
+    expect(preview).toEqual({ finished: 1, points: 0, unfinished: 1, unlisted: 1 })
+    expect(closeFinishedNote(preview)).toBe(
+      "1 issue listed here is finished, for 0 points. The close counts the issues the plan leaves out as Forgejo has them, so History may show more.",
+    )
+    client.changeSprint("default", active.id, { rollover: next.id })
+    expect(await client.step()).toMatchObject({
+      status: "fulfilled",
+      value: { kept: 2, sprint: { done: { issues: 2, points: 3 } } },
+    })
+  })
 
   it("sends a placement made while it waits from the list the saved close answered, and the server takes it", async () => {
     const { client, active, next } = await closing()

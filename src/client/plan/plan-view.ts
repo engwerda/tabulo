@@ -1218,6 +1218,32 @@ export const closePreview = (list: SprintList) => {
   }
 }
 
+/** `count` issues in words. */
+const issueCount = (count: number) => (count === 1 ? "1 issue" : `${count} issues`)
+
+/**
+ * What a close's confirmation says the sprint finished (`closePreview`): its totals, which History
+ * keeps, only when the plan lists every issue of the sprint; otherwise what it finished among the
+ * issues listed, and that the close counts the rest as Forgejo has them, since the plan leaves out
+ * an issue closed before its window, which the close finishes too.
+ */
+export const closeFinishedNote = ({
+  finished,
+  points,
+  unlisted,
+}: ReturnType<typeof closePreview>) => {
+  if (unlisted === 0) {
+    return finished === 0
+      ? "It has no finished issues, so it closes with 0 points."
+      : `${issueCount(finished)} finished, for ${pointsLabel(points)}. ${finished === 1 ? "It counts" : "They count"} in History and ${finished === 1 ? "leaves" : "leave"} the plan.`
+  }
+  const listed =
+    finished === 0
+      ? "No issue listed here is finished."
+      : `${issueCount(finished)} listed here ${finished === 1 ? "is" : "are"} finished, for ${pointsLabel(points)}.`
+  return `${listed} The close counts the issues the plan leaves out as Forgejo has them, so History may show more.`
+}
+
 /**
  * The list a close's unfinished issues go to, as the close dialog shows and sends it, of the board's
  * planned sprints as the page shows them now (`targets`, next first): `chosen`, what the member
