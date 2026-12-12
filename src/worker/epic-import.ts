@@ -200,8 +200,8 @@ const importedTitle = (title: string, key: string) => {
 /**
  * Runs the parsed epic detector as the user over the request's repositories and adds what it
  * finds: each epic that no epic describes yet, and each child to the first epic that lists it in
- * the import's order. With `dryRun` it writes nothing and answers the epics an import would add
- * now. Every Forgejo read and the rank read come before the one D1 batch.
+ * the import's order, as the batch decides. With `dryRun` it writes nothing and answers the epics
+ * an import would add now. Every Forgejo read and the rank read come before the one D1 batch.
  */
 export const importEpics = (
   token: AccessToken,
@@ -236,9 +236,14 @@ export const importEpics = (
     if (!readWhole(parsed)) return yield* new EpicImportIncomplete({ reason: "unread" })
     yield* reads.settle(token, pool)
     const epics: Array<ImportedEpic & { readonly private: boolean }> = []
-    const issues: Array<{ readonly issue: PlanIssue; readonly epic: PlanIssue }> = []
-    const skipped = { pulls: 0, unavailable: 0, claimed: 0 }
-    const taken = new Set<string>()
+    // Each issue once for every epic that lists it, and where each issue first appears.
+    const issues: Array<{
+      readonly issue: PlanIssue
+      readonly epic: PlanIssue
+      readonly at: number
+    }> = []
+    const firstAt = new Map<string, number>()
+    const skipped = { pulls: 0, unavailable: 0 }
     for (const epic of parsed.epics.toSorted(byImportOrder)) {
       const own = yield* reads.issueAt(epic.url)
       // Two names of one repository list its epics twice.
@@ -260,10 +265,10 @@ export const importEpics = (
           if (listed.has(key)) continue
           listed.add(key)
           if (child.kind === "pull") skipped.pulls += 1
-          else if (taken.has(key)) skipped.claimed += 1
           else {
-            taken.add(key)
-            issues.push({ issue, epic: own.issue })
+            const at = firstAt.get(key) ?? firstAt.size
+            firstAt.set(key, at)
+            issues.push({ issue, epic: own.issue, at })
           }
         }
       }
@@ -277,19 +282,20 @@ export const importEpics = (
     }
     const [first] = issues
     const last = first === undefined ? null : yield* store.neighbourRank(org, first.issue, "last")
-    const keys = generateNKeysBetween(last, null, issues.length)
+    const keys = generateNKeysBetween(last, null, firstAt.size)
     const outcome = yield* store.importEpics(
       org,
       epics,
-      issues.map((entry, index) => ({
-        ...entry,
-        rank: `${keys[index]}${rankSuffix(entry.issue)}`,
+      issues.map(({ issue, epic, at }) => ({
+        issue,
+        epic,
+        rank: `${keys[at]}${rankSuffix(issue)}`,
       })),
       login,
     )
     return {
       epics: outcome.epics,
       issues: outcome.issues,
-      skipped: { ...skipped, claimed: skipped.claimed + outcome.claimed, full: outcome.full },
+      skipped: { ...skipped, claimed: outcome.claimed, full: outcome.full },
     } satisfies ImportEpicsResult
   })

@@ -434,6 +434,72 @@ describe("POST /api/epics/import", () => {
     expect(await planOf(`${API}#3`)).toMatchObject({ epic: "Newer" })
   })
 
+  describe("a child that two epics list", () => {
+    /** acme, where api#7 "Newer", updated after web#1 "Checkout", lists api#3 too. */
+    const twoEpics = () =>
+      importing({
+        orgs: [
+          importOrg({
+            api: [
+              epicIssue("api", 7, {
+                title: "Newer",
+                body: "- #3",
+                updated_at: "2026-11-03T08:00:00Z",
+              }),
+            ],
+          }),
+        ],
+      })
+
+    it("counts it claimed once when the first of them holds it", async () => {
+      const { importEpics } = await twoEpics()
+      await imported(await importEpics())
+
+      const again = await imported(await importEpics())
+
+      expect(again).toEqual({ epics: 0, issues: 0, skipped: { ...NONE_SKIPPED, claimed: 1 } })
+      expect(await planOf(`${API}#3`)).toMatchObject({ epic: "Newer", revision: 1 })
+    })
+
+    it("counts it claimed once when the second of them holds it", async () => {
+      const { importEpics } = await twoEpics()
+      expect(await imported(await importEpics({ repos: ["web"] }))).toEqual({
+        epics: 1,
+        issues: 3,
+        skipped: NONE_SKIPPED,
+      })
+
+      const answer = await imported(await importEpics())
+
+      expect(answer).toEqual({ epics: 1, issues: 0, skipped: { ...NONE_SKIPPED, claimed: 1 } })
+      expect(await planOf(`${API}#3`)).toMatchObject({ epic: "Checkout", revision: 1 })
+    })
+
+    it("counts it claimed twice when a third epic holds it", async () => {
+      const { importEpics, join, addEpic } = await twoEpics()
+      const manual = await addEpic("Manual")
+      expect((await join("api", 3, API, manual.id)).status).toBe(200)
+
+      const answer = await imported(await importEpics())
+
+      expect(answer).toEqual({ epics: 2, issues: 2, skipped: { ...NONE_SKIPPED, claimed: 2 } })
+      expect(await planOf(`${API}#3`)).toMatchObject({ epic: "Manual", revision: 1 })
+    })
+
+    it("leaves it out when the first holds 200, and counts it full for each of them", async () => {
+      const { importEpics, join } = await twoEpics()
+      await imported(await importEpics())
+      expect((await join("api", 3, API, null)).status).toBe(200)
+      const newer = (await epicRows()).find(({ title }) => title === "Newer")
+      await fillEpic(newer?.id, 200)
+
+      const again = await imported(await importEpics())
+
+      expect(again).toEqual({ epics: 0, issues: 0, skipped: { ...NONE_SKIPPED, full: 2 } })
+      expect(await planOf(`${API}#3`)).toMatchObject({ epic: null })
+    })
+  })
+
   it("keeps the epic a member gave a child, and counts it claimed", async () => {
     const { importEpics, join, addEpic } = await importing()
     const manual = await addEpic("Manual")

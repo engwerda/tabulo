@@ -1474,7 +1474,7 @@ BEGIN;
 .parameter set ?5 "json_array(json_array(31, 1, json_array(json_array(31, 10, 'b0'), json_array(31, 11, 'b1'), json_array(31, 12, 'b2'))), json_array(31, 2, json_array(json_array(32, 20, 'b3'))))"
 .output joined.tmp
 .read statements/epic-import-2.sql
-.parameter set ?2 "json_array(json_array(31, 1, json_array(json_array(31, 10, 'b0'), json_array(31, 11, 'b1'), json_array(31, 12, 'b2'))), json_array(31, 2, json_array(json_array(32, 20, 'b3'))))"
+.parameter set ?2 "json_array(json_array(31, 1, json_array(json_array(31, 10), json_array(31, 11), json_array(31, 12))), json_array(31, 2, json_array(json_array(32, 20))))"
 .output skipped.tmp
 .read statements/epic-import-3.sql
 .parameter set ?2 "json_array(json_array(31, 1, 1), json_array(31, 2, 0))"
@@ -1598,7 +1598,8 @@ INSERT INTO result SELECT 'E2 an import that reaches 100 open epics adds every p
 
 -- P10 in the import: Billing (31#1) holds 31#10 and 31#12 and gets 197 fillers, 199 in all. Of
 -- 34#1 and 34#2, only the first joins; 31#10, already in Billing, stays; Reports (31#2) still
--- takes 34#3.
+-- takes 34#3. Reports lists 34#1 and 34#2 too, after Billing, so neither joins it: statement 3
+-- counts 34#1 claimed for Reports, and 34#2 full for both.
 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 197)
 INSERT INTO issue_plans (org, repo_id, number, rank, epic_id, updated_at, updated_by)
 SELECT 'imp', 33, i, 'e0', (SELECT id FROM epics WHERE org = 'imp' AND issue_number = 1), 0, 'ada'
@@ -1609,12 +1610,12 @@ FROM n;
 BEGIN;
 .output joined.tmp
 .read statements/epic-import-2.sql
-.parameter set ?2 "json_array(json_array(31, 1, json_array(json_array(34, 1, 'f0'), json_array(31, 10, 'f1'), json_array(34, 2, 'f2'))), json_array(31, 2, json_array(json_array(34, 3, 'f3'))))"
+.parameter set ?2 "json_array(json_array(31, 1, json_array(json_array(34, 1), json_array(31, 10), json_array(34, 2))), json_array(31, 2, json_array(json_array(34, 3), json_array(34, 1), json_array(34, 2))))"
 .output skipped.tmp
 .read statements/epic-import-3.sql
 .output stdout
 COMMIT;
-INSERT INTO result SELECT 'P10 the import fills an epic to 200 in the import''s order, leaves the rest without an epic, and still fills the others',
+INSERT INTO result SELECT 'P10 the import fills an epic to 200 in the import''s order, leaves the rest without an epic, still fills the others, and counts each listing epic',
   (SELECT count(*) FROM issue_plans p JOIN epics e ON e.id = p.epic_id
    WHERE p.org = 'imp' AND e.issue_number = 1) = 200
   AND (SELECT e.issue_number FROM issue_plans p JOIN epics e ON e.id = p.epic_id
@@ -1623,7 +1624,7 @@ INSERT INTO result SELECT 'P10 the import fills an epic to 200 in the import''s 
   AND (SELECT e.issue_number FROM issue_plans p JOIN epics e ON e.id = p.epic_id
        WHERE p.org = 'imp' AND p.repo_id = 34 AND p.number = 3) = 2
   AND trim(readfile('joined.tmp'), char(10)) = '34|1' || char(10) || '34|3'
-  AND trim(readfile('skipped.tmp'), char(10)) = '0|1'
+  AND trim(readfile('skipped.tmp'), char(10)) = '1|2'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 -- A member takes 34#1 out of Billing, which leaves 199. The import's first part brings 34#4, the
 -- second 34#5: the second counts the first's issue, so 34#5 stays out.

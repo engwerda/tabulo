@@ -142,8 +142,9 @@ export type ImportedEpic = {
 }
 
 /**
- * An issue the import adds to an epic, which it names by the issue that describes it, with the
- * rank a plan of the issue gets when it has none yet.
+ * An issue an epic of the import lists, which it names by the issue that describes it, with the
+ * rank a plan of the issue gets when it has none yet. The import names each issue once for each
+ * epic that lists it, in its order: the issue joins only the first.
  */
 export type ImportedIssue = {
   readonly issue: PlanIssue
@@ -151,13 +152,16 @@ export type ImportedIssue = {
   readonly rank: string
 }
 
-/** What an import's batch did: the epics and issues it added, and the issues it left out. */
+/**
+ * What an import's batch did: the epics and issues it added, and the issues it left out, each
+ * once for every epic that lists it and does not hold it.
+ */
 export type ImportOutcome = {
   readonly epics: number
   readonly issues: number
   /** Issues another epic holds, which they keep. */
   readonly claimed: number
-  /** Issues their epic's 200 left out. */
+  /** Issues that hold no epic, since the first epic that lists them holds 200. */
   readonly full: number
 }
 
@@ -750,9 +754,10 @@ export class PlanStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<E>, PlanLimitReached>
     /**
      * One batch: epic-import-1.sql adds the parsed epics that no epic describes, all or none (E2,
-     * E6); epic-import-2.sql adds each issue, in order, to its epic, unless it has an epic or the
-     * epic holds 200 (E6, P10); epic-import-3.sql counts the issues another epic holds and those
-     * the 200 left out; epic-import-preview.sql tells a refusal. Statements 1 to 3 run once per
+     * E6); epic-import-2.sql adds each issue, in order, to the first epic that lists it, unless it
+     * has an epic or that epic holds 200 (E6, P10); epic-import-3.sql counts, for each epic, the
+     * issues it lists that another epic holds and those that hold none; epic-import-preview.sql
+     * tells a refusal. Statements 1 to 3 run once per
      * part of their list, so no value they bind comes near D1's 2,000,000 bytes. PlanLimitReached
      * when the open epics would pass 100, and then the batch wrote nothing.
      */
@@ -933,16 +938,29 @@ const everyEpic = (epics: ReadonlyArray<ImportedEpic>) =>
     epics.map(({ issue, state }) => [issue.repoId, issue.number, state === "open" ? 1 : 0]),
   )
 
-/** The import's issues, each run of one epic's as one value: its epic, then theirs with ranks. */
-const byEpic = (issues: ReadonlyArray<ImportedIssue>) => {
+/** The import's issues, each run of one epic's as one value: its epic, then each as `entry`. */
+const byEpic = (
+  issues: ReadonlyArray<ImportedIssue>,
+  entry: (issue: ImportedIssue) => ReadonlyArray<unknown>,
+) => {
   const runs: Array<{ readonly epic: PlanIssue; readonly issues: Array<unknown> }> = []
-  for (const { issue, epic, rank } of issues) {
+  for (const imported of issues) {
     const run = runs.at(-1)
-    const entry = [issue.repoId, issue.number, rank]
-    if (run !== undefined && planKey(run.epic) === planKey(epic)) run.issues.push(entry)
-    else runs.push({ epic, issues: [entry] })
+    if (run !== undefined && planKey(run.epic) === planKey(imported.epic)) {
+      run.issues.push(entry(imported))
+    } else runs.push({ epic: imported.epic, issues: [entry(imported)] })
   }
   return runs.map(({ epic, issues }) => JSON.stringify([epic.repoId, epic.number, issues]))
+}
+
+/** The first of each issue's entries: the epic it joins. */
+const joining = (issues: ReadonlyArray<ImportedIssue>) => {
+  const seen = new Set<string>()
+  return issues.filter(({ issue }) => {
+    const first = !seen.has(planKey(issue))
+    seen.add(planKey(issue))
+    return first
+  })
 }
 
 /** An issue a write of its sprint moved, as its RETURNING row names it with its plan. */
@@ -1442,7 +1460,10 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
             JSON.stringify([issue.repoId, issue.number, title, state, closedAt]),
           ),
         )
-        const issueParts = inParts(byEpic(issues))
+        const issueParts = inParts(
+          byEpic(joining(issues), ({ issue, rank }) => [issue.repoId, issue.number, rank]),
+        )
+        const listedParts = inParts(byEpic(issues, ({ issue }) => [issue.repoId, issue.number]))
         const results = yield* query(() =>
           db.batch([
             ...epicParts.map((part) =>
@@ -1451,7 +1472,7 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
             ...issueParts.map((part) =>
               db.prepare(PLAN_SQL["epic-import-2"]).bind(org, every, now, updatedBy, part),
             ),
-            ...issueParts.map((part) => db.prepare(PLAN_SQL["epic-import-3"]).bind(org, part)),
+            ...listedParts.map((part) => db.prepare(PLAN_SQL["epic-import-3"]).bind(org, part)),
             db.prepare(PLAN_SQL["epic-import-preview"]).bind(org, every),
           ]),
         )
@@ -1459,12 +1480,10 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
           results.slice(from, from + count).flatMap(({ results }) => results)
         const added = rowsOf(0, epicParts.length)
         const joined = rowsOf(epicParts.length, issueParts.length)
-        const skipped = decode(
-          SkippedRow,
-          rowsOf(epicParts.length + issueParts.length, issueParts.length),
-        )
+        const counted = epicParts.length + issueParts.length
+        const skipped = decode(SkippedRow, rowsOf(counted, listedParts.length))
         // Statement 1 adds every parsed epic or none, so one still missing tells its refusal.
-        if (rowsOf(epicParts.length + 2 * issueParts.length, 1).length > 0) {
+        if (rowsOf(counted + listedParts.length, 1).length > 0) {
           return yield* new PlanLimitReached({ message: OPEN_EPICS_FULL })
         }
         return {

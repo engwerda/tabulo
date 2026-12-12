@@ -1,6 +1,8 @@
--- The import's batch (PlanStore.importEpics), statement 3 of 3, once per part of the children after
--- every statement 2 (org ?1, part ?2 as statement 2's ?5): how many of the part's issues another
--- epic holds, and how many hold none, which only their epic's 200 left out.
+-- The import's batch (PlanStore.importEpics), statement 3 of 3, once per part of the listed issues
+-- after every statement 2 (org ?1, part ?2 as [[epicRepoId, epicNumber, [[repoId, number], ...]],
+-- ...], each issue once for every epic that lists it): of the issues each epic lists and does not
+-- hold, how many another epic holds, and how many hold none, which only the 200 of the first epic
+-- that lists them left out.
 SELECT count(*) FILTER (WHERE plan.epic_id <> epics.id) AS claimed,
   count(*) FILTER (WHERE plan.epic_id IS NULL) AS full
 FROM json_each(?2) AS part
