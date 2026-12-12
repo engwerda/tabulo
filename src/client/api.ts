@@ -134,8 +134,34 @@ export const fetchOrgs = async (): Promise<ReadonlyArray<Org>> =>
 export const fetchOrgRepos = async (org: string): Promise<ReadonlyArray<OrgRepo>> =>
   decodeOrgRepos(await requestJson(`/api/orgs/${encodeURIComponent(org)}/repos`))
 
-export const fetchBoard = async (org: string, board = DEFAULT_BOARD_ID): Promise<Board> =>
-  decodeBoard(await requestJson(`/api/board?${new URLSearchParams({ org, board })}`))
+// When the page sent each read of a board or plan, by its answer: a read sent later says what the
+// server had later, whichever answer lands first (`orgReads`). The answer is the key, so a read
+// whose fetch was cancelled and made again is dated by the fetch whose answer the page keeps.
+const sentAt = new WeakMap<object, number>()
+let lastSent = 0
+
+/** `read`'s answer, which keeps when it was sent: later than every read sent before it. */
+export const sentRead = async <A extends object>(read: () => Promise<A>): Promise<A> => {
+  lastSent = Math.max(Date.now(), lastSent + 0.001)
+  const at = lastSent
+  const answer = await read()
+  sentAt.set(answer, at)
+  return answer
+}
+
+/** When the read whose answer `answer` is, or holds edited, was sent; undefined for no read's. */
+export const sentAtOf = (answer: object) => sentAt.get(answer)
+
+/** Dates `copy`, an edit or a structurally shared copy of `answer`, by when its read was sent. */
+export const keepSentAt = (answer: object, copy: object) => {
+  const at = sentAt.get(answer)
+  if (at !== undefined) sentAt.set(copy, at)
+}
+
+export const fetchBoard = (org: string, board = DEFAULT_BOARD_ID): Promise<Board> =>
+  sentRead(async () =>
+    decodeBoard(await requestJson(`/api/board?${new URLSearchParams({ org, board })}`)),
+  )
 
 export const fetchBoards = async (org: string): Promise<BoardList> =>
   decodeBoardList(await requestJson(`/api/boards?${new URLSearchParams({ org })}`))
@@ -206,8 +232,10 @@ export const fetchCardPullRequests = async (
     ),
   )
 
-export const fetchPlan = async (org: string, board = DEFAULT_BOARD_ID): Promise<Plan> =>
-  decodePlan(await requestJson(`/api/plan?${new URLSearchParams({ org, board })}`))
+export const fetchPlan = (org: string, board = DEFAULT_BOARD_ID): Promise<Plan> =>
+  sentRead(async () =>
+    decodePlan(await requestJson(`/api/plan?${new URLSearchParams({ org, board })}`)),
+  )
 
 export const placeIssue = async (request: PlaceIssueRequest): Promise<PlanResult> =>
   decodePlanResult(await postJson("/api/plan/place", request))

@@ -2137,3 +2137,65 @@ describe("an issue whose repository took the name of one renamed away", () => {
     expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 0)], toSprint: c.id })
   })
 })
+
+describe("reads that land in another order than they were sent", () => {
+  it("keeps showing an issue a later read lists once an earlier read that leaves it out lands", async () => {
+    const { post, forgejo, cookies } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const early = { kind: "plan", board: "default" } as const
+    const later = { kind: "board", board: "default" } as const
+    // The plan's read, sent first, leaves out api#3, closed and in no sprint.
+    await client.open(early)
+    client.close(early)
+    // Then someone reopens api#3, puts it in Sprint A, and closes it again, and the board's read,
+    // sent later, lists it there.
+    const issue = forgejo.issue("acme", "api", 3)
+    Object.assign(issue ?? {}, { state: "open", closed_at: null })
+    expect((await post("/api/plan/place", sprintPlacement("api", 3, a.id))).status).toBe(200)
+    Object.assign(issue ?? {}, { state: "closed", closed_at: "2026-11-06T09:00:00Z" })
+    await client.open(later)
+    await client.land(later)
+
+    await client.land(early)
+
+    const shown = client
+      .views()
+      .boards.get("default")
+      ?.cards.find((card) => card.number === 3)
+    const stored = (await client.fetchPlan("default")).items.find((item) => item.number === 3)
+    expect(shown?.plan).toEqual(stored?.plan)
+    expect(shown?.plan).toMatchObject(stay(a.id, 1))
+  })
+
+  it("shows the rank and estimate of a later read of an issue at the same count of list changes", async () => {
+    const { post, forgejo, cookies } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    for (const number of [1, 2]) {
+      expect((await post("/api/plan/place", sprintPlacement("api", number, a.id))).status).toBe(200)
+    }
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const early = { kind: "board", board: "default" } as const
+    const later = { kind: "plan", board: "default" } as const
+    await client.open(early)
+    client.close(early)
+    // Grace moves api#2 to the top of Sprint A and estimates it, which changes no list.
+    const top = { from: [stay(a.id, 1)], place: { _tag: "End", end: "top" } }
+    const reorder = sprintPlacement("api", 2, a.id, top)
+    expect((await post("/api/plan/place", reorder, cookies.grace)).status).toBe(200)
+    const points = { org: "acme", repo: "api", number: 2, points: 5 }
+    expect((await post("/api/plan/points", points, cookies.grace)).status).toBe(200)
+    await client.open(later)
+    await client.land(later)
+
+    await client.land(early)
+
+    const shown = client
+      .views()
+      .plans.get("default")
+      ?.items.find((item) => item.number === 2)
+    const stored = (await client.fetchPlan("default")).items.find((item) => item.number === 2)
+    expect(shown?.plan).toEqual(stored?.plan)
+    expect(shown?.plan?.points).toBe(5)
+  })
+})

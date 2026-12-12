@@ -4,6 +4,7 @@ import {
   type QueryClient,
   type QueryFilters,
   type QueryKey,
+  replaceEqualDeep,
 } from "@tanstack/react-query"
 import type {
   Board,
@@ -26,7 +27,7 @@ import type {
   UpdateSprintRequest,
 } from "../../shared/api.ts"
 import { laterPlan, sameIssue } from "../../shared/api.ts"
-import { failedRequestAs, isNotFound, RequestFailed } from "../api.ts"
+import { failedRequestAs, isNotFound, keepSentAt, RequestFailed, sentAtOf } from "../api.ts"
 import {
   compareSprints,
   everyPlanQueryKey,
@@ -88,14 +89,29 @@ const [BOARD_WRITE] = boardWriteKey("")
 export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
 
+const isAnswer = (data: unknown): data is object => typeof data === "object" && data !== null
+
+/**
+ * TanStack Query's structural sharing, which dates what it keeps by when the read of `next` was sent
+ * (`sentAtOf`): `previous` itself, when the answers are equal, is now the newer read's.
+ */
+const sharedAsSent = (previous: unknown, next: unknown) => {
+  const shared = replaceEqualDeep(previous, next)
+  if (isAnswer(next) && isAnswer(shared)) keepSentAt(next, shared)
+  return shared
+}
+
 /**
  * Keeps every board and plan read in the cache for the session, also once no page shows it: each
  * may hold the newest facts of an issue, or the newest settings of a board, which every board and
  * plan shows (`project`). An organization has at most `MAX_BOARDS` boards, each with a board and a
- * plan.
+ * plan. Each read stays dated by when it was sent (`sharedAsSent`).
  */
 export const keepBoardReads = (queryClient: QueryClient) =>
-  queryClient.setQueryDefaults([BOARD_READ], { gcTime: Number.POSITIVE_INFINITY })
+  queryClient.setQueryDefaults([BOARD_READ], {
+    gcTime: Number.POSITIVE_INFINITY,
+    structuralSharing: sharedAsSent,
+  })
 
 /**
  * Makes every mutation keyed under `boardWriteKey(org)` a board write. When one starts, it stops
@@ -127,8 +143,8 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
 }
 
 /**
- * Changes a cached board or plan without changing when the server answered it, which says whose
- * plans are newest when two caches disagree (`project`). Nothing when it is not cached.
+ * Changes a cached board or plan without changing when its read was sent, which says whose plans
+ * are newest when two caches disagree (`project`). Nothing when it is not cached.
  */
 export const editCached = <A>(
   queryClient: QueryClient,
@@ -138,7 +154,12 @@ export const editCached = <A>(
   const readAt = queryClient.getQueryState(queryKey)?.dataUpdatedAt
   queryClient.setQueryData<A>(
     queryKey,
-    (data) => (data === undefined ? data : edit(data)),
+    (data) => {
+      if (data === undefined) return data
+      const edited = edit(data)
+      if (isAnswer(data) && isAnswer(edited)) keepSentAt(data, edited)
+      return edited
+    },
     readAt === undefined ? {} : { updatedAt: readAt },
   )
 }
@@ -309,7 +330,10 @@ const readAgainInFlight = (queryClient: QueryClient, org: string) => {
 
 /**
  * The organization's cached boards, plans, and saved settings as the server answered them, and
- * when. A board that answered 404 keeps its last answer in the cache, which nothing may act on.
+ * when: a board or plan by when its read was sent (`sentAtOf`), since a read sent later says what
+ * the server had later whichever lands first, and saved settings, or a read the page did not date,
+ * by when the answer landed. A board that answered 404 keeps its last answer in the cache, which
+ * nothing may act on.
  */
 export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
   const boards = new Map<string, Read<Board>>()
@@ -320,7 +344,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     .findAll({ queryKey: everyBoardQueryKey(org) })) {
     if (state.data === undefined || isNotFound(state.error)) continue
     const id = String(queryKey.at(-1))
-    const readAt = state.dataUpdatedAt
+    const readAt = (isAnswer(state.data) ? sentAtOf(state.data) : undefined) ?? state.dataUpdatedAt
     if (queryHash === hashKey(boardQueryKey(org, id))) {
       boards.set(id, { data: state.data as Board, readAt })
     } else if (queryHash === hashKey(planQueryKey(org, id))) {

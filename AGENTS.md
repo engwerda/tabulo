@@ -318,7 +318,9 @@ major version.
   board (`storeSprint`), and a deleted one leaves every cached plan, the issues its answer names
   back in the backlog with the plans it answered on every board and plan, one cached as New among
   them (`storeSprintDeleted`).
-  `editCached` keeps a cache's `dataUpdatedAt`, so the newest read stays known, and the stores leave
+  A board or plan read is as new as when it was sent (`sentRead` in `src/client/api.ts`, which
+  `fetchBoard` and `fetchPlan` use; `orgReads` reads it back), never when its answer landed.
+  Structural sharing (`keepBoardReads`) and `editCached` keep that date, and the stores leave
   a board or plan that answered 404 alone, which would otherwise count as current again. A settings
   save, a column drag's among them, stores the server's answer apart from the board's read
   (`storeSavedBoard`, `savedBoardQueryKey`) in `onSuccess`, before the next write starts, so the

@@ -230,8 +230,12 @@ the board.
     until a read succeeds. A drop on any board or plan saves what the member saw.
   - **Newest reads.** Every board and plan shows an issue as the newest read of it has it, also
     one that another page made: its column, its labels, whether it is open, and its place in the
-    order. When a newer read leaves out an issue that it would show where the other pages have it,
-    someone moved or closed it, and it shows on no board or plan until a read shows where it went.
+    order. A read is as new as when the page sent it, not when its answer landed: a read sent later
+    says what the server had later, and answers may land in another order. When a newer read leaves
+    out an issue that it would show where the other pages have it, someone moved or closed it, and
+    it shows on no board or plan until a read shows where it went. An older read that lands last
+    hides nothing a newer one lists, so once every read has landed and no write waits, the page
+    shows what the server has.
   - **Newest settings.** A board and its plan show by the newest settings of the board that the page
     has read, on the board or on the Plan page: its repositories, its columns, and those it hides,
     also for a card of a repository that only a newer read could read, once its move is saved. Of

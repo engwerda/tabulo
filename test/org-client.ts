@@ -11,7 +11,7 @@ import {
   timeoutManager,
 } from "@tanstack/react-query"
 import { Schema } from "effect"
-import { RequestFailed } from "../src/client/api.ts"
+import { RequestFailed, sentRead } from "../src/client/api.ts"
 import {
   type BoardDraft,
   columnSave,
@@ -202,8 +202,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     return Schema.decodeUnknownSync(schema)(json)
   }
   const query = (board: string) => new URLSearchParams({ org, board })
-  const fetchBoard = (_: string, board: string) => get(`/api/board?${query(board)}`, Board)
-  const fetchPlan = (_: string, board: string) => get(`/api/plan?${query(board)}`, Plan)
+  // Each read is dated by when it was sent, as the page's are (`sentRead`).
+  const fetchBoard = (_: string, board: string) =>
+    sentRead(() => get(`/api/board?${query(board)}`, Board))
+  const fetchPlan = (_: string, board: string) =>
+    sentRead(() => get(`/api/plan?${query(board)}`, Plan))
   const readBoard = async (board: string) => {
     const read = await fetchBoard(org, board)
     queryClient.setQueryData(boardQueryKey(org, board), read, { updatedAt: clock++ })
