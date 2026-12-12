@@ -37,6 +37,7 @@ import {
   localDay,
   moveEnd,
   moveTargets,
+  newsAsRead,
   nextSprintDraft,
   type Placement,
   type PlannedPlace,
@@ -61,7 +62,6 @@ import {
   startsLater,
   tabStop,
   unconfirmedAdd,
-  uncontradicted,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, CardPlan, Plan, PlanItem, Sprint } from "../src/shared/api.ts"
@@ -955,6 +955,17 @@ describe("the estimate a member types", () => {
     expect(estimateSaid(undefined, 5)).toBe("")
   })
 
+  it("says an estimate whose answer was lost could not be confirmed until the issue shows its points, then saved", () => {
+    expect(estimateSaid({ points: 8, outcome: "unknown" }, 5)).toBe(
+      "Estimate could not be confirmed",
+    )
+    expect(estimateSaid({ points: null, outcome: "unknown" }, 5)).toBe(
+      "Estimate could not be confirmed",
+    )
+    expect(estimateSaid({ points: 8, outcome: "unknown" }, 8)).toBe("8 points saved")
+    expect(estimateSaid({ points: null, outcome: "unknown" }, null)).toBe("Estimate cleared")
+  })
+
   it("says nothing of a saved estimate once the issue shows another, as someone else saved", () => {
     expect(estimateSaid({ points: 20, outcome: "saved" }, 5)).toBe("")
     expect(estimateSaid({ points: null, outcome: "saved" }, 5)).toBe("")
@@ -970,10 +981,26 @@ describe("the estimate a member types", () => {
       ["c", { points: 3, outcome: "failed" }],
       ["d", { points: 5, outcome: "saved" }],
     ])
-    const kept = uncontradicted(news, plan(item("a", 5), item("b", 8), item("c", 1)))
+    const kept = newsAsRead(news, plan(item("a", 5), item("b", 8), item("c", 1)))
     expect([...kept.keys()]).toEqual(["b", "c", "d"])
     expect(estimateSaid(kept.get("a"), 20)).toBe("")
-    expect(uncontradicted(kept, plan(item("b", 8)))).toBe(kept)
+    expect(newsAsRead(kept, plan(item("b", 8)))).toBe(kept)
+  })
+
+  it("takes an estimate that could not be confirmed as saved once the plan shows its points, so another's change since silences it", () => {
+    const item = (key: string, points: number | null) => ({ key, plan: { points } })
+    const plan = (...items: ReturnType<typeof item>[]) => ({ items }) as unknown as Plan
+    const news = new Map<string, EstimateNews>([
+      ["a", { points: 8, outcome: "unknown" }],
+      ["b", { points: 3, outcome: "unknown" }],
+    ])
+    const read = newsAsRead(news, plan(item("a", 8), item("b", 1)))
+    expect(read.get("a")).toEqual({ points: 8, outcome: "saved" })
+    expect(read.get("b")).toEqual({ points: 3, outcome: "unknown" })
+    expect(estimateSaid(read.get("a"), 8)).toBe("8 points saved")
+    // Someone else then sets 5: the member's estimate goes unsaid.
+    const changed = newsAsRead(read, plan(item("a", 5)))
+    expect(estimateSaid(changed.get("a"), 5)).toBe("")
   })
 
   it("offers a planning-poker deck that ends at the most an estimate takes", () => {

@@ -88,6 +88,7 @@ import {
   findPlanPreview,
   listName,
   localDay,
+  newsAsRead,
   type Placement,
   planItemRef,
   planLists,
@@ -96,7 +97,6 @@ import {
   planSectionId,
   pointsLabel,
   sprintLists,
-  uncontradicted,
 } from "./plan-view.ts"
 import { BoardSprints, NewSprintButton, OPEN_BOARD_LINK } from "./SprintSection.tsx"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
@@ -136,9 +136,9 @@ const tellEstimate = (write: Pick<PointsWrite, "key" | "points">, outcome: Estim
   for (const listener of estimateListeners) listener()
 }
 
-/** Forgets each saved estimate that `plan` contradicts (`uncontradicted`). */
-const forgetContradicted = (plan: Plan) => {
-  const kept = uncontradicted(estimateNews, plan)
+/** Takes the news of each estimate as `plan` shows its issue (`newsAsRead`). */
+const readEstimateNews = (plan: Plan) => {
+  const kept = newsAsRead(estimateNews, plan)
   if (kept === estimateNews) return
   estimateNews = kept
   for (const listener of estimateListeners) listener()
@@ -254,9 +254,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const { views, writes: queued, queue } = useOrgViews(org)
   const data = views.plans.get(boardId)
   const lists = useMemo(() => (data === undefined ? undefined : planLists(data)), [data])
-  // A saved estimate someone else changed since is not said again if it comes back.
+  // An estimate that could not be confirmed is said saved once the plan shows its points, and a
+  // saved one someone else changed since is not said again if it comes back.
   useEffect(() => {
-    if (data !== undefined) forgetContradicted(data)
+    if (data !== undefined) readEstimateNews(data)
   }, [data])
   const boardMissing = plan.error instanceof RequestFailed && plan.error.code === "board_not_found"
   const orgMissing =
@@ -409,10 +410,11 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     onError: (error, write) => {
       // A later estimate of the same issue decides its points, and tells how that went.
       if (estimatedAgain(write, pendingWrites(queryClient, org))) return
-      tellEstimate(write, "failed")
+      const unknown = failedRequestAs(error) === "unknown"
+      tellEstimate(write, unknown ? "unknown" : "failed")
       const name = <IssueRef repo={write.repo} number={write.number} />
       const key = `${aboutIssue(write)}:points`
-      if (failedRequestAs(error) === "unknown") {
+      if (unknown) {
         failedEstimates.set(
           write.key,
           toast({

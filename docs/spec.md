@@ -630,9 +630,10 @@ the digit typed, and one pressed on a common estimate goes on in the field after
 a touch screen the picker opens on the chosen estimate, or the first, so no keyboard covers them.
 The picker says that an estimate puts a New issue at the bottom of the backlog, and the page says
 the issue was added. For a screen reader the issue's preview says that the estimate is saving,
-names the points once the server saved them while the issue shows them, or says that they were not
-saved, also once the member left the page and came
-back to the preview; another issue's preview says nothing of it. Each row of a backlog issue
+names the points once the server saved them while the issue shows them, says that they were not
+saved, or, when the answer was lost, that the estimate could not be confirmed until a read of the
+plan shows the issue with those points, and then names them as saved; it says so also once the
+member left the page and came back to the preview, and another issue's preview says nothing of it. Each row of a backlog issue
 with an estimate shows it at its end, in a slot that rows without one keep empty, so the assignees
 line up, and its link names the estimate. **Open on board** goes to the issue's card on the board
 while the board shows its repository and column. When a refresh no longer lists the issue, the

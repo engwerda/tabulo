@@ -463,8 +463,11 @@ export const POINTS_COLUMNS = 5
 /** An estimate in words. */
 export const pointsLabel = (points: number) => (points === 1 ? "1 point" : `${points} points`)
 
-/** How far an estimate got: on its way, saved by the server, or not saved. */
-export type EstimateOutcome = "saving" | "saved" | "failed"
+/**
+ * How far an estimate got: on its way, saved by the server, not saved, or ended in a way that does
+ * not tell whether it was saved (`failedRequestAs`).
+ */
+export type EstimateOutcome = "saving" | "saved" | "failed" | "unknown"
 
 /** How the latest estimate of an issue went: the points it sets, and how far it got. */
 export type EstimateNews = { readonly points: number | null; readonly outcome: EstimateOutcome }
@@ -472,8 +475,9 @@ export type EstimateNews = { readonly points: number | null; readonly outcome: E
 /**
  * What an issue's preview says to a screen reader about the latest estimate of the issue (`news`),
  * while the preview shows the issue's estimate as `shown`: that it is saving, the points once
- * saved, or that it was not saved. A saved estimate goes unsaid once the issue shows another, as
- * after someone else changed it.
+ * saved, that it was not saved, or that it could not be confirmed until the issue shows its points,
+ * which a read of the plan then found saved. A saved estimate goes unsaid once the issue shows
+ * another, as after someone else changed it.
  */
 export const estimateSaid = (news: EstimateNews | undefined, shown: number | null) =>
   news === undefined || (news.outcome === "saved" && news.points !== shown)
@@ -482,27 +486,37 @@ export const estimateSaid = (news: EstimateNews | undefined, shown: number | nul
       ? "Saving the estimate"
       : news.outcome === "failed"
         ? "Estimate not saved"
-        : news.points === null
-          ? "Estimate cleared"
-          : `${pointsLabel(news.points)} saved`
+        : news.outcome === "unknown" && news.points !== shown
+          ? "Estimate could not be confirmed"
+          : news.points === null
+            ? "Estimate cleared"
+            : `${pointsLabel(news.points)} saved`
 
 /**
- * `news` without each saved estimate that `plan` shows its issue without: someone else changed the
- * estimate since, so the member's save is not said again if the estimate comes back to its points.
- * The same map when nothing goes, so a page that keeps it sees no change.
+ * `news` as `plan` shows its issues: an estimate whose end the page could not tell is saved once
+ * the plan shows its issue with its points, and a saved estimate goes once the plan shows its
+ * issue without them, since someone else changed the estimate since, so the member's save is not
+ * said again if the estimate comes back to its points. The same map when nothing changes, so a page
+ * that keeps it sees no change.
  */
-export const uncontradicted = (
+export const newsAsRead = (
   news: ReadonlyMap<string, EstimateNews>,
   plan: Plan,
 ): ReadonlyMap<string, EstimateNews> => {
   const shown = new Map(plan.items.map((item) => [item.key, item.plan?.points ?? null]))
-  const gone = [...news].filter(
-    ([key, each]) => each.outcome === "saved" && shown.has(key) && shown.get(key) !== each.points,
+  const changed = [...news].filter(
+    ([key, each]) =>
+      shown.has(key) &&
+      ((each.outcome === "saved" && shown.get(key) !== each.points) ||
+        (each.outcome === "unknown" && shown.get(key) === each.points)),
   )
-  if (gone.length === 0) return news
-  const kept = new Map(news)
-  for (const [key] of gone) kept.delete(key)
-  return kept
+  if (changed.length === 0) return news
+  const read = new Map(news)
+  for (const [key, each] of changed) {
+    if (each.outcome === "saved") read.delete(key)
+    else read.set(key, { ...each, outcome: "saved" })
+  }
+  return read
 }
 
 /**

@@ -368,9 +368,10 @@ major version.
   - What `?item=` names (`findPlanPreview`); the estimate picker's rules (`COMMON_POINTS`,
     `parsePoints`, `pointsStep`).
   - What a screen reader hears of an estimate (`estimateSaid`), said in that issue's preview from
-    the estimate's outcome, and of a saved one only while the issue shows its points. `PlanPage`
-    keeps that news by issue beside `failedEstimates`, since an estimate may end after the page
-    that made it is gone.
+    the estimate's outcome, and of a saved one only while the issue shows its points. One whose
+    answer was lost could not be confirmed until a read shows its points, then is saved
+    (`newsAsRead`). `PlanPage` keeps that news by issue beside `failedEstimates`, since an estimate
+    may end after the page that made it is gone.
 - `src/client/plan/PlanProperties.tsx` is the plan's own properties in an issue's preview: its
   sprint and its estimate. `PlanSection.tsx` is a list's frame and drop target, `SprintSection.tsx`
   a sprint's header, menu, progress, and empty state, the New sprint button, and the sprints a plan
