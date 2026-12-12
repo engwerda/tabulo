@@ -399,6 +399,21 @@ describe("GET /api/epics/open", () => {
     })
   })
 
+  it("orders titles as people read them, case and accents aside, then by id", async () => {
+    const { get, post } = await epics()
+    const added = []
+    for (const title of ["beta", "Zeta", "alpha", "Ärger", "Alpha"]) {
+      added.push(await addEpic(post, title))
+    }
+    const [beta, zeta, alpha, arger, upperAlpha] = added
+
+    const response = await get("/api/epics/open?org=acme")
+
+    expect(((await response.json()) as OpenEpics).epics.map((epic) => epic.id)).toEqual(
+      [alpha, upperAlpha, arger, beta, zeta].map((epic) => epic?.id),
+    )
+  })
+
   it("answers 404 for a hidden organization and 400 for no organization", async () => {
     const { get } = await epics([
       planOrg(),

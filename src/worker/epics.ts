@@ -58,11 +58,18 @@ export const deleteEpic = (token: AccessToken, login: string, request: DeleteEpi
     return {}
   })
 
-/** The organization's open epics by title, for anyone who can see the organization. */
+/** Titles as people read them: case and accents aside. */
+const byTitle = new Intl.Collator("en", { sensitivity: "base" }).compare
+
+/**
+ * The organization's open epics by title, then by id, for anyone who can see the organization.
+ */
 export const listOpenEpics = (token: AccessToken, query: { readonly org: string | undefined }) =>
   Effect.gen(function* () {
     const org = yield* parseName("org", query.org)
     yield* requireOrgVisible(token, org)
     const epics = yield* PlanStore.use((store) => store.openEpics(org))
-    return { epics } satisfies OpenEpics
+    return {
+      epics: epics.toSorted((a, b) => byTitle(a.title, b.title) || a.id - b.id),
+    } satisfies OpenEpics
   })

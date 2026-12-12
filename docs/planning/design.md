@@ -362,7 +362,7 @@ does not list `repo`."
 > | Endpoint | Result |
 > |---|---|
 > | `GET /api/epics?org=` | `{ org, columns, epics, failedRepos, incomplete }`, with `incomplete` as `{ children }`. |
-> | `GET /api/epics/open?org=` | `{ epics }`, the open epics as `{ id, title }` by title, for pickers. |
+> | `GET /api/epics/open?org=` | `{ epics }`, the open epics as `{ id, title }` by title, case and accents aside, then by id, for pickers. |
 > | `POST /api/epics` | Adds an open epic and answers with `{ epic }`. |
 > | `POST /api/epics/update` | Renames, closes, or reopens an epic and answers with `{ epic }`. |
 > | `POST /api/epics/delete` | Deletes an epic and answers with `{}`. |

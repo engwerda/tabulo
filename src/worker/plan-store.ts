@@ -367,7 +367,7 @@ RETURNING rank, sprint_id, points, epic_id,
   (SELECT title FROM epics
    WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
   list_changes, revision;`,
-  "read-open-epics": `SELECT id, title FROM epics WHERE org = ?1 AND state = 'open' ORDER BY title, id;`,
+  "read-open-epics": `SELECT id, title FROM epics WHERE org = ?1 AND state = 'open';`,
   "epic-create": `INSERT INTO epics (org, title, state, closed_at, issue_repo_id, issue_number, version,
   updated_at, updated_by)
 SELECT ?1, ?2, 'open', NULL, NULL, NULL, 1, ?3, ?4
@@ -592,7 +592,7 @@ export class PlanStore extends Context.Service<
       issue: PlanIssue,
       updatedBy: string,
     ) => Effect.Effect<StoredPlan | null>
-    /** The organization's open epics, by title, then by id. */
+    /** The organization's open epics, at most 100 (E2), in no order. */
     readonly openEpics: (
       org: string,
     ) => Effect.Effect<ReadonlyArray<Pick<EpicRecord, "id" | "title">>>

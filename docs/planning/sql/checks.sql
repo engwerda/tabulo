@@ -1641,15 +1641,19 @@ VALUES ('dup', 'Alpha', 'open', 1, 0, 'ada');
 INSERT INTO epics (org, title, state, closed_at, version, updated_at, updated_by)
 VALUES ('dup', 'Archived', 'closed', 1, 1, 0, 'ada');
 .parameter set ?1 "'dup'"
+.mode json
 .output open-epics.tmp
 .read statements/read-open-epics.sql
 .output stdout
+.mode list
 .parameter set ?1 "'acme'"
-INSERT INTO result SELECT 'R openEpics answers the organization''s open epics by title, then by id',
-  trim(readfile('open-epics.tmp'), char(10)) =
+-- The statement orders nothing (listOpenEpics does), so the check compares the rows by id.
+INSERT INTO result SELECT 'R openEpics answers the organization''s open epics, and none closed or of another organization',
+  (SELECT group_concat(id || '|' || title, char(10))
+   FROM (SELECT value ->> 'id' AS id, value ->> 'title' AS title
+         FROM json_each(readfile('open-epics.tmp')) ORDER BY id)) =
     (SELECT group_concat(id || '|' || title, char(10))
-     FROM (SELECT id, title FROM epics WHERE org = 'dup' AND title <> 'Archived'
-           ORDER BY title = 'Same', id))
+     FROM (SELECT id, title FROM epics WHERE org = 'dup' AND title <> 'Archived' ORDER BY id))
   AND (SELECT count(*) FROM epics WHERE org = 'dup') = 4
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 "(SELECT json_group_array(id) FROM sprints WHERE org = 'acme' AND name IN ('Cap 1', 'Cap 2', 'Sprint 1'))"
