@@ -45,11 +45,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   nothing, and `moveCard` and `createCard` place plans through `PlanStore`. `card_ranks` stays,
   unread and unwritten, until #29 drops it, since migrations run before the Worker deploys.
 - `parseEpicChildren` and `parseEpicParents` in `src/worker/epic-links.ts` own the epic link
-  grammar; `referenceOf` is the only parser of a reference. `src/worker/parsed-epics.ts` parses the
-  epics `GET /api/epics` answers, and `importEpics` in `src/worker/epic-import.ts` imports them:
-  membership first, each epic and child named by its answer's repository id (`keepingAnswers`),
-  nothing written after an incomplete or contradictory read, titles by `EpicTitle`
-  (`importedTitle`), and one batch whose statements decide limits and counts.
+  grammar; `referenceOf` alone parses a reference. `src/worker/parsed-epics.ts` parses the epics
+  `GET /api/epics` answers, and `importEpics` in `src/worker/epic-import.ts` imports them:
+  membership first, each epic and child named by its answer's repository id, every path it reads
+  naming one id (`keepingAnswers`), nothing written after an incomplete or contradictory read,
+  titles by `EpicTitle` (`importedTitle`), and one batch whose statements decide limits and counts.
 - `BoardStore` in `src/worker/board-store.ts` owns the `boards` table. Its writes compare and
   swap on the version the writer read, and its insert enforces the board limit. Board CRUD lives
   in `src/worker/boards.ts`, which checks membership and repository access and does every Forgejo
@@ -103,7 +103,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `src/worker/epics.ts` the epic records' writes. Each checks its fields, then the organization and
   membership (`requireVisibleMember`), and makes one `PlanStore` write, whose statement decides the
   version, the state, the one active sprint of a board, and the limits. A deletion first reads the
-  sprint's issues and each of their repositories as the user (`issueReadableRepos`: by id, in the
+  sprint's issues and their repositories as the user (`issueReadableRepos`: by id, in the
   organization, then one of its issues in the sprint by name, which must be of that id; at most
   `MAX_NAMED_REPOS`, those with most issues first), and answers each issue it returned to the
   backlog of a repository whose issues the user can read, with its plan (`SprintDeleted`,
@@ -226,8 +226,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `placedBy` with `givesRank`.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
-- `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
-  writes. Every board and plan read stays cached for the session, also once no page shows it
+- `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation
+  options. Every board and plan read stays cached for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold an
   issue's newest facts or a board's newest settings. A gone board's cached reads are dropped
   (`dropBoardReads`). A write that changes what boards show (a card move, new issue, card

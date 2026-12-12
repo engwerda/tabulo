@@ -391,10 +391,15 @@ does not list `repo`."
 > `{ org, repos, dryRun }`, 1 to 20 repository names, and runs that detector once as the user, a
 > member, over those repositories. The rules below say what the detector finds.
 >
-> - With `dryRun: true` it writes nothing and answers `{ preview }`: each epic it would add as
->   `{ title, private }`, where `private` says that the epic's issue is in a private repository.
->   The import copies each title into Tabulo, where everyone who can see the organization reads
->   it, so the page shows the preview and says so before the member imports.
+> - With `dryRun: true` it writes nothing and answers `{ preview, unread }`: each epic it would
+>   add as `{ title, private }`, where `private` says that the epic's issue is in a private
+>   repository, and how many children it would skip unread. The import copies each title into
+>   Tabulo, where everyone who can see the organization reads it, so the page shows the preview
+>   and says so before the member imports.
+> - A requested repository that does not exist, that the user cannot read, or that moved to
+>   another organization answers 400 `repos_unavailable`, naming it as the member sent it: a
+>   retry cannot change that, and a moved repository's short references would name issues of the
+>   wrong organization. Nothing is written.
 > - Each epic it finds, open or closed within `BOARD_DONE_DAYS`, becomes an epic with the issue's
 >   title, state, and closing time, describing that issue. An epic that already describes the
 >   issue is kept, so the import can run again, for example over other repositories.
@@ -403,18 +408,30 @@ does not list `repo`."
 >   first 255 characters, trimmed again; a title left empty becomes the issue's
 >   `owner/repo#number`. The dry run shows the title the import stores.
 > - Each child issue joins the epic. A child that several epics list joins the open one that was
->   updated last. A child that already has an epic keeps it, and a child a member removed from an
->   imported epic joins it again when the import runs again. Pull requests leave their epics, and
->   children the user cannot read are skipped. A new plan goes to the end of the backlog.
+>   updated last, and only that one. A child that already has an epic keeps it, and a child a
+>   member removed from an imported epic joins it again when the import runs again. A child in
+>   another organization's repository, whether the epic names it there, its repository moved
+>   there, or it names the epic from there, joins the importing organization's plan by its
+>   repository's id; the importing organization's boards do not show it. Pull requests leave
+>   their epics, and children the user cannot read are skipped. A new plan goes to the end of the
+>   backlog.
+> - The detector looks up at most 200 children that no listing or timeline holds, such as issues
+>   closed before `BOARD_DONE_DAYS`. The import looks up the rest itself, from the pages left of
+>   the request's 800, and skips the children no page is left for as unread.
 > - It names each epic and child by the repository Forgejo answered it with, so a child named by
->   its repository's old name joins the issue it names now. When a repository's name passes to
->   another repository while the import reads, it writes nothing and answers 503
->   `import_incomplete`, as it does when a listing, timeline, or child read fails or is cut short.
+>   its repository's old name joins the issue it names now. Every repository path it reads by,
+>   ignoring case, must name one repository in all its answers: each requested repository's
+>   listings, each epic's timeline and its referrers, and each child it looks up. A timeline does
+>   not say which repository answered it, so the import reads each epic's repository once more
+>   after the detector. When a path names two repositories, a name passed to another repository
+>   while the import read, and it writes nothing and answers 503 `import_incomplete`. It answers
+>   the same when a read fails, or a listing or timeline is cut short.
 > - It writes nothing when the new open epics would pass 100, and adds children to an epic, in
 >   the order above, only until it holds 200.
 > - The answer is `{ epics, issues, skipped }`: the epics and issues it added, and the children it
->   skipped as `{ pulls, unavailable, claimed, full }`, where `full` counts the children beyond an
->   epic's 200. A child counts once for each epic that lists it.
+>   skipped as `{ pulls, unavailable, unread, claimed, full }`. `claimed` counts children another
+>   epic holds, and `full` children that hold no epic because the epic they join holds 200. A
+>   child counts once for each epic that lists it and does not hold it.
 >
 > (The current **Children**, **Listed children**, **References**, **Linked children**, and the
 > detector's **Reads** and **Page budget** bullets move here unchanged.)
@@ -573,7 +590,7 @@ statements against the test D1 in workerd, so the constraints are proven on D1 a
 | `src/worker/plan.ts` (new) | `loadPlan`, `placeIssue`, `setPoints`, and (#26) `setEpic`. `planTarget` is the one check every plan write makes before it writes. |
 | `src/worker/sprints.ts` (new) | The sprint endpoints, like `boards.ts` for boards: membership, validation, and the close flow. |
 | `src/worker/epics.ts` | #26 moves today's file to `parsed-epics.ts` and starts this one with epic CRUD; #28 adds the explicit `loadEpics`. |
-| `src/worker/epic-import.ts` (#27) | The one-time importer: it runs `loadEpics` through a Forgejo client that keeps each answer's repository id, picks each child's epic, and writes through `PlanStore.importEpics`. #29 deletes it with `parsed-epics.ts` and `epic-links.ts`. |
+| `src/worker/epic-import.ts` (#27) | The one-time importer: it runs `loadEpics` through a Forgejo client that keeps each answer's repository id and the repository each path named, looks up the children the detector left, picks each child's epic, and writes through `PlanStore.importEpics`. #29 deletes it with `parsed-epics.ts` and `epic-links.ts`. |
 | `src/shared/card-order.ts` | Gains `rankBetween(lower, upper, suffix)` and `rankSuffix(issue)`, the rank the server stores and the client's optimistic placement shows; the client, which knows no repository ids, passes any suffix that does not end in 0. `compareCardOrder` sorts planned cards by rank and key, then cards without a plan newest first, for the board and the plan alike. |
 | `src/worker/card-ranks.ts` | #30 deletes it, and #29 drops the `card_ranks` table; `loadBoard`, `moveCard`, and `createCard` read and write the plan through `PlanStore`. |
 
@@ -786,6 +803,7 @@ In `src/worker/errors.ts`, mapped in `errorResponse` only:
 | `PlanLimitReached { message }` | 400 `{ error: message }` |
 | `BoardHasSprints` | 409 `{ error: "Close or delete this board's sprints first", code: "board_has_sprints" }` |
 | `EpicImportIncomplete { reason: "unread" \| "renamed" }` (#27) | 503 `{ error, code: "import_incomplete" }` |
+| `EpicImportReposUnavailable { org, unreadable, moved }` (#27) | 400 `{ error, code: "repos_unavailable" }`, naming the repositories as the member sent them |
 
 ### 3.5 Flows
 
@@ -1218,16 +1236,21 @@ export const ImportEpicsRequest = Schema.Struct({
 })
 export const ImportEpicsPreview = Schema.Struct({
   preview: Schema.Array(Schema.Struct({ title: Schema.String, private: Schema.Boolean })),
+  /** Children the import would skip unread, as `skipped.unread`. */
+  unread: Schema.Number,
 })
 export const ImportEpicsResult = Schema.Struct({
   epics: Schema.Number,
   issues: Schema.Number,
+  /** Each child once for every epic that lists it and does not hold it. */
   skipped: Schema.Struct({
     pulls: Schema.Number,
     unavailable: Schema.Number,
-    /** Children another epic of the import, or an explicit epic, already holds. */
+    /** Children no page was left to look up. */
+    unread: Schema.Number,
+    /** Children another epic of the import, or an explicit epic, holds. */
     claimed: Schema.Number,
-    /** Children beyond an epic's 200. */
+    /** Children that hold no epic, since the epic they join holds 200. */
     full: Schema.Number,
   }),
 })
@@ -1260,7 +1283,7 @@ the schema above (400 on failure). "Member" means `requireMember`; "visible" mea
 | `GET /api/epics/open?org=` | visible | 404 |
 | `POST /api/epics`, `/update`, `/delete` | visible, member | 400 title, 101st open, reopening past 100; 403; 404, 404 `epic_not_found`; 409 `plan_changed` |
 | `POST /api/plan/epic` | member, issue readable | 400 201st issue, pull request; 403 non-member, archived; 404 `epic_not_found`, issue; 409 `plan_changed` (closed epic), `issue_replaced`, `off_board` |
-| `POST /api/epics/import` | member | 400 repositories, 101st open epic; 403; 404; 503 `import_incomplete` |
+| `POST /api/epics/import` | member | 400 0 or 21 repositories, 101st open epic, `repos_unavailable`; 403; 404; 503 `import_incomplete` |
 
 A Forgejo read failure in any route answers as today (`errorResponse`), and an expired token
 refreshes and reruns the whole route; every route does its Forgejo reads before its one D1 write
@@ -1382,17 +1405,21 @@ explicit model has no UI until the Epics page switches, and the parser has no UI
    parsed epics.
 2. **#27** adds `POST /api/epics/import`. It runs `loadEpics` from `parsed-epics.ts`
    unchanged, as the user, over the requested repositories with the 800-page pool, through a
-   Forgejo client that keeps, by issue address, the repository id each answer came with. So each
-   epic and child is named by the id of the very answer the detector built it from, never by a
-   name resolved later, and a child named by a renamed or moved repository's old name lands on
-   its issue. Two answers that give one address different ids mean a name changed hands while it
-   read, and the import writes nothing (503). It assigns each child issue to one epic: with the
-   epics ordered open first, then most recently updated, then by key, the first epic that lists
-   a child takes it. Pull request children and unavailable children are skipped. Each new plan
-   gets a rank after the organization's last, in that order (`generateNKeysBetween`, ending in
-   the issue's `rankSuffix`). One D1 batch runs `epic-import-1.sql`, `epic-import-2.sql`, and
+   Forgejo client that keeps, by issue address, the repository id each answer came with, and by
+   path, ignoring case, the repository each read answered for. So each epic and child is named by
+   the id of the very answer the detector built it from, never by a name resolved later, and a
+   child named by a renamed or moved repository's old name lands on its issue. A requested
+   repository Forgejo answers 403 or 404 for, or moved to another organization, answers 400. The
+   importer looks up the children past the detector's 200 lookups from the pages left, then reads
+   each epic's repository once more, since a timeline does not say which repository answered it.
+   Two answers that give one path different ids mean a name changed hands while it read, and the
+   import writes nothing (503). It assigns each child issue to one epic: with the epics ordered
+   open first, then most recently updated, then by key, the first epic that lists a child takes
+   it, and none when that epic holds 200. Pull request children and unavailable children are
+   skipped. Each new plan gets a rank after the organization's last, in that order
+   (`generateNKeysBetween`, ending in the issue's `rankSuffix`). One D1 batch runs `epic-import-1.sql`, `epic-import-2.sql`, and
    `epic-import-3.sql`, then `epic-import-preview.sql`; the counts come from their `RETURNING`
-   rows and statement 3's counts.
+   rows and statement 3's counts, which it makes from every pair of an epic and a child it lists.
 3. **#28** replaces `GET /api/epics` with the explicit read and switches the page, the
    pickers, and the chips. The Epics page shows "Import from labels" while the endpoint exists.
    The spec's Epics section is replaced, and the parser's grammar moves under "Importing parsed
