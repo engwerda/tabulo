@@ -801,9 +801,10 @@ without a planned sprint sends them to the backlog and says so. When someone del
 chosen sprint while the confirmation is open, it chooses the next planned sprint then, or the
 backlog without one, and says so ("Sprint 3 is no longer planned, so unfinished issues now go to
 Sprint 2."), as screen readers hear it too, with focus where it was, or on the new choice when the
-option that had it is gone; the close sends what it shows. The confirmation says how many issues
-of the sprint the plan does not list, which move on too unless finished, and, when the sprint they
-go to may lack room, that the server refuses a close that would pass 200 issues there. Once closed,
+option that had it is gone, or on Keep it open when no planned sprint is left; the close sends what
+it shows. The confirmation says how many issues of the sprint the plan does not list, which move
+on too unless finished, and, when the sprint they go to may lack room, that the server refuses a
+close that would pass 200 issues there. Once closed,
 a notice says how many unfinished issues moved and where, and what the sprint finished, such as
 "Closed Sprint 1. 2 unfinished issues moved to Sprint 2. It finished 1 issue for 3 points, which
 History keeps.", or, when its answer was lost, only that it closed. A close on its way shows at

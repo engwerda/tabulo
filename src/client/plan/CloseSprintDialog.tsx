@@ -27,8 +27,9 @@ const issues = (count: number) => (count === 1 ? "1 issue" : `${count} issues`)
  * planned sprints are now (`rolloverChoice`), which the radios, the words, and the request share.
  * Sprints that share a name say what tells them apart (`sprintHints`). When the choice moves on by
  * itself, as once someone deletes or starts the chosen sprint, the dialog says so politely and
- * keeps focus where it was, or on the new choice when the option that had it is gone. Tabulo checks
- * each issue in Forgejo as it closes the sprint. Keep it open has focus, so Enter closes nothing.
+ * keeps focus where it was, or on the new choice when the option that had it is gone, or on Keep it
+ * open when no planned sprint is left. Tabulo checks each issue in Forgejo as it closes the sprint.
+ * Keep it open has focus, so Enter closes nothing.
  */
 export const CloseSprintDialog = ({
   closing,
