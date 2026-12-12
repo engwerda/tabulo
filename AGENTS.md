@@ -47,9 +47,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `parseEpicChildren` and `parseEpicParents` in `src/worker/epic-links.ts` own the epic link
   grammar; `referenceOf` alone parses a reference. `src/worker/parsed-epics.ts` parses the epics
   `GET /api/epics` answers, and `importEpics` in `src/worker/epic-import.ts` imports them:
-  membership first, each epic and child named by its answer's repository id, every path it reads
-  naming one id (`keepingAnswers`), nothing written after an incomplete or contradictory read,
-  titles by `EpicTitle` (`importedTitle`), and one batch whose statements decide limits and counts.
+  membership first, each epic and child named by its answer's repository id, every path naming one
+  id and each requested repository's answer its organization (`keepingAnswers`), nothing written
+  after an incomplete or contradictory read, titles by `EpicTitle` (`importedTitle`), and one
+  batch whose statements decide limits and counts.
 - `BoardStore` in `src/worker/board-store.ts` owns the `boards` table. Its writes compare and
   swap on the version the writer read, and its insert enforces the board limit. Board CRUD lives
   in `src/worker/boards.ts`, which checks membership and repository access and does every Forgejo
@@ -227,7 +228,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation
-  options. Every board and plan read stays cached for the session, also once no page shows it
+  options. Every board and plan read stays cached for the session, shown or not
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold an
   issue's newest facts or a board's newest settings. A gone board's cached reads are dropped
   (`dropBoardReads`). A write that changes what boards show (a card move, new issue, card
@@ -281,7 +282,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository when the board no longer takes that one, whatever another composer remembers.
   `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
   column, the chosen and remembered repository, and the create mutation.
-- `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
+- `src/client/board/page-parts.tsx` holds what the board and Plan page share around their
   contents: notices, empty and missing states, the options menu, `useNow`, and `useOnline`.
   `BoardSwitcher` takes the view its links open, so switching boards stays on the page.
 - `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. Writes build from the
@@ -385,6 +386,6 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   only for a refusal below 500. Any other failure, Tabulo's own errors of 500 and above among
   them, may follow a saved write, since a gateway can answer any status and body after a save.
 - Deployment values (hosts, the OAuth client ID, the D1 `database_id`) go in the gitignored
-  `wrangler.deploy.jsonc`, never in the public template `wrangler.jsonc`.
+  `wrangler.deploy.jsonc`, never in the public `wrangler.jsonc`.
   `vite.config.ts` merges it into the build.
 - Imports use explicit `.ts` extensions so `scripts/` runs under Node without a build step.

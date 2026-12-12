@@ -399,7 +399,9 @@ does not list `repo`."
 > - A requested repository that does not exist, that the user cannot read, or that moved to
 >   another organization answers 400 `repos_unavailable`, naming it as the member sent it: a
 >   retry cannot change that, and a moved repository's short references would name issues of the
->   wrong organization. Nothing is written.
+>   wrong organization. Every answer of a requested repository must name the organization: the
+>   repository, each page of its listings, and its read after the detector (below). The 400 comes
+>   before any 503 of the same import. Nothing is written.
 > - Each epic it finds, open or closed within `BOARD_DONE_DAYS`, becomes an epic with the issue's
 >   title, state, and closing time, describing that issue. An epic that already describes the
 >   issue is kept, so the import can run again, for example over other repositories.
@@ -413,21 +415,23 @@ does not list `repo`."
 >   another organization's repository, whether the epic names it there, its repository moved
 >   there, or it names the epic from there, joins the importing organization's plan by its
 >   repository's id; the importing organization's boards do not show it. Pull requests leave
->   their epics, and children the user cannot read are skipped. A new plan goes to the end of the
->   backlog.
+>   their epics, and children the user cannot read are skipped as unavailable. A new plan goes to
+>   the end of the backlog.
 > - The detector looks up at most 200 children that no listing or timeline holds, such as issues
 >   closed before `BOARD_DONE_DAYS`. The import looks up the rest itself, from the pages left of
->   the request's 800, and skips the children no page is left for as unread.
+>   the request's 800, and skips the children no page is left for as unread. A reference no issue
+>   can have, such as `#12345678901`, takes no lookup or page and is unavailable.
 > - It names each epic and child by the repository Forgejo answered it with, so a child named by
 >   its repository's old name joins the issue it names now. Every repository path it reads by,
 >   ignoring case, must name one repository in all its answers: each requested repository's
 >   listings, each epic's timeline and its referrers, and each child it looks up. A timeline does
 >   not say which repository answered it, so the import reads each epic's repository once more
->   after the detector. When a path names two repositories, a name passed to another repository
->   while the import read, and it writes nothing and answers 503 `import_incomplete`. A name that
->   leaves its repository and returns to it between two of those reads looks to the import like a
->   name that never moved, since Forgejo reads a timeline only by name. The import then takes the
->   other repository's timeline for the epic's. It answers the same when a read fails, or a
+>   after the detector, outside the 800 pages, as each repository's own read is. When a path
+>   names two repositories, a name passed to another repository while the import read, and it
+>   writes nothing and answers 503 `import_incomplete`. A name that leaves its repository and
+>   returns to it between two of those reads looks to the import like a name that never moved,
+>   since Forgejo reads a timeline only by name. The import then takes the other repository's
+>   timeline for the epic's. It answers 503 `import_incomplete` too when a read fails, or a
 >   listing or timeline is cut short.
 > - It writes nothing when the new open epics would pass 100, and adds children to an epic, in
 >   the order above, only until it holds 200.
@@ -1248,6 +1252,7 @@ export const ImportEpicsResult = Schema.Struct({
   /** Each child once for every epic that lists it and does not hold it. */
   skipped: Schema.Struct({
     pulls: Schema.Number,
+    /** Children the user cannot read, or that no issue can be. */
     unavailable: Schema.Number,
     /** Children no page was left to look up. */
     unread: Schema.Number,
@@ -1286,7 +1291,7 @@ the schema above (400 on failure). "Member" means `requireMember`; "visible" mea
 | `GET /api/epics/open?org=` | visible | 404 |
 | `POST /api/epics`, `/update`, `/delete` | visible, member | 400 title, 101st open, reopening past 100; 403; 404, 404 `epic_not_found`; 409 `plan_changed` |
 | `POST /api/plan/epic` | member, issue readable | 400 201st issue, pull request; 403 non-member, archived; 404 `epic_not_found`, issue; 409 `plan_changed` (closed epic), `issue_replaced`, `off_board` |
-| `POST /api/epics/import` | member | 400 0 or 21 repositories, 101st open epic, `repos_unavailable`; 403; 404; 503 `import_incomplete` |
+| `POST /api/epics/import` | member | 400 0 or 21 repositories, 101st open epic, `repos_unavailable` (before any 503); 403; 404; 503 `import_incomplete` |
 
 A Forgejo read failure in any route answers as today (`errorResponse`), and an expired token
 refreshes and reruns the whole route; every route does its Forgejo reads before its one D1 write
@@ -1412,9 +1417,10 @@ explicit model has no UI until the Epics page switches, and the parser has no UI
    path, ignoring case, the repository each read answered for. So each epic and child is named by
    the id of the very answer the detector built it from, never by a name resolved later, and a
    child named by a renamed or moved repository's old name lands on its issue. A requested
-   repository Forgejo answers 403 or 404 for, or moved to another organization, answers 400. The
-   importer looks up the children past the detector's 200 lookups from the pages left, then reads
-   each epic's repository once more, since a timeline does not say which repository answered it.
+   repository Forgejo answers 403 or 404 for, or that any of its answers names another owner,
+   answers 400, before any 503. The importer looks up the children past the detector's 200
+   lookups from the pages left, then reads each epic's repository once more, outside the pool,
+   since a timeline does not say which repository answered it.
    Two answers that give one path different ids mean a name changed hands while it read, and the
    import writes nothing (503). It assigns each child issue to one epic: with the epics ordered
    open first, then most recently updated, then by key, the first epic that lists a child takes
@@ -1818,9 +1824,9 @@ organization. No client change yet.
   `epic-import-preview.sql`, `checks.sql`, `test/epic-import.test.ts`, `test/fake-forgejo.ts`.
 - **Acceptance:**
   1. With `web#1` labeled `Type/Epic` listing `- #2` and `- api#3`, and `web#4` whose
-     description says `Part of #1`, importing `{ org, repos: ["web", "api"] }` answers
-     `{ epics: 1, issues: 3 }`; `GET /api/epics/open` lists an epic titled as `web#1`, and
-     `GET /api/plan` shows that epic on `#2`, `api#3`, and `#4`.
+     description says `Part of #1`, importing `{ org, repos: ["web", "api"], dryRun: false }`
+     answers `{ epics: 1, issues: 3 }`; `GET /api/epics/open` lists an epic titled as `web#1`,
+     and `GET /api/plan` shows that epic on `#2`, `api#3`, and `#4`.
   2. Importing again answers `{ epics: 0, issues: 0 }` and changes no plan. With `dryRun: true`
      the answer lists each epic it would add as `{ title, private }`, where `private` says the
      issue's repository is private, and nothing is written.

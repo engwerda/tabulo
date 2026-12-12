@@ -698,7 +698,7 @@ export const ImportEpicsResult = Schema.Struct({
   issues: Schema.Number,
   skipped: Schema.Struct({
     pulls: Schema.Number,
-    /** Children the user cannot read, which the answer does not name. */
+    /** Children the user cannot read, or that no issue can be, which the answer does not name. */
     unavailable: Schema.Number,
     /** Children the import had no Forgejo page left to look up, which the answer cannot name. */
     unread: Schema.Number,
