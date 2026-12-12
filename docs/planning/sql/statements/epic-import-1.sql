@@ -1,10 +1,10 @@
--- EpicImport's batch, statement 1 of 3, once per part of the parsed epics (org ?1, part ?2 as
--- [[repoId, number, title, state, closedAt], ...], now ?3, login ?4, every parsed epic ?5 as
--- [[repoId, number, open], ...] with open 1 or 0). Adds each epic of the part that no epic
--- describes yet (E3, E6), closed when its issue closed, all or none (E2): none when the open
--- epics and the open parsed epics that no epic describes would pass 100. Each part counts the
--- same total, since an open epic one part adds leaves the second count as it joins the first, so
--- the parts add all or none together. An epic that already describes its issue stays as it is.
+-- The import's batch (PlanStore.importEpics), statement 1 of 3, once per part of the parsed epics
+-- (org ?1, part ?2 as [[repoId, number, title, state, closedAt], ...], now ?3, login ?4, every
+-- parsed epic ?5 as [[repoId, number, open], ...] with open 1 or 0). Adds each epic of the part
+-- that no epic describes yet (E3, E6), closed when its issue closed, all or none (E2): none when
+-- the open epics and the open parsed epics that no epic describes would pass 100. Each part counts
+-- the same total, since an open epic one part adds leaves the second count as it joins the first,
+-- so the parts add all or none together. An epic that already describes its issue stays as it is.
 INSERT INTO epics (org, title, state, closed_at, issue_repo_id, issue_number, version,
   updated_at, updated_by)
 SELECT ?1, json_extract(want.value, '$[2]'), json_extract(want.value, '$[3]'),

@@ -1,12 +1,13 @@
--- EpicImport's batch, statement 2 of 3, once per part of the children after every statement 1
--- (org ?1, every parsed epic ?2 as statement 1's ?5, now ?3, login ?4, part ?5 as
+-- The import's batch (PlanStore.importEpics), statement 2 of 3, once per part of the children after
+-- every statement 1 (org ?1, every parsed epic ?2 as statement 1's ?5, now ?3, login ?4, part ?5 as
 -- [[epicRepoId, epicNumber, [[repoId, number, rank], ...]], ...], each issue once in the import, in
 -- the import's order). Runs only when every parsed epic exists, so statement 1's refusal refuses it
 -- too. An issue joins only when it has no epic, so it keeps one it has (E6), and the join writes
--- only its epic: its rank, sprint, points, and count of list changes stay. An issue without a plan
--- gets one in the backlog at the part's rank. An epic takes its joining issues in order while it
--- holds at most 200 (P10): its issues, counted once before the statement writes, plus the part's
--- joining issues up to this one. A later part counts what an earlier one added.
+-- only its epic, and adds one to its revision: its rank, sprint, points, and count of list changes
+-- stay. An issue without a plan gets one in the backlog at the part's rank. An epic takes its
+-- joining issues in order while it holds at most 200 (P10): its issues, counted once before the
+-- statement writes, plus the part's joining issues up to this one. A later part counts what an
+-- earlier one added.
 WITH named AS MATERIALIZED (
   SELECT part.key AS at, part.value AS issues, epics.id AS epic_id,
     (SELECT count(*) FROM issue_plans WHERE org = ?1 AND epic_id = epics.id) AS held
