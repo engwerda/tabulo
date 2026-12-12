@@ -468,12 +468,6 @@ export type PlaceWrite = {
    * showed it. Nothing this one sends comes from it.
    */
   readonly earlier: PlaceWrite | undefined
-  /**
-   * Set on a Retry whose failed request could not name every list the member's writes can have
-   * left the issue in (`namedLists`): its `from` is that request's, already cut to
-   * `MAX_FROM_LISTS`, so its notice words a refusal as that one's (`placementOutcome`).
-   */
-  readonly capped?: boolean
 }
 
 /**
@@ -494,7 +488,7 @@ export const placedAgain = (write: PlaceWrite, pending: ReadonlyArray<OrgWrite>)
  */
 export type IssuePlacement = Pick<
   PlaceWrite,
-  "org" | "board" | "shown" | "sprints" | "from" | "placement" | "capped"
+  "org" | "board" | "shown" | "sprints" | "from" | "placement"
 >
 
 /**

@@ -173,7 +173,7 @@ major version.
   are never sent again (`sprintFailedNotice`).
 - `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
   turn comes, by how the member's writes before it ended (`before`, `endedAs`, `Ended`,
-  `namedLists`, `MAX_FROM_LISTS`, `capped`); its doc comment and the spec's Plan section give the
+  `namedLists`, `MAX_FROM_LISTS`); its doc comment and the spec's Plan section give the
   rules. After a saved deletion whose answer leaves out an issue a cache has in its sprint,
   `sprintWrites` reads again before the next write (`leftOut`). `orgQueue` keeps each ended deletion
   with its answer (`deletions`).
@@ -195,8 +195,8 @@ major version.
     of a plan closes one that could not be confirmed once it shows the issue where the member put it
     (`readPlansInto`, `placedAsRead`), and `placementFailedNotice` shows none when the read as it
     ended shows it so; a toast that leaves runs `onDismiss`, which lets it go.
-  - `placementFailedNotice` words each code as the server means it: `plan_changed` as someone
-    else's change, or either when `capped`.
+  - `placementFailedNotice` words each code as the server means it: `plan_changed` as a move
+    since the page read the plan, whoever made it.
   - It names a sprint gone since as the page showed it then (`PlaceWrite.sprints`), and withholds
     Retry into or out of a sprint the cached plans no longer list or a deletion on its way removes,
     and says which (`retryWithheld` of `sprintNow`; `SprintNow`: was or is being deleted).

@@ -142,7 +142,7 @@ describe("a placement from a read newer than the member's drop of its issue on i
         expect(client.notice(second)).toEqual({
           tone: "warning",
           title: "The plan changed before the move could be saved",
-          detail: `Someone else changed the plan meanwhile, so api#2 did not move. ${READS_AGAIN}`,
+          detail: `It was moved since this page last read the plan, so api#2 did not move. ${READS_AGAIN}`,
         })
       } else {
         expect(ended).toMatchObject({ status: "fulfilled" })
@@ -281,7 +281,7 @@ describe("a placement after the member's deletion of the sprint its issue was in
     expect(client.notice(onward)).toEqual({
       tone: "warning",
       title: "The plan changed before the move could be saved",
-      detail: `Someone else changed the plan meanwhile, so api#2 did not move. ${READS_AGAIN}`,
+      detail: `It was moved since this page last read the plan, so api#2 did not move. ${READS_AGAIN}`,
     })
     const plan = await client.fetchPlan("default")
     expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(stay(null, 2))
@@ -352,7 +352,7 @@ describe("a placement after the member's deletion of the sprint its issue was in
     await refusedOnce(client)
     expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a.id, 1)] })
     expect(client.notice(onward)?.detail).toBe(
-      `Someone else changed the plan meanwhile, so api#2 did not move. ${READS_AGAIN}`,
+      `It was moved since this page last read the plan, so api#2 did not move. ${READS_AGAIN}`,
     )
   })
 })
@@ -459,7 +459,7 @@ describe("a placement after the member's placements whose request named only som
     return { client, post, cookies, sprints, writes, put }
   }
 
-  it("says the member's own earlier moves may explain the refusal of the one that named only some", async () => {
+  it("says the issue was moved since the page read the plan when the one that named only some is refused", async () => {
     const { client, writes } = await trimmed(17)
 
     await refusedOnce(client)
@@ -467,22 +467,22 @@ describe("a placement after the member's placements whose request named only som
     expect(sent.from).toHaveLength(MAX_FROM_LISTS)
     expect(sent.from).not.toContainEqual(stay(null, 0))
     expect(client.notice(writes[16] as PlaceWrite)?.detail).toBe(
-      `The plan changed meanwhile, by someone else or by your own earlier moves of the issue. Its move to Sprint 16 may not have been saved. ${READS_AGAIN}`,
+      `It was moved since this page last read the plan. Its move to Sprint 16 may not have been saved. ${READS_AGAIN}`,
     )
   })
 
-  it("words the refusal of a Retry of the one that named only some as that one's, since it sends the same lists", async () => {
+  it("sends a Retry of the one that named only some from the same lists, and words its refusal as any other", async () => {
     const { client, writes } = await trimmed(17)
     expect(await client.refuse()).toMatchObject({ reason: { code: "proxy_refusal" } })
     const failed = client.failedRequests.at(-1)?.body as { from: ReadonlyArray<InList> }
     expect(failed.from).toHaveLength(MAX_FROM_LISTS)
 
     const retry = client.retry(writes[16] as PlaceWrite)
-    expect(retry).toMatchObject({ _tag: "Place", capped: true })
+    expect(retry).toMatchObject({ _tag: "Place" })
     await refusedOnce(client)
     expect(client.sent.at(-1)?.body).toMatchObject({ from: failed.from })
     expect(client.notice(retry as PlaceWrite)?.detail).toBe(
-      `The plan changed meanwhile, by someone else or by your own earlier moves of the issue, so api#2 did not move. ${READS_AGAIN}`,
+      `It was moved since this page last read the plan, so api#2 did not move. ${READS_AGAIN}`,
     )
   })
 
@@ -751,7 +751,7 @@ describe("the notice of a placement someone else's change refused after the memb
     movedBack: {
       reason: { status: 409, code: "plan_changed" },
       title: "The plan changed before the move could be saved",
-      said: "Someone else changed the plan meanwhile",
+      said: "It was moved since this page last read the plan",
       readsAgain: true,
     },
     neighbourMoved: {

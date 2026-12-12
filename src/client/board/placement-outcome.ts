@@ -1,4 +1,3 @@
-import { type InList, MAX_FROM_LISTS } from "../../shared/api.ts"
 import { failedRequestAs, RequestFailed } from "../api.ts"
 import { namedLists, placedFrom } from "./placed-from.ts"
 import {
@@ -21,11 +20,7 @@ export type FailedPlacement = { readonly write: PlaceWrite; readonly error: Erro
  * (`earlier`), when it failed too, and whether its failure says it was not saved (`notSaved`) or
  * it may have been.
  */
-export type EarlierFailure = FailedPlacement & {
-  readonly notSaved: boolean
-  /** Whether its request named only some of the lists it would (`namedLists`). */
-  readonly capped: boolean
-}
+export type EarlierFailure = FailedPlacement & { readonly notSaved: boolean }
 
 /**
  * Refusals that a placement's Retry would earn again: the issue is in none of the lists it names
@@ -48,13 +43,11 @@ const FINAL_REFUSALS: ReadonlySet<string | undefined> = new Set([
 /**
  * What became of a placement that was not saved: why, the member's last placement of its issue
  * before it when that one failed too (`earlier`), whose notice it silenced and so tells as well,
- * whether its request named only some of the lists it would (`capped`), so that the member's own
- * writes may explain a refusal, and what Retry makes again, as `retryMove` does for a move, or
- * undefined when its notice offers none. This is the one rule for whether it offers Retry.
+ * and what Retry makes again, as `retryMove` does for a move, or undefined when its notice offers
+ * none. This is the one rule for whether it offers Retry.
  */
 export type PlacementOutcome = FailedPlacement & {
   readonly earlier: EarlierFailure | undefined
-  readonly capped: boolean
   readonly retry: IssuePlacement | undefined
 }
 
@@ -75,10 +68,6 @@ export const placementOutcome = (
   { write, error }: FailedPlacement,
   queue: Pick<OrgQueue, "created" | "answers" | "failed" | "deletions">,
 ): PlacementOutcome => {
-  const ended = endedAs(queue)
-  const known = new Map<PlaceWrite, ReadonlyArray<InList>>()
-  const capped = (each: PlaceWrite) =>
-    each.capped === true || placedFrom(each, ended, known).length > MAX_FROM_LISTS
   const earlierError = write.earlier === undefined ? undefined : queue.failed.get(write.earlier)
   const earlier =
     write.earlier === undefined || earlierError === undefined
@@ -87,20 +76,23 @@ export const placementOutcome = (
           write: write.earlier,
           error: earlierError,
           notSaved: changedNothing(earlierError),
-          capped: capped(write.earlier),
         }
   const code = error instanceof RequestFailed ? error.code : undefined
   const { org, board, shown, sprints, placement } = savedPlacement(write, queue.created)
-  const named = placedFrom(write, ended, known)
-  const cut = capped(write)
   return {
     write,
     error,
     earlier,
-    capped: cut,
     retry:
       failedRequestAs(error) === "notSaved" && !FINAL_REFUSALS.has(code)
-        ? { org, board, shown, sprints, from: namedLists(named), placement, capped: cut }
+        ? {
+            org,
+            board,
+            shown,
+            sprints,
+            from: namedLists(placedFrom(write, endedAs(queue))),
+            placement,
+          }
         : undefined,
   }
 }

@@ -706,21 +706,21 @@ Only the server knows where the issue is once another member may have moved it, 
 safe. When the member's last placement of the issue that was on its way when they made this one
 failed too, wherever the page showed the issue, one notice says both, since a later placement of an
 issue silences the notice of the one before it: this one's reason first when the two differ, such as
-"Could not move api#2 to Sprint 2. Someone else changed the plan meanwhile. Its move to Sprint 1,
-which is full, was not saved: a sprint holds at most 200 issues." When that one failed in a way that
+"Could not move api#2 to Sprint 2. It was moved since this page last read the plan. Its move to
+Sprint 1, which is full, was not saved: a sprint holds at most 200 issues." When that one failed in a way that
 says nothing of whether it was saved, the notice says it may not have been saved after the
 placement's own reason, such as "Sprint 2 is full: a sprint holds at most 200 issues. Its move to
 Sprint 1 may not have been saved." It says so whatever this one failed for, as when the server
 refused it for its board, its closed issue, or a deleted sprint, or the page did not send it beside
 a write that was not saved, such as "It was closed after the plan listed it, so it did not move. Its
 move to Sprint 1 may not have been saved." A notice tells only that placement's failure, not those
-of the member's placements before it. A placement names every list the member's own writes can have
-left its issue in, so the server refuses it with `plan_changed` for someone else's change, and its
-notice says so, also after a placement of the member's that may not have been saved, such as "Could
-not move api#2 to Sprint 2. Someone else changed the plan meanwhile. Its move to Sprint 1 may not
-have been saved. Refreshing the plan…" When the request could not
-name every such list (below), the notice says "The plan changed meanwhile, by someone else or by
-your own earlier moves of the issue." The server says, and the notice with it, when an issue the
+of the member's placements before it. The server refuses a placement with `plan_changed` when its
+issue is in none of the lists it names, and the notice says only that the issue moved, since the
+page cannot tell who moved it (below): "It was moved since this page last read the plan, so api#2
+did not move. Refreshing the plan…", also after a placement of the member's that may not have been
+saved, such as "Could not move api#2 to Sprint 2. It was moved since this page last read the plan.
+Its move to Sprint 1 may not have been saved. Refreshing the plan…" The server says, and the notice
+with it, when an issue the
 placement was dropped beside moved ("An issue it was dropped beside moved meanwhile."), when two
 issues where it was dropped share a place in the order ("Two issues where it was dropped share a
 place in the order.": the two it was dropped between, or one of them and the issue next to it), and
@@ -837,7 +837,7 @@ the backlog. So the placement names both, and whether the page showed an earlier
 nothing it sends. A list repeats when someone moves the issue away and back, and the count does not,
 so the server refuses a placement with `plan_changed` when someone else moved the issue since the
 newest answer the page had about it. It refuses one because of the member's own writes only when the
-request names only some of the lists (`plan_changed`, which the notice words so), or when an issue
+request names only some of the lists (`plan_changed`), or when an issue
 around the drop is elsewhere because of a write of the member's whose end the page could not tell
 when the member made the drop (`neighbour_moved`). When a write of the member's whose end the page
 cannot tell and another member's single move left the issue in the same list at the same count, the
