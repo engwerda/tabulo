@@ -156,7 +156,7 @@ describe("GET /api/plan", () => {
   })
 
   it("names the other boards' open sprints its items are in, and only those the user reads an item of", async () => {
-    const { get, post, cookies } = await session()
+    const { get, post, cookies, forgejo } = await session()
     const boardOf = async (name: string, repos: ReadonlyArray<string>) =>
       ((await (await post("/api/boards", { org: "acme", name, repos })).json()) as Board).board.id
     const apiBoard = await boardOf("API", ["api"])
@@ -186,6 +186,21 @@ describe("GET /api/plan", () => {
     // A board's own plan names its sprints in `sprints`, never in `otherSprints`.
     const apiPlan = await plan(await get(`/api/plan?org=acme&board=${apiBoard}`))
     expect(apiPlan.otherSprints).toEqual([])
+
+    // The plan lists a closed issue only in a sprint of its own board, so once acme/api#1 closed,
+    // no item is in Theirs, which the answer no longer names.
+    const closed = forgejo.issue("acme", "api", 1)
+    if (closed === undefined) throw new Error("acme/api#1 is not in the fake")
+    Object.assign(closed, {
+      state: "closed",
+      closed_at: "2026-11-06T10:00:00Z",
+      updated_at: "2026-11-06T10:00:00Z",
+    })
+    const after = await plan(await get("/api/plan?org=acme"))
+    expect(after.items.map((item) => item.key)).not.toContain("acme/api#1")
+    expect(after.otherSprints).toEqual([
+      { id: hidden.id, board: secretBoard, name: "Hidden", state: "planned" },
+    ])
   })
 
   it("writes no row", async () => {

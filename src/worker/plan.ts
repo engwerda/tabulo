@@ -103,10 +103,12 @@ export const loadPlan = (
       card.plan?.sprint != null && sprintIds.has(card.plan.sprint)
     const items: Array<BoardCard> = []
     const itemIssues = new Set<string>()
+    const itemSprints = new Set<number>()
     for (const { issue, card } of cards) {
       if (card.state === "closed" && !inOpenSprint(card)) continue
       items.push(card)
       itemIssues.add(planKey(planIssueOf(issue)))
+      if (card.plan?.sprint != null) itemSprints.add(card.plan.sprint)
     }
     // A sprint's issues that no item is, by identity: a placement made between the two reads
     // moves an issue into a list, and counting would make a sprint hold fewer than none.
@@ -123,9 +125,10 @@ export const loadPlan = (
       columns: layout.columns,
       sprints: sprints.map((sprint) => toSprint(sprint)),
       items,
-      // Every item's sprint is one of `sprints` or named here, as the plans' own read found it.
+      // Every item's sprint is one of `sprints` or named here, as the plans' own read found it,
+      // and no other sprint is: a closed issue the plan leaves out names none.
       otherSprints: [...named.values()]
-        .filter((sprint) => sprint.board !== board.id)
+        .filter((sprint) => sprint.board !== board.id && itemSprints.has(sprint.id))
         .sort((a, b) => a.id - b.id),
       unlisted,
       closedSince: new Date(windowStart).toISOString(),
