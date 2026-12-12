@@ -170,6 +170,7 @@ const queuedViews = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<Pla
       boards: new Map(),
       plans: new Map([...plans].map(([id, plan]) => [id, { data: plan, readAt: 1 }] as const)),
       saved: new Map(),
+      known: new Map(),
     },
     { ...NO_WRITES, pending: writes },
   )
@@ -737,7 +738,12 @@ describe("a drop beside an issue that no read lists any more", () => {
   const drop = dropBy(seen)
   const viewsOf = (read: typeof seen, write = drop) =>
     project(
-      { boards: new Map(), plans: new Map([["default", read]]), saved: new Map() },
+      {
+        boards: new Map(),
+        plans: new Map([["default", read]]),
+        saved: new Map(),
+        known: new Map(),
+      },
       { ...NO_WRITES, pending: [write] },
     )
   const sprintOf = (views: ReturnType<typeof viewsOf>) =>
@@ -793,6 +799,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           ["default", readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 2)],
         ]),
         saved: new Map(),
+        known: new Map(),
       },
       { ...NO_WRITES, pending: [drop] },
     )
@@ -847,6 +854,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         ]),
         plans: new Map(),
         saved: new Map(),
+        known: new Map(),
       },
       { ...NO_WRITES, pending: [move] },
     )
@@ -1116,6 +1124,7 @@ describe("sprints on the Plan page", () => {
         boards: new Map(),
         plans: new Map([["default", { data: sprinted, readAt: 1 }]]),
         saved: new Map(),
+        known: new Map(),
       },
       {
         ...NO_WRITES,
@@ -1305,6 +1314,7 @@ describe("sprints on the Plan page", () => {
         boards: new Map([["default", { data: board, readAt: 2 }]]),
         plans: new Map([["default", { data: read, readAt: 1 }]]),
         saved: new Map(),
+        known: new Map(),
       },
       NO_WRITES,
     )

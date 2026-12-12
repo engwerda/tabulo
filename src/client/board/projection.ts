@@ -79,12 +79,15 @@ export type Overlap = {
 
 /**
  * What the client holds of an organization, by board id: its cached boards and plans, each listed
- * under the settings it holds, and the settings the server answered the member's saves with.
+ * under the settings it holds, and the settings the server answered the member's saves with; and
+ * the newest plan the server answered of each issue this session, by its identity (`identityOf`),
+ * also once no cached read lists it so (`keepNewestPlans`).
  */
 export type OrgReads = {
   readonly boards: ReadonlyMap<string, Read<Board>>
   readonly plans: ReadonlyMap<string, Read<Plan>>
   readonly saved: ReadonlyMap<string, Read<SavedBoard>>
+  readonly known: ReadonlyMap<string, CardPlan>
 }
 
 /**
@@ -110,16 +113,17 @@ export const shownIssue = (views: OrgViews, key: string): ShownCard | undefined 
   return undefined
 }
 
-/** An issue by its identity (`sameIssue`), as a map's key. */
-const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${number}`
+/** An issue of an organization by its identity (`sameIssue`), as a map's key. */
+export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${number}`
 
 /**
  * Each issue as the newest read that lists it has it, and when; a tie keeps the read met first. A
  * read sent later may still reach the server first, so that order decides only Forgejo's facts of
  * the issue and which reads leave it out (`goneIssues`). Its plan is the one of the highest
- * revision that any read that lists the same issue has (`laterPlan`), whatever order the reads
- * reached the server in. Plans are compared by the issue's identity, never by its key, which names
- * another issue once a repository takes the name of one renamed away.
+ * revision that any read that lists the same issue has (`laterPlan`), or the server answered this
+ * session (`OrgReads.known`) when that is later still, whatever order the reads reached the server
+ * in. Plans are compared by the issue's identity, never by its key, which names another issue once
+ * a repository takes the name of one renamed away.
  */
 export const newestCards = (reads: OrgReads) => {
   const newest = new Map<string, NewestCard>()
@@ -140,7 +144,10 @@ export const newestCards = (reads: OrgReads) => {
   for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
   for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
   for (const [key, seen] of newest) {
-    const plan = plans.get(identityOf(seen.data)) ?? null
+    const id = identityOf(seen.data)
+    const read = plans.get(id) ?? null
+    const known = reads.known.get(id) ?? null
+    const plan = laterPlan(known, read) ? known : read
     if (plan !== seen.data.plan) newest.set(key, { ...seen, data: { ...seen.data, plan } })
   }
   return newest

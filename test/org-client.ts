@@ -23,6 +23,7 @@ import {
   createWrites,
   dropBoardReads,
   keepBoardReads,
+  keepNewestPlans,
   moveWrites,
   orgQueue,
   orgViews,
@@ -202,6 +203,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     },
   })
   keepBoardReads(queryClient)
+  keepNewestPlans(queryClient)
   syncBoardsWithWrites(queryClient)
   settleOverlappingReads(queryClient)
   let clock = 1

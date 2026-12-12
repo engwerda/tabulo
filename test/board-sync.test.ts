@@ -409,6 +409,7 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       boards: new Map([[board.board.id, { data: asRead(board), readAt: 1 }]]),
       plans: new Map(),
       saved: new Map(),
+      known: new Map(),
     },
     { ...NO_WRITES, pending: writes },
   )

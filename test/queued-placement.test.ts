@@ -1008,9 +1008,10 @@ describe("a drop beside an issue of a repository a settings save took off the bo
       expect(client.views().plans.get(board.id)?.board.repos).toEqual(["api"])
       // The server takes web#9 as a neighbour where it is, though the page no longer shows it.
       if (read === "alone") expect(client.views().plans.get("default")).toBeUndefined()
-      // The other plan shows web#9 as its own read has it.
+      // The other plan shows web#9 in Sprint A, where the server has it, though its own read,
+      // made before, does not.
       if (read === "before")
-        expect(listOf(client.views().plans.get("default"), "acme/web#9")).toBeUndefined()
+        expect(listOf(client.views().plans.get("default"), "acme/web#9")).toBe(a.id)
       expect(listShown()).toBe(a.id)
 
       const onward = client.place(board.id, {
@@ -1112,8 +1113,9 @@ describe("a drop beside an issue of a repository a settings save took off the bo
     await takeWebOff()
     expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
     expect(sprintA(client.views().plans.get(board.id))).toEqual(["acme/api#1"])
-    // The default plan shows web#9 in the backlog, as its read has it.
-    expect(listOf(client.views().plans.get("default"), "acme/web#9")).toBeNull()
+    // The default plan shows web#9 in Sprint A, where the server has it, though its read, made
+    // before, has it in the backlog.
+    expect(listOf(client.views().plans.get("default"), "acme/web#9")).toBe(a.id)
 
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(listOf(await client.fetchPlan(board.id), "acme/api#1")).toBe(a.id)

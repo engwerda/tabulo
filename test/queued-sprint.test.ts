@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
-import { orgQueue } from "../src/client/board/board-sync.ts"
+import { orgQueue, orgReads } from "../src/client/board/board-sync.ts"
+import { identityOf } from "../src/client/board/projection.ts"
 import type { SprintWrite } from "../src/client/board/writes.ts"
 import {
   listedForAnotherAdd,
@@ -30,6 +31,7 @@ import {
 } from "./plan-client.ts"
 import {
   addSprint,
+  PLAN_REPO_IDS,
   planOrg,
   session,
   sprintOfRepos,
@@ -999,9 +1001,11 @@ describe("a placement's turn after a write whose outcome the client does not kno
       backlog: ["api#2", "api#3"],
     })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    // The plan the writes were made on; no page shows the board, which reads itself when one does.
+    // The plan the writes were made on, and the board, whose read from before api#1 went into
+    // Sprint 1 lists it, so the deletion may have moved it there too.
     expect(requests.slice(asked)).toEqual([
       "POST /api/sprints/delete",
+      "GET /api/board",
       "GET /api/plan",
       "POST /api/plan/place",
     ])
@@ -1575,5 +1579,203 @@ describe("a placement after the member's saved deletion of its issue's sprint, w
       sprint: null,
       listChanges: 2,
     })
+  })
+})
+
+describe("an onward placement on a plan whose read predates the issue's newest plan", () => {
+  const key = "acme/api#1"
+  const bottom = { _tag: "End", end: "bottom" } as const
+
+  /**
+   * Boards X and Y that read api, with Sprint S on X and Sprint B on Y, and Ada's client, whose
+   * worker gives api's issues back to her right after the read of api#1 that she could not make.
+   * `takeApiOffX` has Grace take api off X, and X reads again with no page showing it, so no
+   * cached read but Y's lists api#1 any more.
+   */
+  const twoBoards = async () => {
+    const { post, cookies, forgejo } = await session()
+    const make = async (name: string) =>
+      (
+        (await (await post("/api/boards", { org: "acme", name, repos: ["api"] })).json()) as {
+          board: SavedBoard
+        }
+      ).board
+    const x = await make("X")
+    const y = await make("Y")
+    const s = await addSprint(post, { name: "S", board: x.id })
+    const b = await addSprint(post, { name: "B", board: y.id })
+    const worker = tabulo(
+      async (request) => {
+        const response = await forgejo.fetch(request)
+        const path = new URL(request.url).pathname
+        if (path === "/api/v1/repos/acme/api/issues/1" && response.status === 404) {
+          forgejo.repo("acme", "api").issuesHiddenFrom = []
+        }
+        return response
+      },
+      { clock: createFakeClock().clock },
+    )
+    const client = orgClient(worker, cookies.ada)
+    const xView = { kind: "plan", board: x.id } as const
+    const yView = { kind: "plan", board: y.id } as const
+    const shown = (board: string) =>
+      client
+        .views()
+        .plans.get(board)
+        ?.items.find((item) => item.key === key)?.plan
+    const takeApiOffX = async (version = x.version) => {
+      const update = {
+        org: "acme",
+        board: x.id,
+        name: "X",
+        version,
+        repos: ["web"],
+        columns: [],
+        hidden: [],
+        dropUnreadable: false,
+      }
+      expect((await post("/api/boards/update", update, cookies.grace)).status).toBe(200)
+      await client.open(xView)
+      await client.landAll()
+      client.close(xView)
+      expect(shown(x.id)).toBeUndefined()
+    }
+    /** Ada opens Y, which shows its cached read, and moves api#1 to the bottom of B at once. */
+    const moveOnInY = async () => {
+      await client.open(yView)
+      const onward = client.place(y.id, { key, toSprint: b.id, target: bottom })
+      const ended = await client.step()
+      await client.landAll()
+      client.close(yView)
+      return { onward, ended }
+    }
+    return {
+      post,
+      cookies,
+      forgejo,
+      client,
+      x,
+      y,
+      s,
+      b,
+      xView,
+      yView,
+      shown,
+      takeApiOffX,
+      moveOnInY,
+    }
+  }
+
+  it.each([
+    ["the deletion's answer was lost", "lost", "later"],
+    ["the deletion was saved", "saved", "later"],
+    [
+      "the deletion's answer was lost, and Y's read already had the issue in the sprint",
+      "lost",
+      "before",
+    ],
+    [
+      "the deletion's answer did not name the issue, which Ada could not read then",
+      "omitted",
+      "later",
+    ],
+  ] as const)(
+    "is sent from the backlog Ada's deletion of the issue's sprint returned it to when %s, though no page showed Y since",
+    async (_, deletion, placed) => {
+      const { post, forgejo, client, x, y, s, b, xView, yView, shown, takeApiOffX, moveOnInY } =
+        await twoBoards()
+      const intoS = async () => {
+        const placement = sprintPlacement("api", 1, s.id, { board: x.id })
+        expect((await post("/api/plan/place", placement)).status).toBe(200)
+      }
+      // Ada's read of Y has api#1 in New, or in S; Grace's placement puts it in S on X.
+      if (placed === "before") await intoS()
+      await client.open(yView)
+      await client.landAll()
+      client.close(yView)
+      if (placed === "later") await intoS()
+      await client.open(xView)
+      await client.landAll()
+      expect(shown(x.id)).toMatchObject(stay(s.id, 1))
+      if (deletion === "omitted") forgejo.repo("acme", "api").issuesHiddenFrom = ["ada"]
+
+      client.changeSprint(x.id, s.id, "SprintDelete")
+      const deleted = deletion === "lost" ? await client.lose() : await client.step()
+      await client.landAll()
+      client.close(xView)
+      if (deletion === "omitted") {
+        expect(deleted).toMatchObject({ status: "fulfilled", value: { returned: [] } })
+      }
+      await takeApiOffX()
+      const { onward, ended } = await moveOnInY()
+
+      expect(onward.from).toEqual([stay(null, 2)])
+      expect(ended).toMatchObject({ status: "fulfilled" })
+      const server = (await client.fetchPlan(y.id)).items.find((item) => item.key === key)?.plan
+      expect(server).toMatchObject(stay(b.id, 3))
+    },
+  )
+
+  it.each([
+    ["under another name of its repository, which X then read", true],
+    ["under the name it has", false],
+  ] as const)(
+    "is sent from the sprint Ada's saved placement %s put the issue in, though no page showed Y since",
+    async (_, renamed) => {
+      const { post, cookies, forgejo, client, x, s, xView, yView, takeApiOffX, moveOnInY } =
+        await twoBoards()
+      // Ada's read of Y has api#1 in New.
+      await client.open(yView)
+      await client.landAll()
+      client.close(yView)
+      let version = x.version
+      if (renamed) {
+        forgejo.renameRepo("acme", "api", "legacy")
+        const update = {
+          org: "acme",
+          board: x.id,
+          name: "X",
+          version: x.version,
+          repos: ["legacy"],
+          columns: [],
+          hidden: [],
+          dropUnreadable: false,
+        }
+        const changed = await post("/api/boards/update", update, cookies.grace)
+        expect(changed.status).toBe(200)
+        version = ((await changed.json()) as { board: SavedBoard }).board.version
+      }
+      await client.open(xView)
+      await client.landAll()
+      const placed = client.place(x.id, {
+        key: renamed ? "acme/legacy#1" : key,
+        toSprint: s.id,
+        target: bottom,
+      })
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      await client.landAll()
+      client.close(xView)
+      if (renamed) forgejo.renameRepo("acme", "legacy", "api")
+      await takeApiOffX(version)
+      const { onward, ended } = await moveOnInY()
+
+      expect(onward.shown.repoId).toBe(placed.shown.repoId)
+      expect(onward.from).toEqual([stay(s.id, 1)])
+      expect(ended).toMatchObject({ status: "fulfilled" })
+    },
+  )
+
+  it("keeps of two answers of one revision the later, as a write that did not raise it left them", async () => {
+    const { post, client, x, y } = await twoBoards()
+    const placement = sprintPlacement("api", 1, null, { board: x.id })
+    expect((await post("/api/plan/place", placement)).status).toBe(200)
+    await client.readPlan(x.id)
+    const identity = identityOf({ repoId: PLAN_REPO_IDS.api ?? null, number: 1 })
+    const known = () => orgReads(client.queryClient, "acme").known.get(identity)
+    expect(known()).toMatchObject({ revision: 1 })
+    await env.DB.prepare("UPDATE issue_plans SET rank = 'zz' WHERE number = 1").run()
+
+    await client.readPlan(y.id)
+    expect(known()).toMatchObject({ revision: 1, rank: "zz" })
   })
 })

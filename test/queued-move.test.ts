@@ -128,12 +128,15 @@ const session = async (
       afterKey = key
     }
   }
-  /** Stores a plan of the rank `rank` for an issue, as concurrent writers or past drops left it. */
+  /**
+   * Stores a plan of the rank `rank` for an issue, as concurrent writers or past drops left it, at
+   * a revision one past the plan's, as every write of a plan stores it.
+   */
   const seed = (repoId: number, number: number, rank: string) =>
     env.DB.prepare(
       `INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at, updated_by)
        VALUES ('acme', ?1, ?2, ?3, NULL, NULL, NULL, 0, 'ada')
-       ON CONFLICT (org, repo_id, number) DO UPDATE SET rank = ?3`,
+       ON CONFLICT (org, repo_id, number) DO UPDATE SET rank = ?3, revision = revision + 1`,
     )
       .bind(repoId, number, rank)
       .run()

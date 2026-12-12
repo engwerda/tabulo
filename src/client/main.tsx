@@ -3,7 +3,12 @@ import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { App } from "./App.tsx"
 import { RequestFailed, Unauthenticated } from "./api.ts"
-import { keepBoardReads, settleOverlappingReads, syncBoardsWithWrites } from "./board/board-sync.ts"
+import {
+  keepBoardReads,
+  keepNewestPlans,
+  settleOverlappingReads,
+  syncBoardsWithWrites,
+} from "./board/board-sync.ts"
 import { startTheme } from "./theme.ts"
 import "./styles.css"
 import { keepDataToSessionUser, SESSION_USER } from "./session.ts"
@@ -31,6 +36,8 @@ const queryClient = new QueryClient({
 })
 keepDataToSessionUser(queryClient)
 keepBoardReads(queryClient)
+// Before every other reader of the cache, which may read the newest plans as a read lands.
+keepNewestPlans(queryClient)
 syncBoardsWithWrites(queryClient)
 settleOverlappingReads(queryClient)
 

@@ -9,6 +9,7 @@ import {
 import type {
   Board,
   BoardCard,
+  CardPlan,
   CreateCardRequest,
   CreateCardResult,
   CreateSprintRequest,
@@ -26,7 +27,13 @@ import type {
   UpdateBoardRequest,
   UpdateSprintRequest,
 } from "../../shared/api.ts"
-import { type IdentityKey, identityKey, laterPlan, sameIssue } from "../../shared/api.ts"
+import {
+  type IdentityKey,
+  type IssueIdentity,
+  identityKey,
+  laterPlan,
+  sameIssue,
+} from "../../shared/api.ts"
 import { failedRequestAs, isNotFound, keepReadTimes, RequestFailed, readTimesOf } from "../api.ts"
 import {
   compareSprints,
@@ -55,6 +62,7 @@ import {
 } from "./board-view.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
+  identityOf,
   newestBoardSettings,
   newestCards,
   type OrgReads,
@@ -114,6 +122,82 @@ export const keepBoardReads = (queryClient: QueryClient) =>
     gcTime: Number.POSITIVE_INFINITY,
     structuralSharing: sharedAsSent,
   })
+
+/**
+ * By query client, organization, and issue identity (`identityOf`), the newest plan the server
+ * answered this session (`keepNewestPlans`). Each organization's map is replaced, never changed, so
+ * a view can tell whether it is the one it projected from.
+ */
+const newestPlans = new WeakMap<QueryClient, Map<string, ReadonlyMap<string, CardPlan>>>()
+
+/** Whether two plans of an issue say the same. */
+const samePlan = (a: CardPlan, b: CardPlan) =>
+  a.revision === b.revision &&
+  a.rank === b.rank &&
+  a.sprint === b.sprint &&
+  a.points === b.points &&
+  a.listChanges === b.listChanges &&
+  a.epic?.id === b.epic?.id &&
+  a.epic?.title === b.epic?.title
+
+/**
+ * Keeps each plan of `answered` that is newer than the one kept of its issue, by revision, or of the
+ * same revision and says otherwise, as the later answer (`keepNewestPlans`).
+ */
+const learnPlans = (
+  queryClient: QueryClient,
+  org: string,
+  answered: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
+) => {
+  const orgs = newestPlans.get(queryClient)
+  if (orgs === undefined) return
+  const name = org.toLowerCase()
+  const kept = orgs.get(name) ?? new Map<string, CardPlan>()
+  let learnt: Map<string, CardPlan> | undefined
+  for (const answer of answered) {
+    const { plan } = answer
+    if (plan === null || answer.repoId === null) continue
+    const id = identityOf(answer)
+    const known = (learnt ?? kept).get(id)
+    if (known !== undefined && (laterPlan(known, plan) || samePlan(known, plan))) continue
+    learnt ??= new Map(kept)
+    learnt.set(id, plan)
+  }
+  if (learnt !== undefined) orgs.set(name, learnt)
+}
+
+const NO_PLANS: ReadonlyMap<string, CardPlan> = new Map()
+
+/** The newest plan the server answered of each issue of `org` this session (`keepNewestPlans`). */
+const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, CardPlan> =>
+  newestPlans.get(queryClient)?.get(org.toLowerCase()) ?? NO_PLANS
+
+/**
+ * Keeps, for the session, the newest plan the server answered of each issue of every organization,
+ * by its identity: the plan of the highest revision, or of two of one revision the later answer,
+ * so a write that broke the rule that every write of a plan raises its revision heals at the next
+ * read. It only grows: every answer the cache takes counts, a read's or a write's stored answer,
+ * which each `store` function also keeps when no cache lists its issue under its key, and one that
+ * a later read of its view replaced still does. Every view shows an issue with that plan unless a
+ * read that lists it has one as late (`OrgReads.known`, `newestCards`), so a read that no longer
+ * lists an issue does not take its newest plan away. It lives as long as `queryClient`, whose cache
+ * nothing clears; answers what stops it.
+ */
+export const keepNewestPlans = (queryClient: QueryClient) => {
+  if (!newestPlans.has(queryClient)) newestPlans.set(queryClient, new Map())
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return
+    const { queryKey, queryHash, state } = event.query
+    const [scope, org] = queryKey
+    if (scope !== BOARD_READ || typeof org !== "string" || state.data === undefined) return
+    const id = String(queryKey.at(-1))
+    if (queryHash === hashKey(boardQueryKey(org, id))) {
+      learnPlans(queryClient, org, (state.data as Board).cards)
+    } else if (queryHash === hashKey(planQueryKey(org, id))) {
+      learnPlans(queryClient, org, (state.data as Plan).items)
+    }
+  })
+}
 
 /**
  * Makes every mutation keyed under `boardWriteKey(org)` a board write. When one starts, it stops
@@ -242,6 +326,7 @@ const editEveryCached = <A>(
  * its way shows on them by the same rules (`project`).
  */
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
+  learnPlans(queryClient, org, [card])
   /** The answer as a read that lists `cards` takes it. */
   const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {
     const cached = cards.find((each) => each.key === card.key)
@@ -289,6 +374,7 @@ export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: Sa
  * the organization whose card of the key is the same issue (`sameIssue`).
  */
 export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
+  learnPlans(queryClient, org, [result])
   // A read that has a later plan of the issue than the answer was made after that save, and one
   // whose card of the key is another issue, of a repository renamed away since, lists none of it.
   const keeps = (cards: ReadonlyArray<BoardCard>) =>
@@ -335,6 +421,7 @@ export const storeSprintDeleted = (
   sprint: number,
   { returned: answered }: SprintDeleted,
 ) => {
+  learnPlans(queryClient, org, answered)
   const answers = new Map(answered.map((each) => [each.key, each]))
   const returned = (card: BoardCard): BoardCard => {
     const answer = answers.get(card.key)
@@ -409,7 +496,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
       saved.set(id, { data: state.data as SavedBoard, ...read })
     }
   }
-  return { boards, plans, saved }
+  return { boards, plans, saved, known: knownPlans(queryClient, org) }
 }
 
 /**
@@ -654,9 +741,15 @@ const readAgainUnlessNotSaved = async <A>(
   }
 }
 
-/** Whether `card` is in the sprint `deleted` deletes, which may return it to the backlog. */
-const inDeleted = (deleted: SprintDelete) => (card: BoardCard) =>
-  card.plan?.sprint === deleted.sprint
+/**
+ * Whether `card`, an issue a cached read of `org` lists, is in the sprint `deleted` deletes, which
+ * may return it to the backlog: as the read has it, or as the newest plan the server answered of it
+ * has it (`keepNewestPlans`), so a read that lists the issue in any list is read again.
+ */
+const inDeleted =
+  (queryClient: QueryClient, org: string, deleted: SprintDelete) => (card: BoardCard) =>
+    card.plan?.sprint === deleted.sprint ||
+    knownPlans(queryClient, org).get(identityOf(card))?.sprint === deleted.sprint
 
 /**
  * What every card move of the organization shares, wherever it is made: it waits for the writes
@@ -821,9 +914,9 @@ const leftOut = (
     ...[...boards.values()].flatMap(({ data }) => data.cards),
     ...[...plans.values()].flatMap(({ data }) => data.items),
   ]
+  const inSprint = inDeleted(queryClient, org, deleted)
   return cards.some(
-    (card) =>
-      inDeleted(deleted)(card) && !answer.returned.some((returned) => sameIssue(returned, card)),
+    (card) => inSprint(card) && !answer.returned.some((returned) => sameIssue(returned, card)),
   )
 }
 
@@ -851,7 +944,7 @@ export const sprintWrites = (
   mutationFn: async (write: SprintWrite) => {
     // A deletion may have returned its sprint's issues to the backlog; no other sprint write moves
     // an issue.
-    const changed = isSprintDelete(write) ? inDeleted(write) : () => false
+    const changed = isSprintDelete(write) ? inDeleted(queryClient, org, write) : () => false
     const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, () =>
       sendTo(queryClient, write, () => sendSprint(write, sends)),
     )
