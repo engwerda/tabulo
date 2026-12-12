@@ -71,7 +71,11 @@ import { estimateNotices } from "./estimate-notices.ts"
 import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections } from "./PlanSections.tsx"
 import {
+  didNotMoveNotice,
   type FailedPlacement,
+  missedAs,
+  type NotSent,
+  notEstimatedNotice,
   placedIssue,
   placementFailedNotice,
   placementNotices,
@@ -291,26 +295,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     failedNotices.shown(issue, shown, failed)
   }
 
-  /**
-   * Says that `item`, the issue the member picked up, did not move: the issues around the place
-   * they chose changed, or the plan no longer lists the issue under its key (`changed`), as when
-   * another issue took its name while they dragged it.
-   */
-  const didNotMove = (item: PickedIssue, why: "around" | "changed") => {
-    const issue = identityKey(data?.org ?? org, item)
-    placeFailed(issue, {
-      tone: "warning",
-      title: (
-        <>
-          <IssueRef repo={item.repo} number={item.number} /> did not move
-        </>
-      ),
-      detail:
-        why === "around"
-          ? "The issues around the place you chose changed before it was saved."
-          : "It changed while you moved it, so nothing was saved. Move it again.",
-      key: aboutIssue(issue),
-    })
+  /** Says that `picked`, the issue the member picked up, did not move, and why. */
+  const didNotMove = (picked: PickedIssue, why: NotSent) => {
+    const issue = identityKey(data?.org ?? org, picked)
+    placeFailed(issue, moveToast({ ...didNotMoveNotice(picked, why), key: aboutIssue(issue) }))
   }
 
   const place = useMutation({
@@ -438,12 +426,27 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   )
 
   /**
-   * Sets the estimate of an issue the plan shows, from its preview, queued behind the
-   * organization's other writes; every board and plan shows it at once, and a New issue moves to
-   * the bottom of the backlog, where the page shows it landed. Its notices tell how it went, and
-   * the issue's preview says so to a screen reader.
+   * Sets the estimate of `picked`, the issue whose preview's picker the member opened, queued
+   * behind the organization's other writes; every board and plan shows it at once, and a New issue
+   * moves to the bottom of the backlog, where the page shows it landed. Its notices tell how it
+   * went, and the issue's preview says so to a screen reader. Nothing goes, and a notice says so,
+   * when the plan no longer lists that issue under its key (`pickedAs`), as once another issue took
+   * its name while the picker was open.
    */
-  const estimateItem = (item: PlanItem, points: number | null) => {
+  const estimateItem = (picked: PlanItem, points: number | null) => {
+    const shown = shownPlan()
+    if (shown === undefined) return
+    const item = pickedAs(shown, picked)
+    if (item === undefined) {
+      const issue = identityKey(data?.org ?? org, picked)
+      toast(
+        moveToast({
+          ...notEstimatedNotice(picked, missedAs(shown, picked)),
+          key: `${aboutIssue(issue)}:points`,
+        }),
+      )
+      return
+    }
     if (item.plan === null && points !== null) setLanded(item.key)
     const made = itemEstimate(data?.org ?? org, item, points)
     if (!navigator.onLine) {
@@ -466,8 +469,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const startPlace = (placement: Placement, picked: PickedIssue) => {
     const shown = shownPlan()
     if (shown === undefined) return false
-    if (pickedAs(shown, placement, picked) === undefined) {
-      didNotMove(picked, "changed")
+    if (pickedAs(shown, picked) === undefined) {
+      didNotMove(picked, missedAs(shown, picked))
       return false
     }
     const made = planPlacement(shown, placement, picked)

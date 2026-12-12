@@ -67,6 +67,7 @@ import {
   type OrgWrite,
   type PlaceWrite,
   type PointsWrite,
+  pickedAs,
   placedAgain,
   planPlacement,
   retryMove,
@@ -574,15 +575,24 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
 
   /**
    * An estimate of `points` for the issue `key`, set in its preview on the plan of `board` as it
-   * shows now, and queued behind the writes on their way.
+   * shows now, and queued behind the writes on their way: of `picked`, the issue the preview's
+   * picker was opened on, by default the one the plan lists under the key now. As on the Plan page,
+   * nothing goes when the plan no longer lists that issue under its key (`pickedAs`).
    */
-  const estimate = (board: string, key: string, points: number | null): PointsWrite => {
-    const item = views()
-      .plans.get(board)
-      ?.items.find((each) => each.key === key)
-    if (item === undefined || !isAnswered(item)) {
+  const estimate = (
+    board: string,
+    key: string,
+    points: number | null,
+    picked?: PickedIssue,
+  ): PointsWrite => {
+    const shown = views().plans.get(board)
+    const listed = shown?.items.find((each) => each.key === key)
+    const issue = picked ?? (listed !== undefined && isAnswered(listed) ? listed : undefined)
+    if (shown === undefined || issue === undefined) {
       throw new Error(`the plan of ${board} does not list ${key} as an issue the server answered`)
     }
+    const item = pickedAs(shown, issue)
+    if (item === undefined) throw new Error(`the plan of ${board} lists ${key} as another issue`)
     const made = madeEstimate(itemEstimate(org, item, points))
     estimateNews.saving(made)
     return enqueue(estimates, made)

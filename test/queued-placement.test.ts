@@ -8,6 +8,7 @@ import {
   type PlaceWrite,
   pickedAs,
 } from "../src/client/board/writes.ts"
+import { didNotMoveNotice, missedAs, notEstimatedNotice } from "../src/client/plan/place-notices.ts"
 import {
   planLists,
   planQueryKey,
@@ -2355,7 +2356,7 @@ describe("a placement of an issue picked up before another issue took its name",
       forgejo.renameRepo("acme", "web", "legacy")
       forgejo.renameRepo("acme", "next", "web")
     }
-    return { forgejo, client, a, ids, rename }
+    return { post, cookies, forgejo, client, a, ids, rename }
   }
 
   it("places nothing when a read during the drag gives the name to another issue, and says so", async () => {
@@ -2380,7 +2381,7 @@ describe("a placement of an issue picked up before another issue took its name",
     // Ada drops the row she picked up into the empty Sprint A.
     const placement = { key: "acme/web#9", toSprint: a.id, target: BOTTOM }
     const plan = shown()
-    expect(plan === undefined ? "no plan" : pickedAs(plan, placement, picked)).toBeUndefined()
+    expect(plan === undefined ? "no plan" : pickedAs(plan, picked)).toBeUndefined()
     expect(() => client.place("default", placement, picked)).toThrow("does not fit")
 
     expect(client.sent.length).toBe(sent)
@@ -2426,6 +2427,93 @@ describe("a placement of an issue picked up before another issue took its name",
       expect(client.retry(first)).toBeNull()
       expect(client.sent.length).toBe(sent)
       expect(await order()).toEqual(saved)
+    },
+  )
+
+  /**
+   * Ada's open plan with web#9 and next#9 at 8 points each, set by Grace, and the web#9 that a
+   * preview's picker opens on; `replaced` renames the repositories, so the plan's refresh while the
+   * picker is open gives web#9's name to next#9, or nothing changes.
+   */
+  const pickerOpen = async (replaced: boolean) => {
+    const setup = await twoNines()
+    const { post, cookies, client, ids, rename } = setup
+    for (const [repo, repoId] of [
+      ["web", ids.web],
+      ["next", ids.next],
+    ] as const) {
+      const estimate = { org: "acme", repo, repoId, number: 9, points: 8 }
+      expect((await post("/api/plan/points", estimate, cookies.grace)).status).toBe(200)
+    }
+    const view = { kind: "plan", board: "default" } as const
+    await client.open(view)
+    await client.landAll()
+    const shown = () => client.views().plans.get("default")
+    const opened = shown()?.items.find((item) => item.key === "acme/web#9")
+    if (opened === undefined || !isAnswered(opened)) throw new Error("the plan lists no web#9")
+    if (replaced) rename()
+    await client.refresh(view)
+    await client.landAll()
+    expect(shown()?.items.find((item) => item.key === "acme/web#9")?.repoId).toBe(
+      replaced ? ids.next : ids.web,
+    )
+    const plans = async () =>
+      Object.fromEntries(
+        (await client.fetchPlan("default")).items.map((item) => [item.repoId, item.plan]),
+      )
+    return { ...setup, view, shown, opened, plans }
+  }
+
+  it.each(["points", "sprint"] as const)(
+    "sends nothing from the %s picker of a preview opened on an issue whose name another took while it was open, and says so",
+    async (picker) => {
+      const { client, a, view, shown, opened, plans } = await pickerOpen(true)
+      const before = await plans()
+      const sent = client.sent.length
+
+      if (picker === "points") {
+        expect(() => client.estimate("default", "acme/web#9", 5, opened)).toThrow(
+          "as another issue",
+        )
+      } else {
+        const placement = { key: "acme/web#9", toSprint: a.id, target: BOTTOM }
+        expect(() => client.place("default", placement, opened)).toThrow("does not fit")
+      }
+
+      expect(client.sent.length).toBe(sent)
+      expect(await plans()).toEqual(before)
+      const plan = shown()
+      if (plan === undefined) throw new Error("the plan is not cached")
+      // The plan lists the issue the picker opened on under its repository's new name.
+      expect(missedAs(plan, opened)).toBe("changed")
+      expect(
+        (picker === "points" ? notEstimatedNotice : didNotMoveNotice)(opened, "changed").detail,
+      ).toBe(
+        picker === "points"
+          ? "It changed while you estimated it, so nothing was saved. Estimate it again."
+          : "It changed while you moved it, so nothing was saved. Move it again.",
+      )
+      client.close(view)
+    },
+  )
+
+  it.each(["points", "sprint"] as const)(
+    "saves from the %s picker of a preview whose issue kept its name while it was open",
+    async (picker) => {
+      const { client, a, ids, view, opened, plans } = await pickerOpen(false)
+      const before = await plans()
+
+      if (picker === "points") client.estimate("default", "acme/web#9", 5, opened)
+      else client.place("default", { key: "acme/web#9", toSprint: a.id, target: BOTTOM }, opened)
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+      expect(client.sent.at(-1)?.body).toMatchObject({ repoId: ids.web })
+      const after = await plans()
+      expect(after[String(ids.web)]).toMatchObject(
+        picker === "points" ? { points: 5 } : { sprint: a.id },
+      )
+      expect(after[String(ids.next)]).toEqual(before[String(ids.next)])
+      client.close(view)
     },
   )
 })

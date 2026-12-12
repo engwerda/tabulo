@@ -1,5 +1,5 @@
 import { type KeyboardEvent, useId, useRef, useState } from "react"
-import { MAX_POINTS, type Sprint } from "../../shared/api.ts"
+import { MAX_POINTS, type PlanItem, type Sprint } from "../../shared/api.ts"
 import { Property } from "../issue/IssuePanel.tsx"
 import { BacklogAddIcon, ChevronDownIcon, EnterIcon, RefreshIcon, XIcon } from "../ui/icons.tsx"
 import { inputClass, MenuOption, Popover, propertyTrigger } from "../ui/primitives.tsx"
@@ -36,15 +36,28 @@ const PointsValue = ({ points }: { points: number | null }) =>
     </span>
   )
 
+/**
+ * The issue a picker was opened on, as the preview showed it then: a refresh while it is open may
+ * give the preview another issue of the same name, which a choice then does not reach (`pickedAs`).
+ * It follows the preview while the picker is closed.
+ */
+const useOpenedOn = (issue: PlanItem, open: boolean) => {
+  const openedOn = useRef(issue)
+  if (!open) openedOn.current = issue
+  return openedOn
+}
+
 type PointsPickerProps = {
+  /** The issue the preview shows. */
+  readonly issue: PlanItem
   readonly points: number | null
   /** The issue is New, so an estimate puts it in the backlog. */
   readonly fresh: boolean
   readonly estimating: boolean
   /** What a screen reader hears of the issue's latest estimate, from the picker or a Retry. */
   readonly said: string
-  /** Sends the estimate. */
-  readonly onEstimate: (points: number | null) => void
+  /** Sends the estimate of `picked`, the issue the picker was opened on. */
+  readonly onEstimate: (picked: PlanItem, points: number | null) => void
 }
 
 /** Whether the screen's main pointer is a finger, whose taps a soft keyboard would cover. */
@@ -56,8 +69,16 @@ const coarsePointer = () => window.matchMedia("(pointer: coarse)").matches
  * in rows that the arrow keys walk. A digit pressed on the closed picker opens it with the digit
  * typed. On a touch screen the panel opens on the estimates, so no keyboard covers them.
  */
-const PointsPicker = ({ points, fresh, estimating, said, onEstimate }: PointsPickerProps) => {
+const PointsPicker = ({
+  issue,
+  points,
+  fresh,
+  estimating,
+  said,
+  onEstimate,
+}: PointsPickerProps) => {
   const [open, setOpen] = useState(false)
+  const openedOn = useOpenedOn(issue, open)
   const [draft, setDraft] = useState("")
   // Whether the member typed the draft, whose caret then follows it, rather than the panel filling
   // it with the estimate, which focus selects so that typing replaces it.
@@ -86,7 +107,7 @@ const PointsPicker = ({ points, fresh, estimating, said, onEstimate }: PointsPic
       return
     }
     close()
-    if (choice._tag !== "Unchanged") onEstimate(choice.points)
+    if (choice._tag !== "Unchanged") onEstimate(openedOn.current, choice.points)
   }
   const hint =
     parsed === undefined
@@ -291,18 +312,23 @@ const PointsPicker = ({ points, fresh, estimating, said, onEstimate }: PointsPic
  * a planned issue, or one of the board's sprints. Choosing one moves the issue there.
  */
 const SprintPicker = ({
+  issue,
   sprint,
   fresh,
   sprints,
   onSprint,
 }: {
+  /** The issue the preview shows. */
+  issue: PlanItem
   sprint: number | null
   /** The issue is New, so None puts it in the backlog, and no choice is the one it has. */
   fresh: boolean
   sprints: ReadonlyArray<Sprint>
-  onSprint: (sprint: number | null) => void
+  /** Moves `picked`, the issue the picker was opened on, to `sprint`, or to the backlog for null. */
+  onSprint: (picked: PlanItem, sprint: number | null) => void
 }) => {
   const [open, setOpen] = useState(false)
+  const openedOn = useOpenedOn(issue, open)
   const current = sprints.find((each) => each.id === sprint)
   const choices = sprints.filter((each) => !isNewSprint(each.id))
   return (
@@ -330,7 +356,9 @@ const SprintPicker = ({
               selected={!fresh && (choice?.id ?? null) === sprint}
               onSelect={() => {
                 close()
-                if (fresh || (choice?.id ?? null) !== sprint) onSprint(choice?.id ?? null)
+                if (fresh || (choice?.id ?? null) !== sprint) {
+                  onSprint(openedOn.current, choice?.id ?? null)
+                }
               }}
             >
               {choice === null ? (
@@ -361,6 +389,8 @@ const SprintValue = ({ sprint }: { sprint: Sprint | undefined }) =>
   )
 
 type PlanPropertiesProps = {
+  /** The issue the preview shows, which a picker keeps from its opening. */
+  readonly issue: PlanItem
   /** The issue's estimate, or null without one. */
   readonly points: number | null
   /** The issue has no plan, so an estimate puts it in the backlog. */
@@ -371,15 +401,16 @@ type PlanPropertiesProps = {
   readonly estimating: boolean
   /** What a screen reader hears of the issue's latest estimate. */
   readonly said: string
-  /** Sends the estimate. */
-  readonly onEstimate: (points: number | null) => void
+  /** Sends the estimate of `picked`, the issue the picker was opened on. */
+  readonly onEstimate: (picked: PlanItem, points: number | null) => void
   /** The issue's sprint, or null in the backlog or New. */
   readonly sprint: number | null
   /** The board's sprints. */
   readonly sprints: ReadonlyArray<Sprint>
   /** Whether the viewer may move the issue to another sprint or the backlog here. */
   readonly movable: boolean
-  readonly onSprint: (sprint: number | null) => void
+  /** Moves `picked`, the issue the picker was opened on, to `sprint`, or to the backlog for null. */
+  readonly onSprint: (picked: PlanItem, sprint: number | null) => void
 }
 
 /**
@@ -387,6 +418,7 @@ type PlanPropertiesProps = {
  * estimate and its sprint, which a member changes here. A board without sprints shows no sprint.
  */
 export const PlanProperties = ({
+  issue,
   points,
   fresh,
   editable,
@@ -402,7 +434,13 @@ export const PlanProperties = ({
     {(sprint !== null || sprints.length > 0) && (
       <Property name="Sprint">
         {movable ? (
-          <SprintPicker sprint={sprint} fresh={fresh} sprints={sprints} onSprint={onSprint} />
+          <SprintPicker
+            issue={issue}
+            sprint={sprint}
+            fresh={fresh}
+            sprints={sprints}
+            onSprint={onSprint}
+          />
         ) : (
           <span className="block px-1.5 py-1">
             <SprintValue sprint={sprints.find((each) => each.id === sprint)} />
@@ -411,6 +449,7 @@ export const PlanProperties = ({
       </Property>
     )}
     <PlanPointsProperty
+      issue={issue}
       points={points}
       fresh={fresh}
       editable={editable}
@@ -422,6 +461,7 @@ export const PlanProperties = ({
 )
 
 const PlanPointsProperty = ({
+  issue,
   points,
   fresh,
   editable,
@@ -430,11 +470,12 @@ const PlanPointsProperty = ({
   onEstimate,
 }: Pick<
   PlanPropertiesProps,
-  "points" | "fresh" | "editable" | "estimating" | "said" | "onEstimate"
+  "issue" | "points" | "fresh" | "editable" | "estimating" | "said" | "onEstimate"
 >) => (
   <Property name="Points">
     {editable ? (
       <PointsPicker
+        issue={issue}
         points={points}
         fresh={fresh}
         estimating={estimating}

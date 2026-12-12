@@ -499,15 +499,16 @@ export type IssuePlacement = Pick<
 
 /**
  * The placement a member makes on `plan`, which shows the writes on their way, of `picked`, the
- * issue they picked up. Undefined when the plan does not list that issue under the key it had then
- * (`pickedAs`), or the placement does not fit the plan as the member sees it.
+ * issue they picked up, whose key `placement` names. Undefined when the plan does not list that
+ * issue under the key it had then (`pickedAs`), or the placement does not fit the plan as the
+ * member sees it.
  */
 export const planPlacement = (
   plan: ShownPlan,
   placement: Placement,
   picked: PickedIssue,
 ): IssuePlacement | undefined => {
-  const shown = pickedAs(plan, placement, picked)
+  const shown = placement.key === picked.key ? pickedAs(plan, picked) : undefined
   if (shown === undefined || resolvePlace(plan, placement) === undefined) return undefined
   return {
     org: plan.org,
@@ -520,12 +521,14 @@ export const planPlacement = (
 }
 
 /**
- * The issue `plan` lists under the key `placement` names when it is `picked`, the issue the member
- * picked up; undefined when it lists none there, or another issue, as one whose repository took
- * the name of the picked one's while the member dragged it.
+ * The issue `plan` lists under the key of `picked`, the issue the member picked up to place or
+ * estimate, when it is that issue; undefined when it lists none there, or another issue, as one
+ * whose repository took the name of the picked one's while the member dragged it or had its
+ * preview's picker open. The one check that a placement or an estimate goes to the issue the
+ * member acted on.
  */
-export const pickedAs = (plan: ShownPlan, placement: Placement, picked: PickedIssue) => {
-  const shown = plan.items.find((item) => item.key === placement.key)
+export const pickedAs = (plan: ShownPlan, picked: PickedIssue) => {
+  const shown = plan.items.find((item) => item.key === picked.key)
   return shown !== undefined && isAnswered(shown) && sameIssue(shown, picked) ? shown : undefined
 }
 

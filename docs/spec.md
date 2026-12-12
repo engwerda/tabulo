@@ -620,8 +620,12 @@ announcements name the list and the place, such as 2 of 3 in Sprint 1. A drop pl
 member picked up, by its repository's id and number: when the plan no longer lists that issue under
 the key it had then, as when a read during the drag gave the key to an issue whose repository took
 the name, nothing is sent and the page says "web#9 did not move. It changed while you moved it, so
-nothing was saved. Move it again." A move from an issue's menu places the issue the menu was opened
-on, alike. An issue's menu puts it at
+nothing was saved. Move it again.", or "It is no longer in this plan, so nothing was saved." when
+the plan lists that issue under no key. A move from an issue's menu places the issue the menu was
+opened on, alike, and so do the preview's Sprint and Points pickers, which close when the preview
+shows another issue under the name; an estimate that does not reach the issue the picker was opened
+on sends nothing, and the page says "The estimate of web#9 was not saved. It changed while you
+estimated it, so nothing was saved. Estimate it again." An issue's menu puts it at
 the top or the bottom of its list, moves it to the top of the backlog or the bottom of another
 sprint, or, for a New issue, adds it at either end of the backlog or the bottom of a sprint, and a
 New issue's row also adds it at the bottom of the backlog with one press. The preview says where the

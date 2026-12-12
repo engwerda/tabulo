@@ -7,6 +7,7 @@ import {
   sameIssue,
 } from "../../shared/api.ts"
 import { failedRequestAs, RequestFailed } from "../api.ts"
+import { isAnswered } from "../board/board-view.ts"
 import type { NoticeTitle } from "../board/move-notices.ts"
 import {
   type EarlierFailure,
@@ -25,6 +26,7 @@ import {
   everyPlanQueryKey,
   listItems,
   listName,
+  type PickedIssue,
   planLists,
   type ShownPlan,
   sprintListId,
@@ -45,6 +47,60 @@ const READS_AGAIN = "Refreshing the plan…"
 
 /** A sprint as a notice names it. */
 type SprintName = Pick<Sprint, "id" | "name">
+
+/**
+ * Why the page sent nothing for the issue the member picked up (`PickedIssue`): the plan lists it
+ * under another key (`changed`), as once its repository was renamed, or no more (`gone`), so
+ * `pickedAs` does not find it; or, for a placement, the issues around the place chosen for it
+ * changed (`around`, `planPlacement`).
+ */
+export type NotSent = "around" | "changed" | "gone"
+
+/** Why `plan` does not list `picked` under its key: it lists it under another, or not at all. */
+export const missedAs = (plan: ShownPlan, picked: PickedIssue): "changed" | "gone" =>
+  plan.items.some((item) => isAnswered(item) && sameIssue(item, picked)) ? "changed" : "gone"
+
+const NO_LONGER_LISTED = "It is no longer in this plan, so nothing was saved."
+
+/**
+ * What the Plan page says when it sends no placement of `picked`, the issue the member picked up,
+ * and why (`NotSent`). It asks the member to move the issue again only where the plan still lists
+ * it.
+ */
+export const didNotMoveNotice = (picked: PickedIssue, why: NotSent): PlacementNotice => ({
+  tone: "warning",
+  title: {
+    before: "",
+    issue: { repo: picked.repo, number: picked.number },
+    after: " did not move",
+  },
+  detail:
+    why === "around"
+      ? "The issues around the place you chose changed before it was saved."
+      : why === "changed"
+        ? "It changed while you moved it, so nothing was saved. Move it again."
+        : NO_LONGER_LISTED,
+})
+
+/**
+ * What the Plan page says when it sends no estimate of `picked`, the issue whose preview's picker
+ * the member opened, as the plan no longer lists it under its key (`NotSent`).
+ */
+export const notEstimatedNotice = (
+  picked: PickedIssue,
+  why: Exclude<NotSent, "around">,
+): PlacementNotice => ({
+  tone: "warning",
+  title: {
+    before: "The estimate of ",
+    issue: { repo: picked.repo, number: picked.number },
+    after: " was not saved",
+  },
+  detail:
+    why === "changed"
+      ? "It changed while you estimated it, so nothing was saved. Estimate it again."
+      : NO_LONGER_LISTED,
+})
 
 /**
  * What a placement's Retry says when the sprint it would go into or out of is gone, whoever deleted

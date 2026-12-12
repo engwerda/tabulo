@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react"
 import { Link } from "wouter"
-import type { BoardColumn, PlanItem, SavedBoard, Sprint } from "../../shared/api.ts"
+import {
+  type BoardColumn,
+  identityKey,
+  type PlanItem,
+  type SavedBoard,
+  type Sprint,
+} from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
 import type { ShownCard } from "../board/board-view.ts"
@@ -33,8 +39,11 @@ type PlanPanelProps = PreviewControls & {
   readonly sprints: ReadonlyArray<Sprint>
   /** Puts the issue at an end of a list: `toSprint`'s, or the backlog's for null. */
   readonly onPlaceIn: (item: ShownCard, toSprint: number | null, end: BacklogEnd) => void
-  /** Sets or clears the issue's estimate; one of a New issue puts it in the backlog. */
-  readonly onEstimate: (item: PlanItem, points: number | null) => void
+  /**
+   * Sets or clears the estimate of `picked`, the issue the picker was opened on; one of a New issue
+   * puts it in the backlog.
+   */
+  readonly onEstimate: (picked: PlanItem, points: number | null) => void
   /** Whether an estimate of the issue is on its way. */
   readonly estimating: boolean
   /** What a screen reader hears of the issue's latest estimate, from the picker or a Retry. */
@@ -193,24 +202,26 @@ export const PlanPanel = ({
             />
           </Property>
           <PlanProperties
-            // A picker belongs to one issue, so nothing it holds or says reaches another's preview.
-            key={item.key}
+            // A picker belongs to one issue, by its identity, so nothing it holds or says reaches
+            // another's preview, as one's that took its name while the picker was open.
+            key={identityKey(issue.owner, item)}
+            issue={item}
             points={item.plan?.points ?? null}
             fresh={item.plan === null}
             // A preview held on an issue the plan no longer lists shows its estimate as it was.
             editable={viewerCanArrange && item.readOnlyReason === null && listed}
             estimating={estimating}
             said={estimateSaid}
-            onEstimate={(points) => onEstimate(item, points)}
+            onEstimate={onEstimate}
             sprint={listSprint(preview.list)}
             sprints={sprints}
             // A plan places open issues; a sprint's closed ones stay in it as done.
             movable={
               viewerCanArrange && item.readOnlyReason === null && listed && item.state === "open"
             }
-            onSprint={(sprint) =>
+            onSprint={(picked, sprint) =>
               // A New issue goes to the bottom of the backlog, as Add to backlog puts it.
-              onPlaceIn(item, sprint, item.plan === null ? "bottom" : moveEnd(sprint))
+              onPlaceIn(picked, sprint, picked.plan === null ? "bottom" : moveEnd(sprint))
             }
           />
           <Property name="Status">
