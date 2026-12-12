@@ -364,7 +364,10 @@ the board.
   the backlog; when someone else planned the issue first, it stays where they put it, and its
   notice says so. When the sprint it joined is not the board's active one by then, its notice names
   it, and says it has not started only when the answer read it planned (`sprintState`), never by
-  what the page read before: "It is in Sprint 4, which has not started". The card panel shows and
+  what the page read before: "It is in Sprint 4, which has not started". A new issue made while the
+  board showed every issue goes to the backlog; when the board shows only a sprint's issues by the
+  time it is created, as after a sprint started meanwhile, its notice says "It is in the backlog;
+  the board now shows Sprint 4", with Open. The card panel shows and
   sets the issue's sprint and estimate as the board's plan, which the page reads while a panel is
   open, lists the issue now, whatever a held board shows; until then it shows them as the board read
   them, and a sprint the plan does not name, as one a newer read of the board put the issue in, as

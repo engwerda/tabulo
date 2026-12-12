@@ -236,17 +236,27 @@ export const createdAsMade = ({ orderSaved, planSaved }: CreateCardResult, write
 export type SprintsNow = {
   /** The board's active sprint, or null. */
   readonly active: number | null
+  /** The sprint whose issues alone the board shows, or null while it shows them all. */
+  readonly shown: number | null
   readonly sprints: ReadonlyArray<Pick<Sprint, "id" | "name">>
 }
 
-/** The sprints of `board`, as the page shows it, and of its plan, `plan`, when it shows one. */
+/**
+ * The sprints of `board`, as the page shows it, and of its plan, `plan`, when it shows one; `all`
+ * when the board shows every issue rather than its active sprint's.
+ */
 export const sprintsNow = (
   board: ShownBoard | undefined,
   plan: { readonly sprints: ReadonlyArray<Sprint> } | undefined,
+  all = false,
 ): SprintsNow => {
   const active = board?.sprint ?? null
   const sprints = plan?.sprints ?? []
-  return { active: active?.id ?? null, sprints: active === null ? sprints : [active, ...sprints] }
+  return {
+    active: active?.id ?? null,
+    shown: all ? null : (active?.id ?? null),
+    sprints: active === null ? sprints : [active, ...sprints],
+  }
 }
 
 /**
@@ -276,7 +286,9 @@ const joinedSprint = (sprint: number, state: CreateCardResult["sprintState"], no
  * not show the issue where the member made it to go. Forgejo creates an issue whose repository was
  * renamed or transferred since in the repository under its new name, which the board no longer
  * shows; any other new issue without a plan may show lower down, one the sprint did not take is in
- * the backlog, one in a sprint the board does not show as active (`now`) names that sprint and says
+ * the backlog, one in the backlog while the board shows only its sprint's issues says so, as after a
+ * sprint started meanwhile, one in a sprint the board does not show as active (`now`) names that
+ * sprint and says
  * it has not started only when the answer read it planned, and one someone else planned meanwhile
  * stays where they put it.
  */
@@ -284,9 +296,13 @@ export const createdDetail = (answer: CreateCardResult, write: CreateWrite, now:
   const { card, orderSaved } = answer
   if (createdAsMade(answer, write)) {
     const sprint = card.plan?.sprint ?? null
-    return sprint === null || sprint === now.active
-      ? card.title
-      : joinedSprint(sprint, answer.sprintState, now)
+    if (sprint === null) {
+      // Made while the board showed every issue, as before a sprint started, and hidden now.
+      if (now.shown === null) return card.title
+      const name = now.sprints.find((each) => each.id === now.shown)?.name ?? "its active sprint"
+      return `It is in the backlog; the board now shows ${name}.`
+    }
+    return sprint === now.active ? card.title : joinedSprint(sprint, answer.sprintState, now)
   }
   if (!orderSaved && card.plan !== null) {
     return "Someone else planned it before its plan was saved, so it stays where they put it."

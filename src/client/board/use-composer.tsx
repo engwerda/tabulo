@@ -91,7 +91,9 @@ export const useComposer = (org: string, board: string) => {
       const { card } = answer
       storeBoardCard(queryClient, org, card)
       const views = orgViews(queryClient, org)
-      const now = sprintsNow(views.boards.get(write.board), views.plans.get(write.board))
+      // The page shows every issue when it shows no sprint, as the sprint=all address does.
+      const all = page.current !== undefined && page.current.sprint === null
+      const now = sprintsNow(views.boards.get(write.board), views.plans.get(write.board), all)
       composerTitles.edit({ org, board: write.board, column: write.column }, (title) =>
         draftAfterCreate(title, write.title),
       )

@@ -654,6 +654,33 @@ describe("the board's sprint on the client", () => {
     expect(fresh.cards.find((card) => card.key === answer.card.key)?.plan?.sprint).toBe(a.id)
   })
 
+  it("says a new issue made while the board showed no sprint is in the backlog once a sprint started meanwhile", async () => {
+    const { post, call, cookies } = await session()
+    const a = await addSprint(post, { name: "A" })
+    const client = orgClient(call, cookies.ada)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    const write = client.create("default", { repo: "api", title: "New", column: "todo" })
+    expect(write.sprint).toBeNull()
+    // Someone else starts A, which the board's next read shows.
+    await start(post, a)
+    await client.readBoard("default")
+    expect(shownBoard(client).sprint?.id).toBe(a.id)
+
+    const ended = await client.step()
+    if (ended.status !== "fulfilled") throw new Error("the new issue was not created")
+    const answer = ended.value as CreateCardResult
+    expect(answer.card.plan?.sprint).toBeNull()
+    const views = client.views()
+    expect(
+      createdDetail(
+        answer,
+        write,
+        sprintsNow(views.boards.get("default"), views.plans.get("default")),
+      ),
+    ).toBe("It is in the backlog; the board now shows A.")
+  })
+
   it("takes the board's sprint and its finished work before the Done window off once a close or deletion is on its way, and after", async () => {
     for (const end of [{ rollover: null }, "SprintDelete"] as const) {
       await clearPlanTables()
