@@ -4,10 +4,13 @@ import { describe, expect, it, vi } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { orgQueue, orgReads } from "../src/client/board/board-sync.ts"
 import {
+  ALL_ISSUES,
+  type BoardFilters,
   boardQueryKey,
   columnCards,
   everyBoardQueryKey,
   isNewIssue,
+  matchesFilters,
   readsRepo,
   type ShownBoard,
   type ShownCard,
@@ -141,6 +144,15 @@ const boardShapes = (random: Random): ReadonlyArray<Shape> =>
 
 /** The estimates a member mostly picks, one press each in the preview. */
 const COMMON = [1, 2, 3, 5, 8, 13] as const
+
+/** The board's own view: every card of its active sprint, with no other filter. */
+const SPRINT_VIEW: BoardFilters = {
+  assignee: [],
+  milestone: null,
+  label: [],
+  text: "",
+  sprint: null,
+}
 
 const issueIn = (repo: string, number: number, column: string): FakeIssue => {
   const label = STATUS[column]
@@ -735,6 +747,8 @@ type EventKind =
   | "foreign list"
   | "held answer"
   | "read after close"
+  | "sprint drop"
+  | "sprint create"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -2592,11 +2606,18 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return last !== -1 && random(3) !== 0 ? last + random(2) : random(others.length + 1)
   }
 
-  /** A drop on `board` of `again`, the issue written last, or of any card. */
+  /**
+   * A drop on `board` of `again`, the issue written last, or of any card. A filtered drop hides a
+   * repository's cards, or, on a board with an active sprint, every card outside it, as the board
+   * does unless the address shows all issues.
+   */
   const dropOn = (board: string, filtered: boolean, again?: string) => {
     const shown = client.views().boards.get(board)
     const hiddenRepo = pick(random, REPOS)
-    const visible = (card: ShownCard) => !filtered || card.repo !== hiddenRepo
+    const sprint = hiddenRepo === "docs" ? (shown?.sprint?.id ?? null) : null
+    const visible = (card: ShownCard) =>
+      !filtered ||
+      (sprint === null ? card.repo !== hiddenRepo : matchesFilters(card, SPRINT_VIEW, "", sprint))
     const cards = movable(shown?.cards).filter(visible)
     const card =
       again === undefined ? pick(random, cards) : cards.find((each) => each.key === again)
@@ -2623,6 +2644,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       ),
     )
     madeOn(write, { kind: "board", board }, card.key, visible)
+    if (write !== undefined && filtered && sprint !== null) count("sprint drop")
     return write === undefined ? undefined : card.key
   }
 
@@ -2844,7 +2866,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const column = columnFor((shown?.columns ?? []).filter((each) => each.key !== "done"))
     const repo = pick(random, shown?.board.repos ?? [])
     if (column === undefined || repo === undefined) return undefined
-    const write = made(() => client.create(board, { repo, title: `New ${event}`, column }))
+    // The composer puts it in the board's active sprint, unless the address shows all issues.
+    const all = event % 3 === 0 ? ALL_ISSUES : null
+    const write = made(() => client.create(board, { repo, title: `New ${event}`, column }, all))
+    if (write.sprint !== null) count("sprint create")
     lastWritten = write.key
     madeOn(write, { kind: "board", board }, write.key)
     return column
@@ -3862,6 +3887,8 @@ describe("the projection of an organization's writes on their way", () => {
       "foreign list",
       "held answer",
       "read after close",
+      "sprint drop",
+      "sprint create",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   }, 320_000)
