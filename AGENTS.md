@@ -72,23 +72,28 @@ major version.
   all of a stored table or index, or every plan of an organization, except the foreign key check of
   `issue_plans` that D1 runs when a statement adds or deletes a sprint (`WRITES_A_SPRINT`). Change a
   statement's file and its constant together, and run `docs/planning/sql/run-checks.sh`.
-- Plan reads and writes live in `src/worker/plan.ts`. `readPlanIssue` is the one read of the issue a
-  plan write names: as the user, by its repository's current name, never a pull request or an
-  archived repository's issue. A placement first opens the board it names (`planTarget`: the board
-  and membership before any other read, then that the board reads the repository) and refuses a
-  closed issue (`issue_closed`); a neighbour counts by whether its list holds it, and a sprint's
-  list also holds its issues closed within the plan's window (`readNeighbour`), as `loadPlan` lists
-  them. A sprint takes only issues of its own board's repositories, which may be another board than
-  the one the placement names (`sprintTakes`). An estimate names no board, so `setPoints` checks
-  membership (`requireMember`) before `readPlanIssue`. Every Forgejo read comes before the one D1
-  write. A placement says who refused it: 409 `plan_changed` only when the issue is in none of the
-  lists `from` names, `neighbour_moved` when a neighbour is not in the target list or the two are out
-  of order, `rank_tie` when no rank fits between them, `sprint_closed` and `sprint_not_found`
-  (`SprintGone`) for its sprint, and 400 `sprint_full` (`PlanStore.place` tells the causes of a
-  refused write apart by `plan-place-refusal.sql`, in the write's batch). A sprint write answers 404 `sprint_not_found` (`PlanNotFound`).
-  `placementRank` in `src/worker/plan-store.ts` is the one rule that ranks a drop, for plan
-  placements and board moves alike, and `readShownIssue` in `src/worker/board.ts` is the one read of
-  a drop's neighbour.
+- Plan reads and writes live in `src/worker/plan.ts`. Every Forgejo read comes before the one D1
+  write.
+  - `readPlanIssue` is the one read of the issue a plan write names: as the user, by its
+    repository's current name, never a pull request or an archived repository's issue.
+  - A placement first opens the board it names (`planTarget`: the board and membership before any
+    other read, then that the board reads the repository) and refuses a closed issue
+    (`issue_closed`).
+  - A neighbour counts by whether its list holds it; a sprint's list also holds its issues closed
+    within the plan's window (`readNeighbour`), as `loadPlan` lists them.
+  - A sprint takes only issues of its own board's repositories, which may be another board than the
+    one the placement names (`sprintTakes`).
+  - An estimate names no board, so `setPoints` checks membership (`requireMember`) before
+    `readPlanIssue`.
+  - A placement's refusals: 409 `plan_changed` only when the issue is in none of the lists `from`
+    names, `neighbour_moved` when a neighbour is not in the target list or the two are out of
+    order, `rank_tie` when no rank fits between them, `sprint_closed` and `sprint_not_found`
+    (`SprintGone`) for its sprint, and 400 `sprint_full`. `PlanStore.place` tells them apart by
+    `plan-place-refusal.sql`, in the write's batch.
+  - A sprint write answers 404 `sprint_not_found` (`PlanNotFound`).
+  - `placementRank` in `src/worker/plan-store.ts` is the one rule that ranks a drop, for plan
+    placements and board moves alike; `readShownIssue` in `src/worker/board.ts` is the one read of
+    a drop's neighbour.
 - `src/worker/sprints.ts` holds the sprint writes: add, update, start, and delete. They read no
   issue: each checks its fields, then the organization and membership (`requireVisibleMember`), and
   makes one `PlanStore` write, whose statement decides the version, the state, the one active sprint
@@ -149,150 +154,117 @@ major version.
   rebase after a 409, and the column drag's order (`dropColumn`, `placeColumnAsIn`,
   `withColumnOrder`) and save (`columnSave`), which starts from the board's newest settings as the
   member sees them.
-- `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
-  moves, new issues, Plan page placements, and estimates (`OrgWrite`), and sprint writes
-  (`SprintWrite`: add, update, start, delete), which wait in the queue as settings saves do
-  (`sprintSaving`) and are never sent again: a refusal shows, and any other failure says it could
-  not be confirmed (`sprintFailedNotice`, `failedRequestAs`). A
-  placement names its list and every list, with the issue's count of list changes there, that the
-  member's own writes can have left its issue in (`from`, `InList`), which the server compares
-  (`plan-place.sql`). A write keeps
-  only the member's intent, such as a drop's neighbours or the top of a column, the board it was
-  made on, the writes on their way when it was made (`ahead`), and of those the ones that put its
-  neighbours where the page showed them then (`rests`), which `writesAhead` in `board-sync.ts` reads
-  from the projection's `placedBy` as
-  the member makes it. An estimate names no board and no neighbour (`PointsWrite`); it keeps whether
-  the member saw its issue New (`fromNew`), since then it puts the issue in the backlog, and its
-  notice offers no Retry. `sentMove`, `sentCreate`, `sentPlacement`, and `sentEstimate` build the
-  request from the write and the keys new issues got, never from a cache: none takes a board or
-  plan, and an end goes as an end, which the server finds. A move the member makes on the board
-  after their own earlier move of the card names that move's column (`MoveOrigin`). Undo and Retry
-  make their write from what their notice names (`IssueMove`, `IssuePlacement`, `IssueEstimate`),
-  never from what the page shows or from a move of the card on its way, so they go whether or not
-  the page shows the issue: Undo from the server's answer (`undoMove` of `was`), from the column the
-  server put the card in, Retry from the failed write, from the column it went from. So the server
-  refuses either once someone moved or closed the card since. Only a move the member makes on the
-  board goes from the column the board shows the card in (`seenFrom`). A failed new issue goes again
-  only from its composer, which keeps its title: its notice offers no Retry, the composer sends
-  nothing while a new issue from its column of its board is on its way (`sendingFrom`), and a
-  created issue clears the title only while the composer still holds it (`draftAfterCreate`).
-  `refusal` is the one rule for a write that is not sent: a move made on the board after a failed
-  move of its card (`MoveSkipped`), and a write dropped beside an issue when a write it rests on
-  failed or was saved without its place (`NeighbourNotSaved`): the last write on its way that put
-  the issue in its column and the last that ranked it, on a board and a plan alike, an estimate
-  ranking only an issue it put in the backlog. A drop rests on no write that failed before it was
-  made, since the page then showed the issue where the writes after it put it. A write to an end, a
-  new issue, and an estimate rest on nothing, so they still go. `placedFrom` in
-  `src/client/board/placed-from.ts` is the one rule for the lists a placement names, decided when
-  its turn comes by how the member's earlier writes ended (`endedAs`, `Ended`), not by whether the
-  page showed them. It starts from the list and count the newest read had the issue in when the
-  member made the placement, or the page showed it in when none of the member's writes that may move
-  it was on its way (`from`), and follows those writes on their way then (`before`: their placements
-  of the issue and deletions of sprints, in the order made, each ended by its turn). A saved write
-  put the issue where its answer says, a deletion only the issues it returned (`SprintDeleted`),
-  unless the read counts more list changes, which it then made after that save. One refused below
-  500, or never sent, changed nothing, and so did a deletion the Worker refused with 404
-  `sprint_not_found`. Any other failure, Tabulo's own errors of 500 and above among them, since a
-  gateway may answer the same after a save, may have moved the issue one list change on or left it:
-  a placement from each list its request named (`namedLists`, at most `MAX_FROM_LISTS`, those with
-  the most list changes), a deletion from its sprint. A list repeats when someone moves the issue
-  away and back, and a count never does, so the server refuses with 409 `plan_changed` when someone
-  else moved the issue since the newest answer the client had about it. It refuses for the member's
-  own writes only in two cases: `plan_changed` when the request could not name every list, which
-  the notice says (`capped`), and `neighbour_moved` when a neighbour is elsewhere because of a write
-  of the member's whose end the client could not tell when they made the drop. A write of the
-  member's whose end the client cannot tell and another member's single move that leave the issue in
-  the same list at the same count are taken as either, by design. The projection asks for every
-  placement on its way once per run (`known`). `orgQueue` keeps how each deletion of a sprint ended,
-  its answer included (`deletions`), as long as it keeps the writes that ended. `placementOutcome`
-  in `src/client/board/placement-outcome.ts` is the one rule for a failed placement's notice and
-  Retry, which sends the request that failed again, from the lists it named, or
-  nothing: only after a refusal below 500 (`failedRequestAs`), since the server could take one that
-  may have been saved twice, and never after a refusal it would give again
-  (`FINAL_REFUSALS`: `plan_changed`, `neighbour_moved`, `rank_tie`, `sprint_closed`, the board,
-  repository, closed issue, or deleted sprint) or a drop beside a write not saved. A Retry rests on
-  no write before it (`PlaceOrigin`), and sends nothing once the member placed its issue again,
-  whose placement also takes back the notice (`placementNotices` in
-  `src/client/plan/place-notices.ts`, which the Plan page and `test/org-client.ts` share, and which
-  lets go of a notice once it leaves the page: toasts run `onDismiss`). A placement keeps
-  the member's last placement of its issue on its way when it was made (`earlier`), wherever the
-  page showed the issue, so its notice also tells that one's failure, which `placedAgain` silences,
-  whatever this one failed for, and no earlier one's. A placement that may have been saved says it
-  could not be confirmed, whatever code its answer carries, and the plan reads itself again to show
-  where the issue is. `placementFailedNotice` in `src/client/plan/place-notices.ts` takes that
-  outcome and says why in the server's terms: `plan_changed` that someone else changed the plan, or
-  either when the request was capped, and each other code its own words. It names a sprint gone
-  since as the page showed it when the member made the placements it tells (`PlaceWrite.sprints`),
-  and offers no Retry into or out of a sprint that the cached plans no longer list or that a
-  deletion of the member's on its way removes (`retryWithheld` of `sprintNow`), saying which
-  (`SprintNow`: "was deleted" or "is being deleted").
-  Every other refusal is the server's, which is never sent again. A write dropped beside a new issue
-  on its way sends the number the server gave it, and so does its Retry after a failure
-  (`retryMove`, `placementOutcome`), which the page makes as the write fails, since the queue lets
-  go of that number once no write is pending.
+- `src/client/board/writes.ts` owns a write from when the member makes it to what it sends. The
+  spec's Board (Writes on their way, Undo, Failures) and Plan sections say why.
+  - Kinds: card moves, new issues, placements, and estimates (`OrgWrite`), and sprint writes
+    (`SprintWrite`: add, update, start, delete).
+  - A write keeps only the member's intent (a drop's neighbours, the top of a column), its board,
+    the writes on their way then (`ahead`), and of those the ones that put its neighbours where the
+    page showed them (`rests`: `writesAhead` in `board-sync.ts` reads the projection's `placedBy`).
+  - A placement names every list the member's own writes can have left its issue in, each with its
+    count of list changes (`from`, `InList`), which `plan-place.sql` compares.
+  - An estimate names no board or neighbour (`PointsWrite`), keeps whether its issue showed New
+    (`fromNew`), and its notice offers no Retry.
+  - Sprint writes wait in the queue as settings saves do (`sprintSaving`) and are never sent again:
+    a refusal shows, any other failure could not be confirmed (`sprintFailedNotice`).
+  - `sentMove`, `sentCreate`, `sentPlacement`, and `sentEstimate` build a request from the write and
+    the numbers new issues got, never from a cache, board, or plan. An end goes as an end.
+  - A board move after the member's own move of the card names that move's column (`MoveOrigin`).
+    Only a board move goes from the column the board shows (`seenFrom`).
+  - Undo (`undoMove` of `was`) and Retry build only from what their notice names (`IssueMove`,
+    `IssuePlacement`), whether or not the page shows the issue.
+  - A failed new issue goes again only from its composer, which keeps its title (no Retry), sends
+    nothing while a new issue from its column of its board is on its way (`sendingFrom`), and
+    clears a created title only while it still holds it (`draftAfterCreate`).
+  - `refusal` is the one rule for a write not sent: a board move after a failed move of its card
+    (`MoveSkipped`), and a drop beside an issue whose write it rests on failed or was saved without
+    its place (`NeighbourNotSaved`). The server's refusals are never sent again.
+  - A drop rests on the last write on its way that put its neighbour in its column and the last
+    that ranked it, on a board and a plan alike; an estimate ranks only an issue it put in the
+    backlog. A drop rests on no write that failed before it.
+  - A write to an end, a new issue, and an estimate rest on nothing.
+  - A write beside a new issue on its way sends the number the server gave it, and so does its
+    Retry (`retryMove`, `placementOutcome`), made as the write fails, before the queue lets go of
+    that number.
+- `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
+  turn comes, by how the member's earlier writes ended (`endedAs`, `Ended`).
+  - Start: the list and count of the newest read when the member made it, or of the page when none
+    of the member's writes that may move the issue was on its way (`from`).
+  - Then each of those writes, in the order made (`before`: its placements, sprint deletions).
+  - Saved: where its answer says; a deletion moved only the issues it returned (`SprintDeleted`). A
+    read with more list changes wins.
+  - Changed nothing: a refusal below 500, never sent, a deletion refused 404 `sprint_not_found`.
+  - Any other failure, 500 and above included, moved the issue one list change on or not: from each
+    list its request named (`namedLists`, at most `MAX_FROM_LISTS`, most list changes first), or a
+    deletion from its sprint.
+  - The member's own writes earn only `plan_changed` when the request was `capped` and
+    `neighbour_moved` beside a write of unknown end; `plan_changed` otherwise means someone else.
+  - A write of unknown end and another member's single move to the same list and count are taken as
+    either, by design.
+  - The projection asks it of every placement on its way once per run (`known`).
+  - `orgQueue` keeps each ended sprint deletion with its answer (`deletions`) as long as it keeps
+    the ended writes.
+- `placementOutcome` in `src/client/board/placement-outcome.ts` decides a failed placement's notice
+  and Retry.
+  - Retry sends the failed request again, from the lists it named, only after a refusal below 500
+    (`failedRequestAs`), never after one the server would repeat (`FINAL_REFUSALS`) or beside a
+    write not saved.
+  - A Retry rests on no earlier write (`PlaceOrigin`) and sends nothing once the issue was placed
+    again.
+  - A placement keeps the member's last placement of its issue on its way (`earlier`); its notice
+    also tells that one's failure unless `placedAgain` silences it, and no earlier one's.
+  - One that may have been saved says it could not be confirmed, whatever its code, and the plan
+    reads itself again.
+- `src/client/plan/place-notices.ts` holds a failed placement's notice.
+  - `placementNotices`, shared by the Plan page and `test/org-client.ts`: a new placement of the
+    issue takes back its notice and Retry; a toast that leaves runs `onDismiss`, which lets it go.
+  - `placementFailedNotice` words each code as the server means it: `plan_changed` as someone
+    else's change, or either when `capped`.
+  - It names a sprint gone since as the page showed it then (`PlaceWrite.sprints`), and withholds
+    Retry into or out of a sprint the cached plans no longer list or a deletion on its way removes,
+    and says which (`retryWithheld` of `sprintNow`; `SprintNow`: was or is being deleted).
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
-  way, which every board and the Plan page show through `useOrgViews`. A board and its plan show by
-  the board's newest settings, those of the highest version that a read of the board or its plan, or
-  the server's answer to a save of them, has, and of those the latest answer, since the repositories
-  an answer names are those the member could read then (`newestSettings`): repositories, columns,
-  hidden columns, and failed repositories. A settings save on its way, a column drag's among them,
-  shows from where the member made it among the writes, by the settings it sends, when it names the
-  version the board has so far (`projectSave`). So the composer offers those repositories, and the
-  settings dialog starts from them. Each read keeps the settings it was listed under, which say what
-  it lists: a board read the open and recently closed issues of the repositories it reads in the
-  columns it shows, a plan read the open issues of the repositories it reads. A board read also
-  holds a saved card that only the board's newest settings show (`storeBoardCard`). A column whose
-  cards the board's own read did not list, as one whose repository failed to list, says they have
-  not loaded yet (`unloadedColumns`). Nothing a write sends comes from the projection's rules but
-  where the page showed the issue, which a move made on the board names (`seenFrom`) and a placement
-  made while none of the member's writes that may move its issue is on its way (`from`): a display
-  rule that is wrong shows a wrong picture until the next read, or the write earns a refusal. Each
-  issue shows on every board and plan as the newest read that lists it has it, placed by the rules
-  that place an answer (`withCards`, `withBoardCards`): fields, column, and whether it shows at all,
-  and its plan as the read with the latest plan of the same issue has it (`newestCards`,
-  `laterPlan`: the most list changes, the newest read on a tie), since reads may land in another
-  order than they were made. Plans are compared by the issue's identity (`sameIssue`: the card's
-  `repoId` and number), never by its key, which names another issue once a repository takes the
-  name of one renamed away. An
-  issue that a newer read would show there but leaves out shows nowhere until a read
-  lists it (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made,
-  names its neighbours on the board or plan it was made on, is ranked once among every plan the
-  client knows, and goes on every board and plan by the functions that place an answer (`withCard`,
-  `withBoardCard`, `placedPlan`, `withCardPlan`). An estimate sets the points of its issue's plan,
-  and gives an issue without one a plan after every plan the client knows (`projectPoints`), as the
-  server ranks it after every plan of the organization. A placement shows in its list while the
-  page has its issue in a list its request names (`placedFrom`, `namedLists`), beside the issues it
-  names as they show,
-  and nowhere once one of them shows in another list, as the server refuses it then. The server
-  reads a neighbour itself, wherever its repository is, so a move or placement keeps the newest read
-  of each issue it names as of when the member made it (`beside`), and the server's answers to the
-  writes it rests on saved since (`OrgQueue.answers`). When that is newer than every cached read
-  that lists a neighbour, the projection finds the neighbour there, and it shows on no board or plan
-  as kept (`keptNeighbours`). The kept neighbours are one map for every write on its way, by issue,
-  not one per write, so a stale copy that one write kept can misplace the picture of another write
-  on its way beside the same issue for one event; one a newer read that reads its
-  repository leaves out is gone, and so is one whose repository the member lost access to: a newer
-  read of the write's board under the settings version it was made on (`seenOn`) names the
-  repository no more (`accessLost`). These rules decide only what shows while a write waits: the
-  projection hides a placement by the lists `placedFrom` names, with a write still on its way taken
-  as saved where it shows, and as one that may have been saved where it does not, since a read may
-  already have it saved (`endsAs`). A sprint write shows on its board's plans where the member made
-  it among the writes (`projectSprint`): a new sprint under an id below 0 until the server gives it
-  one, and a delete returns the issues the plans show in the sprint to the backlog on every board
-  and plan, as its answer will name them (`deleting`). A plan counts its sprints' issues it leaves out as the server will once a settings
-  save on its way takes a repository off its board, and leaves out the count of a sprint whose
-  issues of a repository the save puts back its read counted, until a read under those settings
-  counts them (`withUnlistedOff`). The views also say which write on its way, as the member made it,
-  put each issue in its column and which ranked it there (`placedBy`), which a drop rests on
-  (`rests`): a write ranks its issue only where the server does (`givesRank`), so one to an end of a
-  list where no other issue is planned leaves the rank to the write before it. A write that
-  `refusal` refuses does not show, nor one that rests on such a write, which has failed by its turn,
-  and neither does a move or new issue to a column or repository its board no longer takes, which
-  the server refuses, nor an Undo or Retry from another column than the one the card is in so far. A
-  move from a column its board hides since still shows, and so do a move and a placement beside an
-  issue of a repository its board no longer reads, each found among every issue that shows, since
-  the server takes it. A projected rank is compared only with ranks of the same run. No request,
-  Undo, cache, or held board carries one.
+  way, which every board and the Plan page show (`useOrgViews`). The spec's Newest reads, Newest
+  settings, and Plan sections say what it shows.
+  - `newestSettings`: the highest settings version among reads of the board or its plan and save
+    answers, the latest answer on a tie. `projectSave` shows a save on its way that names it. The
+    composer and the settings dialog start from them.
+  - Each read keeps the settings it was listed under, which say what it lists: a board read the
+    open and recently closed issues in the columns it shows, a plan read the open issues. A board
+    read also holds a saved card only the newest settings show (`storeBoardCard`).
+  - `unloadedColumns` marks a column whose cards the board's own read did not list.
+  - A write sends nothing from the projection but where the page showed the issue (`seenFrom`,
+    `from`).
+  - Each issue shows as the newest read that lists it has it (`withCards`, `withBoardCards`), with
+    the plan of most list changes, the newest read on a tie (`newestCards`, `laterPlan`).
+  - Plans match by `repoId` and number (`sameIssue`), never by key.
+  - `goneIssues`: an issue a newer read leaves out shows nowhere, and is no neighbour, until a read
+    lists it.
+  - Each write in the order made names its neighbours where it was made, is ranked once among every
+    known plan, and goes on every board and plan (`withCard`, `withBoardCard`, `placedPlan`,
+    `withCardPlan`).
+  - `projectPoints`: an estimate gives an issue without a plan one after every known plan.
+  - A placement shows while a list it names holds its issue (`placedFrom`, `namedLists`), and
+    nowhere once a neighbour leaves its list. `endsAs` takes a write on its way as saved where it
+    shows, and as one that may have been saved where it does not.
+  - `keptNeighbours`: a write's neighbours as read when made (`beside`) or answered since
+    (`OrgQueue.answers`), used when newer than every cached read, and shown on no board or plan.
+    These rules decide only what shows.
+  - `keptNeighbours` is one map by issue, not per write: a stale copy can misplace another write's
+    picture for one event.
+  - A kept neighbour goes once a newer read of its repository leaves it out, or a newer read of the
+    write's board under its settings version (`seenOn`) drops its repository (`accessLost`).
+  - `projectSprint`: a new sprint shows under an id below 0; a delete returns its issues to the
+    backlog on every board and plan (`deleting`).
+  - `withUnlistedOff`: sprint counts follow a settings save on its way.
+  - `placedBy` names the writes that put each issue in its column and ranked it (`rests`);
+    `givesRank`: a write ranks only where the server does.
+  - Hidden: a write `refusal` refuses or that rests on one; a move or new issue to a column or
+    repository its board no longer takes; an Undo or Retry from another column than the card's.
+  - Shown: a move from a column hidden since; a move or placement beside an issue of a repository
+    its board no longer reads, found among every issue that shows.
+  - A projected rank is compared only within its run; no request, Undo, cache, or held board
+    carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the
@@ -306,29 +278,31 @@ major version.
   `everyBoardQueryKey(org)`, so the plans are among those reads. While `writingBoards` is true, a
   refresh of a loaded board or plan does nothing, and the settings dialog's 409 reload reads past
   the cache.
-- The caches hold only what the server answered. A confirmed move, new issue, or card edit goes on
-  every cached board and plan (`storeBoardCard`): on a board's read where the read's own settings or
-  the board's newest settings show it, so a read keeps every card its own settings show, which
-  `goneIssues` counts on, and a board holds a card of a repository that only its newest settings
-  read. The plan the server stored for a placement or an estimate (`storePlan`) and a comment's
-  count (`storeComment`) go on them too. No store replaces a cached plan with one of fewer list
-  changes (`laterPlan`): that read was made after the answer, and a move's answer takes the rest.
-  Nor does a store put a plan on a cached card of its key that is another issue (`sameIssue`).
-  Each store runs in `onSuccess`, before the next write starts, since every board and plan shows an
-  issue as its newest read has it. Moves, new issues, placements, and estimates start again the
-  reads in flight, whose answers predate the write. A saved sprint goes on every cached plan of its
-  board (`storeSprint`), and a deleted one leaves every cached plan, the issues its answer names
-  back in the backlog with the plans it answered on every board and plan, one cached as New among
-  them (`storeSprintDeleted`).
-  A board or plan read is as new as when it was sent (`sentRead` in `src/client/api.ts`, which
-  `fetchBoard` and `fetchPlan` use; `orgReads` reads it back), never when its answer landed.
-  Structural sharing (`keepBoardReads`) and `editCached` keep that date, and the stores leave
-  a board or plan that answered 404 alone, which would otherwise count as current again. A settings
-  save, a column drag's among them, stores the server's answer apart from the board's read
-  (`storeSavedBoard`, `savedBoardQueryKey`) in `onSuccess`, before the next write starts, so the
-  read keeps the settings it was listed under, and a write made after the save reaches the server
-  once the save is stored, or failed. No settings save edits a cache while it is on its way;
-  `project` shows it.
+- The caches hold only what the server answered. Each store runs in `onSuccess`, before the next
+  write starts.
+  - `storeBoardCard`: a confirmed move, new issue, or card edit goes on every cached board and plan,
+    on a board's read where its own settings or the board's newest settings show it. So a read
+    keeps every card its own settings show, which `goneIssues` counts on, and a board holds a card
+    of a repository that only its newest settings read.
+  - `storePlan` (the plan stored for a placement or estimate) and `storeComment` (a comment's
+    count) go on them too.
+  - No store replaces a cached plan with one of fewer list changes (`laterPlan`; a move's answer
+    still takes the rest), or puts a plan on a cached card of its key that is another issue
+    (`sameIssue`).
+  - Moves, new issues, placements, and estimates start again the reads in flight, whose answers
+    predate the write.
+  - `storeSprint` puts a saved sprint on every cached plan of its board. `storeSprintDeleted` takes
+    a deleted one off them and puts the issues its answer names in the backlog with the plans it
+    answered, on every board and plan, one cached as New among them.
+  - A board or plan read is as new as when it was sent, never when its answer landed (`sentRead` in
+    `src/client/api.ts`, which `fetchBoard` and `fetchPlan` use; `orgReads` reads it back).
+    Structural sharing (`keepBoardReads`) and `editCached` keep that date.
+  - The stores leave a board or plan that answered 404 alone, which would otherwise count as
+    current again.
+  - A settings save, a column drag's included, stores the answer apart from the board's read
+    (`storeSavedBoard`, `savedBoardQueryKey`), so the read keeps the settings it was listed under,
+    and a write made after the save reaches the server once the save is stored or failed. No
+    settings save edits a cache on its way; `project` shows it.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `settingsWrites`, `sprintWrites`, and
   `boardDeletes` in `board-sync.ts` share one mutation scope per organization (`placeScope`,
   whatever the spelling of its name), so the writes reach the server one at a time in the order
@@ -367,42 +341,48 @@ major version.
   is held, the columns are not drop targets. Each column's sorting strategy opens the gap at
   `landingSlot`, not at the pointer. The dividers are sortable items that collisions and keyboard
   moves skip. A new issue on its way is a card that nothing opens or drags.
-- `src/client/plan/plan-view.ts` owns the Plan page's pure logic: its lists (`planLists`: the
-  board's sprints, the backlog, New, and how many issues are in other boards' sprints), how many
-  issues a sprint holds, or null while the page cannot count those it leaves out (`sprintIssues`), a
-  drop's place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`), where a
-  drop with a neighbour on one side only names the end of its list, since the page hides no issue
-  beyond it, the menu's moves to another list (`moveTargets`, `moveEnd`), a sprint's days, days
-  left, and progress from an injected today (`dayRange`, `daysLeftLabel`, `sprintProgress`), the
-  add dialog's defaults and checks (`nextSprintDraft`, `sprintDraftErrors`), whether Start asks
-  first (`startsLater`), what a sprint write that was not saved says and whether it offers Retry
-  (`sprintFailedNotice`, `unconfirmedAdd`), also of another add of a sprint the plan lists
-  (`listedForAnotherAdd`), and what a saved deletion says (`sprintDeletedNotice`,
-  from the issues its answer returned, and of those of a lost answer nothing), what `?item=` names
-  (`findPlanPreview`), the estimate
-  picker's rules (`COMMON_POINTS`, `parsePoints`, `pointsStep`), and what a screen reader hears of
-  an estimate (`estimateSaid`), which the page says from the estimate's outcome in that issue's
-  preview, so the picker and Retry alike are heard, and of a saved one only while the issue shows
-  its points; `PlanPage` keeps that news by issue beside `failedEstimates`, since a notice's Retry
-  outlives the page that showed it.
-  `PlanProperties` in `src/client/plan/PlanProperties.tsx` is the plan's own properties in an
-  issue's preview: its sprint and its estimate. `PlanSection.tsx` is a list's frame and drop target,
-  `SprintSection.tsx` a sprint's header, menu, progress, and empty state, the New sprint button,
-  and the sprints a plan with no issues to list still shows (`BoardSprints`), and
-  `SprintDialog.tsx` the add, edit, start, and delete dialogs. `useSprintWrites` in
-  `src/client/plan/use-sprint-writes.tsx` holds the rest for `PlanPage`: the sprint mutation, its
-  notices, the dialogs' state, the fields of an add that failed on its way, which the board's next
-  add dialog starts from until the member adds or cancels or a read of the plan shows that add
-  saved, the notices of sprint writes whose answer was lost, each of which goes once a read of the
-  plan shows it saved: the add's sprint listed, the started one active, the saved one changed, the
-  deleted one not (`savedAsRead`), and none shows when the read made before the write ended shows
-  it so already, and where focus goes once a sprint write shows. An add's sprint is one with its
-  name and days that the page did not know when the member made the add (`known`) and that no
-  other add of the member's was saved as (`addedAs`): the page keeps, by board, the ids of the
-  sprints the member's adds were saved as, each entered as the server answers an add or a read
-  shows one saved (`settledAsRead`), so a sprint settles at most one add. An add of the same name
-  and days takes away the warning of an add whose answer was lost (`addsAgain`). The worker
-  tsconfig includes the client's pure modules so tests can import them.
+- `src/client/plan/plan-view.ts` owns the Plan page's pure logic.
+  - Lists (`planLists`): the board's sprints, the backlog, New, and how many issues are in other
+    boards' sprints. `sprintIssues` counts a sprint's issues, or null while the page cannot count
+    those it leaves out.
+  - A drop's place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`): a
+    drop with a neighbour on one side only names the end of its list, since the page hides no issue
+    beyond it. The menu's moves to another list: `moveTargets`, `moveEnd`.
+  - A sprint's days, days left, and progress from an injected today (`dayRange`, `daysLeftLabel`,
+    `sprintProgress`); the add dialog's defaults and checks (`nextSprintDraft`,
+    `sprintDraftErrors`); whether Start asks first (`startsLater`).
+  - What a sprint write that was not saved says, with no Retry (`sprintFailedNotice`), an add whose
+    answer was lost (`unconfirmedAdd`), and another add of a sprint the plan lists
+    (`listedForAnotherAdd`).
+  - What a saved deletion says (`sprintDeletedNotice`): its returned issues, and of a lost answer
+    nothing about them.
+  - What `?item=` names (`findPlanPreview`); the estimate picker's rules (`COMMON_POINTS`,
+    `parsePoints`, `pointsStep`).
+  - What a screen reader hears of an estimate (`estimateSaid`), said in that issue's preview from
+    the estimate's outcome, and of a saved one only while the issue shows its points. `PlanPage`
+    keeps that news by issue beside `failedEstimates`, since an estimate may end after the page
+    that made it is gone.
+- `src/client/plan/PlanProperties.tsx` is the plan's own properties in an issue's preview: its
+  sprint and its estimate. `PlanSection.tsx` is a list's frame and drop target, `SprintSection.tsx`
+  a sprint's header, menu, progress, and empty state, the New sprint button, and the sprints a plan
+  with no issues to list still shows (`BoardSprints`), and `SprintDialog.tsx` the add, edit, start,
+  and delete dialogs.
+- `useSprintWrites` in `src/client/plan/use-sprint-writes.tsx` holds the rest of the sprint writes
+  for `PlanPage`.
+  - The sprint mutation, its notices, the dialogs' state, and where focus goes once a sprint write
+    shows.
+  - The fields of an add that failed on its way, which the board's next add dialog starts from until
+    the member adds or cancels or a read of the plan shows that add saved.
+  - The notices of sprint writes whose answer was lost, each gone once a read of the plan shows it
+    saved (`savedAsRead`): the add's sprint listed, the started one active, the saved one changed,
+    the deleted one not. None shows when the read made before the write ended shows it so already.
+  - An add's sprint has its name and days, was unknown to the page when the member made the add
+    (`known`), and no other add of the member's was saved as it (`addedAs`).
+  - By board, the ids of the sprints the member's adds were saved as, each entered as the server
+    answers an add or a read shows one saved (`settledAsRead`), so a sprint settles at most one add.
+  - An add of the same name and days takes away the warning of an add whose answer was lost
+    (`addsAgain`).
+- The worker tsconfig includes the client's pure modules so tests can import them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
   composes it with the status menu, the pickers, and previous and next; the dashboard's

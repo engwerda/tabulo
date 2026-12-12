@@ -465,9 +465,9 @@ export type EstimateNews = { readonly points: number | null; readonly outcome: E
 
 /**
  * What an issue's preview says to a screen reader about the latest estimate of the issue (`news`),
- * whether the picker or a notice's Retry sent it, while the preview shows the issue's estimate as
- * `shown`: that it is saving, the points once saved, or that it was not saved. A saved estimate
- * goes unsaid once the issue shows another, as after someone else changed it.
+ * while the preview shows the issue's estimate as `shown`: that it is saving, the points once
+ * saved, or that it was not saved. A saved estimate goes unsaid once the issue shows another, as
+ * after someone else changed it.
  */
 export const estimateSaid = (news: EstimateNews | undefined, shown: number | null) =>
   news === undefined || (news.outcome === "saved" && news.points !== shown)

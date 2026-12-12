@@ -227,7 +227,10 @@ the board.
     column. A new issue on its way shows first in its column, marked Saving, and nothing opens,
     moves, or changes it until the server answers with its number; a card dropped beside it lands
     beside the issue it becomes. A board whose read of a repository failed shows no card of it
-    until a read succeeds. A drop on any board or plan saves what the member saw.
+    until a read succeeds. A drop on any board or plan saves what the member saw. What the pages
+    show of writes on their way decides nothing a write sends but where the page showed the issue
+    when the member made it, so a wrong picture lasts only until the next read, or the server
+    refuses the write.
   - **Newest reads.** Every board and plan shows an issue as the newest read of it has it, also
     one that another page made: its column, its labels, whether it is open, and its place in the
     order. A read is as new as when the page sent it, not when its answer landed: a read sent later
@@ -797,7 +800,9 @@ lists, those with the most list changes, and a placement after it takes it to ha
 only from those. A Retry sends the request that failed again, from the lists it named. A placement whose failure says nothing of whether it was saved
 reads the boards and plans again before the next write, as a sprint write does. The page shows a
 placement only while it has the issue in a list the placement names and no issue around the drop
-in another list. The server checks only that those issues are in the drop's list, so the page finds
+in another list. For that it takes a placement of the member's still on its way as saved where the
+page shows it, and as one that may have been saved where it does not, since a read may already have
+it saved. The server checks only that those issues are in the drop's list, so the page finds
 them among every issue it shows, and a drop beside an issue of a repository the board no longer
 reads still shows. A drop keeps what the page knew of the issues it was dropped beside when the
 member made it, and what the server answered since to the writes that put them there. When that is
