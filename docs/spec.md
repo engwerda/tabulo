@@ -937,10 +937,13 @@ Retry when its read fails. A saved close or deletion reads it again.
   the same board or to the backlog, as the closer chooses, stores the sprint's totals
   (**History**), and returns the finished issues to the backlog, so no plan names a closed sprint.
   Each moved issue keeps its rank. A finished issue is Done because Forgejo has it closed. Tabulo
-  reads the open issues of the board's repositories as the closer, as the board does: an issue is
-  finished when its repository was read to its end and the listing does not hold it. Every other
-  issue moves on, also one of a repository the board does not list or the closer cannot read,
-  because Tabulo cannot show that it is closed.
+  reads the open issues of the board's repositories as the closer, as the board does, and then
+  reads each issue of the sprint that the listing does not hold, as the closer, by its repository's
+  name: a listing's pages shift when someone closes an issue meanwhile, so it can leave out an open
+  one. An issue is finished when that read answers it closed, as an issue of that repository and
+  not a pull request. Every other issue moves on, also one that read answers open, one it cannot
+  find or read, one of a repository the board does not list or the closer cannot read, because
+  Tabulo cannot show that it is closed.
 - **History.** Closing stores the number of issues the sprint finished and the sum of their points.
   Reopening, estimating, or planning those issues again later does not change it. Deleting its
   board deletes it. The Plan page shows the board's latest closed sprints with these totals, so a
@@ -1018,9 +1021,12 @@ read the issues they move (below), and:
 4. Answers 400 to a 21st planned or active sprint of a board, and with the code `sprint_full` to a
    close that would leave `rollover` with more than 200 issues.
 5. To close, reads the open issues of the board's repositories as the closer, as `GET /api/board`
-   does. It changes nothing and answers 502 with the code `close_read_failed` when one fails to
-   load, and 503 with that code when a listing needs more than 100 pages, because it cannot tell
-   which issues are finished. A repository the closer cannot read is no error; its issues move on.
+   does, and each issue of the sprint the listings leave out (**Closing**). The listings' pages and
+   those reads share a budget of 800, as an Insights read's pages do. It changes nothing and
+   answers 502 with the code `close_read_failed` when a repository or such a read fails to load,
+   and 503 with that code when a listing needs more than 100 pages or the reads would pass the
+   budget, because it cannot tell which issues are finished. A repository the closer cannot read is
+   no error; its issues move on, and so does an issue whose read answers 404 or 403.
    `rolledOver` counts the issues it moved to `rollover`, or to the backlog when it is null, and
    `kept` the issues it finished, which are the sprint's `done.issues`.
 
@@ -1045,8 +1051,9 @@ page cannot tell from the answer whether it returned an issue it does not name.
 A close answers `{ sprint, rolledOver, kept, moved: [{ key, repoId, number, plan }] }`: the closed
 sprint with its `done`, and in `moved` each issue it moved, to `rollover` or back to the backlog, of
 a board repository whose open issues it read, with its plan as stored after the close. It names no
-issue of a repository the board does not list or the closer cannot read, nor one that joined the
-sprint after the close read its issues, which moves on with the others. The page puts each named
+issue of a repository the board does not list or the closer cannot read, nor one whose own read
+could not confirm it, nor one that joined the sprint after the close read its issues, which moves
+on with the others. The page puts each named
 issue where `moved` has it at once.
 
 `GET /api/sprints` answers 404 when Forgejo does not show the organization to the user, and 404 with

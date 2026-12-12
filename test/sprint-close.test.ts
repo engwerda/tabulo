@@ -3,8 +3,9 @@ import { generateNKeysBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { BoardSprintList, CloseSprintResult, Plan, Sprint } from "../src/shared/api.ts"
 import { MAX_SPRINT_HISTORY } from "../src/shared/api.ts"
+import { PAGE_BUDGET } from "../src/worker/forgejo/client.ts"
 import type { createFakeForgejo } from "./fake-forgejo.ts"
-import { boardIssue } from "./fixtures.ts"
+import { acme, boardIssue, boardRepo } from "./fixtures.ts"
 import {
   addSprint,
   clearPlanTables,
@@ -325,6 +326,244 @@ describe("POST /api/sprints/close", () => {
       expect(await errorOf(refused)).toMatchObject({ status: 503, code: "close_read_failed" })
       expect(await everyRow()).toEqual(rows)
       expect(await plansIn(active.id)).toBe(3)
+    })
+  })
+})
+
+describe("a close confirms each issue the open listing leaves out", () => {
+  /**
+   * A session whose Forgejo answers each request in `intercept` first; `forgejo` is set once the
+   * session starts, for an intercept that changes Forgejo's data.
+   */
+  const intercepted = async (
+    intercept: (method: string, path: string) => Response | undefined,
+    fixtures: Parameters<typeof session>[0] = {},
+  ) => session({ ...fixtures, intercept: (method, path) => intercept(method, path) })
+
+  it("rolls over an open issue that a listing whose pages shifted left out, and credits nothing for it", async () => {
+    // Pages of one issue: page 1 lists api#1, then someone closes it, so api#2 moves up to page 1
+    // and page 2 comes back empty with a total of 1. The listing ends without api#2.
+    let armed = false
+    let listings = 0
+    let forgejo: FakeForgejo | undefined
+    const context = await intercepted(
+      (method, path) => {
+        if (armed && method === "GET" && path === "/api/v1/repos/acme/api/issues") {
+          listings += 1
+          if (listings === 2 && forgejo !== undefined) closeInForgejo(forgejo, "api", 1)
+        }
+        return undefined
+      },
+      { maxPageSize: 1 },
+    )
+    forgejo = context.forgejo
+    const { get, post } = context
+    const sprint = await addSprint(post, { name: "Current" })
+    const next = await addSprint(post, {
+      name: "Next",
+      startsOn: "2026-12-15",
+      endsOn: "2026-12-28",
+    })
+    await place(post, "api", 2, sprint.id)
+    await estimate(post, "api", 2, 8)
+    const active = await started(post, sprint)
+
+    armed = true
+    const answer = await closed(await close(post, active, next.id))
+    armed = false
+
+    expect(listings).toBe(2)
+    expect(answer).toMatchObject({
+      rolledOver: 1,
+      kept: 0,
+      sprint: { done: { issues: 0, points: 0 } },
+    })
+    const item = itemOf(await plan(await get("/api/plan?org=acme")), "acme/api#2")
+    expect(item).toMatchObject({ state: "open", plan: { sprint: next.id, points: 8 } })
+    expect(answer.moved).toEqual([
+      { key: "acme/api#2", repoId: PLAN_REPO_IDS.api, number: 2, plan: item?.plan },
+    ])
+    expect((await history(get)).closed[0]?.done).toEqual({ issues: 0, points: 0 })
+  })
+
+  it("counts an issue finished when its own read answers it closed", async () => {
+    const { forgejo, post, active, next } = await activeSprint()
+    const asked = forgejo.requests.length
+
+    const answer = await closed(await close(post, active, next.id))
+
+    const issueReads = forgejo.requests
+      .slice(asked)
+      .filter(({ path }) => /^\/api\/v1\/repos\/acme\/\w+\/issues\/\d+$/.test(path))
+      .map(({ path }) => path)
+    expect(issueReads).toEqual(["/api/v1/repos/acme/web/issues/9"])
+    expect(answer).toMatchObject({
+      rolledOver: 2,
+      kept: 1,
+      sprint: { done: { issues: 1, points: 3 } },
+    })
+  })
+
+  it.each([
+    ["answers 404", () => new Response(JSON.stringify({ message: "not found" }), { status: 404 })],
+    ["answers 403", () => new Response(JSON.stringify({ message: "forbidden" }), { status: 403 })],
+    [
+      "answers an issue of another repository",
+      () =>
+        Response.json(
+          boardIssue("web", 9, {
+            state: "closed",
+            closed_at: "2026-11-07T08:00:00Z",
+            repository: { id: 777, name: "web", owner: "acme", full_name: "acme/web" },
+          }),
+        ),
+    ],
+    [
+      "answers a pull request",
+      () =>
+        Response.json(
+          boardIssue("web", 9, {
+            state: "closed",
+            closed_at: "2026-11-07T08:00:00Z",
+            repository: {
+              id: PLAN_REPO_IDS.web ?? 0,
+              name: "web",
+              owner: "acme",
+              full_name: "acme/web",
+            },
+            pull_request: { merged: true, draft: false, html_url: "" },
+          }),
+        ),
+    ],
+  ])("rolls over, and does not name, an issue whose read %s", async (_, refusal) => {
+    let armed = false
+    const context = await intercepted((method, path) =>
+      armed && method === "GET" && path === "/api/v1/repos/acme/web/issues/9"
+        ? refusal()
+        : undefined,
+    )
+    const { post, forgejo } = context
+    const sprint = await addSprint(post, { name: "Sprint 1" })
+    const next = await addSprint(post, {
+      name: "Sprint 2",
+      startsOn: "2026-12-15",
+      endsOn: "2026-12-28",
+    })
+    await place(post, "api", 1, sprint.id)
+    await place(post, "web", 9, sprint.id)
+    await estimate(post, "web", 9, 3)
+    const active = await started(post, sprint)
+    closeInForgejo(forgejo, "web", 9)
+
+    armed = true
+    const response = await close(post, active, next.id)
+    armed = false
+    const text = await response.text()
+
+    expect(response.status).toBe(200)
+    expect(JSON.parse(text)).toMatchObject({
+      rolledOver: 2,
+      kept: 0,
+      sprint: { done: { issues: 0, points: 0 } },
+      moved: [{ key: "acme/api#1" }],
+    })
+    expect(text).not.toContain("web")
+    const row = await env.DB.prepare(
+      "SELECT sprint_id FROM issue_plans WHERE repo_id = ?1 AND number = 9",
+    )
+      .bind(PLAN_REPO_IDS.web)
+      .first<{ sprint_id: number | null }>()
+    expect(row).toEqual({ sprint_id: next.id })
+  })
+
+  it("changes nothing, with 502, when an issue's read fails", async () => {
+    let armed = false
+    const context = await intercepted((method, path) =>
+      armed && method === "GET" && path === "/api/v1/repos/acme/web/issues/9"
+        ? new Response(JSON.stringify({ message: "internal error" }), { status: 500 })
+        : undefined,
+    )
+    const { post, forgejo } = context
+    const sprint = await addSprint(post, { name: "Sprint 1" })
+    await place(post, "web", 9, sprint.id)
+    const active = await started(post, sprint)
+    closeInForgejo(forgejo, "web", 9)
+    const rows = await everyRow()
+
+    armed = true
+    const refused = await close(post, active, null)
+
+    expect(await errorOf(refused)).toMatchObject({ status: 502, code: "close_read_failed" })
+    expect(await everyRow()).toEqual(rows)
+  })
+
+  describe("within the page budget", () => {
+    // Pages of one issue. Each of `crowded` repositories lists 99 open issues in 99 pages, and
+    // acme/done, whose issues are all closed, lists none in one page, which leaves `left` pages of
+    // the budget for the reads of the sprint's issues of acme/done.
+    const PER_REPO = 99
+    const crowded = Math.floor((PAGE_BUDGET - 1) / PER_REPO)
+    const left = PAGE_BUDGET - crowded * PER_REPO - 1
+    const DONE = 500
+
+    const crowdedSprint = async (finished: number) => {
+      const repos = Array.from({ length: crowded }, (_, index) =>
+        boardRepo(`r${index}`, {
+          id: 100 + index,
+          issues: Array.from({ length: PER_REPO }, (_, number) =>
+            boardIssue(`r${index}`, number + 1),
+          ),
+        }),
+      )
+      const done = boardRepo("done", {
+        id: DONE,
+        issues: Array.from({ length: finished }, (_, number) =>
+          boardIssue("done", number + 1, {
+            state: "closed",
+            closed_at: "2026-11-07T08:00:00Z",
+            updated_at: "2026-11-07T08:00:00Z",
+          }),
+        ),
+      })
+      const context = await session({ orgs: [acme([...repos, done])], maxPageSize: 1 })
+      const sprint = await addSprint(context.post, { name: "Sprint 1" })
+      await env.DB.batch(
+        generateNKeysBetween(null, null, finished).map((rank, index) =>
+          env.DB.prepare(
+            `INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, list_changes, updated_at, updated_by)
+             VALUES ('acme', ?1, ?2, ?3, ?4, 1, 0, 'ada')`,
+          ).bind(DONE, index + 1, rank, sprint.id),
+        ),
+      )
+      return { ...context, active: await started(context.post, sprint) }
+    }
+
+    /** The reads of a close that take a page: the listings' pages and the issue reads. */
+    const pageReads = (forgejo: FakeForgejo, from: number) =>
+      forgejo.requests
+        .slice(from)
+        .filter(({ path }) => /^\/api\/v1\/repos\/acme\/\w+\/issues(\/\d+)?$/.test(path)).length
+
+    it("reads every issue it confirms when the listings leave room for them", async () => {
+      const { forgejo, post, active } = await crowdedSprint(left)
+      const asked = forgejo.requests.length
+
+      const answer = await closed(await close(post, active, null))
+
+      expect(answer).toMatchObject({ rolledOver: 0, kept: left })
+      expect(pageReads(forgejo, asked)).toBe(PAGE_BUDGET)
+    })
+
+    it("changes nothing, with 503, when the issues to confirm pass what the listings leave", async () => {
+      const { forgejo, post, active } = await crowdedSprint(left + 1)
+      const rows = await everyRow()
+      const asked = forgejo.requests.length
+
+      const refused = await close(post, active, null)
+
+      expect(await errorOf(refused)).toMatchObject({ status: 503, code: "close_read_failed" })
+      expect(await everyRow()).toEqual(rows)
+      expect(pageReads(forgejo, asked)).toBe(PAGE_BUDGET - left)
     })
   })
 })

@@ -166,10 +166,12 @@ export class ForgejoClient extends Context.Service<
     readonly repo: (token: AccessToken, repo: RepoRef) => Effect.Effect<ForgejoRepo, ForgejoError>
     /** ForgejoNotFound when no repository has the id or the user cannot read it. */
     readonly repoById: (token: AccessToken, id: number) => Effect.Effect<ForgejoRepo, ForgejoError>
+    /** At most 100 pages, and as far as `budget` reaches when given. */
     readonly repoIssues: (
       token: AccessToken,
       repo: RepoRef,
       listing: IssueListing,
+      budget?: PageBudget,
     ) => Effect.Effect<Listing<ForgejoRepoIssue>, ForgejoError>
     readonly repoEpicIssues: (
       token: AccessToken,
@@ -510,12 +512,15 @@ export const makeForgejoClient = (
     budget: PageBudget,
     isLast?: (batch: ReadonlyArray<A>) => boolean,
     pageSize = PAGE_SIZE,
+    maxPages?: number,
   ) =>
     paginate(
       budget,
       (number) =>
         page(token, path, { ...query, limit: String(pageSize), page: String(number) }, item),
       isLast,
+      "total",
+      maxPages,
     )
 
   /** Every item of a paginated list up to MAX_PAGES pages, or its first `max`. */
@@ -547,6 +552,7 @@ export const makeForgejoClient = (
     issues: IssueListing,
     item: Schema.Decoder<A>,
     budget: PageBudget,
+    maxPages?: number,
   ) =>
     listing(
       token,
@@ -556,6 +562,9 @@ export const makeForgejoClient = (
         : { type: "issues", state: "closed", since: issues.updatedSince },
       item,
       budget,
+      undefined,
+      PAGE_SIZE,
+      maxPages,
     )
 
   /** The issue's timeline events, oldest first, as far as `budget` and TIMELINE_PAGES reach. */
@@ -679,8 +688,8 @@ export const makeForgejoClient = (
       api(token, repoPath(repo), {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
     repoById: (token, id) =>
       api(token, `/repositories/${id}`, {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
-    repoIssues: (token, repo, issues) =>
-      listRepoIssues(token, repo, issues, ForgejoRepoIssue, { remaining: MAX_PAGES }),
+    repoIssues: (token, repo, issues, budget = { remaining: MAX_PAGES }) =>
+      listRepoIssues(token, repo, issues, ForgejoRepoIssue, budget, MAX_PAGES),
     repoEpicIssues: (token, repo, issues, budget) =>
       listRepoIssues(token, repo, issues, ForgejoEpicIssue, budget),
     issue: (token, repo, number) =>

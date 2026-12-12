@@ -26,10 +26,12 @@ import {
   BoardNotFound,
   BoardRequestInvalid,
   CloseReadFailed,
+  describeForgejoError,
   PlanChanged,
   PlanNotFound,
 } from "./errors.ts"
-import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
+import { type AccessToken, ForgejoClient, type PageBudget } from "./forgejo/client.ts"
+import type { ForgejoRepo } from "./forgejo/schemas.ts"
 import {
   type PlanIssue,
   PlanStore,
@@ -44,8 +46,8 @@ import {
 // The sprint endpoints, as boards.ts is for boards: validation, membership, and one PlanStore
 // write, whose statement decides. They make no Forgejo read but the organization's and the user's
 // memberships, for a deletion the sprint's repositories and one issue of each, by which its answer
-// names the issues it returned, and for a close the open issues of the sprint's board, by which it
-// tells the finished issues.
+// names the issues it returned, and for a close the open issues of the sprint's board and each
+// issue of the sprint they leave out, by which it tells the finished issues.
 
 /** Whether `day`, which the request schema holds to `YYYY-MM-DD`, is a day of the calendar. */
 const isCalendarDay = (day: string) => {
@@ -204,18 +206,67 @@ export const deleteSprint = (token: AccessToken, login: string, request: SprintV
     } satisfies SprintDeleted
   })
 
+/** How many issues of the sprint a close reads at once (`confirmIssue`). */
+const CONFIRM_CONCURRENCY = 4
+
+const TOO_MANY_TO_CONFIRM = "Too many of the sprint's issues for Tabulo to read in one request"
+
+/**
+ * How Forgejo, read as the closer by the name of `repo` it listed, has `issue`, an issue of the
+ * sprint that the open listing left out: "finished" only when it answers the issue closed, an issue
+ * of that repository id and never a pull request; "open" when it answers it open; "unconfirmed"
+ * when it answers 404 or 403, or an issue of another repository, which then rolls over as an issue
+ * of a repository the closer cannot read does. Any other failure fails the close.
+ */
+const confirmIssue = (token: AccessToken, org: string, repo: ForgejoRepo, issue: PlanIssue) =>
+  ForgejoClient.use((forgejo) =>
+    forgejo.issue(token, { owner: org, name: repo.name }, issue.number),
+  ).pipe(
+    Effect.map((read) =>
+      read.repository.id !== issue.repoId || read.pull_request != null
+        ? ("unconfirmed" as const)
+        : read.state === "closed"
+          ? ("finished" as const)
+          : ("open" as const),
+    ),
+    Effect.catchTag(["ForgejoNotFound", "ForgejoForbidden"], () =>
+      Effect.succeed("unconfirmed" as const),
+    ),
+    Effect.catchTag(
+      ["ForgejoRequestFailed", "ForgejoUnreachable", "ForgejoDecodeFailed"],
+      (failure) =>
+        Effect.fail(
+          new CloseReadFailed({
+            repo: repo.name,
+            message: describeForgejoError(failure),
+            cutShort: false,
+          }),
+        ),
+    ),
+  )
+
 /**
  * Closes the active sprint at the version the member read. Reads the sprint's issues, then as the
- * closer the open issues of its board's repositories, then makes the one D1 write, whose statements
- * decide: an issue of a repository read to its end that the open listing does not hold is finished,
- * stays in the sprint's totals, and goes back to the backlog; every other issue rolls over to
- * `rollover`, a planned sprint of the same board, or to the backlog, one of a repository the
- * closer cannot read or the board no longer lists among them, since Tabulo cannot show it closed.
- * The sprint's issues are read before the listings, so an issue that joins the sprint after them
- * rolls over. A repository whose listing fails or is cut short answers CloseReadFailed and changes
- * nothing. The answer names each issue it moved of a repository the closer read, with its plan.
+ * closer the open issues of its board's repositories, then each issue of the sprint of a repository
+ * read to its end that the open listing does not hold, then makes the one D1 write, whose
+ * statements decide. A listing only nominates: one whose pages shift as someone closes an issue
+ * meanwhile can leave out an open one. So an issue is finished only when its own read answers it
+ * closed (`confirmIssue`); it then stays in the sprint's totals and goes back to the backlog. Every
+ * other issue rolls over to `rollover`, a planned sprint of the same board, or to the backlog, one
+ * of a repository the closer cannot read or the board no longer lists among them, since Tabulo
+ * cannot show it closed, and one its read cannot confirm. The sprint's issues are read before the
+ * listings, so an issue that joins the sprint after them rolls over. The listings' pages and the
+ * issue reads come from `pool`; a repository whose listing fails or is cut short, an issue read that
+ * fails, and issue reads past the pool answer CloseReadFailed and change nothing. The answer names
+ * each issue it moved of a repository the closer read, with its plan, but one its read could not
+ * confirm.
  */
-export const closeSprint = (token: AccessToken, login: string, request: CloseSprintRequest) =>
+export const closeSprint = (
+  token: AccessToken,
+  login: string,
+  request: CloseSprintRequest,
+  pool: PageBudget,
+) =>
   Effect.gen(function* () {
     const org = yield* plannedBy(token, request)
     const current = named(request)
@@ -235,7 +286,7 @@ export const closeSprint = (token: AccessToken, login: string, request: CloseSpr
     }
     const held = yield* store.sprintIssues(org, [sprint.id])
     const { board, listed } = yield* readBoardRecord(token, org, sprint.board)
-    const results = yield* readBoardRepos(token, org, board.repos, null, listed)
+    const results = yield* readBoardRepos(token, org, board.repos, null, listed, pool)
     const failed = results.find((result) => result._tag === "Failed")
     if (failed !== undefined) {
       return yield* new CloseReadFailed({
@@ -252,11 +303,37 @@ export const closeSprint = (token: AccessToken, login: string, request: CloseSpr
         issues.map((issue) => planKey(planIssueOf(issue))),
       ),
     )
-    const finished = held.filter((issue) => loaded.has(issue.repoId) && !open.has(planKey(issue)))
+    const missing = held.flatMap((issue) => {
+      const read = loaded.get(issue.repoId)
+      return read !== undefined && !open.has(planKey(issue)) ? [{ issue, repo: read.repo }] : []
+    })
+    const unread = missing[pool.remaining]
+    if (unread !== undefined) {
+      return yield* new CloseReadFailed({
+        repo: unread.repo.name,
+        message: TOO_MANY_TO_CONFIRM,
+        cutShort: true,
+      })
+    }
+    pool.remaining -= missing.length
+    const confirmed = yield* Effect.forEach(
+      missing,
+      ({ issue, repo }) =>
+        Effect.map(confirmIssue(token, org, repo, issue), (outcome) => ({ issue, outcome })),
+      { concurrency: CONFIRM_CONCURRENCY },
+    )
+    const finished = confirmed.flatMap(({ issue, outcome }) =>
+      outcome === "finished" ? [issue] : [],
+    )
+    const unconfirmed = new Set(
+      confirmed.flatMap(({ issue, outcome }) =>
+        outcome === "unconfirmed" ? [planKey(issue)] : [],
+      ),
+    )
     const closed = yield* store.closeSprint(org, current, rollover, finished, login)
     const nameOf = ({ repoId, number, plan }: ReturnedIssue) => {
       const read = loaded.get(repoId)
-      return read === undefined
+      return read === undefined || unconfirmed.has(planKey({ repoId, number }))
         ? []
         : [{ key: cardKey(org, read.repo.name, number), repoId, number, plan: toCardPlan(plan) }]
     }

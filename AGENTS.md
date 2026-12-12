@@ -23,8 +23,7 @@ Do not run `npm run deploy` or `wrangler deploy` unless the maintainer asks.
 Tabulo uses Effect 4, TypeScript 7, Vite 8, vitest 4, and Tailwind CSS 4. Effect 4 changed
 services (`Context.Service`), Schema, and errors (`Schema.TaggedError`) relative to Effect 3.
 Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
-`node_modules/effect/AGENTS.md` before you use an API. Do not write from memory of an older
-major version.
+`node_modules/effect/AGENTS.md` before you use an API, not your memory of an older major version.
 
 ## Boundaries
 
@@ -103,15 +102,16 @@ major version.
   repositories as the user (`issueReadableRepos`: by id, in the organization, then one of its issues
   in the sprint by name, which must be of that id; at most `MAX_NAMED_REPOS`, those with most issues
   first), and answers each issue it returned to the backlog of a repository whose issues the user
-  can read, with its plan (`SprintDeleted`, `sprint-delete-1.sql`'s `RETURNING`). A close reads the
-  board's open issues as the user (`readBoardRepos`; a failed listing is `CloseReadFailed`): a held
-  issue of a loaded repository that the listing lacks is finished, and the answer names only loaded
-  repositories' issues (`CloseSprintResult.moved`); `sprint-close-refusal.sql` tells its refusals
-  apart. `BoardStore`'s delete refuses a board with a planned or active sprint (`BoardHasSprints`,
+  can read, with its plan (`SprintDeleted`, `sprint-delete-1.sql`'s `RETURNING`). A close lists the
+  board's open issues as the user (`readBoardRepos`); a held issue of a loaded repository missing
+  there is finished only when its own read answers it closed (`confirmIssue`), and rolls over
+  unnamed when that read cannot confirm it. Listings and issue reads share one `PAGE_BUDGET` pool;
+  a failure or overrun is `CloseReadFailed`. The answer names only loaded repositories' issues
+  (`CloseSprintResult.moved`); `sprint-close-refusal.sql` tells its refusals apart. `BoardStore`'s delete refuses a board with a planned or active sprint (`BoardHasSprints`,
   409 `board_has_sprints`); `deleteBoard` then deletes its closed sprints.
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
-  `readBoardRepos` in `src/worker/board-read.ts` makes a board's per-repository reads, so every
-  reader of a board treats renamed, unreadable, and failed repositories alike. A listing cut
+  `readBoardRepos` in `src/worker/board-read.ts` a board's per-repository reads, so every reader
+  of a board treats renamed, unreadable, and failed repositories alike. A listing cut
   short by the page budget fails its repository, since the client takes a read to list every
   issue it would show (`goneIssues`).
 - The writes that change the one order live in `src/worker/board-write.ts`. A move, new issue, or
@@ -129,7 +129,7 @@ major version.
   was (`was`), which Undo sends back. `createCard` finds its column's top before Forgejo creates the
   issue. The card edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) in
   `src/worker/board.ts` refuse archived repositories and let Forgejo decide the rest.
-- `src/shared/card-order.ts` owns the order rules that the server and the client share.
+- `src/shared/card-order.ts` owns the order rules the server and the client share.
   `compareCardOrder` sorts a board column and a plan's lists. `rankBetween` and `rankSuffix` build
   a rank. `optimisticRank` ranks a drop on the client as `placementRank` ranks it on the server.
 - `sprintWindowStart` in `src/worker/board.ts` is the one rule for how far back a plan lists its
@@ -246,9 +246,9 @@ major version.
   `boardDeletes` in `board-sync.ts` share one mutation scope per organization (`placeScope`,
   whatever the spelling of its name), so the writes reach the server one at a time in the order
   made. `orgQueue` reads from the mutation cache the settings saves and sprint writes on their way,
-  and the moves, new issues, placements, estimates, and sprint deletions and closes, of which the
-  cache keeps each one that ended, and how, until no write of the organization is pending
-  (`KEPT_WRITES`), however long a write waits; `syncBoardsWithWrites` then lets them go. Undo and
+  and the moves, new issues, placements, estimates, and sprint deletions and closes, each kept with
+  how it ended until no write of the organization is pending (`KEPT_WRITES`), however long a write
+  waits; `syncBoardsWithWrites` then lets them go. Undo and
   its Retry start only once no write is pending (`undoWhenSaved`). After a move that Forgejo applied
   in part, a placement, estimate, or sprint write that may have been saved (`failedRequestAs`,
   `readAgainUnlessNotSaved`), or a saved deletion or close whose answer leaves out an issue a cache
@@ -256,7 +256,7 @@ major version.
   `READS_AT_ONCE` at a time, each cached board and plan that a page shows, that a write on its way
   was made on, or that lists an issue the write may have changed. A read that fails leaves its board
   or plan as it was. The others read themselves when a page shows them.
-- `src/client/board/move-notices.ts` owns what the board says about a move that is saved or not, and
+- `src/client/board/move-notices.ts` owns what the board says of a saved or failed move;
   `card-notices.tsx` shows it as a toast.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
   the titles typed, by board and column (`composerTitles`), which also take once a title a tab kept
@@ -269,12 +269,11 @@ major version.
   `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
   column, the chosen and remembered repository, and the create mutation.
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
-  contents: the notices, the empty and missing states, the options menu, `useNow`, and
-  `useOnline`. `BoardSwitcher` takes the view its links open, so switching boards stays on the
-  page.
+  contents: notices, empty and missing states, the options menu, `useNow`, and `useOnline`.
+  `BoardSwitcher` takes the view its links open, so switching boards stays on the page.
 - `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. The board may show a held
-  board, so writes build from the projection (`orgViews`). Only a move's `fromColumn` comes from
-  the shown board, so the server refuses a move made on a stale layout.
+  board, so writes build from the projection (`orgViews`), but a move's `fromColumn`, from the
+  shown board, so the server refuses a move made on a stale layout.
 - `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, because the
   cards' context must wrap every column. Each kind's collisions, keyboard moves, announcements,
   drag-over, drop, and overlay are its entry in a `Record<DragKind, DragBehaviour>`. While a card
@@ -324,7 +323,7 @@ major version.
   shows, the fields of an add that failed, which the board's next add dialog starts from, and the
   notices of writes whose answer was lost, each gone once a read shows it saved (`savedAsRead`,
   `settledAsRead`, `addedAs`, `known`, `addsAgain`), a deletion or close by the board's history too.
-- The worker tsconfig includes the client's pure modules so tests can import them.
+- The worker tsconfig includes the client's pure modules for tests.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
   composes it with the status menu, the pickers, and previous and next; the dashboard's

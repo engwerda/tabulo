@@ -636,7 +636,13 @@ export const createApp = (dependencies: Dependencies) => {
   app.post("/api/sprints/update", jsonWrite(UpdateSprintRequest, updateSprint))
   app.post("/api/sprints/start", jsonWrite(SprintVersionRequest, startSprint))
   app.post("/api/sprints/delete", jsonWrite(SprintVersionRequest, deleteSprint))
-  app.post("/api/sprints/close", jsonWrite(CloseSprintRequest, closeSprint))
+  app.post("/api/sprints/close", (c) => {
+    // Outside the token's refresh, so a retry reads from the same pool.
+    const pool: PageBudget = { remaining: PAGE_BUDGET }
+    return jsonWrite(CloseSprintRequest, (token, login, request) =>
+      closeSprint(token, login, request, pool),
+    )(c)
+  })
   app.post("/api/notifications/read", jsonWrite(MarkNotificationReadRequest, markNotificationRead))
 
   return app

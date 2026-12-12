@@ -5,7 +5,7 @@ import {
   type ForgejoError,
   type ForgejoUnauthorized,
 } from "./errors.ts"
-import { type AccessToken, ForgejoClient, type Listing } from "./forgejo/client.ts"
+import { type AccessToken, ForgejoClient, type Listing, type PageBudget } from "./forgejo/client.ts"
 import type { ForgejoRepo, ForgejoRepoIssue } from "./forgejo/schemas.ts"
 
 // Each repository needs three Forgejo reads at once; Workers allow six open connections.
@@ -23,7 +23,7 @@ export type RepoIssues =
       readonly _tag: "Failed"
       readonly name: string
       readonly message: string
-      /** Whether it failed because a listing needs more than 100 pages. */
+      /** Whether it failed because a listing needs more than 100 pages, or more than `pool`. */
       readonly cutShort: boolean
     }
   | { readonly _tag: "Unreadable" }
@@ -81,7 +81,8 @@ const isIssueOf = (repo: ForgejoRepo, issue: ForgejoRepoIssue) =>
 /**
  * Reads each repository of a board as the user, in the order given. `closedSince` null reads
  * only open issues. `listed` is the organization's repository listing when the caller has read it
- * already; otherwise it is read only when a repository's own read leaves its access unknown.
+ * already; otherwise it is read only when a repository's own read leaves its access unknown. The
+ * listings' pages come from `pool` when given, besides the 100 each may take.
  */
 export const readBoardRepos = (
   token: AccessToken,
@@ -89,6 +90,7 @@ export const readBoardRepos = (
   repos: ReadonlyArray<string>,
   closedSince: string | null,
   listed?: ReadonlyArray<ForgejoRepo>,
+  pool?: PageBudget,
 ) =>
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
@@ -98,10 +100,10 @@ export const readBoardRepos = (
       return Effect.all(
         [
           forgejo.repo(token, ref),
-          forgejo.repoIssues(token, ref, { state: "open" }),
+          forgejo.repoIssues(token, ref, { state: "open" }, pool),
           closedSince === null
             ? Effect.succeed(NO_ISSUES)
-            : forgejo.repoIssues(token, ref, { state: "closed", updatedSince: closedSince }),
+            : forgejo.repoIssues(token, ref, { state: "closed", updatedSince: closedSince }, pool),
         ],
         { concurrency: "unbounded", mode: "result" },
       ).pipe(
