@@ -53,7 +53,6 @@ import {
   boardMove,
   type CreateWrite,
   type IssueMove,
-  type IssuePlacement,
   itemEstimate,
   type MoveOrigin,
   type MoveWrite,
@@ -73,7 +72,11 @@ import {
   type SprintWrite,
   writtenKey,
 } from "../src/client/board/writes.ts"
-import { type PlacementNotice, placementFailedNotice } from "../src/client/plan/place-notices.ts"
+import {
+  type PlacementNotice,
+  placementFailedNotice,
+  placementNotices,
+} from "../src/client/plan/place-notices.ts"
 import { type Placement, planQueryKey, settledAsRead } from "../src/client/plan/plan-view.ts"
 import {
   Board,
@@ -375,23 +378,14 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     return write
   }
 
-  // What each failed move's or placement's Retry makes again, as its page's notice offers it.
+  // What each failed move's Retry makes again, as its page's notice offers it.
   const moveRetries = new Map<MoveWrite, IssueMove>()
-  const placeRetries = new Map<PlaceWrite, IssuePlacement>()
-  // What each failed placement's notice says, as its page shows it, until the member places its
-  // issue again, which takes the notice back.
-  const placeNotices = new Map<PlaceWrite, PlacementNotice>()
-  // The member's last placement of each issue, by key, as the Plan page keeps it: Retry of a
-  // placement sends nothing once the member placed its issue again since.
-  const lastPlacements = new Map<string, PlaceWrite>()
-  /** Queues a placement as the Plan page does, which takes back the notices of its issue's. */
+  // What each failed placement's notice says, with the Retry it offers, kept as the Plan page keeps
+  // them (`placementNotices`): the member's next placement of the issue takes the notice back.
+  const placeNotices = placementNotices<PlacementNotice>(() => {})
+  /** Queues a placement as the Plan page does, which takes back the notice of its issue. */
   const placing = (write: PlaceWrite) => {
-    for (const earlier of [...placeNotices.keys(), ...placeRetries.keys()]) {
-      if (earlier.placement.key !== write.placement.key) continue
-      placeNotices.delete(earlier)
-      placeRetries.delete(earlier)
-    }
-    lastPlacements.set(write.placement.key, write)
+    placeNotices.close(write.placement.key)
     return enqueue(placements, write)
   }
   const reads = { board: fetchBoard, plan: fetchPlan }
@@ -403,7 +397,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   const placements = {
     ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult), reads),
-    onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
+    onSuccess: (result: PlanResult) => {
+      placeNotices.close(result.key)
+      storePlan(queryClient, org, result)
+    },
     // The notice the page shows and the Retry it offers, for no placement a later placement of
     // the same issue on its way decides.
     onError: (error: Error, write: PlaceWrite) => {
@@ -412,13 +409,15 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       const now = sprintNow(queryClient, org)
       const sprints = views().plans.get(write.board)?.sprints ?? []
       const notice = placementFailedNotice(placementOutcome({ write, error }, queue), sprints, now)
-      placeNotices.set(write, notice)
-      if (notice.retry !== undefined) placeRetries.set(write, notice.retry)
+      placeNotices.shown(write.placement.key, notice, write)
     },
   }
   const estimates = {
     ...pointsWrites(queryClient, org, sending("/api/plan/points", PlanResult), reads),
-    onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
+    onSuccess: (result: PlanResult) => {
+      placeNotices.close(result.key)
+      storePlan(queryClient, org, result)
+    },
   }
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
@@ -564,12 +563,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       const again = moveRetries.get(write)
       if (again !== undefined) return write.origin === "undo" ? undo(again) : send(again, "retry")
     } else if (write._tag === "Place") {
-      const again = placeRetries.get(write)
-      if (
-        again === undefined ||
-        lastPlacements.get(write.placement.key) !== write ||
-        retryWithheld(again, sprintNow(queryClient, org)) !== undefined
-      ) {
+      const again = placeNotices.retries(write)?.retry
+      if (again === undefined || retryWithheld(again, sprintNow(queryClient, org)) !== undefined) {
         return null
       }
       return placing(madePlacement(again, writesAhead(queryClient, org), "retry"))
@@ -733,7 +728,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     undo,
     retry,
     /** The notice the Plan page shows for a placement that failed; none for one it silenced. */
-    notice: (write: PlaceWrite) => placeNotices.get(write),
+    notice: (write: PlaceWrite) => placeNotices.retries(write),
     place,
     estimate,
     create,

@@ -212,7 +212,9 @@ major version.
   (`FINAL_REFUSALS`: `plan_changed`, `neighbour_moved`, `rank_tie`, `sprint_closed`, the board,
   repository, closed issue, or deleted sprint) or a drop beside a write not saved. A Retry rests on
   no write before it (`PlaceOrigin`), and sends nothing once the member placed its issue again,
-  whose placement also takes back the notice (`lastPlacements` in `PlanPage.tsx`). A placement keeps
+  whose placement also takes back the notice (`placementNotices` in
+  `src/client/plan/place-notices.ts`, which the Plan page and `test/org-client.ts` share, and which
+  lets go of a notice once it leaves the page: toasts run `onDismiss`). A placement keeps
   the member's last placement of its issue on its way when it was made (`earlier`), wherever the
   page showed the issue, so its notice also tells that one's failure, which `placedAgain` silences,
   whatever this one failed for, and no earlier one's. A placement that may have been saved says it

@@ -7,7 +7,12 @@ import {
   retryWithheld,
   type SprintNow,
 } from "../board/placement-outcome.ts"
-import { type IssuePlacement, NeighbourNotSaved, notSavedBeside } from "../board/writes.ts"
+import {
+  type IssuePlacement,
+  NeighbourNotSaved,
+  notSavedBeside,
+  type PlaceWrite,
+} from "../board/writes.ts"
 import { sentence } from "../format.ts"
 import { listName } from "./plan-view.ts"
 
@@ -272,3 +277,38 @@ export const retryWithheldNotice = (
   },
   detail: WITHHELD[withheld],
 })
+
+/**
+ * The notices about the member's placements that show, one per issue, by card key, each with the
+ * failed placement its Retry sends again, if any. The member's next placement of the issue decides
+ * where it ends, so it closes the issue's notice, whose Retry would name the list the issue was in
+ * before (`close`), as a saved placement of it does; a newer notice of the issue takes the place of
+ * the one before (`shown`), and a notice that leaves the page, dismissed or timed out, lets go of
+ * what it held (`gone`). A Retry sends only while its notice shows (`retries`). The Plan page and
+ * the tests' client both keep their notices so.
+ */
+export const placementNotices = <N>(dismiss: (notice: N) => void) => {
+  const live = new Map<string, { readonly notice: N; readonly failed?: PlaceWrite }>()
+  const close = (key: string) => {
+    const shown = live.get(key)
+    live.delete(key)
+    if (shown !== undefined) dismiss(shown.notice)
+  }
+  return {
+    /** Shows `notice` about the issue `key`, which tells of `failed`'s failure when given. */
+    shown: (key: string, notice: N, failed?: PlaceWrite) => {
+      close(key)
+      live.set(key, failed === undefined ? { notice } : { notice, failed })
+    },
+    close,
+    /** `notice` left the page. */
+    gone: (key: string, notice: N) => {
+      if (live.get(key)?.notice === notice) live.delete(key)
+    },
+    /** The notice that tells of `failed`'s failure while it shows, whose Retry may send. */
+    retries: (failed: PlaceWrite) => {
+      const shown = live.get(failed.placement.key)
+      return shown?.failed === failed ? shown.notice : undefined
+    },
+  }
+}

@@ -15,6 +15,8 @@ export type ToastInput = {
    * earlier one, so an older Undo cannot act on a state that a later change replaced.
    */
   readonly key?: string
+  /** Runs once the toast leaves, however it does: dismissed, timed out, replaced, or cleared. */
+  readonly onDismiss?: () => void
 }
 
 type Toast = ToastInput & { readonly id: number }
@@ -48,14 +50,26 @@ const TONE_ICON: Record<Tone, ReactNode> = {
 
 export const ToastProvider = ({ children }: { children: ReactNode }) => {
   const [toasts, setToasts] = useState<ReadonlyArray<Toast>>([])
+  // The toasts that show, kept beside the state so that each that leaves runs its onDismiss once.
+  const showing = useRef<ReadonlyArray<Toast>>([])
   const nextId = useRef(0)
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>())
 
-  const dismiss = useCallback((id: number) => {
-    clearTimeout(timers.current.get(id))
-    timers.current.delete(id)
-    setToasts((current) => current.filter((toast) => toast.id !== id))
+  const showOnly = useCallback((next: ReadonlyArray<Toast>) => {
+    const left = showing.current.filter((toast) => !next.includes(toast))
+    showing.current = next
+    setToasts(next)
+    for (const toast of left) {
+      clearTimeout(timers.current.get(toast.id))
+      timers.current.delete(toast.id)
+      toast.onDismiss?.()
+    }
   }, [])
+
+  const dismiss = useCallback(
+    (id: number) => showOnly(showing.current.filter((toast) => toast.id !== id)),
+    [showOnly],
+  )
 
   const schedule = useCallback(
     (id: number, tone: Tone) => {
@@ -71,21 +85,19 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
     (input: ToastInput) => {
       nextId.current += 1
       const id = nextId.current
-      setToasts((current) => [
-        ...current.filter((toast) => input.key === undefined || toast.key !== input.key).slice(-1),
+      showOnly([
+        ...showing.current
+          .filter((toast) => input.key === undefined || toast.key !== input.key)
+          .slice(-1),
         { ...input, id },
       ])
       schedule(id, input.tone)
       return () => dismiss(id)
     },
-    [schedule, dismiss],
+    [schedule, dismiss, showOnly],
   )
 
-  const clear = useCallback(() => {
-    for (const timer of timers.current.values()) clearTimeout(timer)
-    timers.current.clear()
-    setToasts([])
-  }, [])
+  const clear = useCallback(() => showOnly([]), [showOnly])
 
   return (
     <ClearContext.Provider value={clear}>

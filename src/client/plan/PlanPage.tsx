@@ -73,7 +73,7 @@ import { RepoPaletteProvider } from "../ui/repo-palette.tsx"
 import { type ToastInput, useToast } from "../ui/toast.tsx"
 import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections } from "./PlanSections.tsx"
-import { placementFailedNotice, retryWithheldNotice } from "./place-notices.ts"
+import { placementFailedNotice, placementNotices, retryWithheldNotice } from "./place-notices.ts"
 import {
   type BacklogEnd,
   type EstimateNews,
@@ -104,18 +104,12 @@ const REFRESH_MS = 60_000
 const LANDED_MS = 1600
 
 /**
- * Notices that a placement failed, by card key, which names the organization and the issue. A
- * later placement of the issue takes its notice back as the member makes it, on whichever board's
- * plan it was made, so the notices outlive the page that showed them.
+ * The notices that a placement failed, by card key, which names the organization and the issue
+ * (`placementNotices`): a later placement of the issue takes its notice and Retry back as the member
+ * makes it, on whichever board's plan it was made, so the notices outlive the page that showed them,
+ * and each lets go of what it holds once it leaves. Each is what dismisses its toast.
  */
-const failedNotices = new Map<string, () => void>()
-
-/**
- * The member's last placement of each issue, by card key. A failed placement's Retry sends nothing
- * once the member placed its issue again since: that placement, on its way or saved, decides where
- * the issue ends, and Retry would name the list the issue was in before it.
- */
-const lastPlacements = new Map<string, PlaceWrite>()
+const failedNotices = placementNotices<{ dismiss: () => void }>((notice) => notice.dismiss())
 
 /**
  * What dismisses the notice of each failed estimate, by card key. A later estimate of the issue
@@ -311,8 +305,12 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   // Issues whose placement or move the server has not confirmed yet, for example while offline.
   const saving = new Set(queued.map(writtenKey))
 
-  const placeFailed = (item: Pick<PlanItem, "key">, notice: ToastInput) =>
-    failedNotices.set(item.key, toast(notice))
+  /** Shows `notice` about `item`'s placement, which tells of `failed`'s failure when given. */
+  const placeFailed = (item: Pick<PlanItem, "key">, notice: ToastInput, failed?: PlaceWrite) => {
+    const shown = { dismiss: () => {} }
+    shown.dismiss = toast({ ...notice, onDismiss: () => failedNotices.gone(item.key, shown) })
+    failedNotices.shown(item.key, shown, failed)
+  }
 
   const didNotMove = (
     item: Pick<PlanItem, "key" | "repo" | "number">,
@@ -338,8 +336,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // must land last.
     ...placeWrites(queryClient, org, placeIssue, { board: fetchBoard, plan: fetchPlan }),
     onSuccess: (result, { shown, placement }) => {
-      failedNotices.get(placement.key)?.()
-      failedNotices.delete(placement.key)
+      failedNotices.close(placement.key)
       // Every plan and board of the organization shares the one order.
       storePlan(queryClient, org, result)
       if (shown.plan !== null) return
@@ -365,12 +362,16 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         shownPlan()?.sprints ?? [],
         sprintNow(queryClient, org),
       )
-      placeFailed(write.shown, {
-        ...moveToast({ ...notice, key: aboutIssue(write.shown) }),
-        ...(retry === undefined
-          ? {}
-          : { action: { label: "Retry", run: () => retryPlacementNow(retry, write) } }),
-      })
+      placeFailed(
+        write.shown,
+        {
+          ...moveToast({ ...notice, key: aboutIssue(write.shown) }),
+          ...(retry === undefined
+            ? {}
+            : { action: { label: "Retry", run: () => retryPlacementNow(retry, write) } }),
+        },
+        write,
+      )
     },
   })
 
@@ -500,18 +501,17 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     }
     const write = madePlacement(made, writesAhead(queryClient, org), origin)
     // This placement decides where the issue ends, so an earlier one's notice goes with its Retry.
-    failedNotices.get(made.placement.key)?.()
-    failedNotices.delete(made.placement.key)
-    lastPlacements.set(made.placement.key, write)
+    failedNotices.close(made.placement.key)
     place.mutate(write)
   }
 
   /**
-   * Retry of the failed placement `failed`, which sends nothing once the member placed its issue
-   * again since (`lastPlacements`), or once a sprint it names is gone or going.
+   * Retry of the failed placement `failed`, which sends nothing once its notice is gone, as when the
+   * member placed its issue again since (`failedNotices`), or once a sprint it names is gone or
+   * going.
    */
   const retryPlacementNow = (retry: IssuePlacement, failed: PlaceWrite) => {
-    if (lastPlacements.get(failed.placement.key) !== failed) return
+    if (failedNotices.retries(failed) === undefined) return
     const withheld = retryWithheld(retry, sprintNow(queryClient, org))
     if (withheld !== undefined) {
       placeFailed(retry.shown, {

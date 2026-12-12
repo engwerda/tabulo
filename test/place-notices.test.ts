@@ -13,7 +13,11 @@ import {
   type SprintDelete,
   sentPlacement,
 } from "../src/client/board/writes.ts"
-import { placementFailedNotice, retryWithheldNotice } from "../src/client/plan/place-notices.ts"
+import {
+  placementFailedNotice,
+  placementNotices,
+  retryWithheldNotice,
+} from "../src/client/plan/place-notices.ts"
 import {
   type InList,
   MAX_FROM_LISTS,
@@ -1066,5 +1070,50 @@ describe("placementFailedNotice", () => {
       "Its move to Sprint 1 was not saved: It was placed next to api#3, which could not be saved.",
     )
     expect(notice(beside).detail).toBe("It was placed next to api#3, which could not be saved.")
+  })
+})
+
+describe("placementNotices", () => {
+  const notices = () => {
+    const dismissed: Array<string> = []
+    return { dismissed, shown: placementNotices<string>((notice) => dismissed.push(notice)) }
+  }
+
+  it("takes back an issue's notice and its Retry once the member places the issue again", () => {
+    const { dismissed, shown } = notices()
+    const failed = placing(null, 1)
+    shown.shown(KEY, "failed", failed)
+
+    expect(shown.retries(failed)).toBe("failed")
+    shown.close(KEY)
+
+    expect(dismissed).toEqual(["failed"])
+    expect(shown.retries(failed)).toBeUndefined()
+  })
+
+  it("shows one notice per issue, and lets go of one that left the page", () => {
+    const { dismissed, shown } = notices()
+    const first = placing(null, 1)
+    const second = placing(null, 2)
+    shown.shown(KEY, "first", first)
+    shown.shown(KEY, "second", second)
+
+    expect(dismissed).toEqual(["first"])
+    expect([shown.retries(first), shown.retries(second)]).toEqual([undefined, "second"])
+    // The first notice's own leaving changes nothing of the second's.
+    shown.gone(KEY, "first")
+    expect(shown.retries(second)).toBe("second")
+    shown.gone(KEY, "second")
+    expect(shown.retries(second)).toBeUndefined()
+    shown.close(KEY)
+    expect(dismissed).toEqual(["first"])
+  })
+
+  it("closes a notice that offers no Retry too", () => {
+    const { dismissed, shown } = notices()
+    shown.shown(KEY, "did not move")
+    shown.close(KEY)
+
+    expect(dismissed).toEqual(["did not move"])
   })
 })
