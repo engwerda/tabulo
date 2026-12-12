@@ -660,3 +660,40 @@ describe("the card panel's sprint and estimate", () => {
     })
   })
 })
+
+describe("a placement out of another board's sprint", () => {
+  it("says the server's refusal of a full sprint, with Retry, and never that the sprint it leaves ended", async () => {
+    const { post, call, cookies } = await session()
+    const a = await start(post, await addSprint(post, { name: "A" }))
+    await placeIn(post, "api", 1, a.id)
+    const made = await post("/api/boards", { org: "acme", name: "Other", repos: ["api"] })
+    const { board: other } = (await made.json()) as { board: { id: string } }
+    const target = await addSprint(post, { board: other.id, name: "Target" })
+    // Target holds 200 issues of api, numbered from 1001, which nothing lists.
+    await env.DB.batch(
+      Array.from({ length: 200 }, (_, index) =>
+        env.DB.prepare(
+          "INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by) VALUES ('acme', ?1, ?2, ?3, ?4, 0, 'ada')",
+        ).bind(PLAN_REPO_IDS.api, 1001 + index, `z${index}`, target.id),
+      ),
+    )
+    // A session that has read only Other, whose plan lists the issue but not sprint A.
+    const client = orgClient(call, cookies.ada)
+    await client.readPlan(other.id)
+    const write = client.place(other.id, {
+      key: "acme/api#1",
+      toSprint: target.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    expect(write.from).toEqual([{ sprint: a.id, listChanges: 1 }])
+
+    const settled = await client.step()
+    expect(settled.status === "rejected" && settled.reason).toMatchObject({ code: "sprint_full" })
+    const told = client.notice(write)
+    expect(told?.detail).toBe(
+      "Target is full: a sprint holds at most 200 issues. Move an issue out of Target, then Retry.",
+    )
+    expect(told?.retry).toMatchObject({ from: [{ sprint: a.id, listChanges: 1 }] })
+    expect(client.retry(write)).not.toBeNull()
+  })
+})

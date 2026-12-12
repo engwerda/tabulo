@@ -797,12 +797,14 @@ a Retry when the issue is in none of the lists it names, as once someone else mo
 the server refused with `plan_changed` offers no Retry, since it would be refused again, and neither
 does one refused because an issue it was dropped beside moved or shares its place, or for its board,
 repository, closed issue, or closed or deleted sprint. One refused because its sprint is full offers
-Retry. A Retry into or out of a sprint that the plans no longer list, as once someone deleted or
-closed it, or that a deletion or close of the member's on its way removes, is not offered, and the
-notice says which: "The sprint was deleted or closed meanwhile, so Retry would change nothing.",
-"The sprint is being deleted, so Retry would change nothing.", or "The sprint is being closed, so
-Retry would change nothing." When the sprint goes after the notice showed, Retry sends nothing and
-says so.
+Retry. A Retry into or out of a sprint known to have ended, which the page listed when the member
+made the placement and no plan lists now, as once someone deleted or closed it, or that a deletion
+or close of the member's on its way removes, is not offered, and the notice says which: "The sprint
+was deleted or closed meanwhile, so Retry would change nothing.", "The sprint is being deleted, so
+Retry would change nothing.", or "The sprint is being closed, so Retry would change nothing." A
+sprint the page never listed, as another board's, is not known to have ended: the notice says the
+server's refusal, and the server decides a Retry. When the sprint goes after the notice showed,
+Retry sends nothing and says so.
 
 A sprint's header names it, says whether it is active or planned, and gives its days, such as Dec 11
 – 24, with the years only when they are not all this year's, and its days left, such as 13 days
