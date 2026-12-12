@@ -1086,7 +1086,7 @@ plan is in the backlog at 0. No write deletes a plan, so a count never starts ag
 counts how many times the plan was written: every write of it adds one, a new plan starts at 1, and
 an issue without a plan is at 0, so of two answers about an issue's plan the one of the higher
 revision is newer. `repoId` and `number` name the issue by its repository's Forgejo id, which a
-rename keeps, beside its `key`. No epic exists yet, so every `epic` is null. An item is a board
+rename keeps, beside its `key`. `epic` has the title the same read found. An item is a board
 card: its `plan`, or null for a New issue. `columns` holds every column in the board's order, hidden
 ones included. `sprints` holds the board's active sprint first, then its planned sprints by first
 day. `items` holds the open issues of the board's repositories that the user can read, and those of

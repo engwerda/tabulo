@@ -407,8 +407,9 @@ export class PlanStore extends Context.Service<
   {
     /**
      * The plans of the given issues, by `planKey`; issues without a plan are absent. One
-     * read-plans statement per repository and per 98 issues, all in one batch, then one row per
-     * distinct sprint the plans name. A plan whose sprint closed answers `sprint: null`.
+     * read-plans statement per repository and per 98 issues, which reads each plan's epic title
+     * too, all in one batch, then one row per distinct sprint the plans name. A plan whose sprint
+     * closed answers `sprint: null`.
      */
     readonly plansOf: (
       org: string,
