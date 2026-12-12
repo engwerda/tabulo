@@ -750,11 +750,15 @@ describe("the board's sprint bar", () => {
     await placeIn(post, "web", 9, planned.id)
     const sprint = await start(post, planned)
     const client = orgClient(call, cookies.ada)
-    const partial = "0 of 0 issues done among the issues this board could read"
 
     forgejo.repo("acme", "web").failIssueListing = true
     await client.readBoard("default")
-    expect(barOf(client)).toMatchObject({ complete: false, empty: false, progress: partial })
+    expect(barOf(client)).toEqual({
+      share: null,
+      progress: "Progress unknown: some repositories did not load",
+      complete: false,
+      empty: false,
+    })
 
     forgejo.repo("acme", "web").failIssueListing = false
     await client.readBoard("default")
@@ -765,7 +769,12 @@ describe("the board's sprint bar", () => {
     })
 
     client.saveSettings("default", { hidden: [] })
-    expect(barOf(client)).toMatchObject({ complete: false, empty: false, progress: partial })
+    expect(barOf(client)).toEqual({
+      share: null,
+      progress: "Progress unknown: some cards have not loaded yet",
+      complete: false,
+      empty: false,
+    })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     await client.readBoard("default")
     expect(barOf(client)).toMatchObject({
@@ -780,6 +789,23 @@ describe("the board's sprint bar", () => {
     )
     await client.readBoard("default")
     expect(barOf(client)).toMatchObject({ complete: true, empty: true })
+  })
+
+  it("counts the sprint's cards that loaded while a repository failed, and says so", async () => {
+    const { post, forgejo, call, cookies } = await session()
+    const planned = await addSprint(post, { startsOn: "2026-11-02", endsOn: "2026-11-15" })
+    await placeIn(post, "api", 1, planned.id)
+    await placeIn(post, "web", 9, planned.id)
+    await start(post, planned)
+    const client = orgClient(call, cookies.ada)
+    forgejo.repo("acme", "web").failIssueListing = true
+    await client.readBoard("default")
+    expect(barOf(client)).toEqual({
+      share: 0,
+      progress: "0 of 1 issue done among the cards that loaded",
+      complete: false,
+      empty: false,
+    })
   })
 
   it("judges the columns and the bar by the board as shown, a failure of a newer plan read included, in either order", async () => {

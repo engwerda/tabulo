@@ -50,21 +50,23 @@ export const BoardSprint = ({
         <span className={`text-xs whitespace-nowrap ${muted}`}>{daysLeftLabel(sprint, today)}</span>
       </div>
       <div className="flex min-w-0 items-center gap-2">
-        <div
-          role="progressbar"
-          aria-label={`${sprint.name} progress`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(share * 100)}
-          aria-valuetext={progress}
-          className="h-1.5 w-24 overflow-hidden rounded-full bg-zinc-200/70 sm:w-32 dark:bg-zinc-800"
-        >
+        {share !== null && (
           <div
-            className="h-full rounded-full bg-chart-positive transition-[width] duration-300"
-            style={{ width: `${Math.round(share * 100)}%` }}
-          />
-        </div>
-        <span className={`text-xs whitespace-nowrap tabular-nums ${muted}`}>{progress}</span>
+            role="progressbar"
+            aria-label={`${sprint.name} progress`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(share * 100)}
+            aria-valuetext={progress}
+            className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-zinc-200/70 sm:w-32 dark:bg-zinc-800"
+          >
+            <div
+              className="h-full rounded-full bg-chart-positive transition-[width] duration-300"
+              style={{ width: `${Math.round(share * 100)}%` }}
+            />
+          </div>
+        )}
+        <span className={`min-w-0 text-xs tabular-nums ${muted}`}>{progress}</span>
       </div>
       <Segmented
         label="Issues to show"

@@ -350,9 +350,10 @@ the board.
   Back goes back to the other; Clear keeps the choice. While a repository's read failed or was cut
   short, in the board's read or a newer read of its plan, a column the board shows has not
   loaded, or the closed listings did not reach back to the sprint's first day, or 90 days when it
-  began earlier, as after it started while the board read, the bar says it counts the issues the
-  board could read, and neither the board nor a column says the sprint has no issues. Once the board read
-  them all and the sprint has no issues on it, a notice links to the Plan page and offers to show
+  began earlier, as after it started while the board read, the bar counts the sprint's cards that
+  loaded and says so, or, with none of them, says its progress is unknown and why, and neither the
+  board nor a column says the sprint has no issues. Once the board read them all and the sprint has
+  no issues on it, a notice links to the Plan page and offers to show
   all issues, and an empty column says "No sprint issues". A card shows its estimate as a quiet badge. A new issue made from the board while
   it shows the sprint joins the sprint, which its composer says: it sends the sprint the board
   showed when the member made it, and shows in that sprint until the server answers while the
