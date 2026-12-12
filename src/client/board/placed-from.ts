@@ -5,7 +5,7 @@ import {
   MAX_FROM_LISTS,
   sameList,
 } from "../../shared/api.ts"
-import type { PlaceWrite, SprintDelete } from "./writes.ts"
+import { endingLists, type PlaceWrite, type SprintEnd } from "./writes.ts"
 
 // Where a placement says its issue is: every list, with its count of list changes, that the
 // member's own writes can have left the issue in, which the server compares.
@@ -14,7 +14,7 @@ import type { PlaceWrite, SprintDelete } from "./writes.ts"
  * How a write of the member's that may move an issue to another list ended for that issue, as far
  * as the client can tell: saved, with the list and count the server answered the issue in (`list`);
  * not saved, as a refusal below 500 says; or unknown, which may have moved it, as a saved deletion
- * of a sprint whose answer does not name the issue (`endedAs`).
+ * or close of a sprint whose answer does not name the issue (`endedAs`).
  */
 export type Ended =
   | { readonly _tag: "saved"; readonly list: InList }
@@ -34,16 +34,17 @@ const withLists = (lists: ReadonlyArray<InList>, more: ReadonlyArray<InList>) =>
  * newest read had the issue in when the member made it (`from`), as the member's writes on their
  * way then (`before`) left it, by how each `ended` for the issue.
  *
- * - A write that was saved answered where the issue was then: a placement its plan, a deletion of a
- *   sprint each issue it named among those it returned. That is newer than the read unless the read
- *   counts more list changes, which it then made after that save.
+ * - A write that was saved answered where the issue was then: a placement its plan, a deletion or
+ *   close of a sprint each issue it named among those it moved. That is newer than the read unless
+ *   the read counts more list changes, which it then made after that save.
  * - A write that was not saved changed nothing.
  * - A placement that may have been saved moved the issue from each list its request named, which
  *   are at most `MAX_FROM_LISTS` of them (`namedLists`), or left it.
  * - A deletion that may have been saved, or that was saved and does not name the issue, returned it
  *   from that sprint to the backlog, one list change later, or left it: an answer names only the
- *   issues the member can read that the server checked, so it may leave out one it moved. When
- *   another member moved the issue to the backlog at that count first, the server takes the
+ *   issues the member can read that the server checked, so it may leave out one it moved. A close
+ *   moved it to its rollover or, when Forgejo had it closed, the backlog (`endingLists`). When
+ *   another member moved the issue to that list at that count first, the server takes the
  *   placement from there, which is the same-count coincidence the spec accepts.
  *
  * So it names every list the member's own writes can have left the issue in, and the server
@@ -56,7 +57,7 @@ const withLists = (lists: ReadonlyArray<InList>, more: ReadonlyArray<InList>) =>
  */
 export const placedFrom = (
   write: PlaceWrite,
-  ended: (earlier: PlaceWrite | SprintDelete, issue: IssueIdentity) => Ended,
+  ended: (earlier: PlaceWrite | SprintEnd, issue: IssueIdentity) => Ended,
   known: Map<PlaceWrite, ReadonlyArray<InList>> = new Map(),
 ): ReadonlyArray<InList> => {
   const worked = known.get(write)
@@ -79,9 +80,12 @@ export const placedFrom = (
       )
       continue
     }
+    const to = endingLists(earlier)
     lists = withLists(
       lists,
-      lists.filter((each) => each.sprint === earlier.sprint).map((each) => listMoved(each, null)),
+      lists
+        .filter((each) => each.sprint === earlier.sprint)
+        .flatMap((each) => to.map((sprint) => listMoved(each, sprint))),
     )
   }
   known.set(write, lists)

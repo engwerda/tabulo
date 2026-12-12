@@ -1,34 +1,40 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState } from "react"
-import type { Sprint } from "../../shared/api.ts"
+import type { CloseSprintResult, Sprint, SprintDeleted } from "../../shared/api.ts"
 import {
+  closeSprint,
   createSprint,
   deleteSprint,
   failedRequestAs,
   fetchBoard,
   fetchPlan,
+  fetchSprints,
   startSprint,
   updateSprint,
 } from "../api.ts"
-import { sprintWrites, storeSprint, storeSprintDeleted } from "../board/board-sync.ts"
+import { sprintWrites, storeSprint, storeSprintEnded } from "../board/board-sync.ts"
 import {
   type BoardChange,
-  isSprintDelete,
+  endsSprint,
   madeSprint,
   type SprintCreate,
+  type SprintEnded,
   type SprintFields,
   type SprintWrite,
 } from "../board/writes.ts"
 import { useToast } from "../ui/toast.tsx"
+import { CloseSprintDialog } from "./CloseSprintDialog.tsx"
 import { sectionHeadingId } from "./PlanSection.tsx"
 import {
   addsAgain,
+  historyQueryKey,
   listedForAnotherAdd,
   nextSprintDraft,
   type PlanLists,
   planQueryKey,
   type ShownPlan,
   settledAsRead,
+  sprintClosedNotice,
   sprintDeletedNotice,
   sprintFailedNotice,
   sprintIssues,
@@ -57,6 +63,12 @@ import {
 const sprintNames = new WeakMap<SprintWrite, string>()
 
 /**
+ * The name a close's notice calls the list its unfinished issues went to, as the page showed it
+ * when the member closed the sprint.
+ */
+const rolloverNames = new WeakMap<SprintWrite, string>()
+
+/**
  * By board, the member's last add that failed on its way (`unconfirmedAdd`), whose name and days
  * the next add dialog of the board starts from until the member adds a sprint or cancels, or a read
  * of the board's plan shows the add saved (`settledAsRead`).
@@ -83,9 +95,19 @@ const unconfirmedNotices = new Map<
  */
 const savedAdds = new Map<string, ReadonlySet<number>>()
 
-/** Whether `sprints`, those of a read of the board's plan, show `write` saved, which takes them. */
-const settles = (key: string, error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) => {
-  const taken = settledAsRead(error, write, sprints, savedAdds.get(key) ?? new Set())
+/**
+ * Whether `sprints`, those of a read of the board's plan, show `write` saved, which takes them;
+ * `closed`, the board's closed sprints as its history was read since, tells a close from a
+ * deletion.
+ */
+const settles = (
+  key: string,
+  error: Error,
+  write: SprintWrite,
+  sprints: ReadonlyArray<Sprint>,
+  closed: ReadonlyArray<Sprint>,
+) => {
+  const taken = settledAsRead(error, write, sprints, savedAdds.get(key) ?? new Set(), closed)
   if (taken === undefined) return false
   savedAdds.set(key, taken)
   return true
@@ -143,10 +165,13 @@ export type SprintPage = {
 
 /**
  * The sprint writes of the plan of `board`: the add and edit dialogs, the confirmations of a
- * deletion and of a start before the sprint's first day, and the writes they send, in the
- * organization's one queue, with the notices that say how each went. Focus stays on the sprint's
- * menu after a start or a save, or the New sprint button after an add, and goes to the list below a
- * deleted sprint. `dialogs` renders the open dialog each time the page renders.
+ * deletion and of a start before the sprint's first day, the close dialog, and the writes they
+ * send, in the organization's one queue, with the notices that say how each went. Focus stays on
+ * the sprint's menu after a start or a save, or the New sprint button after an add, goes to the
+ * list below a deleted sprint, and to the list a closed sprint's unfinished issues went to. A
+ * deletion or close whose answer was lost is saved once the plan no longer lists the sprint and the
+ * board's history lists it closed or not. `dialogs` renders the open dialog each time the page
+ * renders.
  */
 export const useSprintWrites = (
   org: string,
@@ -162,13 +187,23 @@ export const useSprintWrites = (
   const toast = useToast()
   const { read, plan, lists, changing, today, offlineNotice } = page
   const focusFallback = useFocusFallback()
+  const history = useQuery({
+    queryKey: historyQueryKey(org, board),
+    queryFn: () => fetchSprints(org, board),
+  })
+  const closed = history.data?.closed
 
   // Each read of the plan says whether a sprint write whose answer was lost was saved.
   useEffect(() => {
     if (read === undefined) return
     const key = addKey(org, board)
     const waiting = unconfirmedNotices.get(key) ?? []
-    const saved = waiting.filter(({ write, error }) => settles(key, error, write, read.sprints))
+    const saved = waiting.filter(({ write, error }) =>
+      // A plan lists no closed sprint, and only a read of the history since tells a close.
+      endsSprint(write) && closed === undefined
+        ? false
+        : settles(key, error, write, read.sprints, closed ?? []),
+    )
     for (const { dismiss } of saved) dismiss()
     if (saved.length > 0) {
       unconfirmedNotices.set(
@@ -179,7 +214,7 @@ export const useSprintWrites = (
     // The draft is the add of one of those notices.
     const added = unconfirmedAdds.get(key)
     if (saved.some(({ write }) => write === added)) unconfirmedAdds.delete(key)
-  }, [read, org, board])
+  }, [read, closed, org, board])
 
   const sprintWrite = useMutation({
     // In the one queue with the organization's other writes, so a placement made after a sprint
@@ -187,16 +222,32 @@ export const useSprintWrites = (
     ...sprintWrites(
       queryClient,
       org,
-      { create: createSprint, update: updateSprint, start: startSprint, delete: deleteSprint },
+      {
+        create: createSprint,
+        update: updateSprint,
+        start: startSprint,
+        delete: deleteSprint,
+        close: closeSprint,
+      },
       { board: fetchBoard, plan: fetchPlan },
     ),
     onSuccess: (saved, write) => {
-      if ("returned" in saved) {
-        storeSprintDeleted(queryClient, org, write.sprint, saved)
-        if (isSprintDelete(write))
-          toast(sprintDeletedNotice(write, sprintNames.get(write) ?? "", saved))
+      if (endsSprint(write)) {
+        storeSprintEnded(queryClient, org, write, saved as SprintEnded)
+        const name = sprintNames.get(write) ?? ""
+        toast(
+          write._tag === "SprintClose"
+            ? sprintClosedNotice(
+                write,
+                name,
+                rolloverNames.get(write) ?? "",
+                saved as CloseSprintResult,
+              )
+            : sprintDeletedNotice(write, name, saved as SprintDeleted),
+        )
         return
       }
+      saved = saved as Sprint
       storeSprint(queryClient, org, saved)
       if (write._tag === "SprintCreate") {
         const key = addKey(write.org, write.board)
@@ -204,26 +255,56 @@ export const useSprintWrites = (
       }
     },
     // The page shows the sprint as the plan has it again, as the write leaves the queue.
-    onError: (error, write) => {
+    onError: async (error, write) => {
       const name = sprintNames.get(write) ?? ""
+      const key = addKey(write.org, write.board)
+      /** What the page says once a deletion or close whose answer was lost shows saved. */
+      const ended = () => {
+        if (!endsSprint(write)) return
+        // Its answer was lost, so it names no issue it moved: the read shows where they are.
+        storeSprintEnded(queryClient, org, write, undefined)
+        toast(
+          write._tag === "SprintClose"
+            ? sprintClosedNotice(write, name, rolloverNames.get(write) ?? "", undefined)
+            : sprintDeletedNotice(write, name, undefined),
+        )
+      }
+      // A plan lists no closed sprint, so whether a deletion or close whose answer was lost was
+      // saved takes a read of the board's history made since; until one comes, it waits.
+      const closedNow =
+        endsSprint(write) && failedRequestAs(error) === "unknown"
+          ? await queryClient
+              .fetchQuery({
+                queryKey: historyQueryKey(write.org, write.board),
+                queryFn: () => fetchSprints(write.org, write.board),
+                staleTime: 0,
+              })
+              .then(
+                (history) => history.closed,
+                () => undefined,
+              )
+          : []
       // The plan read itself again before the write ended, and may show it saved, which then
-      // needs no notice but a deletion's.
+      // needs no notice but a deletion's or a close's.
       const read = queryClient.getQueryData<ShownPlan>(planQueryKey(write.org, write.board))
       if (
         read !== undefined &&
-        settles(addKey(write.org, write.board), error, write, read.sprints)
+        closedNow !== undefined &&
+        settles(key, error, write, read.sprints, closedNow)
       ) {
-        if (!isSprintDelete(write)) return
-        // Its answer was lost, so it names no issue it returned: the read shows where they are.
-        storeSprintDeleted(queryClient, org, write.sprint, { returned: [] })
-        toast(sprintDeletedNotice(write, name, undefined))
+        ended()
         return
       }
-      const key = addKey(write.org, write.board)
       const another =
         read !== undefined &&
         listedForAnotherAdd(write, read.sprints, savedAdds.get(key) ?? new Set())
-      const dismiss = toast(sprintFailedNotice(error, write, name, another))
+      const notice = toast(sprintFailedNotice(error, write, name, another))
+      const dismiss = endsSprint(write)
+        ? () => {
+            notice()
+            ended()
+          }
+        : notice
       const add = unconfirmedAdd(error, write)
       if (add !== undefined) unconfirmedAdds.set(addKey(add.org, add.board), add)
       if (failedRequestAs(error) === "unknown") {
@@ -246,6 +327,7 @@ export const useSprintWrites = (
 
   const [sprintDialog, setSprintDialog] = useState<SprintDialogMode | null>(null)
   const [deleting, setDeleting] = useState<Sprint | null>(null)
+  const [closingSprint, setClosingSprint] = useState<Sprint | null>(null)
   const [starting, setStarting] = useState<{ sprint: Sprint; startsOn: string } | null>(null)
   const start = (sprint: Sprint) => {
     focusFallback([sprintMenuId(sprint.id)])
@@ -268,6 +350,7 @@ export const useSprintWrites = (
       if (startsOn === undefined) start(sprint)
       else setStarting({ sprint, startsOn })
     },
+    close: setClosingSprint,
     remove: setDeleting,
   }
   const saveSprint = (fields: SprintFields) => {
@@ -348,6 +431,44 @@ export const useSprintWrites = (
           onClose={() => setDeleting(null)}
         />
       )}
+      {closingSprint !== null &&
+        lists !== undefined &&
+        lists.active?.sprint.id === closingSprint.id &&
+        lists.active.sprint.version === closingSprint.version && (
+          <CloseSprintDialog
+            closing={lists.active}
+            planned={lists.planned}
+            today={today}
+            onCloseSprint={(rollover) => {
+              const order = sprintLists(lists).map((each) => each.sprint.id)
+              const below = order[order.indexOf(closingSprint.id) + 1]
+              focusFallback([
+                ...(rollover === null ? [] : [sectionHeadingId(sprintListId(rollover))]),
+                ...(below === undefined ? [] : [sectionHeadingId(sprintListId(below))]),
+                sectionHeadingId("backlog"),
+                NEW_SPRINT_BUTTON,
+                OPEN_BOARD_LINK,
+              ])
+              const write: SprintWrite = {
+                _tag: "SprintClose",
+                org,
+                board: closingSprint.board,
+                sprint: closingSprint.id,
+                version: closingSprint.version,
+                rollover,
+              }
+              rolloverNames.set(
+                write,
+                rollover === null
+                  ? "the backlog"
+                  : (lists.planned.find((each) => each.sprint.id === rollover)?.sprint.name ??
+                      "the next sprint"),
+              )
+              sendSprint(write, closingSprint.name)
+            }}
+            onClose={() => setClosingSprint(null)}
+          />
+        )}
       {starting !== null && (
         <SprintStartDialog
           sprint={starting.sprint}

@@ -40,7 +40,7 @@ import {
   storePlan,
   storeSavedBoard,
   storeSprint,
-  storeSprintDeleted,
+  storeSprintEnded,
   syncBoardsWithWrites,
   undoWhenSaved,
   writesAhead,
@@ -58,6 +58,7 @@ import { identityOf } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type CreateWrite,
+  endsSprint,
   type IssueMove,
   itemEstimate,
   type MoveOrigin,
@@ -76,6 +77,7 @@ import {
   planPlacement,
   retryMove,
   type SprintCreate,
+  type SprintEnded,
   type SprintFields,
   type SprintWrite,
   writtenKey,
@@ -96,6 +98,7 @@ import {
 } from "../src/client/plan/plan-view.ts"
 import {
   Board,
+  CloseSprintResult,
   CreateCardResult,
   type DeleteBoardRequest,
   MoveCardResult,
@@ -473,6 +476,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     update: async (request) => (await sending("/api/sprints/update", SprintResult)(request)).sprint,
     start: async (request) => (await sending("/api/sprints/start", SprintResult)(request)).sprint,
     delete: sending("/api/sprints/delete", SprintDeleted),
+    close: sending("/api/sprints/close", CloseSprintResult),
   }
   /**
    * By board, the ids of the sprints the member's adds were saved as, as the Plan page keeps them:
@@ -481,11 +485,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const savedAdds = new Map<string, ReadonlySet<number>>()
   const sprints = {
     ...sprintWrites(queryClient, org, sprintSends, reads),
-    onSuccess: (sprint: Sprint | SprintDeleted, write: SprintWrite) => {
-      if ("returned" in sprint) {
-        storeSprintDeleted(queryClient, org, write.sprint, sprint)
+    onSuccess: (sprint: Sprint | SprintEnded, write: SprintWrite) => {
+      if (endsSprint(write)) {
+        storeSprintEnded(queryClient, org, write, sprint as SprintEnded)
         return
       }
+      sprint = sprint as Sprint
       storeSprint(queryClient, org, sprint)
       if (write._tag === "SprintCreate") {
         savedAdds.set(write.board, new Set([...(savedAdds.get(write.board) ?? []), sprint.id]))
@@ -496,8 +501,19 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * Whether a read's `sprints` show a sprint write that failed saved, as the Plan page judges it
    * (`settledAsRead`): an add it shows saved takes the sprint it was saved as.
    */
-  const settles = (error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) => {
-    const taken = settledAsRead(error, write, sprints, savedAdds.get(write.board) ?? new Set())
+  const settles = (
+    error: Error,
+    write: SprintWrite,
+    sprints: ReadonlyArray<Sprint>,
+    closed: ReadonlyArray<Sprint> = [],
+  ) => {
+    const taken = settledAsRead(
+      error,
+      write,
+      sprints,
+      savedAdds.get(write.board) ?? new Set(),
+      closed,
+    )
     if (taken === undefined) return false
     savedAdds.set(write.board, taken)
     return true
@@ -686,12 +702,13 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
 
   /**
    * A change of the sprint `id` as the plan of `board` shows it now, at the version it shows: a
-   * rename or redate with `fields`, otherwise a start or a delete.
+   * rename or redate with `fields`, a close that rolls its unfinished issues over to `rollover`,
+   * otherwise a start or a delete.
    */
   const changeSprint = (
     board: string,
     id: number,
-    change: "SprintStart" | "SprintDelete" | SprintFields,
+    change: "SprintStart" | "SprintDelete" | { readonly rollover: number | null } | SprintFields,
   ): SprintWrite => {
     const shown = views()
       .plans.get(board)
@@ -704,7 +721,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
         ? { ...named, _tag: change }
         : change === "SprintDelete"
           ? { ...named, _tag: change }
-          : { ...named, _tag: "SprintUpdate", fields: change },
+          : "rollover" in change
+            ? { ...named, _tag: "SprintClose", rollover: change.rollover }
+            : { ...named, _tag: "SprintUpdate", fields: change },
     )
   }
 

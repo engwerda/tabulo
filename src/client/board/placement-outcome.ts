@@ -66,7 +66,7 @@ export type PlacementOutcome = FailedPlacement & {
  */
 export const placementOutcome = (
   { write, error }: FailedPlacement,
-  queue: Pick<OrgQueue, "created" | "answers" | "failed" | "deletions">,
+  queue: Pick<OrgQueue, "created" | "answers" | "failed" | "endings">,
 ): PlacementOutcome => {
   const earlierError = write.earlier === undefined ? undefined : queue.failed.get(write.earlier)
   const earlier =
@@ -98,16 +98,16 @@ export const placementOutcome = (
 }
 
 /**
- * A sprint as the client holds it now: listed by a cached read of a plan, being deleted by a
- * deletion of the member's on its way, or gone, as once someone deleted it or the server saved the
- * member's deletion of it.
+ * A sprint as the client holds it now: listed by a cached read of a plan, being deleted or closed
+ * by a write of the member's on its way, or gone, as once someone deleted or closed it or the server
+ * saved the member's deletion or close of it.
  */
-export type SprintNow = "listed" | "deleting" | "gone"
+export type SprintNow = "listed" | "deleting" | "closing" | "gone"
 
 /**
  * Why Retry of `retry` is withheld, if it is: it would go into a sprint the plans no longer list,
  * or out of none but such sprints, which the server would refuse; `now` says what became of each.
- * A sprint being deleted decides only when no sprint it names is gone.
+ * A sprint being deleted or closed decides only when no sprint it names is gone.
  */
 export const retryWithheld = (
   retry: IssuePlacement,
@@ -119,5 +119,7 @@ export const retryWithheld = (
   const out = states(retry.from.map((each) => each.sprint))
   const withheld = into[0] !== "listed" ? into : out.every((state) => state !== "listed") ? out : []
   if (withheld.length === 0) return undefined
-  return withheld.includes("gone") ? "gone" : "deleting"
+  return withheld.includes("gone")
+    ? "gone"
+    : (withheld.find((state) => state !== "listed") ?? "deleting")
 }

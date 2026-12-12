@@ -1,6 +1,7 @@
 import {
   type BacklogPlace,
   type CardPlan,
+  type CloseSprintResult,
   type IdentityKey,
   identityKey,
   listMoved,
@@ -30,7 +31,13 @@ import {
   type ShownCard,
   withAnswers,
 } from "../board/board-view.ts"
-import type { SprintCreate, SprintDelete, SprintFields, SprintWrite } from "../board/writes.ts"
+import type {
+  SprintClose,
+  SprintCreate,
+  SprintDelete,
+  SprintFields,
+  SprintWrite,
+} from "../board/writes.ts"
 import { sentence } from "../format.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
@@ -43,6 +50,14 @@ export const everyPlanQueryKey = (org: string) => [...everyBoardQueryKey(org), "
 
 export const planQueryKey = (org: string, board: string) =>
   [...everyPlanQueryKey(org), board] as const
+
+/**
+ * A board's sprint history (`BoardSprintList`), outside the board key: no write shows on it, so the
+ * board writes' sync leaves it alone, and a saved deletion or close reads it again
+ * (`storeSprintEnded`).
+ */
+export const historyQueryKey = (org: string, board: string) =>
+  ["sprint-history", org, board] as const
 
 /** The mutation key of an organization's placements, which are board writes. */
 export const placeMutationKey = (org: string) => [...boardWriteKey(org), "place"] as const
@@ -886,13 +901,16 @@ export const addedAs = (
  * (`failedRequestAs`) shows that the server saved it: it lists a sprint the add was saved as
  * (`addedAs`, beside the sprints the member's other adds were saved as, `taken`), the started one
  * active, the changed one with the change's name and days at a later version than the change named,
- * or no longer the deleted one.
+ * or no longer the deleted or closed one. A plan lists no closed sprint, so the board's history
+ * (`closed`, its closed sprints as read since) tells them apart: a closed sprint was not deleted,
+ * and only one it lists was closed.
  */
 export const savedAsRead = (
   error: Error,
   write: SprintWrite,
   sprints: ReadonlyArray<Sprint>,
   taken: ReadonlySet<number>,
+  closed: ReadonlyArray<Pick<Sprint, "id">> = [],
 ) => {
   if (failedRequestAs(error) !== "unknown") return false
   if (write._tag === "SprintCreate") return addedAs(sprints, write, taken) !== undefined
@@ -903,7 +921,9 @@ export const savedAsRead = (
     case "SprintUpdate":
       return read !== undefined && read.version > write.version && hasFields(read, write.fields)
     case "SprintDelete":
-      return read === undefined
+      return read === undefined && !closed.some((sprint) => sprint.id === write.sprint)
+    case "SprintClose":
+      return read === undefined && closed.some((sprint) => sprint.id === write.sprint)
   }
 }
 
@@ -918,8 +938,9 @@ export const settledAsRead = (
   write: SprintWrite,
   sprints: ReadonlyArray<Sprint>,
   taken: ReadonlySet<number>,
+  closed: ReadonlyArray<Pick<Sprint, "id">> = [],
 ): ReadonlySet<number> | undefined => {
-  if (!savedAsRead(error, write, sprints, taken)) return undefined
+  if (!savedAsRead(error, write, sprints, taken, closed)) return undefined
   const sprint = write._tag === "SprintCreate" ? addedAs(sprints, write, taken) : undefined
   return sprint === undefined ? taken : new Set([...taken, sprint.id])
 }
@@ -964,6 +985,38 @@ export const sprintDeletedNotice = (
   key: `sprint:${write.sprint}`,
 })
 
+/** `count` of `thing`, with the plural for any count but one. */
+const counted = (count: number, thing: string) => `${count} ${thing}${count === 1 ? "" : "s"}`
+
+/**
+ * What the plan says once a sprint's close is saved, naming the sprint and the list its unfinished
+ * issues went to (`rolloverName`) as the page showed them when the member closed it: how many
+ * issues rolled over, and what it finished, which History keeps. One whose answer was lost says only
+ * that the sprint closed, since the page cannot tell what it moved.
+ */
+export const sprintClosedNotice = (
+  write: SprintClose,
+  name: string,
+  rolloverName: string,
+  answer: CloseSprintResult | undefined,
+) => {
+  const detail =
+    answer === undefined
+      ? undefined
+      : [
+          answer.rolledOver === 0
+            ? "No unfinished issue was left."
+            : `${counted(answer.rolledOver, "unfinished issue")} moved to ${rolloverName}.`,
+          `It finished ${counted(answer.kept, "issue")} for ${pointsLabel(answer.sprint.done?.points ?? 0)}, which History keeps.`,
+        ].join(" ")
+  return {
+    tone: "success" as const,
+    title: `Closed ${name}`,
+    ...(detail === undefined ? {} : { detail }),
+    key: `sprint:${write.sprint}`,
+  }
+}
+
 /**
  * The add `write` was, when its failure says nothing of how it went (`failedRequestAs`), as offline
  * or on an error of 500 and above: the server may have saved it and lost its answer, so the page
@@ -983,6 +1036,8 @@ const sprintVerb = (write: SprintWrite) => {
       return { doing: "start", done: "started" }
     case "SprintDelete":
       return { doing: "delete", done: "deleted" }
+    case "SprintClose":
+      return { doing: "close", done: "closed" }
   }
 }
 
@@ -1030,7 +1085,9 @@ export const sprintFailedNotice = (
         : code === "plan_changed"
           ? write._tag === "SprintStart"
             ? "Another sprint of the board started, or someone changed this one, meanwhile. The plan shows it as it is now."
-            : "Someone changed it meanwhile. The plan shows it as it is now."
+            : write._tag === "SprintClose"
+              ? "Someone changed it, or the sprint its issues were to roll over to, meanwhile. The plan shows them as they are now."
+              : "Someone changed it meanwhile. The plan shows it as it is now."
           : sentence(error.message)
   return { tone: "warning", title: `Could not ${doing} ${name}`, detail, key }
 }
@@ -1041,4 +1098,49 @@ const UNCONFIRMED_SPRINT: Record<SprintWrite["_tag"], string> = {
   SprintUpdate: "The plan shows the sprint as it is once it reloads.",
   SprintStart: "The plan shows whether it started once it reloads.",
   SprintDelete: "If it was, the plan no longer shows it once it reloads.",
+  SprintClose: "If it was, the plan no longer shows it, and History lists it, once they reload.",
+}
+
+/**
+ * What closing the active sprint of `list` does, as the page shows it: its listed issues Forgejo
+ * has closed are finished, count in its totals with their points, and return to the backlog; its
+ * listed open issues roll over. Those the plan leaves out (`unlisted`, null when the page cannot
+ * count them) go by what the server reads of them. The server decides by its own read.
+ */
+export const closePreview = (list: SprintList) => {
+  const { issues, points } = sprintProgress(list.items)
+  return {
+    finished: issues.done,
+    points: points.done,
+    unfinished: issues.total - issues.done,
+    unlisted: list.unlisted,
+  }
+}
+
+/**
+ * Whether the planned sprint `into` may lack room for the issues a close of `closing` rolls over:
+ * the issues it holds and those that roll over as the page counts them, the ones the plan leaves
+ * out of the closing sprint among them, pass the most a sprint holds. The server decides, and
+ * refuses a close that would pass it (400 `sprint_full`); the page only warns, since an issue the
+ * plan leaves out may be finished.
+ */
+export const rolloverMayOverflow = (into: SprintList, closing: SprintList) =>
+  into.unlisted !== null &&
+  into.items.length + into.unlisted + closePreview(closing).unfinished + (closing.unlisted ?? 0) >
+    MAX_SPRINT_ISSUES
+
+/**
+ * The sprints of a board's history oldest first, by first day, each with the points it finished,
+ * and their mean: none and null without a closed sprint.
+ */
+export const velocity = (closed: ReadonlyArray<Sprint>) => {
+  const sprints = closed
+    .flatMap((sprint) =>
+      sprint.done === null
+        ? []
+        : [{ ...sprint, points: sprint.done.points, issues: sprint.done.issues }],
+    )
+    .sort((a, b) => a.startsOn.localeCompare(b.startsOn) || a.id - b.id)
+  const total = sprints.reduce((sum, sprint) => sum + sprint.points, 0)
+  return { sprints, mean: sprints.length === 0 ? null : total / sprints.length }
 }

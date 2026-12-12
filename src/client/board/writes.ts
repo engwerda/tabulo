@@ -1,11 +1,13 @@
 import {
   type BacklogPlace,
   type BoardCard,
+  type CloseSprintResult,
   type CreateCardRequest,
   type InList,
   type IssueIdentity,
   type MoveCardRequest,
   type MoveCardResult,
+  type MovedIssue,
   type MovePlace,
   type PlaceIssueRequest,
   type PlanItem,
@@ -72,10 +74,10 @@ export type OrgQueue = {
   /** What the server answered each saved write it still keeps (`KEPT_WRITES`). */
   readonly answers: ReadonlyMap<OrgWrite, SavedAnswer>
   /**
-   * How each deletion of a sprint that ended, and that the client still keeps, ended: the server's
-   * answer, which names the issues it returned to the backlog, once it saved it, or why it did not.
+   * How each deletion or close of a sprint that ended, and that the client still keeps, ended: the
+   * server's answer, which names the issues it moved, once it saved it, or why it did not.
    */
-  readonly deletions: ReadonlyMap<SprintDelete, Error | SprintDeleted>
+  readonly endings: ReadonlyMap<SprintEnd, Error | SprintEnded>
 }
 
 /** The server's answer to a saved write: the card of a move or new issue, or an issue's plan. */
@@ -448,11 +450,11 @@ export type PlaceWrite = {
   readonly from: ReadonlyArray<InList>
   /**
    * The member's writes on their way when they made it that may move its issue to another list, in
-   * the order made: their placements of the issue, and their deletions of sprints. The page showed
-   * the issue as it took them to end; the placement names the lists they left it in as they did end
-   * (`placedFrom`). None for a Retry, which names the lists the failed placement named.
+   * the order made: their placements of the issue, and their deletions and closes of sprints. The
+   * page showed the issue as it took them to end; the placement names the lists they left it in as
+   * they did end (`placedFrom`). None for a Retry, which names the lists the failed placement named.
    */
-  readonly before: ReadonlyArray<PlaceWrite | SprintDelete>
+  readonly before: ReadonlyArray<PlaceWrite | SprintEnd>
   /**
    * The organization's writes on their way when the member made it that put the issues it was
    * placed beside on the plan, by opening them, and at the rank the page showed them (`PlacedBy`),
@@ -543,25 +545,22 @@ export const pickerEnd = (
 
 /**
  * The member's writes among `ahead` that may move `issue` to another list, in the order made: their
- * placements of it (`sameIssue`), and their deletions of sprints, each of which the member made
- * after the first `after` writes on their way.
+ * placements of it (`sameIssue`), and their deletions and closes of sprints, each of which the
+ * member made after the first `after` writes on their way.
  */
-const listChanges = (
-  ahead: Ahead,
-  issue: IssueIdentity,
-): ReadonlyArray<PlaceWrite | SprintDelete> => {
-  const deletionsAfter = (count: number) =>
+const listChanges = (ahead: Ahead, issue: IssueIdentity): ReadonlyArray<PlaceWrite | SprintEnd> => {
+  const endingsAfter = (count: number) =>
     ahead.changing.flatMap((change) =>
-      change._tag === "Sprint" && change.after === count && isSprintDelete(change.write)
+      change._tag === "Sprint" && change.after === count && endsSprint(change.write)
         ? [change.write]
         : [],
     )
   return [
     ...ahead.writes.flatMap((write, index) => [
-      ...deletionsAfter(index),
+      ...endingsAfter(index),
       ...(write._tag === "Place" && sameIssue(write.shown, issue) ? [write] : []),
     ]),
-    ...deletionsAfter(ahead.writes.length),
+    ...endingsAfter(ahead.writes.length),
   ]
 }
 
@@ -604,7 +603,7 @@ const NOT_SAVED: Ended = { _tag: "notSaved" }
 const UNKNOWN: Ended = { _tag: "unknown" }
 
 /**
- * Whether a failed placement or deletion surely changed nothing: never sent (`NeighbourNotSaved`),
+ * Whether a failed placement, deletion, or close surely changed nothing: never sent (`NeighbourNotSaved`),
  * or refused below 500 (`failedRequestAs`). Any other failure may follow a saved write. The one
  * rule for a failed write's end (`endedAs`), its notice, and its Retry (`placementOutcome`).
  */
@@ -612,19 +611,19 @@ export const changedNothing = (error: Error) =>
   error instanceof NeighbourNotSaved || failedRequestAs(error) === "notSaved"
 
 /**
- * How the member's write `earlier`, a placement or a deletion of a sprint, ended for `issue` as
- * `queue` has it. A saved placement answered the issue's plan, and a saved deletion each issue it
- * returned to the backlog that the member can read and the server checked within its budget, by
- * its identity (`sameIssue`). So a saved deletion may have moved an issue it does not name, as one
+ * How the member's write `earlier`, a placement or a deletion or close of a sprint, ended for
+ * `issue` as `queue` has it. A saved placement answered the issue's plan, and a saved deletion or
+ * close each issue it moved that the member can read and the server checked, by its identity
+ * (`sameIssue`). So a saved deletion or close may have moved an issue it does not name, as one
  * added to the sprint after the server's reads, one the member could read only since, or one of a
- * repository past the budget: its end for that issue is unknown, as a deletion's that may have been
- * saved. A deletion the server refused because someone else deleted the sprint moved nothing. A
- * write the client keeps no end of may have been saved, and so may one that failed any other way
- * than `changedNothing` says.
+ * repository past the deletion's budget or off the close's board: its end for that issue is
+ * unknown, as one's that may have been saved. A deletion or close the server refused because
+ * someone else changed the sprint moved nothing. A write the client keeps no end of may have been
+ * saved, and so may one that failed any other way than `changedNothing` says.
  */
 export const endedAs =
-  ({ answers, failed, deletions }: Pick<OrgQueue, "answers" | "failed" | "deletions">) =>
-  (earlier: PlaceWrite | SprintDelete, issue: IssueIdentity): Ended => {
+  ({ answers, failed, endings }: Pick<OrgQueue, "answers" | "failed" | "endings">) =>
+  (earlier: PlaceWrite | SprintEnd, issue: IssueIdentity): Ended => {
     if (earlier._tag === "Place") {
       const answer = answers.get(earlier)
       if (answer !== undefined) {
@@ -633,11 +632,11 @@ export const endedAs =
       const error = failed.get(earlier)
       return error !== undefined && changedNothing(error) ? NOT_SAVED : UNKNOWN
     }
-    const ended = deletions.get(earlier)
+    const ended = endings.get(earlier)
     if (ended === undefined) return UNKNOWN
     if (!(ended instanceof Error)) {
-      const returned = ended.returned.find((each) => sameIssue(each, issue))
-      return returned === undefined ? UNKNOWN : { _tag: "saved", list: planList(returned.plan) }
+      const moved = movedBy(ended).find((each) => sameIssue(each, issue))
+      return moved === undefined ? UNKNOWN : { _tag: "saved", list: planList(moved.plan) }
     }
     return changedNothing(ended) ? NOT_SAVED : UNKNOWN
   }
@@ -660,7 +659,7 @@ export const savedPlacement = (
  */
 export const sentPlacement = (
   write: PlaceWrite,
-  queue: Pick<OrgQueue, "created" | "answers" | "failed" | "deletions">,
+  queue: Pick<OrgQueue, "created" | "answers" | "failed" | "endings">,
 ): PlaceIssueRequest => {
   const { placement, shown } = savedPlacement(write, queue.created)
   return {
@@ -695,7 +694,8 @@ export const retryMove = (
 export type SprintFields = Pick<Sprint, "name" | "startsOn" | "endsOn">
 
 /**
- * A write of a sprint on its way to the server: an add, a rename or redate, a start, or a delete.
+ * A write of a sprint on its way to the server: an add, a rename or redate, a start, a delete, or a
+ * close.
  * Each names the board of the sprint, whose plan shows it, and a change names the version the
  * member saw, which the server compares: the page makes no write of a sprint while another of it
  * is on its way (`sprintSaving`), so the version is the one the server last answered. A new sprint
@@ -739,6 +739,15 @@ export type SprintWrite =
       readonly sprint: number
       readonly version: number
     }
+  | {
+      readonly _tag: "SprintClose"
+      readonly org: string
+      readonly board: string
+      readonly sprint: number
+      readonly version: number
+      /** The planned sprint of the board its unfinished issues roll over to, or null: the backlog. */
+      readonly rollover: number | null
+    }
 
 /** An add of a sprint on its way. */
 export type SprintCreate = SprintWrite & { readonly _tag: "SprintCreate" }
@@ -748,6 +757,33 @@ export type SprintDelete = SprintWrite & { readonly _tag: "SprintDelete" }
 
 export const isSprintDelete = (write: SprintWrite): write is SprintDelete =>
   write._tag === "SprintDelete"
+
+/**
+ * A close of the active sprint on its way: its unfinished issues roll over to `rollover`, and its
+ * finished ones return to the backlog.
+ */
+export type SprintClose = SprintWrite & { readonly _tag: "SprintClose" }
+
+/** A write that ends a sprint and moves its issues: a deletion or a close. */
+export type SprintEnd = SprintDelete | SprintClose
+
+export const endsSprint = (write: SprintWrite): write is SprintEnd =>
+  write._tag === "SprintDelete" || write._tag === "SprintClose"
+
+/** The server's answer to a saved deletion or close. */
+export type SprintEnded = SprintDeleted | CloseSprintResult
+
+/** The issues a saved deletion or close names among those it moved, each with its plan. */
+export const movedBy = (answer: SprintEnded): ReadonlyArray<MovedIssue> =>
+  "returned" in answer ? answer.returned : answer.moved
+
+/**
+ * The lists an issue in the sprint `ended` ends leaves for: the backlog, and for a close with a
+ * rollover also that sprint, since the server tells a finished issue from an unfinished one by its
+ * read of Forgejo.
+ */
+export const endingLists = (ended: SprintEnd): ReadonlyArray<number | null> =>
+  ended._tag === "SprintClose" && ended.rollover !== null ? [ended.rollover, null] : [null]
 
 let lastNewSprint = 0
 

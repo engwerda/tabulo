@@ -5,9 +5,12 @@ import {
   AddCommentResult,
   Board,
   BoardList,
+  BoardSprintList,
   CardDetail,
   CardPullRequests,
   CardUpdateResult,
+  type CloseSprintRequest,
+  CloseSprintResult,
   type CreateBoardRequest,
   type CreateCardRequest,
   CreateCardResult,
@@ -93,6 +96,8 @@ const decodePlan = Schema.decodeUnknownPromise(Plan)
 const decodePlanResult = Schema.decodeUnknownPromise(PlanResult)
 const decodeSprintResult = Schema.decodeUnknownPromise(SprintResult)
 const decodeSprintDeleted = Schema.decodeUnknownPromise(SprintDeleted)
+const decodeCloseSprintResult = Schema.decodeUnknownPromise(CloseSprintResult)
+const decodeBoardSprintList = Schema.decodeUnknownPromise(BoardSprintList)
 
 const requestJson = async (path: string, init?: RequestInit): Promise<unknown> => {
   const response = await fetch(path, {
@@ -268,6 +273,13 @@ export const startSprint = async (request: SprintVersionRequest): Promise<Sprint
 
 export const deleteSprint = async (request: SprintVersionRequest): Promise<SprintDeleted> =>
   decodeSprintDeleted(await postJson("/api/sprints/delete", request))
+
+export const closeSprint = async (request: CloseSprintRequest): Promise<CloseSprintResult> =>
+  decodeCloseSprintResult(await postJson("/api/sprints/close", request))
+
+/** A board's open sprints and its latest closed ones with their totals. */
+export const fetchSprints = async (org: string, board: string): Promise<BoardSprintList> =>
+  decodeBoardSprintList(await requestJson(`/api/sprints?${new URLSearchParams({ org, board })}`))
 
 export const fetchEpics = async (org: string, repos: ReadonlyArray<string>): Promise<Epics> =>
   decodeEpics(

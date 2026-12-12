@@ -661,8 +661,9 @@ export const listMoved = (from: InList, toSprint: number | null): InList =>
  * The most stays a placement names. Each write of the member's before it whose end the client
  * cannot tell, a placement of its issue or a deletion of a sprint, adds at most one stay for each
  * count of list changes among those named so far, and one count more. So k of them, with nothing
- * else changing the counts, name at most 1 + k(k+1)/2 stays, and 128 holds k = 15. Past that the
- * request names those with the most list changes.
+ * else changing the counts, name at most 1 + k(k+1)/2 stays, and 128 holds k = 15. A close of a
+ * sprint with a rollover adds two for each count, the rollover's and the backlog's, so fewer of
+ * them fill it. Past that the request names those with the most list changes.
  */
 export const MAX_FROM_LISTS = 128
 

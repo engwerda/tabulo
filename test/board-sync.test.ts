@@ -10,7 +10,7 @@ import {
   storeBoardCard,
   storeComment,
   storePlan,
-  storeSprintDeleted,
+  storeSprintEnded,
   syncBoardsWithWrites,
   undoWhenSaved,
 } from "../src/client/board/board-sync.ts"
@@ -356,11 +356,17 @@ describe("a confirmed write of the one order", () => {
     const plan = { sprint: 4, points: null, epic: null, listChanges: 1, revision: 1 }
 
     storePlan(queryClient, "acme", { ...answer, plan: { ...plan, rank: "a0V" } })
-    storeSprintDeleted(queryClient, "acme", 4, {
-      returned: [
-        { ...answer, plan: { ...plan, rank: "a0W", sprint: null, listChanges: 2, revision: 2 } },
-      ],
-    })
+    const deletion = { org: "acme", board: "default", sprint: 4, version: 1 }
+    storeSprintEnded(
+      queryClient,
+      "acme",
+      { _tag: "SprintDelete", ...deletion },
+      {
+        returned: [
+          { ...answer, plan: { ...plan, rank: "a0W", sprint: null, listChanges: 2, revision: 2 } },
+        ],
+      },
+    )
 
     expect(
       queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards[0]?.plan,
@@ -791,7 +797,7 @@ describe("what a write sends", () => {
     expectTypeOf(sentMove).parameters.toEqualTypeOf<[MoveWrite, ReadonlyMap<string, string>]>()
     expectTypeOf(sentCreate).parameters.toEqualTypeOf<[CreateWrite]>()
     expectTypeOf(sentPlacement).parameters.toEqualTypeOf<
-      [PlaceWrite, Pick<OrgQueue, "created" | "answers" | "failed" | "deletions">]
+      [PlaceWrite, Pick<OrgQueue, "created" | "answers" | "failed" | "endings">]
     >()
     expectTypeOf(sentEstimate).parameters.toEqualTypeOf<[PointsWrite]>()
   })

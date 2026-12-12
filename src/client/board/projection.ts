@@ -52,7 +52,7 @@ import {
   type PointsWrite,
   refusal,
   type SeenCard,
-  type SprintDelete,
+  type SprintEnd,
   type SprintWrite,
   withSavedKeys,
 } from "./writes.ts"
@@ -441,19 +441,19 @@ type Projecting = {
   /** The placements on their way so far that show, each saved in the list it shows its issue in. */
   readonly showing: Map<PlaceWrite, Ended>
   /**
-   * The deletions of sprints on their way so far that show, each with the issues it returns to the
-   * backlog as the server will answer them, by identity (`identityOf`): those the projection has in
+   * The deletions and closes of sprints on their way so far that show, each with the issues it
+   * moves as the server will answer them, by identity (`identityOf`): those the projection has in
    * the sprint so far.
    */
-  readonly deleting: Map<SprintDelete, ReadonlyMap<string, InList>>
-  /** Each issue the reads and the writes' kept neighbours have, by key, as its identity. */
-  readonly identities: ReadonlyMap<string, IssueIdentity>
+  readonly ending: Map<SprintEnd, ReadonlyMap<string, InList>>
+  /** Each issue the reads and the writes' kept neighbours have, by key, as the newest read has it. */
+  readonly identities: ReadonlyMap<string, BoardCard>
   /**
    * How the member's write `earlier` ends for `issue` as the projection has it so far: as it did
    * once it ended, and for one still on its way, saved as it shows, or unknown when it does not
    * show: a read may have it saved already, or the server refuses it.
    */
-  readonly endsAs: (earlier: PlaceWrite | SprintDelete, issue: IssueIdentity) => Ended
+  readonly endsAs: (earlier: PlaceWrite | SprintEnd, issue: IssueIdentity) => Ended
   /** The lists each placement so far names (`placedFrom`). */
   readonly named: Map<PlaceWrite, ReadonlyArray<InList>>
 }
@@ -731,10 +731,14 @@ const withSprints = (plan: ShownPlan, sprints: ReadonlyArray<Sprint>): ShownPlan
 /**
  * A write of a sprint, where the member made it among the writes, on the plan of its board as the
  * server's answer will be: a new sprint, planned at version 1 under its id below 0; a rename or
- * redate; a start, unless the plan shows another active sprint; or a delete, which returns the
+ * redate; a start, unless the plan shows another active sprint; a delete, which returns the
  * sprint's issues to the backlog on every plan and board, at their ranks, so a plan lists its
- * closed ones no more. A change that names another version than the sprint's so far, or a sprint
- * that is not there, changes nothing, as the server refuses it.
+ * closed ones no more; or a close of the active sprint, which takes it off the plan and moves its
+ * open issues to its rollover, a planned sprint the plan shows, or the backlog, and its closed ones
+ * to the backlog, each at its rank, as the newest read has the issue. The server tells finished
+ * issues by its own read of Forgejo, and its answer shows where each went. A change that names
+ * another version than the sprint's so far, or a sprint that is not there, changes nothing, as the
+ * server refuses it.
  */
 const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   const { lists, cards, plans } = projecting
@@ -772,28 +776,47 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
     lists.set(write.board, withSprints(plan, [...others, started]))
     return
   }
-  const { [known.id]: _, ...unlisted } = plan.unlisted
+  let rollover: number | null = null
+  if (write._tag === "SprintClose") {
+    if (known.state !== "active") return
+    const into = others.find((sprint) => sprint.id === write.rollover && sprint.state === "planned")
+    if (write.rollover !== null && into === undefined) return
+    rollover = write.rollover
+  }
+  const { [known.id]: closedUnlisted, ...kept } = plan.unlisted
+  // The sprint's issues the plan leaves out may roll over too, so the rollover's count is unknown.
+  const unlisted = Object.fromEntries(
+    Object.entries(kept).filter(
+      ([id]) => rollover === null || closedUnlisted === 0 || Number(id) !== rollover,
+    ),
+  )
   lists.set(write.board, { ...withSprints(plan, others), unlisted })
-  const returns = new Map<string, InList>()
-  projecting.deleting.set(write, returns)
+  const moves = new Map<string, InList>()
+  projecting.ending.set(write, moves)
+  /** Where the write moves an issue of the sprint, open or closed as the newest read has it. */
+  const movedTo = (key: string, card: BoardCard | undefined) =>
+    rollover !== null && (projecting.identities.get(key) ?? card)?.state !== "closed"
+      ? rollover
+      : null
   for (const [key, card] of projecting.kept) {
     if (card.plan?.sprint === known.id) {
-      projecting.kept.set(key, { ...card, plan: { ...card.plan, ...listMoved(card.plan, null) } })
+      const to = movedTo(key, card)
+      projecting.kept.set(key, { ...card, plan: { ...card.plan, ...listMoved(card.plan, to) } })
     }
   }
   for (const [key, itemPlan] of plans) {
     if (itemPlan?.sprint !== known.id) continue
-    const backlog = { ...itemPlan, ...listMoved(itemPlan, null) }
+    const moved = { ...itemPlan, ...listMoved(itemPlan, movedTo(key, undefined)) }
     const issue = projecting.identities.get(key)
-    if (issue !== undefined) returns.set(identityOf(issue), planList(backlog))
+    if (issue !== undefined) moves.set(identityOf(issue), planList(moved))
     const card = cards.get(key)
-    plans.set(key, backlog)
+    plans.set(key, moved)
     if (card === undefined) continue
-    const returned = { ...card, plan: backlog }
+    const returned = { ...card, plan: moved }
     cards.set(key, returned)
     for (const [id, list] of lists) lists.set(id, withBoardCard(list, returned))
     for (const [id, board] of projecting.boards) {
-      projecting.boards.set(id, withCardPlan(board, key, backlog))
+      projecting.boards.set(id, withCardPlan(board, key, moved))
     }
   }
 }
@@ -860,7 +883,8 @@ const withUnlistedOff = (
  * saved where it shows, and as one that may have been saved where it does not (`endsAs`), since a
  * read may already have it saved. A write of a sprint shows from where the member made it among the
  * writes (`projectSprint`): a new sprint under an id of its own, a change at the version it names,
- * and a deletion that puts the sprint's issues back in the backlog at their ranks. A projected rank
+ * a deletion that puts the sprint's issues back in the backlog at their ranks, and a close that
+ * moves its open issues to its rollover and its closed ones to the backlog. A projected rank
  * is only ever compared with ranks of the same projection, and never leaves it: no request, Undo,
  * cache, or held board carries one. A write whose board or plan is not cached, that will not be
  * sent (`refusal`), or that the server will refuse, leaves its issue where it is until the server
@@ -904,7 +928,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     ...queue.changing.flatMap((change) => (change._tag === "Sprint" ? [change.write] : [])),
   ])
   const showing = new Map<PlaceWrite, Ended>()
-  const deleting = new Map<SprintDelete, ReadonlyMap<string, InList>>()
+  const ending = new Map<SprintEnd, ReadonlyMap<string, InList>>()
   const ended = endedAs(queue)
   const projecting: Projecting = {
     plans,
@@ -915,12 +939,12 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     lists,
     placedBy: new Map(),
     showing,
-    deleting,
+    ending,
     identities: new Map([...keptRead, ...newest].map(([key, { data }]) => [key, data] as const)),
     endsAs: (earlier, issue) => {
       if (!onTheirWay.has(earlier)) return ended(earlier, issue)
       if (earlier._tag === "Place") return showing.get(earlier) ?? { _tag: "unknown" }
-      const list = deleting.get(earlier)?.get(identityOf(issue))
+      const list = ending.get(earlier)?.get(identityOf(issue))
       return list === undefined ? { _tag: "unknown" } : { _tag: "saved", list }
     },
     named: new Map(),

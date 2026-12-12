@@ -12,6 +12,7 @@ import {
   type PlaceWrite,
   placedAgain,
   refusal,
+  type SprintClose,
   type SprintDelete,
   type SprintWrite,
   sentPlacement,
@@ -20,6 +21,7 @@ import {
   addedAs,
   addsAgain,
   COMMON_POINTS,
+  closePreview,
   dayRange,
   daysLeft,
   daysLeftLabel,
@@ -51,10 +53,12 @@ import {
   pointsLabel,
   pointsStep,
   resolvePlace,
+  rolloverMayOverflow,
   rowMoves,
   type ShownPlan,
   savedAsRead,
   settledAsRead,
+  sprintClosedNotice,
   sprintDeletedNotice,
   sprintDraftErrors,
   sprintFailedNotice,
@@ -66,6 +70,7 @@ import {
   startsLater,
   tabStop,
   unconfirmedAdd,
+  velocity,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
 import {
@@ -1415,6 +1420,115 @@ describe("sprints on the Plan page", () => {
     expect(numbers(deleted.items)).not.toContain(7)
   })
 
+  it("closes the active sprint into a planned one, rolling over its open issues and returning its closed ones to the backlog", () => {
+    const close = (rollover: number | null, version = 1, sprint = 1) =>
+      sprintWrites([
+        { _tag: "SprintClose", org: "acme", board: "default", sprint, version, rollover },
+      ])
+    const into = close(2)
+
+    expect(into.sprints.map((each) => each.id)).toEqual([2])
+    // Sprint 1's two issues the plan leaves out may roll over, so sprint 2's count is unknown.
+    expect(into.unlisted).toEqual({})
+    expect(numbers(planLists(into).planned[0]?.items ?? [])).toEqual([1, 2])
+    expect(planLists(into).active).toBeNull()
+    expect(into.items.find((each) => each.number === 1)?.plan).toEqual(
+      planned("a1", { sprint: 2, points: 3, listChanges: 2 }),
+    )
+    expect(numbers(planLists(into).backlog)).toEqual([3])
+    expect(numbers(into.items)).not.toContain(7)
+
+    const toBacklog = close(null)
+    expect(toBacklog.sprints.map((each) => each.id)).toEqual([2])
+    expect(toBacklog.unlisted).toEqual({ 2: 0 })
+    expect(numbers(planLists(toBacklog).backlog)).toEqual([1, 3])
+    expect(toBacklog.items.find((each) => each.number === 1)?.plan).toEqual(
+      planned("a1", { points: 3, listChanges: 2 }),
+    )
+
+    // The server refuses a close at another version, of a planned sprint, or into a sprint the
+    // board does not plan, so none shows.
+    for (const refused of [close(2, 2), close(null, 1, 2), close(9), close(1)]) {
+      expect(refused.sprints.map((each) => each.id).sort()).toEqual([1, 2])
+      expect(numbers(planLists(refused).active?.items ?? [])).toEqual([7, 1])
+    }
+  })
+
+  it("previews a close of the active sprint by what the page shows, and warns when its rollover may overflow", () => {
+    const {
+      active,
+      planned: [next],
+    } = planLists(sprinted)
+    if (active === null || next === undefined) throw new Error("Sprint 1 is active, 2 planned")
+
+    expect(closePreview(active)).toEqual({ finished: 1, points: 2, unfinished: 1, unlisted: 2 })
+    expect(rolloverMayOverflow(next, active)).toBe(false)
+    // 197 held, the one open issue and the two the plan leaves out pass 200.
+    expect(rolloverMayOverflow({ ...next, unlisted: 196 }, active)).toBe(false)
+    expect(rolloverMayOverflow({ ...next, unlisted: 197 }, active)).toBe(true)
+    // A rollover the page cannot count may hold anything; the server decides.
+    expect(rolloverMayOverflow({ ...next, unlisted: null }, active)).toBe(false)
+  })
+
+  it("says what a saved close moved and finished, and of a lost answer only that it closed", () => {
+    const write: SprintClose = {
+      _tag: "SprintClose",
+      org: "acme",
+      board: "default",
+      sprint: 1,
+      version: 1,
+      rollover: 2,
+    }
+    const answer = (rolledOver: number, kept: number, points: number) => ({
+      sprint: sprint(1, { state: "closed", version: 2, done: { issues: kept, points } }),
+      rolledOver,
+      kept,
+      moved: [],
+    })
+
+    expect(sprintClosedNotice(write, "Sprint 1", "Sprint 2", answer(2, 1, 3))).toEqual({
+      tone: "success",
+      title: "Closed Sprint 1",
+      detail:
+        "2 unfinished issues moved to Sprint 2. It finished 1 issue for 3 points, which History keeps.",
+      key: "sprint:1",
+    })
+    expect(sprintClosedNotice(write, "Sprint 1", "the backlog", answer(1, 0, 0))).toMatchObject({
+      detail:
+        "1 unfinished issue moved to the backlog. It finished 0 issues for 0 points, which History keeps.",
+    })
+    expect(sprintClosedNotice(write, "Sprint 1", "Sprint 2", answer(0, 4, 1))).toMatchObject({
+      detail:
+        "No unfinished issue was left. It finished 4 issues for 1 point, which History keeps.",
+    })
+    expect(sprintClosedNotice(write, "Sprint 1", "Sprint 2", undefined)).toEqual({
+      tone: "success",
+      title: "Closed Sprint 1",
+      key: "sprint:1",
+    })
+  })
+
+  it("gives the points each closed sprint finished, oldest first, and their mean, or none without one", () => {
+    const closedSprint = (id: number, startsOn: string, points: number) =>
+      sprint(id, { state: "closed", startsOn, done: { issues: points, points } })
+
+    expect(velocity([])).toEqual({ sprints: [], mean: null })
+    const { sprints, mean } = velocity([
+      closedSprint(3, "2026-12-01", 8),
+      closedSprint(1, "2026-11-01", 3),
+      closedSprint(2, "2026-11-15", 0),
+      // Two sprints may start on one day; the one added first comes first.
+      closedSprint(5, "2026-11-15", 4),
+    ])
+    expect(sprints.map((each) => [each.id, each.points])).toEqual([
+      [1, 3],
+      [2, 0],
+      [5, 4],
+      [3, 8],
+    ])
+    expect(mean).toBe(15 / 4)
+  })
+
   it("counts a sprint's issues and points, done and in all, and those without an estimate", () => {
     expect(sprintProgress(planLists(sprinted).active?.items ?? [])).toEqual({
       issues: { done: 1, total: 2 },
@@ -1482,7 +1596,9 @@ describe("sprintFailedNotice", () => {
     { name: "December release", startsOn: "2026-12-01", endsOn: "2026-12-14" },
     [],
   )
-  const change = (tag: "SprintUpdate" | "SprintStart" | "SprintDelete"): SprintWrite =>
+  const change = (
+    tag: "SprintUpdate" | "SprintStart" | "SprintDelete" | "SprintClose",
+  ): SprintWrite =>
     tag === "SprintUpdate"
       ? {
           _tag: tag,
@@ -1492,8 +1608,8 @@ describe("sprintFailedNotice", () => {
           version: 2,
           fields: { name: "Sprint 4", startsOn: "2026-12-01", endsOn: "2026-12-14" },
         }
-      : tag === "SprintStart"
-        ? { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2 }
+      : tag === "SprintClose"
+        ? { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2, rollover: 5 }
         : { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2 }
   const badGateway = new RequestFailed("Bad gateway", 502, undefined)
   // A gateway may answer JSON with a code of its own, which is none of Tabulo's.
@@ -1547,13 +1663,17 @@ describe("sprintFailedNotice", () => {
     })
   })
 
-  it("offers no Retry of a save, start, or deletion that may have been saved, and says it could not be confirmed", () => {
+  it("offers no Retry of a save, start, deletion, or close that may have been saved, and says it could not be confirmed", () => {
     const words = {
       SprintUpdate: ["saved", "The plan shows the sprint as it is once it reloads."],
       SprintStart: ["started", "The plan shows whether it started once it reloads."],
       SprintDelete: ["deleted", "If it was, the plan no longer shows it once it reloads."],
+      SprintClose: [
+        "closed",
+        "If it was, the plan no longer shows it, and History lists it, once they reload.",
+      ],
     } as const
-    for (const tag of ["SprintUpdate", "SprintStart", "SprintDelete"] as const) {
+    for (const tag of ["SprintUpdate", "SprintStart", "SprintDelete", "SprintClose"] as const) {
       for (const error of [badGateway, codedGateway, forgejo, offline]) {
         const [done, after] = words[tag]
         expect(sprintFailedNotice(error, change(tag), "Sprint 4")).toEqual({
@@ -1615,6 +1735,16 @@ describe("sprintFailedNotice", () => {
     const deletion = change("SprintDelete")
     expect(savedAsRead(badGateway, deletion, [], NONE)).toBe(true)
     expect(savedAsRead(badGateway, deletion, [sprint(4)], NONE)).toBe(false)
+    // A plan lists no closed sprint: the board's history tells a deletion from someone's close.
+    const closedSprint = { id: 4 }
+    expect(savedAsRead(badGateway, deletion, [], NONE, [closedSprint])).toBe(false)
+    const close = change("SprintClose")
+    expect(savedAsRead(badGateway, close, [], NONE, [closedSprint])).toBe(true)
+    expect(savedAsRead(badGateway, close, [], NONE)).toBe(false)
+    expect(savedAsRead(badGateway, close, [sprint(4, { state: "active" })], NONE, [])).toBe(false)
+    expect(savedAsRead(refused, close, [], NONE, [closedSprint])).toBe(false)
+    expect(settledAsRead(badGateway, close, [], new Set([9]), [closedSprint])).toEqual(new Set([9]))
+    expect(settledAsRead(badGateway, close, [], NONE, [])).toBeUndefined()
     // change() names sprint 4 at version 2.
     const start = change("SprintStart")
     const started = sprint(4, { state: "active", version: 3 })
@@ -1762,6 +1892,27 @@ describe("sprintFailedNotice", () => {
       title: "Could not start Sprint 4",
       detail: "Someone deleted it meanwhile.",
       key: "sprint:4",
+    })
+    const changed = new RequestFailed("The plan changed", 409, "plan_changed")
+    expect(sprintFailedNotice(changed, change("SprintClose"), "Sprint 4")).toEqual({
+      tone: "warning",
+      title: "Could not close Sprint 4",
+      detail:
+        "Someone changed it, or the sprint its issues were to roll over to, meanwhile. The plan shows them as they are now.",
+      key: "sprint:4",
+    })
+    expect(sprintFailedNotice(changed, change("SprintDelete"), "Sprint 4")).toMatchObject({
+      detail: "Someone changed it meanwhile. The plan shows it as it is now.",
+    })
+    const overflow = new RequestFailed(
+      "A sprint holds at most 200 issues, and the sprint the issues roll over to would hold 201",
+      400,
+      "sprint_full",
+    )
+    expect(sprintFailedNotice(overflow, change("SprintClose"), "Sprint 4")).toMatchObject({
+      title: "Could not close Sprint 4",
+      detail:
+        "A sprint holds at most 200 issues, and the sprint the issues roll over to would hold 201.",
     })
   })
 })

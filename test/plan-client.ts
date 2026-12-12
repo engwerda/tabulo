@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers"
 import { expect } from "vitest"
 import type { PlaceWrite } from "../src/client/board/writes.ts"
 import { planLists, type ShownPlan, sprintLists } from "../src/client/plan/plan-view.ts"
-import type { PlanResult, Sprint } from "../src/shared/api.ts"
+import type { BoardSprintList, PlanResult, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
@@ -79,7 +79,13 @@ export const setUp = async () => {
   }, cookie)
   await client.readBoard("default")
   await client.readPlan("default")
-  return { client, sprint, ok, requests, reading, readNow: readStays(forgejo) }
+  /** The default board's sprints as `GET /api/sprints` answers them, closed ones among them. */
+  const history = async () => {
+    const response = await call("/api/sprints?org=acme&board=default", { headers: { cookie } })
+    expect(response.status).toBe(200)
+    return (await response.json()) as BoardSprintList
+  }
+  return { client, sprint, ok, requests, reading, forgejo, history, readNow: readStays(forgejo) }
 }
 
 export const short = (key: string) => key.replace("acme/", "")
