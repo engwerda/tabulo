@@ -505,9 +505,10 @@ Each row names what enforces it; the ids match the check names that `sql/run-che
 | E1 | An epic's title has 1 to 255 characters, `closed_at` is set exactly when closed, and a link has both parts. | `CHECK`s on `epics` |
 | E2 | An organization has at most 100 open epics. | Counts in `epic-create.sql`, `epic-update.sql` (reopen), `epic-import-1.sql` (all or none) |
 | E3 | An issue describes at most one epic of an organization. | `epics_by_issue` partial unique index; `NOT EXISTS` in `epic-import-1.sql`, the only statement that sets a link |
-| E4 | Epic writes compare and swap on the version. | `WHERE version = ?` in `epic-update.sql` and `epic-delete-1/2.sql`; `epic-refusal.sql` in the same batch tells a gone epic, another version, and a reopening past 100 apart |
+| E4 | Epic writes compare and swap on the version. | `WHERE version = ?` in `epic-rename.sql`, `epic-update.sql`, and `epic-delete-1/2.sql`; `epic-refusal.sql` in the same batch tells a gone epic, another version, and a reopening past 100 apart |
 | E5 | An epic is deleted only together with clearing its issues. | `NO ACTION` foreign key; `epic-delete-1/2.sql` in one batch |
 | E6 | The import can rerun: it adds only epics no epic describes yet, and an issue keeps an epic it has. | `epic-import-1.sql` `NOT EXISTS`; `epic-import-2.sql` `DO UPDATE ... WHERE epic_id IS NULL` |
+| E7 | A plan's answer carries its epic's title, so a rename adds one to the revision of each of the epic's plans and writes nothing else of them; no other epic update touches a plan. | `epic-rename.sql`, first in `updateEpic`'s batch, under `epic-update.sql`'s guards and `title <> ?3`, naming the plans through `issue_plans_by_epic` |
 
 Two SQLite facts the counts rely on, both checked: an uncorrelated subquery in an `UPDATE` is
 evaluated once, before the first row changes, and `INSERT ... SELECT` that reads its own table
@@ -744,7 +745,8 @@ export class PlanStore extends Context.Service<
     readonly deleteBoardSprints: (org: string, board: BoardId) => Effect.Effect<void>
     // Epic writes (#26): createEpic, updateEpic, deleteEpic, setEpic, and clearEpic, each one
     // statement or one batch with its refusal read, and openEpics. #28 adds shownEpics and
-    // epicIssues. Every statement that returns a plan reads its epic's title too.
+    // epicIssues. Every statement that returns a plan reads its epic's title too, and a rename
+    // adds one to the revision of each of the epic's plans (E7).
   }
 >()("tabulo/PlanStore") {}
 

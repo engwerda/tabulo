@@ -5,6 +5,7 @@ import epicCreate from "../docs/planning/sql/statements/epic-create.sql?raw"
 import epicDelete1 from "../docs/planning/sql/statements/epic-delete-1.sql?raw"
 import epicDelete2 from "../docs/planning/sql/statements/epic-delete-2.sql?raw"
 import epicRefusal from "../docs/planning/sql/statements/epic-refusal.sql?raw"
+import epicRename from "../docs/planning/sql/statements/epic-rename.sql?raw"
 import epicUpdate from "../docs/planning/sql/statements/epic-update.sql?raw"
 import planCreate from "../docs/planning/sql/statements/plan-create.sql?raw"
 import planCreateRefusal from "../docs/planning/sql/statements/plan-create-refusal.sql?raw"
@@ -47,6 +48,7 @@ const FILES: Record<keyof typeof PLAN_SQL, string> = {
   "epic-delete-1": epicDelete1,
   "epic-delete-2": epicDelete2,
   "epic-refusal": epicRefusal,
+  "epic-rename": epicRename,
   "epic-update": epicUpdate,
   "plan-create": planCreate,
   "plan-create-refusal": planCreateRefusal,

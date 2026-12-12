@@ -292,3 +292,39 @@ describe("create", () => {
     })
   })
 })
+
+describe("updateEpic", () => {
+  it("reads a renamed epic's plans through the epic's index, whatever else the organization plans", async () => {
+    const store = makePlanStore(env.DB)
+    const epic = await Effect.runPromise(store.createEpic("acme", "Checkout", "ada"))
+    // The epic holds its limit of 200 issues, and the organization plans 2,000 others.
+    await env.DB.prepare(
+      `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 2200)
+       INSERT INTO issue_plans (org, repo_id, number, rank, epic_id, updated_at, updated_by)
+       SELECT 'acme', 11, x, 'a' || x, CASE WHEN x <= 200 THEN ?1 END, 0, 'ada' FROM n`,
+    )
+      .bind(epic.id)
+      .run()
+    const { db, reads } = measured(env.DB)
+
+    await Effect.runPromise(
+      makePlanStore(db).updateEpic(
+        "acme",
+        { id: epic.id, version: 1 },
+        { title: "Payments", state: "open" },
+        "ada",
+      ),
+    )
+
+    const revisions = await env.DB.prepare(
+      "SELECT epic_id IS NOT NULL AS inEpic, revision, count(*) AS plans FROM issue_plans GROUP BY 1, 2 ORDER BY 1",
+    ).all()
+    expect(revisions.results).toEqual([
+      { inEpic: 0, revision: 1, plans: 2000 },
+      { inEpic: 1, revision: 2, plans: 200 },
+    ])
+    expect(reads.statements).toBe(3)
+    // 804 on miniflare's D1: four rows for each of the epic's 200 plans, and four for the epic.
+    expect(reads.rows).toBeLessThanOrEqual(4 * 200 + 10)
+  })
+})

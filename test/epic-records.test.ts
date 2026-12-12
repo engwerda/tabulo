@@ -12,6 +12,7 @@ import type {
 } from "../src/shared/api.ts"
 import { PLAN_SQL } from "../src/worker/plan-store.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
+import { orgClient } from "./org-client.ts"
 import {
   addSprint,
   backlogPlacement,
@@ -430,6 +431,81 @@ describe("POST /api/epics/update", () => {
     )
 
     expect(renamed).toMatchObject({ title: "Payments", state: "open", version: 2 })
+  })
+
+  it("adds one to the revision of each of the epic's plans when it renames it, and changes nothing else", async () => {
+    const { post, join, answered, placed, read } = await epics()
+    const epic = await addEpic(post)
+    const other = await addEpic(post, "Other")
+    const sprint = await addSprint(post)
+    await answered(await post("/api/plan/place", sprintPlacement("api", 1, sprint.id)))
+    await answered(await post("/api/plan/points", { ...pointsOf("api", 1), points: 5 }))
+    await answered(await join("api", 1, epic.id))
+    await answered(await join("web", 9, epic.id))
+    await answered(await join("api", 2, other.id))
+    await placed("secret", 4)
+    const [plans] = await storedRows()
+
+    const renamed = await epicOf(
+      await post("/api/epics/update", update(epic.id, 1, { title: "Payments" })),
+    )
+
+    expect(renamed).toMatchObject({ title: "Payments", version: 2 })
+    const [after] = await storedRows()
+    expect(after).toEqual(
+      plans?.map((row) =>
+        row.epic_id === epic.id ? { ...row, revision: Number(row.revision) + 1 } : row,
+      ),
+    )
+    const { plans: listed, cards } = await read()
+    for (const shown of [listed, cards]) {
+      expect(shown.get("acme/api#1")).toEqual({
+        rank: expect.any(String),
+        sprint: sprint.id,
+        points: 5,
+        epic: { id: epic.id, title: "Payments" },
+        listChanges: 1,
+        revision: 4,
+      })
+      expect(shown.get("acme/web#9")).toMatchObject({ revision: 2, epic: { title: "Payments" } })
+      expect(shown.get("acme/api#2")).toMatchObject({ revision: 1, epic: { title: "Other" } })
+    }
+  })
+
+  it("keeps two answers of one revision the same plan: a join's answer and a read after a rename", async () => {
+    const { post, join, answered, read } = await epics()
+    const epic = await addEpic(post)
+    const joined = (await answered(await join("api", 1, epic.id))).plan
+
+    await epicOf(await post("/api/epics/update", update(epic.id, 1, { title: "Payments" })))
+
+    const { plans } = await read()
+    const now = plans.get("acme/api#1")
+    expect(joined).toMatchObject({ revision: 1, epic: { title: "Checkout" } })
+    expect(now).toMatchObject({ revision: 2, epic: { title: "Payments" } })
+  })
+
+  it("touches no plan on a change of state alone, an unchanged title, a stale version, or a refused reopening", async () => {
+    const { post, join, answered } = await epics()
+    const epic = await addEpic(post)
+    await answered(await join("api", 1, epic.id))
+    await answered(await join("web", 9, epic.id))
+    const [plans] = await storedRows()
+
+    const closed = await post("/api/epics/update", update(epic.id, 1, { state: "closed" }))
+    const same = await post("/api/epics/update", update(epic.id, 2, { state: "closed" }))
+    const stale = await post("/api/epics/update", update(epic.id, 1, { title: "Stale" }))
+    await fillEpics(100)
+    const full = await post("/api/epics/update", update(epic.id, 3, { title: "Payments" }))
+
+    expect(await epicOf(closed)).toMatchObject({ title: "Checkout", version: 2 })
+    expect(await epicOf(same)).toMatchObject({ title: "Checkout", version: 3 })
+    expect(await errorOf(stale)).toMatchObject({ status: 409, code: "plan_changed" })
+    expect(await errorOf(full)).toMatchObject({ status: 400 })
+    expect((await storedRows())[0]).toEqual(plans)
+    expect(await epicRows()).toContainEqual(
+      expect.objectContaining({ id: epic.id, title: "Checkout", state: "closed", version: 3 }),
+    )
   })
 
   it("answers 400 to an invalid title or state, and changes nothing", async () => {
@@ -926,6 +1002,36 @@ describe("an issue's epic", () => {
       await post("/api/plan/points", { ...pointsOf("api", 1), points: 2 }),
     )
     expect(estimated.plan?.epic).toEqual({ id: epic.id, title: "Payments" })
+  })
+
+  it("shows its new title on the page once the plan reads it, beside a board read before the rename", async () => {
+    const { call, cookies, post, join, answered } = await epics()
+    const epic = await addEpic(post)
+    await answered(await join("api", 1, epic.id))
+    const client = orgClient(call, cookies.ada)
+    await client.readBoard("default")
+    await client.readPlan("default")
+
+    await epicOf(
+      await post("/api/epics/update", {
+        org: "acme",
+        epic: epic.id,
+        version: 1,
+        title: "Payments",
+        state: "open",
+      }),
+    )
+    // The Plan page reads again; the board's read stays cached from before the rename.
+    await client.readPlan("default")
+
+    const views = client.views()
+    const shown = { id: epic.id, title: "Payments" }
+    expect(
+      views.plans.get("default")?.items.find((item) => item.key === "acme/api#1")?.plan?.epic,
+    ).toEqual(shown)
+    expect(
+      views.boards.get("default")?.cards.find((card) => card.key === "acme/api#1")?.plan?.epic,
+    ).toEqual(shown)
   })
 
   it("stays when its repository is renamed", async () => {

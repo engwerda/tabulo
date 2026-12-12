@@ -1327,6 +1327,82 @@ INSERT INTO result SELECT 'E4 an epic of another organization is not updated, an
   AND trim(readfile('refusal.tmp'), char(10)) = ''
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
+-- E7: a rename adds one to the revision of each of the epic's plans, and only a rename that
+-- epic-update.sql makes does. Onboarding (version 1, closed) holds 11#5 and 11#8; Search holds 200
+-- other plans, and acme has 100 open epics.
+UPDATE issue_plans SET revision = revision + 1,
+  epic_id = (SELECT id FROM epics WHERE org = 'acme' AND title = 'Onboarding')
+WHERE org = 'acme' AND repo_id = 11 AND number IN (5, 8);
+.parameter clear
+.parameter set ?1 "'acme'"
+.parameter set ?2 "(SELECT id FROM epics WHERE org = 'acme' AND title = 'Onboarding')"
+.parameter set ?3 "'Payments'"
+.parameter set ?4 "'closed'"
+.parameter set ?5 9370
+.parameter set ?6 "'ada'"
+.parameter set ?7 2
+DELETE FROM snapshot_plans; INSERT INTO snapshot_plans SELECT * FROM issue_plans;
+BEGIN;
+.read statements/epic-rename.sql
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+COMMIT;
+.parameter set ?1 "'other'"
+.parameter set ?7 1
+BEGIN;
+.read statements/epic-rename.sql
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+COMMIT;
+.parameter set ?1 "'acme'"
+.parameter set ?4 "'open'"
+BEGIN;
+.read statements/epic-rename.sql
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'E7 a rename at a stale version, of another organization''s epic, or that reopens past 100 open epics touches no plan',
+  (SELECT title = 'Onboarding' AND state = 'closed' AND version = 1 FROM epics WHERE id = ?2)
+  AND NOT EXISTS (SELECT * FROM issue_plans EXCEPT SELECT * FROM snapshot_plans)
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+UPDATE epics SET state = 'closed', closed_at = 9370 WHERE org = 'acme' AND title = 'Filler 97';
+.parameter set ?3 "'Onboarding'"
+BEGIN;
+.read statements/epic-rename.sql
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'E7 an update that keeps the title, here a reopening, touches no plan',
+  (SELECT title = 'Onboarding' AND state = 'open' AND version = 2 FROM epics WHERE id = ?2)
+  AND NOT EXISTS (SELECT * FROM issue_plans EXCEPT SELECT * FROM snapshot_plans)
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+.parameter set ?3 "'Payments'"
+.parameter set ?7 2
+BEGIN;
+.read statements/epic-rename.sql
+.output discard.tmp
+.read statements/epic-update.sql
+.output stdout
+COMMIT;
+INSERT INTO result SELECT 'E7 renaming an epic adds one to the revision of each of its plans and changes nothing else',
+  (SELECT title = 'Payments' AND version = 3 FROM epics WHERE id = ?2)
+  AND (SELECT count(*) FROM issue_plans WHERE epic_id = ?2) = 2
+  AND NOT EXISTS (SELECT 1 FROM snapshot_plans AS was
+                  JOIN issue_plans AS now USING (org, repo_id, number)
+                  WHERE was.epic_id = ?2
+                    AND NOT (now.revision = was.revision + 1 AND now.epic_id = ?2
+                             AND now.rank = was.rank AND now.sprint_id IS was.sprint_id
+                             AND now.points IS was.points AND now.list_changes = was.list_changes
+                             AND now.updated_at = was.updated_at
+                             AND now.updated_by = was.updated_by))
+  AND NOT EXISTS (SELECT * FROM issue_plans WHERE epic_id IS NOT ?2
+                  EXCEPT SELECT * FROM snapshot_plans)
+  RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+
 -- E5: delete Search, which 200 issues name.
 .parameter clear
 .parameter set ?1 "'acme'"

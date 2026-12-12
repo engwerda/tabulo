@@ -373,6 +373,14 @@ RETURNING rank, sprint_id, points, epic_id,
 SELECT ?1, ?2, 'open', NULL, NULL, NULL, 1, ?3, ?4
 WHERE (SELECT count(*) FROM epics WHERE org = ?1 AND state = 'open') < 100
 RETURNING id, title, state, version;`,
+  "epic-rename": `UPDATE issue_plans SET revision = revision + 1
+WHERE org = ?1
+  AND (repo_id, number) IN (SELECT repo_id, number FROM issue_plans
+                            WHERE org = ?1 AND epic_id = ?2)
+  AND EXISTS (SELECT 1 FROM epics
+              WHERE org = ?1 AND id = ?2 AND version = ?7 AND title <> ?3
+                AND (?4 = 'closed' OR state = 'open'
+                     OR (SELECT count(*) FROM epics WHERE org = ?1 AND state = 'open') < 100));`,
   "epic-update": `UPDATE epics SET title = ?3, state = ?4,
   closed_at = CASE WHEN ?4 = 'closed' THEN coalesce(closed_at, ?5) END,
   version = version + 1, updated_at = ?5, updated_by = ?6
@@ -595,9 +603,10 @@ export class PlanStore extends Context.Service<
       updatedBy: string,
     ) => Effect.Effect<EpicRecord, PlanLimitReached>
     /**
-     * Renames, closes, or reopens the epic at `current.version` (E4). PlanNotFound when the
-     * organization has no such epic, PlanChanged when it is at another version, and
-     * PlanLimitReached when reopening it would pass 100 open epics (E2).
+     * Renames, closes, or reopens the epic at `current.version` (E4), and adds one to the revision
+     * of each of its plans when it renames it (E7). PlanNotFound when the organization has no such
+     * epic, PlanChanged when it is at another version, and PlanLimitReached when reopening it would
+     * pass 100 open epics (E2).
      */
     readonly updateEpic: (
       org: string,
@@ -1172,12 +1181,21 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
     updateEpic: (org, current, fields, updatedBy) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
-        // The read after the write sees the epic as the write found it when it changed nothing.
-        const [written, refusal] = yield* query(() =>
+        const values = [
+          org,
+          current.id,
+          fields.title,
+          fields.state,
+          now,
+          updatedBy,
+          current.version,
+        ]
+        // A rename writes the epic's plans first, under the update's guards. The read after the
+        // write sees the epic as the write found it when it changed nothing.
+        const [, written, refusal] = yield* query(() =>
           db.batch([
-            db
-              .prepare(PLAN_SQL["epic-update"])
-              .bind(org, current.id, fields.title, fields.state, now, updatedBy, current.version),
+            db.prepare(PLAN_SQL["epic-rename"]).bind(...values),
+            db.prepare(PLAN_SQL["epic-update"]).bind(...values),
             db.prepare(PLAN_SQL["epic-refusal"]).bind(org, current.id),
           ]),
         )
