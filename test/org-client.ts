@@ -71,6 +71,7 @@ import {
   type PlaceWrite,
   type PointsWrite,
   pickedAs,
+  pickerEnd,
   placedAgain,
   planPlacement,
   retryMove,
@@ -582,6 +583,26 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
 
   /**
+   * A choice of `sprint`, or the backlog for null, in the Sprint picker of the preview of the issue
+   * `key` on the plan of `board` as it shows now: of `picked`, the issue the picker was opened on,
+   * by default the one the plan lists under the key now. As on the Plan page, it goes to the end the
+   * issue as the plan shows it now takes (`pickerEnd`).
+   */
+  const pickSprint = (
+    board: string,
+    key: string,
+    sprint: number | null,
+    picked?: PickedIssue,
+  ): PlaceWrite => {
+    const shown = views().plans.get(board)
+    if (shown === undefined) throw new Error(`the plan of ${board} is not cached`)
+    const issue = picked ?? shown.items.filter(isAnswered).find((item) => item.key === key)
+    if (issue === undefined) throw new Error(`the plan of ${board} does not list ${key}`)
+    const end = pickerEnd(shown, issue, sprint)
+    return place(board, { key, toSprint: sprint, target: { _tag: "End", end } }, issue)
+  }
+
+  /**
    * An estimate of `points` for the issue `key`, set in its preview on the plan of `board` as it
    * shows now, and queued behind the writes on their way: of `picked`, the issue the preview's
    * picker was opened on, by default the one the plan lists under the key now. As on the Plan page,
@@ -795,6 +816,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     /** How the member's latest estimate of each issue went, by its identity, as previews say it. */
     estimateNews: () => estimateNews.news(),
     place,
+    pickSprint,
     estimate,
     create,
     saveSettings,

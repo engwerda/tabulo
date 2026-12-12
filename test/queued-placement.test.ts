@@ -227,6 +227,7 @@ const storedList = async (number: number) => {
 }
 
 const BOTTOM = { _tag: "End", end: "bottom" } as const
+const WEB_9 = "acme/web#9"
 
 describe("the last of three placements of an issue made at once", () => {
   it("goes from the list the second left the issue in, which went from every list the first, which Tabulo failed, may have left it in", async () => {
@@ -2520,6 +2521,53 @@ describe("a placement of an issue picked up before another issue took its name",
         picker === "points" ? { points: 5 } : { sprint: a.id },
       )
       expect(after[String(ids.next)]).toEqual(before[String(ids.next)])
+      client.close(view)
+    },
+  )
+})
+
+describe("the Sprint picker of a preview open across a refresh that planned its issue", () => {
+  it.each([false, true])(
+    "puts the issue at the end the issue as the plan shows it now takes, grace having planned it: %s",
+    async (planned) => {
+      const { post, cookies, forgejo } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      expect((await post("/api/plan/place", sprintPlacement("api", 1, null))).status).toBe(200)
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      const view = { kind: "plan", board: "default" } as const
+      await client.open(view)
+      await client.landAll()
+      // ada opens web#9's preview while it is New, and its Sprint picker.
+      const opened = client
+        .views()
+        .plans.get("default")
+        ?.items.find((item) => item.key === WEB_9)
+      if (opened === undefined || !isAnswered(opened)) throw new Error("the plan lists no web#9")
+      expect(opened.plan).toBeNull()
+      // grace puts web#9 in Sprint A, and the plan's refresh shows it there while the picker is
+      // open, which then marks Sprint A as its sprint.
+      if (planned) {
+        const placement = sprintPlacement("web", 9, a.id)
+        expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+        await client.refresh(view)
+        await client.landAll()
+      }
+
+      // ada chooses None: a planned issue goes to the top of the backlog, and a New one to its
+      // bottom, as Add to backlog puts it.
+      client.pickSprint("default", WEB_9, null, opened)
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+      expect(client.sent.at(-1)?.body).toMatchObject({
+        from: [planned ? { sprint: a.id, listChanges: 1 } : { sprint: null, listChanges: 0 }],
+        toSprint: null,
+        place: { _tag: "End", end: planned ? "top" : "bottom" },
+      })
+      const backlog = planLists(await client.fetchPlan("default")).backlog.map((item) => item.key)
+      expect(backlog).toEqual(planned ? [WEB_9, "acme/api#1"] : ["acme/api#1", WEB_9])
       client.close(view)
     },
   )

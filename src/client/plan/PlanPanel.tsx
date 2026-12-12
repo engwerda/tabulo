@@ -22,7 +22,6 @@ import {
   type BacklogEnd,
   listName,
   listSprint,
-  moveEnd,
   type PlanPreview,
   sprintHints,
 } from "./plan-view.ts"
@@ -48,6 +47,11 @@ type PlanPanelProps = PreviewControls & {
   readonly today: string
   /** Puts the issue at an end of a list: `toSprint`'s, or the backlog's for null. */
   readonly onPlaceIn: (item: ShownCard, toSprint: number | null, end: BacklogEnd) => void
+  /**
+   * Moves `picked`, the issue the Sprint picker was opened on, to `sprint`, or the backlog for
+   * null, at the end the issue as the plan shows it now takes (`pickerEnd`).
+   */
+  readonly onPickSprint: (picked: PlanItem, sprint: number | null) => void
   /**
    * Sets or clears the estimate of `picked`, the issue the picker was opened on; one of a New issue
    * puts it in the backlog.
@@ -170,6 +174,7 @@ export const PlanPanel = ({
   sprints,
   today,
   onPlaceIn,
+  onPickSprint,
   onEstimate,
   estimating,
   estimateSaid,
@@ -230,10 +235,7 @@ export const PlanPanel = ({
             movable={
               viewerCanArrange && item.readOnlyReason === null && listed && item.state === "open"
             }
-            onSprint={(picked, sprint) =>
-              // A New issue goes to the bottom of the backlog, as Add to backlog puts it.
-              onPlaceIn(picked, sprint, picked.plan === null ? "bottom" : moveEnd(sprint))
-            }
+            onSprint={onPickSprint}
           />
           <Property name="Status">
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 py-1">

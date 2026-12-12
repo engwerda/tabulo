@@ -641,8 +641,9 @@ which adds it at the bottom; focus on the button moves to the issue's new place,
 button when the server refuses the add. Beneath it, **Sprint** shows the issue's sprint while it has
 one or the board has sprints, and a member picks another sprint or the backlog there, which puts
 the issue at the bottom of a sprint, and at the top of the backlog, or its bottom for a New issue,
-whose picker marks no choice as its own, so None puts it in the backlog as Add to backlog does.
-Beneath that, **Points** shows the issue's estimate, and a member sets it there: a picker takes a
+whose picker marks no choice as its own, so None puts it in the backlog as Add to backlog does. The
+issue is New or planned as the preview shows it when the member chooses, as the picker marks it,
+also when a refresh while the picker was open planned it. Beneath that, **Points** shows the issue's estimate, and a member sets it there: a picker takes a
 typed whole number from 0 to 100 with Enter or its return button, or one of the common estimates
 0, 1, 2, 3, 5, 8, 13, 20, 40, and 100 with one press, and Clear estimate removes it. Enter on an
 empty field clears it too. Anything else typed, such as 2.5, 101, or a word, keeps the picker open

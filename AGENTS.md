@@ -311,7 +311,8 @@ major version.
 - `PickedIssue` in `src/client/plan/plan-view.ts` is the issue the member picked up: a drag keeps
   it from its start, and a row's menu and a preview's pickers from their opening. `pickedAs` in
   `src/client/board/writes.ts` finds it by key and identity; a placement (`planPlacement`) or
-  estimate sends nothing when it misses, which the page says (`didNotMoveNotice`).
+  estimate sends nothing when it misses, which the page says (`didNotMoveNotice`). It names whom a
+  write places only: the Sprint picker's end comes from the plan now (`pickerEnd`).
 - `src/client/plan/PlanProperties.tsx` is the plan's own properties in an issue's preview: its
   sprint and its estimate. `PlanSection.tsx` is a list's frame and drop target, `SprintSection.tsx`
   a sprint's header, menu, progress, and empty state, the New sprint button, and the sprints a plan

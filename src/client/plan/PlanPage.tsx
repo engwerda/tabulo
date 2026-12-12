@@ -47,6 +47,7 @@ import {
   type PlaceOrigin,
   type PlaceWrite,
   pickedAs,
+  pickerEnd,
   placedAgain,
   planPlacement,
   writtenKey,
@@ -539,6 +540,15 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     })
   }
 
+  /**
+   * Moves `picked`, the issue the preview's Sprint picker was opened on, to `sprint`, or the
+   * backlog for null, at the end the issue as the plan shows it now takes (`pickerEnd`).
+   */
+  const pickSprint = (picked: PlanItem, sprint: number | null) => {
+    const shown = shownPlan()
+    if (shown !== undefined) placeIn(picked, sprint, pickerEnd(shown, picked, sprint))
+  }
+
   const preview = useIssuePreview({
     find: (ref) =>
       data === undefined || lists === undefined ? undefined : findPlanPreview(data.org, lists, ref),
@@ -562,6 +572,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           sprints={lists === undefined ? [] : sprintLists(lists).map((each) => each.sprint)}
           today={today}
           onPlaceIn={placeIn}
+          onPickSprint={pickSprint}
           onEstimate={estimateItem}
           estimating={queued.some(
             (write) => write._tag === "Points" && sameIssue(write, previewed.item),

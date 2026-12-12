@@ -19,6 +19,8 @@ import {
 } from "../../shared/api.ts"
 import { failedRequestAs } from "../api.ts"
 import {
+  type BacklogEnd,
+  moveEnd,
   type PickedIssue,
   type Placement,
   resolvePlace,
@@ -525,6 +527,19 @@ export const pickedAs = (plan: ShownPlan, picked: PickedIssue) => {
   const shown = plan.items.find((item) => item.key === picked.key)
   return shown !== undefined && isAnswered(shown) && sameIssue(shown, picked) ? shown : undefined
 }
+
+/**
+ * The end of a list the preview's Sprint picker puts `picked`, the issue it was opened on, at in
+ * `sprint`, or the backlog for null: by the issue as `plan` shows it now (`pickedAs`), as the
+ * picker marks its choice, never as it was when the picker opened, since a refresh while it was
+ * open may have planned the issue. A New issue goes to the bottom, as Add to backlog puts it, and
+ * a planned one where a move to another list goes (`moveEnd`).
+ */
+export const pickerEnd = (
+  plan: ShownPlan,
+  picked: PickedIssue,
+  sprint: number | null,
+): BacklogEnd => (pickedAs(plan, picked)?.plan === null ? "bottom" : moveEnd(sprint))
 
 /**
  * The member's writes among `ahead` that may move `issue` to another list, in the order made: their
