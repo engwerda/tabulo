@@ -373,7 +373,8 @@ the board.
   included, and in the backlog once it closed or was deleted, and its notice says where it went.
   A start, change, close, or
   deletion of the member's own shows on the board at once, and a close or deletion takes the
-  sprint's issues closed before the Done window out of Done. Without an active sprint, the board
+  sprint's issues closed before the Done window out of Done, as a later first day takes out those
+  closed before both. Without an active sprint, the board
   shows every issue, offers no switch, and says nothing of sprints.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
   a card's title, labels, assignees, milestone, comments, or plan other than its rank shows at once,

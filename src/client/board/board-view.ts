@@ -746,15 +746,19 @@ export const withCards = <B extends ShownBoard>(
  * `board` with `sprint`, a sprint of it that is active as a write the server answered or the
  * projection shows it: one it starts, or its own renamed or redated. Its closed issues show since
  * its first day or the start of the board's closed listings, whichever is later
- * (`sprintListedSince`), since the read lists none closed before. A sprint of another board, one
- * not active, or one no newer than the board's own changes nothing.
+ * (`sprintListedSince`), since the read lists none closed before, and a card the board then no
+ * longer shows (`showsCard`), as one closed before a later first day, leaves, as the next read
+ * leaves it out. A sprint of another board, one not active, or one no newer than the board's own
+ * changes nothing.
  */
 export const withActiveSprint = <B extends ShownBoard>(board: B, sprint: Sprint): B => {
   const own = board.sprint
   if (sprint.board !== board.board.id || sprint.state !== "active") return board
   if (own !== null && (own.id !== sprint.id || own.version >= sprint.version)) return board
   const listedFrom = own === null ? board.closedSince : (board.sprintSince ?? board.closedSince)
-  return { ...board, sprint, sprintSince: sprintListedSince(listedFrom, sprint.startsOn) }
+  const active = { ...board, sprint, sprintSince: sprintListedSince(listedFrom, sprint.startsOn) }
+  const cards = active.cards.filter((card) => showsCard(active, card))
+  return cards.length === active.cards.length ? active : { ...active, cards }
 }
 
 /**

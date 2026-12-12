@@ -547,6 +547,23 @@ describe("the board's sprint on the client", () => {
     }
   })
 
+  it("takes a finished issue off Done once a redate on its way starts the sprint after it closed, and after", async () => {
+    const { client, sprint } = await clientWithSprint()
+    // acme/api#1 closed on October 20, before the Done window, and shows as the sprint's.
+    expect(keysIn(shownBoard(client) as Board, "done")).toEqual(["acme/api#1", "acme/api#3"])
+    client.changeSprint("default", sprint.id, {
+      name: sprint.name,
+      startsOn: "2026-10-23",
+      endsOn: sprint.endsOn,
+    })
+    expect(shownBoard(client).sprintSince).toBe("2026-10-23T00:00:00.000Z")
+    expect(shownIn(client, "done")).toEqual([["acme/api#3", null]])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    const cached = client.queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))
+    expect(cached && keysIn(cached, "done")).toEqual(["acme/api#3"])
+    expect(keysIn(await client.readBoard("default"), "done")).toEqual(["acme/api#3"])
+  })
+
   it("shows a start on its way as the board's sprint, and stores the answer on the board's read", async () => {
     const { post, call, cookies } = await session()
     const planned = await addSprint(post, { startsOn: "2026-11-02", endsOn: "2026-11-15" })
