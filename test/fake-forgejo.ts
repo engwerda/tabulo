@@ -281,7 +281,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
   // The dashboard's search and notification fixtures name repositories by the full name they had
   // when the fake started, and may name repositories the orgs do not hold.
   const fixtureRepos = new Map(
-    allRepos.map(({ org, repo }) => [`${org.name}/${repo.name}`.toLowerCase(), { org, repo }]),
+    allRepos.map((entry) => [`${entry.org.name}/${entry.repo.name}`.toLowerCase(), entry]),
   )
   const namedRepoIds = new Map<string, number>()
   /**
@@ -438,6 +438,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     orgs.find((org) => org.name.toLowerCase() === name.toLowerCase())
   const findRepo = (owner: string, name: string) =>
     findOrg(owner)?.repos.find((repo) => repo.name.toLowerCase() === name.toLowerCase())
+  /** The old path of a renamed or transferred repository to its path now, `owner/name`. */
   const repoRedirects = new Map<string, string>()
   const shownOrg = (name: string, login: string) => {
     const org = findOrg(name)
@@ -919,15 +920,14 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       const [, owner = "", name = "", rest = ""] = repoPath
       const org = shownOrg(owner, login)
       const repo = findRepo(owner, name)
-      const renamedTo = repoRedirects.get(`${owner}/${name}`.toLowerCase())
-      if (org !== undefined && repo === undefined && renamedTo !== undefined) {
-        // Forgejo's repoAssignment redirects a renamed repository's old path to the new one.
+      const movedTo = repoRedirects.get(`${owner}/${name}`.toLowerCase())
+      if (org !== undefined && repo === undefined && movedTo !== undefined) {
+        // Forgejo's repoAssignment redirects a renamed or transferred repository's old path to
+        // the new one.
         const search = query.size > 0 ? `?${query}` : ""
         return new Response(null, {
           status: 307,
-          headers: {
-            location: `${FORGEJO_URL}/api/v1/repos/${owner}/${renamedTo}${rest}${search}`,
-          },
+          headers: { location: `${FORGEJO_URL}/api/v1/repos/${movedTo}${rest}${search}` },
         })
       }
       if (org === undefined || repo === undefined) return notFound()
@@ -1066,10 +1066,36 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       if (repo === undefined) throw new Error(`no repository ${owner}/${from}`)
       const issuePath = new RegExp(`/${escapeRegExp(`${owner}/${repo.name}`)}/`, "i")
       repo.name = to
-      repoRedirects.set(`${owner}/${from}`.toLowerCase(), to)
+      repoRedirects.set(`${owner}/${from}`.toLowerCase(), `${owner}/${to}`)
       for (const issue of repo.issues) {
         issue.repository = { ...issue.repository, name: to, full_name: `${owner}/${to}` }
         issue.html_url = issue.html_url.replace(issuePath, `/${owner}/${to}/`)
+      }
+    },
+    /** Moves `owner/name` to the organization `to`, keeping its id, as an admin's transfer does. */
+    transferRepo: (owner: string, name: string, to: string) => {
+      const entry = allRepos.find(
+        ({ org, repo }) =>
+          org.name.toLowerCase() === owner.toLowerCase() &&
+          repo.name.toLowerCase() === name.toLowerCase(),
+      )
+      const target = findOrg(to)
+      if (entry === undefined || target === undefined) {
+        throw new Error(`no repository ${owner}/${name} or organization ${to}`)
+      }
+      const { org, repo } = entry
+      const issuePath = new RegExp(`/${escapeRegExp(`${org.name}/${repo.name}`)}/`, "i")
+      org.repos = org.repos.filter((candidate) => candidate !== repo)
+      target.repos.push(repo)
+      entry.org = target
+      repoRedirects.set(`${owner}/${name}`.toLowerCase(), `${target.name}/${repo.name}`)
+      for (const issue of repo.issues) {
+        issue.repository = {
+          ...issue.repository,
+          owner: target.name,
+          full_name: `${target.name}/${repo.name}`,
+        }
+        issue.html_url = issue.html_url.replace(issuePath, `/${target.name}/${repo.name}/`)
       }
     },
     renameUser: (from: string, to: string) => {
