@@ -36,10 +36,10 @@ import {
   listName,
   localDay,
   moveEnd,
-  moveTargets,
   newsAsRead,
   nextSprintDraft,
   type Placement,
+  type PlanListId,
   type PlannedPlace,
   parsePoints,
   placedPlan,
@@ -51,6 +51,7 @@ import {
   pointsLabel,
   pointsStep,
   resolvePlace,
+  rowMoves,
   type ShownPlan,
   savedAsRead,
   settledAsRead,
@@ -58,6 +59,7 @@ import {
   sprintDraftErrors,
   sprintFailedNotice,
   sprintFullNote,
+  sprintHints,
   sprintIssues,
   sprintListId,
   sprintProgress,
@@ -1133,10 +1135,13 @@ describe("sprints on the Plan page", () => {
     ).plans.get("default") as Plan
 
   it("names each list, and moves an issue from a menu to the other sprints the server has", () => {
-    const lists = planLists({
-      ...sprinted,
-      sprints: [...sprinted.sprints, sprint(-1, { name: "Sprint 3" })],
-    })
+    const shown = [...sprinted.sprints, sprint(-1, { name: "Sprint 3" })].map(({ id, name }) => ({
+      id,
+      name,
+      hint: null,
+    }))
+    const moves = (list: PlanListId) =>
+      rowMoves(list, { first: false, last: false }, shown).map((move) => move.label)
 
     expect(
       ["backlog", "fresh", sprintListId(2)].map((list) => planSectionId(list as never)),
@@ -1147,9 +1152,73 @@ describe("sprints on the Plan page", () => {
       "a sprint",
     ])
     // A sprint on its way takes no issue until the server gives it an id.
-    expect(moveTargets(lists, 1).map((each) => each.id)).toEqual([2])
-    expect(moveTargets(lists, null).map((each) => each.id)).toEqual([1, 2])
+    expect(moves(sprintListId(1))).toEqual([
+      "Move to top",
+      "Move to bottom",
+      "Move to top of backlog",
+      "Move to Sprint 2",
+    ])
+    expect(moves("backlog")).toEqual([
+      "Move to top",
+      "Move to bottom",
+      "Move to Sprint 2",
+      "Move to Sprint 1",
+    ])
+    expect(moves("fresh")).toEqual([
+      "Add to top of backlog",
+      "Add to bottom of backlog",
+      "Add to Sprint 2",
+      "Add to Sprint 1",
+    ])
     expect([moveEnd(null), moveEnd(2)]).toEqual(["top", "bottom"])
+  })
+
+  it("keys each move of a row's menu by where it goes, so two sprints of one name stay apart while it is open", () => {
+    const menu = (names: ReadonlyArray<string>) =>
+      rowMoves(
+        "backlog",
+        { first: true, last: true },
+        names.map((name, index) => ({ id: index + 3, name, hint: null })),
+      )
+    // Two planned sprints share a name, and the menu is open on a backlog issue.
+    const before = menu(["Sprint A", "Sprint A"])
+    expect(before.map((move) => move.label)).toEqual(["Move to Sprint A", "Move to Sprint A"])
+    expect(new Set(before.map((move) => move.key)).size).toBe(2)
+    // Grace renames the first to Sprint B, and the plan's refresh renders the open menu again: the
+    // Sprint A that remains keeps its key, so the menu's button for it still moves to its sprint.
+    const after = menu(["Sprint B", "Sprint A"])
+    const stays = after.find((move) => move.label === "Move to Sprint A")
+    expect(stays).toMatchObject({ toSprint: 4, end: "bottom" })
+    expect(stays?.key).toBe(before.find((move) => move.toSprint === 4)?.key)
+    expect(after.find((move) => move.key === before[0]?.key)).toMatchObject({
+      toSprint: 3,
+      label: "Move to Sprint B",
+    })
+    // Every move of a menu has a key of its own, also its own list's ends beside another's.
+    const own = rowMoves(sprintListId(3), { first: false, last: false }, [
+      { id: 3, name: "Sprint A", hint: null },
+      { id: 4, name: "Sprint A", hint: null },
+    ])
+    expect(new Set(own.map((move) => move.key)).size).toBe(own.length)
+  })
+
+  it("tells apart in a menu the sprints that share a name, by their days and then their order", () => {
+    const today = "2026-12-11"
+    const hints = sprintHints(
+      [
+        sprint(1, { name: "Sprint A", startsOn: "2026-12-01", endsOn: "2026-12-14" }),
+        sprint(2, { name: "Sprint A", startsOn: "2026-12-15", endsOn: "2026-12-28" }),
+        sprint(3, { name: "Sprint A", startsOn: "2026-12-15", endsOn: "2026-12-28" }),
+        sprint(4, { name: "Sprint B" }),
+      ],
+      today,
+    )
+    const days = (startsOn: string, endsOn: string) => dayRange({ startsOn, endsOn }, today)
+    expect(Object.fromEntries(hints)).toEqual({
+      1: days("2026-12-01", "2026-12-14"),
+      2: `${days("2026-12-15", "2026-12-28")}, 1 of 2`,
+      3: `${days("2026-12-15", "2026-12-28")}, 2 of 2`,
+    })
   })
 
   it("shows a sprint's days with the years only when they are not this year's", () => {

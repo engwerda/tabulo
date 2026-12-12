@@ -288,7 +288,7 @@ major version.
     those it leaves out, and `sprintFullNote` says a full one takes no issue until one leaves.
   - A drop's place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`): a
     drop with a neighbour on one side only names the end of its list, since the page hides no issue
-    beyond it. The menu's moves to another list: `moveTargets`, `moveEnd`.
+    beyond it. A row menu's moves, keyed by where each goes: `rowMoves`, `moveEnd`, `sprintHints`.
   - A sprint's days, days left, and progress from an injected today (`dayRange`, `daysLeftLabel`,
     `sprintProgress`); the add dialog's defaults and checks (`nextSprintDraft`,
     `sprintDraftErrors`); whether Start asks first (`startsLater`).

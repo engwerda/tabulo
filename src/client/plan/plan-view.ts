@@ -190,11 +190,96 @@ export const listName = (
 export const moveEnd = (toSprint: number | null): BacklogEnd =>
   toSprint === null ? "top" : "bottom"
 
-/** The sprints a menu or a preview moves an issue in `from` to: every other one the server has. */
-export const moveTargets = (lists: PlanLists, from: number | null): ReadonlyArray<Sprint> =>
-  sprintLists(lists).flatMap(({ sprint }) =>
-    isNewSprint(sprint.id) || sprint.id === from ? [] : [sprint],
-  )
+/**
+ * What tells apart in a menu each of `sprints` that shares its name with another: its days, as its
+ * header shows them, and its place among those that share the days too, in the order given, which
+ * is the page's. A sprint whose name is its own needs none.
+ */
+export const sprintHints = (
+  sprints: ReadonlyArray<Pick<Sprint, "id" | "name" | "startsOn" | "endsOn">>,
+  today: string,
+): ReadonlyMap<number, string> => {
+  const hints = new Map<number, string>()
+  for (const sprint of sprints) {
+    const named = sprints.filter((other) => other.name === sprint.name)
+    if (named.length === 1) continue
+    const days = dayRange(sprint, today)
+    const sameDays = named.filter((other) => dayRange(other, today) === days)
+    hints.set(
+      sprint.id,
+      sameDays.length === 1
+        ? days
+        : `${days}, ${sameDays.indexOf(sprint) + 1} of ${sameDays.length}`,
+    )
+  }
+  return hints
+}
+
+/** A sprint a row's menu moves its issue to, with what tells it apart (`sprintHints`). */
+export type RowSprint = Pick<Sprint, "id" | "name"> & { readonly hint: string | null }
+
+/** Where a row's menu puts its issue: an end of a list, `toSprint`'s or the backlog's. */
+export type RowMove = {
+  /**
+   * The move by where it goes, which no other of the menu shares, and which stays the same while
+   * the menu is open, as a sprint renamed meanwhile keeps its id: never its label, since two sprints
+   * may share a name.
+   */
+  readonly key: string
+  readonly toSprint: number | null
+  readonly end: BacklogEnd
+  readonly label: string
+  readonly hint: string | null
+  readonly icon: "top" | "bottom" | "backlog" | "sprint"
+}
+
+/** Whether a row is the first or the last of its list, where a move to that end does nothing. */
+export type RowEdges = { readonly first: boolean; readonly last: boolean }
+
+/**
+ * The moves a row's menu offers its issue in `list`: to the ends of its own list where it is not
+ * already (`edges`), and to the other lists, a sprint's bottom or the backlog's top (`moveEnd`). A
+ * New issue goes to either end of the backlog, or to a sprint. A sprint on its way takes no issue
+ * until the server gives it an id.
+ */
+export const rowMoves = (
+  list: PlanListId,
+  edges: RowEdges,
+  sprints: ReadonlyArray<RowSprint>,
+): ReadonlyArray<RowMove> => {
+  const from = listSprint(list)
+  const move = (
+    toSprint: number | null,
+    end: BacklogEnd,
+    label: string,
+    icon: RowMove["icon"],
+    hint: string | null = null,
+  ): RowMove => ({ key: `${toSprint ?? "backlog"}:${end}`, toSprint, end, label, hint, icon })
+  const toSprints = sprints
+    .filter((sprint) => !isNewSprint(sprint.id) && (list === "fresh" || sprint.id !== from))
+    .map((sprint) =>
+      move(
+        sprint.id,
+        moveEnd(sprint.id),
+        `${list === "fresh" ? "Add" : "Move"} to ${sprint.name}`,
+        "sprint",
+        sprint.hint,
+      ),
+    )
+  if (list === "fresh") {
+    return [
+      move(null, "top", "Add to top of backlog", "top"),
+      move(null, "bottom", "Add to bottom of backlog", "bottom"),
+      ...toSprints,
+    ]
+  }
+  return [
+    ...(edges.first ? [] : [move(from, "top", "Move to top", "top")]),
+    ...(edges.last ? [] : [move(from, "bottom", "Move to bottom", "bottom")]),
+    ...(from === null ? [] : [move(null, moveEnd(null), "Move to top of backlog", "backlog")]),
+    ...toSprints,
+  ]
+}
 
 /** The issues of the list `list`, in the order the page shows them; none for a list it lacks. */
 export const listItems = (lists: PlanLists, list: PlanListId): ReadonlyArray<ShownCard> =>

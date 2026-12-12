@@ -316,6 +316,7 @@ const SprintPicker = ({
   sprint,
   fresh,
   sprints,
+  hints,
   onSprint,
 }: {
   /** The issue the preview shows. */
@@ -324,6 +325,8 @@ const SprintPicker = ({
   /** The issue is New, so None puts it in the backlog, and no choice is the one it has. */
   fresh: boolean
   sprints: ReadonlyArray<Sprint>
+  /** What tells apart each sprint that shares its name with another (`sprintHints`). */
+  hints: ReadonlyMap<number, string>
   /** Moves `picked`, the issue the picker was opened on, to `sprint`, or to the backlog for null. */
   onSprint: (picked: PlanItem, sprint: number | null) => void
 }) => {
@@ -368,8 +371,9 @@ const SprintPicker = ({
               ) : (
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate">{choice.name}</span>
-                  <span className={`text-xs ${muted}`}>
+                  <span className={`truncate text-xs ${muted}`}>
                     {choice.state === "active" ? "Active" : "Planned"}
+                    {hints.has(choice.id) && ` · ${hints.get(choice.id)}`}
                   </span>
                 </span>
               )}
@@ -407,6 +411,8 @@ type PlanPropertiesProps = {
   readonly sprint: number | null
   /** The board's sprints. */
   readonly sprints: ReadonlyArray<Sprint>
+  /** What tells apart each sprint that shares its name with another (`sprintHints`). */
+  readonly sprintHints: ReadonlyMap<number, string>
   /** Whether the viewer may move the issue to another sprint or the backlog here. */
   readonly movable: boolean
   /** Moves `picked`, the issue the picker was opened on, to `sprint`, or to the backlog for null. */
@@ -427,6 +433,7 @@ export const PlanProperties = ({
   onEstimate,
   sprint,
   sprints,
+  sprintHints,
   movable,
   onSprint,
 }: PlanPropertiesProps) => (
@@ -439,6 +446,7 @@ export const PlanProperties = ({
             sprint={sprint}
             fresh={fresh}
             sprints={sprints}
+            hints={sprintHints}
             onSprint={onSprint}
           />
         ) : (

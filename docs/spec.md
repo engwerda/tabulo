@@ -633,7 +633,9 @@ on sends nothing, and the page says "The estimate of web#9 was not saved. It cha
 estimated it, so nothing was saved. Estimate it again." An issue's menu puts it at
 the top or the bottom of its list, moves it to the top of the backlog or the bottom of another
 sprint, or, for a New issue, adds it at either end of the backlog or the bottom of a sprint, and a
-New issue's row also adds it at the bottom of the backlog with one press. The preview says where the
+New issue's row also adds it at the bottom of the backlog with one press. Where a menu or a picker
+offers sprints that share a name, each says its days, and its place among those that share them
+too, such as "Dec 15 – 28, 2 of 2". The preview says where the
 plan has the issue: its list and place, such as In Sprint 1, 3 of 12, or New, with Add to backlog,
 which adds it at the bottom; focus on the button moves to the issue's new place, and back to the
 button when the server refuses the add. Beneath it, **Sprint** shows the issue's sprint while it has

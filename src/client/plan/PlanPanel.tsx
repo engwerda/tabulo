@@ -18,7 +18,14 @@ import { BacklogAddIcon } from "../ui/icons.tsx"
 import { LabelList } from "../ui/LabelChip.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
 import { PlanProperties } from "./PlanProperties.tsx"
-import { type BacklogEnd, listName, listSprint, moveEnd, type PlanPreview } from "./plan-view.ts"
+import {
+  type BacklogEnd,
+  listName,
+  listSprint,
+  moveEnd,
+  type PlanPreview,
+  sprintHints,
+} from "./plan-view.ts"
 
 const plain = "block px-1.5 py-1"
 const muted = "text-zinc-500 dark:text-zinc-400"
@@ -37,6 +44,8 @@ type PlanPanelProps = PreviewControls & {
   readonly viewerCanArrange: boolean
   /** The board's sprints, which an issue moves into from here. */
   readonly sprints: ReadonlyArray<Sprint>
+  /** The browser's date, which a sprint's days are told by. */
+  readonly today: string
   /** Puts the issue at an end of a list: `toSprint`'s, or the backlog's for null. */
   readonly onPlaceIn: (item: ShownCard, toSprint: number | null, end: BacklogEnd) => void
   /**
@@ -159,6 +168,7 @@ export const PlanPanel = ({
   columns,
   viewerCanArrange,
   sprints,
+  today,
   onPlaceIn,
   onEstimate,
   estimating,
@@ -215,6 +225,7 @@ export const PlanPanel = ({
             onEstimate={onEstimate}
             sprint={listSprint(preview.list)}
             sprints={sprints}
+            sprintHints={sprintHints(sprints, today)}
             // A plan places open issues; a sprint's closed ones stay in it as done.
             movable={
               viewerCanArrange && item.readOnlyReason === null && listed && item.state === "open"

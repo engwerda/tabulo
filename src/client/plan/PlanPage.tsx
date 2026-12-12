@@ -569,6 +569,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           columns={data.columns}
           viewerCanArrange={data.viewerCanArrange}
           sprints={lists === undefined ? [] : sprintLists(lists).map((each) => each.sprint)}
+          today={today}
           onPlaceIn={placeIn}
           onEstimate={estimateItem}
           estimating={queued.some(

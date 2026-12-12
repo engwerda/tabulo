@@ -54,6 +54,7 @@ import {
   type PlanListId,
   type PlanLists,
   type ShownPlan,
+  sprintHints,
   sprintListId,
   sprintLists,
   tabStop,
@@ -276,9 +277,15 @@ export const PlanSections = ({
   const columns = new Map<string, BoardColumn>(plan.columns.map((column) => [column.key, column]))
   const itemsByKey = new Map<string, ShownCard>(plan.items.map((item) => [item.key, item]))
   // Rows are memoized, so they get the sprints their menus offer as one array while those last.
-  const sprintChoices = sprints.flatMap(({ sprint }) =>
-    isNewSprint(sprint.id) ? [] : [{ id: sprint.id, name: sprint.name }],
+  const hints = sprintHints(
+    sprints.map(({ sprint }) => sprint),
+    today,
   )
+  const sprintChoices = sprints.map(({ sprint }) => ({
+    id: sprint.id,
+    name: sprint.name,
+    hint: hints.get(sprint.id) ?? null,
+  }))
   const choicesKey = JSON.stringify(sprintChoices)
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key stands for the choices
   const rowSprints = useMemo<RowSprints>(() => sprintChoices, [choicesKey])

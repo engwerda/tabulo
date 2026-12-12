@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react"
-import type { BoardColumn, Sprint } from "../../shared/api.ts"
+import type { BoardColumn } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
 import type { ShownCard } from "../board/board-view.ts"
@@ -35,11 +35,12 @@ import { Popover, touchTarget } from "../ui/primitives.tsx"
 import type { FocusedItems } from "../ui/use-focus-follows.ts"
 import {
   type BacklogEnd,
-  listSprint,
-  moveEnd,
   type PlanListId,
   planItemRef,
   pointsLabel,
+  type RowEdges,
+  type RowSprint,
+  rowMoves,
 } from "./plan-view.ts"
 
 /**
@@ -54,7 +55,7 @@ export type RowActions = {
 }
 
 /** The board's sprints a row's menu moves its issue to, with the backlog. */
-export type RowSprints = ReadonlyArray<Pick<Sprint, "id" | "name">>
+export type RowSprints = ReadonlyArray<RowSprint>
 
 /** The attribute that marks a list of rows, whose value is its `PlanListId`. */
 const LIST_ATTRIBUTE = "data-plan-list"
@@ -116,59 +117,6 @@ const focusNeighbour = (link: HTMLElement, key: string) => {
 export const menuItemClass =
   "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-zinc-700 transition pointer-coarse:min-h-11 hover:bg-zinc-100 focus-visible:bg-zinc-100 focus-visible:outline-none dark:text-zinc-300 dark:hover:bg-zinc-800 dark:focus-visible:bg-zinc-800"
 
-/** Where a row's menu puts its issue: an end of a list, `toSprint`'s or the backlog's. */
-type MenuMove = {
-  readonly toSprint: number | null
-  readonly end: BacklogEnd
-  readonly label: string
-  readonly icon: "top" | "bottom" | "backlog" | "sprint"
-}
-
-/**
- * The moves a row's menu offers: to the ends of its own list where it is not already, and to the
- * other lists, a sprint's bottom or the backlog's top (`moveEnd`). A New issue goes to either end
- * of the backlog, or to a sprint.
- */
-const menuMoves = (list: PlanListId, edges: RowEdges, sprints: RowSprints): Array<MenuMove> => {
-  const from = listSprint(list)
-  const toSprints = sprints
-    .filter((sprint) => list === "fresh" || sprint.id !== from)
-    .map(
-      (sprint): MenuMove => ({
-        toSprint: sprint.id,
-        end: moveEnd(sprint.id),
-        label: `${list === "fresh" ? "Add" : "Move"} to ${sprint.name}`,
-        icon: "sprint",
-      }),
-    )
-  if (list === "fresh") {
-    return [
-      { toSprint: null, end: "top", label: "Add to top of backlog", icon: "top" },
-      { toSprint: null, end: "bottom", label: "Add to bottom of backlog", icon: "bottom" },
-      ...toSprints,
-    ]
-  }
-  return [
-    ...(edges.first
-      ? []
-      : [{ toSprint: from, end: "top", label: "Move to top", icon: "top" } as const]),
-    ...(edges.last
-      ? []
-      : [{ toSprint: from, end: "bottom", label: "Move to bottom", icon: "bottom" } as const]),
-    ...(from === null
-      ? []
-      : [
-          {
-            toSprint: null,
-            end: moveEnd(null),
-            label: "Move to top of backlog",
-            icon: "backlog",
-          } as const,
-        ]),
-    ...toSprints,
-  ]
-}
-
 const MOVE_ICONS = {
   top: ArrowUpIcon,
   bottom: ArrowDownIcon,
@@ -202,7 +150,7 @@ const RowMenu = ({
   link: RefObject<HTMLAnchorElement | null>
 }) => {
   const name = `${item.repo}#${item.number}`
-  const moves = movable ? menuMoves(list, edges, sprints) : []
+  const moves = movable ? rowMoves(list, edges, sprints) : []
   // The issue the menu was opened on: a refresh while it is open may give the row another issue of
   // the same name, which a move then does not place (`planPlacement`).
   const openedOn = useRef(item)
@@ -241,11 +189,11 @@ const RowMenu = ({
             <PanelIcon className="size-4 text-zinc-400" />
             Open preview
           </button>
-          {moves.map(({ toSprint, end, label, icon }) => {
+          {moves.map(({ key, toSprint, end, label, hint, icon }) => {
             const Icon = MOVE_ICONS[icon]
             return (
               <button
-                key={label}
+                key={key}
                 type="button"
                 role="menuitem"
                 className={menuItemClass}
@@ -255,7 +203,16 @@ const RowMenu = ({
                 }}
               >
                 <Icon className="size-4 shrink-0 text-zinc-400" />
-                <span className="truncate">{label}</span>
+                {hint === null ? (
+                  <span className="truncate">{label}</span>
+                ) : (
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate">{label}</span>
+                    <span className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+                      {hint}
+                    </span>
+                  </span>
+                )}
               </button>
             )
           })}
@@ -288,9 +245,6 @@ const RowMenu = ({
     </Popover>
   )
 }
-
-/** Whether a row is the first or the last of its list, where a move to that end does nothing. */
-type RowEdges = { readonly first: boolean; readonly last: boolean }
 
 const titleClass = "text-sm leading-5 font-medium break-words text-zinc-900 dark:text-zinc-100"
 
