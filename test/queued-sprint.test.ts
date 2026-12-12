@@ -6,6 +6,7 @@ import {
   listedForAnotherAdd,
   planLists,
   planQueryKey,
+  type ShownPlan,
   sprintFailedNotice,
   sprintLists,
   unconfirmedAdd,
@@ -39,7 +40,7 @@ import {
 beforeEach(clearQueuedPlan)
 
 /** Each sprint of the plan with how many of its issues the page says the plan leaves out. */
-const unlistedOf = (plan: Plan | undefined) =>
+const unlistedOf = (plan: ShownPlan | undefined) =>
   plan && sprintLists(planLists(plan)).map((each) => [each.sprint.name, each.unlisted])
 
 describe("a placement into a sprint on its way", () => {
@@ -1294,7 +1295,7 @@ describe("a sprint's issues the plan leaves out once a repository comes back to 
   }
 
   /** The sprint's count as the page says it and the issues the plan lists in it. */
-  const sprintOf = (plan: Plan | undefined, sprint: Sprint) => {
+  const sprintOf = (plan: ShownPlan | undefined, sprint: Sprint) => {
     const list = plan && sprintLists(planLists(plan)).find((each) => each.sprint.id === sprint.id)
     return { unlisted: list?.unlisted, listed: list?.items.map((item) => short(item.key)) }
   }

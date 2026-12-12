@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers"
+import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { CardPlan, Plan } from "../src/shared/api.ts"
+import { Board, type CardPlan, type Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import {
@@ -388,6 +389,25 @@ describe("GET /api/board", () => {
     const board = (await response.json()) as BoardBody & { org: string }
     expect(board.org).toBe("acme")
     expect(board.cards.map((card) => card.key)).toContain("acme/web#9")
+  })
+
+  it("answers every card with its repository's id, and the client refuses a card without one", async () => {
+    const forgejo = createFakeForgejo({ orgs: [boardOrg()] })
+    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const cookie = await signIn(call, forgejo)
+
+    const response = await call("/api/board?org=acme", { headers: { cookie } })
+
+    const json = (await response.json()) as { readonly cards: ReadonlyArray<object> }
+    const board = Schema.decodeUnknownSync(Board)(json)
+    expect(board.cards.length).toBeGreaterThan(0)
+    const [first, ...rest] = json.cards
+    const { repoId: _, ...withoutId } = first as { readonly repoId: unknown }
+    for (const card of [withoutId, { ...first, repoId: null }]) {
+      expect(() => Schema.decodeUnknownSync(Board)({ ...json, cards: [card, ...rest] })).toThrow(
+        /repoId/,
+      )
+    }
   })
 
   it.each([

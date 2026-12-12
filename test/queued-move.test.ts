@@ -11,6 +11,7 @@ import {
   NO_HOLD,
   nextHold,
   panelCards,
+  type ShownBoard,
   unloadedColumns,
 } from "../src/client/board/board-view.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
@@ -22,7 +23,7 @@ import {
   sendingFrom,
   undoMove,
 } from "../src/client/board/writes.ts"
-import { planLists } from "../src/client/plan/plan-view.ts"
+import { planLists, type ShownPlan } from "../src/client/plan/plan-view.ts"
 import type {
   Board,
   BoardCard,
@@ -152,11 +153,11 @@ const session = async (
 const short = (key: string) => key.replace("acme/", "")
 
 /** The keys a board shows in `column`, in order. */
-const column = (board: Board | undefined, key = "todo") =>
+const column = (board: ShownBoard | undefined, key = "todo") =>
   columnCards(board?.cards ?? [], key).map((card) => short(card.key))
 
 /** The board's Todo and Review columns, those it shows. */
-const layout = (board: Board | undefined) =>
+const layout = (board: ShownBoard | undefined) =>
   Object.fromEntries(
     ["todo", REVIEW]
       .filter((key) => board?.columns.some((each) => each.key === key))
@@ -164,7 +165,7 @@ const layout = (board: Board | undefined) =>
   )
 
 /** The plan's backlog, in order. */
-const backlogOf = (plan: Plan | undefined) =>
+const backlogOf = (plan: ShownPlan | undefined) =>
   plan === undefined ? [] : planLists(plan).backlog.map((item) => short(item.key))
 
 const toTop = (key: string, toColumn: string): CardMove => ({
@@ -948,7 +949,7 @@ describe("Undo of a move", () => {
     }
   }
   /** Every planned card of a board, in the one order. */
-  const planOrder = (board: Board | undefined) =>
+  const planOrder = (board: ShownBoard | undefined) =>
     [...(board?.cards ?? [])]
       .filter((card): card is BoardCard & { plan: object } => card.plan !== null)
       .sort((a, b) => (a.plan.rank < b.plan.rank ? -1 : 1))
@@ -1035,7 +1036,7 @@ describe("a new issue on its way", () => {
     return { client, created }
   }
   /** The keys of Todo on the default board, with the new issue as `name`. */
-  const todoOf = (board: Board | undefined, key: string, name = "new") =>
+  const todoOf = (board: ShownBoard | undefined, key: string, name = "new") =>
     column(board).map((each) => (each === short(key) ? name : each))
 
   it("shows first in its column on every board and plan while it waits", async () => {
@@ -2487,7 +2488,7 @@ describe("a write made after a settings save on its way", () => {
     await client.readBoard(narrow)
     client.create(narrow, { repo: "mobile", title: "Made before the save", column: "todo" })
     client.saveSettings(narrow, { repos: ["web"] })
-    const made = (board: Board | undefined) =>
+    const made = (board: ShownBoard | undefined) =>
       board?.cards.filter((card) => card.title === "Made before the save").map((card) => card.repo)
     expect(made(client.views().boards.get(narrow))).toEqual([])
     expect(made(client.views().boards.get("default"))).toEqual(["mobile"])
@@ -2579,7 +2580,7 @@ describe("a column drag on a board whose newer column order only the Plan page r
       dropUnreadable: false,
     })
     await client.readPlan(scope)
-    const order = (board: Board | undefined) => board?.allColumns.map((each) => each.key)
+    const order = (board: ShownBoard | undefined) => board?.allColumns.map((each) => each.key)
     expect(order(client.views().boards.get(scope))).toEqual([second, first, ...rest])
 
     // The member drops the first column they see after the second, which the board and its plan

@@ -1,17 +1,13 @@
 import {
   type BacklogPlace,
-  type Board,
   type BoardCard,
   type CreateCardRequest,
   type InList,
   type IssueIdentity,
-  isKnownIssue,
-  type KnownIssue,
   type MoveCardRequest,
   type MoveCardResult,
   type MovePlace,
   type PlaceIssueRequest,
-  type Plan,
   type PlanItem,
   planList,
   type SavedBoard,
@@ -22,8 +18,14 @@ import {
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { failedRequestAs } from "../api.ts"
-import { type Placement, resolvePlace } from "../plan/plan-view.ts"
-import { type CardMove, isNewIssue, NEW_ISSUE_PREFIX } from "./board-view.ts"
+import { type Placement, resolvePlace, type ShownPlan } from "../plan/plan-view.ts"
+import {
+  type CardMove,
+  isAnswered,
+  isNewIssue,
+  NEW_ISSUE_PREFIX,
+  type ShownBoard,
+} from "./board-view.ts"
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 
 // A write on its way, from when the member makes it to what it sends when its turn comes: card
@@ -261,7 +263,7 @@ export const issueMove = (
  * The move a member makes of a card `board` shows, which shows the writes on their way. Undefined
  * when the board does not show the card, or shows a new issue that has no number yet.
  */
-export const boardMove = (board: Board, cardMove: CardMove): IssueMove | undefined => {
+export const boardMove = (board: ShownBoard, cardMove: CardMove): IssueMove | undefined => {
   const card = board.cards.find((each) => each.key === cardMove.key)
   if (card === undefined || isNewIssue(card.key)) return undefined
   return issueMove({ org: board.org, board: board.board.id }, card, cardMove)
@@ -274,7 +276,7 @@ export const boardMove = (board: Board, cardMove: CardMove): IssueMove | undefin
  * they go from the column their notice names (`undoMove`, `retryMove`), so the server refuses them
  * when someone moved or closed the card since.
  */
-export const seenFrom = (move: IssueMove, shown: Board | undefined): IssueMove => {
+export const seenFrom = (move: IssueMove, shown: ShownBoard | undefined): IssueMove => {
   const card = shown?.cards.find((each) => each.key === move.cardMove.key)
   return card === undefined ? move : { ...move, fromColumn: card.column }
 }
@@ -424,7 +426,7 @@ export type PlaceWrite = {
    * The issue as the member saw it, by whose identity (`sameIssue`) the client matches the
    * member's other writes of it and their answers, never by its key.
    */
-  readonly shown: KnownIssue<PlanItem>
+  readonly shown: PlanItem
   /**
    * The sprints of the plan it was made on as the page showed them then, by which its notices name
    * a sprint deleted since.
@@ -495,9 +497,12 @@ export type IssuePlacement = Pick<
  * plan does not list the issue, the issue is new and the server has not answered it yet, or the
  * placement does not fit the plan as the member sees it.
  */
-export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement | undefined => {
+export const planPlacement = (
+  plan: ShownPlan,
+  placement: Placement,
+): IssuePlacement | undefined => {
   const shown = plan.items.find((item) => item.key === placement.key)
-  if (shown === undefined || !isKnownIssue(shown) || resolvePlace(plan, placement) === undefined) {
+  if (shown === undefined || !isAnswered(shown) || resolvePlace(plan, placement) === undefined) {
     return undefined
   }
   return {
@@ -774,7 +779,7 @@ export type IssueEstimate = Omit<PointsWrite, "_tag">
  */
 export const itemEstimate = (
   org: string,
-  item: KnownIssue<Pick<PlanItem, "key" | "repo" | "repoId" | "number" | "plan">>,
+  item: Pick<PlanItem, "key" | "repo" | "repoId" | "number" | "plan">,
   points: number | null,
 ): IssueEstimate => ({
   org,

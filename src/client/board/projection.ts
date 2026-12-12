@@ -21,6 +21,7 @@ import {
   listsCard,
   placedPlan,
   resolvePlace,
+  type ShownPlan,
   withBoardCard,
   withBoardCards,
 } from "../plan/plan-view.ts"
@@ -29,8 +30,11 @@ import {
   type MovePlacement,
   movedCard,
   moveNeighbours,
+  type NewIssueCard,
   plannedEnd,
   readsRepo,
+  type ShownBoard,
+  type ShownCard,
   showsCard,
   withCard,
   withCardPlan,
@@ -71,13 +75,13 @@ export type OrgReads = {
  * way put each issue where they show it, by key.
  */
 export type OrgViews = {
-  readonly boards: ReadonlyMap<string, Board>
-  readonly plans: ReadonlyMap<string, Plan>
+  readonly boards: ReadonlyMap<string, ShownBoard>
+  readonly plans: ReadonlyMap<string, ShownPlan>
   readonly placedBy: ReadonlyMap<string, PlacedBy>
 }
 
 /** The issue `key` as the boards and plans show it, which agree on it; undefined when none does. */
-export const shownIssue = (views: OrgViews, key: string): BoardCard | undefined => {
+export const shownIssue = (views: OrgViews, key: string): ShownCard | undefined => {
   for (const plan of views.plans.values()) {
     const item = plan.items.find((each) => each.key === key)
     if (item !== undefined) return item
@@ -268,7 +272,7 @@ const newestSettings = (reads: OrgReads) => {
 }
 
 /** `board` with `settings` in place of its own when they are others, which decide what it shows. */
-const boardWith = (board: Board, settings: Settings | undefined): Board => {
+const boardWith = <B extends ShownBoard>(board: B, settings: Settings | undefined): B => {
   if (settings === undefined || settings.saved === board.board) return board
   const hidden = new Set(settings.saved.hidden)
   return {
@@ -281,7 +285,7 @@ const boardWith = (board: Board, settings: Settings | undefined): Board => {
 }
 
 /** `plan` with `settings` in place of its own when they are others, which decide what it lists. */
-const planWith = (plan: Plan, settings: Settings | undefined): Plan =>
+const planWith = <P extends ShownPlan>(plan: P, settings: Settings | undefined): P =>
   settings === undefined || settings.saved === plan.board
     ? plan
     : {
@@ -298,7 +302,7 @@ const planWith = (plan: Plan, settings: Settings | undefined): Plan =>
  */
 export const newestBoardSettings = (reads: OrgReads) => {
   const settings = newestSettings(reads)
-  return (board: Board): Board => boardWith(board, settings.get(board.board.id))
+  return <B extends ShownBoard>(board: B): B => boardWith(board, settings.get(board.board.id))
 }
 
 /** `cards` without those `gone` names; `cards` itself when it has none of them. */
@@ -326,7 +330,7 @@ const projectedRank = (
 type Projecting = {
   readonly plans: Map<string, CardPlan | null>
   /** Every issue that shows, as the writes so far leave it. */
-  readonly cards: Map<string, BoardCard>
+  readonly cards: Map<string, ShownCard>
   /**
    * The issues the writes were dropped beside as the writes kept them (`keptNeighbours`), as the
    * writes so far leave them, which show nowhere.
@@ -334,8 +338,8 @@ type Projecting = {
   readonly kept: Map<string, BoardCard>
   /** Each board's settings, as the saves so far leave them. */
   readonly settings: Map<string, Settings>
-  readonly boards: Map<string, Board>
-  readonly lists: Map<string, Plan>
+  readonly boards: Map<string, ShownBoard>
+  readonly lists: Map<string, ShownPlan>
   /** The writes so far that put each issue where it shows. */
   readonly placedBy: Map<string, PlacedBy>
   /** The placements on their way so far that show, each saved in the list it shows its issue in. */
@@ -362,7 +366,7 @@ type Projecting = {
  * An issue a write names as a neighbour: as the write kept it (`keptNeighbours`), which is newer
  * than any read that lists it, or else as it shows, as the writes so far leave it.
  */
-const neighbourOf = ({ cards, kept }: Projecting, key: string): BoardCard | undefined =>
+const neighbourOf = ({ cards, kept }: Projecting, key: string): ShownCard | undefined =>
   kept.get(key) ?? cards.get(key)
 
 /** The neighbour `key` with its rank, as the projection has it so far; undefined without one. */
@@ -401,7 +405,7 @@ const rankedIn = (plans: ReadonlyMap<string, CardPlan | null>, key: string | nul
  */
 const placeCard = (
   { plans, cards, kept, boards, lists, placedBy }: Projecting,
-  card: BoardCard,
+  card: ShownCard,
   write: OrgWrite,
   ranks: boolean,
 ) => {
@@ -424,7 +428,7 @@ const placeCard = (
  * it names hides (409 column_hidden), so one that its board's settings no longer take shows nowhere
  * until the server answers, as one in a repository the board no longer reads does.
  */
-const showsColumn = (board: Board, column: string) =>
+const showsColumn = (board: ShownBoard, column: string) =>
   board.columns.some((each) => each.key === column)
 
 /**
@@ -475,9 +479,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
       ? undefined
       : projectedRank(projecting.plans, write.key, { after: null, before, at: null })
   if (rank === undefined) return
-  // The issue has no number yet, nor the identity the server will give it (`KnownIssue`), so it is
-  // the same issue as none (`sameIssue`).
-  const card: BoardCard = {
+  const card: NewIssueCard = {
     key: write.key,
     repo,
     repoId: null,
@@ -506,7 +508,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
  */
 const placePlan = (
   { plans, cards, kept, boards, lists, placedBy }: Projecting,
-  card: BoardCard,
+  card: ShownCard,
   plan: CardPlan | null,
   by: Pick<PlacedBy, "rank">,
 ) => {
@@ -625,7 +627,7 @@ const projectSave = (projecting: Projecting, request: UpdateBoardRequest) => {
 }
 
 /** `plan` with `sprints` in place of its own, in the order the server answers them. */
-const withSprints = (plan: Plan, sprints: ReadonlyArray<Sprint>): Plan => ({
+const withSprints = (plan: ShownPlan, sprints: ReadonlyArray<Sprint>): ShownPlan => ({
   ...plan,
   sprints: [...sprints].sort(compareSprints),
 })
@@ -709,10 +711,10 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
  * their way leave its plan (`plans`), in a repository the board no longer reads counts.
  */
 const withUnlistedOff = (
-  view: Plan,
+  view: ShownPlan,
   read: Plan,
   plans: ReadonlyMap<string, CardPlan | null>,
-): Plan => {
+): ShownPlan => {
   if (view.board === read.board) return view
   const enters = view.board.repos.some((repo) => readsRepo(view, repo) && !readsRepo(read, repo))
   const unlisted = enters
@@ -778,13 +780,13 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     [...newest].flatMap(([key, { data }]) => (gone.has(key) ? [] : [[key, data] as const])),
   )
   const settings = newestSettings(reads)
-  const boards = new Map<string, Board>()
+  const boards = new Map<string, ShownBoard>()
   for (const [id, { data }] of reads.boards) {
     const cards = without(data.cards, gone)
     const board = boardWith(cards === data.cards ? data : { ...data, cards }, settings.get(id))
     boards.set(id, withCards(board, shown))
   }
-  const lists = new Map<string, Plan>()
+  const lists = new Map<string, ShownPlan>()
   for (const [id, { data }] of reads.plans) {
     const items = without(data.items, gone)
     const plan = planWith(items === data.items ? data : { ...data, items }, settings.get(id))

@@ -35,7 +35,6 @@ import {
   useRef,
   useState,
 } from "react"
-import type { Board, BoardCard } from "../../shared/api.ts"
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.tsx"
 import { buttonClass, Segmented } from "../ui/primitives.tsx"
 import { type CardActions, NewIssueCard, OverlayCard, SortableCard } from "./BoardCardView.tsx"
@@ -64,6 +63,8 @@ import {
   type Landing,
   landingSlot,
   previewKeys,
+  type ShownBoard,
+  type ShownCard,
   sameLanding,
 } from "./board-view.ts"
 
@@ -269,11 +270,11 @@ const GRIP_INSTRUCTIONS =
   "Press Space to pick the column up. While it is picked up, the left and right arrow keys move it, Space drops it, and Escape cancels."
 
 type BoardColumnsProps = {
-  readonly board: Board
+  readonly board: ShownBoard
   /** The columns whose cards the board's read did not list, which say so when empty. */
   readonly unloaded: ReadonlySet<string>
   /** Cards that pass the filters. Moves are computed against every card of the board. */
-  readonly visible: (card: BoardCard) => boolean
+  readonly visible: (card: ShownCard) => boolean
   readonly filtered: boolean
   readonly viewer: string
   readonly selectedKey: string | null
@@ -370,7 +371,7 @@ export const BoardColumns = ({
     return overId.startsWith(COLUMN_LIST_PREFIX) ? null : overId
   }
   /** The column the dragged card `card` is in: the one it is dragged over, or its own. */
-  const draggedColumn = (card: BoardCard) => preview?.column ?? card.column
+  const draggedColumn = (card: ShownCard) => preview?.column ?? card.column
   // A keyboard move asks where the dragged card lands over every place of its column at each key
   // press, so the board is read once for as long as the card, its column, and the board stay.
   const landings = useRef<{

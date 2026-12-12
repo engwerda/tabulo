@@ -47,6 +47,8 @@ import {
   type CardDrop,
   type CardMove,
   cardLanding,
+  isAnswered,
+  type ShownCard,
 } from "../src/client/board/board-view.ts"
 import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
 import {
@@ -81,10 +83,8 @@ import {
 import { type Placement, planQueryKey, settledAsRead } from "../src/client/plan/plan-view.ts"
 import {
   Board,
-  type BoardCard,
   CreateCardResult,
   type DeleteBoardRequest,
-  isKnownIssue,
   MoveCardResult,
   Plan,
   PlanResult,
@@ -505,7 +505,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const drop = (
     board: string,
     at: CardDrop,
-    visible: (card: BoardCard) => boolean = () => true,
+    visible: (card: ShownCard) => boolean = () => true,
   ): MoveWrite | undefined => {
     const landing = cardLanding(shownBoard(board).cards, visible, at)
     return landing.move === null ? undefined : move(board, landing.move)
@@ -545,7 +545,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     const item = views()
       .plans.get(board)
       ?.items.find((each) => each.key === key)
-    if (item === undefined || !isKnownIssue(item)) {
+    if (item === undefined || !isAnswered(item)) {
       throw new Error(`the plan of ${board} does not list ${key} as an issue the server answered`)
     }
     return enqueue(estimates, madeEstimate(itemEstimate(org, item, points)))

@@ -1,13 +1,13 @@
 import {
-  type Board,
   type BoardColumn,
   type CreateBoardRequest,
   MAX_BOARD_NAME,
   MAX_REPOS,
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
+import type { ShownBoard } from "./board-view.ts"
 
-export type SettingsBase = Pick<Board, "board" | "allColumns">
+export type SettingsBase = Pick<ShownBoard, "board" | "allColumns">
 
 export type BoardDraft = {
   readonly name: string
@@ -231,7 +231,7 @@ export const columnsInOrder = (
   return withCurrentColumns(order, [...byKey.keys()]).flatMap((key) => byKey.get(key) ?? [])
 }
 
-export const withColumnOrder = (board: Board, order: ReadonlyArray<string>): Board => {
+export const withColumnOrder = (board: ShownBoard, order: ReadonlyArray<string>): ShownBoard => {
   const shown = new Set(board.columns.map((column) => column.key))
   const allColumns = columnsInOrder(board.allColumns, order)
   return { ...board, allColumns, columns: allColumns.filter((column) => shown.has(column.key)) }
@@ -245,7 +245,7 @@ export const withColumnOrder = (board: Board, order: ReadonlyArray<string>): Boa
  */
 export const columnSave = (
   org: string,
-  board: Board,
+  board: ShownBoard,
   arrange: (draft: BoardDraft) => BoardDraft,
 ) => {
   const base = draftOf(board)

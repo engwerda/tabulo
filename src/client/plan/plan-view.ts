@@ -1,9 +1,6 @@
 import {
   type BacklogPlace,
-  type BoardCard,
   type CardPlan,
-  isKnownIssue,
-  type KnownIssue,
   listMoved,
   MAX_POINTS,
   MAX_SPRINT_ISSUES,
@@ -23,7 +20,14 @@ import {
 } from "../../shared/card-order.ts"
 import { listedSince } from "../../shared/closed-window.ts"
 import { failedRequestAs, RequestFailed } from "../api.ts"
-import { boardWriteKey, everyBoardQueryKey, readsRepo, withAnswers } from "../board/board-view.ts"
+import {
+  boardWriteKey,
+  everyBoardQueryKey,
+  isAnswered,
+  readsRepo,
+  type ShownCard,
+  withAnswers,
+} from "../board/board-view.ts"
 import type { SprintCreate, SprintDelete, SprintFields, SprintWrite } from "../board/writes.ts"
 import { sentence } from "../format.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
@@ -50,8 +54,11 @@ export const sprintMutationKey = (org: string) => [...boardWriteKey(org), "sprin
  */
 export const placeScope = (org: string) => ({ id: placeMutationKey(org).join(":") })
 
+/** A plan as a page shows it, with the new issues on their way among its items. */
+export type ShownPlan = Omit<Plan, "items"> & { readonly items: ReadonlyArray<ShownCard> }
+
 /** An issue with a plan, which has a place in the organization's one order. */
-type PlannedItem = PlanItem & { readonly plan: CardPlan }
+type PlannedItem = ShownCard & { readonly plan: CardPlan }
 
 /** A sprint of the board, and the issues the plan lists in it in plan order. */
 export type SprintList = {
@@ -74,7 +81,7 @@ export type PlanLists = {
   /** Planned issues outside a sprint, in plan order. */
   readonly backlog: ReadonlyArray<PlannedItem>
   /** Open issues without a plan, most recently created first. */
-  readonly fresh: ReadonlyArray<PlanItem>
+  readonly fresh: ReadonlyArray<ShownCard>
   /** Issues in a planned or active sprint of another board; the page shows only the count. */
   readonly elsewhere: number
 }
@@ -104,12 +111,12 @@ export const compareSprints = (a: Sprint, b: Sprint) =>
   // A sprint on its way gets an id after every other.
   (isNewSprint(a.id) ? 2 ** 52 - a.id : a.id) - (isNewSprint(b.id) ? 2 ** 52 - b.id : b.id)
 
-const isPlanned = (item: PlanItem): item is PlannedItem => item.plan !== null
+const isPlanned = (item: ShownCard): item is PlannedItem => item.plan !== null
 
 const ranked = (item: PlannedItem): RankedKey => ({ key: item.key, rank: item.plan.rank })
 
 /** The issues of a list in plan order: a sprint's, or the backlog's for null. */
-const listOf = (items: ReadonlyArray<PlanItem>, sprint: number | null) =>
+const listOf = (items: ReadonlyArray<ShownCard>, sprint: number | null) =>
   items.filter((item): item is PlannedItem => item.plan?.sprint === sprint).sort(compareCardOrder)
 
 /**
@@ -117,7 +124,7 @@ const listOf = (items: ReadonlyArray<PlanItem>, sprint: number | null) =>
  * board in that sprint's list, and one in a sprint of another board in none, which `elsewhere`
  * counts.
  */
-export const planLists = (plan: Pick<Plan, "items" | "sprints" | "unlisted">): PlanLists => {
+export const planLists = (plan: Pick<ShownPlan, "items" | "sprints" | "unlisted">): PlanLists => {
   const sprints = [...plan.sprints].sort(compareSprints).map(
     (sprint): SprintList => ({
       sprint,
@@ -188,7 +195,7 @@ export const moveTargets = (lists: PlanLists, from: number | null): ReadonlyArra
   )
 
 /** The issues of the list `list`, in the order the page shows them; none for a list it lacks. */
-export const listItems = (lists: PlanLists, list: PlanListId): ReadonlyArray<PlanItem> =>
+export const listItems = (lists: PlanLists, list: PlanListId): ReadonlyArray<ShownCard> =>
   list === "backlog" || list === "fresh"
     ? lists[list]
     : (sprintLists(lists).find((each) => sprintListId(each.sprint.id) === list)?.items ?? [])
@@ -284,16 +291,20 @@ export const dropPlace = ({
     : { _tag: "End", end: afterKey === null && beforeKey !== null ? "top" : "bottom" }
 
 /** The plan with `change` made to the item `key`; the plan itself when it does not list it. */
-export const replaceItem = (plan: Plan, key: string, change: (item: PlanItem) => PlanItem): Plan =>
+export const replaceItem = <P extends ShownPlan>(
+  plan: P,
+  key: string,
+  change: (item: P["items"][number]) => P["items"][number],
+): P =>
   plan.items.some((item) => item.key === key)
     ? { ...plan, items: plan.items.map((item) => (item.key === key ? change(item) : item)) }
     : plan
 
-const withItemPlan = (plan: Plan, key: string, itemPlan: CardPlan | null): Plan =>
+const withItemPlan = <P extends ShownPlan>(plan: P, key: string, itemPlan: CardPlan | null): P =>
   replaceItem(plan, key, (item) => ({ ...item, plan: itemPlan }))
 
 /** How a placement finds an issue it names as a neighbour, by key. */
-type FindIssue = (key: string) => PlanItem | undefined
+type FindIssue = (key: string) => ShownCard | undefined
 
 /**
  * The issue's plan after a placement in the list of `toSprint`, ranked by `optimisticRank` among
@@ -303,7 +314,7 @@ type FindIssue = (key: string) => PlanItem | undefined
  * that is closed only in a sprint, and only when the plan lists it (`listedSince`).
  */
 const placedItemPlan = (
-  plan: Plan,
+  plan: ShownPlan,
   place: PlannedPlace,
   toSprint: number | null,
   find: FindIssue,
@@ -343,7 +354,7 @@ const placedItemPlan = (
  * Whether a placement can name `sprint` on `plan`: a planned or active sprint of its board that the
  * server has given an id, or null for the backlog.
  */
-export const takesPlacement = (plan: Pick<Plan, "sprints">, sprint: number | null) =>
+export const takesPlacement = (plan: Pick<ShownPlan, "sprints">, sprint: number | null) =>
   sprint === null ||
   (!isNewSprint(sprint) &&
     plan.sprints.some((each) => each.id === sprint && each.state !== "closed"))
@@ -355,7 +366,7 @@ export const takesPlacement = (plan: Pick<Plan, "sprints">, sprint: number | nul
  * New because a placement made before it failed, or its sprint is gone or still on its way.
  */
 export const resolvePlace = (
-  plan: Plan,
+  plan: ShownPlan,
   { key, toSprint, target }: Placement,
   find: FindIssue = (named) => plan.items.find((item) => item.key === named),
 ): PlannedPlace | undefined => {
@@ -371,15 +382,17 @@ export const resolvePlace = (
 }
 
 /** The plan with the server's answer to a placement, or a placement's plan, by key. */
-export const placedPlan = (plan: Plan, result: Pick<PlanResult, "key" | "plan">): Plan =>
-  withItemPlan(plan, result.key, result.plan)
+export const placedPlan = <P extends ShownPlan>(
+  plan: P,
+  result: Pick<PlanResult, "key" | "plan">,
+): P => withItemPlan(plan, result.key, result.plan)
 
 /**
  * Whether the plan lists `card` as a board move or new issue answers it: the plan lists the open
  * issues of its board's repositories whose read did not fail, and the closed ones of its planned
  * and active sprints closed within the window of its read (`listedSince`).
  */
-export const listsCard = (plan: Plan, card: BoardCard) =>
+export const listsCard = (plan: ShownPlan, card: ShownCard) =>
   readsRepo(plan, card.repo) &&
   (card.state !== "closed" ||
     (card.plan?.sprint != null &&
@@ -392,20 +405,23 @@ export const listsCard = (plan: Plan, card: BoardCard) =>
  * order as the server stored it: listed where the plan lists it (`listsCard`), whether or not it
  * did before, and left out otherwise, as when it was closed. The plan itself when nothing changes.
  */
-export const withBoardCards = (plan: Plan, cards: ReadonlyMap<string, BoardCard>): Plan => {
+export const withBoardCards = <P extends ShownPlan>(
+  plan: P,
+  cards: ReadonlyMap<string, P["items"][number]>,
+): P => {
   const items = withAnswers(plan.items, cards, (card) => listsCard(plan, card))
   return items === plan.items ? plan : { ...plan, items }
 }
 
 /** The plan with a card as a board move or new issue answered it (`withBoardCards`). */
-export const withBoardCard = (plan: Plan, card: BoardCard): Plan =>
+export const withBoardCard = <P extends ShownPlan>(plan: P, card: P["items"][number]): P =>
   withBoardCards(plan, new Map([[card.key, card]]))
 
 /** The issue a preview shows, and where the page lists it. */
 export type PlanPreview = {
   readonly issue: PanelIssue
   /** An issue the server answered: a new issue on its way has no preview. */
-  readonly item: KnownIssue<PlanItem>
+  readonly item: PlanItem
   readonly list: PlanListId
   /** Its place in the list, from 0. */
   readonly index: number
@@ -414,7 +430,7 @@ export type PlanPreview = {
 }
 
 /** `owner/repo#number` of an item, as its row and `?item=` write it. */
-export const planItemRef = (org: string, item: Pick<PlanItem, "repo" | "number">) =>
+export const planItemRef = (org: string, item: Pick<ShownCard, "repo" | "number">) =>
   `${org}/${item.repo}#${item.number}`
 
 /** The preview of `ref` among the lists of `org`'s plan, matching without regard to case. */
@@ -432,10 +448,10 @@ export const findPlanPreview = (
   for (const list of shown) {
     const items = listItems(lists, list)
     const index = items.findIndex(
-      (item) => isKnownIssue(item) && planItemRef(org, item).toLowerCase() === wanted,
+      (item) => isAnswered(item) && planItemRef(org, item).toLowerCase() === wanted,
     )
     const item = items[index]
-    if (item !== undefined && isKnownIssue(item)) {
+    if (item !== undefined && isAnswered(item)) {
       return {
         issue: panelIssue(`${org}/${item.repo}`, item.number, {
           kind: "issue",
@@ -457,7 +473,7 @@ export const findPlanPreview = (
  * The notice that closes a preview of `ref`, which the plan does not list; null while a
  * repository failed to load, as the next read may list it.
  */
-export const planPreviewMiss = (plan: Plan, ref: string): MissNotice | null =>
+export const planPreviewMiss = (plan: ShownPlan, ref: string): MissNotice | null =>
   plan.failedRepos.length > 0
     ? null
     : {
@@ -513,7 +529,7 @@ export const estimateSaid = (news: EstimateNews | undefined, shown: number | nul
  */
 export const newsAsRead = (
   news: ReadonlyMap<string, EstimateNews>,
-  plan: Plan,
+  plan: ShownPlan,
 ): ReadonlyMap<string, EstimateNews> => {
   const shown = new Map(plan.items.map((item) => [item.key, item.plan?.points ?? null]))
   const changed = [...news].filter(
@@ -603,9 +619,9 @@ export const pointsStep = (
 }
 
 /** A sprint's listed issues and their points, done and in all, and those without an estimate. */
-export const sprintProgress = (items: ReadonlyArray<PlanItem>) => {
+export const sprintProgress = (items: ReadonlyArray<ShownCard>) => {
   const done = items.filter((item) => item.state === "closed")
-  const points = (some: ReadonlyArray<PlanItem>) =>
+  const points = (some: ReadonlyArray<ShownCard>) =>
     some.reduce((sum, item) => sum + (item.plan?.points ?? 0), 0)
   return {
     issues: { done: done.length, total: items.length },

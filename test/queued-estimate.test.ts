@@ -1,9 +1,15 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
-import { columnCards } from "../src/client/board/board-view.ts"
+import { columnCards, type ShownBoard } from "../src/client/board/board-view.ts"
 import { estimatedAgain, NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
-import { dropNeighbours, dropPlace, planLists, planQueryKey } from "../src/client/plan/plan-view.ts"
-import type { Board, Plan } from "../src/shared/api.ts"
+import {
+  dropNeighbours,
+  dropPlace,
+  planLists,
+  planQueryKey,
+  type ShownPlan,
+} from "../src/client/plan/plan-view.ts"
+import type { Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, review } from "./fixtures.ts"
@@ -62,7 +68,7 @@ const session = async (planned: ReadonlyArray<number>) => {
 const short = (key: string) => key.replace("acme/", "")
 
 /** The plan's backlog and New, in order. */
-const listsOf = (plan: Plan | undefined) => {
+const listsOf = (plan: ShownPlan | undefined) => {
   const lists = planLists(plan ?? { items: [], sprints: [], unlisted: {} })
   return {
     backlog: lists.backlog.map((item) => short(item.key)),
@@ -71,13 +77,13 @@ const listsOf = (plan: Plan | undefined) => {
 }
 
 /** The board's planned cards in `column`, in order. */
-const plannedIn = (board: Board | undefined, column = "todo") =>
+const plannedIn = (board: ShownBoard | undefined, column = "todo") =>
   columnCards(board?.cards ?? [], column)
     .filter((card) => card.plan !== null)
     .map((card) => short(card.key))
 
 /** The points of each issue `plan` lists, by short key. */
-const pointsOf = (plan: Plan | undefined) =>
+const pointsOf = (plan: ShownPlan | undefined) =>
   Object.fromEntries(
     (plan?.items ?? []).map((item) => [short(item.key), item.plan?.points ?? null]),
   )

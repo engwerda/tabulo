@@ -1,6 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react"
 import type { SetSearchParams } from "wouter"
-import type { BoardCard } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { MilestoneIcon, SlidersIcon, TagIcon, UserIcon, XIcon } from "../ui/icons.tsx"
 import { buttonClass, MenuOption, Popover } from "../ui/primitives.tsx"
@@ -13,6 +12,7 @@ import {
   isFiltered,
   ME,
   NONE,
+  type ShownCard,
   toggled,
   withFilter,
 } from "./board-view.ts"
@@ -278,7 +278,7 @@ const FilterSheet = ({
 }
 
 type BoardFiltersBarProps = {
-  readonly cards: ReadonlyArray<BoardCard>
+  readonly cards: ReadonlyArray<ShownCard>
   readonly filters: BoardFilters
   readonly setParams: SetSearchParams
   readonly searchInput: RefObject<HTMLInputElement | null>

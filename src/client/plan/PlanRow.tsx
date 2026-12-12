@@ -9,9 +9,10 @@ import {
   useRef,
   useState,
 } from "react"
-import type { BoardColumn, PlanItem, Sprint } from "../../shared/api.ts"
+import type { BoardColumn, Sprint } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
+import type { ShownCard } from "../board/board-view.ts"
 import { absoluteTime, shortAge } from "../format.ts"
 import { type OpenPreview, previewLink } from "../issue/use-issue-preview.tsx"
 import {
@@ -48,8 +49,8 @@ import {
 export type RowActions = {
   readonly preview: OpenPreview
   /** Puts the issue at an end of a list: `toSprint`'s, or the backlog's for null. */
-  readonly placeIn: (item: PlanItem, toSprint: number | null, end: BacklogEnd) => void
-  readonly copyLink: (item: PlanItem) => void
+  readonly placeIn: (item: ShownCard, toSprint: number | null, end: BacklogEnd) => void
+  readonly copyLink: (item: ShownCard) => void
 }
 
 /** The board's sprints a row's menu moves its issue to, with the backlog. */
@@ -187,7 +188,7 @@ const RowMenu = ({
   onOpenChange,
   link,
 }: {
-  item: PlanItem
+  item: ShownCard
   /** What `?item=` names for the issue. */
   previewRef: string
   list: PlanListId
@@ -326,7 +327,7 @@ const MetaPart = ({
  * slot empty; a New issue has no plan, so no estimate, and no slot. The row's link names the
  * estimate.
  */
-const PointsChip = ({ plan }: { plan: PlanItem["plan"] }) =>
+const PointsChip = ({ plan }: { plan: ShownCard["plan"] }) =>
   plan === null ? null : (
     <span aria-hidden="true" className="flex min-w-8 shrink-0 justify-center">
       {plan.points !== null && (
@@ -341,7 +342,7 @@ const PointsChip = ({ plan }: { plan: PlanItem["plan"] }) =>
   )
 
 /** What the row's link says of the issue's estimate after its title, for a screen reader. */
-const pointsWords = (plan: PlanItem["plan"]) =>
+const pointsWords = (plan: ShownCard["plan"]) =>
   plan?.points == null ? "" : `, ${pointsLabel(plan.points)}`
 
 /**
@@ -357,7 +358,7 @@ const RowFace = ({
   title,
   tools,
 }: {
-  item: PlanItem
+  item: ShownCard
   column: BoardColumn | undefined
   showRepo: boolean
   glyph: ReactNode
@@ -435,7 +436,7 @@ const RowGlyph = ({
   arrangeable,
   movable,
 }: {
-  item: PlanItem
+  item: ShownCard
   arrangeable: boolean
   movable: boolean
 }) =>
@@ -471,7 +472,7 @@ const RowGlyph = ({
 
 type RowContentsProps = {
   readonly org: string
-  readonly item: PlanItem
+  readonly item: ShownCard
   readonly list: PlanListId
   readonly column: BoardColumn | undefined
   readonly showRepo: boolean
@@ -622,7 +623,7 @@ const RowContents = memo(function RowContents({
 
 type SortableRowProps = {
   readonly org: string
-  readonly item: PlanItem
+  readonly item: ShownCard
   readonly list: PlanListId
   readonly column: BoardColumn | undefined
   readonly showRepo: boolean
@@ -725,7 +726,7 @@ export const NewIssueRow = memo(function NewIssueRow({
   column,
   showRepo,
 }: {
-  readonly item: PlanItem
+  readonly item: ShownCard
   readonly column: BoardColumn | undefined
   readonly showRepo: boolean
 }) {
@@ -775,7 +776,7 @@ export const OverlayRow = ({
   showRepo,
   width,
 }: {
-  item: PlanItem
+  item: ShownCard
   column: BoardColumn | undefined
   showRepo: boolean
   /** The width of the list it is over, which it takes instead of its own row's. */

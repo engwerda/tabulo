@@ -9,6 +9,8 @@ import {
   everyBoardQueryKey,
   isNewIssue,
   readsRepo,
+  type ShownBoard,
+  type ShownCard,
 } from "../src/client/board/board-view.ts"
 import { newestCards, type OrgViews, project, shownIssue } from "../src/client/board/projection.ts"
 import {
@@ -31,22 +33,23 @@ import {
   isNewSprint,
   planLists,
   planQueryKey,
+  type ShownPlan,
   sprintLists,
   takesPlacement,
 } from "../src/client/plan/plan-view.ts"
-import type {
-  Board,
-  BoardCard,
-  DeleteBoardRequest,
-  MoveCardResult,
-  MovePlace,
-  Plan,
-  PlanResult,
-  SavedBoard,
-  Sprint,
-  UpdateBoardRequest,
+import {
+  type Board,
+  type BoardCard,
+  type DeleteBoardRequest,
+  type MoveCardResult,
+  type MovePlace,
+  type Plan,
+  type PlanResult,
+  type SavedBoard,
+  type Sprint,
+  planList as stayOf,
+  type UpdateBoardRequest,
 } from "../src/shared/api.ts"
-import { planList as stayOf } from "../src/shared/api.ts"
 import { compareCardOrder, compareRanks } from "../src/shared/card-order.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeIssue } from "./fake-forgejo.ts"
@@ -228,7 +231,7 @@ const expectAgreement = (views: OrgViews, step: string) => {
     ...[...views.boards].map(([id, board]) => [`board ${id}`, board.cards] as const),
     ...[...views.plans].map(([id, plan]) => [`plan ${id}`, plan.items] as const),
   ]
-  const order = (cards: ReadonlyArray<BoardCard>) =>
+  const order = (cards: ReadonlyArray<ShownCard>) =>
     cards
       .filter((card) => card.plan !== null)
       .sort(compareCardOrder)
@@ -245,7 +248,7 @@ const expectAgreement = (views: OrgViews, step: string) => {
 }
 
 /** A board's cards by column, in order, with their ranks and points. */
-const boardLayout = (board: Board, except: ReadonlySet<string>) =>
+const boardLayout = (board: ShownBoard, except: ReadonlySet<string>) =>
   Object.fromEntries(
     board.columns.map((column) => [
       column.key,
@@ -259,9 +262,9 @@ const boardLayout = (board: Board, except: ReadonlySet<string>) =>
  * A plan's lists, in order, with their ranks and points, and how many issues each sprint holds
  * that it does not list, unless an issue is left out of the comparison, which a sprint may count.
  */
-const planLayout = (plan: Plan, except: ReadonlySet<string>) => {
+const planLayout = (plan: ShownPlan, except: ReadonlySet<string>) => {
   const lists = planLists(plan)
-  const keys = (items: ReadonlyArray<BoardCard>) =>
+  const keys = (items: ReadonlyArray<ShownCard>) =>
     items
       .filter((item) => !except.has(item.key))
       .map((item) => `${item.key} ${item.plan?.rank ?? "-"} ${item.plan?.points ?? "-"}`)
@@ -277,7 +280,7 @@ const planLayout = (plan: Plan, except: ReadonlySet<string>) => {
 }
 
 /** The keys of a plan's list in order: a sprint's, or the backlog's for null. */
-const planList = (plan: Plan, sprint: number | null): ReadonlyArray<string> => {
+const planList = (plan: ShownPlan, sprint: number | null): ReadonlyArray<string> => {
   const lists = planLists(plan)
   const items =
     sprint === null
@@ -287,7 +290,7 @@ const planList = (plan: Plan, sprint: number | null): ReadonlyArray<string> => {
 }
 
 /** The list of a plan that holds `key`: a sprint's or the backlog, as its issues in order. */
-const listHolding = (plan: Plan, key: string): ReadonlyArray<BoardCard> => {
+const listHolding = (plan: ShownPlan, key: string): ReadonlyArray<ShownCard> => {
   const lists = planLists(plan)
   return (
     [...sprintLists(lists).map((list) => list.items), lists.backlog].find((items) =>
@@ -312,9 +315,9 @@ const seenAround = (
   views: OrgViews,
   view: ViewId,
   key: string,
-  visible: (card: BoardCard) => boolean,
+  visible: (card: ShownCard) => boolean,
 ): Seen | undefined => {
-  let shown: ReadonlyArray<BoardCard>
+  let shown: ReadonlyArray<ShownCard>
   if (view.kind === "board") {
     const board = views.boards.get(view.board)
     const card = board?.cards.find((each) => each.key === key)
@@ -751,7 +754,7 @@ const placeBetween = (afterKey: string | null, beforeKey: string | null): MovePl
     : { _tag: "Between", afterKey, beforeKey }
 
 /** What a read says of where an issue is: its column, rank, and sprint. */
-const factsOf = (card: BoardCard) =>
+const factsOf = (card: ShownCard) =>
   `${card.column} ${card.plan?.rank ?? "-"} ${card.plan?.sprint ?? "-"}`
 
 /** The rank a board or plan of `views` shows `key` at, if one shows it with a plan. */
@@ -1560,7 +1563,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     write: object | undefined,
     view: ViewId,
     key: string,
-    show: (card: BoardCard) => boolean = () => true,
+    show: (card: ShownCard) => boolean = () => true,
   ) => {
     if (write === undefined) return
     const where = seenAround(client.views(), view, key, show)
@@ -2090,7 +2093,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     // Whether the pages know the settings of the write's board as the server has them. Otherwise
     // the pages may have shown the write nowhere, by settings that do not take it, or where the
     // server's do not put it, as after someone else saved them unread or the member's save failed.
-    const settingsOf = (board: Board | undefined) =>
+    const settingsOf = (board: ShownBoard | undefined) =>
       board === undefined ? null : JSON.stringify([board.board.repos, board.board.hidden])
     // An estimate names no board, so no board's settings change where the server puts it.
     const settingsKnown =
@@ -2409,14 +2412,14 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /** The cards of a board that a member can pick up: not new issues, which have no number yet. */
-  const movable = (cards: ReadonlyArray<BoardCard> = []) =>
+  const movable = (cards: ReadonlyArray<ShownCard> = []) =>
     cards.filter((card) => !isNewIssue(card.key))
 
   /**
    * Where a drop goes among `others`: often directly beside the issue the member wrote last, as a
    * member drags one card below another they just placed, and anywhere otherwise.
    */
-  const dropAt = (others: ReadonlyArray<BoardCard>) => {
+  const dropAt = (others: ReadonlyArray<ShownCard>) => {
     const last = others.findIndex((each) => each.key === lastWritten)
     return last !== -1 && random(3) !== 0 ? last + random(2) : random(others.length + 1)
   }
@@ -2425,7 +2428,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const dropOn = (board: string, filtered: boolean, again?: string) => {
     const shown = client.views().boards.get(board)
     const hiddenRepo = pick(random, REPOS)
-    const visible = (card: BoardCard) => !filtered || card.repo !== hiddenRepo
+    const visible = (card: ShownCard) => !filtered || card.repo !== hiddenRepo
     const cards = movable(shown?.cards).filter(visible)
     const card =
       again === undefined ? pick(random, cards) : cards.find((each) => each.key === again)

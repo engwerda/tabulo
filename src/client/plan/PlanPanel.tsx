@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import { Link } from "wouter"
-import type { BoardColumn, KnownIssue, PlanItem, SavedBoard, Sprint } from "../../shared/api.ts"
+import type { BoardColumn, PlanItem, SavedBoard, Sprint } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
+import type { ShownCard } from "../board/board-view.ts"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
 import type { PreviewControls } from "../issue/use-issue-preview.tsx"
@@ -31,9 +32,9 @@ type PlanPanelProps = PreviewControls & {
   /** The board's sprints, which an issue moves into from here. */
   readonly sprints: ReadonlyArray<Sprint>
   /** Puts the issue at an end of a list: `toSprint`'s, or the backlog's for null. */
-  readonly onPlaceIn: (item: PlanItem, toSprint: number | null, end: BacklogEnd) => void
+  readonly onPlaceIn: (item: ShownCard, toSprint: number | null, end: BacklogEnd) => void
   /** Sets or clears the issue's estimate; one of a New issue puts it in the backlog. */
-  readonly onEstimate: (item: KnownIssue<PlanItem>, points: number | null) => void
+  readonly onEstimate: (item: PlanItem, points: number | null) => void
   /** Whether an estimate of the issue is on its way. */
   readonly estimating: boolean
   /** What a screen reader hears of the issue's latest estimate, from the picker or a Retry. */

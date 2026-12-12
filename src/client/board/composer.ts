@@ -1,7 +1,8 @@
-import type { Board, CreateCardResult } from "../../shared/api.ts"
+import type { CreateCardResult } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
+import type { ShownBoard } from "./board-view.ts"
 import { columnDraftKey, drafts, titleDraftKey } from "./drafts.ts"
 import type { CreateWrite } from "./writes.ts"
 
@@ -22,7 +23,7 @@ const boardKey = ({ org, board }: Pick<ComposerAt, "org" | "board">) =>
 const keyOf = (at: ComposerAt) => titleDraftKey(at.org, at.board, at.column)
 
 /** The title of the column `key` of `board`, hidden or not. */
-export const columnTitle = (board: Board, key: string) =>
+export const columnTitle = (board: ShownBoard, key: string) =>
   board.allColumns.find((column) => column.key === key)?.title ?? key
 
 /** Notifies a page that shows what changed. */
@@ -178,7 +179,7 @@ export type EditOnBoard =
 
 export const editOnBoard = (
   asked: ComposerRequest,
-  page: { readonly board: Board; readonly canCreate: boolean; readonly filteredOut: boolean },
+  page: { readonly board: ShownBoard; readonly canCreate: boolean; readonly filteredOut: boolean },
 ): EditOnBoard => {
   const title = columnTitle(page.board, asked.column)
   if (!page.board.columns.some((column) => column.key === asked.column)) {
@@ -215,7 +216,7 @@ export type AfterCreateFailure =
  * page shows it now, or undefined once it is gone. `edit` opens the composer of `column` there.
  */
 export const afterCreateFailure = (
-  board: Board | undefined,
+  board: ShownBoard | undefined,
   column: string,
   edit: () => void,
 ): AfterCreateFailure => {

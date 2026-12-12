@@ -20,7 +20,10 @@ import {
   boardWriteKey,
   type CardMove,
   columnCards,
+  isAnswered,
   replaceCard,
+  type ShownBoard,
+  type ShownCard,
 } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
@@ -282,7 +285,7 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   closedSince: "2026-10-24T09:00:00.000Z",
 })
 
-const rankIn = (cards: ReadonlyArray<BoardCard> | undefined, number: number) =>
+const rankIn = (cards: ReadonlyArray<ShownCard> | undefined, number: number) =>
   cards?.find((card) => card.number === number)?.plan?.rank
 
 describe("a confirmed write of the one order", () => {
@@ -376,7 +379,7 @@ describe("a confirmed write of the one order", () => {
 
 /** A card move as the board makes it on `board`, which shows the writes `ahead` on their way. */
 const moveOn = (
-  board: Board,
+  board: ShownBoard,
   cardMove: CardMove,
   ahead: ReadonlyArray<OrgWrite> = [],
 ): MoveWrite => {
@@ -389,11 +392,18 @@ const moveOn = (
   })
 }
 
+/** Whether `board` shows no new issue on its way, as a read shows none. */
+const isRead = (board: ShownBoard): board is Board => board.cards.every(isAnswered)
+
+/** `board` as read: `board` itself when it shows no new issue on its way. */
+const asRead = (board: ShownBoard): Board =>
+  isRead(board) ? board : { ...board, cards: board.cards.filter(isAnswered) }
+
 /** `board`, and what puts each card where it shows it, with `writes`, moves made on it, on their way. */
-const viewsWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
   project(
     {
-      boards: new Map([[board.board.id, { data: board, readAt: 1 }]]),
+      boards: new Map([[board.board.id, { data: asRead(board), readAt: 1 }]]),
       plans: new Map(),
       saved: new Map(),
     },
@@ -401,7 +411,7 @@ const viewsWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
   )
 
 /** `board` as it shows with `writes`, moves made on it, on their way. */
-const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+const shownWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
   viewsWith(board, writes).boards.get(board.board.id) ?? board
 
 /** Reads for writes that never read a board or plan again. */
@@ -508,7 +518,7 @@ describe("a confirmed card move or new issue", () => {
     storeComment(queryClient, "acme", "acme/api#1")
 
     const shown = project(orgReads(queryClient, "acme"), NO_WRITES)
-    const comments = (items: ReadonlyArray<BoardCard> | undefined) =>
+    const comments = (items: ReadonlyArray<ShownCard> | undefined) =>
       items?.map((card) => `${card.number}: ${card.comments}`)
     expect(comments(shown.boards.get("default")?.cards)).toEqual(["1: 1", "2: 0"])
     expect(comments(shown.plans.get("default")?.items)).toEqual(["1: 1", "2: 0"])

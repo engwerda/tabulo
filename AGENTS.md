@@ -205,8 +205,9 @@ major version.
   from it but where the page showed the issue (`seenFrom`, `from`).
   - Settings: `newestSettings`, `projectSave`, `unloadedColumns`, `withUnlistedOff`.
   - Issues: `withCards`, `withBoardCards`, and `newestCards` by `laterPlan`, matched by `sameIssue`
-    and never by key, as a write's issue is (`PlaceWrite.shown`; a new issue on its way has `repoId`
-    null: `KnownIssue`, `isKnownIssue`), and `goneIssues`.
+    and never by key, as a write's issue is (`PlaceWrite.shown`), and `goneIssues`. The server
+    answers every card with its `repoId`; only a new issue on its way, which the client shows before
+    the answer, has none (`NewIssueCard`, `ShownCard`, `isAnswered` in `board-view.ts`).
   - Writes, in the order made: `withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`,
     `projectPoints`, `projectSprint` (`deleting`), a placement by `placedFrom` and `endsAs` (once
     per run, `known`), `keptNeighbours` (`beside`, `OrgQueue.answers`, `seenOn`, `accessLost`), and

@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react"
-import type { BoardCard, BoardColumn } from "../../shared/api.ts"
+import type { BoardColumn } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { absoluteTime, shortAge } from "../format.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
@@ -30,16 +30,17 @@ import {
 import { LabelList } from "../ui/LabelChip.tsx"
 import { Popover, touchTarget } from "../ui/primitives.tsx"
 import { useRepoColor } from "../ui/repo-palette.tsx"
+import type { ShownCard } from "./board-view.ts"
 
 /**
  * What a card can do besides being dragged. Cards are memoized, so the board passes one object
  * that keeps its identity across renders.
  */
 export type CardActions = {
-  readonly open: (card: BoardCard) => void
-  readonly moveTo: (card: BoardCard, column: string) => void
-  readonly toggleAssigned: (card: BoardCard) => void
-  readonly copyLink: (card: BoardCard) => void
+  readonly open: (card: ShownCard) => void
+  readonly moveTo: (card: ShownCard, column: string) => void
+  readonly toggleAssigned: (card: ShownCard) => void
+  readonly copyLink: (card: ShownCard) => void
 }
 
 /** An issue's reference after its repository's color mark. */
@@ -70,7 +71,7 @@ const CardMenu = ({
   onOpenChange,
   returnFocus,
 }: {
-  card: BoardCard
+  card: ShownCard
   columns: ReadonlyArray<BoardColumn>
   movable: boolean
   assigned: boolean
@@ -232,7 +233,7 @@ const ColumnMark = ({ column }: { column: BoardColumn }) => {
 }
 
 /** Repository and number: what names the issue on its card. The Done column says it is closed. */
-const CardReference = ({ card, showRepo }: { card: BoardCard; showRepo: boolean }) => (
+const CardReference = ({ card, showRepo }: { card: ShownCard; showRepo: boolean }) => (
   <>
     {card.state === "closed" && <span className="sr-only">Closed, </span>}
     {showRepo ? (
@@ -288,7 +289,7 @@ const CardFace = ({
   reference,
   tools,
 }: {
-  card: BoardCard
+  card: ShownCard
   reference: ReactNode
   /** Controls beside the assignees, such as the card's menu. */
   tools?: ReactNode
@@ -350,7 +351,7 @@ const cardBase =
   "group/card relative rounded-xl border bg-white p-2.5 select-none [-webkit-touch-callout:none] dark:bg-zinc-900"
 
 type SortableCardProps = {
-  readonly card: BoardCard
+  readonly card: ShownCard
   readonly columns: ReadonlyArray<BoardColumn>
   readonly viewerCanArrange: boolean
   readonly viewer: string
@@ -369,7 +370,7 @@ type SortableCardProps = {
 }
 
 type CardContentsProps = {
-  readonly card: BoardCard
+  readonly card: ShownCard
   readonly columns: ReadonlyArray<BoardColumn>
   readonly movable: boolean
   readonly assigned: boolean
@@ -582,7 +583,7 @@ export const NewIssueCard = memo(function NewIssueCard({
   card,
   showRepo,
 }: {
-  readonly card: BoardCard
+  readonly card: ShownCard
   readonly showRepo: boolean
 }) {
   const sortable = useSortable({ id: card.key, disabled: true })
@@ -621,7 +622,7 @@ export const NewIssueCard = memo(function NewIssueCard({
 
 // dnd-kit measures the overlay's only child for collisions and keyboard moves, so the tilt sits
 // one level down: a rotated box is wider than the card and would shift every comparison.
-export const OverlayCard = ({ card, showRepo }: { card: BoardCard; showRepo: boolean }) => (
+export const OverlayCard = ({ card, showRepo }: { card: ShownCard; showRepo: boolean }) => (
   <div>
     <div
       className={`${cardBase} rotate-1 cursor-grabbing border-zinc-200 shadow-lift ring-1 ring-zinc-900/5 dark:border-zinc-700 dark:bg-zinc-800 dark:ring-white/5`}

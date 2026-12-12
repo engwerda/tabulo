@@ -136,10 +136,9 @@ export const BoardCard = Schema.Struct({
   /**
    * The repository's Forgejo id, which a rename keeps. With `number` it is the issue's identity,
    * by which a plan is compared and merged (`sameIssue`): a key names another issue once a
-   * repository takes the name of one renamed away. The server answers every card with one; only
-   * a new issue on its way, which the page shows before the server answers, has none (null).
+   * repository takes the name of one renamed away. The server answers every card with one.
    */
-  repoId: Schema.NullOr(Schema.Number),
+  repoId: Schema.Number,
   number: Schema.Number,
   title: Schema.String,
   url: Schema.String,
@@ -574,8 +573,8 @@ export const laterPlan = (plan: CardPlan | null, than: CardPlan | null) =>
   plan !== null && (than === null || plan.revision > than.revision)
 
 /**
- * An issue's identity: its repository's Forgejo id and its number. A new issue on its way has no
- * repository id yet (null), so it is no issue the server answered.
+ * An issue's identity: its repository's Forgejo id and its number. A new issue on its way, which
+ * the client shows before the server answers, has no repository id yet (null), so it is no issue.
  */
 export type IssueIdentity = { readonly repoId: number | null; readonly number: number }
 
@@ -585,13 +584,6 @@ export type IssueIdentity = { readonly repoId: number | null; readonly number: n
  */
 export const sameIssue = (a: IssueIdentity, b: IssueIdentity) =>
   a.repoId !== null && a.repoId === b.repoId && a.number === b.number
-
-/** An issue the server answered, which has its repository's id: every one but a new issue. */
-export type KnownIssue<A extends IssueIdentity = BoardCard> = A & { readonly repoId: number }
-
-/** Whether `issue` is one the server answered, not a new issue on its way. */
-export const isKnownIssue = <A extends IssueIdentity>(issue: A): issue is KnownIssue<A> =>
-  issue.repoId !== null
 
 /** Whether `a` and `b` are the same stay of an issue in a list. */
 export const sameList = (a: InList, b: InList) =>

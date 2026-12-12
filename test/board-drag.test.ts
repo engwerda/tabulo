@@ -12,6 +12,7 @@ import {
   neighboursAfterDrop,
   plannedMove,
   previewKeys,
+  type ShownCard,
   sameLanding,
 } from "../src/client/board/board-view.ts"
 import { undoMove } from "../src/client/board/writes.ts"
@@ -156,7 +157,7 @@ const land = (
   toColumn: string,
   afterKey: string | null,
   beforeKey: string | null,
-  visible: (card: BoardCard) => boolean = anyCard,
+  visible: (card: ShownCard) => boolean = anyCard,
   list: ReadonlyArray<BoardCard> = cards,
 ) => cardLanding(list, visible, drop(key, toColumn, afterKey, beforeKey))
 
@@ -202,10 +203,10 @@ describe("where a dropped card lands", () => {
   })
 
   it("judges a planned card's place by every planned card, also those the filters hide", () => {
-    const hidingA = (each: BoardCard) => each.key !== "a"
+    const hidingA = (each: ShownCard) => each.key !== "a"
     // b already follows a, which the filters hide, so nothing moves.
     expect(land("b", "todo", "y", null, hidingA)).toEqual({ move: null, index: 0, above: null })
-    const hidingB = (each: BoardCard) => each.key !== "b"
+    const hidingB = (each: ShownCard) => each.key !== "b"
     // a goes after b, which the filters hide, so it shows where it was.
     expect(land("a", "todo", "y", null, hidingB)).toEqual({
       move: afterPlanned("a", "todo"),
@@ -257,7 +258,7 @@ describe("where a dragged card lands over each place of a long column", () => {
     })),
     card("r", "review", null),
   ]
-  const visible = (each: BoardCard) => !each.key.endsWith("3")
+  const visible = (each: ShownCard) => !each.key.endsWith("3")
   const shown = columnCards(long, "todo")
     .filter(visible)
     .map((each) => each.key)

@@ -51,6 +51,7 @@ import {
   pointsLabel,
   pointsStep,
   resolvePlace,
+  type ShownPlan,
   savedAsRead,
   settledAsRead,
   sprintDeletedNotice,
@@ -132,9 +133,9 @@ const numbers = (items: ReadonlyArray<{ readonly number: number }>) =>
   items.map((each) => each.number)
 
 /** The backlog in plan order, as the page shows it. */
-const backlogOf = (plan: Plan) => numbers(planLists(plan).backlog)
+const backlogOf = (plan: ShownPlan) => numbers(planLists(plan).backlog)
 
-const rankOf = (plan: Plan, number: number) =>
+const rankOf = (plan: ShownPlan, number: number) =>
   plan.items.find((each) => each.number === number)?.plan?.rank
 
 // Backlog A (#1), B (#2), C (#3); #4 sits in another board's sprint; #5 and #6 are New.
@@ -595,7 +596,7 @@ describe("queuedPlans and resolvePlace", () => {
       ["api", onApi],
       ["default", onDefault],
     ])
-    const backlogKeys = (plan: Plan | undefined) =>
+    const backlogKeys = (plan: ShownPlan | undefined) =>
       plan === undefined ? undefined : keys(planLists(plan).backlog)
     const toBottomOnApi = placeWrite("api", {
       key: "acme/api#64",

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { useLocation } from "wouter"
-import { type Board, DEFAULT_BOARD_ID, MAX_BOARD_NAME, MAX_REPOS } from "../../shared/api.ts"
+import { DEFAULT_BOARD_ID, MAX_BOARD_NAME, MAX_REPOS } from "../../shared/api.ts"
 import { fetchBoard, fetchOrgRepos, RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { RepoChecklist } from "../scope/RepoPicker.tsx"
@@ -29,7 +29,7 @@ import {
   toCreateRequest,
   toUpdateRequest,
 } from "./board-settings.ts"
-import { boardListQueryKey } from "./board-view.ts"
+import { boardListQueryKey, type ShownBoard } from "./board-view.ts"
 import { ColumnSettings } from "./ColumnSettings.tsx"
 import { useBoardWrites } from "./use-board-writes.ts"
 
@@ -37,7 +37,7 @@ export type SettingsMode =
   | { readonly _tag: "Create" }
   | {
       readonly _tag: "Edit"
-      readonly board: Board
+      readonly board: ShownBoard
       readonly focus?: "repos" | "columns"
     }
 

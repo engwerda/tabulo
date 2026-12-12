@@ -3,8 +3,13 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed, Unauthenticated } from "../src/client/api.ts"
 import { columnCards } from "../src/client/board/board-view.ts"
 import { madeSprint, NeighbourNotSaved, type PlaceWrite } from "../src/client/board/writes.ts"
-import { planLists, sprintFailedNotice, sprintLists } from "../src/client/plan/plan-view.ts"
-import type { InList, Plan, SavedBoard, Sprint } from "../src/shared/api.ts"
+import {
+  planLists,
+  type ShownPlan,
+  sprintFailedNotice,
+  sprintLists,
+} from "../src/client/plan/plan-view.ts"
+import type { InList, SavedBoard, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { acme, boardIssue, boardRepo, inProgress } from "./fixtures.ts"
 import { tabulo } from "./harness.ts"
@@ -36,14 +41,14 @@ import {
 beforeEach(clearQueuedPlan)
 
 /** The list the plan has `key` in: a sprint's id, null for the backlog, undefined for none. */
-const listOf = (plan: Plan | undefined, key: string) =>
+const listOf = (plan: ShownPlan | undefined, key: string) =>
   plan?.items.find((item) => item.key === key)?.plan?.sprint
 
 /**
  * Each issue's list in the plan, and the backlog in order: what a write changes. A sprint someone
  * else renamed or deleted shows as it was until the plan reads itself again.
  */
-const placesOf = (plan: Plan | undefined) => ({
+const placesOf = (plan: ShownPlan | undefined) => ({
   lists: Object.fromEntries(
     (plan?.items ?? []).flatMap((item) =>
       item.plan === null ? [] : [[item.key, item.plan.sprint]],
@@ -1005,7 +1010,7 @@ describe("a drop beside an issue of a repository a settings save took off the bo
       }
       expect((await post("/api/boards/update", update, cookies.grace)).status).toBe(200)
     }
-    const sprintA = (plan: Plan | undefined) =>
+    const sprintA = (plan: ShownPlan | undefined) =>
       plan &&
       sprintLists(planLists(plan))
         .find((each) => each.sprint.id === a.id)

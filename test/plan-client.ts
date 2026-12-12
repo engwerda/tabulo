@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers"
 import { expect } from "vitest"
 import type { PlaceWrite } from "../src/client/board/writes.ts"
-import { planLists, sprintLists } from "../src/client/plan/plan-view.ts"
-import type { Plan, PlanResult, Sprint } from "../src/shared/api.ts"
+import { planLists, type ShownPlan, sprintLists } from "../src/client/plan/plan-view.ts"
+import type { PlanResult, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
@@ -113,7 +113,7 @@ export const refusedOnce = async (client: OrgClient, code = "plan_changed") => {
 }
 
 /** The plan's sprints with their issues, then its backlog, in order. */
-export const listsOf = (plan: Plan | undefined) => {
+export const listsOf = (plan: ShownPlan | undefined) => {
   if (plan === undefined) return undefined
   const lists = planLists(plan)
   return {

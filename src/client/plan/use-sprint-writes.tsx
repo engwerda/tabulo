@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState } from "react"
-import type { Plan, Sprint } from "../../shared/api.ts"
+import type { Sprint } from "../../shared/api.ts"
 import {
   createSprint,
   deleteSprint,
@@ -27,6 +27,7 @@ import {
   nextSprintDraft,
   type PlanLists,
   planQueryKey,
+  type ShownPlan,
   settledAsRead,
   sprintDeletedNotice,
   sprintFailedNotice,
@@ -129,9 +130,9 @@ export type SprintPage = {
    * The plan as the server last answered it, which shows whether a write whose answer was lost was
    * saved.
    */
-  readonly read: Plan | undefined
+  readonly read: ShownPlan | undefined
   /** The plan as the page shows it, with the organization's writes on their way. */
-  readonly plan: Plan | undefined
+  readonly plan: ShownPlan | undefined
   readonly lists: PlanLists | undefined
   /** The board changes on their way (`OrgQueue.changing`). */
   readonly changing: ReadonlyArray<BoardChange>
@@ -207,7 +208,7 @@ export const useSprintWrites = (
       const name = sprintNames.get(write) ?? ""
       // The plan read itself again before the write ended, and may show it saved, which then
       // needs no notice but a deletion's.
-      const read = queryClient.getQueryData<Plan>(planQueryKey(write.org, write.board))
+      const read = queryClient.getQueryData<ShownPlan>(planQueryKey(write.org, write.board))
       if (
         read !== undefined &&
         settles(addKey(write.org, write.board), error, write, read.sprints)

@@ -4,7 +4,10 @@ import {
   type CardMove,
   cardLanding,
   columnCards,
+  isAnswered,
   replaceCard,
+  type ShownBoard,
+  type ShownCard,
   withCard,
 } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
@@ -92,18 +95,26 @@ const loaded: Board = {
   closedSince: "2026-10-24T09:00:00.000Z",
 }
 
-const find = (board: Board | undefined, number: number) => {
+const find = (board: ShownBoard | undefined, number: number) => {
   const found = board?.cards.find((each) => each.number === number)
   if (found === undefined) throw new Error(`no card ${number}`)
   return found
 }
-const rankOf = (board: Board | undefined, number: number) => find(board, number).plan?.rank ?? ""
+const rankOf = (board: ShownBoard | undefined, number: number) =>
+  find(board, number).plan?.rank ?? ""
+
+/** Whether `board` shows no new issue on its way, as a read shows none. */
+const isRead = (board: ShownBoard): board is Board => board.cards.every(isAnswered)
+
+/** `board` as read: `board` itself when it shows no new issue on its way. */
+const asRead = (board: ShownBoard): Board =>
+  isRead(board) ? board : { ...board, cards: board.cards.filter(isAnswered) }
 
 /** `board`, and what puts each card where it shows it, with `writes`, made on it, on their way. */
-const viewsWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
   project(
     {
-      boards: new Map([[board.board.id, { data: board, readAt: 1 }]]),
+      boards: new Map([[board.board.id, { data: asRead(board), readAt: 1 }]]),
       plans: new Map(),
       saved: new Map(),
     },
@@ -111,12 +122,12 @@ const viewsWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
   )
 
 /** `board` as it shows with `writes`, made on it, on their way. */
-const shownWith = (board: Board, writes: ReadonlyArray<OrgWrite>) =>
+const shownWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
   viewsWith(board, writes).boards.get(board.board.id)
 
 /** A move as the board makes it when the member makes it on `board`, which shows `ahead`. */
 const writeOn = (
-  board: Board,
+  board: ShownBoard,
   cardMove: CardMove,
   made: { readonly ahead?: ReadonlyArray<OrgWrite>; readonly origin?: MoveOrigin } = {},
 ): MoveWrite => {
@@ -273,7 +284,7 @@ describe("what a queued move or new issue sends", () => {
 })
 
 describe("a drop above the column's first planned card", () => {
-  const drop = (cards: ReadonlyArray<BoardCard>, visible: (card: BoardCard) => boolean) =>
+  const drop = (cards: ReadonlyArray<BoardCard>, visible: (card: ShownCard) => boolean) =>
     cardLanding(cards, visible, {
       key: "acme/api#3",
       toColumn: "todo",

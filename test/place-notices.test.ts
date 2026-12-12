@@ -21,7 +21,6 @@ import {
 } from "../src/client/plan/place-notices.ts"
 import {
   type InList,
-  type KnownIssue,
   MAX_FROM_LISTS,
   type Plan,
   type PlanItem,
@@ -66,7 +65,7 @@ const SPRINTS = [1, 2, 3].map(
 const shownIn = (
   list: number | null | "new",
   listChanges = list === null || list === "new" ? 0 : 1,
-): KnownIssue<PlanItem> => ({
+): PlanItem => ({
   key: "acme/api#2",
   repo: "api",
   repoId: testRepoId("api"),

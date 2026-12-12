@@ -13,6 +13,8 @@ import {
   NO_HOLD,
   nextHold,
   nextSeen,
+  type ShownBoard,
+  type ShownCard,
 } from "../src/client/board/board-view.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
@@ -84,14 +86,15 @@ const change = (board: Board, number: number, fields: Partial<BoardCard>): Board
   ...board,
   cards: board.cards.map((each) => (each.number === number ? { ...each, ...fields } : each)),
 })
-const find = (board: Board, number: number) => board.cards.find((each) => each.number === number)
+const find = (board: ShownBoard, number: number) =>
+  board.cards.find((each) => each.number === number)
 const toReview = (board: Board, number: number) =>
   change(board, number, { column: "Status/Review", plan: planned("a5") })
 
 const NO_FILTERS: BoardFilters = { assignee: [], milestone: null, label: [], text: "" }
 const filtered =
   (filters: Partial<BoardFilters>) =>
-  (each: BoardCard): boolean =>
+  (each: ShownCard): boolean =>
     matchesFilters(each, { ...NO_FILTERS, ...filters }, "ada")
 const anyCard = filtered({})
 const assignedToMe = filtered({ assignee: [ME] })

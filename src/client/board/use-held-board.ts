@@ -1,5 +1,4 @@
 import { type PointerEvent as ReactPointerEvent, useCallback, useRef, useState } from "react"
-import type { Board, BoardCard } from "../../shared/api.ts"
 import { type FocusedItems, useFocusFollows } from "../ui/use-focus-follows.ts"
 import {
   type BoardActivity,
@@ -8,6 +7,8 @@ import {
   NO_HOLD,
   nextHold,
   nextSeen,
+  type ShownBoard,
+  type ShownCard,
 } from "./board-view.ts"
 
 /** How long after a touch or a scroll the person still counts as using the columns. */
@@ -77,9 +78,9 @@ const CARDS: FocusedItems = {
  * board's next read at once, as Refresh does.
  */
 export const useHeldBoard = (
-  live: Board | undefined,
+  live: ShownBoard | undefined,
   { fetched, ...activity }: BoardActivity & { readonly fetched: boolean },
-  visible: (card: BoardCard) => boolean,
+  visible: (card: ShownCard) => boolean,
 ) => {
   const [hold, setHold] = useState(NO_HOLD)
   const next = nextHold(hold, live, activity, visible)

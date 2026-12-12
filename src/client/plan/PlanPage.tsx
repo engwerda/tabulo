@@ -1,13 +1,7 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
-import {
-  DEFAULT_BOARD_ID,
-  DEFAULT_BOARD_NAME,
-  type KnownIssue,
-  type Plan,
-  type PlanItem,
-} from "../../shared/api.ts"
+import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type PlanItem } from "../../shared/api.ts"
 import {
   failedRequestAs,
   fetchBoard,
@@ -30,7 +24,7 @@ import {
   writesAhead,
   writingBoards,
 } from "../board/board-sync.ts"
-import { boardWriteKey } from "../board/board-view.ts"
+import { boardWriteKey, type ShownCard } from "../board/board-view.ts"
 import { moveToast } from "../board/card-notices.tsx"
 import {
   BoardNotFound,
@@ -102,6 +96,7 @@ import {
   planQueryKey,
   planSectionId,
   pointsLabel,
+  type ShownPlan,
   sprintLists,
 } from "./plan-view.ts"
 import { BoardSprints, NewSprintButton, OPEN_BOARD_LINK } from "./SprintSection.tsx"
@@ -143,7 +138,7 @@ const tellEstimate = (write: Pick<PointsWrite, "key" | "points">, outcome: Estim
 }
 
 /** Takes the news of each estimate as `plan` shows its issue (`newsAsRead`). */
-const readEstimateNews = (plan: Plan) => {
+const readEstimateNews = (plan: ShownPlan) => {
   const kept = newsAsRead(estimateNews, plan)
   if (kept === estimateNews) return
   estimateNews = kept
@@ -323,7 +318,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   /** Shows `notice` about `item`'s placement, which tells of `failed`'s failure when given. */
   const placeFailed = (
-    item: Pick<PlanItem, "key">,
+    item: Pick<ShownCard, "key">,
     notice: ToastInput,
     failed?: FailedPlacement,
   ) => {
@@ -333,7 +328,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   }
 
   const didNotMove = (
-    item: Pick<PlanItem, "key" | "repo" | "number">,
+    item: Pick<ShownCard, "key" | "repo" | "number">,
     beside?: NeighbourNotSaved,
   ) =>
     placeFailed(item, {
@@ -387,7 +382,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         shownPlan()?.sprints ?? [],
         sprintNow(queryClient, org),
         // The plan read itself again before the write ended, and may show it saved.
-        queryClient.getQueryData<Plan>(planQueryKey(org, write.board)),
+        queryClient.getQueryData<ShownPlan>(planQueryKey(org, write.board)),
       )
       if (told === undefined) return
       const { retry, ...notice } = told
@@ -488,7 +483,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
    * the bottom of the backlog, where the page shows it landed. Its notices tell how it went, and the
    * issue's preview says so to a screen reader.
    */
-  const estimateItem = (item: KnownIssue<PlanItem>, points: number | null) => {
+  const estimateItem = (item: PlanItem, points: number | null) => {
     if (item.plan === null && points !== null) setLanded(item.key)
     const made = itemEstimate(data?.org ?? org, item, points)
     if (!navigator.onLine) {
@@ -556,7 +551,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
    * preview. Focus that was on its row follows it; out of New, it goes to the next New issue, so
    * triage goes on from there.
    */
-  const placeIn = (item: PlanItem, toSprint: number | null, end: BacklogEnd) => {
+  const placeIn = (item: ShownCard, toSprint: number | null, end: BacklogEnd) => {
     const shown = shownPlan()
     if (shown === undefined) return
     const { fresh } = planLists(shown)

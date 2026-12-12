@@ -1,5 +1,5 @@
 import { matchQuery, type QueryClient } from "@tanstack/react-query"
-import { MAX_SPRINT_ISSUES, type Plan, type Sprint, sameIssue } from "../../shared/api.ts"
+import { MAX_SPRINT_ISSUES, type Sprint, sameIssue } from "../../shared/api.ts"
 import { failedRequestAs, RequestFailed } from "../api.ts"
 import type { NoticeTitle } from "../board/move-notices.ts"
 import {
@@ -15,7 +15,14 @@ import {
   type PlaceWrite,
 } from "../board/writes.ts"
 import { sentence } from "../format.ts"
-import { everyPlanQueryKey, listItems, listName, planLists, sprintListId } from "./plan-view.ts"
+import {
+  everyPlanQueryKey,
+  listItems,
+  listName,
+  planLists,
+  type ShownPlan,
+  sprintListId,
+} from "./plan-view.ts"
 
 // What the Plan page says about a placement that was not saved, and the Retry it offers.
 
@@ -98,7 +105,7 @@ export const placementFailedNotice = (
   outcome: PlacementOutcome,
   sprints: ReadonlyArray<SprintName>,
   now: (sprint: number) => SprintNow,
-  read: Plan | undefined,
+  read: ShownPlan | undefined,
 ): PlacementNotice | undefined => {
   if (lostPlacement(outcome.error) && read !== undefined && placedAsRead(outcome.write, read)) {
     return undefined
@@ -125,7 +132,7 @@ const lostPlacement = (error: Error) =>
  * one it was dropped over, where the read lists them there, with a plan written since the member
  * saw it (`CardPlan.revision`). A sprint the read does not list holds nothing.
  */
-export const placedAsRead = (write: PlaceWrite, read: Plan) => {
+export const placedAsRead = (write: PlaceWrite, read: ShownPlan) => {
   if (read.board.id !== write.board) return false
   const { toSprint, target } = write.placement
   const list = listItems(planLists(read), toSprint === null ? "backlog" : sprintListId(toSprint))
@@ -378,7 +385,7 @@ export const readPlansInto = (
   queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return
     if (!matchQuery({ queryKey: everyPlanQueryKey(org) }, event.query)) return
-    const plan: Plan | undefined = event.query.state.data
+    const plan: ShownPlan | undefined = event.query.state.data
     if (plan !== undefined) notices.read(plan)
   })
 
@@ -395,7 +402,7 @@ export type PlacementNotices<N> = {
    * `read`, a read of a board's plan, came: the notices it shows confirmed by it close
    * (`placedAsRead`).
    */
-  readonly read: (read: Plan) => void
+  readonly read: (read: ShownPlan) => void
   /** `notice` left the page. */
   readonly gone: (key: string, notice: N) => void
   /** The notice that tells of `failed`'s failure while it shows, whose Retry may send. */

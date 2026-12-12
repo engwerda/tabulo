@@ -1,13 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useLocation } from "wouter"
-import type { Board, BoardCard } from "../../shared/api.ts"
 import { createCard } from "../api.ts"
 import { boardViewHref } from "../scope/views.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { useToast } from "../ui/toast.tsx"
 import { createWrites, orgViews, storeBoardCard } from "./board-sync.ts"
-import { composerRepo } from "./board-view.ts"
+import { composerRepo, type ShownBoard, type ShownCard } from "./board-view.ts"
 import { CardComposer } from "./CardComposer.tsx"
 import {
   afterCreateFailure,
@@ -32,7 +31,7 @@ import { draftAfterCreate, madeCreate, type OrgWrite, sendingFrom } from "./writ
 /** What the board page tells its composer each time it renders the board. */
 export type ComposerPage = {
   /** The board as the page shows it. */
-  readonly board: Board
+  readonly board: ShownBoard
   /** Whether the member can add issues to the board now. */
   readonly canCreate: boolean
   /** Whether the filters hide every card, so the board shows no columns. */
@@ -42,7 +41,7 @@ export type ComposerPage = {
   /** The organization's writes on their way. */
   readonly pending: ReadonlyArray<OrgWrite>
   readonly offlineNotice: (detail: string) => void
-  readonly openCard: (card: BoardCard) => void
+  readonly openCard: (card: ShownCard) => void
   /** Expands `column` when it is collapsed. */
   readonly expand: (column: string) => void
 }

@@ -23,8 +23,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
 import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "react"
-import type { BoardColumn, Plan, PlanItem } from "../../shared/api.ts"
-import { isNewIssue } from "../board/board-view.ts"
+import type { BoardColumn } from "../../shared/api.ts"
+import { isNewIssue, type ShownCard } from "../board/board-view.ts"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
@@ -52,6 +52,7 @@ import {
   type Placement,
   type PlanListId,
   type PlanLists,
+  type ShownPlan,
   sprintListId,
   sprintLists,
   tabStop,
@@ -78,7 +79,7 @@ type Arriving = { readonly key: string; readonly list: PlanListId; readonly inde
 type Landing = { readonly list: PlanListId; readonly index: number }
 
 type PlanSectionsProps = {
-  readonly plan: Plan
+  readonly plan: ShownPlan
   readonly lists: PlanLists
   /** The browser's date, which says how many days a sprint has left. */
   readonly today: string
@@ -268,7 +269,7 @@ export const PlanSections = ({
   const arrangeable = plan.viewerCanArrange
   const showRepo = plan.board.repos.length > 1
   const columns = new Map<string, BoardColumn>(plan.columns.map((column) => [column.key, column]))
-  const itemsByKey = new Map<string, PlanItem>(plan.items.map((item) => [item.key, item]))
+  const itemsByKey = new Map<string, ShownCard>(plan.items.map((item) => [item.key, item]))
   // Rows are memoized, so they get the sprints their menus offer as one array while those last.
   const sprintChoices = sprints.flatMap(({ sprint }) =>
     isNewSprint(sprint.id) ? [] : [{ id: sprint.id, name: sprint.name }],
@@ -426,7 +427,7 @@ export const PlanSections = ({
   }
 
   const row = (
-    item: PlanItem,
+    item: ShownCard,
     list: PlanListId,
     index: number,
     count: number,

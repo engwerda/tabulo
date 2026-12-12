@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { orgQueue } from "../src/client/board/board-sync.ts"
 import { endedAs, isSprintDelete, type PlaceWrite } from "../src/client/board/writes.ts"
+import type { ShownPlan } from "../src/client/plan/plan-view.ts"
 import {
   type InList,
   MAX_FROM_LISTS,
-  type Plan,
   planList,
   type SavedBoard,
   type Sprint,
@@ -25,7 +25,7 @@ const BOTTOM = { _tag: "End", end: "bottom" } as const
 const READS_AGAIN = "Refreshing the plan…"
 
 /** The list the plan has `key` in: a sprint's id, null for the backlog, undefined for none. */
-const listOf = (plan: Plan | undefined, key: string) =>
+const listOf = (plan: ShownPlan | undefined, key: string) =>
   plan?.items.find((item) => item.key === key)?.plan?.sprint
 
 describe("a placement from a read newer than the member's drop of its issue on its way", () => {
