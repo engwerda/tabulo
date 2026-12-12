@@ -217,6 +217,7 @@ export const toBoardCard = (
 ): Omit<BoardCard, "plan"> => ({
   key: cardKey(org, repo.name, issue.number),
   repo: repo.name,
+  repoId: issue.repository.id,
   number: issue.number,
   title: issue.title,
   url: issue.html_url,

@@ -22,6 +22,7 @@ import {
   type Sprint,
   type SprintDeleted,
 } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 import { stay } from "./plan-session.ts"
 
@@ -50,6 +51,7 @@ const shownIn = (
 ): PlanItem => ({
   key: "acme/api#2",
   repo: "api",
+  repoId: testRepoId("api"),
   number: 2,
   title: "Issue 2",
   url: "https://refused.example/acme/api/issues/2",
@@ -468,7 +470,12 @@ describe("placedFrom", () => {
     expect(endedAs(queueWith([], [], [[gone, forgejo]]))(gone, KEY)).toEqual(UNKNOWN)
     const returned: SprintDeleted = {
       returned: [
-        { key: KEY, plan: { rank: "a", sprint: null, points: null, epic: null, listChanges: 2 } },
+        {
+          key: KEY,
+          repoId: testRepoId("api"),
+          number: 2,
+          plan: { rank: "a", sprint: null, points: null, epic: null, listChanges: 2 },
+        },
       ],
     }
     expect(endedAs(queueWith([], [[first, stay(1, 1)]], [[gone, returned]]))(first, KEY)).toEqual(

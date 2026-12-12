@@ -65,6 +65,7 @@ import {
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, CardPlan, Plan, PlanItem, Sprint } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 /** No sprint taken by another add of the member's (`settledAsRead`). */
@@ -83,6 +84,7 @@ const item = (number: number, plan: CardPlan | null, createdAt = "2026-10-01T08:
   ({
     key: `acme/api#${number}`,
     repo: "api",
+    repoId: testRepoId("api"),
     number,
     title: `Issue ${number}`,
     url: `https://forgejo.example/acme/api/issues/${number}`,
@@ -1549,6 +1551,8 @@ describe("sprintFailedNotice", () => {
     const returned = (count: number) => ({
       returned: Array.from({ length: count }, (_, i) => ({
         key: `acme/api#${i + 1}`,
+        repoId: testRepoId("api"),
+        number: i + 1,
         plan: { rank: `a${i}`, sprint: null, points: null, epic: null, listChanges: 2 },
       })),
     })

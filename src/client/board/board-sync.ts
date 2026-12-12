@@ -25,7 +25,7 @@ import type {
   UpdateBoardRequest,
   UpdateSprintRequest,
 } from "../../shared/api.ts"
-import { laterPlan } from "../../shared/api.ts"
+import { laterPlan, sameIssue } from "../../shared/api.ts"
 import { failedRequestAs, isNotFound, RequestFailed } from "../api.ts"
 import {
   compareSprints,
@@ -171,7 +171,7 @@ export const storeBoardCard = (queryClient: QueryClient, org: string, card: Boar
   /** The answer as a read that lists `cards` takes it. */
   const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {
     const cached = cards.find((each) => each.key === card.key)
-    return cached !== undefined && laterPlan(cached.plan, card.plan)
+    return cached !== undefined && sameIssue(cached, card) && laterPlan(cached.plan, card.plan)
       ? { ...card, plan: cached.plan }
       : card
   }
@@ -212,17 +212,21 @@ export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: Sa
 
 /**
  * Shows the plan the server stored for a placement or an estimate on every cached plan and board of
- * the organization.
+ * the organization whose card of the key is the same issue (`sameIssue`).
  */
 export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
-  // A read that has a later plan of the issue than the answer was made after that save.
-  const older = (cards: ReadonlyArray<BoardCard>) =>
-    cards.some((card) => card.key === result.key && laterPlan(card.plan, result.plan))
+  // A read that has a later plan of the issue than the answer was made after that save, and one
+  // whose card of the key is another issue, of a repository renamed away since, lists none of it.
+  const keeps = (cards: ReadonlyArray<BoardCard>) =>
+    cards.some(
+      (card) =>
+        card.key === result.key && (!sameIssue(card, result) || laterPlan(card.plan, result.plan)),
+    )
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    older(plan.items) ? plan : placedPlan(plan, result),
+    keeps(plan.items) ? plan : placedPlan(plan, result),
   )
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
-    older(board.cards) ? board : withCardPlan(board, result.key, result.plan),
+    keeps(board.cards) ? board : withCardPlan(board, result.key, result.plan),
   )
   readAgainInFlight(queryClient, org)
 }
@@ -245,8 +249,8 @@ export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprin
 /**
  * Takes a sprint the server deleted off every cached plan of the organization, and puts the issues
  * the deletion's answer names (`returned`) in the backlog on every cached plan and board with the
- * plan it answered, as the server did, one a cache has as New among them; a plan lists its closed
- * ones no more. An issue it does not name was no longer in the sprint, and stays as cached until a
+ * plan it answered, as the server did, one a cache has as New among them, but not on a cached card of
+ * the key that is another issue (`sameIssue`); a plan lists its closed ones no more. An issue it does not name was no longer in the sprint, and stays as cached until a
  * read shows where it is, and so does one a cache counts as many list changes of or more, which a
  * read made after the deletion has.
  */
@@ -256,12 +260,14 @@ export const storeSprintDeleted = (
   sprint: number,
   { returned: answered }: SprintDeleted,
 ) => {
-  const plans = new Map(answered.map((each) => [each.key, each.plan]))
+  const answers = new Map(answered.map((each) => [each.key, each]))
   const returned = (card: BoardCard): BoardCard => {
-    const plan = plans.get(card.key)
-    return plan === undefined || (card.plan !== null && card.plan.listChanges >= plan.listChanges)
+    const answer = answers.get(card.key)
+    return answer === undefined ||
+      !sameIssue(card, answer) ||
+      (card.plan !== null && card.plan.listChanges >= answer.plan.listChanges)
       ? card
-      : { ...card, plan }
+      : { ...card, plan: answer.plan }
   }
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
     const { [sprint]: _, ...unlisted } = plan.unlisted

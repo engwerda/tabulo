@@ -87,11 +87,16 @@ export const shownIssue = (views: OrgViews, key: string): BoardCard | undefined 
   return undefined
 }
 
+/** The issue a card names, by its identity (`sameIssue`), as a map's key. */
+const identityOf = ({ repoId, number }: BoardCard) => `${repoId}#${number}`
+
 /**
  * Each issue as the newest read that lists it has it, and when; a tie keeps the read met first. Its
- * plan is the latest that any read that lists it has (`laterPlan`), the newest read's on a tie: reads
- * may land in another order than they were made, and a count of list changes only grows, so a read
- * that lands last but was made first does not take the issue back to a list it has left.
+ * plan is the latest that any read that lists the same issue has (`laterPlan`), the newest read's on
+ * a tie: reads may land in another order than they were made, and a count of list changes only
+ * grows, so a read that lands last but was made first does not take the issue back to a list it has
+ * left. Plans are compared by the issue's identity, never by its key, which names another issue
+ * once a repository takes the name of one renamed away.
  */
 export const newestCards = (reads: OrgReads) => {
   const newest = new Map<string, SeenCard>()
@@ -100,20 +105,20 @@ export const newestCards = (reads: OrgReads) => {
     for (const card of cards) {
       const known = newest.get(card.key)
       if (known === undefined || readAt > known.readAt) newest.set(card.key, { data: card, readAt })
-      const planned = plans.get(card.key)
+      const planned = plans.get(identityOf(card))
       if (
         planned === undefined ||
         laterPlan(card.plan, planned.plan) ||
         (!laterPlan(planned.plan, card.plan) && readAt > planned.readAt)
       ) {
-        plans.set(card.key, { plan: card.plan, readAt })
+        plans.set(identityOf(card), { plan: card.plan, readAt })
       }
     }
   }
   for (const { data, readAt } of reads.boards.values()) take(data.cards, readAt)
   for (const { data, readAt } of reads.plans.values()) take(data.items, readAt)
   for (const [key, seen] of newest) {
-    const plan = plans.get(key)?.plan ?? null
+    const plan = plans.get(identityOf(seen.data))?.plan ?? null
     if (plan !== seen.data.plan) newest.set(key, { ...seen, data: { ...seen.data, plan } })
   }
   return newest
@@ -469,9 +474,12 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
       ? undefined
       : projectedRank(projecting.plans, write.key, { after: null, before, at: null })
   if (rank === undefined) return
+  // The issue has no number yet, nor so the identity the server will give it, which no read of
+  // it holds: only a read's card or the server's answer is compared by identity (`sameIssue`).
   const card: BoardCard = {
     key: write.key,
     repo,
+    repoId: 0,
     number: 0,
     title,
     url: "",

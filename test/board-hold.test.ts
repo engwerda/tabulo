@@ -15,6 +15,7 @@ import {
   nextSeen,
 } from "../src/client/board/board-view.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const REVIEW: BoardColumn = {
@@ -30,6 +31,7 @@ const planned = (rank: string) => ({ rank, sprint: null, points: null, epic: nul
 const card = (number: number, column: string, rank: string): BoardCard => ({
   key: `acme/api#${number}`,
   repo: "api",
+  repoId: testRepoId("api"),
   number,
   title: `Issue ${number}`,
   url: `https://forgejo.example/acme/api/issues/${number}`,

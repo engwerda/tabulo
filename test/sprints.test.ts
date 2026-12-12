@@ -306,10 +306,10 @@ describe("the sprint writes", () => {
     const after = await plan(await get("/api/plan?org=acme"))
     // Each issue it returned with its plan as stored now.
     expect(await returnedPlans(removed)).toEqual(
-      ["acme/api#1", "acme/api#2", "acme/web#9"].map((key) => ({
-        key,
-        plan: after.items.find((item) => item.key === key)?.plan,
-      })),
+      ["acme/api#1", "acme/api#2", "acme/web#9"].map((key) => {
+        const item = after.items.find((each) => each.key === key)
+        return { key, repoId: item?.repoId, number: item?.number, plan: item?.plan }
+      }),
     )
     expect(after.sprints).toEqual([])
     expect(after.unlisted).toEqual({})

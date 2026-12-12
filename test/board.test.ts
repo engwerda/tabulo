@@ -138,6 +138,7 @@ describe("GET /api/board", () => {
       {
         key: "acme/api#1",
         repo: "api",
+        repoId: expect.any(Number),
         number: 1,
         title: "Plain open issue",
         url: "https://forgejo.example/acme/api/issues/1",
@@ -157,6 +158,7 @@ describe("GET /api/board", () => {
       {
         key: "acme/api#2",
         repo: "api",
+        repoId: expect.any(Number),
         number: 2,
         title: "Retry failed webhooks",
         url: "https://forgejo.example/acme/api/issues/2",
@@ -187,6 +189,7 @@ describe("GET /api/board", () => {
       {
         key: "acme/web#9",
         repo: "web",
+        repoId: expect.any(Number),
         number: 9,
         title: "Dark mode toggle",
         url: "https://forgejo.example/acme/web/issues/9",
@@ -1460,6 +1463,7 @@ describe("POST /api/board/issues", () => {
       card: {
         key: "acme/api#4",
         repo: "api",
+        repoId: expect.any(Number),
         number: 4,
         title: "Write the changelog",
         url: "https://forgejo.example/acme/api/issues/4",

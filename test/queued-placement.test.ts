@@ -20,7 +20,7 @@ import {
   setUp,
   shownIn,
 } from "./plan-client.ts"
-import { addSprint, session, sprintPlacement, stay } from "./plan-session.ts"
+import { addSprint, planOrg, session, sprintPlacement, stay } from "./plan-session.ts"
 
 // Sequences the reviews of the Plan page's queued writes found the page left wrong or unsent, each
 // ending where the server has the issue, with at most one click of the member's.
@@ -2109,4 +2109,31 @@ describe("a placement after the member's placement whose end the client cannot t
       expect(client.sent.at(-1)?.body).toMatchObject({ from: named, toSprint: c.id })
     })
   }
+})
+
+describe("an issue whose repository took the name of one renamed away", () => {
+  it("shows no plan of the issue that had the name, and the member's placement of it goes from New", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
+    const { post, forgejo, cookies } = await session({ orgs: [org] })
+    const a = await addSprint(post, { name: "Sprint A" })
+    const c = await addSprint(post, { name: "Sprint C" })
+    expect((await post("/api/plan/place", sprintPlacement("web", 9, a.id))).status).toBe(200)
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    // The board's read has the first web#9 in Sprint A; the plan's, made later, has the new one.
+    await client.readBoard("default")
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const latest = await client.readPlan("default")
+    expect(latest.items.find((item) => item.key === "acme/web#9")?.plan).toBeNull()
+
+    const shown = client
+      .views()
+      .plans.get("default")
+      ?.items.find((item) => item.key === "acme/web#9")
+    expect(shown).toMatchObject({ title: "Replacement", plan: null })
+    client.place("default", { key: "acme/web#9", toSprint: c.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 0)], toSprint: c.id })
+  })
 })

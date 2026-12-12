@@ -247,8 +247,11 @@ major version.
   rule that is wrong shows a wrong picture until the next read, or the write earns a refusal. Each
   issue shows on every board and plan as the newest read that lists it has it, placed by the rules
   that place an answer (`withCards`, `withBoardCards`): fields, column, and whether it shows at all,
-  and its plan as the read with the latest plan has it (`newestCards`, `laterPlan`: the most list
-  changes, the newest read on a tie), since reads may land in another order than they were made. An
+  and its plan as the read with the latest plan of the same issue has it (`newestCards`,
+  `laterPlan`: the most list changes, the newest read on a tie), since reads may land in another
+  order than they were made. Plans are compared by the issue's identity (`sameIssue`: the card's
+  `repoId` and number), never by its key, which names another issue once a repository takes the
+  name of one renamed away. An
   issue that a newer read would show there but leaves out shows nowhere until a read
   lists it (`goneIssues`), so no write names it as a neighbour. Then each write, in the order made,
   names its neighbours on the board or plan it was made on, is ranked once among every plan the
@@ -308,6 +311,7 @@ major version.
   read. The plan the server stored for a placement or an estimate (`storePlan`) and a comment's
   count (`storeComment`) go on them too. No store replaces a cached plan with one of fewer list
   changes (`laterPlan`): that read was made after the answer, and a move's answer takes the rest.
+  Nor does a store put a plan on a cached card of its key that is another issue (`sameIssue`).
   Each store runs in `onSuccess`, before the next write starts, since every board and plan shows an
   issue as its newest read has it. Moves, new issues, placements, and estimates start again the
   reads in flight, whose answers predate the write. A saved sprint goes on every cached plan of its

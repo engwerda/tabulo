@@ -127,6 +127,12 @@ export const BoardCard = Schema.Struct({
   key: Schema.String,
   /** The repository name, without the organization. */
   repo: Schema.String,
+  /**
+   * The repository's Forgejo id, which a rename keeps. With `number` it is the issue's identity,
+   * by which a plan is compared and merged (`sameIssue`): a key names another issue once a
+   * repository takes the name of one renamed away.
+   */
+  repoId: Schema.Number,
   number: Schema.Number,
   title: Schema.String,
   url: Schema.String,
@@ -492,7 +498,14 @@ export type SprintVersionRequest = typeof SprintVersionRequest.Type
  * name was not in the sprint when it was deleted.
  */
 export const SprintDeleted = Schema.Struct({
-  returned: Schema.Array(Schema.Struct({ key: Schema.String, plan: CardPlan })),
+  returned: Schema.Array(
+    Schema.Struct({
+      key: Schema.String,
+      repoId: Schema.Number,
+      number: Schema.Number,
+      plan: CardPlan,
+    }),
+  ),
 })
 export type SprintDeleted = typeof SprintDeleted.Type
 
@@ -552,6 +565,13 @@ export const planList = (plan: Pick<CardPlan, "sprint" | "listChanges"> | null):
 export const laterPlan = (plan: CardPlan | null, than: CardPlan | null) =>
   plan !== null && (than === null || plan.listChanges > than.listChanges)
 
+/** An issue's identity: its repository's Forgejo id and its number. */
+export type IssueIdentity = { readonly repoId: number; readonly number: number }
+
+/** Whether `a` and `b` name the same issue, whatever name its repository had for each. */
+export const sameIssue = (a: IssueIdentity, b: IssueIdentity) =>
+  a.repoId === b.repoId && a.number === b.number
+
 /** Whether `a` and `b` are the same stay of an issue in a list. */
 export const sameList = (a: InList, b: InList) =>
   a.sprint === b.sprint && a.listChanges === b.listChanges
@@ -607,7 +627,13 @@ export const SetPointsRequest = Schema.Struct({ ...IssueRef, points: Schema.Null
 export type SetPointsRequest = typeof SetPointsRequest.Type
 
 /** The issue's plan after the write; null when clearing left an issue without a plan. */
-export const PlanResult = Schema.Struct({ key: Schema.String, plan: Schema.NullOr(CardPlan) })
+export const PlanResult = Schema.Struct({
+  key: Schema.String,
+  /** The issue's repository's Forgejo id (`BoardCard.repoId`). */
+  repoId: Schema.Number,
+  number: Schema.Number,
+  plan: Schema.NullOr(CardPlan),
+})
 export type PlanResult = typeof PlanResult.Type
 
 // Insights and activity.

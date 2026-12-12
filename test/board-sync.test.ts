@@ -10,6 +10,7 @@ import {
   storeBoardCard,
   storeComment,
   storePlan,
+  storeSprintDeleted,
   syncBoardsWithWrites,
   undoWhenSaved,
 } from "../src/client/board/board-sync.ts"
@@ -54,6 +55,7 @@ import type {
   Plan,
   PlanItem,
 } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const deferred = <A>() => {
@@ -219,6 +221,7 @@ describe("board writes", () => {
 const issue = (number: number, rank: string | null): BoardCard => ({
   key: `acme/api#${number}`,
   repo: "api",
+  repoId: testRepoId("api"),
   number,
   title: `Issue ${number}`,
   url: "",
@@ -322,6 +325,8 @@ describe("a confirmed write of the one order", () => {
 
     storePlan(queryClient, "Acme", {
       key: "acme/api#2",
+      repoId: testRepoId("api"),
+      number: 2,
       plan: { rank: "a0V", sprint: null, points: null, epic: null, listChanges: 0 },
     })
 
@@ -331,6 +336,35 @@ describe("a confirmed write of the one order", () => {
     expect(
       rankIn(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards, 2),
     ).toBe("a0V")
+  })
+
+  it("puts an answered plan on no card of its key that is another issue, of a repository renamed away since", () => {
+    const queryClient = new QueryClient()
+    // The board's read has the first api#2; the plan's has the issue of the repository that took
+    // the name since.
+    const first = issue(2, "a1")
+    const taken = { ...issue(2, null), repoId: testRepoId("next") }
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf([first]))
+    queryClient.setQueryData(planQueryKey("acme", "default"), planOf([taken]))
+    const answer = { key: "acme/api#2", repoId: taken.repoId, number: 2 }
+    const plan = { sprint: 4, points: null, epic: null, listChanges: 1 }
+
+    storePlan(queryClient, "acme", { ...answer, plan: { ...plan, rank: "a0V" } })
+    storeSprintDeleted(queryClient, "acme", 4, {
+      returned: [{ ...answer, plan: { ...plan, rank: "a0W", sprint: null, listChanges: 2 } }],
+    })
+
+    expect(
+      queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards[0]?.plan,
+    ).toEqual(first.plan)
+    expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.items[0]?.plan).toEqual(
+      {
+        ...plan,
+        rank: "a0W",
+        sprint: null,
+        listChanges: 2,
+      },
+    )
   })
 })
 
@@ -715,6 +749,8 @@ describe("a confirmed write", () => {
     storeBoardCard(queryClient, "acme", issue(1, "a3"))
     storePlan(queryClient, "acme", {
       key: "acme/api#2",
+      repoId: testRepoId("api"),
+      number: 2,
       plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0 },
     })
 

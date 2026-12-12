@@ -31,6 +31,7 @@ describe("GET /api/plan", () => {
     expect(answer.items[1]).toEqual({
       key: "acme/api#2",
       repo: "api",
+      repoId: expect.any(Number),
       number: 2,
       title: "Retry failed webhooks",
       url: "https://forgejo.example/acme/api/issues/2",

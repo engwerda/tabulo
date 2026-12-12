@@ -370,7 +370,7 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
       },
       login,
     )
-    return { key: target.key, plan: toCardPlan(plan) } satisfies PlanResult
+    return { key: target.key, ...target.issue, plan: toCardPlan(plan) } satisfies PlanResult
   })
 
 /**
@@ -390,7 +390,11 @@ export const setPoints = (token: AccessToken, login: string, request: SetPointsR
     const target = yield* readPlanIssue(token, repoRef, request.number)
     const store = yield* PlanStore
     const answer = (plan: StoredPlan | null) =>
-      ({ key: target.key, plan: plan === null ? null : toCardPlan(plan) }) satisfies PlanResult
+      ({
+        key: target.key,
+        ...target.issue,
+        plan: plan === null ? null : toCardPlan(plan),
+      }) satisfies PlanResult
     const { points } = request
     if (points === null) return answer(yield* store.clearPoints(repoRef.owner, target.issue, login))
     const rank = yield* placementRank(repoRef.owner, target.issue, {

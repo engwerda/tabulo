@@ -146,7 +146,7 @@ export const deleteSprint = (token: AccessToken, login: string, request: SprintV
         const repo = names.get(repoId)
         return repo === undefined
           ? []
-          : [{ key: cardKey(org, repo, number), plan: toCardPlan(plan) }]
+          : [{ key: cardKey(org, repo, number), repoId, number, plan: toCardPlan(plan) }]
       }),
     } satisfies SprintDeleted
   })

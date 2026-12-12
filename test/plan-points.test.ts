@@ -62,6 +62,8 @@ describe("POST /api/plan/points", () => {
 
     expect(answer).toEqual({
       key: "acme/web#9",
+      repoId: expect.any(Number),
+      number: 9,
       plan: { rank: expect.any(String), sprint: null, points: 5, epic: null, listChanges: 0 },
     })
     const { plans, backlog } = await read()
@@ -90,6 +92,8 @@ describe("POST /api/plan/points", () => {
 
     expect(answer).toEqual({
       key: "acme/api#1",
+      repoId: expect.any(Number),
+      number: 1,
       plan: { rank, sprint: null, points: 3, epic: null, listChanges: 0 },
     })
     expect((await read()).backlog).toEqual(["acme/api#1", "acme/api#2"])
@@ -104,6 +108,8 @@ describe("POST /api/plan/points", () => {
 
     expect(answer).toEqual({
       key: "acme/api#1",
+      repoId: expect.any(Number),
+      number: 1,
       plan: { rank, sprint: null, points: null, epic: null, listChanges: 0 },
     })
     expect((await read()).plans.get("acme/api#1")).toEqual(answer.plan)
@@ -130,7 +136,7 @@ describe("POST /api/plan/points", () => {
 
     const answer = await answered(await estimate("web", 9, null))
 
-    expect(answer).toEqual({ key: "acme/web#9", plan: null })
+    expect(answer).toEqual({ key: "acme/web#9", repoId: expect.any(Number), number: 9, plan: null })
     expect(await storedRows()).toEqual(before)
     expect((await read()).plans.get("acme/web#9")).toBeNull()
   })

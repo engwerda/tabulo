@@ -19,6 +19,7 @@ import {
 } from "../src/client/board/board-settings.ts"
 import { project } from "../src/client/board/projection.ts"
 import type { Board, BoardCard, BoardColumn, SavedBoard } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
@@ -413,6 +414,7 @@ describe("a board once the server answers a save of its settings", () => {
   const card = (key: string, column: string, repo = "web"): BoardCard => ({
     key: `acme/${repo}#${key}`,
     repo,
+    repoId: testRepoId(repo),
     number: Number(key),
     title: `Issue ${key}`,
     url: "",

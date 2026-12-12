@@ -8,12 +8,14 @@ import {
   withFilter,
 } from "../src/client/board/board-view.ts"
 import type { BoardCard } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 
 const person = (login: string) => ({ login, avatarUrl: `https://forgejo.example/avatars/${login}` })
 
 const card = (number: number, fields: Partial<BoardCard> = {}): BoardCard => ({
   key: `acme/api#${number}`,
   repo: "api",
+  repoId: testRepoId("api"),
   number,
   title: `Issue ${number}`,
   url: `https://forgejo.example/acme/api/issues/${number}`,

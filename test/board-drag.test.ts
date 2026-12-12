@@ -17,6 +17,7 @@ import {
 import { undoMove } from "../src/client/board/writes.ts"
 import type { BoardCard } from "../src/shared/api.ts"
 import { rankBetween } from "../src/shared/card-order.ts"
+import { testRepoId } from "./fixtures.ts"
 
 describe("dragging a card between columns", () => {
   it("shows the dragged card in the column it is over, and nowhere else", () => {
@@ -53,6 +54,7 @@ describe("dragging a card between columns", () => {
 const card = (key: string, column: string, rank: string | null): BoardCard => ({
   key,
   repo: "api",
+  repoId: testRepoId("api"),
   number: 1,
   title: key,
   url: "",

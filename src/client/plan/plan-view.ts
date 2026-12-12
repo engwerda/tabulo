@@ -355,8 +355,8 @@ export const resolvePlace = (
   return placedItemPlan(plan, place, toSprint, find) === undefined ? undefined : place
 }
 
-/** The plan with the server's answer to a placement. */
-export const placedPlan = (plan: Plan, result: PlanResult): Plan =>
+/** The plan with the server's answer to a placement, or a placement's plan, by key. */
+export const placedPlan = (plan: Plan, result: Pick<PlanResult, "key" | "plan">): Plan =>
   withItemPlan(plan, result.key, result.plan)
 
 /**

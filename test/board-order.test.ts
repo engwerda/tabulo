@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { columnCards } from "../src/client/board/board-view.ts"
 import type { BoardCard } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 
 const card = (number: number, column: string, rank: string): BoardCard => ({
   key: `acme/api#${number}`,
   repo: "api",
+  repoId: testRepoId("api"),
   number,
   title: `Issue ${number}`,
   url: `https://forgejo.example/acme/api/issues/${number}`,
