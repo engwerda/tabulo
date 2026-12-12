@@ -589,6 +589,22 @@ describe("the board's sprint on the client", () => {
     expect(keysIn(await client.readBoard("default"), "done")).toEqual(["acme/api#3"])
   })
 
+  it("keeps a finished issue of the sprint in Done though another board's read, with a shorter window, leaves it out", async () => {
+    const { client, post } = await clientWithSprint()
+    const made = await post("/api/boards", { org: "acme", name: "Other", repos: ["api"] })
+    expect(made.status).toBe(200)
+    const { board: other } = (await made.json()) as { board: { id: string } }
+    // Other has no sprint, so its read lists issues closed since the Done window alone.
+    const shorter = await client.readBoard(other.id)
+    expect(keysIn(shorter, "done")).toEqual(["acme/api#3"])
+    expect(shownIn(client, "done")).toEqual([
+      ["acme/api#1", shownBoard(client).sprint?.id],
+      ["acme/api#3", null],
+    ])
+    await client.readPlan("default")
+    expect(shownIn(client, "done").map(([key]) => key)).toEqual(["acme/api#1", "acme/api#3"])
+  })
+
   it("shows a start on its way as the board's sprint, and stores the answer on the board's read", async () => {
     const { post, call, cookies } = await session()
     const planned = await addSprint(post, { startsOn: "2026-11-02", endsOn: "2026-11-15" })
@@ -647,7 +663,7 @@ describe("the board's sprint bar", () => {
     expect(barOf(client)).toMatchObject({
       complete: true,
       empty: true,
-      progress: "0 of 0 issues done",
+      progress: "0 of 0 issues done on this board",
     })
 
     client.saveSettings("default", { hidden: [] })
@@ -657,7 +673,7 @@ describe("the board's sprint bar", () => {
     expect(barOf(client)).toMatchObject({
       complete: true,
       empty: false,
-      progress: "0 of 1 issue done",
+      progress: "0 of 1 issue done on this board",
     })
 
     const from = await readNow("web", 9, sprint.id)
