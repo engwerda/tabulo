@@ -79,7 +79,7 @@ import {
   type SprintWrite,
   writtenKey,
 } from "../src/client/board/writes.ts"
-import { estimateNotices } from "../src/client/plan/estimate-notices.ts"
+import { estimateNotices, estimateSavedNotice } from "../src/client/plan/estimate-notices.ts"
 import {
   type PlacementNotice,
   placedIssue,
@@ -418,6 +418,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   // How each estimate went, and the notice of each that failed, kept as the Plan page keeps them
   // (`estimateNotices`): what the notice says of it, and whether it is still shown.
   const estimateNews = estimateNotices<"failed" | "unknown">(() => {})
+  // What the Plan page says of each estimate the server saved (`estimateSavedNotice`).
+  const savedEstimates = new Map<PointsWrite, ReturnType<typeof estimateSavedNotice>>()
   readPlansInto(queryClient, org, placeNotices, estimateNews)
   const placing = (write: PlaceWrite) => enqueue(placements, write)
   const reads = { board: fetchBoard, plan: fetchPlan }
@@ -448,6 +450,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     onSuccess: (result: PlanResult, write: PointsWrite) => {
       storePlan(queryClient, org, result)
       estimateNews.saved(write, pendingWrites(queryClient, org))
+      savedEstimates.set(write, estimateSavedNotice(write, result.plan))
     },
     onError: (error: Error, write: PointsWrite) => {
       const newest = orgReads(queryClient, org).known.get(identityOf(write))
@@ -787,6 +790,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
      * What the notice the Plan page shows of `write`'s issue's failed estimate says, if one shows.
      */
     estimateNotice: (write: PointsWrite) => estimateNews.notice(write),
+    /** What the Plan page says once the server saved `write`, if anything. */
+    estimateSaved: (write: PointsWrite) => savedEstimates.get(write),
     /** How the member's latest estimate of each issue went, by its identity, as previews say it. */
     estimateNews: () => estimateNews.news(),
     place,

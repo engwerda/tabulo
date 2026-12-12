@@ -652,9 +652,11 @@ the last row to Clear estimate when there is one. A digit pressed on the closed 
 the digit typed, and one pressed on a common estimate goes on in the field after what was typed. On
 a touch screen the picker opens on the chosen estimate, or the first, so no keyboard covers them.
 The picker says that an estimate puts a New issue at the bottom of the backlog, and the page says
-the issue was added. For a screen reader the issue's preview says that the estimate is saving,
-names the points once the server saved them while the issue shows them, says that they were not
-saved, or, when the answer was lost, that the estimate could not be confirmed until a read of the
+the issue was added when the server answers the plan the estimate gave it, new in the backlog; an
+issue someone placed before the estimate came keeps that place, and the page says only that it was
+estimated, such as "Estimated api#1 at 5 points. It keeps its place in the plan." For a screen
+reader the issue's preview says that the estimate is saving, names the points once the server saved
+them while the issue shows them, says that they were not saved, or, when the answer was lost, that the estimate could not be confirmed until a read of the
 plan shows the issue with those points, and then names them as saved; it says so also once the
 member left the page and came back to the preview, and another issue's preview says nothing of it,
 also one whose repository took the estimated issue's name since: the page keeps the news by the

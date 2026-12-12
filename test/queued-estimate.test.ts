@@ -1,4 +1,3 @@
-import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { columnCards, type ShownBoard } from "../src/client/board/board-view.ts"
 import { estimatedAgain, NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
@@ -16,6 +15,7 @@ import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, review } from "./fixtures.ts"
 import { type Call, defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
 import { deferred, type OrgClient, orgClient } from "./org-client.ts"
+import { clearQueuedPlan } from "./plan-client.ts"
 import {
   addSprint,
   PLAN_REPO_IDS,
@@ -28,14 +28,7 @@ import {
 // moves and the Plan page's placements, shows at once on every board and plan through the
 // projection, and sends only what the member set.
 
-beforeEach(async () => {
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM sessions"),
-    env.DB.prepare("DELETE FROM oauth_states"),
-    env.DB.prepare("DELETE FROM issue_plans"),
-    env.DB.prepare("DELETE FROM boards"),
-  ])
-})
+beforeEach(clearQueuedPlan)
 
 /**
  * A member of acme whose default board shows acme/api, with issues 1 to 4 in Todo. `planned`
@@ -201,6 +194,58 @@ describe("an estimate on its way", () => {
     expect(await client.step()).toMatchObject(fulfilled)
 
     expect(pointsOf(await client.fetchPlan("default"))).toMatchObject({ "api#1": 8 })
+  })
+})
+
+describe("what the page says of a saved estimate of an issue it showed New", () => {
+  it.each([false, true])(
+    "says it added the issue to the backlog only when the answer is the plan the estimate gave it, grace having placed it in a sprint first: %s",
+    async (placed) => {
+      const { post, forgejo, cookies } = await planSession()
+      const b = await addSprint(post, { name: "Sprint B" })
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      const plan = await client.readPlan("default")
+      expect(plan.items.find((item) => item.key === "acme/api#1")?.plan).toBeNull()
+      // grace places api#1 in Sprint B after ada's page read the plan, which still shows it New.
+      if (placed) {
+        const placement = sprintPlacement("api", 1, b.id)
+        expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+      }
+
+      const write = client.estimate("default", "acme/api#1", 5)
+      expect(write.fromNew).toBe(true)
+      expect(await client.step()).toMatchObject(fulfilled)
+
+      const issue = { repo: "api", number: 1 }
+      expect(client.estimateSaved(write)).toEqual(
+        placed
+          ? {
+              tone: "success",
+              title: { before: "Estimated ", issue, after: " at 5 points" },
+              detail: "It keeps its place in the plan.",
+            }
+          : {
+              tone: "success",
+              title: { before: "Added ", issue, after: " to the backlog" },
+              detail: "Estimated at 5 points.",
+            },
+      )
+      const saved = await client.fetchPlan("default")
+      expect(saved.items.find((item) => item.key === "acme/api#1")?.plan).toMatchObject({
+        sprint: placed ? b.id : null,
+        points: 5,
+      })
+    },
+  )
+
+  it("says nothing of an estimate of an issue it showed planned, which its preview tells", async () => {
+    const client = await session([1])
+    const write = client.estimate("default", "acme/api#1", 3)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.estimateSaved(write)).toBeUndefined()
   })
 })
 

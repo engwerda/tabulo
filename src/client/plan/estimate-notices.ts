@@ -1,7 +1,14 @@
 import { type CardPlan, type IdentityKey, identityKey } from "../../shared/api.ts"
 import { failedRequestAs } from "../api.ts"
+import type { MoveNotice } from "../board/move-notices.ts"
 import { estimatedAgain, type OrgWrite, type PointsWrite } from "../board/writes.ts"
-import { type EstimateNews, type EstimateOutcome, newsAsRead, type ShownPlan } from "./plan-view.ts"
+import {
+  type EstimateNews,
+  type EstimateOutcome,
+  newsAsRead,
+  pointsLabel,
+  type ShownPlan,
+} from "./plan-view.ts"
 
 /** The issue an estimate names, by which its news and notice are kept. */
 type Estimated = Pick<PointsWrite, "org" | "repoId" | "number">
@@ -10,6 +17,34 @@ type Estimated = Pick<PointsWrite, "org" | "repoId" | "number">
 type Told = Estimated & Pick<PointsWrite, "points">
 
 const keyOf = (write: Estimated) => identityKey(write.org, write)
+
+/**
+ * What the page says once the server saved `write`, an estimate of an issue the member saw New,
+ * with `plan`, the plan it answered: that the estimate added the issue to the backlog only when the
+ * answer is the plan it gave the issue, new in the backlog at revision 1 (`plan-points.sql`);
+ * otherwise someone placed the issue before it, which keeps that place, and the page says only that
+ * it was estimated. Nothing of a cleared estimate, which plans nothing, or of an estimate of an
+ * issue the member saw planned, which its preview tells.
+ */
+export const estimateSavedNotice = (
+  write: PointsWrite,
+  plan: CardPlan | null,
+): Omit<MoveNotice, "key"> | undefined => {
+  if (!write.fromNew || plan === null || plan.points === null) return undefined
+  const issue = { repo: write.repo, number: write.number }
+  const points = pointsLabel(plan.points)
+  return plan.sprint === null && plan.revision === 1
+    ? {
+        tone: "success",
+        title: { before: "Added ", issue, after: " to the backlog" },
+        detail: `Estimated at ${points}.`,
+      }
+    : {
+        tone: "success",
+        title: { before: "Estimated ", issue, after: ` at ${points}` },
+        detail: "It keeps its place in the plan.",
+      }
+}
 
 /**
  * Whether `newest`, the newest plan the server answered of `write`'s issue, has its points and was

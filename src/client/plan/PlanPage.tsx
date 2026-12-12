@@ -69,7 +69,7 @@ import { IssueRef } from "../ui/IssueRef.tsx"
 import { buttonClass, cardClass, isTypingTarget, pageContainer } from "../ui/primitives.tsx"
 import { RepoPaletteProvider } from "../ui/repo-palette.tsx"
 import { type ToastInput, useToast } from "../ui/toast.tsx"
-import { estimateNotices } from "./estimate-notices.ts"
+import { estimateNotices, estimateSavedNotice } from "./estimate-notices.ts"
 import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections } from "./PlanSections.tsx"
 import {
@@ -97,7 +97,6 @@ import {
   planPreviewMiss,
   planQueryKey,
   planSectionId,
-  pointsLabel,
   type ShownPlan,
   sprintLists,
 } from "./plan-view.ts"
@@ -365,17 +364,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     onSuccess: (result, write) => {
       storePlan(queryClient, org, result)
       estimates.saved(write, pendingWrites(queryClient, org))
-      if (!write.fromNew || result.plan?.points == null) return
-      toast({
-        tone: "success",
-        title: (
-          <>
-            Added <IssueRef repo={write.repo} number={write.number} /> to the backlog
-          </>
-        ),
-        detail: `Estimated at ${pointsLabel(result.plan.points)}.`,
-        key: aboutIssue(identityKey(write.org, write)),
-      })
+      const saved = estimateSavedNotice(write, result.plan)
+      if (saved === undefined) return
+      toast(moveToast({ ...saved, key: aboutIssue(identityKey(write.org, write)) }))
     },
     // The issue shows its estimate as the plan has it, as the write leaves the queue. None offers
     // Retry: the server refuses a refused one again, and one that may have been saved would undo
