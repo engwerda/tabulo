@@ -1,6 +1,6 @@
-import { type UseQueryResult, useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState } from "react"
-import type { BoardSprintList, CloseSprintResult, Sprint, SprintDeleted } from "../../shared/api.ts"
+import type { CloseSprintResult, Sprint, SprintDeleted } from "../../shared/api.ts"
 import {
   closeSprint,
   createSprint,
@@ -155,8 +155,6 @@ export type SprintPage = {
    * saved.
    */
   readonly read: ShownPlan | undefined
-  /** The board's sprint history, which tells someone's close from a deletion. */
-  readonly history: UseQueryResult<BoardSprintList>
   /** The plan as the page shows it, with the organization's writes on their way. */
   readonly plan: ShownPlan | undefined
   readonly lists: PlanLists | undefined
@@ -189,7 +187,7 @@ export const useSprintWrites = (
 } => {
   const queryClient = useQueryClient()
   const toast = useToast()
-  const { read, history, plan, lists, changing, today, offlineNotice } = page
+  const { read, plan, lists, changing, today, offlineNotice } = page
   const focusFallback = useFocusFallback()
   /** What the page says once reads decide how a deletion or close whose answer was lost went. */
   const tellEnded = (write: SprintEnd, outcome: SprintEndOutcome) =>
@@ -202,12 +200,21 @@ export const useSprintWrites = (
       ),
     )
 
-  // Each read of the plan or its history says whether a sprint write whose answer was lost was
-  // saved. The deletions and closes go by the reads as cached (`sprintEndNow`).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs on each read of either, and `tellEnded` and `queryClient` say nothing of them
+  // Each read of the plan or its history that lands may decide a deletion or close whose answer
+  // was lost (`lostSprintEnds`), told as the page says it now.
+  const tellEndedNow = useRef(tellEnded)
+  tellEndedNow.current = tellEnded
+  useEffect(
+    () =>
+      lostEnds.watch(queryClient, org, board, (write, outcome) =>
+        tellEndedNow.current(write, outcome),
+      ),
+    [queryClient, org, board],
+  )
+
+  // Each read of the plan says whether an add, save, or start whose answer was lost was saved.
   useEffect(() => {
     if (read === undefined) return
-    lostEnds.read(queryClient, org, board, tellEnded)
     const key = addKey(org, board)
     const waiting = unconfirmedNotices.get(key) ?? []
     const saved = waiting.filter(({ write, error }) => settles(key, error, write, read.sprints))
@@ -221,7 +228,7 @@ export const useSprintWrites = (
     // The draft is the add of one of those notices.
     const added = unconfirmedAdds.get(key)
     if (saved.some(({ write }) => write === added)) unconfirmedAdds.delete(key)
-  }, [read, history.data, org, board])
+  }, [read, org, board])
 
   const sprintWrite = useMutation({
     // In the one queue with the organization's other writes, so a placement made after a sprint

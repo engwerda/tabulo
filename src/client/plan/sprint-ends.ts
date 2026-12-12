@@ -1,4 +1,4 @@
-import type { QueryClient, QueryKey } from "@tanstack/react-query"
+import { matchQuery, type QueryClient, type QueryKey } from "@tanstack/react-query"
 import type { BoardSprintList, Plan } from "../../shared/api.ts"
 import { isNotFound, readTimesOf } from "../api.ts"
 import { storeSprintEnded, writingBoards } from "../board/board-sync.ts"
@@ -52,7 +52,8 @@ const decided = (outcome: ReturnType<typeof sprintEndNow>): outcome is SprintEnd
  * member's to the sprint that the server saved afterwards shows that none of them was saved, since
  * the server refuses every write to a deleted or closed sprint: their notices go, and nothing is
  * told, so no cache edit that write makes reads as someone's deletion or close. They outlive the
- * page that made them. The Plan page and the tests' client both keep them so.
+ * page that made them. The Plan page and the tests' client both keep them so, and decide them as
+ * the reads of a board's plan and history land while its page shows it (`watch`).
  */
 export const lostSprintEnds = <N>(dismiss: (notice: N) => void) => {
   let waiting: ReadonlyArray<{ readonly write: SprintEnd; readonly notice: N }> = []
@@ -65,6 +66,31 @@ export const lostSprintEnds = <N>(dismiss: (notice: N) => void) => {
     // Its answer, which named the issues it moved, was lost: reads show where they are.
     storeSprintEnded(queryClient, write.org, write, undefined)
     tell(write, outcome)
+  }
+  /**
+   * Decides each waiting deletion or close of a sprint of `board` that its plan and history as
+   * cached now decide, which `tell` says. One whose sprint the plan no longer lists waits for a
+   * read of the history sent after the plan's answer came, which this starts when no write of the
+   * organization is pending; the read after the last one ends serves otherwise.
+   */
+  const read = (queryClient: QueryClient, org: string, board: string, tell: Tell) => {
+    const outcomes = waiting.flatMap((each) =>
+      each.write.org === org && each.write.board === board
+        ? [{ ...each, outcome: sprintEndNow(queryClient, org, board, each.write.sprint) }]
+        : [],
+    )
+    const ended = outcomes.filter((each) => decided(each.outcome))
+    waiting = waiting.filter((each) => !ended.some(({ write }) => write === each.write))
+    for (const { write, notice, outcome } of ended) {
+      dismiss(notice)
+      if (decided(outcome)) end(queryClient, write, outcome, tell)
+    }
+    if (outcomes.some(({ outcome }) => outcome === "unread") && !writingBoards(queryClient, org)) {
+      void queryClient.refetchQueries(
+        { queryKey: historyQueryKey(org, board), exact: true },
+        { cancelRefetch: false },
+      )
+    }
   }
   return {
     /**
@@ -102,32 +128,20 @@ export const lostSprintEnds = <N>(dismiss: (notice: N) => void) => {
       for (const { notice } of before) dismiss(notice)
     },
     /**
-     * Decides each waiting deletion or close of a sprint of `board` that its plan and history as
-     * cached now decide, which `tell` says. One whose sprint the plan no longer lists waits for a
-     * read of the history sent after the plan's answer came, which this starts when no write of the
-     * organization is pending; the read after the last one ends serves otherwise.
+     * Decides the waiting deletions and closes of `board`'s sprints by its plan and history as
+     * cached now, and again each time a read of either lands or the cache stores one, whether or not
+     * its answer changed: an equal answer keeps the cached object, dated as the newer read
+     * (`readTimesOf`), so only the landing tells that a newer read came. Answers what stops it.
      */
-    read: (queryClient: QueryClient, org: string, board: string, tell: Tell) => {
-      const outcomes = waiting.flatMap((each) =>
-        each.write.org === org && each.write.board === board
-          ? [{ ...each, outcome: sprintEndNow(queryClient, org, board, each.write.sprint) }]
-          : [],
-      )
-      const ended = outcomes.filter((each) => decided(each.outcome))
-      waiting = waiting.filter((each) => !ended.some(({ write }) => write === each.write))
-      for (const { write, notice, outcome } of ended) {
-        dismiss(notice)
-        if (decided(outcome)) end(queryClient, write, outcome, tell)
-      }
-      if (
-        outcomes.some(({ outcome }) => outcome === "unread") &&
-        !writingBoards(queryClient, org)
-      ) {
-        void queryClient.refetchQueries(
-          { queryKey: historyQueryKey(org, board), exact: true },
-          { cancelRefetch: false },
-        )
-      }
+    watch: (queryClient: QueryClient, org: string, board: string, tell: Tell) => {
+      read(queryClient, org, board, tell)
+      const reads = [planQueryKey(org, board), historyQueryKey(org, board)]
+      return queryClient.getQueryCache().subscribe((event) => {
+        if (event.type !== "updated" || event.action.type !== "success") return
+        if (reads.some((queryKey) => matchQuery({ queryKey, exact: true }, event.query))) {
+          read(queryClient, org, board, tell)
+        }
+      })
     },
     /** The deletions and closes that wait, in the order they failed. */
     waiting: (): ReadonlyArray<SprintEnd> => waiting.map(({ write }) => write),

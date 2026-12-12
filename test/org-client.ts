@@ -309,7 +309,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * history, each refreshing as the page's reads do, settled while no write is pending, as the page
    * renders again when a write starts or ends. The client is mounted as the page's is, so focus and
    * reconnecting refresh them. TanStack Query runs no refetch interval outside a browser
-   * (`isServer`), so each read's interval runs on the fake timers here, as it would there.
+   * (`isServer`), so each read's interval runs on the fake timers here, as it would there. While it
+   * is open, each read of either that lands may decide a deletion or close whose answer was lost
+   * (`lostSprintEnds`).
    */
   const openPlanPage = async (board: string) => {
     queryClient.mount()
@@ -337,8 +339,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     }
     render()
     const rendered = queryClient.getMutationCache().subscribe(render)
+    const watched = lostEnds.watch(queryClient, org, board, tellEnded)
     opened.set(`page:${board}`, () => {
       rendered()
+      watched()
       for (const { interval } of observers) timeoutManager.clearInterval(interval as number)
     })
   }
@@ -582,16 +586,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     },
   }
   /**
-   * Decides the member's deletions and closes of `board`'s sprints whose answer was lost by the
-   * board's plan and history as cached now, as the Plan page does on each read of them.
-   */
-  const readEnds = (board: string) => lostEnds.read(queryClient, org, board, tellEnded)
-  /**
    * Whether a read's `sprints` show a sprint write that failed saved, as the Plan page judges it
    * (`settledAsRead`): an add it shows saved takes the sprint it was saved as.
    */
   const settles = (error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) => {
-    // The page decides a deletion or close by the board's history too (`readEnds`).
+    // The page decides a deletion or close by the board's history too (`lostSprintEnds`).
     if (endsSprint(write)) return false
     const taken = settledAsRead(error, write, sprints, savedAdds.get(write.board) ?? new Set())
     if (taken === undefined) return false
@@ -925,7 +924,6 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     addSprint,
     changeSprint,
     settles,
-    readEnds,
     /** The deletions and closes whose answer was lost that wait for reads to decide them. */
     lostEnds: () => lostEnds.waiting(),
     /** What the page said of each deletion or close whose answer was lost once reads decided it. */

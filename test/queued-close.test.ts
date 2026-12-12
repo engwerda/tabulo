@@ -348,7 +348,6 @@ describe("a deletion or close whose answer was lost", () => {
     await client.lose()
     expect(client.lostAnswers.at(-1)?.status).toBe(409)
     await client.landAll()
-    client.readEnds("default")
     expect(client.lostEnds()).toEqual([deletion])
 
     // Someone closes it, and the plan's next read lists it no more.
@@ -363,12 +362,12 @@ describe("a deletion or close whose answer was lost", () => {
       exact: true,
     })
     await client.land({ kind: "plan", board: "default" })
-    client.readEnds("default")
+    // The cache tells the page of the read in a task of its own.
+    await new Promise((resolve) => setTimeout(resolve, 0))
     // The history the page read before cannot tell that close from a deletion; it reads it again.
     expect(client.endsTold()).toEqual([])
     expect(client.reading()).toEqual([{ kind: "history", board: "default" }])
     await client.landAll()
-    client.readEnds("default")
 
     expect(client.endsTold()).toEqual([{ write: deletion, outcome: "closed" }])
     expect(client.lostEnds()).toEqual([])
@@ -376,6 +375,39 @@ describe("a deletion or close whose answer was lost", () => {
       title: "Could not delete Sprint 1",
       detail: "It was closed meanwhile, so History lists it.",
     })
+  })
+
+  it("decides a deletion whose answer was lost when the history read after the plan's lands, though it answers as the one before", async () => {
+    const { client, ok, active, next } = await closing()
+    await client.openPlanPage("default")
+    await client.landAll()
+    // The member's deletion never reaches the server.
+    const deletion = client.changeSprint("default", active.id, "SprintDelete")
+    await client.failAtGateway()
+    await client.landAll()
+    expect(client.lostEnds()).toEqual([deletion])
+
+    // Someone closes Sprint 1, and the page's minute reads the plan and History together.
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version,
+      rollover: next.id,
+    })
+    client.passTime(PLAN_REFRESH_MS)
+    await client.land({ kind: "plan", board: "default" })
+    await client.land({ kind: "history", board: "default" })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // That History lists Sprint 1, but was sent before the plan's answer came; the page reads it
+    // again, and the answer is the same.
+    expect(client.endsTold()).toEqual([])
+    expect(client.reading()).toEqual([{ kind: "history", board: "default" }])
+    const listed = client.queryClient.getQueryData(historyQueryKey("acme", "default"))
+    await client.landAll()
+
+    expect(client.queryClient.getQueryData(historyQueryKey("acme", "default"))).toBe(listed)
+    expect(client.endsTold()).toEqual([{ write: deletion, outcome: "closed" }])
+    expect(client.lostEnds()).toEqual([])
   })
 
   it.each([
@@ -436,16 +468,13 @@ describe("a deletion or close whose answer was lost", () => {
     // A read of the history sent after that of the plan, as Refresh makes.
     refreshPlanPage(client.queryClient, "acme", "default")
     await client.landAll()
-    client.readEnds("default")
     expect(client.lostEnds()).toEqual([deletion])
 
     // The page shows the renamed sprint at its new version, which the member closes.
     client.changeSprint("default", active.id, { rollover: next.id })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    client.readEnds("default")
     expect(client.lostEnds()).toEqual([])
     await client.landAll()
-    client.readEnds("default")
     expect(client.endsTold()).toEqual([])
   })
 })
