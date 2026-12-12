@@ -42,10 +42,10 @@ major version.
   decides the columns and an issue's column. A board passes its column order and hidden keys as
   the plan, and so do moves, new issues, and placements, which name their board; card edits and
   issue options pass `UNORDERED`, and epics pass the default board's order without hiding
-  anything. A board orders its cards by the plan:
-  `loadBoard` reads one `plansOf` for the cards it answers and writes nothing, and `moveCard` and
-  `createCard` place plans through `PlanStore`. `card_ranks` stays in the schema, unread and
-  unwritten, until #29 drops it, because a migration runs before the Worker deploys.
+  anything. A board orders its cards by the plan: `loadBoard` reads one `plansOf` for the cards it
+  answers and writes nothing, and `moveCard` and `createCard` place plans through `PlanStore`.
+  `card_ranks` stays in the schema, unread and unwritten, until #29 drops it, because a migration
+  runs before the Worker deploys.
 - `parseEpicChildren` and `parseEpicParents` in `src/worker/epic-links.ts` own the epic link
   grammar; `referenceOf` is the only parser of a reference.
 - `BoardStore` in `src/worker/board-store.ts` owns the `boards` table. Its writes compare and
@@ -65,8 +65,8 @@ major version.
   `checks.sql` fails a statement that does not (`revision_faults`). `docs/planning/sql/schema.sql`
   is the schema after both migrations. Each invariant is a constraint or one conditional statement;
   `docs/planning/sql/checks.sql` exercises them, and `test/plan-schema.test.ts` proves the
-  constraints on D1. The fake Forgejo keeps a repository's
-  id across `renameRepo` and serves `GET /api/v1/repositories/{id}`.
+  constraints on D1. The fake Forgejo keeps a repository's id across `renameRepo` and serves `GET
+  /api/v1/repositories/{id}`.
 - `PlanStore` in `src/worker/plan-store.ts` owns the plan tables; nothing else writes them. Its
   `PLAN_SQL` is the single copy of their SQL in code, keyed by the statement's file in
   `docs/planning/sql/statements/`. `test/plan-sql.test.ts` fails when a constant differs from
@@ -121,13 +121,12 @@ major version.
   one rule that finds an end: the first or last planned issue of a column, the backlog, or a sprint
   that the board shows as the user reads it now, in Done within the Done window and in a sprint
   within the plan's window; a failed or cut-short listing answers 503 `board_read_failed`.
-  `moveCard` makes every check, the identity of the issue's
-  repository and the neighbours' plans included, before its first Forgejo write, reuses each
-  neighbour's issue read for its column and repository id, stores the plan only after the Forgejo
-  writes succeed, and answers where the card was (`was`), which Undo sends back. `createCard` finds
-  its column's top before Forgejo creates the issue. The card edits (`setAssignee`, `setLabel`,
-  `setMilestone`, `addComment`) in `src/worker/board.ts` refuse archived repositories and let
-  Forgejo decide the rest.
+  `moveCard` makes every check, the identity of the issue's repository and the neighbours' plans
+  included, before its first Forgejo write, reuses each neighbour's issue read for its column and
+  repository id, stores the plan only after the Forgejo writes succeed, and answers where the card
+  was (`was`), which Undo sends back. `createCard` finds its column's top before Forgejo creates the
+  issue. The card edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) in
+  `src/worker/board.ts` refuse archived repositories and let Forgejo decide the rest.
 - `src/shared/card-order.ts` owns the order rules that the server and the client share.
   `compareCardOrder` sorts a board column and a plan's lists. `rankBetween` and `rankSuffix` build
   a rank. `optimisticRank` ranks a drop on the client as `placementRank` ranks it on the server.
@@ -173,8 +172,8 @@ major version.
   are never sent again (`sprintFailedNotice`).
 - `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
   turn comes, by how the member's writes before it ended (`before`, `endedAs`, `Ended`,
-  `namedLists`, `MAX_FROM_LISTS`); its doc comment and the spec's Plan section give the
-  rules. `orgQueue` keeps each ended deletion with its answer (`deletions`).
+  `namedLists`, `MAX_FROM_LISTS`); its doc comment gives the rules. `orgQueue` keeps each ended
+  deletion with its answer (`deletions`).
 - `placementOutcome` in `src/client/board/placement-outcome.ts` decides a failed placement's notice
   and Retry.
   - Retry sends the failed request again, from the lists it named, only after a refusal below 500
@@ -217,14 +216,13 @@ major version.
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the
   newest facts of an issue or the newest settings of a board. A board that is gone has its cached
-  reads dropped (`dropBoardReads`). A write that
-  changes what boards show (a card move, new issue, card edit, comment, board settings, board
-  delete, placement, or estimate) runs under `boardWriteKey(org)`. When one starts,
-  `syncBoardsWithWrites` stops the organization's reads in flight. When the last one ends, it stops
-  the reads that started meanwhile and reads every board and plan again. `planQueryKey` sits under
-  `everyBoardQueryKey(org)`, so the plans are among those reads. While `writingBoards` is true, a
-  refresh of a loaded board or plan does nothing, and the settings dialog's 409 reload reads past
-  the cache.
+  reads dropped (`dropBoardReads`). A write that changes what boards show (a card move, new issue,
+  card edit, comment, board settings, board delete, placement, or estimate) runs under
+  `boardWriteKey(org)`. When one starts, `syncBoardsWithWrites` stops the organization's reads in
+  flight. When the last one ends, it stops the reads that started meanwhile and reads every board
+  and plan again. `planQueryKey` sits under `everyBoardQueryKey(org)`, so the plans are among those
+  reads. While `writingBoards` is true, a refresh of a loaded board or plan does nothing, and the
+  settings dialog's 409 reload reads past the cache.
 - The caches hold only what the server answered, each store run in `onSuccess` before the next write
   starts: `storeBoardCard`, `storePlan`, `storeComment`, `storeSprint`, `storeSprintDeleted`, and
   `storeSavedBoard`, which keeps a save's answer apart from the board's read (`savedBoardQueryKey`),
@@ -232,15 +230,14 @@ major version.
   (`laterPlan`), puts a plan on another issue's card (`sameIssue`), or touches a board or plan that
   answered 404. Moves, new issues, placements, and estimates start again the reads in flight. A read
   is dated by when it was sent and when its answer came (`ReadTimes`, `sentRead` in
-  `src/client/api.ts`, read back by `orgReads`), which
-  order only Forgejo's facts and `goneIssues`; `keepBoardReads` and `editCached` keep those dates.
-  A read leaves an issue out only when it was sent after the listing read's answer came; two reads
-  on their way together that disagree overlap (`overlappingReads`), and `settleOverlappingReads`,
-  installed in `main.tsx`, reads both views again, once, one after the other. No settings save
-  edits a cache on its way; `project` shows it.
+  `src/client/api.ts`, read back by `orgReads`), which order only Forgejo's facts and `goneIssues`;
+  `keepBoardReads` and `editCached` keep those dates. A read leaves an issue out only when it was
+  sent after the listing read's answer came; two reads on their way together that disagree overlap
+  (`overlappingReads`), and `settleOverlappingReads`, installed in `main.tsx`, reads both views
+  again, once, one after the other. No settings save edits a cache on its way; `project` shows it.
 - `keepNewestPlans` in `board-sync.ts`, installed in `main.tsx` before the cache's other readers,
   keeps for the session each issue's plan of the highest revision the server answered, by identity
-  (`identityOf`), and of one revision the plan it has; every cache update and store feeds it.
+  (`identityOf`), the first of one revision; every cache update and store feeds it.
   `orgReads` answers it (`known`), `newestCards` prefers it only when later, and `inDeleted` tests
   it.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `settingsWrites`, `sprintWrites`, and
@@ -295,8 +292,8 @@ major version.
   - What a sprint write that was not saved says, with no Retry (`sprintFailedNotice`), an add whose
     answer was lost (`unconfirmedAdd`), and another add of a sprint the plan lists
     (`listedForAnotherAdd`).
-  - What a saved deletion says (`sprintDeletedNotice`): its returned issues, and of a lost answer
-    nothing about them.
+  - What a saved deletion says of its returned issues (`sprintDeletedNotice`), and of a lost answer
+    nothing.
   - What `?item=` names (`findPlanPreview`); the estimate picker's rules (`COMMON_POINTS`,
     `parsePoints`, `pointsStep`).
   - What a screen reader hears of an estimate in that issue's preview (`estimateSaid`): of a saved
@@ -311,18 +308,17 @@ major version.
 - `PickedIssue` in `src/client/plan/plan-view.ts` is the issue the member picked up: a drag keeps
   it from its start, and a row's menu and a preview's pickers from their opening. `pickedAs` in
   `src/client/board/writes.ts` finds it by key and identity; a placement (`planPlacement`) or
-  estimate sends nothing when it misses, which the page says (`didNotMoveNotice`). It names whom a
-  write places only: the Sprint picker's end comes from the plan now (`pickerEnd`).
-- `src/client/plan/PlanProperties.tsx` is the plan's own properties in an issue's preview: its
-  sprint and its estimate. `PlanSection.tsx` is a list's frame and drop target, `SprintSection.tsx`
-  a sprint's header, menu, progress, and empty state, the New sprint button, and the sprints a plan
-  with no issues to list still shows (`BoardSprints`), and `SprintDialog.tsx` the add, edit, start,
-  and delete dialogs.
+  estimate sends nothing when it misses, which the page says (`didNotMoveNotice`). The Sprint
+  picker's end comes from the plan now (`pickerEnd`).
+- `src/client/plan/PlanProperties.tsx` is an issue preview's sprint and estimate. `PlanSection.tsx`
+  is a list's frame and drop target, `SprintSection.tsx` a sprint's header, menu, progress, and
+  empty state, the New sprint button, and the sprints a plan with no issues to list still shows
+  (`BoardSprints`), and `SprintDialog.tsx` the add, edit, start, and delete dialogs.
 - `useSprintWrites` in `src/client/plan/use-sprint-writes.tsx` holds the rest of the sprint writes
   for `PlanPage`: the mutation, its notices, the dialogs, focus once a write shows, the fields of an
   add that failed, which the board's next add dialog starts from, and the notices of writes whose
   answer was lost, each gone once a read shows it saved (`savedAsRead`, `settledAsRead`, `addedAs`,
-  `known`, `addsAgain`), as the spec's Plan section says.
+  `known`, `addsAgain`).
 - The worker tsconfig includes the client's pure modules so tests can import them.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`

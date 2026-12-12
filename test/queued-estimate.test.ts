@@ -582,8 +582,8 @@ describe("the notice and news of an estimate whose answer was lost", () => {
       status: "rejected",
       reason: { code: "sprint_not_found" },
     })
-    // The server saves the estimate, whose answer is lost; the read after it shows its points at the
-    // revision the estimate gave the plan, which the refused placement did not raise.
+    // The server saves the estimate, whose answer is lost; the read after it shows its points at
+    // the revision the estimate gave the plan, which the refused placement did not raise.
     expect(await client.lose()).toMatchObject({ status: "rejected" })
     expect(client.lostAnswers.at(-1)?.status).toBe(200)
 

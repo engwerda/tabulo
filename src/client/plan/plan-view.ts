@@ -222,8 +222,8 @@ export type RowSprint = Pick<Sprint, "id" | "name"> & { readonly hint: string | 
 export type RowMove = {
   /**
    * The move by where it goes, which no other of the menu shares, and which stays the same while
-   * the menu is open, as a sprint renamed meanwhile keeps its id: never its label, since two sprints
-   * may share a name.
+   * the menu is open, as a sprint renamed meanwhile keeps its id: never its label, since two
+   * sprints may share a name.
    */
   readonly key: string
   readonly toSprint: number | null
@@ -319,8 +319,8 @@ export const enteringIndex = (dragged: RowBox, over: RowBox, overIndex: number):
 
 /**
  * The row of the sprints and the backlog that a New issue's first keyboard move goes to, beside
- * where its row started:
- * the first row whose middle is below the row's top, or `rows.length`, after the last row.
+ * where its row started: the first row whose middle is below the row's top, or `rows.length`, after
+ * the last row.
  */
 export const enteringRow = (rows: ReadonlyArray<RowBox>, dragged: RowBox): number => {
   const index = rows.findIndex((row) => enteringIndex(dragged, row, 0) === 0)

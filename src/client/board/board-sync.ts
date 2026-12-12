@@ -168,10 +168,10 @@ const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, 
  * one revision it keeps the one it has, since every write of a plan raises it. It only grows:
  * every answer the cache takes counts, a read's or a write's stored answer, which each `store`
  * function also keeps when no cache lists its issue under its key, and one that a later read of its
- * view replaced still does. Every view shows an issue with that plan unless a read that lists it has
- * one as late (`OrgReads.known`, `newestCards`), so a read that no longer lists an issue does not
- * take its newest plan away. It lives as long as `queryClient`, whose cache nothing clears; answers
- * what stops it.
+ * view replaced still does. Every view shows an issue with that plan unless a read that lists it
+ * has one as late (`OrgReads.known`, `newestCards`), so a read that no longer lists an issue does
+ * not take its newest plan away. It lives as long as `queryClient`, whose cache nothing clears;
+ * answers what stops it.
  */
 export const keepNewestPlans = (queryClient: QueryClient) => {
   if (!newestPlans.has(queryClient)) newestPlans.set(queryClient, new Map())
@@ -716,7 +716,10 @@ const readBoardsAgain = async (
     .filter(
       ({ query, cards, first }) => !isNotFound(query.state.error) && (first || cards.some(changed)),
     )
-  /** Whether the cache still holds `query`, which `dropBoardReads` lets go of once its board is gone. */
+  /**
+   * Whether the cache still holds `query`, which `dropBoardReads` lets go of once its board is
+   * gone.
+   */
   const held = (query: Query) => cache.get(query.queryHash) === query
   const readAgain = async ({ query, read }: (typeof reading)[number]) => {
     if (!held(query)) return
@@ -856,8 +859,9 @@ export const placeWrites = (
  * read from a cache (`sentEstimate`). It names no neighbour, so nothing refuses it before it goes.
  * Its answer is stored (`storePlan`, in the page's `onSuccess`) before the write queued behind it
  * starts. One that may have been saved is read again with `reads` before the write queued behind
- * it starts (`readAgainUnlessNotSaved`). As it goes, `notices` learn the revision of the newest plan
- * of its issue the server answered, which a read after a lost answer must pass to show it saved.
+ * it starts (`readAgainUnlessNotSaved`). As it goes, `notices` learn the revision of the newest
+ * plan of its issue the server answered, which a read after a lost answer must pass to show it
+ * saved.
  */
 export const pointsWrites = (
   queryClient: QueryClient,

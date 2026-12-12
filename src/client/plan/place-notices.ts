@@ -256,9 +256,8 @@ const placementWording = (
     }
   }
   // Before any refusal by its code: a gateway's answer may carry any code, and says nothing of
-  // whether the server saved the placement.
-  // It may have been saved with its answer lost, so the plan, which reads itself again, may show it
-  // where it went.
+  // whether the server saved the placement. It may have been saved with its answer lost, so the
+  // plan, which reads itself again, may show it where it went.
   if (lostPlacement(error)) {
     const added = told?.added ?? adding
     return {
@@ -373,8 +372,8 @@ const placementWording = (
 /**
  * What a placement's notice says of the member's placement before it that failed too
  * (`PlacementOutcome.earlier`): whether it added the issue (`added`), that it was not saved and why
- * (`why`), or that it may not have been. `own` is the notice's own reason, which may already say how
- * many issues a sprint holds.
+ * (`why`), or that it may not have been. `own` is the notice's own reason, which may already say
+ * how many issues a sprint holds.
  */
 const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<SprintName>, own: string) => {
   const added = earlier.write.shown.plan === null

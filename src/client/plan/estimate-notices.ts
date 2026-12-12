@@ -49,9 +49,9 @@ export const estimateSavedNotice = (
 /**
  * Whether `newest`, the newest plan the server answered of `write`'s issue, has its points and was
  * written since `sentOver`, the revision of the newest plan of the issue the server had answered
- * when the estimate was sent, so the estimate was saved, or someone else's of the same points since.
- * A plan from before it, as a read kept from then has, shows nothing; one the page only projected,
- * of a write ahead of it that the server refused, is no plan the server answered.
+ * when the estimate was sent, so the estimate was saved, or someone else's of the same points
+ * since. A plan from before it, as a read kept from then has, shows nothing; one the page only
+ * projected, of a write ahead of it that the server refused, is no plan the server answered.
  */
 export const estimatedAsRead = (
   write: PointsWrite,
@@ -159,9 +159,9 @@ export type EstimateNotices<N> = {
   /**
    * `write` failed with `error` while `pending` are on their way, and `newest` is the newest plan
    * of its issue the server answered once it ended (`keepNewestPlans`): its news says it was not
-   * saved (`failed`), or could not be confirmed (`unknown`, `failedRequestAs`), which it answers for
-   * its notice, unless `newest` shows it saved since it was `sent` (`estimatedAsRead`), as its news
-   * then says; undefined, and nothing said, when a later estimate of the issue is among them.
+   * saved (`failed`), or could not be confirmed (`unknown`, `failedRequestAs`), which it answers
+   * for its notice, unless `newest` shows it saved since it was `sent` (`estimatedAsRead`), as its
+   * news then says; undefined, and nothing said, when a later estimate of the issue is among them.
    */
   readonly failed: (
     write: PointsWrite,

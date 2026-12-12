@@ -327,7 +327,9 @@ const SprintPicker = ({
   sprints: ReadonlyArray<Sprint>
   /** What tells apart each sprint that shares its name with another (`sprintHints`). */
   hints: ReadonlyMap<number, string>
-  /** Moves `picked`, the issue the picker was opened on, to `sprint`, or to the backlog for null. */
+  /**
+   * Moves `picked`, the issue the picker was opened on, to `sprint`, or to the backlog for null.
+   */
   onSprint: (picked: PlanItem, sprint: number | null) => void
 }) => {
   const [open, setOpen] = useState(false)
@@ -415,7 +417,9 @@ type PlanPropertiesProps = {
   readonly sprintHints: ReadonlyMap<number, string>
   /** Whether the viewer may move the issue to another sprint or the backlog here. */
   readonly movable: boolean
-  /** Moves `picked`, the issue the picker was opened on, to `sprint`, or to the backlog for null. */
+  /**
+   * Moves `picked`, the issue the picker was opened on, to `sprint`, or to the backlog for null.
+   */
   readonly onSprint: (picked: PlanItem, sprint: number | null) => void
 }
 

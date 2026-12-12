@@ -299,8 +299,8 @@ const goneIssues = (
 
 /**
  * The reads of `reads` that were on their way together and disagree about an issue, one leaving it
- * out or saying otherwise of it than the newest read that lists it (`Overlap`): the views show it as
- * that read has it until reads of both views that overlap neither land.
+ * out or saying otherwise of it than the newest read that lists it (`Overlap`): the views show it
+ * as that read has it until reads of both views that overlap neither land.
  */
 export const overlappingReads = (reads: OrgReads): ReadonlyArray<Overlap> =>
   goneIssues(reads, newestCards(reads)).overlaps

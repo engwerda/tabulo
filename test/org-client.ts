@@ -585,8 +585,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   /**
    * A choice of `sprint`, or the backlog for null, in the Sprint picker of the preview of the issue
    * `key` on the plan of `board` as it shows now: of `picked`, the issue the picker was opened on,
-   * by default the one the plan lists under the key now. As on the Plan page, it goes to the end the
-   * issue as the plan shows it now takes (`pickerEnd`).
+   * by default the one the plan lists under the key now. As on the Plan page, it goes to the end
+   * the issue as the plan shows it now takes (`pickerEnd`).
    */
   const pickSprint = (
     board: string,

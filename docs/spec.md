@@ -635,34 +635,33 @@ the top or the bottom of its list, moves it to the top of the backlog or the bot
 sprint, or, for a New issue, adds it at either end of the backlog or the bottom of a sprint, and a
 New issue's row also adds it at the bottom of the backlog with one press. Where a menu or a picker
 offers sprints that share a name, each says its days, and its place among those that share them
-too, such as "Dec 15 – 28, 2 of 2". The preview says where the
-plan has the issue: its list and place, such as In Sprint 1, 3 of 12, or New, with Add to backlog,
-which adds it at the bottom; focus on the button moves to the issue's new place, and back to the
-button when the server refuses the add. Beneath it, **Sprint** shows the issue's sprint while it has
-one or the board has sprints, and a member picks another sprint or the backlog there, which puts
-the issue at the bottom of a sprint, and at the top of the backlog, or its bottom for a New issue,
-whose picker marks no choice as its own, so None puts it in the backlog as Add to backlog does. The
-issue is New or planned as the preview shows it when the member chooses, as the picker marks it,
-also when a refresh while the picker was open planned it. Beneath that, **Points** shows the issue's estimate, and a member sets it there: a picker takes a
-typed whole number from 0 to 100 with Enter or its return button, or one of the common estimates
-0, 1, 2, 3, 5, 8, 13, 20, 40, and 100 with one press, and Clear estimate removes it. Enter on an
-empty field clears it too. Anything else typed, such as 2.5, 101, or a word, keeps the picker open
-with a hint that an estimate is a whole number, and sends nothing.
-The arrow keys move from the field through the common estimates, and down from
-the last row to Clear estimate when there is one. A digit pressed on the closed picker opens it with
-the digit typed, and one pressed on a common estimate goes on in the field after what was typed. On
-a touch screen the picker opens on the chosen estimate, or the first, so no keyboard covers them.
-The picker says that an estimate puts a New issue at the bottom of the backlog, and the page says
-the issue was added when the server answers the plan the estimate gave it, new in the backlog; an
-issue someone placed before the estimate came keeps that place, and the page says only that it was
-estimated, such as "Estimated api#1 at 5 points. It keeps its place in the plan." For a screen
-reader the issue's preview says that the estimate is saving, names the points once the server saved
-them while the issue shows them, says that they were not saved, or, when the answer was lost, that the estimate could not be confirmed until a read of the
-plan shows the issue with those points, and then names them as saved; it says so also once the
-member left the page and came back to the preview, and another issue's preview says nothing of it,
-also one whose repository took the estimated issue's name since: the page keeps the news by the
-issue's repository id and number.
-Each row of a backlog issue
+too, such as "Dec 15 – 28, 2 of 2". The preview says where the plan has the issue: its list and
+place, such as In Sprint 1, 3 of 12, or New, with Add to backlog, which adds it at the bottom; focus
+on the button moves to the issue's new place, and back to the button when the server refuses the
+add. Beneath it, **Sprint** shows the issue's sprint while it has one or the board has sprints, and
+a member picks another sprint or the backlog there, which puts the issue at the bottom of a sprint,
+and at the top of the backlog, or its bottom for a New issue, whose picker marks no choice as its
+own, so None puts it in the backlog as Add to backlog does. The issue is New or planned as the
+preview shows it when the member chooses, as the picker marks it, also when a refresh while the
+picker was open planned it. Beneath that, **Points** shows the issue's estimate, and a member sets
+it there: a picker takes a typed whole number from 0 to 100 with Enter or its return button, or one
+of the common estimates 0, 1, 2, 3, 5, 8, 13, 20, 40, and 100 with one press, and Clear estimate
+removes it. Enter on an empty field clears it too. Anything else typed, such as 2.5, 101, or a word,
+keeps the picker open with a hint that an estimate is a whole number, and sends nothing. The arrow
+keys move from the field through the common estimates, and down from the last row to Clear estimate
+when there is one. A digit pressed on the closed picker opens it with the digit typed, and one
+pressed on a common estimate goes on in the field after what was typed. On a touch screen the picker
+opens on the chosen estimate, or the first, so no keyboard covers them. The picker says that an
+estimate puts a New issue at the bottom of the backlog, and the page says the issue was added when
+the server answers the plan the estimate gave it, new in the backlog; an issue someone placed before
+the estimate came keeps that place, and the page says only that it was estimated, such as "Estimated
+api#1 at 5 points. It keeps its place in the plan." For a screen reader the issue's preview says
+that the estimate is saving, names the points once the server saved them while the issue shows them,
+says that they were not saved, or, when the answer was lost, that the estimate could not be
+confirmed until a read of the plan shows the issue with those points, and then names them as saved;
+it says so also once the member left the page and came back to the preview, and another issue's
+preview says nothing of it, also one whose repository took the estimated issue's name since: the
+page keeps the news by the issue's repository id and number. Each row of a backlog issue
 with an estimate shows it at its end, in a slot that rows without one keep empty, so the assignees
 line up, and its link names the estimate. **Open on board** goes to the issue's card on the board
 while the board shows its repository and column. When a refresh no longer lists the issue, the
@@ -702,8 +701,8 @@ counts for nothing, as when it showed a placement ahead of the estimate that the
 refused. Otherwise its notice says it could not be confirmed, and "Refreshing the plan…" while the
 plan reads itself again, and it closes once a read of a plan shows the issue with those points.
 Neither offers Retry: the server refuses a refused estimate again, and one sent again after a save
-could undo another member's estimate since. A failed estimate says nothing while a later estimate of the same issue is
-on its way, and a stored estimate takes back every earlier notice that one failed.
+could undo another member's estimate since. A failed estimate says nothing while a later estimate of
+the same issue is on its way, and a stored estimate takes back every earlier notice that one failed.
 After a 409 the page reads the plan again and says so, and it never sends a refused placement again
 by itself, because the same placement can answer 409 again. A refused placement says nothing while a
 later placement of the same issue is on its way, which decides where the issue ends, and a placement
@@ -721,9 +720,9 @@ failed too, wherever the page showed the issue, one notice says both, since a la
 issue silences the notice of the one before it: this one's reason first when the two differ, such as
 "Could not move api#2 to Sprint 2. Its place in the plan no longer matches the move. Its move to
 Sprint 1, which is full, was not saved: a sprint holds at most 200 issues." When that one failed in
-a way that says nothing of whether it was saved, the notice says it may not have been saved after the
-placement's own reason, such as "Sprint 2 is full: a sprint holds at most 200 issues. Its move to
-Sprint 1 may not have been saved." It says so whatever this one failed for, as when the server
+a way that says nothing of whether it was saved, the notice says it may not have been saved after
+the placement's own reason, such as "Sprint 2 is full: a sprint holds at most 200 issues. Its move
+to Sprint 1 may not have been saved." It says so whatever this one failed for, as when the server
 refused it for its board, its closed issue, or a deleted sprint, or the page did not send it beside
 a write that was not saved, such as "It was closed after the plan listed it, so it did not move. Its
 move to Sprint 1 may not have been saved." A notice tells only that placement's failure, not those
@@ -747,12 +746,11 @@ A placement that failed any other way, offline or with an answer of 500 and abov
 among them, as when a gateway lost the answer, may have been saved, and another member may have
 moved the issue back or reordered the list since, so the server would take it twice: its notice
 offers no Retry and says the move could not be confirmed, such as "Could not confirm the move of
-api#1. Upstream response lost. Refreshing the plan…" It says so
-whatever code the answer carries, since a gateway may answer any status with any code. As for sprint
-writes, the notice closes once a read of the plan it was made on shows the issue where the member
-put it: in the list, at the end or between the issues it was dropped between where the read lists
-them there, written since the member saw it. None shows when the plan, read again as the placement
-ended, shows it so already. The server
+api#1. Upstream response lost. Refreshing the plan…" It says so whatever code the answer carries,
+since a gateway may answer any status with any code. As for sprint writes, the notice closes once a
+read of the plan it was made on shows the issue where the member put it: in the list, at the end or
+between the issues it was dropped between where the read lists them there, written since the member
+saw it. None shows when the plan, read again as the placement ended, shows it so already. The server
 refuses a Retry when the issue is in none of the lists it names, as once someone else moved it. A
 placement the server refused with `plan_changed` offers no Retry, since it would be refused again,
 and neither does one refused because an issue it was dropped beside moved or shares its place, or
