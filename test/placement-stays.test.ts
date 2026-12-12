@@ -245,8 +245,8 @@ describe("a placement after the member's deletion of its sprint that a gateway r
 describe("a placement after the member's deletion of the sprint its issue was in", () => {
   /**
    * api#2 is in Sprint A. ada deletes A and then moves api#2 on to Sprint C, which the page shows
-   * from the backlog, where the deletion on its way puts it. Before the deletion reaches the server,
-   * grace moves api#2 to the backlog herself (`graceMoves`), and may then delete A first
+   * from the backlog, where the deletion on its way puts it. Before the deletion reaches the
+   * server, grace moves api#2 to the backlog herself (`graceMoves`), and may then delete A first
    * (`graceDeletes`).
    */
   const deletedThenPlaced = async (graceMoves: boolean, graceDeletes: boolean) => {

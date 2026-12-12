@@ -88,7 +88,9 @@ export const placedFrom = (
   return lists
 }
 
-/** The lists a request names: `lists`, the ones with the most list changes when there are too many. */
+/**
+ * The lists a request names: `lists`, the ones with the most list changes when there are too many.
+ */
 export const namedLists = (lists: ReadonlyArray<InList>) =>
   lists.length <= MAX_FROM_LISTS
     ? lists

@@ -151,7 +151,9 @@ const tick = () => {
   return lastTick
 }
 
-/** `read`'s answer, which keeps when it was sent, later than every read sent before it, and came. */
+/**
+ * `read`'s answer, which keeps when it was sent, later than every read sent before it, and came.
+ */
 export const sentRead = async <A extends object>(read: () => Promise<A>): Promise<A> => {
   const sentAt = tick()
   const answer = await read()
@@ -159,7 +161,9 @@ export const sentRead = async <A extends object>(read: () => Promise<A>): Promis
   return answer
 }
 
-/** When the read whose answer `answer` is, or holds edited, was sent and came; none for no read's. */
+/**
+ * When the read whose answer `answer` is, or holds edited, was sent and came; none for no read's.
+ */
 export const readTimesOf = (answer: object) => readTimes.get(answer)
 
 /** Dates `copy`, an edit or a structurally shared copy of `answer`, as the read of `answer`. */

@@ -200,7 +200,9 @@ export const sprintWindowStart = (active: { readonly startsOn: string } | undefi
 export const shownSince = (windowStart: number) => (issue: ForgejoRepoIssue) =>
   listedSince({ state: issue.state, closedAt: issue.closed_at }, windowStart)
 
-/** The issue as a plan names it: its repository's Forgejo id, which a rename keeps, and its number. */
+/**
+ * The issue as a plan names it: its repository's Forgejo id, which a rename keeps, and its number.
+ */
 export const planIssueOf = (issue: ForgejoRepoIssue): PlanIssue => ({
   repoId: toRepoId(issue.repository.id),
   number: issue.number,

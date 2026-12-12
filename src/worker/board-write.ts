@@ -179,7 +179,9 @@ type IssueWrite = (
   issue: ForgejoRepoIssue,
 ) => Effect.Effect<ForgejoRepoIssue, ForgejoError | ForgejoMovePartlyApplied, ForgejoClient>
 
-/** A step that runs after a write Forgejo already applied: its failure leaves the move half done. */
+/**
+ * A step that runs after a write Forgejo already applied: its failure leaves the move half done.
+ */
 const afterApplied = <A, R>(step: Effect.Effect<A, ForgejoError, R>) =>
   step.pipe(
     Effect.mapError(

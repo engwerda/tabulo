@@ -23,7 +23,9 @@ export const savedBoardQueryKey = (org: string, board: string) =>
 
 export const boardListQueryKey = (org: string) => ["boards", org] as const
 
-/** The organization's cached boards, without its plans and saved settings, whose keys run longer. */
+/**
+ * The organization's cached boards, without its plans and saved settings, whose keys run longer.
+ */
 export const everyBoardOnly = (org: string) => ({
   queryKey: everyBoardQueryKey(org),
   predicate: ({ queryKey }: { readonly queryKey: ReadonlyArray<unknown> }) =>
@@ -216,7 +218,9 @@ export type CardMove = {
   readonly target: MovePlace
 }
 
-/** A drop's move: between the planned cards around it, or at an end of the column's planned cards. */
+/**
+ * A drop's move: between the planned cards around it, or at an end of the column's planned cards.
+ */
 export type DropMove = CardMove & { readonly target: Exclude<MovePlace, { _tag: "Rank" }> }
 
 /** The neighbours or the rank a move names among a board's cards. */

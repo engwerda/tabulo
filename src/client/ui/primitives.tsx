@@ -45,7 +45,9 @@ export const pageContainer = "mx-auto w-full max-w-screen-2xl px-4 sm:px-6"
 export const cardClass =
   "rounded-xl border border-zinc-200/80 bg-white shadow-card dark:border-zinc-800 dark:bg-zinc-900"
 
-/** The trigger of a picker in an issue panel's property list, which reads as the value it changes. */
+/**
+ * The trigger of a picker in an issue panel's property list, which reads as the value it changes.
+ */
 export const propertyTrigger =
   "inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition hover:bg-zinc-100 disabled:pointer-events-none pointer-coarse:min-h-11 dark:hover:bg-zinc-800/70"
 

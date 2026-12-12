@@ -146,7 +146,9 @@ export const newestCards = (reads: OrgReads) => {
   return newest
 }
 
-/** An issue as the newest read that lists it has it, when that read landed, and which read it is. */
+/**
+ * An issue as the newest read that lists it has it, when that read landed, and which read it is.
+ */
 type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef }
 
 /**
@@ -250,8 +252,8 @@ const goneIssues = (
 
 /**
  * The reads of `reads` that were on their way together and disagree about an issue, one listing it
- * and the other leaving it out (`Overlap`): the views show it as the listing read has it until reads
- * of both views that overlap neither land.
+ * and the other leaving it out (`Overlap`): the views show it as the listing read has it until
+ * reads of both views that overlap neither land.
  */
 export const overlappingReads = (reads: OrgReads): ReadonlyArray<Overlap> =>
   goneIssues(reads, newestCards(reads)).overlaps
@@ -447,8 +449,8 @@ const rankedIn = (plans: ReadonlyMap<string, CardPlan | null>, key: string | nul
 
 /**
  * Puts `card` on every board and plan as the server's answer to `write`, a move or new issue, will
- * (`withCard`, `withBoardCard`): in its column, at its rank, which `write` gave it when `ranks`, and
- * an earlier write or a read otherwise.
+ * (`withCard`, `withBoardCard`): in its column, at its rank, which `write` gave it when `ranks`,
+ * and an earlier write or a read otherwise.
  */
 const placeCard = (
   { plans, cards, kept, boards, lists, placedBy }: Projecting,
@@ -579,8 +581,8 @@ const placePlan = (
  * member made it, which ranked the issue there. It names the lists the member's writes before it
  * may leave the issue in (`placedFrom`), each as it ends so far (`endsAs`), as many as its request
  * names (`namedLists`), so one from another list than the issue is in so far on the plan it was
- * made on shows nowhere: the server refuses it, as it refuses one of an issue that is closed so far,
- * which a Retry may still name.
+ * made on shows nowhere: the server refuses it, as it refuses one of an issue that is closed so
+ * far, which a Retry may still name.
  */
 const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: PlaceWrite) => {
   const { plans, cards, lists } = projecting
@@ -805,10 +807,10 @@ const withUnlistedOff = (
  * number, and a write dropped beside it names the number once the server has answered. An estimate
  * names no neighbour: it sets the points of the issue's plan, and gives an issue without one a plan
  * in the backlog after every plan the client knows (`projectPoints`). A placement puts its issue in
- * the list it goes to, a sprint's or the backlog, and shows nowhere once the issue is in none of the
- * lists it names (`placedFrom`), with each write of the member's still on its way taken as saved
- * where it shows, and as one that may have been saved where it does not (`endsAs`), since a read
- * may already have it saved. A write of a sprint shows from where the member made it among the
+ * the list it goes to, a sprint's or the backlog, and shows nowhere once the issue is in none of
+ * the lists it names (`placedFrom`), with each write of the member's still on its way taken as
+ * saved where it shows, and as one that may have been saved where it does not (`endsAs`), since a
+ * read may already have it saved. A write of a sprint shows from where the member made it among the
  * writes (`projectSprint`): a new sprint under an id of its own, a change at the version it names,
  * and a deletion that puts the sprint's issues back in the backlog at their ranks. A projected rank
  * is only ever compared with ranks of the same projection, and never leaves it: no request, Undo,

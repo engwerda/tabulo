@@ -29,7 +29,9 @@ const estimating = async () => {
   )
   const statements: Array<string> = []
   const context = await session({ orgs: [org] }, { DB: recordingDb(statements) })
-  /** The Forgejo id of `repo`, named in any case: planOrg's, or the one Forgejo gave the issue's. */
+  /**
+   * The Forgejo id of `repo`, named in any case: planOrg's, or the one Forgejo gave the issue's.
+   */
   const idOf = (repo: string, number: number) =>
     PLAN_REPO_IDS[repo.toLowerCase()] ??
     context.forgejo.issue("acme", repo.toLowerCase(), number)?.repository.id

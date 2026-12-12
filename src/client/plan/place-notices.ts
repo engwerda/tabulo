@@ -65,8 +65,7 @@ const WITHHELD: Record<Exclude<SprintNow, "listed">, string> = {
 const reasonOf = (error: Error, target: string, capped: boolean) => {
   if (error instanceof NeighbourNotSaved) return notSavedBeside(error)
   // Only the Worker's refusals: a gateway may answer any status with any code.
-  const code = error instanceof RequestFailed && error.status < 500 ? error.code : undefined
-  switch (code) {
+  switch (refusedAs(error)) {
     case "plan_changed":
       return capped ? CHANGED_BY_EITHER : PLAN_CHANGED
     case "neighbour_moved":
@@ -76,10 +75,16 @@ const reasonOf = (error: Error, target: string, capped: boolean) => {
     case "sprint_closed":
       return `${target} closed meanwhile.`
     case "sprint_full":
-      return `${target} is full: a sprint holds at most ${MAX_SPRINT_ISSUES} issues.`
+      return `${target} is full: ${HOLDS}`
   }
   return sentence(error.message)
 }
+
+const HOLDS = `a sprint holds at most ${MAX_SPRINT_ISSUES} issues.`
+
+/** The code of the Worker's refusal of a placement; none for any other failure (`reasonOf`). */
+const refusedAs = (error: Error) =>
+  error instanceof RequestFailed && error.status < 500 ? error.code : undefined
 
 const PLAN_CHANGED = "Someone else changed the plan meanwhile."
 
@@ -187,8 +192,14 @@ const placementWording = (
   // The member's placement before it failed too, and its own notice is silenced, so this one tells
   // both, whatever this one failed for, and a reason they share once.
   const told = earlier === undefined ? undefined : earlierSaid(earlier, sprints)
-  const both = (own: string) =>
-    told === undefined ? own : `${own === told.why ? "" : `${own} `}${told.said}`
+  // This one's reason, and what Retry needs before it goes (`hint`), then that one's, which may
+  // name another sprint.
+  const both = (own: string, hint = "") =>
+    told === undefined
+      ? `${own}${hint}`
+      : own === told.why
+        ? `${told.said}${hint}`
+        : `${own}${hint} ${told.said}`
   if (error instanceof NeighbourNotSaved) {
     return {
       tone: "warning",
@@ -229,14 +240,15 @@ const placementWording = (
     }
   }
   // The issue's repository was renamed away and another took its name, so the request names that
-  // one's issue, which the server does not place in its stead.
+  // one's issue, which the server does not place in its stead. The plan reads itself again, as
+  // after every 409, and shows the issue under its repository's new name.
   if (code === "issue_replaced") {
     return {
       tone: "warning",
       title: adding
         ? { before: "Could not add ", issue, after: ` to ${target}` }
         : { before: "Could not move ", issue, after: "" },
-      detail: both(own),
+      detail: `${both(`${own} Nothing changed.`)} ${READS_AGAIN}`,
     }
   }
   // Someone closed the issue after the plan listed it, and a plan places only open issues.
@@ -266,10 +278,13 @@ const placementWording = (
     }
   }
   // Retry of a placement into a full sprint goes once an issue left it.
-  const retryHint = offered && code === "sprint_full" ? " Move an issue out, then Retry." : ""
-  const after =
-    withheld !== undefined ? ` ${WITHHELD[withheld]}` : offered ? retryHint : ` ${READS_AGAIN}`
+  const retryHint =
+    offered && withheld === undefined && code === "sprint_full"
+      ? ` Move an issue out of ${target}, then Retry.`
+      : ""
   if (told !== undefined) {
+    const after =
+      withheld !== undefined ? ` ${WITHHELD[withheld]}` : offered ? "" : ` ${READS_AGAIN}`
     return {
       tone: offered ? "error" : "warning",
       title: {
@@ -277,7 +292,7 @@ const placementWording = (
         issue,
         after: ` to ${target}`,
       },
-      detail: `${both(own)}${after}`,
+      detail: `${both(own, retryHint)}${after}`,
     }
   }
   // The same placement would answer 409 again, so the plan reads itself again, once no write is on
@@ -296,7 +311,7 @@ const placementWording = (
     title: adding
       ? { before: "Could not add ", issue, after: ` to ${target}` }
       : { before: "Could not move ", issue, after: "" },
-    detail: `${own}${withheld === undefined ? retryHint : ` ${WITHHELD[withheld]}`}`,
+    detail: `${own}${retryHint}${withheld === undefined ? "" : ` ${WITHHELD[withheld]}`}`,
   }
 }
 
@@ -318,6 +333,25 @@ const earlierSaid = (earlier: EarlierFailure, sprints: ReadonlyArray<SprintName>
     }
   }
   const why = reasonOf(earlier.error, target, earlier.capped)
+  // A full or closed sprint is named once.
+  switch (refusedAs(earlier.error)) {
+    case "sprint_full":
+      return {
+        added,
+        said: added
+          ? `It was not added to ${target}, which is full: ${HOLDS}`
+          : `Its move to ${target}, which is full, was not saved: ${HOLDS}`,
+        why,
+      }
+    case "sprint_closed":
+      return {
+        added,
+        said: added
+          ? `It was not added to ${target}, which closed meanwhile.`
+          : `Its move to ${target}, which closed meanwhile, was not saved.`,
+        why,
+      }
+  }
   const said = added ? `It was not added to ${target}` : `Its move to ${target} was not saved`
   return { added, said: `${said}: ${why}`, why }
 }

@@ -399,7 +399,10 @@ const isRead = (board: ShownBoard): board is Board => board.cards.every(isAnswer
 const asRead = (board: ShownBoard): Board =>
   isRead(board) ? board : { ...board, cards: board.cards.filter(isAnswered) }
 
-/** `board`, and what puts each card where it shows it, with `writes`, moves made on it, on their way. */
+/**
+ * `board`, and what puts each card where it shows it, with `writes`, moves made on it, on their
+ * way.
+ */
 const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
   project(
     {

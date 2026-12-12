@@ -32,13 +32,17 @@ type Made =
 type Result = { readonly saved: boolean; readonly list?: InList }
 
 type State = {
-  /** The server: the issue's list and count, whether sprint A exists, and the counts others made. */
+  /**
+   * The server: the issue's list and count, whether sprint A exists, and the counts others made.
+   */
   readonly server: InList
   readonly sprintA: boolean
   readonly foreign: ReadonlyArray<number>
   /** The client: the list its newest answer about the issue has, and its writes by id. */
   readonly cache: InList
-  /** The count of the last answer the cache has: a deletion's answer names only what it returned. */
+  /**
+   * The count of the last answer the cache has: a deletion's answer names only what it returned.
+   */
   readonly seenAt: number
   readonly made: ReadonlyArray<Made>
   readonly pending: ReadonlyArray<number>
@@ -73,7 +77,9 @@ type Bounds = {
   readonly moves: number
 }
 
-/** How the server compares a placement's stays: by list and count, or, as before it, by list alone. */
+/**
+ * How the server compares a placement's stays: by list and count, or, as before it, by list alone.
+ */
 type Compare = "stays" | "lists"
 
 /** The member's writes of `state` as `placedFrom` takes them, by id. */

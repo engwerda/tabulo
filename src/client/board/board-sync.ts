@@ -149,9 +149,9 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
  * disagree about an issue, one listing it and the other leaving it out (`overlappingReads`): either
  * may have reached the server last, so the views show the issue as the listing read has it until
  * reads that overlap neither land. It reads the omitting read's view first, then the listing one's,
- * one after the other, so the two new reads do not overlap; a read that lands meanwhile is looked at
- * once they did. It reads nothing while a write of the organization is pending, whose end reads the
- * boards and plans again, nor a view no page read itself.
+ * one after the other, so the two new reads do not overlap; a read that lands meanwhile is looked
+ * at once they did. It reads nothing while a write of the organization is pending, whose end reads
+ * the boards and plans again, nor a view no page read itself.
  */
 export const settleOverlappingReads = (queryClient: QueryClient) => {
   const settling = new Set<string>()

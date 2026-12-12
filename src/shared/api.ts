@@ -271,7 +271,9 @@ const Between = Schema.TaggedStruct("Between", {
   beforeKey: Schema.NullOr(Schema.String),
 })
 
-/** The top or the bottom of a list of planned cards, which the server finds when the write comes. */
+/**
+ * The top or the bottom of a list of planned cards, which the server finds when the write comes.
+ */
 const End = Schema.TaggedStruct("End", { end: Schema.Literals(["top", "bottom"]) })
 
 /**

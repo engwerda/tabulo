@@ -590,10 +590,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
 
   /**
    * Retry of a move or placement that failed, made as its notice makes it, whether or not its board
-   * or plan shows the issue. Retry of an Undo waits as Undo does, until no write of the organization
-   * is pending, and answers undefined meanwhile. A placement whose notice offers no Retry, or whose
-   * Retry would go into or out of a sprint the plans no longer list, and an estimate, whose notice
-   * never offers one, make nothing and answer null.
+   * or plan shows the issue. Retry of an Undo waits as Undo does, until no write of the
+   * organization is pending, and answers undefined meanwhile. A placement whose notice offers no
+   * Retry, or whose Retry would go into or out of a sprint the plans no longer list, and an
+   * estimate, whose notice never offers one, make nothing and answer null.
    */
   const retry = (write: MoveWrite | PlaceWrite | PointsWrite): OrgWrite | undefined | null => {
     if (write._tag === "Move") {
@@ -705,10 +705,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   /**
    * Lets the next write go, and makes the request it sends, if it sends one, answer Tabulo's 502
-   * without reaching the worker, as when Forgejo does not answer. A gateway may answer the same after
-   * a save, so the client takes it as one that may have been saved (`failedRequestAs`): its notice
-   * says it could not be confirmed and offers no Retry, and the member's placements after it take it
-   * as either (`endedAs`).
+   * without reaching the worker, as when Forgejo does not answer. A gateway may answer the same
+   * after a save, so the client takes it as one that may have been saved (`failedRequestAs`): its
+   * notice says it could not be confirmed and offers no Retry, and the member's placements after it
+   * take it as either (`endedAs`).
    */
   const fail = () => endAs("forgejo")
   /**
@@ -768,7 +768,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     retry,
     /** The notice the Plan page shows for a placement that failed; none for one it silenced. */
     notice: (write: PlaceWrite) => placeNotices.retries(write),
-    /** What the notice the Plan page shows of `write`'s issue's failed estimate says, if one shows. */
+    /**
+     * What the notice the Plan page shows of `write`'s issue's failed estimate says, if one shows.
+     */
     estimateNotice: (write: PointsWrite) => estimateNews.notice(write),
     /** How the member's latest estimate of each issue went, by its identity, as previews say it. */
     estimateNews: () => estimateNews.news(),

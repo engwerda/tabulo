@@ -1409,7 +1409,9 @@ describe("a placement after the member's saved deletion of its issue's sprint, w
     readonly after?: (forgejo: Awaited<ReturnType<typeof session>>["forgejo"]) => void
     readonly inA?: ReadonlyArray<readonly [string, number]>
   }
-  /** A read of a repository by its id, which the deletion makes of each of its issues' repositories. */
+  /**
+   * A read of a repository by its id, which the deletion makes of each of its issues' repositories.
+   */
   const ofARepository = (path: string) => path.startsWith("/api/v1/repositories/")
   const web9 = (plan: Plan) => plan.items.find((item) => item.key === "acme/web#9")
   /** Ada opens Side, whose plan reads acme/web#9 in A. */

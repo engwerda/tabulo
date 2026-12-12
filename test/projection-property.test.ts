@@ -599,10 +599,11 @@ const LOST_SEEDS = [
 ]
 
 /**
- * Seeds that plan sprints as the lost seeds do, with rolls of their own above the sprints', in which
- * someone else moves an issue to another list of the default board's plan while the member's writes
- * wait, sometimes after the server saved the member's placement of it and before the member's page
- * has the answer, which then waits while the member drops the issue on from where a read shows it.
+ * Seeds that plan sprints as the lost seeds do, with rolls of their own above the sprints', in
+ * which someone else moves an issue to another list of the default board's plan while the member's
+ * writes wait, sometimes after the server saved the member's placement of it and before the
+ * member's page has the answer, which then waits while the member drops the issue on from where a
+ * read shows it.
  */
 const LIST_SEEDS = [
   // 6218, 24239, and 30246 among these drop an issue on from the list a read shows, where someone
@@ -724,7 +725,9 @@ const count = (kind: EventKind) => {
 const skipped = (reason: unknown) =>
   reason instanceof NeighbourNotSaved || reason instanceof MoveSkipped
 
-/** The key of the issue an ended write made, when it made one: a move's answer says where it was. */
+/**
+ * The key of the issue an ended write made, when it made one: a move's answer says where it was.
+ */
 const createdKey = (settled: Settled) => {
   if (settled.status !== "fulfilled") return undefined
   const value = settled.value as { readonly card?: BoardCard; readonly was?: unknown }
@@ -1054,8 +1057,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const unopened = [...views]
   /**
    * In the list seeds, the default board, which shows every issue, stays unread until the answer to
-   * a placement waits (`holdsAnswer`): a page reads only as it opens while writes wait, so its first
-   * read is the one that brings where someone else moved the issue meanwhile.
+   * a placement waits (`holdsAnswer`): a page reads only as it opens while writes wait, so its
+   * first read is the one that brings where someone else moved the issue meanwhile.
    */
   const reserved: ViewId | undefined =
     rolls === "lists" ? { kind: "board", board: "default" } : undefined
@@ -1576,9 +1579,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
 
   /**
    * Records where the member saw a Retry or Undo put its issue as they made it on `view`. One made
-   * while an earlier write of its card waits may show nowhere, as it goes from the column its notice
-   * names, and the page then shows the card where the earlier writes put it: such a one is judged
-   * by the neighbours it names alone (`expectWhereSeen`).
+   * while an earlier write of its card waits may show nowhere, as it goes from the column its
+   * notice names, and the page then shows the card where the earlier writes put it: such a one is
+   * judged by the neighbours it names alone (`expectWhereSeen`).
    */
   const madeAgainOn = (write: OrgWrite, view: ViewId, key: string) => {
     const reads = orgReads(client.queryClient, "acme")
@@ -1713,7 +1716,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return false
   }
 
-  /** Whether the server has a placement's own issue at none of the stays it names as its turn comes. */
+  /**
+   * Whether the server has a placement's own issue at none of the stays it names as its turn comes.
+   */
   const ownListElsewhere = async (write: OrgWrite) =>
     write._tag === "Place" && !(await namesServerList(write))
 
@@ -2655,10 +2660,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     queuedWrites().some((later) => later !== write && besideOf(later).includes(writtenKey(write)))
 
   /**
-   * Someone else re-ranks an issue, moves it to another column or, on the plan of the default board,
-   * to another list (`wanted`, or often one a placement of the member's on its way places), or
-   * closes it. Then one page of the member's often reads it (`reads`, or any), when no write or read
-   * is on its way.
+   * Someone else re-ranks an issue, moves it to another column or, on the plan of the default
+   * board, to another list (`wanted`, or often one a placement of the member's on its way places),
+   * or closes it. Then one page of the member's often reads it (`reads`, or any), when no write or
+   * read is on its way.
    */
   const changeElsewhere = async (
     kind: "foreign" | "foreign move" | "foreign close" | "foreign list",
@@ -2776,7 +2781,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const readable = writing
       ? unopened.filter(openable)
       : views.filter((each) => !unopened.some(sameView(each)))
-    // A plan lists every open issue of its repositories, so its read shows a close as one leaves out.
+    // A plan lists every open issue of its repositories, so its read shows a close as one leaves
+    // out.
     const plans = readable.filter((each) => each.kind === "plan")
     const view =
       reads ??

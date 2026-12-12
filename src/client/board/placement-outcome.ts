@@ -60,16 +60,16 @@ export type PlacementOutcome = FailedPlacement & {
 
 /**
  * How `failure` ended, with the organization's writes as `queue` has them then. Retry sends the
- * request that failed again: from the lists it named (`placedFrom`, `namedLists`), to the same place. No other
- * list is safe, since the server takes a placement only from the list and count the issue has, and
- * only it knows them once another member may have moved the issue. It goes only once the server
- * refused the placement below 500 (`failedRequestAs`): one that may have been saved goes nowhere
- * again, since another member may have moved the issue back to the list it names, or reordered it,
- * since, which the server would take it from twice. So the plan reads itself again and shows where
- * the issue is. A
- * placement the server refused for a reason it would give again offers none, and neither does a
- * drop beside a write that was not saved. Made as the placement fails, since the queue lets go of
- * the writes that ended and the keys new issues got (`created`) once no write is pending.
+ * request that failed again: from the lists it named (`placedFrom`, `namedLists`), to the same
+ * place. No other list is safe, since the server takes a placement only from the list and count the
+ * issue has, and only it knows them once another member may have moved the issue. It goes only once
+ * the server refused the placement below 500 (`failedRequestAs`): one that may have been saved goes
+ * nowhere again, since another member may have moved the issue back to the list it names, or
+ * reordered it, since, which the server would take it from twice. So the plan reads itself again
+ * and shows where the issue is. A placement the server refused for a reason it would give again
+ * offers none, and neither does a drop beside a write that was not saved. Made as the placement
+ * fails, since the queue lets go of the writes that ended and the keys new issues got (`created`)
+ * once no write is pending.
  */
 export const placementOutcome = (
   { write, error }: FailedPlacement,

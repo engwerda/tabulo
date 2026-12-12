@@ -694,7 +694,7 @@ describe("placementFailedNotice", () => {
     expect(noticeFor(outcome, SPRINTS, listed)).toEqual({
       tone: "warning",
       title: { before: "Could not add ", issue, after: " to Sprint 2" },
-      detail: `Someone else changed the plan meanwhile. It was not added to Sprint 1: Sprint 1 is full: a sprint holds at most 200 issues. ${readsAgain}`,
+      detail: `Someone else changed the plan meanwhile. It was not added to Sprint 1, which is full: a sprint holds at most 200 issues. ${readsAgain}`,
     })
   })
 
@@ -758,7 +758,7 @@ describe("placementFailedNotice", () => {
       tone: "error",
       title,
       detail:
-        "Sprint 2 is full: a sprint holds at most 200 issues. Its move to Sprint 1 was not saved: Gateway refused the request. Move an issue out, then Retry.",
+        "Sprint 2 is full: a sprint holds at most 200 issues. Move an issue out of Sprint 2, then Retry. Its move to Sprint 1 was not saved: Gateway refused the request.",
       retry: fromBacklog,
     })
     expect(notice(refused, planChanged)).toEqual({
@@ -768,7 +768,8 @@ describe("placementFailedNotice", () => {
         "Gateway refused the request. Its move to Sprint 1 was not saved: Someone else changed the plan meanwhile.",
       retry: fromBacklog,
     })
-    // Tabulo's own 502 may follow a saved placement, so the first may have put the issue in Sprint 1.
+    // Tabulo's own 502 may follow a saved placement, so the first may have put the issue in Sprint
+    // 1.
     expect(notice(refused, forgejo)).toEqual({
       tone: "error",
       title,
@@ -893,7 +894,7 @@ describe("placementFailedNotice", () => {
       tone: "error",
       title,
       detail:
-        "Gateway refused the request. Its move to Sprint 1 was not saved: Sprint 1 closed meanwhile.",
+        "Gateway refused the request. Its move to Sprint 1, which closed meanwhile, was not saved.",
       retry: fromBacklog,
     })
   })
@@ -931,7 +932,10 @@ describe("placementFailedNotice", () => {
     })
     for (const [error, detail] of [
       [refused, "Gateway refused the request."],
-      [full, "Sprint 2 is full: a sprint holds at most 200 issues. Move an issue out, then Retry."],
+      [
+        full,
+        "Sprint 2 is full: a sprint holds at most 200 issues. Move an issue out of Sprint 2, then Retry.",
+      ],
     ] as const) {
       expect(notice(error)).toEqual({
         tone: "error",

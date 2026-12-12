@@ -108,9 +108,9 @@ const LANDED_MS = 1600
 
 /**
  * The notices that a placement failed, by the issue's identity in its organization
- * (`placementNotices`): a later placement of the issue takes its notice and Retry back as the member
- * makes it, on whichever board's plan it was made, so the notices outlive the page that showed them,
- * and each lets go of what it holds once it leaves. Each is what dismisses its toast.
+ * (`placementNotices`): a later placement of the issue takes its notice and Retry back as the
+ * member makes it, on whichever board's plan it was made, so the notices outlive the page that
+ * showed them, and each lets go of what it holds once it leaves. Each is what dismisses its toast.
  */
 const failedNotices = placementNotices<{ dismiss: () => void }>((notice) => notice.dismiss())
 
@@ -282,7 +282,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   // Issues whose placement or move the server has not confirmed yet, for example while offline.
   const saving = new Set(queued.map(writtenKey))
 
-  /** Shows `notice` about the placement of `issue`, which tells of `failed`'s failure when given. */
+  /**
+   * Shows `notice` about the placement of `issue`, which tells of `failed`'s failure when given.
+   */
   const placeFailed = (issue: IdentityKey, notice: ToastInput, failed?: FailedPlacement) => {
     const shown = { dismiss: () => {} }
     shown.dismiss = toast({ ...notice, onDismiss: () => failedNotices.gone(issue, shown) })
@@ -438,8 +440,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   /**
    * Sets the estimate of an issue the plan shows, from its preview, queued behind the
    * organization's other writes; every board and plan shows it at once, and a New issue moves to
-   * the bottom of the backlog, where the page shows it landed. Its notices tell how it went, and the
-   * issue's preview says so to a screen reader.
+   * the bottom of the backlog, where the page shows it landed. Its notices tell how it went, and
+   * the issue's preview says so to a screen reader.
    */
   const estimateItem = (item: PlanItem, points: number | null) => {
     if (item.plan === null && points !== null) setLanded(item.key)
@@ -493,8 +495,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   }
 
   /**
-   * Retry of the failed placement `failed`, which sends nothing once its notice is gone, as when the
-   * member placed its issue again since (`failedNotices`), or once a sprint it names is gone or
+   * Retry of the failed placement `failed`, which sends nothing once its notice is gone, as when
+   * the member placed its issue again since (`failedNotices`), or once a sprint it names is gone or
    * going.
    */
   const retryPlacementNow = (retry: IssuePlacement, failed: PlaceWrite) => {

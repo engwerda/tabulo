@@ -286,7 +286,8 @@ describe("POST /api/plan/place", () => {
   ])(
     "answers issue_closed and changes nothing for %s someone closed since",
     async (_, repo, number, fields) => {
-      // Round 16: Retry of a failed placement put an issue someone had closed meanwhile in the plan.
+      // Round 16: Retry of a failed placement put an issue someone had closed meanwhile in the
+      // plan.
       const { place, placed, forgejo } = await placing()
       await placed(await place("api", 1))
       await placed(await place("api", 2))

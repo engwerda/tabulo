@@ -2635,9 +2635,9 @@ describe("a write the server refuses", () => {
 
 describe("round 14", () => {
   it("refuses a new issue in a repository another member took off while the member's own save failed", async () => {
-    // Offline, the member renamed a board over mobile, and created an issue in mobile while the save
-    // waited. Meanwhile another session replaced mobile with web. On reconnect the save answered
-    // 409, and the new issue was created in mobile, where the board no longer shows it.
+    // Offline, the member renamed a board over mobile, and created an issue in mobile while the
+    // save waited. Meanwhile another session replaced mobile with web. On reconnect the save
+    // answered 409, and the new issue was created in mobile, where the board no longer shows it.
     const { client, ok, boardOver } = await session([
       repo("mobile", MOBILE, [issue("mobile", 53)]),
       repo("web", WEB, [issue("web", 5)]),

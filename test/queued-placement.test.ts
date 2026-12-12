@@ -295,7 +295,8 @@ describe("a cached plan no page shows after a placement whose answer was lost", 
     expect(client.waiting()).toEqual([])
     expect(shownOn(y.id)).toMatchObject({ sprint: s.id, listChanges: 1 })
 
-    // Ada opens Y, which shows its cached plan, and drags api#1 to its backlog before Y's read lands.
+    // Ada opens Y, which shows its cached plan, and drags api#1 to its backlog before Y's read
+    // lands.
     await client.open(onY)
     const onward = client.place(y.id, {
       key: "acme/api#1",
@@ -457,7 +458,8 @@ describe("a placement after the member's placement of its issue was refused", ()
     await ok("/api/sprints/delete", { org: "acme", sprint: sprint.id, version: sprint.version })
 
     // The server answers sprint_not_found for a sprint it no longer has before reading anything
-    // else. The first was not saved, so the one after it goes from the backlog, where api#2 still is.
+    // else. The first was not saved, so the one after it goes from the backlog, where api#2 still
+    // is.
     expect(await client.step()).toMatchObject({
       status: "rejected",
       reason: { status: 409, code: "sprint_not_found" },
@@ -772,7 +774,8 @@ describe("a placement's Retry, which sends the request that failed again", () =>
       expect(await client.refuse()).toMatchObject({ reason: { code: "proxy_refusal" } })
       expect(await storedList(1)).toBeNull()
 
-      // A deletion that may have been saved leaves api#1 in A or in the backlog after one more change.
+      // A deletion that may have been saved leaves api#1 in A or in the backlog after one more
+      // change.
       const retry = client.retry(last) as PlaceWrite
       expect(retry.from).toEqual(lost ? [stay(a.id, 1), stay(null, 2)] : [stay(null, 2)])
       expect(await client.step()).toMatchObject({ status: "fulfilled" })
@@ -2233,6 +2236,8 @@ describe("an issue whose repository took the name of one renamed away", () => {
     const page = await client.readPlan("default")
     const original = page.items.find((item) => item.repo === "web" && item.number === 9)
     const replacement = page.items.find((item) => item.repo === "next" && item.number === 9)
+    await client.open({ kind: "plan", board: "default" })
+    await client.landAll()
     // Ada moves the original to Sprint A; before it goes, next takes web's name.
     const write = client.place("default", { key: "acme/web#9", toSprint: a.id, target: BOTTOM })
     forgejo.renameRepo("acme", "web", "legacy")
@@ -2242,13 +2247,16 @@ describe("an issue whose repository took the name of one renamed away", () => {
 
     expect(result).toMatchObject({ status: "rejected", reason: { code: "issue_replaced" } })
     expect(client.sent.at(-1)?.body).toMatchObject({ repo: "web", repoId: original?.repoId })
+    // The plan the page shows reads itself again, as its notice says.
+    expect(client.reading()).toEqual([{ kind: "plan", board: "default" }])
     const fresh = await client.fetchPlan("default")
     expect(fresh.items.find((item) => item.key === "acme/web#9")?.plan).toEqual(replacement?.plan)
     expect(fresh.items.find((item) => item.key === "acme/legacy#9")?.plan).toEqual(original?.plan)
     expect(client.notice(write)).toEqual({
       tone: "warning",
       title: { before: "Could not move ", issue: { repo: "web", number: 9 }, after: "" },
-      detail: "acme/web#9 is now another issue: its repository was renamed or replaced meanwhile.",
+      detail:
+        "acme/web#9 is now another issue: its repository was renamed or replaced meanwhile. Nothing changed. Refreshing the plan…",
     })
   })
 

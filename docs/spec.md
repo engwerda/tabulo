@@ -700,8 +700,8 @@ Only the server knows where the issue is once another member may have moved it, 
 safe. When the member's last placement of the issue that was on its way when they made this one
 failed too, wherever the page showed the issue, one notice says both, since a later placement of an
 issue silences the notice of the one before it: this one's reason first when the two differ, such as
-"Could not move api#2 to Sprint 2. Someone else changed the plan meanwhile. Its move to Sprint 1 was
-not saved: Sprint 1 is full: a sprint holds at most 200 issues." When that one failed in a way that
+"Could not move api#2 to Sprint 2. Someone else changed the plan meanwhile. Its move to Sprint 1,
+which is full, was not saved: a sprint holds at most 200 issues." When that one failed in a way that
 says nothing of whether it was saved, the notice says it may not have been saved after the
 placement's own reason, such as "Sprint 2 is full: a sprint holds at most 200 issues. Its move to
 Sprint 1 may not have been saved." It says so whatever this one failed for, as when the server
@@ -719,8 +719,9 @@ placement was dropped beside moved ("An issue it was dropped beside moved meanwh
 issues where it was dropped share a place in the order ("Two issues where it was dropped share a
 place in the order.": the two it was dropped between, or one of them and the issue next to it), and
 when the sprint it goes to closed ("Sprint 2 closed meanwhile.") or is full ("Sprint 2 is full: a
-sprint holds at most 200 issues. Move an issue out, then Retry.", the last only while it offers
-Retry). A notice names a sprint deleted since as the page showed it when
+sprint holds at most 200 issues. Move an issue out of Sprint 2, then Retry.", the last sentence
+only while it offers Retry, and right after the placement's own reason, before what the notice says
+of the member's placement before it). A notice names a sprint deleted since as the page showed it when
 the member made the move it tells. Retry goes only once the server refused the placement below 500.
 A placement that failed any other way, offline or with an answer of 500 and above, Tabulo's own
 among them, as when a gateway lost the answer, may have been saved, and another member may have
@@ -902,28 +903,32 @@ the page shows the placements of its issue made on top of it from where the issu
 | `POST /api/sprints` | Adds a planned sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/update` | Renames or redates a sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/start` | Starts a planned sprint and answers with `{ sprint }`. |
-| `POST /api/sprints/delete` | Deletes a sprint and answers with `{}`. |
-| `POST /api/plan/place` | Puts an issue in the backlog or a sprint, at a place in the order, and answers with `{ key, plan }`. |
-| `POST /api/plan/points` | Sets or clears an issue's estimate and answers with `{ key, plan }`. |
+| `POST /api/sprints/delete` | Deletes a sprint and answers with `{ returned: [{ key, repoId, number, plan }] }`, the issues it returned to the backlog that the user can read (below). |
+| `POST /api/plan/place` | Puts an issue in the backlog or a sprint, at a place in the order, and answers with `{ key, repoId, number, plan }`. |
+| `POST /api/plan/points` | Sets or clears an issue's estimate and answers with `{ key, repoId, number, plan }`, where `plan` is null when clearing left the issue without a plan. |
 
-A sprint in an answer is `{ id, board, name, startsOn, endsOn, state, version }`. A plan is
-`{ rank, sprint, points, epic, listChanges }`, where `sprint` is the id of the planned or active
-sprint the issue is in, or null in the backlog, `epic` is `{ id, title }` or null, and
-`listChanges` counts how many times the issue changed lists. Every write that changes an issue's
-sprint adds one: a placement into another list, a deletion of its sprint, and a close of its sprint
-that rolls it over or returns it to the backlog. Nothing else does, so a move within a list, a move
-on a board, and an estimate add none. A new plan in a sprint starts at one, and an issue without a
-plan is in the backlog at 0. No write deletes a plan, so a count never starts again. No epic exists
-yet, so every `epic` is null. An item is a board card: its `plan`, or null for a New issue.
-`columns` holds every column in the board's order, hidden ones included. `sprints` holds the board's
-active sprint first, then its planned sprints by first day. `items` holds the open issues of the
-board's repositories that the user can read, and those of the board's planned and active sprints
-that closed since `closedSince`, the start of the plan's window as an ISO time. An item in another
-board's sprint names that sprint, which `sprints` does not hold. `unlisted` counts, by sprint id,
-the issues of each of the board's planned or active sprints that `items` leaves out: closed before
-`closedSince`, in a repository the board does not list or that failed to load, or in one the user
-cannot read. It names none of them, and counts by identity the sprint's issues that are no item, so
-an issue placed into the sprint while the plan is read is an item or counted, never both.
+A sprint in an answer is `{ id, board, name, startsOn, endsOn, state, version }`. A plan is `{ rank,
+sprint, points, epic, listChanges, revision }`, where `sprint` is the id of the planned or active
+sprint the issue is in, or null in the backlog, `epic` is `{ id, title }` or null, and `listChanges`
+counts how many times the issue changed lists. Every write that changes an issue's sprint adds one:
+a placement into another list, a deletion of its sprint, and a close of its sprint that rolls it
+over or returns it to the backlog. Nothing else does, so a move within a list, a move on a board,
+and an estimate add none. A new plan in a sprint starts at one, and an issue without a plan is in
+the backlog at 0. No write deletes a plan, so a count never starts again. `revision` counts how many
+times the plan was written: every write of it adds one, a new plan starts at 1, and an issue without
+a plan is at 0, so of two answers about an issue's plan the one of the higher revision is newer.
+`repoId` and `number` name the issue by its repository's Forgejo id, which a rename keeps, beside
+its `key`. No epic exists yet, so every `epic` is null. An item is a board card: its `plan`, or null
+for a New issue. `columns` holds every column in the board's order, hidden ones included. `sprints`
+holds the board's active sprint first, then its planned sprints by first day. `items` holds the open
+issues of the board's repositories that the user can read, and those of the board's planned and
+active sprints that closed since `closedSince`, the start of the plan's window as an ISO time. An
+item in another board's sprint names that sprint, which `sprints` does not hold. `unlisted` counts,
+by sprint id, the issues of each of the board's planned or active sprints that `items` leaves out:
+closed before `closedSince`, in a repository the board does not list or that failed to load, or in
+one the user cannot read. It names none of them, and counts by identity the sprint's issues that are
+no item, so an issue placed into the sprint while the plan is read is an item or counted, never
+both.
 
 `GET /api/plan` answers 404 when Forgejo does not show the organization to the user, and 404
 with the code `board_not_found` when the organization has no such board. It reads the board's
@@ -935,7 +940,7 @@ item. It writes nothing.
 `POST /api/sprints` takes `{ org, board, name, startsOn, endsOn }`.
 `POST /api/sprints/update` takes `{ org, sprint, version, name, startsOn, endsOn }`.
 `POST /api/sprints/start` and `POST /api/sprints/delete` take `{ org, sprint, version }`. The
-server reads no issue and:
+server reads no issue, except that a deletion reads the issues it returns (below), and:
 
 1. Answers 400 to an invalid name or day, such as `2026-02-30`, and to a last day before the
    first.
@@ -951,8 +956,9 @@ server reads no issue and:
 Before it writes, a deletion reads the sprint's issues and, as the user, each of their
 repositories by its id, and then by that name the repository's issue of the sprint with the lowest
 number, which must be an issue of the repository of that id. It reads at most 24 repositories,
-those holding most of the sprint's issues first, then by id, so the organization's and the
-membership's reads and two of each repository stay within the 50 subrequests a Worker may make. It
+those holding most of the sprint's issues first, then by id: two Forgejo reads of each, 48 in all,
+besides the read of the organization, the reads of the user's organizations that check the
+membership, one for each page of them, and a refresh of the session's token, which takes two. It
 answers `{ returned: [{ key, repoId, number, plan }] }`: each issue it returned to the backlog of a
 repository of the organization whose issues the user can read, with its plan as stored after the
 deletion, its rank, estimate, and count of list changes. The page puts each in the backlog at once
@@ -995,7 +1001,9 @@ writes:
    the read of the repository and in the read of the issue, as for a move.
 3. Answers 409 with the code `issue_replaced` and changes nothing when the issue read names another
    repository id than `repoId`: the repository the member saw was renamed away and another took its
-   name, so `repo#number` now names that one's issue. The notice says so and offers no Retry. Then
+   name, so `repo#number` now names that one's issue. The notice says so, that nothing changed, and
+   that the plan reads itself again ("acme/web#9 is now another issue: its repository was renamed
+   or replaced meanwhile. Nothing changed. Refreshing the plan…"), and offers no Retry. Then
    answers 409 with the code `issue_closed` and changes nothing when the issue is closed, as after
    someone closed it since the page listed it: a plan places only open issues. The rule is the
    placed issue's; a neighbour answers as step 4 says.
