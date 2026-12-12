@@ -803,7 +803,8 @@ what the sprint finished, such as "Closed Sprint 1. 2 unfinished issues moved to
 finished 1 issue for 3 points, which History keeps.", or, when its answer was lost, only that it
 closed. A close on its way shows at once: the sprint leaves the plan, and its issues show in the
 list each goes to, the open ones in the sprint they roll over to and the closed ones off the plan,
-as the newest read has them. A new sprint shows at once, marked Saving, and takes no issues until
+open or closed as the member's moves on their way before it leave them, since the server reads
+Forgejo after those, and otherwise as the newest read has them. A new sprint shows at once, marked Saving, and takes no issues until
 the server answers; a change, start, or deletion of a sprint shows at once too, and while it is on
 its way the sprint is marked Saving and its menu offers no other change. Focus stays on the sprint's
 menu after a start or a save, and on New sprint after an add; after a deletion it goes to the

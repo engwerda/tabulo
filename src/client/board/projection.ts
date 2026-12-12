@@ -735,8 +735,10 @@ const withSprints = (plan: ShownPlan, sprints: ReadonlyArray<Sprint>): ShownPlan
  * sprint's issues to the backlog on every plan and board, at their ranks, so a plan lists its
  * closed ones no more; or a close of the active sprint, which takes it off the plan and moves its
  * open issues to its rollover, a planned sprint the plan shows, or the backlog, and its closed ones
- * to the backlog, each at its rank, as the newest read has the issue. The server tells finished
- * issues by its own read of Forgejo, and its answer shows where each went. A change that names
+ * to the backlog, each at its rank. An issue is closed as the writes so far leave its card, so a
+ * move into or out of Done before the close counts, and otherwise as the newest read has it, as the
+ * server reads Forgejo after the writes before the close; its answer shows where each went. A
+ * change that names
  * another version than the sprint's so far, or a sprint that is not there, changes nothing, as the
  * server refuses it.
  */
@@ -793,9 +795,14 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   lists.set(write.board, { ...withSprints(plan, others), unlisted })
   const moves = new Map<string, InList>()
   projecting.ending.set(write, moves)
-  /** Where the write moves an issue of the sprint, open or closed as the newest read has it. */
-  const movedTo = (key: string, card: BoardCard | undefined) =>
-    rollover !== null && (projecting.identities.get(key) ?? card)?.state !== "closed"
+  /**
+   * Where the write moves an issue of the sprint: open or closed as the writes so far leave the
+   * card the pages show, so a move into or out of Done before the close counts, else as the newest
+   * read has it, else as a write kept it (`kept`).
+   */
+  const movedTo = (key: string, kept: BoardCard | undefined) =>
+    rollover !== null &&
+    (cards.get(key) ?? projecting.identities.get(key) ?? kept)?.state !== "closed"
       ? rollover
       : null
   for (const [key, card] of projecting.kept) {

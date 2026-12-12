@@ -92,6 +92,31 @@ describe("a close of the active sprint on its way", () => {
     expect(listsOf(client.views().plans.get("default"))).toEqual(server)
   })
 
+  it.each([
+    ["into Done finishes", "acme/api#1", "done", "api#1", null],
+    ["out of Done rolls over", "acme/api#2", "todo", "api#2", "Sprint 2"],
+  ] as const)(
+    "shows that a move %s an issue of the sprint when it waits before the close, as the server reads Forgejo after it",
+    async (_, key, toColumn, issue, list) => {
+      const { client, active, next } = await closing()
+      client.move("default", { key, toColumn, target: { _tag: "End", end: "top" } })
+      client.changeSprint("default", active.id, { rollover: next.id })
+      /** The list `issue` shows in: a sprint by name, the backlog, or none, as off the plan. */
+      const listOf = (lists: ReturnType<typeof listsOf>) =>
+        lists?.backlog.includes(issue)
+          ? "backlog"
+          : (lists?.sprints.find(([, items]) => items?.includes(issue))?.[0] ?? null)
+
+      const shown = listsOf(client.views().plans.get("default"))
+      expect(listOf(shown)).toBe(list)
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      const server = listsOf(await client.fetchPlan("default"))
+      expect(listOf(server)).toBe(list)
+      expect(shown).toEqual(server)
+    },
+  )
+
   it("sends a placement made while it waits from the list the saved close answered, and the server takes it", async () => {
     const { client, active, next } = await closing()
     client.changeSprint("default", active.id, { rollover: next.id })

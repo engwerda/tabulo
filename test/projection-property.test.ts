@@ -621,7 +621,11 @@ const LIST_SEEDS = [
  * the member closes the active sprint of a board, into a planned sprint or the backlog, while
  * placements and other writes wait before and after it, and its answer is sometimes lost.
  */
-const CLOSE_SEEDS = [...Array.from({ length: 16 }, (_, index) => index * 5003 + 97)]
+const CLOSE_SEEDS = [
+  ...Array.from({ length: 16 }, (_, index) => index * 5003 + 97),
+  // A move of an issue of the active sprint into Done waits before its close, which finishes it.
+  2139899098,
+]
 
 /**
  * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
