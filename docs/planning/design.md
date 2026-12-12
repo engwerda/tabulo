@@ -424,8 +424,11 @@ does not list `repo`."
 >   listings, each epic's timeline and its referrers, and each child it looks up. A timeline does
 >   not say which repository answered it, so the import reads each epic's repository once more
 >   after the detector. When a path names two repositories, a name passed to another repository
->   while the import read, and it writes nothing and answers 503 `import_incomplete`. It answers
->   the same when a read fails, or a listing or timeline is cut short.
+>   while the import read, and it writes nothing and answers 503 `import_incomplete`. A name that
+>   leaves its repository and returns to it between two of those reads looks to the import like a
+>   name that never moved, since Forgejo reads a timeline only by name. The import then takes the
+>   other repository's timeline for the epic's. It answers the same when a read fails, or a
+>   listing or timeline is cut short.
 > - It writes nothing when the new open epics would pass 100, and adds children to an epic, in
 >   the order above, only until it holds 200.
 > - The answer is `{ epics, issues, skipped }`: the epics and issues it added, and the children it
