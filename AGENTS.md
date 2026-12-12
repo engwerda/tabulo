@@ -130,7 +130,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository id, stores the plan only after the Forgejo writes succeed, and answers where the card
   was (`was`), which Undo sends back. `createCard` finds its column's top, and checks that the sprint
   it names takes the repository (`sprintTakes`), before Forgejo creates the issue; a sprint gone,
-  closed, or full gives a backlog plan (`planSaved`). The card edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) in
+  closed, or full gives a backlog plan (`planSaved`), and a plan saved meanwhile stays
+  (`PlanStore.create`). The card edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) in
   `src/worker/board.ts` refuse archived repositories and let Forgejo decide the rest.
 - `src/shared/card-order.ts` owns the order rules the server and the client share.
   `compareCardOrder` sorts a board column and a plan's lists. `rankBetween` and `rankSuffix` build
@@ -156,18 +157,18 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   so the composer asks. `withCards` is the one rule that places cards on a board, for an
   answer, a projected write, and the newest read of an issue alike: in its column on a board that
   shows the column and reads its repository (`showsCard`), and off any other. `heldBoard` and
-  `nextHold` keep the layout still while the member uses the board, and hold nothing while a
-  write is pending. `nextSeen` decides what screen readers hear. A new issue on its way has a key
+  `nextHold` keep the layout and active sprint still while the member uses the board (`VisibleOn`:
+  each board by its own sprint), and hold nothing while a write is pending. `nextSeen` decides what screen readers hear. A new issue on its way has a key
   of its own (`isNewIssue`): `cardName` names it by its title, and the issue panel's previous and
   next skip it (`panelCards`). The board shows its active sprint's cards unless `sprint=all`
-  (`matchesFilters`), which `shownSprint` names for a new issue to join, and a held board keeps the
-  held sprint; `withActiveSprint` and `withSprintEnded` show a sprint write on a board.
+  (`matchesFilters`), which `shownSprint` names for a new issue to join; `withActiveSprint` and
+  `withSprintEnded` show a sprint write on a board. `sprintBar` (`board-sprint.ts`) calls a sprint
+  empty only once the board read every repository and column.
 - `src/client/board/board-settings.ts` owns the settings dialog's draft, its requests, and the
   rebase after a 409, and the column drag's order (`dropColumn`, `placeColumnAsIn`,
   `withColumnOrder`) and save (`columnSave`), which starts from the newest settings the member sees.
 - `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
-  moves, new issues, placements, and estimates (`OrgWrite`), and sprint writes (`SprintWrite`). The
-  spec's Board and Plan sections say how each behaves. A write keeps only the member's intent, its
+  moves, new issues, placements, and estimates (`OrgWrite`), and sprint writes (`SprintWrite`). A write keeps only the member's intent, its
   board, and the writes ahead of it (`ahead`, `rests`, which `writesAhead` in `board-sync.ts` reads
   from the projection's `placedBy`); a placement names its lists (`from`, `InList`), and an estimate
   no board or neighbour (`PointsWrite`, `fromNew`). `sentMove`, `sentCreate`, `sentPlacement`, and
@@ -202,8 +203,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - `placementFailedNotice` words each code as the server means it: of `plan_changed`, neither who
     moved the issue nor when.
   - It names a sprint gone since as the page showed it then (`PlaceWrite.sprints`), and withholds
-    Retry into or out of a sprint the cached plans no longer list or a deletion or close on its way
-    removes, and says which (`retryWithheld` of `sprintNow`, `SprintNow`).
+    Retry into or out of a sprint it then listed that the cached plans no longer list or a deletion
+    or close on its way removes, and says which (`retryWithheld` of `sprintNow`, `SprintNow`).
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board and the Plan page show (`useOrgViews`). The spec's Newest reads, Newest
   settings, Writes on their way, and Plan sections say what it shows; nothing a write sends comes
@@ -277,9 +278,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `src/client/board/page-parts.tsx` holds what the board and the Plan page share around their
   contents: notices, empty and missing states, the options menu, `useNow`, and `useOnline`.
   `BoardSwitcher` takes the view its links open, so switching boards stays on the page.
-- `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. The board may show a held
-  board, so writes build from the projection (`orgViews`), but a move's `fromColumn`, from the
-  shown board, so the server refuses a move made on a stale layout.
+- `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. Writes build from the
+  projection (`orgViews`), not a held board, but a move's `fromColumn` from the shown board, so the
+  server refuses a move made on a stale layout.
 - `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, because the
   cards' context must wrap every column. Each kind's collisions, keyboard moves, announcements,
   drag-over, drop, and overlay are its entry in a `Record<DragKind, DragBehaviour>`. While a card
@@ -335,11 +336,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - The worker tsconfig includes the client's pure modules for tests.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
-  composes it with the status menu, the pickers, the sprint and estimate (`PlanProperties`), and
-  previous and next; the dashboard's
-  `DashboardPanel` composes it with read-only properties and Mark read; the Epics page's `EpicPanel`
-  composes it with read-only properties, Part of, and Open on board; the Plan page's `PlanPanel`
-  composes it with the issue's place in the plan, Add to backlog, its estimate (`PlanProperties`),
+  composes it with the status menu, the pickers, the sprint and estimate as the plan now lists
+  them (`PlanProperties`, `cardPlan`), and previous and next; the dashboard's
+  `DashboardPanel` with read-only properties and Mark read; the Epics page's `EpicPanel` with
+  read-only properties, Part of, and Open on board; the Plan page's `PlanPanel` with the issue's
+  place in the plan, Add to backlog, its estimate (`PlanProperties`),
   read-only properties, and Open on board. All four read the same `issue-detail` and `issue-pulls`
   queries and keep the same comment draft.
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=`
@@ -348,8 +349,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   does not list, `O` and `Escape`, and where focus returns. Its pure rules, `focusAfterPreview`
   among them, are in `src/client/issue/preview.ts`. Rows open a preview through `previewLink`,
   inside elements marked with `previewSection`. A page gives the hook its finder, whether its
-  read is current, its miss notice, the section a preview without an opener belongs to, its
-  panel, and its shortcut keys. The board keeps its own `?card=` history.
+  read is current, its miss notice, its default section, its panel, and its keys. The board keeps its own `?card=` history.
 - `src/client/dashboard-preview.ts` owns the dashboard's side of the preview: `findPreview` finds
   what `?item=` names in the loaded sections, `notificationRef` decides which notifications open
   a preview, and `notificationState` says whether Mark read applies. `findEpicPreview`,
@@ -367,11 +367,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   keep in the page's storage: drafts, remembered repositories and boards, and collapsed columns. A
   storage that is missing or refuses answers null and keeps nothing.
 - `src/client/theme.ts` owns the light, dark, and system theme. `public/theme-init.js` applies
-  it before first paint with the same storage key. Chart colors are the `--chart-*` properties
-  in `src/client/styles.css`.
+  it before first paint with the same storage key.
 - `buildInsights` in `src/worker/insights.ts` computes every insights aggregate from decoded
   Forgejo data, with no Effect services; `src/worker/load-insights.ts` only reads. The client's
-  charts in `src/client/charts/` are hand-built SVG and color from the `--chart-*` tokens.
+  charts in `src/client/charts/` are hand-built SVG colored by the `--chart-*` properties in
+  `src/client/styles.css`.
 - `src/shared/api.ts` holds the API payload schemas. The client decodes responses with them.
   `failedRequestAs` in `src/client/api.ts` takes a plan or sprint write's failure as not saved
   only for a refusal below 500. Any other failure, Tabulo's own errors of 500 and above among
