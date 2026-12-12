@@ -536,6 +536,33 @@ describe("a deletion or close whose answer was lost", () => {
     await client.readHistory("default")
     expect(sprintEndNow(client.queryClient, "acme", "default", active.id)).toBe("closed")
   })
+
+  it("decides a deletion lost on /plan/Acme once /plan/acme reads the plan and History after someone's close", async () => {
+    const { client, ok, active, next } = await closing()
+    await client.openPlanPage("default", "Acme")
+    await client.landAll()
+    const deletion = client.changeSprint("default", active.id, "SprintDelete", "Acme")
+    await client.failAtGateway()
+    await client.landAll()
+    expect(client.lostEnds()).toEqual([deletion])
+    client.leavePlanPage("default")
+
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version,
+      rollover: next.id,
+    })
+    await client.openPlanPage("default", "acme")
+    await client.landAll()
+    for (const kind of ["plan", "history"] as const) {
+      await client.refresh({ kind, board: "default" })
+      await client.land({ kind, board: "default" })
+    }
+    await client.landAll()
+    expect(client.endsTold()).toEqual([{ write: deletion, outcome: "closed" }])
+    expect(client.lostEnds()).toEqual([])
+  })
 })
 
 describe("the Plan page's History", () => {
