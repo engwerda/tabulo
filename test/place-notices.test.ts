@@ -1243,6 +1243,7 @@ const readOf = (items: ReadonlyArray<PlanItem>, board = "default"): Plan => ({
   sprints: SPRINTS,
   items,
   unlisted: {},
+  otherSprints: [],
   failedRepos: [],
   closedSince: "2026-10-24T09:00:00.000Z",
 })

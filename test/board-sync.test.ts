@@ -284,6 +284,7 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   sprints: [],
   items,
   unlisted: {},
+  otherSprints: [],
   failedRepos: [],
   closedSince: "2026-10-24T09:00:00.000Z",
 })

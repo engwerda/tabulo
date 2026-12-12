@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { sprintBar } from "../src/client/board/board-sprint.ts"
 import {
   boardQueryKey,
-  everyBoardQueryKey,
   heldBoard,
   isAnswered,
   isNewIssue,
@@ -12,15 +11,9 @@ import {
   type ShownCard,
   unloadedColumns,
 } from "../src/client/board/board-view.ts"
-import { cardPlan, readNames } from "../src/client/board/card-plan.ts"
+import { cardPlan } from "../src/client/board/card-plan.ts"
 import { createdDetail, sprintsNow } from "../src/client/board/composer.ts"
-import type {
-  Board,
-  BoardCard,
-  BoardSprintList,
-  CreateCardResult,
-  Sprint,
-} from "../src/shared/api.ts"
+import type { Board, BoardCard, BoardSummary, CreateCardResult, Sprint } from "../src/shared/api.ts"
 import { coversSprint } from "../src/shared/closed-window.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import type { createFakeForgejo, FakeForgejoFixtures } from "./fake-forgejo.ts"
@@ -830,16 +823,18 @@ describe("the board's sprint bar", () => {
   })
 })
 
-const panelOf = (client: OrgClient, board: string, card: BoardCard) => {
+const panelOf = (
+  client: OrgClient,
+  board: string,
+  card: BoardCard,
+  boards: ReadonlyArray<BoardSummary> = [],
+) => {
   const views = client.views()
-  const histories = client.queryClient
-    .getQueriesData<BoardSprintList>({ queryKey: [...everyBoardQueryKey("acme"), "history"] })
-    .flatMap(([, history]) => (history === undefined ? [] : [history]))
   return cardPlan(views.plans.get(board), card, {
     org: "acme",
     board,
     active: views.boards.get(board)?.sprint ?? null,
-    ...readNames(views, histories, []),
+    boards,
   })
 }
 
@@ -906,31 +901,70 @@ describe("the card panel's sprint and estimate", () => {
     const client = orgClient(call, cookies.ada)
     await client.readBoard("default")
     const key = "acme/api#2"
+    const boards = [{ id: other.id, name: "API" }]
     // While the default board's plan is on its way, nothing names the sprint.
-    expect(panelOf(client, "default", cardOn(client, "default", key)).sprint).toEqual({
+    expect(panelOf(client, "default", cardOn(client, "default", key), boards).sprint).toEqual({
       _tag: "Unknown",
     })
+    // The plan lists the issue and names its sprint, another board's, with no read of that board.
     await client.readPlan("default")
-    // The plan lists the issue but not its sprint, which is another board's.
-    const elsewhere = panelOf(client, "default", cardOn(client, "default", key))
-    expect(elsewhere).toMatchObject({ listed: true, sprint: { _tag: "Elsewhere" } })
-    // Once a read of the other board names the sprint, the panel names it and links to its board.
-    await client.readBoard(other.id)
-    const named = panelOf(client, "default", cardOn(client, "default", key))
+    const named = panelOf(client, "default", cardOn(client, "default", key), boards)
     expect(named).toMatchObject({
       listed: true,
       sprint: {
         _tag: "Named",
         name: "Their sprint",
-        closed: false,
         board: { name: "API", plan: `/plan/acme/${other.id}` },
       },
     })
+    expect(client.views().boards.has(other.id)).toBe(false)
     // The estimate names no board, so it stays the panel's to set.
     client.estimate("default", key, 5, named.issue)
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     const theirPlan = (await client.fetchPlan(other.id)).items.find((item) => item.key === key)
     expect(theirPlan?.plan).toMatchObject({ sprint: theirs.id, points: 5 })
+  })
+
+  it("names another board's sprint as each read of this board's plan answers it, so a rename shows without a visit to that board", async () => {
+    const { post, call, cookies } = await session()
+    const made = await post("/api/boards", { org: "acme", name: "API", repos: ["api"] })
+    const { board: other } = (await made.json()) as { board: { id: string } }
+    const initial = await addSprint(post, { board: other.id, name: "Initial" })
+    expect(
+      (await post("/api/plan/place", { ...sprintPlacement("api", 1, initial.id), board: other.id }))
+        .status,
+    ).toBe(200)
+    const client = orgClient(call, cookies.ada)
+    // The member read the other board's plan once, which names the sprint by its old name.
+    await client.readPlan(other.id)
+    const refresh = async () => {
+      await client.readBoard("default")
+      await client.readPlan("default")
+      return panelOf(client, "default", cardOn(client, "default", "acme/api#1")).sprint
+    }
+    expect(await refresh()).toMatchObject({ _tag: "Named", name: "Initial" })
+
+    const renamed = await post(
+      "/api/sprints/update",
+      {
+        org: "acme",
+        sprint: initial.id,
+        version: initial.version,
+        name: "Renamed",
+        startsOn: initial.startsOn,
+        endsOn: initial.endsOn,
+      },
+      cookies.grace,
+    )
+    expect(renamed.status).toBe(200)
+    expect(await refresh()).toMatchObject({ _tag: "Named", name: "Renamed" })
+    // The other board's cached plan still has the old name, which the panel does not use.
+    expect(
+      client
+        .views()
+        .plans.get(other.id)
+        ?.sprints.find((each) => each.id === initial.id)?.name,
+    ).toBe("Initial")
   })
 
   it("shows a card's sprint as unavailable while the plan that names it is on its way, never none", async () => {

@@ -279,27 +279,31 @@ const cardPlanIn = (plans: ReadonlyMap<string, StoredPlan>, issue: ForgejoRepoIs
   return plan === undefined ? null : toCardPlan(plan)
 }
 
-/** Each issue with its card, which carries its stored plan or null, read with one `plansOf`. */
+/**
+ * Each issue with its card, which carries its stored plan or null, and the open sprints the plans
+ * name, read with one `plansNaming`.
+ */
 export const plannedCards = (
   layout: BoardLayout,
   org: string,
   issues: ReadonlyArray<{ readonly repo: ForgejoRepo; readonly issue: ForgejoRepoIssue }>,
 ) =>
   PlanStore.use((store) =>
-    store.plansOf(
+    store.plansNaming(
       org,
       issues.map(({ issue }) => planIssueOf(issue)),
     ),
   ).pipe(
-    Effect.map((plans) =>
-      issues.map(({ repo, issue }) => ({
+    Effect.map(({ plans, sprints }) => ({
+      cards: issues.map(({ repo, issue }) => ({
         issue,
         card: {
           ...toBoardCard(layout, org, repo, issue),
           plan: cardPlanIn(plans, issue),
         } satisfies BoardCard,
       })),
-    ),
+      sprints,
+    })),
   )
 
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/

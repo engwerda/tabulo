@@ -59,8 +59,9 @@ import {
  * The board's plan: every open issue of its repositories that the user can read, whatever
  * columns the board hides, and the closed issues of its planned and active sprints closed since
  * `sprintWindowStart`, each with its plan or null. The board's open sprints, and how many issues of
- * each the answer leaves out (`unlisted`), which it never names. Reads the board as `loadBoard`
- * does and writes nothing.
+ * each the answer leaves out (`unlisted`), which it never names. The other boards' open sprints its
+ * items are in (`otherSprints`), which anyone who sees the organization may read on those boards'
+ * plans. Reads the board as `loadBoard` does and writes nothing.
  */
 export const loadPlan = (
   token: AccessToken,
@@ -88,7 +89,7 @@ export const loadPlan = (
         ? result.issues.filter(shown).map((issue) => ({ repo: result.repo, issue }))
         : [],
     )
-    const [cards, sprintIssues] = yield* Effect.all(
+    const [{ cards, sprints: named }, sprintIssues] = yield* Effect.all(
       [
         plannedCards(layout, query.org, read),
         store.sprintIssues(
@@ -122,6 +123,10 @@ export const loadPlan = (
       columns: layout.columns,
       sprints: sprints.map((sprint) => toSprint(sprint)),
       items,
+      // Every item's sprint is one of `sprints` or named here, as the plans' own read found it.
+      otherSprints: [...named.values()]
+        .filter((sprint) => sprint.board !== board.id)
+        .sort((a, b) => a.id - b.id),
       unlisted,
       closedSince: new Date(windowStart).toISOString(),
     } satisfies Plan

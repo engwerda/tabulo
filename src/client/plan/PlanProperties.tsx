@@ -397,9 +397,9 @@ const SprintValue = ({ sprint }: { sprint: Sprint | undefined }) =>
   )
 
 /**
- * A sprint the board's plan does not list, which no picker here changes: by name when a read names
- * it, with the board it belongs to. An open issue in another board's open sprint changes it on that
- * board's Plan page, which the row links to when the page knows the board.
+ * A sprint the board's plan does not list, which no picker here changes: another board's, by name
+ * as the plan names it, whose board's Plan page changes an open issue's sprint, which the row links
+ * to; or one the plan does not name.
  */
 const OutsideSprint = ({
   sprint,
@@ -411,21 +411,19 @@ const OutsideSprint = ({
 }) => {
   const board = sprint._tag === "Named" ? sprint.board : null
   const elsewhere = sprint._tag === "Elsewhere" || board !== null
-  const changes = open && elsewhere && !(sprint._tag === "Named" && sprint.closed)
   return (
     <span className="flex min-w-0 flex-col gap-0.5 px-1.5 py-1">
       {sprint._tag === "Named" ? (
         <span className="min-w-0 break-words">
           <span className="font-medium text-zinc-900 dark:text-zinc-50">{sprint.name}</span>
-          {board !== null && <span className={muted}> on {board.name ?? "another board"}</span>}
-          {sprint.closed && <span className={muted}>, closed</span>}
+          <span className={muted}> on {sprint.board.name ?? "another board"}</span>
         </span>
       ) : (
         <span className={muted}>
           {sprint._tag === "Elsewhere" ? "A sprint of another board" : "Unavailable"}
         </span>
       )}
-      {changes && (
+      {open && elsewhere && (
         <span className={`text-xs ${muted}`}>
           Change it on{" "}
           {board === null ? (

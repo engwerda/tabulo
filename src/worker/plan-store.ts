@@ -54,6 +54,11 @@ export const UNPLANNED: InList = { sprint: null, listChanges: 0 }
 export type SprintState = "planned" | "active" | "closed"
 
 /** A sprint of a board, as stored. */
+/** An open sprint as a plan read names it: its board, name, and state. */
+export type OpenSprint = Pick<SprintRecord, "id" | "board" | "name"> & {
+  readonly state: "planned" | "active"
+}
+
 export type SprintRecord = {
   readonly id: SprintId
   readonly board: BoardId
@@ -122,7 +127,7 @@ export const PLAN_SQL = {
   "read-plans": `SELECT repo_id, number, rank, points, sprint_id, epic_id, list_changes, revision
 FROM issue_plans
 WHERE org = ?1 AND repo_id = ?2 AND number IN (?3, ?4, ?5);`,
-  "read-sprint-states": `SELECT sprints.id, sprints.board_id, sprints.state
+  "read-sprint-states": `SELECT sprints.id, sprints.board_id, sprints.state, sprints.name
 FROM (SELECT DISTINCT value FROM json_each(?2)) AS named
 CROSS JOIN sprints ON sprints.id = named.value AND sprints.org = ?1;`,
   "read-last-rank": `SELECT rank FROM issue_plans WHERE org = ?1 ORDER BY rank DESC LIMIT 1;`,
@@ -310,6 +315,17 @@ export class PlanStore extends Context.Service<
       issues: ReadonlyArray<PlanIssue>,
     ) => Effect.Effect<ReadonlyMap<string, StoredPlan>>
     /**
+     * `plansOf` with each open sprint the plans name, by id, as the read that decides whether a
+     * plan is in one found it, so a plan names a sprint exactly when `sprints` has it.
+     */
+    readonly plansNaming: (
+      org: string,
+      issues: ReadonlyArray<PlanIssue>,
+    ) => Effect.Effect<{
+      readonly plans: ReadonlyMap<string, StoredPlan>
+      readonly sprints: ReadonlyMap<SprintId, OpenSprint>
+    }>
+    /**
      * `plansOf` with the board's active sprint read in the same batch, so the plans and the sprint
      * are of one moment: a plan that names the sprint is in it, and the sprint was active then.
      */
@@ -481,7 +497,9 @@ const PlanRow = Schema.Struct({
 
 const SprintStateRow = Schema.Struct({
   id: SprintIdNumber,
+  board_id: BoardIdText,
   state: Schema.Literals(["planned", "active", "closed"]),
+  name: Schema.String,
 })
 
 const RankRow = Schema.Struct({ rank: Schema.String })
@@ -579,18 +597,18 @@ const decode = <S extends Schema.Decoder<unknown>>(schema: S, rows: ReadonlyArra
 const query = <A>(run: () => Promise<A>) => Effect.promise(run)
 
 export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
-  /** The sprints among `ids` that are still planned or active. */
+  /** The sprints among `ids` that are still planned or active, by id. */
   const openSprintsAmong = (org: string, ids: ReadonlyArray<SprintId>) =>
     ids.length === 0
-      ? Effect.succeed(new Set<SprintId>())
+      ? Effect.succeed(new Map<SprintId, OpenSprint>())
       : query(() =>
           db.prepare(PLAN_SQL["read-sprint-states"]).bind(org, JSON.stringify(ids)).all(),
         ).pipe(
           Effect.map(
             ({ results }) =>
-              new Set(
-                decode(SprintStateRow, results).flatMap((row) =>
-                  row.state === "closed" ? [] : [row.id],
+              new Map(
+                decode(SprintStateRow, results).flatMap(({ id, board_id, state, name }) =>
+                  state === "closed" ? [] : [[id, { id, board: board_id, name, state }] as const],
                 ),
               ),
           ),
@@ -605,7 +623,7 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
    * The plans of `issues`, by `planKey`: one read-plans statement per repository and per 98 issues,
    * all in one batch with `active`, a read-active-sprint statement, when given, then one row per
    * distinct sprint the plans name besides the active one, which the batch read active. A plan whose
-   * sprint closed answers `sprint: null`.
+   * sprint closed answers `sprint: null`; the others' sprints are `sprints`.
    */
   const plansRead = (org: string, issues: ReadonlyArray<PlanIssue>, active?: D1PreparedStatement) =>
     Effect.gen(function* () {
@@ -647,7 +665,11 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
           } satisfies StoredPlan,
         ]),
       )
-      return { plans: plans as ReadonlyMap<string, StoredPlan>, active: sprint }
+      return {
+        plans: plans as ReadonlyMap<string, StoredPlan>,
+        active: sprint,
+        sprints: open as ReadonlyMap<SprintId, OpenSprint>,
+      }
     })
 
   const sprintIssuesOf = (org: string, sprints: ReadonlyArray<SprintId>) =>
@@ -810,6 +832,9 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
       ),
 
     plansOf: (org, issues) => Effect.map(plansRead(org, issues), ({ plans }) => plans),
+
+    plansNaming: (org, issues) =>
+      Effect.map(plansRead(org, issues), ({ plans, sprints }) => ({ plans, sprints })),
 
     boardPlans: (org, board, issues) =>
       plansRead(org, issues, db.prepare(PLAN_SQL["read-active-sprint"]).bind(org, board)),

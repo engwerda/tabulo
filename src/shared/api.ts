@@ -611,6 +611,19 @@ export const Plan = Schema.Struct({
    */
   items: Schema.Array(PlanItem),
   /**
+   * The open sprints of other boards that `items` are in, as the read of their plans found them, so
+   * a refresh of the plan renews their names.
+   */
+  otherSprints: Schema.Array(
+    Schema.Struct({
+      id: Schema.Number,
+      /** The board's id. */
+      board: Schema.String,
+      name: Schema.String,
+      state: Schema.Literals(["planned", "active"]),
+    }),
+  ),
+  /**
    * By sprint id: issues of each open sprint that `items` leaves out, never named. The server
    * answers every sprint of `sprints`; the page leaves out one whose count it cannot know.
    */

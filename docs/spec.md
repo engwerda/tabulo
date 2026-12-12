@@ -366,8 +366,8 @@ the board.
   panel shows and sets the issue's sprint and estimate as the board's plan, which the page reads
   while a panel is open, lists the issue now, whatever a held board shows; until then it shows them
   as the board read them, and a sprint no read names as unavailable, never none. An issue in another
-  board's sprint shows that sprint, by name and board when a read names them, and only that board's
-  Plan page, which the panel links to, moves it; its estimate stays the panel's to set. A card the
+  board's sprint shows that sprint, by name and board as the board's plan names them, which every
+  read of the plan renews, and only that board's Plan page, which the panel links to, moves it; its estimate stays the panel's to set. A card the
   member moves out of the sprint leaves the sprint's view at once, as the member's own writes show;
   the panel stays open on it and says it is not in the sprint, at every width, which screen readers
   hear. A panel that closes puts focus on its card, or, when the board no longer shows the card, on
@@ -1054,7 +1054,7 @@ gives no advice on closing a sprint until a read answers.
 
 | Endpoint | Result |
 |---|---|
-| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `unlisted`, `failedRepos`, and `closedSince`. |
+| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `otherSprints`, `unlisted`, `failedRepos`, and `closedSince`. |
 | `POST /api/sprints` | Adds a planned sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/update` | Renames or redates a sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/start` | Starts a planned sprint and answers with `{ sprint }`. |
@@ -1082,7 +1082,9 @@ ones included. `sprints` holds the board's active sprint first, then its planned
 day. `items` holds the open issues of the board's repositories that the user can read, and those of
 the board's planned and active sprints that closed since `closedSince`, the start of the plan's
 window as an ISO time. An item in another board's sprint names that sprint, which `sprints` does not
-hold. `unlisted` counts, by sprint id, the issues of each of the board's planned or active sprints
+hold and `otherSprints` does, with its `id`, `board`, `name`, and `state`, as the read of the items'
+plans found it, by id. It names no other sprint, so only a sprint of an issue the user can read,
+which that board's plan shows anyone who sees the organization. `unlisted` counts, by sprint id, the issues of each of the board's planned or active sprints
 that `items` leaves out: closed before `closedSince`, in a repository the board does not list or
 that failed to load, or in one the user cannot read. It names none of them, and counts by identity
 the sprint's issues that are no item, so an issue placed into the sprint while the plan is read is

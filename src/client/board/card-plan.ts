@@ -1,37 +1,23 @@
-import type {
-  BoardCard,
-  BoardSprintList,
-  BoardSummary,
-  PlanItem,
-  Sprint,
-} from "../../shared/api.ts"
+import type { BoardCard, BoardSummary, PlanItem, Sprint } from "../../shared/api.ts"
 import { compareSprints, type ShownPlan } from "../plan/plan-view.ts"
 import { boardViewHref } from "../scope/views.ts"
-import type { OrgViews } from "./projection.ts"
 import { pickedAs } from "./writes.ts"
 
-/** A sprint as a read the page has names it. */
-export type NamedSprint = Pick<Sprint, "id" | "name" | "board" | "state" | "version">
-
 /**
- * The sprint the card panel shows an issue in:
+ * The sprint the card panel shows an issue in, by the board's plan as the page last read it:
  * - `Board`: one of the board's open sprints, `id`, or none for null, which is the backlog or New.
  *   Only this one a picker changes.
- * - `Named`: a sprint the board's plan does not list, as a read the page has names it: a closed
- *   one, or one of another board, `board`, null for this board's.
- * - `Elsewhere`: a sprint of another board that no read the page has names, since the board's plan
- *   lists the issue but not its sprint.
- * - `Unknown`: a sprint no read the page has names yet, as while the board's plan is on its way.
- * Another board's open sprint changes only on that board's Plan page, which `plan` links to when
- * the page knows the board.
+ * - `Named`: another board's open sprint, as the plan names it (`Plan.otherSprints`), with that
+ *   board and its Plan page, the one place that changes it.
+ * - `Elsewhere`: a sprint the plan lists the issue in but does not name.
+ * - `Unknown`: a sprint no plan read names yet, as while the board's plan is on its way.
  */
 export type IssueSprint =
   | { readonly _tag: "Board"; readonly id: number | null }
   | {
       readonly _tag: "Named"
       readonly name: string
-      readonly closed: boolean
-      readonly board: { readonly name: string | null; readonly plan: string } | null
+      readonly board: { readonly name: string | null; readonly plan: string }
     }
   | { readonly _tag: "Elsewhere" }
   | { readonly _tag: "Unknown" }
@@ -56,38 +42,13 @@ export type CardPlan = {
   readonly fresh: boolean
 }
 
-/** The sprints and boards the organization's reads the page has name. */
-export type ReadNames = {
-  /** Each sprint by id, as the read of its highest version names it. */
-  readonly sprints: ReadonlyMap<number, NamedSprint>
-  readonly boards: ReadonlyArray<BoardSummary>
-}
-
-/**
- * The names `views`, the organization's boards and plans with the writes on their way, its boards'
- * sprint `histories`, and its list of `boards` give.
- */
-export const readNames = (
-  views: OrgViews,
-  histories: Iterable<BoardSprintList>,
-  boards: ReadonlyArray<BoardSummary>,
-): ReadNames => {
-  const sprints = new Map<number, NamedSprint>()
-  const name = (sprint: NamedSprint) => {
-    const known = sprints.get(sprint.id)
-    if (known === undefined || known.version < sprint.version) sprints.set(sprint.id, sprint)
-  }
-  for (const plan of views.plans.values()) plan.sprints.forEach(name)
-  for (const board of views.boards.values()) if (board.sprint !== null) name(board.sprint)
-  for (const history of histories) [...history.sprints, ...history.closed].forEach(name)
-  return { sprints, boards: [...boards, ...[...views.boards.values()].map((board) => board.board)] }
-}
-
-/** The board the card panel is on, its active sprint as the board shows it, and the names. */
-export type PanelReads = ReadNames & {
+/** The board the card panel is on, its active sprint as the board shows it, and its boards. */
+export type PanelReads = {
   readonly org: string
   readonly board: string
   readonly active: Sprint | null
+  /** The organization's boards, which name another board's sprint's board. */
+  readonly boards: ReadonlyArray<BoardSummary>
 }
 
 /**
@@ -95,8 +56,8 @@ export type PanelReads = ReadNames & {
  * issue as `plan`, the board's plan with every write on its way, lists it now (`pickedAs`), which
  * a placement or an estimate from the panel leaves from, so the panel shows where the issue is
  * whatever the board holds. While the plan does not list it, the card's, which no picker changes.
- * A sprint the plan does not list is never none: the panel names it when a read does, and says it
- * is another board's or not known yet otherwise.
+ * A sprint the plan does not list is never none: the panel names another board's sprint as the
+ * plan read names it, and says otherwise that it is not known.
  */
 export const cardPlan = (
   plan: ShownPlan | undefined,
@@ -114,7 +75,7 @@ export const cardPlan = (
   return {
     issue,
     listed: item !== undefined,
-    sprint: issueSprint(issue.plan?.sprint ?? null, sprints, item !== undefined, reads),
+    sprint: issueSprint(issue.plan?.sprint ?? null, plan, sprints, item !== undefined, reads),
     sprints,
     points: issue.plan?.points ?? null,
     fresh: issue.plan === null,
@@ -123,23 +84,20 @@ export const cardPlan = (
 
 const issueSprint = (
   id: number | null,
+  plan: ShownPlan | undefined,
   sprints: ReadonlyArray<Sprint>,
   listed: boolean,
-  { org, board, sprints: named, boards }: PanelReads,
+  { org, boards }: PanelReads,
 ): IssueSprint => {
   if (id === null || sprints.some((sprint) => sprint.id === id)) return { _tag: "Board", id }
-  const known = named.get(id)
-  if (known === undefined) return listed ? { _tag: "Elsewhere" } : { _tag: "Unknown" }
-  const own = known.board.toLowerCase() === board.toLowerCase()
+  const other = plan?.otherSprints.find((sprint) => sprint.id === id)
+  if (other === undefined) return listed ? { _tag: "Elsewhere" } : { _tag: "Unknown" }
   return {
     _tag: "Named",
-    name: known.name,
-    closed: known.state === "closed",
-    board: own
-      ? null
-      : {
-          name: boards.find((each) => each.id === known.board)?.name ?? null,
-          plan: boardViewHref("plan", org, known.board),
-        },
+    name: other.name,
+    board: {
+      name: boards.find((each) => each.id === other.board)?.name ?? null,
+      plan: boardViewHref("plan", org, other.board),
+    },
   }
 }

@@ -3,7 +3,6 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useSearchParams } from "wouter"
 import {
   type BoardCard,
-  type BoardSprintList,
   type CardUpdateResult,
   DEFAULT_BOARD_ID,
   DEFAULT_BOARD_NAME,
@@ -76,7 +75,6 @@ import {
   boardQueryKey,
   boardWriteKey,
   type CardMove,
-  everyBoardQueryKey,
   FILTER_PARAMS,
   isAnswered,
   isFiltered,
@@ -96,7 +94,7 @@ import {
 } from "./board-view.ts"
 import { CardPanel, focusCardOrBoard } from "./CardPanel.tsx"
 import { moveToast } from "./card-notices.tsx"
-import { cardPlan, readNames } from "./card-plan.ts"
+import { cardPlan } from "./card-plan.ts"
 import { aboutCard, movedNotice, moveFailedNotice } from "./move-notices.ts"
 import {
   BoardNotFound,
@@ -704,16 +702,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
    * not list as the page's reads name it.
    */
   const planRows = (card: BoardCard) => {
-    const shown = views.plans.get(boardId)
-    const histories = queryClient
-      .getQueriesData<BoardSprintList>({ queryKey: [...everyBoardQueryKey(org), "history"] })
-      .flatMap(([, history]) => (history === undefined ? [] : [history]))
-    const { issue, listed, sprint, sprints, points, fresh } = cardPlan(shown, card, {
-      org,
-      board: boardId,
-      active: data?.sprint ?? null,
-      ...readNames(views, histories, boards.data?.boards ?? []),
-    })
+    const { issue, listed, sprint, sprints, points, fresh } = cardPlan(
+      views.plans.get(boardId),
+      card,
+      { org, board: boardId, active: data?.sprint ?? null, boards: boards.data?.boards ?? [] },
+    )
     const arrange = data?.viewerCanArrange === true && issue.readOnlyReason === null && listed
     return (
       <PlanProperties

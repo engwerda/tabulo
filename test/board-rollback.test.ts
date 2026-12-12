@@ -480,6 +480,7 @@ describe("a card the server answers, or a move on its way places", () => {
       sprints: [],
       items: [],
       unlisted: {},
+      otherSprints: [],
       failedRepos: failed.failedRepos,
       closedSince: "2026-10-24T09:00:00.000Z",
     }
@@ -503,6 +504,7 @@ describe("two reads that disagree on a card's plan", () => {
       sprints: [],
       items: later.cards.filter((each) => each.state === "open"),
       unlisted: {},
+      otherSprints: [],
       failedRepos: [],
       closedSince: "2026-10-24T09:00:00.000Z",
     }
@@ -545,6 +547,7 @@ describe("two reads that disagree on a card's plan", () => {
       sprints: [],
       items: later.cards.filter((each) => each.state === "open"),
       unlisted: {},
+      otherSprints: [],
       failedRepos: [],
       closedSince: "2026-10-24T09:00:00.000Z",
     }

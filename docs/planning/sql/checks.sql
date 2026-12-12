@@ -1445,10 +1445,10 @@ INSERT INTO result SELECT 'R plansOf answers no plan of another organization',
 .output sprint-states.tmp
 .read statements/read-sprint-states.sql
 .output stdout
-INSERT INTO result SELECT 'R sprintStates answers each named sprint of the organization once, with its board and state',
+INSERT INTO result SELECT 'R sprintStates answers each named sprint of the organization once, with its board, state, and name',
   trim(readfile('sprint-states.tmp'), char(10)) =
-    (SELECT id FROM sprints WHERE name = 'Sprint 3') || '|default|closed' || char(10)
-    || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|cap00001|planned'
+    (SELECT id FROM sprints WHERE name = 'Sprint 3') || '|default|closed|Sprint 3' || char(10)
+    || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|cap00001|planned|Cap 1'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1')"
 .output sprint.tmp
