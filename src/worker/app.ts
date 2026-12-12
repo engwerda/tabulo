@@ -48,7 +48,6 @@ import { createCard, moveCard } from "./board-write.ts"
 import { createBoard, deleteBoard, listBoards, updateBoard } from "./boards.ts"
 import { loadConfig } from "./config.ts"
 import { loadDashboardSections } from "./dashboard.ts"
-import { EpicsConfig, loadEpics } from "./epics.ts"
 import {
   type BoardChanged,
   type BoardHasSprints,
@@ -91,6 +90,7 @@ import {
 } from "./forgejo/client.ts"
 import { loadActivity, loadInsights, parseInsightsQuery, parseTimeZone } from "./load-insights.ts"
 import { markNotificationRead } from "./notifications.ts"
+import { EpicsConfig, loadEpics } from "./parsed-epics.ts"
 import { loadPlan, placeIssue, setPoints } from "./plan.ts"
 import { makePlanStore, PlanStore } from "./plan-store.ts"
 import { parseSearchQuery, searchItems } from "./search.ts"
