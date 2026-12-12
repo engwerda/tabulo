@@ -9,7 +9,15 @@ import {
   type PlanItem,
   sameIssue,
 } from "../../shared/api.ts"
-import { fetchBoard, fetchOrgs, fetchPlan, placeIssue, RequestFailed, setPoints } from "../api.ts"
+import {
+  fetchBoard,
+  fetchOrgs,
+  fetchPlan,
+  fetchSprints,
+  placeIssue,
+  RequestFailed,
+  setPoints,
+} from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
   orgQueue,
@@ -18,11 +26,11 @@ import {
   pendingWrites,
   placeWrites,
   pointsWrites,
+  refreshPlanPage,
   sprintNow,
   storeComment,
   storePlan,
   writesAhead,
-  writingBoards,
 } from "../board/board-sync.ts"
 import { boardWriteKey, isAnswered, type ShownCard } from "../board/board-view.ts"
 import { moveToast } from "../board/card-notices.tsx"
@@ -95,6 +103,7 @@ import {
   type Placement,
   planItemRef,
   planLists,
+  planPageReads,
   planPreviewMiss,
   planQueryKey,
   planSectionId,
@@ -109,7 +118,6 @@ import { useSprintWrites } from "./use-sprint-writes.tsx"
 // The panel and its HTML sanitizer load when a preview first opens, not with the page.
 const PlanPanel = lazy(() => import("./PlanPanel.tsx").then((m) => ({ default: m.PlanPanel })))
 
-const REFRESH_MS = 60_000
 /** How long a row that a menu moved shows where it went. */
 const LANDED_MS = 1600
 
@@ -217,14 +225,12 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   // A refetch that lands during a drag or before a placement is stored would undo it on screen.
   const writing = useIsMutating({ mutationKey: writeKey }) > 0
   const settled = !dragging && !writing
-  const plan = useQuery({
-    queryKey: planKey,
-    queryFn: () => fetchPlan(org, boardId),
-    refetchInterval: settled ? REFRESH_MS : false,
-    refetchOnWindowFocus: settled,
-    refetchOnReconnect: settled,
-    refetchOnMount: settled,
+  const reads = planPageReads(org, boardId, settled, {
+    plan: () => fetchPlan(org, boardId),
+    history: () => fetchSprints(org, boardId),
   })
+  const plan = useQuery(reads.plan)
+  const history = useQuery(reads.history)
   // The plan shows the organization's placements and board moves the server has not stored yet,
   // from the projection every board and plan of the organization shows, so they agree on the
   // order. A plan that answered 404 is left out, since nothing may act on its last answer.
@@ -269,9 +275,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   // While a write is pending its end reads the plan again; an answer read now predates the
   // write and would put a placed issue back.
-  const refresh = () => {
-    if (plan.data === undefined || !writingBoards(queryClient, org)) void plan.refetch()
-  }
+  const refresh = () => refreshPlanPage(queryClient, org, boardId)
 
   // Writes wait while the browser is offline; one notice says so and goes away once it is back.
   const dismissOffline = useRef<(() => void) | null>(null)
@@ -406,6 +410,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const today = localDay(now)
   const sprintPage = useSprintWrites(org, boardId, {
     read: plan.data,
+    history,
     plan: data,
     lists,
     changing: queue.changing,
@@ -832,7 +837,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
             />
           )}
           {!orgMissing && !boardMissing && data !== undefined && (
-            <SprintHistory history={sprintPage.history} today={today} />
+            <SprintHistory history={history} today={today} />
           )}
         </div>
         {preview.panel}

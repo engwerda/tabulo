@@ -295,8 +295,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`listedForAnotherAdd`).
   - What a saved deletion or close says of the issues it moved (`sprintDeletedNotice`,
     `sprintClosedNotice`), and of a lost answer nothing.
-  - A close's preview (`closePreview`, `rolloverMayOverflow`) and `velocity`; History's key
-    (`historyQueryKey`) is outside the board writes' sync.
+  - A close's preview (`closePreview`, `rolloverMayOverflow`) and `velocity`; `planPageReads`
+    reads History with the plan, under the board writes' sync (`historyQueryKey`, `historyView`).
   - What `?item=` names (`findPlanPreview`); the estimate picker's rules (`COMMON_POINTS`,
     `parsePoints`, `pointsStep`).
   - What a screen reader hears of an estimate in that issue's preview (`estimateSaid`): of a saved
@@ -319,10 +319,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`BoardSprints`), `SprintDialog.tsx` the add, edit, start, and delete dialogs,
   `CloseSprintDialog.tsx` the close dialog, and `SprintHistory.tsx` the History section.
 - `useSprintWrites` in `src/client/plan/use-sprint-writes.tsx` holds the rest of the sprint writes
-  for `PlanPage`: the board's history, the mutation, its notices, the dialogs, focus once a write
-  shows, the fields of an add that failed, which the board's next add dialog starts from, and the
-  notices of writes whose answer was lost, each gone once a read shows it saved (`savedAsRead`,
-  `settledAsRead`, `addedAs`, `known`, `addsAgain`), a deletion or close by the board's history too.
+  for `PlanPage`: the mutation, its notices, the dialogs, focus once a write shows, the fields of
+  an add that failed, which the board's next add dialog starts from, and the notices of writes whose
+  answer was lost, each gone once a read shows it saved (`savedAsRead`, `settledAsRead`, `addedAs`,
+  `known`, `addsAgain`), a deletion or close by the board's history too.
 - The worker tsconfig includes the client's pure modules for tests.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`

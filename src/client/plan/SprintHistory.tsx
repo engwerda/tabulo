@@ -4,10 +4,11 @@ import { type BoardSprintList, MAX_SPRINT_HISTORY } from "../../shared/api.ts"
 import { ChartCard } from "../charts/ChartCard.tsx"
 import { StackedColumns } from "../charts/columns.tsx"
 import { DataTable } from "../charts/DataTable.tsx"
+import { sentence } from "../format.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ClockIcon } from "../ui/icons.tsx"
 import { cardClass } from "../ui/primitives.tsx"
-import { dayRange, pointsLabel, velocity } from "./plan-view.ts"
+import { dayRange, historyView, pointsLabel, velocity } from "./plan-view.ts"
 
 const muted = "text-zinc-500 dark:text-zinc-400"
 
@@ -24,8 +25,8 @@ const axisLabel = (name: string) => (name.length > 12 ? `${name.slice(0, 11)}…
 /**
  * The board's closed sprints: the points each finished, oldest first, with their mean (its
  * velocity), and each sprint's days and totals, latest first. The totals are those frozen when the
- * sprint closed. The page reads the board's history (`historyQueryKey`, `useSprintWrites`), and a
- * saved close or deletion reads it again.
+ * sprint closed. The page reads the board's history as often as its plan (`historyQueryKey`,
+ * `planPageRefresh`); a read that fails after one answered says so beside the sprints it answered.
  */
 export const SprintHistory = ({
   history,
@@ -36,8 +37,10 @@ export const SprintHistory = ({
   today: string
 }) => {
   const descriptionId = useId()
-  const closed = history.data?.closed
+  const view = historyView(history)
+  const closed = view._tag === "Shown" ? view.closed : undefined
   const { sprints, mean } = velocity(closed ?? [])
+  const retry = () => void history.refetch()
   return (
     <section aria-labelledby={HISTORY_HEADING} aria-describedby={descriptionId} className="mt-8">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -52,14 +55,25 @@ export const SprintHistory = ({
           The board's last {MAX_SPRINT_HISTORY} closed sprints, with what each finished
         </p>
       </div>
+      {view._tag === "Shown" && view.refreshFailed !== null && (
+        <ErrorNotice
+          tone="warning"
+          title="Could not refresh the sprint history"
+          onRetry={retry}
+          retrying={history.isFetching}
+          className="mb-3"
+        >
+          {sentence(view.refreshFailed)} The sprints below are as History last loaded them.
+        </ErrorNotice>
+      )}
       {closed === undefined ? (
-        history.isError ? (
+        view._tag === "Failed" ? (
           <ErrorNotice
             title="Could not load the sprint history"
-            onRetry={() => void history.refetch()}
+            onRetry={retry}
             retrying={history.isFetching}
           >
-            {history.error.message}
+            {view.message}
           </ErrorNotice>
         ) : (
           <div

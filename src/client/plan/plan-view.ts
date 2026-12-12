@@ -52,12 +52,48 @@ export const planQueryKey = (org: string, board: string) =>
   [...everyPlanQueryKey(org), board] as const
 
 /**
- * A board's sprint history (`BoardSprintList`), outside the board key: no write shows on it, so the
- * board writes' sync leaves it alone, and a saved deletion or close reads it again
+ * A board's sprint history (`BoardSprintList`), under the organization's board key like its plan,
+ * so the board writes' sync stops a read of it in flight when a write starts and reads it again
+ * when the last one ends, as it does the plans. A saved deletion or close reads it again too
  * (`storeSprintEnded`).
  */
 export const historyQueryKey = (org: string, board: string) =>
-  ["sprint-history", org, board] as const
+  [...everyBoardQueryKey(org), "history", board] as const
+
+/** How often the Plan page reads its plan and history again while it is settled. */
+export const PLAN_REFRESH_MS = 60_000
+
+/**
+ * How each read of the Plan page refreshes, its plan's and its board's history's alike, so History
+ * shows a close when the plan does: every minute, on focus, on reconnect, and when the page opens,
+ * but not while the member drags or a write of the organization is pending (`settled` false), whose
+ * end reads them again (`syncBoardsWithWrites`).
+ */
+const planPageRefresh = (settled: boolean) => ({
+  refetchInterval: settled ? PLAN_REFRESH_MS : (false as const),
+  refetchOnWindowFocus: settled,
+  refetchOnReconnect: settled,
+  refetchOnMount: settled,
+})
+
+/**
+ * The Plan page's reads of `board`, which `read` makes: its plan, and the board's sprint history,
+ * which History shows and which tells a close from a deletion. Both refresh alike
+ * (`planPageRefresh`).
+ */
+export const planPageReads = <P, H>(
+  org: string,
+  board: string,
+  settled: boolean,
+  read: { readonly plan: () => Promise<P>; readonly history: () => Promise<H> },
+) => ({
+  plan: { queryKey: planQueryKey(org, board), queryFn: read.plan, ...planPageRefresh(settled) },
+  history: {
+    queryKey: historyQueryKey(org, board),
+    queryFn: read.history,
+    ...planPageRefresh(settled),
+  },
+})
 
 /** The mutation key of an organization's placements, which are board writes. */
 export const placeMutationKey = (org: string) => [...boardWriteKey(org), "place"] as const
@@ -1128,6 +1164,32 @@ export const rolloverMayOverflow = (into: SprintList, closing: SprintList) =>
   into.unlisted !== null &&
   into.items.length + into.unlisted + closePreview(closing).unfinished + (closing.unlisted ?? 0) >
     MAX_SPRINT_ISSUES
+
+/** What History shows of the board's sprint history as the page read it. */
+export type HistoryView =
+  | { readonly _tag: "Loading" }
+  | { readonly _tag: "Failed"; readonly message: string }
+  | {
+      readonly _tag: "Shown"
+      readonly closed: ReadonlyArray<Sprint>
+      /** Why the latest read failed, when it did after an earlier one answered. */
+      readonly refreshFailed: string | null
+    }
+
+/**
+ * What History shows of `history`, the page's read of the board's sprint history: once a read
+ * answered, the closed sprints it answered, and why a later read failed beside them; before, why the
+ * read failed, or that it is loading.
+ */
+export const historyView = (history: {
+  readonly data: { readonly closed: ReadonlyArray<Sprint> } | undefined
+  readonly error: Error | null
+}): HistoryView =>
+  history.data !== undefined
+    ? { _tag: "Shown", closed: history.data.closed, refreshFailed: history.error?.message ?? null }
+    : history.error !== null
+      ? { _tag: "Failed", message: history.error.message }
+      : { _tag: "Loading" }
 
 /**
  * The sprints of a board's history oldest first, by first day, each with the points it finished,

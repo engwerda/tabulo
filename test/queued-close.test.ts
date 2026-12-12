@@ -1,8 +1,17 @@
+import { focusManager, onlineManager } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it } from "vitest"
+import { refreshPlanPage } from "../src/client/board/board-sync.ts"
 import type { ShownBoard } from "../src/client/board/board-view.ts"
 import type { SprintWrite } from "../src/client/board/writes.ts"
-import { sprintFailedNotice } from "../src/client/plan/plan-view.ts"
-import type { Sprint } from "../src/shared/api.ts"
+import {
+  historyQueryKey,
+  historyView,
+  PLAN_REFRESH_MS,
+  planQueryKey,
+  sprintFailedNotice,
+} from "../src/client/plan/plan-view.ts"
+import type { BoardSprintList, Plan, Sprint } from "../src/shared/api.ts"
+import type { OrgClient } from "./org-client.ts"
 import { API, clearQueuedPlan, FIELDS, listsOf, setUp } from "./plan-client.ts"
 import { sprintPlacement, stay } from "./plan-session.ts"
 
@@ -218,5 +227,116 @@ describe("a close of the active sprint on its way", () => {
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(requests.slice(asked)).toContain("GET /api/board")
     expect(sprintOfCard(client.views().boards.get(web.id), "acme/web#1")).toBe(next.id)
+  })
+})
+
+describe("the Plan page's History", () => {
+  /** The closed sprints the client's History shows, by id, and the open sprints its plan lists. */
+  const shown = (client: OrgClient) => ({
+    history: client.queryClient
+      .getQueryData<BoardSprintList>(historyQueryKey("acme", "default"))
+      ?.closed.map((sprint) => [sprint.id, sprint.done]),
+    plan: client.queryClient
+      .getQueryData<Plan>(planQueryKey("acme", "default"))
+      ?.sprints.map((sprint) => sprint.id),
+  })
+
+  it.each([
+    ["its minute passes", (client: OrgClient) => client.passTime(PLAN_REFRESH_MS)],
+    [
+      "the window gets focus again",
+      () => {
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+      },
+    ],
+    [
+      "the browser is back online",
+      () => {
+        onlineManager.setOnline(false)
+        onlineManager.setOnline(true)
+      },
+    ],
+    [
+      "the member refreshes the page",
+      (client: OrgClient) => refreshPlanPage(client.queryClient, "acme", "default"),
+    ],
+  ])("shows another member's close when %s, as the plan does", async (_, refresh) => {
+    const { client, ok, active, next } = await closing()
+    await client.openPlanPage("default")
+    await client.landAll()
+    expect(shown(client)).toEqual({ history: [], plan: [active.id, next.id] })
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version,
+      rollover: next.id,
+    })
+
+    try {
+      refresh(client)
+      await client.landAll()
+    } finally {
+      focusManager.setFocused(undefined)
+    }
+
+    expect(shown(client)).toEqual({
+      history: [[active.id, { issues: 1, points: 0 }]],
+      plan: [next.id],
+    })
+  })
+
+  it("keeps the sprints it last read beside a refresh that failed, and shows the close once Retry reads it", async () => {
+    const { client, ok, reading, active, next } = await closing()
+    await client.openPlanPage("default")
+    await client.landAll()
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version,
+      rollover: next.id,
+    })
+    const historyNow = () =>
+      historyView(
+        client.queryClient.getQueryState(historyQueryKey("acme", "default")) ?? {
+          data: undefined,
+          error: null,
+        },
+      )
+
+    reading.fails = true
+    client.passTime(PLAN_REFRESH_MS)
+    await client.landAll()
+    expect(historyNow()).toEqual({ _tag: "Shown", closed: [], refreshFailed: "Bad gateway" })
+
+    reading.fails = false
+    void client.queryClient.refetchQueries({
+      queryKey: historyQueryKey("acme", "default"),
+      exact: true,
+    })
+    await client.landAll()
+    expect(historyNow()).toMatchObject({
+      _tag: "Shown",
+      closed: [{ id: active.id, done: { issues: 1, points: 0 } }],
+      refreshFailed: null,
+    })
+  })
+
+  it("stops its first read in flight as the member's close starts, and reads it again once the close is saved", async () => {
+    const { client, active, next } = await closing()
+    await client.openPlanPage("default")
+    // The first read of History has the server's answer from before the close, and holds it.
+    await client.land({ kind: "plan", board: "default" })
+    expect(client.reading()).toEqual([{ kind: "history", board: "default" }])
+
+    client.changeSprint("default", active.id, { rollover: next.id })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.queued()).toEqual([])
+    await client.landAll()
+
+    expect(shown(client)).toEqual({
+      history: [[active.id, { issues: 1, points: 0 }]],
+      plan: [next.id],
+    })
   })
 })

@@ -44,6 +44,7 @@ import {
   syncBoardsWithWrites,
   undoWhenSaved,
   writesAhead,
+  writingBoards,
 } from "../src/client/board/board-sync.ts"
 import {
   boardQueryKey,
@@ -91,13 +92,16 @@ import {
   readPlansInto,
 } from "../src/client/plan/place-notices.ts"
 import {
+  historyQueryKey,
   type PickedIssue,
   type Placement,
+  planPageReads,
   planQueryKey,
   settledAsRead,
 } from "../src/client/plan/plan-view.ts"
 import {
   Board,
+  BoardSprintList,
   CloseSprintResult,
   CreateCardResult,
   type DeleteBoardRequest,
@@ -132,10 +136,22 @@ timeoutManager.setTimeoutProvider({
   clearTimeout: (id) => {
     tanstackTimers.delete(Number(id))
   },
-  setInterval: () => {
-    throw new Error("The org client starts no interval")
+  setInterval: (callback, delay) => {
+    const id = nextTimer++
+    const schedule = (from: number) =>
+      tanstackTimers.set(id, {
+        due: from + delay,
+        run: () => {
+          schedule(tanstackNow)
+          callback()
+        },
+      })
+    schedule(tanstackNow)
+    return id
   },
-  clearInterval: () => {},
+  clearInterval: (id) => {
+    tanstackTimers.delete(Number(id))
+  },
 })
 
 /** Lets `ms` pass for TanStack Query's timers, which run those due by then, in order. */
@@ -164,8 +180,8 @@ export const deferred = () => {
   return { promise, resolve }
 }
 
-/** A board or the plan of a board, as a page reads it. */
-export type ViewId = { readonly kind: "board" | "plan"; readonly board: string }
+/** A board, the plan of a board, or the board's sprint history, as a page reads it. */
+export type ViewId = { readonly kind: "board" | "plan" | "history"; readonly board: string }
 
 /** A write that waits for its turn in the organization's queue. */
 export type QueuedWrite = OrgWrite | UpdateBoardRequest | DeleteBoardRequest | SprintWrite
@@ -231,6 +247,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     sentRead(() => get(`/api/board?${query(board)}`, Board))
   const fetchPlan = (_: string, board: string) =>
     sentRead(() => get(`/api/plan?${query(board)}`, Plan))
+  const fetchHistory = (_: string, board: string) =>
+    sentRead(() => get(`/api/sprints?${query(board)}`, BoardSprintList))
   const readBoard = async (board: string) => {
     const read = await fetchBoard(org, board)
     queryClient.setQueryData(boardQueryKey(org, board), read, { updatedAt: clock++ })
@@ -245,13 +263,18 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   // Reads as the pages make them. Each read takes the worker's answer when it starts, then waits
   // for `land`; a read started again replaces the one it stopped.
   const viewKey = ({ kind, board }: ViewId): QueryKey =>
-    kind === "board" ? boardQueryKey(org, board) : planQueryKey(org, board)
+    kind === "board"
+      ? boardQueryKey(org, board)
+      : kind === "plan"
+        ? planQueryKey(org, board)
+        : historyQueryKey(org, board)
+  const readOf = { board: fetchBoard, plan: fetchPlan, history: fetchHistory }
   const holding = new Map<string, { readonly view: ViewId; readonly land: () => void }>()
   const answering = new Set<Promise<unknown>>()
   const readFn = (view: ViewId) => async () => {
     const held = deferred()
     holding.set(hashKey(viewKey(view)), { view, land: () => held.resolve() })
-    const answer = (view.kind === "board" ? fetchBoard : fetchPlan)(org, view.board)
+    const answer: Promise<unknown> = readOf[view.kind](org, view.board)
     answering.add(answer)
     const data = await answer.finally(() => answering.delete(answer))
     await held.promise
@@ -262,16 +285,59 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     while (answering.size > 0) await Promise.allSettled([...answering])
   }
   const opened = new Map<string, () => void>()
-  /** Opens a board or plan as its page does, which reads it. */
-  const open = async (view: ViewId) => {
+  /** Opens a board or plan as its page does, which reads it, and refreshes it as `refresh` says. */
+  const open = async (view: ViewId, refresh: object = {}) => {
     const key = viewKey(view)
     if (opened.has(hashKey(key))) throw new Error(`${view.kind} ${view.board} is open`)
-    const observer = new QueryObserver(queryClient, { queryKey: key, queryFn: readFn(view) })
+    const observer = new QueryObserver(queryClient, {
+      queryKey: key,
+      queryFn: readFn(view),
+      ...refresh,
+    })
     opened.set(
       hashKey(key),
       observer.subscribe(() => {}),
     )
     await answered()
+    return observer
+  }
+  /**
+   * Opens the Plan page of `board` as it reads (`planPageReads`): its plan and the board's sprint
+   * history, each refreshing as the page's reads do, settled while no write is pending, as the page
+   * renders again when a write starts or ends. The client is mounted as the page's is, so focus and
+   * reconnecting refresh them. TanStack Query runs no refetch interval outside a browser
+   * (`isServer`), so each read's interval runs on the fake timers here, as it would there.
+   */
+  const openPlanPage = async (board: string) => {
+    queryClient.mount()
+    const pageReads = () =>
+      planPageReads(org, board, !writingBoards(queryClient, org), {
+        plan: readFn({ kind: "plan", board }),
+        history: readFn({ kind: "history", board }),
+      })
+    const { plan, history } = pageReads()
+    const observers = [
+      { observer: await open({ kind: "plan", board }, plan), interval: undefined as unknown },
+      { observer: await open({ kind: "history", board }, history), interval: undefined as unknown },
+    ]
+    const render = () => {
+      const reads = pageReads()
+      for (const [index, page] of observers.entries()) {
+        const { refetchInterval, ...options } = index === 0 ? reads.plan : reads.history
+        page.observer.setOptions({ ...page.observer.options, ...options, refetchInterval })
+        timeoutManager.clearInterval(page.interval as number)
+        page.interval =
+          refetchInterval === false
+            ? undefined
+            : timeoutManager.setInterval(() => void page.observer.refetch(), refetchInterval)
+      }
+    }
+    render()
+    const rendered = queryClient.getMutationCache().subscribe(render)
+    opened.set(`page:${board}`, () => {
+      rendered()
+      for (const { interval } of observers) timeoutManager.clearInterval(interval as number)
+    })
   }
   /** Closes a board or plan, which stays in the cache as long as one that no page shows does. */
   const close = (view: ViewId) => {
@@ -814,6 +880,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     fetchBoard: (board: string) => fetchBoard(org, board),
     fetchPlan: (board: string) => fetchPlan(org, board),
     open,
+    openPlanPage,
     close,
     refresh,
     reading,

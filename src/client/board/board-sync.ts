@@ -104,6 +104,18 @@ const [BOARD_WRITE] = boardWriteKey("")
 export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
 
+/**
+ * The Plan page's refresh (R): reads the board's plan and its history again, each one the page has
+ * read already only while no write of the organization is pending, whose end reads them again.
+ */
+export const refreshPlanPage = (queryClient: QueryClient, org: string, board: string) => {
+  for (const queryKey of [planQueryKey(org, board), historyQueryKey(org, board)]) {
+    if (queryClient.getQueryData(queryKey) === undefined || !writingBoards(queryClient, org)) {
+      void queryClient.refetchQueries({ queryKey, exact: true })
+    }
+  }
+}
+
 const isAnswer = (data: unknown): data is object => typeof data === "object" && data !== null
 
 /**
@@ -605,6 +617,7 @@ export const dropBoardReads = (queryClient: QueryClient, org: string, board: str
     boardQueryKey(org, board),
     planQueryKey(org, board),
     savedBoardQueryKey(org, board),
+    historyQueryKey(org, board),
   ]) {
     queryClient.removeQueries({ queryKey, exact: true, type: "inactive" })
     void queryClient.invalidateQueries({ queryKey, exact: true })

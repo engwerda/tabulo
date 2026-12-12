@@ -33,6 +33,7 @@ import {
   enteringRow,
   estimateSaid,
   findPlanPreview,
+  historyView,
   isNewSprint,
   listedForAnotherAdd,
   listName,
@@ -1527,6 +1528,25 @@ describe("sprints on the Plan page", () => {
       [3, 8],
     ])
     expect(mean).toBe(15 / 4)
+  })
+
+  it("shows History's rows once a read answered them, and why a later read failed beside them", () => {
+    const closed = [sprint(1, { state: "closed" })]
+    expect(historyView({ data: undefined, error: null })).toEqual({ _tag: "Loading" })
+    expect(historyView({ data: undefined, error: new Error("Forgejo is down") })).toEqual({
+      _tag: "Failed",
+      message: "Forgejo is down",
+    })
+    expect(historyView({ data: { closed }, error: null })).toEqual({
+      _tag: "Shown",
+      closed,
+      refreshFailed: null,
+    })
+    expect(historyView({ data: { closed }, error: new Error("Forgejo is down") })).toEqual({
+      _tag: "Shown",
+      closed,
+      refreshFailed: "Forgejo is down",
+    })
   })
 
   it("counts a sprint's issues and points, done and in all, and those without an estimate", () => {

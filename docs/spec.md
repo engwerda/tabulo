@@ -903,8 +903,12 @@ Below the lists, **History** shows the board's 12 latest closed sprints with the
 each closed: a column chart of the points each finished, oldest first, with their mean, the board's
 velocity, a table of the same that screen readers always get and a member can switch to, and the
 sprints with their days, points, and issues finished, latest first. Without a closed sprint it says
-none has closed yet and how to close one. It shows a placeholder while it loads, and the error with
-Retry when its read fails. A saved close or deletion reads it again.
+none has closed yet and how to close one. It reads itself again with the plan: every minute, when the
+window gets focus or the browser comes back online, on Refresh (`R`), and once the member's last
+pending write of the organization ends; a read in flight when one of the member's writes starts
+stops and goes again after, as a board's does, so another member's close shows. It shows a
+placeholder while it loads, and the error with Retry when its read fails: in place of the sprints
+before any read answered, and above the sprints as History last read them after.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.

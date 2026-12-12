@@ -1,4 +1,4 @@
-import { type UseQueryResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type UseQueryResult, useMutation, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import type { BoardSprintList, CloseSprintResult, Sprint, SprintDeleted } from "../../shared/api.ts"
 import {
@@ -153,6 +153,8 @@ export type SprintPage = {
    * saved.
    */
   readonly read: ShownPlan | undefined
+  /** The board's sprint history, which tells a close from a deletion. */
+  readonly history: UseQueryResult<BoardSprintList>
   /** The plan as the page shows it, with the organization's writes on their way. */
   readonly plan: ShownPlan | undefined
   readonly lists: PlanLists | undefined
@@ -182,17 +184,11 @@ export const useSprintWrites = (
   /** The sprints with a write on its way, which take no other until it ends. */
   readonly saving: ReadonlySet<number>
   readonly dialogs: ReactNode
-  /** The board's sprint history, which History shows. */
-  readonly history: UseQueryResult<BoardSprintList>
 } => {
   const queryClient = useQueryClient()
   const toast = useToast()
-  const { read, plan, lists, changing, today, offlineNotice } = page
+  const { read, history, plan, lists, changing, today, offlineNotice } = page
   const focusFallback = useFocusFallback()
-  const history = useQuery({
-    queryKey: historyQueryKey(org, board),
-    queryFn: () => fetchSprints(org, board),
-  })
   const closed = history.data?.closed
 
   // Each read of the plan says whether a sprint write whose answer was lost was saved.
@@ -489,6 +485,5 @@ export const useSprintWrites = (
       changing.flatMap((change) => (change._tag === "Sprint" ? [change.write.sprint] : [])),
     ),
     dialogs,
-    history,
   }
 }
