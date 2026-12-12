@@ -13,7 +13,6 @@ import {
   placedAgain,
   refusal,
   type SprintClose,
-  type SprintDelete,
   type SprintWrite,
   sentPlacement,
 } from "../src/client/board/writes.ts"
@@ -62,6 +61,8 @@ import {
   sprintClosedNotice,
   sprintDeletedNotice,
   sprintDraftErrors,
+  sprintEndAsRead,
+  sprintEndedNotice,
   sprintFailedNotice,
   sprintFullNote,
   sprintHints,
@@ -80,6 +81,7 @@ import {
   type CardPlan,
   type IdentityKey,
   identityKey,
+  MAX_SPRINT_HISTORY,
   type Plan,
   type PlanItem,
   type Sprint,
@@ -1616,10 +1618,10 @@ describe("sprintFailedNotice", () => {
     { name: "December release", startsOn: "2026-12-01", endsOn: "2026-12-14" },
     [],
   )
-  const change = (
-    tag: "SprintUpdate" | "SprintStart" | "SprintDelete" | "SprintClose",
-  ): SprintWrite =>
-    tag === "SprintUpdate"
+  const change = <T extends "SprintUpdate" | "SprintStart" | "SprintDelete" | "SprintClose">(
+    tag: T,
+  ) =>
+    (tag === "SprintUpdate"
       ? {
           _tag: tag,
           org: "acme",
@@ -1630,7 +1632,10 @@ describe("sprintFailedNotice", () => {
         }
       : tag === "SprintClose"
         ? { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2, rollover: 5 }
-        : { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2 }
+        : { _tag: tag, org: "acme", board: "default", sprint: 4, version: 2 }) as Extract<
+      SprintWrite,
+      { readonly _tag: T }
+    >
   const badGateway = new RequestFailed("Bad gateway", 502, undefined)
   // A gateway may answer JSON with a code of its own, which is none of Tabulo's.
   const codedGateway = new RequestFailed("Upstream response lost", 502, "UPSTREAM_TIMEOUT")
@@ -1688,10 +1693,8 @@ describe("sprintFailedNotice", () => {
       SprintUpdate: ["saved", "The plan shows the sprint as it is once it reloads."],
       SprintStart: ["started", "The plan shows whether it started once it reloads."],
       SprintDelete: ["deleted", "If it was, the plan no longer shows it once it reloads."],
-      SprintClose: [
-        "closed",
-        "If it was, the plan no longer shows it, and History lists it, once they reload.",
-      ],
+      // History lists only the board's latest closed sprints, so the notice promises nothing of it.
+      SprintClose: ["closed", "If it was, the plan no longer shows it once it reloads."],
     } as const
     for (const tag of ["SprintUpdate", "SprintStart", "SprintDelete", "SprintClose"] as const) {
       for (const error of [badGateway, codedGateway, forgejo, offline]) {
@@ -1752,19 +1755,6 @@ describe("sprintFailedNotice", () => {
     expect(savedAsRead(badGateway, alike, [sprint(3, fields)], NONE)).toBe(false)
     expect(savedAsRead(badGateway, alike, [sprint(3, fields), sprint(5, fields)], NONE)).toBe(true)
 
-    const deletion = change("SprintDelete")
-    expect(savedAsRead(badGateway, deletion, [], NONE)).toBe(true)
-    expect(savedAsRead(badGateway, deletion, [sprint(4)], NONE)).toBe(false)
-    // A plan lists no closed sprint: the board's history tells a deletion from someone's close.
-    const closedSprint = { id: 4 }
-    expect(savedAsRead(badGateway, deletion, [], NONE, [closedSprint])).toBe(false)
-    const close = change("SprintClose")
-    expect(savedAsRead(badGateway, close, [], NONE, [closedSprint])).toBe(true)
-    expect(savedAsRead(badGateway, close, [], NONE)).toBe(false)
-    expect(savedAsRead(badGateway, close, [sprint(4, { state: "active" })], NONE, [])).toBe(false)
-    expect(savedAsRead(refused, close, [], NONE, [closedSprint])).toBe(false)
-    expect(settledAsRead(badGateway, close, [], new Set([9]), [closedSprint])).toEqual(new Set([9]))
-    expect(settledAsRead(badGateway, close, [], NONE, [])).toBeUndefined()
     // change() names sprint 4 at version 2.
     const start = change("SprintStart")
     const started = sprint(4, { state: "active", version: 3 })
@@ -1772,7 +1762,7 @@ describe("sprintFailedNotice", () => {
     expect(savedAsRead(badGateway, start, [sprint(4, { version: 2 })], NONE)).toBe(false)
     expect(savedAsRead(badGateway, start, [], NONE)).toBe(false)
     expect(savedAsRead(refused, start, [started], NONE)).toBe(false)
-    const update = { ...change("SprintUpdate"), fields } as SprintWrite
+    const update = { ...change("SprintUpdate"), fields }
     expect(savedAsRead(badGateway, update, [sprint(4, { ...fields, version: 3 })], NONE)).toBe(true)
     // Someone else's change, or the sprint as it was with the same days.
     expect(savedAsRead(badGateway, update, [sprint(4, { name: "Other", version: 3 })], NONE)).toBe(
@@ -1781,6 +1771,67 @@ describe("sprintFailedNotice", () => {
     expect(savedAsRead(badGateway, update, [sprint(4, { ...fields, version: 2 })], NONE)).toBe(
       false,
     )
+  })
+
+  it("decides how a sprint a deletion or close whose answer was lost named ended only by a history read sent after the plan read that no longer lists it", () => {
+    const plan = (ids: ReadonlyArray<number>, landedAt: number) => ({
+      data: { sprints: ids.map((id) => ({ id })) },
+      sentAt: landedAt - 1,
+      landedAt,
+    })
+    const history = (ids: ReadonlyArray<number>, sentAt: number) => ({
+      data: { closed: ids.map((id) => ({ id })) },
+      sentAt,
+      landedAt: sentAt + 1,
+    })
+    expect(sprintEndAsRead(4, plan([4], 10), history([], 20))).toBe("open")
+    // A history read made before the plan's answer came may predate someone's close.
+    expect(sprintEndAsRead(4, plan([], 10), undefined)).toBe("unread")
+    expect(sprintEndAsRead(4, plan([], 10), history([], 9))).toBe("unread")
+    expect(sprintEndAsRead(4, plan([], 10), history([], 10))).toBe("unread")
+    expect(sprintEndAsRead(4, plan([], 10), history([4], 11))).toBe("closed")
+    expect(sprintEndAsRead(4, plan([], 10), history([1, 2], 11))).toBe("deleted")
+    // Twelve closed sprints may leave out an older one.
+    const twelve = Array.from({ length: MAX_SPRINT_HISTORY }, (_, index) => 100 + index)
+    expect(sprintEndAsRead(4, plan([], 10), history(twelve.slice(1), 11))).toBe("deleted")
+    expect(sprintEndAsRead(4, plan([], 10), history(twelve, 11))).toBe("undecided")
+    expect(sprintEndAsRead(4, plan([], 10), history([...twelve.slice(1), 4], 11))).toBe("closed")
+  })
+
+  it("says how a deletion or close whose answer was lost went once reads decide it", () => {
+    const deletion = change("SprintDelete")
+    const close = change("SprintClose")
+    expect(sprintEndedNotice(deletion, "Sprint 4", "", "deleted")).toEqual({
+      tone: "success",
+      title: "Deleted Sprint 4",
+      key: "sprint:4",
+    })
+    expect(sprintEndedNotice(deletion, "Sprint 4", "", "closed")).toEqual({
+      tone: "warning",
+      title: "Could not delete Sprint 4",
+      detail: "It was closed meanwhile, so History lists it.",
+      key: "sprint:4",
+    })
+    expect(sprintEndedNotice(close, "Sprint 4", "Sprint 5", "closed")).toEqual({
+      tone: "success",
+      title: "Closed Sprint 4",
+      key: "sprint:4",
+    })
+    expect(sprintEndedNotice(close, "Sprint 4", "Sprint 5", "deleted")).toEqual({
+      tone: "warning",
+      title: "Could not close Sprint 4",
+      detail: "It was deleted meanwhile.",
+      key: "sprint:4",
+    })
+    for (const write of [deletion, close]) {
+      expect(sprintEndedNotice(write, "Sprint 4", "Sprint 5", "undecided")).toEqual({
+        tone: "warning",
+        title: "Sprint 4 is no longer open",
+        detail:
+          "This page cannot tell whether it was deleted or closed: History lists only the board's 12 latest closed sprints.",
+        key: "sprint:4",
+      })
+    }
   })
 
   it("knows an add whose answer was lost was saved once a read lists a sprint with its name and days the page did not know", () => {
@@ -1861,7 +1912,7 @@ describe("sprintFailedNotice", () => {
   })
 
   it("says that a deleted sprint's issues are back in the backlog only when its answer returned some", () => {
-    const deletion = change("SprintDelete") as SprintDelete
+    const deletion = change("SprintDelete")
     const returned = (count: number) => ({
       returned: Array.from({ length: count }, (_, i) => ({
         key: `acme/api#${i + 1}`,

@@ -1002,11 +1002,13 @@ describe("a placement's turn after a write whose outcome the client does not kno
     })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     // The plan the writes were made on first, then the board, whose read from before api#1 went
-    // into Sprint 1 lists it, so the deletion may have moved it there too.
+    // into Sprint 1 lists it, so the deletion may have moved it there too; the plan lists the
+    // sprint no more, so the board's history, which tells a deletion from a close, last.
     expect(requests.slice(asked)).toEqual([
       "POST /api/sprints/delete",
       "GET /api/plan",
       "GET /api/board",
+      "GET /api/sprints",
       "POST /api/plan/place",
     ])
   })

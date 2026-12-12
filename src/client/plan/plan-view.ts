@@ -6,6 +6,7 @@ import {
   identityKey,
   listMoved,
   MAX_POINTS,
+  MAX_SPRINT_HISTORY,
   MAX_SPRINT_ISSUES,
   MAX_SPRINT_NAME,
   type Plan,
@@ -22,7 +23,7 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { listedSince } from "../../shared/closed-window.ts"
-import { failedRequestAs, RequestFailed } from "../api.ts"
+import { failedRequestAs, type ReadTimes, RequestFailed } from "../api.ts"
 import {
   boardWriteKey,
   everyBoardQueryKey,
@@ -35,6 +36,7 @@ import type {
   SprintClose,
   SprintCreate,
   SprintDelete,
+  SprintEnd,
   SprintFields,
   SprintWrite,
 } from "../board/writes.ts"
@@ -932,21 +934,21 @@ export const addedAs = (
       !add.known.includes(sprint.id) && !taken.has(sprint.id) && hasFields(sprint, add.fields),
   )
 
+/** A sprint write that leaves the sprint open: an add, a save, or a start. */
+export type SprintChange = Exclude<SprintWrite, SprintEnd>
+
 /**
  * Whether a read of the plan made after a sprint write failed without saying it was not saved
  * (`failedRequestAs`) shows that the server saved it: it lists a sprint the add was saved as
  * (`addedAs`, beside the sprints the member's other adds were saved as, `taken`), the started one
- * active, the changed one with the change's name and days at a later version than the change named,
- * or no longer the deleted or closed one. A plan lists no closed sprint, so the board's history
- * (`closed`, its closed sprints as read since) tells them apart: a closed sprint was not deleted,
- * and only one it lists was closed.
+ * active, or the changed one with the change's name and days at a later version than the change
+ * named. A deletion or close takes the board's history too (`sprintEndAsRead`).
  */
 export const savedAsRead = (
   error: Error,
-  write: SprintWrite,
+  write: SprintChange,
   sprints: ReadonlyArray<Sprint>,
   taken: ReadonlySet<number>,
-  closed: ReadonlyArray<Pick<Sprint, "id">> = [],
 ) => {
   if (failedRequestAs(error) !== "unknown") return false
   if (write._tag === "SprintCreate") return addedAs(sprints, write, taken) !== undefined
@@ -956,10 +958,6 @@ export const savedAsRead = (
       return read?.state === "active"
     case "SprintUpdate":
       return read !== undefined && read.version > write.version && hasFields(read, write.fields)
-    case "SprintDelete":
-      return read === undefined && !closed.some((sprint) => sprint.id === write.sprint)
-    case "SprintClose":
-      return read === undefined && closed.some((sprint) => sprint.id === write.sprint)
   }
 }
 
@@ -971,14 +969,81 @@ export const savedAsRead = (
  */
 export const settledAsRead = (
   error: Error,
-  write: SprintWrite,
+  write: SprintChange,
   sprints: ReadonlyArray<Sprint>,
   taken: ReadonlySet<number>,
-  closed: ReadonlyArray<Pick<Sprint, "id">> = [],
 ): ReadonlySet<number> | undefined => {
-  if (!savedAsRead(error, write, sprints, taken, closed)) return undefined
+  if (!savedAsRead(error, write, sprints, taken)) return undefined
   const sprint = write._tag === "SprintCreate" ? addedAs(sprints, write, taken) : undefined
   return sprint === undefined ? taken : new Set([...taken, sprint.id])
+}
+
+/** A read's answer, with when the page sent it and when its answer came. */
+export type DatedRead<A> = { readonly data: A } & ReadTimes
+
+/**
+ * What reads show became of `sprint`, which a deletion or close whose answer was lost named, so
+ * whether it was saved. While `plan`, the board's plan as last read, lists the sprint, it is
+ * `open`. Once it does not, the sprint was deleted or closed before the server read the plan, and
+ * neither is ever undone, so `history`, the board's history, tells which only when the page sent it
+ * after the plan's answer came; until then it is `unread`. It is `closed` when that history lists
+ * the sprint, and `deleted` when it lists fewer closed sprints than the `MAX_SPRINT_HISTORY` latest
+ * it holds, so it lists every one. Otherwise it is `undecided`: the sprint may be closed among older
+ * ones, and a first day the page knew may have changed since.
+ */
+export const sprintEndAsRead = (
+  sprint: number,
+  plan: DatedRead<{ readonly sprints: ReadonlyArray<Pick<Sprint, "id">> }>,
+  history: DatedRead<{ readonly closed: ReadonlyArray<Pick<Sprint, "id">> }> | undefined,
+): "open" | "unread" | SprintEndOutcome => {
+  if (plan.data.sprints.some((each) => each.id === sprint)) return "open"
+  if (history === undefined || history.sentAt <= plan.landedAt) return "unread"
+  if (history.data.closed.some((each) => each.id === sprint)) return "closed"
+  return history.data.closed.length < MAX_SPRINT_HISTORY ? "deleted" : "undecided"
+}
+
+/** How reads decided that a sprint was deleted or closed (`sprintEndAsRead`). */
+export type SprintEndOutcome = "closed" | "deleted" | "undecided"
+
+/**
+ * What the plan says once reads decide how a sprint ended (`outcome`) that `write`, a deletion or
+ * close whose answer was lost, named, as the page showed it (`name`, `rolloverName`): that it was
+ * deleted or closed when it ended as the write would end it; that the write was not saved when it
+ * ended the other way; and, undecided, only that the sprint is no longer open.
+ */
+export const sprintEndedNotice = (
+  write: SprintEnd,
+  name: string,
+  rolloverName: string,
+  outcome: SprintEndOutcome,
+) => {
+  const key = `sprint:${write.sprint}`
+  if (outcome === "undecided") {
+    return {
+      tone: "warning" as const,
+      title: `${name} is no longer open`,
+      detail: `This page cannot tell whether it was deleted or closed: History lists only the board's ${MAX_SPRINT_HISTORY} latest closed sprints.`,
+      key,
+    }
+  }
+  if (write._tag === "SprintClose") {
+    return outcome === "closed"
+      ? sprintClosedNotice(write, name, rolloverName, undefined)
+      : {
+          tone: "warning" as const,
+          title: `Could not close ${name}`,
+          detail: "It was deleted meanwhile.",
+          key,
+        }
+  }
+  return outcome === "deleted"
+    ? sprintDeletedNotice(write, name, undefined)
+    : {
+        tone: "warning" as const,
+        title: `Could not delete ${name}`,
+        detail: "It was closed meanwhile, so History lists it.",
+        key,
+      }
 }
 
 /**
@@ -1134,7 +1199,7 @@ const UNCONFIRMED_SPRINT: Record<SprintWrite["_tag"], string> = {
   SprintUpdate: "The plan shows the sprint as it is once it reloads.",
   SprintStart: "The plan shows whether it started once it reloads.",
   SprintDelete: "If it was, the plan no longer shows it once it reloads.",
-  SprintClose: "If it was, the plan no longer shows it, and History lists it, once they reload.",
+  SprintClose: "If it was, the plan no longer shows it once it reloads.",
 }
 
 /**

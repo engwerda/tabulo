@@ -11,7 +11,7 @@ import {
   timeoutManager,
 } from "@tanstack/react-query"
 import { Schema } from "effect"
-import { RequestFailed, sentRead } from "../src/client/api.ts"
+import { failedRequestAs, RequestFailed, sentRead } from "../src/client/api.ts"
 import {
   type BoardDraft,
   columnSave,
@@ -78,6 +78,7 @@ import {
   planPlacement,
   retryMove,
   type SprintCreate,
+  type SprintEnd,
   type SprintEnded,
   type SprintFields,
   type SprintWrite,
@@ -97,8 +98,10 @@ import {
   type Placement,
   planPageReads,
   planQueryKey,
+  type SprintEndOutcome,
   settledAsRead,
 } from "../src/client/plan/plan-view.ts"
+import { lostSprintEnds } from "../src/client/plan/sprint-ends.ts"
 import {
   Board,
   BoardSprintList,
@@ -549,9 +552,19 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * each enters as the server answers an add, or as `settles` shows an add saved.
    */
   const savedAdds = new Map<string, ReadonlySet<number>>()
+  /**
+   * The member's deletions and closes whose answer was lost, as the Plan page keeps them, and what
+   * the page said of each once reads decided it, in order.
+   */
+  const lostEnds = lostSprintEnds<SprintEnd>(() => {})
+  const endsTold: Array<{ readonly write: SprintEnd; readonly outcome: SprintEndOutcome }> = []
+  const tellEnded = (write: SprintEnd, outcome: SprintEndOutcome) => {
+    endsTold.push({ write, outcome })
+  }
   const sprints = {
     ...sprintWrites(queryClient, org, sprintSends, reads),
     onSuccess: (sprint: Sprint | SprintEnded, write: SprintWrite) => {
+      lostEnds.saved(write)
       if (endsSprint(write)) {
         storeSprintEnded(queryClient, org, write, sprint as SprintEnded)
         return
@@ -562,24 +575,25 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
         savedAdds.set(write.board, new Set([...(savedAdds.get(write.board) ?? []), sprint.id]))
       }
     },
+    onError: async (error: Error, write: SprintWrite) => {
+      if (endsSprint(write) && failedRequestAs(error) === "unknown") {
+        await lostEnds.failed(queryClient, write, fetchHistory, () => write, tellEnded)
+      }
+    },
   }
+  /**
+   * Decides the member's deletions and closes of `board`'s sprints whose answer was lost by the
+   * board's plan and history as cached now, as the Plan page does on each read of them.
+   */
+  const readEnds = (board: string) => lostEnds.read(queryClient, org, board, tellEnded)
   /**
    * Whether a read's `sprints` show a sprint write that failed saved, as the Plan page judges it
    * (`settledAsRead`): an add it shows saved takes the sprint it was saved as.
    */
-  const settles = (
-    error: Error,
-    write: SprintWrite,
-    sprints: ReadonlyArray<Sprint>,
-    closed: ReadonlyArray<Sprint> = [],
-  ) => {
-    const taken = settledAsRead(
-      error,
-      write,
-      sprints,
-      savedAdds.get(write.board) ?? new Set(),
-      closed,
-    )
+  const settles = (error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) => {
+    // The page decides a deletion or close by the board's history too (`readEnds`).
+    if (endsSprint(write)) return false
+    const taken = settledAsRead(error, write, sprints, savedAdds.get(write.board) ?? new Set())
     if (taken === undefined) return false
     savedAdds.set(write.board, taken)
     return true
@@ -911,6 +925,14 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     addSprint,
     changeSprint,
     settles,
+    readEnds,
+    /** The deletions and closes whose answer was lost that wait for reads to decide them. */
+    lostEnds: () => lostEnds.waiting(),
+    /** What the page said of each deletion or close whose answer was lost once reads decided it. */
+    endsTold: (): ReadonlyArray<{
+      readonly write: SprintEnd
+      readonly outcome: SprintEndOutcome
+    }> => [...endsTold],
     addedSprints,
     step,
     fail,

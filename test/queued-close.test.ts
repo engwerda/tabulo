@@ -1,16 +1,23 @@
+import { env } from "cloudflare:workers"
 import { focusManager, onlineManager } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it } from "vitest"
 import { refreshPlanPage } from "../src/client/board/board-sync.ts"
 import type { ShownBoard } from "../src/client/board/board-view.ts"
-import type { SprintWrite } from "../src/client/board/writes.ts"
+import type { SprintEnd } from "../src/client/board/writes.ts"
 import {
   historyQueryKey,
   historyView,
   PLAN_REFRESH_MS,
   planQueryKey,
+  sprintEndedNotice,
   sprintFailedNotice,
 } from "../src/client/plan/plan-view.ts"
-import type { BoardSprintList, Plan, Sprint } from "../src/shared/api.ts"
+import {
+  type BoardSprintList,
+  MAX_SPRINT_HISTORY,
+  type Plan,
+  type Sprint,
+} from "../src/shared/api.ts"
 import type { OrgClient } from "./org-client.ts"
 import { API, clearQueuedPlan, FIELDS, listsOf, setUp } from "./plan-client.ts"
 import { sprintPlacement, stay } from "./plan-session.ts"
@@ -152,39 +159,6 @@ describe("a close of the active sprint on its way", () => {
     })
   })
 
-  it("says a close whose answer was lost could not be confirmed, offers no Retry, and takes it as saved once the board's history lists the sprint", async () => {
-    const { client, active, next, history } = await closing()
-    const close = client.changeSprint("default", active.id, { rollover: next.id })
-
-    const ended = await client.lose()
-    if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
-    expect(client.lostAnswers.at(-1)?.status).toBe(200)
-    expect(sprintFailedNotice(ended.reason, close, active.name)).toEqual({
-      tone: "warning",
-      title: "Could not confirm that Sprint 1 was closed",
-      detail: `${ended.reason.message}. If it was, the plan no longer shows it, and History lists it, once they reload.`,
-      key: `sprint:${active.id}`,
-    })
-    expect(client.queued()).toEqual([])
-    // The plan read after it lists the sprint no more, which a deletion also leaves; only the
-    // board's history tells that it was closed.
-    const plan = await client.readPlan("default")
-    expect(client.settles(ended.reason, close, plan.sprints)).toBe(false)
-    const { closed } = await history()
-    expect(closed.map((each) => [each.id, each.done])).toEqual([
-      [active.id, { issues: 1, points: 0 }],
-    ])
-    expect(client.settles(ended.reason, close, plan.sprints, closed)).toBe(true)
-    const deletion: SprintWrite = {
-      _tag: "SprintDelete",
-      org: "acme",
-      board: "default",
-      sprint: active.id,
-      version: active.version,
-    }
-    expect(client.settles(ended.reason, deletion, plan.sprints, closed)).toBe(false)
-  })
-
   it("reads again before the next write a cached board that lists an issue of the sprint its answer leaves out", async () => {
     const { client, active, next, ok, requests } = await closing()
     // web#1 joins Sprint 1 while the default board reads acme/web, which it then leaves, and the
@@ -227,6 +201,163 @@ describe("a close of the active sprint on its way", () => {
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(requests.slice(asked)).toContain("GET /api/board")
     expect(sprintOfCard(client.views().boards.get(web.id), "acme/web#1")).toBe(next.id)
+  })
+})
+
+describe("a deletion or close whose answer was lost", () => {
+  /** Twelve sprints of the default board, closed, which start after Sprint 1. */
+  const closeLaterSprints = (count: number) =>
+    env.DB.batch(
+      Array.from({ length: count }, (_, index) => {
+        const day = `2027-01-${String(index + 1).padStart(2, "0")}`
+        return env.DB.prepare(
+          `INSERT INTO sprints (org, board_id, name, starts_on, ends_on, state, closed_at,
+             done_issues, done_points, version, updated_at, updated_by)
+           VALUES ('acme', 'default', ?1, ?2, ?2, 'closed', 1, 0, 0, 2, 1, 'grace')`,
+        ).bind(`Later ${index + 1}`, day)
+      }),
+    )
+
+  it("says the sprint closed once the plan read before it ended lists it no more and a history read after it lists it, and offers no Retry", async () => {
+    const { client, active, next } = await closing()
+    const close = client.changeSprint("default", active.id, { rollover: next.id })
+
+    const ended = await client.lose()
+    if (ended.status !== "rejected" || !(ended.reason instanceof Error)) throw new Error("saved")
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+    expect(client.queued()).toEqual([])
+    expect(client.endsTold()).toEqual([{ write: close, outcome: "closed" }])
+    expect(client.lostEnds()).toEqual([])
+    expect(sprintEndedNotice(close as SprintEnd, active.name, next.name, "closed")).toEqual({
+      tone: "success",
+      title: "Closed Sprint 1",
+      key: `sprint:${active.id}`,
+    })
+    // Until reads decide it, its notice promises nothing of History, which may not list it.
+    expect(sprintFailedNotice(ended.reason, close, active.name)).toEqual({
+      tone: "warning",
+      title: "Could not confirm that Sprint 1 was closed",
+      detail: `${ended.reason.message}. If it was, the plan no longer shows it once it reloads.`,
+      key: `sprint:${active.id}`,
+    })
+  })
+
+  it("waits for a read of the history sent after the plan read that lists the sprint no more, so someone's close meanwhile is no deletion", async () => {
+    const { client, ok, active, next } = await closing()
+    await client.openPlanPage("default")
+    await client.landAll()
+    await ok("/api/sprints/update", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version,
+      ...FIELDS,
+      name: "Renamed",
+    })
+    // The member deletes Sprint 1 at the version the page shows; the server refuses it, and a
+    // gateway replaces that answer.
+    const deletion = client.changeSprint("default", active.id, "SprintDelete")
+    await client.lose()
+    expect(client.lostAnswers.at(-1)?.status).toBe(409)
+    await client.landAll()
+    client.readEnds("default")
+    expect(client.lostEnds()).toEqual([deletion])
+
+    // Someone closes it, and the plan's next read lists it no more.
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version + 1,
+      rollover: next.id,
+    })
+    void client.queryClient.refetchQueries({
+      queryKey: planQueryKey("acme", "default"),
+      exact: true,
+    })
+    await client.land({ kind: "plan", board: "default" })
+    client.readEnds("default")
+    // The history the page read before cannot tell that close from a deletion; it reads it again.
+    expect(client.endsTold()).toEqual([])
+    expect(client.reading()).toEqual([{ kind: "history", board: "default" }])
+    await client.landAll()
+    client.readEnds("default")
+
+    expect(client.endsTold()).toEqual([{ write: deletion, outcome: "closed" }])
+    expect(client.lostEnds()).toEqual([])
+    expect(sprintEndedNotice(deletion as SprintEnd, active.name, "", "closed")).toMatchObject({
+      title: "Could not delete Sprint 1",
+      detail: "It was closed meanwhile, so History lists it.",
+    })
+  })
+
+  it.each([
+    [MAX_SPRINT_HISTORY - 1, "closed"],
+    [MAX_SPRINT_HISTORY, "undecided"],
+  ] as const)(
+    "decides nothing of a deletion when History lists %i sprints that started after the one someone closed, but that it is no longer open, unless it lists it",
+    async (later, outcome) => {
+      const { client, ok, active, next } = await closing()
+      await closeLaterSprints(later)
+      await ok("/api/sprints/close", {
+        org: "acme",
+        sprint: active.id,
+        version: active.version,
+        rollover: next.id,
+      })
+      // The page still shows Sprint 1, and the server refuses its deletion.
+      const deletion = client.changeSprint("default", active.id, "SprintDelete")
+      await client.lose()
+      expect(client.lostAnswers.at(-1)?.status).toBe(409)
+
+      expect(client.endsTold()).toEqual([{ write: deletion, outcome }])
+      expect(client.lostEnds()).toEqual([])
+    },
+  )
+
+  it.each([
+    [MAX_SPRINT_HISTORY - 1, "closed"],
+    [MAX_SPRINT_HISTORY, "undecided"],
+  ] as const)(
+    "decides a close whose answer was lost only when History lists it among %i later closed sprints",
+    async (later, outcome) => {
+      const { client, active, next } = await closing()
+      await closeLaterSprints(later)
+      const close = client.changeSprint("default", active.id, { rollover: next.id })
+      await client.lose()
+      expect(client.lostAnswers.at(-1)?.status).toBe(200)
+
+      expect(client.endsTold()).toEqual([{ write: close, outcome }])
+      expect(client.lostEnds()).toEqual([])
+    },
+  )
+
+  it("lets a deletion whose answer was lost go, saying nothing, once the member's close of the sprint is saved, which shows it was not", async () => {
+    const { client, ok, active, next } = await closing()
+    await client.openPlanPage("default")
+    await client.landAll()
+    await ok("/api/sprints/update", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version,
+      ...FIELDS,
+      name: "Renamed",
+    })
+    const deletion = client.changeSprint("default", active.id, "SprintDelete")
+    await client.lose()
+    await client.landAll()
+    // A read of the history sent after that of the plan, as Refresh makes.
+    refreshPlanPage(client.queryClient, "acme", "default")
+    await client.landAll()
+    client.readEnds("default")
+    expect(client.lostEnds()).toEqual([deletion])
+
+    // The page shows the renamed sprint at its new version, which the member closes.
+    client.changeSprint("default", active.id, { rollover: next.id })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    client.readEnds("default")
+    expect(client.lostEnds()).toEqual([])
+    await client.landAll()
+    client.readEnds("default")
+    expect(client.endsTold()).toEqual([])
   })
 })
 

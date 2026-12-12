@@ -278,8 +278,11 @@ export const closeSprint = async (request: CloseSprintRequest): Promise<CloseSpr
   decodeCloseSprintResult(await postJson("/api/sprints/close", request))
 
 /** A board's open sprints and its latest closed ones with their totals. */
-export const fetchSprints = async (org: string, board: string): Promise<BoardSprintList> =>
-  decodeBoardSprintList(await requestJson(`/api/sprints?${new URLSearchParams({ org, board })}`))
+/** A board's sprints and history, dated as a plan is, which tells a close from a deletion. */
+export const fetchSprints = (org: string, board: string): Promise<BoardSprintList> =>
+  sentRead(async () =>
+    decodeBoardSprintList(await requestJson(`/api/sprints?${new URLSearchParams({ org, board })}`)),
+  )
 
 export const fetchEpics = async (org: string, repos: ReadonlyArray<string>): Promise<Epics> =>
   decodeEpics(

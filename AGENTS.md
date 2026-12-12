@@ -105,10 +105,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   can read, with its plan (`SprintDeleted`, `sprint-delete-1.sql`'s `RETURNING`). A close lists the
   board's open issues as the user (`readBoardRepos`); a held issue of a loaded repository missing
   there is finished only when its own read answers it closed (`confirmIssue`), and rolls over
-  unnamed when that read cannot confirm it. Listings and issue reads share one `PAGE_BUDGET` pool;
-  a failure or overrun is `CloseReadFailed`. The answer names only loaded repositories' issues
-  (`CloseSprintResult.moved`); `sprint-close-refusal.sql` tells its refusals apart. `BoardStore`'s delete refuses a board with a planned or active sprint (`BoardHasSprints`,
-  409 `board_has_sprints`); `deleteBoard` then deletes its closed sprints.
+  unnamed when that read cannot confirm it. Listings and issue reads share one `PAGE_BUDGET` pool; a
+  failure or overrun is `CloseReadFailed`. The answer names only loaded repositories' issues
+  (`CloseSprintResult.moved`); `sprint-close-refusal.sql` tells its refusals apart. `BoardStore`'s
+  delete refuses a board with a planned or active sprint (`BoardHasSprints`, 409
+  `board_has_sprints`); `deleteBoard` then deletes its closed sprints.
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
   `readBoardRepos` in `src/worker/board-read.ts` a board's per-repository reads, so every reader
   of a board treats renamed, unreadable, and failed repositories alike. A listing cut
@@ -157,21 +158,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   next skip it (`panelCards`).
 - `src/client/board/board-settings.ts` owns the settings dialog's draft, its requests, and the
   rebase after a 409, and the column drag's order (`dropColumn`, `placeColumnAsIn`,
-  `withColumnOrder`) and save (`columnSave`), which starts from the board's newest settings as the
-  member sees them.
+  `withColumnOrder`) and save (`columnSave`), which starts from the newest settings the member sees.
 - `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
   moves, new issues, placements, and estimates (`OrgWrite`), and sprint writes (`SprintWrite`). The
-  spec's Board (Writes on their way, Undo, Failures, Ends) and Plan sections say how each behaves. A
-  write keeps only the member's intent, its board, and the writes ahead of it (`ahead`, `rests`,
-  which `writesAhead` in `board-sync.ts` reads from the projection's `placedBy`); a placement names
-  its lists (`from`, `InList`), and an estimate no board or neighbour (`PointsWrite`, `fromNew`).
-  `sentMove`, `sentCreate`, `sentPlacement`, and `sentEstimate` build each request from the write
-  and the numbers new issues got, never from a cache, board, or plan. `refusal` is the one rule for
-  a write not sent (`MoveSkipped`, `NeighbourNotSaved`). A move names where it goes from
-  (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove` of `was`,
-  `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only from its composer
-  (`sendingFrom`, `draftAfterCreate`). Sprint writes wait as settings saves do (`sprintSaving`) and
-  are never sent again (`sprintFailedNotice`).
+  spec's Board and Plan sections say how each behaves. A write keeps only the member's intent, its
+  board, and the writes ahead of it (`ahead`, `rests`, which `writesAhead` in `board-sync.ts` reads
+  from the projection's `placedBy`); a placement names its lists (`from`, `InList`), and an estimate
+  no board or neighbour (`PointsWrite`, `fromNew`). `sentMove`, `sentCreate`, `sentPlacement`, and
+  `sentEstimate` build each request from the write and the numbers new issues got, never from a
+  cache, board, or plan. `refusal` is the one rule for a write not sent (`MoveSkipped`,
+  `NeighbourNotSaved`). A move names where it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry
+  build only from their notice (`undoMove` of `was`, `IssueMove`, `IssuePlacement`, `retryMove`); a
+  new issue goes again only from its composer (`sendingFrom`, `draftAfterCreate`). Sprint writes
+  wait as settings saves do (`sprintSaving`) and are never sent again (`sprintFailedNotice`).
 - `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
   turn comes, by how the member's writes before it ended (`before`, `endedAs`, `Ended`,
   `namedLists`, `MAX_FROM_LISTS`); its doc comment gives the rules. `orgQueue` keeps each ended
@@ -216,15 +215,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and the mutation options of its
   writes. Every board and plan read stays in the cache for the session, also once no page shows it
-  (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold the
-  newest facts of an issue or the newest settings of a board. A board that is gone has its cached
-  reads dropped (`dropBoardReads`). A write that changes what boards show (a card move, new issue,
-  card edit, comment, board settings, board delete, placement, or estimate) runs under
+  (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold an
+  issue's newest facts or a board's newest settings. A board that is gone has its cached reads
+  dropped (`dropBoardReads`). A write that changes what boards show (a card move, new issue, card
+  edit, comment, board settings, board delete, placement, or estimate) runs under
   `boardWriteKey(org)`. When one starts, `syncBoardsWithWrites` stops the organization's reads in
   flight. When the last one ends, it stops the reads that started meanwhile and reads every board
-  and plan again. `planQueryKey` sits under `everyBoardQueryKey(org)`, so the plans are among those
-  reads. While `writingBoards` is true, a refresh of a loaded board or plan does nothing, and the
-  settings dialog's 409 reload reads past the cache.
+  and plan again. `planQueryKey` and `historyQueryKey` sit under `everyBoardQueryKey(org)`, so plans
+  and histories are among those reads. While `writingBoards` is true, a refresh of a loaded board or
+  plan does nothing, and the settings dialog's 409 reload reads past the cache.
 - The caches hold only what the server answered, each store run in `onSuccess` before the next write
   starts: `storeBoardCard`, `storePlan`, `storeComment`, `storeSprint`, `storeSprintEnded`, and
   `storeSavedBoard`, which keeps a save's answer apart from the board's read (`savedBoardQueryKey`),
@@ -232,11 +231,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`laterPlan`), puts a plan on another issue's card (`sameIssue`), or touches a board or plan that
   answered 404. Moves, new issues, placements, and estimates start again the reads in flight. A read
   is dated by when it was sent and when its answer came (`ReadTimes`, `sentRead` in
-  `src/client/api.ts`, read back by `orgReads`), which order only Forgejo's facts and `goneIssues`;
-  `keepBoardReads` and `editCached` keep those dates. A read leaves an issue out only when it was
-  sent after the listing read's answer came; two reads on their way together that disagree overlap
-  (`overlappingReads`), and `settleOverlappingReads`, installed in `main.tsx`, reads both views
-  again, once, one after the other. No settings save edits a cache on its way; `project` shows it.
+  `src/client/api.ts`, read back by `orgReads`), which order only Forgejo's facts, `goneIssues`, and
+  lost sprint ends (`sprintEndNow`); `keepBoardReads` and `editCached` keep those dates. A read
+  leaves an issue out only when it was sent after the listing read's answer came; two reads on their
+  way together that disagree overlap (`overlappingReads`), and `settleOverlappingReads`, installed
+  in `main.tsx`, reads both views again, once, one after the other. No settings save edits a cache
+  on its way; `project` shows it.
 - `keepNewestPlans` in `board-sync.ts`, installed in `main.tsx` before the cache's other readers,
   keeps for the session each issue's plan of the highest revision the server answered, by identity
   (`identityOf`), the first of one revision; every cache update and store feeds it.
@@ -296,7 +296,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - What a saved deletion or close says of the issues it moved (`sprintDeletedNotice`,
     `sprintClosedNotice`), and of a lost answer nothing.
   - A close's preview (`closePreview`, `rolloverMayOverflow`) and `velocity`; `planPageReads`
-    reads History with the plan, under the board writes' sync (`historyQueryKey`, `historyView`).
+    reads History with the plan (`historyView`).
   - What `?item=` names (`findPlanPreview`); the estimate picker's rules (`COMMON_POINTS`,
     `parsePoints`, `pointsStep`).
   - What a screen reader hears of an estimate in that issue's preview (`estimateSaid`): of a saved
@@ -322,7 +322,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   for `PlanPage`: the mutation, its notices, the dialogs, focus once a write shows, the fields of
   an add that failed, which the board's next add dialog starts from, and the notices of writes whose
   answer was lost, each gone once a read shows it saved (`savedAsRead`, `settledAsRead`, `addedAs`,
-  `known`, `addsAgain`), a deletion or close by the board's history too.
+  `known`, `addsAgain`). `lostSprintEnds` (`sprint-ends.ts`, shared with `test/org-client.ts`)
+  keeps a lost deletion or close until History, read after a plan read without its sprint, decides
+  it (`sprintEndAsRead`).
 - The worker tsconfig includes the client's pure modules for tests.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
@@ -339,7 +341,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   among them, are in `src/client/issue/preview.ts`. Rows open a preview through `previewLink`,
   inside elements marked with `previewSection`. A page gives the hook its finder, whether its
   read is current, its miss notice, the section a preview without an opener belongs to, its
-  panel, and its own keys for the shortcut list. The board keeps its own `?card=` history.
+  panel, and its shortcut keys. The board keeps its own `?card=` history.
 - `src/client/dashboard-preview.ts` owns the dashboard's side of the preview: `findPreview` finds
   what `?item=` names in the loaded sections, `notificationRef` decides which notifications open
   a preview, and `notificationState` says whether Mark read applies. `findEpicPreview`,
