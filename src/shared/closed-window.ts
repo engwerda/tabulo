@@ -11,3 +11,35 @@ export const listedSince = (
   issue.state === "open" ||
   (issue.closedAt !== null &&
     Date.parse(issue.closedAt) >= (typeof since === "number" ? since : Date.parse(since)))
+
+/**
+ * What a board read says of the closed issues it shows: Done shows those closed since
+ * `closedSince`, the Done window's start, and those of the active sprint `sprint` closed since
+ * `sprintSince`, the sprint's first day (UTC) or the start of the read's closed listings when that
+ * is later, so the sprint's finished work stays on its board. Times are epoch milliseconds or ISO.
+ */
+export type BoardWindow = {
+  readonly closedSince: number | string
+  readonly sprint: { readonly id: number } | null
+  readonly sprintSince: number | string | null
+}
+
+/**
+ * Whether a board read by `window` shows an issue that is `state`, closed at `closedAt`, and in the
+ * plan's `sprint`: an open issue always, a closed one within the Done window or, in the active
+ * sprint, since `sprintSince`. The one rule for the server's board reads and ends and the client's
+ * boards (`showsCard`).
+ */
+export const inBoardWindow = (
+  issue: {
+    readonly state: string
+    readonly closedAt: string | null
+    readonly plan: { readonly sprint: number | null } | null
+  },
+  { closedSince, sprint, sprintSince }: BoardWindow,
+) =>
+  listedSince(issue, closedSince) ||
+  (sprint !== null &&
+    sprintSince !== null &&
+    issue.plan?.sprint === sprint.id &&
+    listedSince(issue, sprintSince))

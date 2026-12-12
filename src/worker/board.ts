@@ -23,7 +23,7 @@ import type {
 } from "../shared/api.ts"
 import { MAX_REPOS } from "../shared/api.ts"
 import { compareCardOrder } from "../shared/card-order.ts"
-import { listedSince } from "../shared/closed-window.ts"
+import { inBoardWindow, listedSince } from "../shared/closed-window.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -186,6 +186,9 @@ export const doneWindowStart = Effect.gen(function* () {
   return (yield* Clock.currentTimeMillis) - settings.doneDays * DAY_MS
 })
 
+/** The first moment of `day`, `YYYY-MM-DD`, in UTC, in epoch milliseconds. */
+const dayStart = (day: string) => Date.parse(`${day}T00:00:00Z`)
+
 /** How many days back at most a plan lists its sprints' closed issues. */
 const MAX_SPRINT_WINDOW_DAYS = 90
 
@@ -200,8 +203,7 @@ export const sprintWindowStart = (active: { readonly startsOn: string } | undefi
   Effect.gen(function* () {
     const done = yield* doneWindowStart
     const oldest = (yield* Clock.currentTimeMillis) - MAX_SPRINT_WINDOW_DAYS * DAY_MS
-    const earliest =
-      active === undefined ? done : Math.min(done, Date.parse(`${active.startsOn}T00:00:00Z`))
+    const earliest = active === undefined ? done : Math.min(done, dayStart(active.startsOn))
     return Math.max(earliest, oldest)
   })
 
@@ -569,29 +571,83 @@ export const boardRepos = (board: BoardRecord, results: ReadonlyArray<RepoIssues
 })
 
 /**
- * The board's shown cards in the organization's one order, each with its plan. Cards of hidden
- * columns are left out before the plans are read. Writes nothing.
+ * The cards `opened` shows as the user reads its repositories now, each with its plan and its
+ * issue: those of the columns it shows that are open, or closed and in the board's window
+ * (`inBoardWindow`); with `closed` false only the open ones, read without a closed listing. The
+ * closed listings read back to `sprintWindowStart` of the board's active sprint as read before
+ * them, and the window judges the cards by the sprint read again with their plans in one batch
+ * (`PlanStore.boardPlans`), so the sprint a card is in and the board's agree. A sprint that started
+ * between the two reads shows only the closed issues the listings went back to (`sprintSince`).
+ * Writes nothing.
+ */
+export const readBoardCards = (
+  token: AccessToken,
+  org: string,
+  opened: OpenedBoard,
+  closed = true,
+) =>
+  Effect.gen(function* () {
+    const store = yield* PlanStore
+    const { board, layout } = opened
+    const listedFrom = closed
+      ? yield* sprintWindowStart(yield* store.activeSprint(org, board.id))
+      : null
+    const results = yield* readBoardRepos(
+      token,
+      org,
+      board.repos,
+      listedFrom === null ? null : new Date(listedFrom).toISOString(),
+      opened.listed,
+    )
+    // `since` filters by update time; an issue closed long ago may have been updated since.
+    const inListing = listedFrom === null ? null : shownSince(listedFrom)
+    const listed = results.flatMap((result) =>
+      result._tag === "Loaded"
+        ? result.issues
+            .filter(
+              (issue) =>
+                (inListing === null ? issue.state === "open" : inListing(issue)) &&
+                !layout.hidden.has(layout.columnOf(issue)),
+            )
+            .map((issue) => ({ repo: result.repo, issue }))
+        : [],
+    )
+    const { plans, active } = yield* store.boardPlans(
+      org,
+      board.id,
+      listed.map(({ issue }) => planIssueOf(issue)),
+    )
+    const window = {
+      closedSince: new Date(yield* doneWindowStart).toISOString(),
+      sprint: active === undefined ? null : toSprint(active),
+      sprintSince:
+        active === undefined || listedFrom === null
+          ? null
+          : new Date(Math.max(listedFrom, dayStart(active.startsOn))).toISOString(),
+    }
+    const cards = listed.flatMap(({ repo, issue }) => {
+      const card = {
+        ...toBoardCard(layout, org, repo, issue),
+        plan: cardPlanIn(plans, issue),
+      } satisfies BoardCard
+      return inBoardWindow(card, window) ? [{ issue, card }] : []
+    })
+    return { results, cards, window }
+  })
+
+/**
+ * The board's shown cards in the organization's one order, each with its plan, and its active
+ * sprint (`readBoardCards`). Cards of hidden columns are left out before the plans are read.
+ * Writes nothing.
  */
 export const loadBoard = (
   token: AccessToken,
   query: { readonly org: string; readonly board: BoardId | null },
 ) =>
   Effect.gen(function* () {
-    const { board, layout, viewerCanArrange, listed: orgRepos } = yield* openBoard(token, query)
-    const windowStart = yield* doneWindowStart
-    const updatedSince = new Date(windowStart).toISOString()
-    // `since` filters by update time; an issue closed long ago may have been updated since.
-    const inWindow = shownSince(windowStart)
-
-    const results = yield* readBoardRepos(token, query.org, board.repos, updatedSince, orgRepos)
-    const shown = results.flatMap((result) =>
-      result._tag === "Loaded"
-        ? result.issues
-            .filter((issue) => inWindow(issue) && !layout.hidden.has(layout.columnOf(issue)))
-            .map((issue) => ({ repo: result.repo, issue }))
-        : [],
-    )
-    const cards = yield* plannedCards(layout, query.org, shown)
+    const opened = yield* openBoard(token, query)
+    const { board, layout, viewerCanArrange } = opened
+    const { results, cards, window } = yield* readBoardCards(token, query.org, opened)
     const { board: saved, failedRepos } = boardRepos(board, results)
     return {
       org: query.org,
@@ -601,7 +657,7 @@ export const loadBoard = (
       allColumns: layout.columns,
       cards: cards.map(({ card }) => card).sort(compareCardOrder),
       failedRepos,
-      closedSince: updatedSince,
+      ...window,
     } satisfies Board
   })
 

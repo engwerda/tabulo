@@ -49,6 +49,8 @@ const boardShowing = (
   cards: [],
   failedRepos: [],
   closedSince: "2026-10-24T09:00:00.000Z",
+  sprint: null,
+  sprintSince: null,
 })
 
 const failedCreate = madeCreate(
@@ -304,6 +306,7 @@ describe("a created issue's notice", () => {
       readOnlyReason: null,
     },
     orderSaved,
+    planSaved: orderSaved,
   })
 
   it("says where the issue is when Forgejo created it under its repository's new name", () => {

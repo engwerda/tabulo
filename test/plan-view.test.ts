@@ -843,6 +843,8 @@ describe("a drop beside an issue that no read lists any more", () => {
       cards,
       failedRepos: [],
       closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: null,
+      sprintSince: null,
     })
     const move = madeMove(
       {
@@ -1397,6 +1399,8 @@ describe("sprints on the Plan page", () => {
       cards: read.items.filter((each) => each.number !== 7 && each.number !== 4),
       failedRepos: [],
       closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: null,
+      sprintSince: null,
     }
 
     const views = project(

@@ -271,6 +271,8 @@ const boardOf = (cards: ReadonlyArray<BoardCard>): Board => ({
   cards,
   failedRepos: [],
   closedSince: "2026-10-24T09:00:00.000Z",
+  sprint: null,
+  sprintSince: null,
 })
 
 const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
@@ -471,7 +473,7 @@ describe("a confirmed card move or new issue", () => {
           queryClient.getQueryData<Board>(boardQueryKey("acme", "k3x9q2m7"))?.cards ?? [],
           "todo",
         ).map((card) => card.number)
-        return Promise.resolve({ card: issue(9, "a0F"), orderSaved: true })
+        return Promise.resolve({ card: issue(9, "a0F"), orderSaved: true, planSaved: true })
       }),
     ).mutate(
       madeCreate(
@@ -620,6 +622,7 @@ describe("a move that Forgejo applied only in part", () => {
         return Promise.resolve({
           card: inColumn(issue(90, "a0"), request.column),
           orderSaved: true,
+          planSaved: true,
         })
       }),
     ).mutate(

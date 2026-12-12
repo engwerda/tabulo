@@ -11,13 +11,11 @@ import {
   answersAs,
   boardRepos,
   cardKey,
-  type OpenedBoard,
   openBoard,
   parseName,
   parsePlace,
   planIssueOf,
   plannedCards,
-  readBoardRecord,
   readShownIssue,
   refuseArchived,
   requireMember,
@@ -28,7 +26,7 @@ import {
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
 import type { BoardId } from "./board-store.ts"
-import { boardTakes, openBoardToWrite, plannedEnd } from "./board-write.ts"
+import { boardTakes, openBoardToWrite, plannedEnd, sprintTakes } from "./board-write.ts"
 import {
   BoardRequestInvalid,
   ForgejoNotFound,
@@ -248,34 +246,6 @@ const sprintListedSince = (org: string, sprint: SprintRecord) =>
         PlanStore.use((store) => store.openSprints(org, sprint.board)),
         (open) => sprintWindowStart(open.find((each) => each.state === "active")),
       )
-
-/**
- * Refuses a placement into `sprint` of an issue of `repo` when the sprint's board does not list
- * the repository, compared by name without regard to case: the board the placement names, or
- * another board of the organization, whose repositories `loadBoard` would derive alike. The
- * unchanged default board lists the organization's repositories as the user reads them.
- */
-const sprintTakes = (
-  token: AccessToken,
-  org: string,
-  opened: OpenedBoard,
-  sprint: SprintRecord,
-  repo: string,
-) =>
-  Effect.gen(function* () {
-    const repos =
-      sprint.board === opened.board.id
-        ? opened.board.repos
-        : yield* readBoardRecord(token, org, sprint.board).pipe(
-            Effect.map(({ board }) => board.repos),
-            Effect.catchTag("BoardNotFound", () => Effect.succeed([])),
-          )
-    if (!repos.includes(repo.toLowerCase())) {
-      return yield* new BoardRequestInvalid({
-        message: `${sprint.name} takes only issues of its board's repositories, which leave out ${repo}`,
-      })
-    }
-  })
 
 /**
  * Puts an open issue in the backlog or a planned or active sprint (`toSprint`), at a place in the
