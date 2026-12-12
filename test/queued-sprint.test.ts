@@ -11,7 +11,7 @@ import {
   sprintLists,
   unconfirmedAdd,
 } from "../src/client/plan/plan-view.ts"
-import type { Plan, Sprint } from "../src/shared/api.ts"
+import type { Plan, SavedBoard, Sprint } from "../src/shared/api.ts"
 import { MAX_NAMED_REPOS } from "../src/worker/sprints.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import type { FakeOrg } from "./fake-forgejo.ts"
@@ -1025,7 +1025,7 @@ describe("a placement's turn after a write whose outcome the client does not kno
     })
   })
 
-  it("reads the plan again before the next write once a placement's answer was lost", async () => {
+  it("reads the plan again before the next write once a placement's answer was lost, and the cached board, which no page shows, since it lists the issue", async () => {
     const { client, sprint, requests } = await setUp()
     client.place("default", {
       key: "acme/api#2",
@@ -1035,7 +1035,11 @@ describe("a placement's turn after a write whose outcome the client does not kno
     const asked = requests.length
 
     expect(await client.lose()).toMatchObject({ status: "rejected", reason: { status: 502 } })
-    expect(requests.slice(asked)).toEqual(["POST /api/plan/place", "GET /api/plan"])
+    expect(requests.slice(asked)).toEqual([
+      "POST /api/plan/place",
+      "GET /api/board",
+      "GET /api/plan",
+    ])
     expect(listsOf(client.views().plans.get("default"))).toEqual({
       sprints: [["Sprint 1", ["api#2"]]],
       backlog: ["api#1", "api#3"],
@@ -1541,5 +1545,33 @@ describe("a placement after the member's saved deletion of its issue's sprint, w
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a.id, 1), stay(null, 2)] })
     expect(client.notice(onward)).toBeUndefined()
+  })
+
+  it("reads again a cached plan no page shows that has an issue its answer leaves out", async () => {
+    const { post, forgejo, cookies, a } = await sprintOfRepos(MAX_NAMED_REPOS + 2)
+    const left = `repo${MAX_NAMED_REPOS + 1}`
+    const key = `acme/${left}#1`
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    // The default board no longer reads the issue's repository; only the side board does.
+    const { version } = (await client.fetchBoard("default")).board
+    const repos = Array.from({ length: 20 }, (_, index) => `repo${index}`)
+    const settings = { name: "Board", columns: [], hidden: [], dropUnreadable: false }
+    const update = { org: "acme", board: "default", version, ...settings, repos }
+    expect((await post("/api/boards/update", update)).status).toBe(200)
+    const side = await post("/api/boards", { org: "acme", name: "Side", repos: [left] })
+    const sideId = ((await side.json()) as { board: SavedBoard }).board.id
+    // Ada read the side board's plan, which stays cached with no page showing it.
+    await client.readPlan(sideId)
+    await client.readPlan("default")
+    client.changeSprint("default", a.id, "SprintDelete")
+
+    const deleted = returned(await client.step())
+
+    expect(deleted).not.toContain(key)
+    const cached = client.queryClient.getQueryData<Plan>(planQueryKey("acme", sideId))
+    expect(cached?.items.find((item) => item.key === key)?.plan).toMatchObject({
+      sprint: null,
+      listChanges: 2,
+    })
   })
 })

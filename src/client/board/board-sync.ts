@@ -518,14 +518,22 @@ export type BoardReads = {
 }
 
 /**
- * Reads again the organization's cached boards and plans that a page shows or that a write on its
- * way was made on, a sprint write's plan among them, and stores the answers: what the member sees,
- * and what the writes on their way show over. Every other board and plan reads itself again when a
- * page shows it, once no write is pending. The reads go past the query cache, so a write that
- * starts meanwhile, which stops the organization's reads, does not stop these. A read that fails
- * leaves its board or plan as it was.
+ * Reads again the organization's cached boards and plans that a page shows, that a write on its
+ * way was made on, a sprint write's plan among them, or that list an issue the write that ended may
+ * have changed (`changed`), shown or not, and stores the answers: what the member sees, what the
+ * writes on their way show over, and every read a later write may build on, since a page that shows
+ * a cached read shows it before its own read lands. Every other board and plan reads itself again
+ * when a page shows it, once no write is pending. It reads at most every cached read of the
+ * organization, two for each of its boards (`MAX_BOARDS`). The reads go past the query cache, so a
+ * write that starts meanwhile, which stops the organization's reads, does not stop these. A read
+ * that fails leaves its board or plan as it was.
  */
-const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardReads) => {
+const readBoardsAgain = (
+  queryClient: QueryClient,
+  org: string,
+  reads: BoardReads,
+  changed: (card: BoardCard) => boolean,
+) => {
   readAgainInFlight(queryClient, org)
   const { pending, changing } = orgQueue(queryClient, org)
   const madeOn = new Set(
@@ -545,17 +553,20 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
     ].map(hashKey),
   )
   const cache = queryClient.getQueryCache()
-  const needed = (query: Query) => query.getObserversCount() > 0 || madeOn.has(query.queryHash)
+  const needed = (query: Query, cards: ReadonlyArray<BoardCard>) =>
+    query.getObserversCount() > 0 || madeOn.has(query.queryHash) || cards.some(changed)
   const reading = [
     ...cache.findAll(everyBoardOnly(org)).map((query) => ({
       query,
+      cards: (query.state.data as Board | undefined)?.cards ?? [],
       read: () => reads.board(org, String(query.queryKey.at(-1))),
     })),
     ...cache.findAll({ queryKey: everyPlanQueryKey(org) }).map((query) => ({
       query,
+      cards: (query.state.data as Plan | undefined)?.items ?? [],
       read: () => reads.plan(org, String(query.queryKey.at(-1))),
     })),
-  ].filter(({ query }) => needed(query))
+  ].filter(({ query, cards }) => needed(query, cards))
   return Promise.allSettled(
     reading.map(async ({ query, read }) => queryClient.setQueryData(query.queryKey, await read())),
   )
@@ -564,23 +575,31 @@ const readBoardsAgain = (queryClient: QueryClient, org: string, reads: BoardRead
 /**
  * Sends a placement, estimate, or sprint write with `send`. When it fails in a way that does not
  * say the server did not save it (`failedRequestAs`), as offline or on an error of 500 and above,
- * the server may have saved it, so the boards and plans are read again (`readBoardsAgain`) before
- * the write queued behind it starts, and the pages show what the server has. A read that fails
- * leaves its board or plan as it was, and the queue goes on.
+ * the server may have saved it, so the boards and plans are read again (`readBoardsAgain`), those
+ * that list an issue it may have changed (`changed`) among them, before the write queued behind it
+ * starts, and the pages show what the server has. A read that fails leaves its board or plan as it
+ * was, and the queue goes on.
  */
 const readAgainUnlessNotSaved = async <A>(
   queryClient: QueryClient,
   org: string,
   reads: BoardReads,
+  changed: (card: BoardCard) => boolean,
   send: () => Promise<A>,
 ) => {
   try {
     return await send()
   } catch (error) {
-    if (failedRequestAs(error) === "unknown") await readBoardsAgain(queryClient, org, reads)
+    if (failedRequestAs(error) === "unknown") {
+      await readBoardsAgain(queryClient, org, reads, changed)
+    }
     throw error
   }
 }
+
+/** Whether `card` is in the sprint `deleted` deletes, which may return it to the backlog. */
+const inDeleted = (deleted: SprintDelete) => (card: BoardCard) =>
+  card.plan?.sprint === deleted.sprint
 
 /**
  * What every card move of the organization shares, wherever it is made: it waits for the writes
@@ -610,8 +629,9 @@ export const moveWrites = (
     try {
       return { ...(await sendTo(queryClient, write, () => send(request))), request }
     } catch (error) {
+      // Forgejo changed the issue under the name the move sent.
       if (error instanceof RequestFailed && error.code === "move_partly_applied") {
-        await readBoardsAgain(queryClient, org, reads)
+        await readBoardsAgain(queryClient, org, reads, (card) => card.key === write.cardMove.key)
       }
       throw error
     }
@@ -647,8 +667,12 @@ export const placeWrites = (
     const queue = orgQueue(queryClient, org)
     const refused = refusal(write, queue)
     if (refused !== undefined) throw refused
-    return readAgainUnlessNotSaved(queryClient, org, reads, () =>
-      sendTo(queryClient, write, () => send(sentPlacement(write, queue))),
+    return readAgainUnlessNotSaved(
+      queryClient,
+      org,
+      reads,
+      (card) => sameIssue(card, write.shown),
+      () => sendTo(queryClient, write, () => send(sentPlacement(write, queue))),
     )
   },
 })
@@ -671,7 +695,13 @@ export const pointsWrites = (
   scope: placeScope(org),
   ...KEPT_WRITES,
   mutationFn: (write: PointsWrite) =>
-    readAgainUnlessNotSaved(queryClient, org, reads, () => send(sentEstimate(write))),
+    readAgainUnlessNotSaved(
+      queryClient,
+      org,
+      reads,
+      (card) => sameIssue(card, write),
+      () => send(sentEstimate(write)),
+    ),
 })
 
 /**
@@ -736,8 +766,7 @@ const leftOut = (
   ]
   return cards.some(
     (card) =>
-      card.plan?.sprint === deleted.sprint &&
-      !answer.returned.some((returned) => sameIssue(returned, card)),
+      inDeleted(deleted)(card) && !answer.returned.some((returned) => sameIssue(returned, card)),
   )
 }
 
@@ -763,11 +792,14 @@ export const sprintWrites = (
   scope: placeScope(org),
   ...KEPT_WRITES,
   mutationFn: async (write: SprintWrite) => {
-    const answer = await readAgainUnlessNotSaved(queryClient, org, reads, () =>
+    // A deletion may have returned its sprint's issues to the backlog; no other sprint write moves
+    // an issue.
+    const changed = isSprintDelete(write) ? inDeleted(write) : () => false
+    const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, () =>
       sendTo(queryClient, write, () => sendSprint(write, sends)),
     )
     if (isSprintDelete(write) && leftOut(queryClient, org, write, answer as SprintDeleted)) {
-      await readBoardsAgain(queryClient, org, reads)
+      await readBoardsAgain(queryClient, org, reads, changed)
     }
     return answer
   },

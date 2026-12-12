@@ -592,6 +592,10 @@ const LOST_SEEDS = [
   // settings of its board hid, so the page showed it nowhere; the server, under newer settings
   // someone saved, took it and ranked that issue below the drop (`movedUnderOtherSettings`).
   234298319,
+  // A placement whose answer was lost moves an issue that a cached plan no page shows lists as New,
+  // and someone else then takes its repository off the board it was made on: the plan no page
+  // shows is read again after the lost answer, since it lists the issue (`readBoardsAgain`).
+  985386857,
 ]
 
 /**

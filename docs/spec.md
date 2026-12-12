@@ -298,8 +298,9 @@ the board.
     an earlier move of the same card is on its way starts where the earlier move puts the card; when
     the earlier move is not saved, the later one is not sent, and one notice says why and offers
     Retry of the later move, unless Forgejo applied the earlier move in part. When Forgejo applied a
-    move only in part, the board reads again every board and plan that a page shows or that a write
-    on its way was made on, before it sends the next write. A move placed beside a card that moved
+    move only in part, the board reads again every board and plan that a page shows, that a write
+    on its way was made on, or that the client keeps a read of that lists the card, before it sends
+    the next write. A move placed beside a card that moved
     since the board read it, by someone else or after the member's own earlier write failed, changes
     nothing: a notice says the board changed before it was saved, and the board reads itself again.
     A write the server refuses is not sent again, and the writes made after it still go. Retry sends
@@ -780,7 +781,8 @@ write's notice offers Retry. Any other failure, offline or with an answer of 500
 own among them, says nothing of whether the write was saved, and it may have been: sent again, an
 add would make a second sprint, and a save or start could undo another member's change since. Before
 the next write goes, the page then reads again every board and plan that it shows or that a write on
-its way was made on, so it shows what the server has; when that read fails, the board or plan stays
+its way was made on, and for a deletion every one the client keeps a read of that has an issue in
+the sprint, so it shows what the server has; when that read fails, the board or plan stays
 as it was and the next write goes all the same. A save or start that failed so says the page could
 not confirm it, unless the read before the next write already shows it saved: the sprint active, or
 with the save's name and days at a later version, when the page says nothing. The notice goes away
@@ -811,8 +813,9 @@ it does not name: one that joined the sprint meanwhile, or that the member could
 an issue in the sprint that the answer does not name, the placement names both the sprint and the
 backlog one list change on. Once such a deletion ends, when a cached board or plan has an issue in
 the sprint that the answer does not name, the client reads again before the next write every board
-and plan a page shows or a write on its way was made on, so a placement made after it goes from
-where the issue is. One the server refused below 500
+and plan a page shows, a write on its way was made on, or the client keeps a read of that has an
+issue in the sprint, shown or not, so a placement made after it goes from where the issue is, also
+on a plan the member opens next, which shows its kept read until its own read lands. One the server refused below 500
 changed nothing, and so did a deletion Tabulo refused with 404 `sprint_not_found` because someone
 else deleted the sprint first, whose deletion then returned the issues. Any other failure, offline,
 through a gateway's error, or with an error of 500 and above, Tabulo's own among them, since a
@@ -830,7 +833,9 @@ server takes the placement, since either may have put it there. A placement name
 those with the most list changes, and a placement after it takes it to have moved the issue only
 from those. A Retry sends the request that failed again, from the lists it named. A placement whose
 failure says nothing of whether it was saved reads the boards and plans again before the next write,
-as a sprint write does. The page shows a placement only while it has the issue in a list the
+as a sprint write does, and so does an estimate: also each the client keeps a read of that lists its
+issue, shown or not, since a plan the member opens next shows its kept read until its own lands. The
+page shows a placement only while it has the issue in a list the
 placement names and no issue around the drop in another list. For that it takes a placement of the
 member's still on its way as saved where the page shows it, and as one that may have been saved
 where it does not, since a read may already have it saved. The server checks only that those issues

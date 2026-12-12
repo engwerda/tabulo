@@ -254,6 +254,67 @@ describe("the last of three placements of an issue made at once", () => {
   })
 })
 
+describe("a cached plan no page shows after a placement whose answer was lost", () => {
+  it("is read again, so a drag there once the page shows it goes from where the server has the issue", async () => {
+    const { post, cookies, forgejo } = await session()
+    const make = async (name: string) =>
+      (
+        (await (await post("/api/boards", { org: "acme", name, repos: ["api"] })).json()) as {
+          board: SavedBoard
+        }
+      ).board
+    const x = await make("X")
+    const y = await make("Y")
+    const s = await addSprint(post, { name: "S", board: x.id })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const onX = { kind: "plan", board: x.id } as const
+    const onY = { kind: "plan", board: y.id } as const
+    // Ada read Y's plan, which stays cached once she leaves it.
+    await client.open(onY)
+    await client.land(onY)
+    client.close(onY)
+    await client.open(onX)
+    await client.land(onX)
+    const shownOn = (board: string) =>
+      client
+        .views()
+        .plans.get(board)
+        ?.items.find((item) => item.key === "acme/api#1")?.plan ?? null
+    expect(shownOn(y.id)).toBeNull()
+    // On X's plan she adds the New api#1 to S; the server saves it and a gateway loses the answer.
+    client.place(x.id, { key: "acme/api#1", toSprint: s.id, target: BOTTOM })
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.land(onX)
+    // Grace takes api off X, so X's next read no longer lists api#1.
+    const settings = { name: "X", version: x.version, columns: [], hidden: [] }
+    const off = { org: "acme", board: x.id, ...settings, repos: ["web"], dropUnreadable: false }
+    expect((await post("/api/boards/update", off, cookies.grace)).status).toBe(200)
+    await client.refresh(onX)
+    await client.land(onX)
+    client.close(onX)
+    expect(client.waiting()).toEqual([])
+    expect(shownOn(y.id)).toMatchObject({ sprint: s.id, listChanges: 1 })
+
+    // Ada opens Y, which shows its cached plan, and drags api#1 to its backlog before Y's read lands.
+    await client.open(onY)
+    const onward = client.place(y.id, {
+      key: "acme/api#1",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
+    const result = await client.step()
+    await client.land(onY)
+    client.close(onY)
+
+    expect(onward.from).toEqual([stay(s.id, 1)])
+    expect(result).toMatchObject({ status: "fulfilled" })
+    const server = await client.fetchPlan(y.id)
+    expect(server.items.find((item) => item.key === "acme/api#1")?.plan).toMatchObject({
+      sprint: null,
+    })
+  })
+})
+
 describe("a placement's notice once the member places its issue again", () => {
   it("goes with its Retry as the member makes the new placement, before it is sent", async () => {
     const { post, cookies, forgejo } = await session()
