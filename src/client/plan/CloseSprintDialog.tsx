@@ -69,10 +69,11 @@ export const CloseSprintDialog = ({
   const overflow = into !== undefined && rolloverMayOverflow(into, closing)
   // Where the dialog last showed unfinished issues going, which it names once that choice is gone.
   const shownInto = useRef(intoName)
-  const [movedOn, setMovedOn] = useState<string | null>(null)
+  // The choice that left, named with where the issues go now, as the page names it now.
+  const [goneChoice, setGoneChoice] = useState<string | null>(null)
   useEffect(() => {
     if (rollover !== chosen) {
-      setMovedOn(rolloverFallbackNote(shownInto.current, intoName))
+      setGoneChoice(shownInto.current)
       setChosen(rollover)
       const element = dialog.current
       if (element !== null && !element.contains(document.activeElement)) {
@@ -129,7 +130,7 @@ export const CloseSprintDialog = ({
                         checked={checked}
                         onChange={() => {
                           setChosen(value)
-                          setMovedOn(null)
+                          setGoneChoice(null)
                         }}
                         className="size-4 shrink-0 accent-indigo-600"
                       />
@@ -155,9 +156,9 @@ export const CloseSprintDialog = ({
             </p>
           )}
           <div aria-live="polite">
-            {movedOn !== null && (
+            {goneChoice !== null && (
               <p className="mt-3 rounded-lg bg-indigo-50/70 px-3 py-2 text-xs text-pretty text-indigo-900 dark:bg-indigo-500/10 dark:text-indigo-200">
-                {movedOn}
+                {rolloverFallbackNote(goneChoice, intoName)}
               </p>
             )}
           </div>
