@@ -629,6 +629,9 @@ const CLOSE_SEEDS = [
   // Someone else moves an issue, and the close's answer brings its plan while a new issue waits
   // that the server ranks next to it in the organization's one order, on another board.
   198425782,
+  // Someone else moves an issue to another sprint; the member's close of the sprint the pages show
+  // it in reads the boards again, which brings it, and a move on its way beside it is refused.
+  336004811,
 ]
 
 /**
@@ -731,6 +734,7 @@ type EventKind =
   | "list unknown"
   | "foreign list"
   | "held answer"
+  | "read after close"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -2123,6 +2127,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * changes nothing.
    */
   const sprintTurn = async (write: SprintWrite, how: Ending) => {
+    const landedBefore = readsLanded()
+    const factsBefore = heldFacts()
     const settled = await endAs(how)
     const outcome =
       settled.status === "fulfilled"
@@ -2153,7 +2159,30 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
           )
         : []
     if (!judged || unknown) return { settled, except: null }
-    return { settled, except: new Set<string>(), brought }
+    // A saved close whose answer leaves out an issue a cache has in its sprint reads the boards and
+    // plans again (`leftOut`), so, as any read does (`brought` in `happen`), it may bring what
+    // someone else changed besides the issues its answer brought; every write on its way then
+    // shows where the server will put it.
+    const factsNow = heldFacts()
+    const readBrought =
+      readsLanded() !== landedBefore &&
+      [...foreign].some(
+        (key) =>
+          !brought.includes(key) &&
+          JSON.stringify([...(factsBefore.get(key) ?? [])].sort()) !==
+            JSON.stringify([...(factsNow.get(key) ?? [])].sort()),
+      )
+    if (readBrought) count("read after close")
+    const except = readBrought ? new Set(queuedWrites().map(writtenKey)) : new Set<string>()
+    return { settled, except, brought }
+  }
+
+  /** When each cached board and plan read landed, which changes only when one is read again. */
+  const readsLanded = () => {
+    const reads = orgReads(client.queryClient, "acme")
+    return JSON.stringify(
+      [...reads.boards, ...reads.plans].map(([id, read]) => [id, read.landedAt ?? read.readAt]),
+    )
   }
 
   /**
@@ -3832,6 +3861,7 @@ describe("the projection of an organization's writes on their way", () => {
       "list unknown",
       "foreign list",
       "held answer",
+      "read after close",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   }, 320_000)
