@@ -22,6 +22,7 @@ import {
   COMMON_POINTS,
   closeFinishedNote,
   closePreview,
+  closeUnfinishedNote,
   dayRange,
   daysLeft,
   daysLeftLabel,
@@ -1494,6 +1495,19 @@ describe("sprints on the Plan page", () => {
       expect(note(2, 5, unlisted)).toBe(
         "2 issues listed here are finished, for 5 points. The close counts the issues the plan leaves out as Forgejo has them, so History may show more.",
       )
+    }
+  })
+
+  it("counts a close's open issues only when the plan lists every issue of the sprint, and otherwise those it lists", () => {
+    const note = (unfinished: number, unlisted: number | null) =>
+      closeUnfinishedNote({ finished: 0, points: 0, unfinished, unlisted }, "Sprint 2")
+    expect(note(0, 0)).toBe("No open issue is left in it.")
+    expect(note(1, 0)).toBe("1 issue still open moves to Sprint 2, in its place.")
+    expect(note(2, 0)).toBe("2 issues still open move to Sprint 2, in their order.")
+    for (const unlisted of [1, null]) {
+      expect(note(0, unlisted)).toBe("No open issue is listed here.")
+      expect(note(1, unlisted)).toBe("1 listed open issue moves to Sprint 2, in its place.")
+      expect(note(2, unlisted)).toBe("2 listed open issues move to Sprint 2, in their order.")
     }
   })
 

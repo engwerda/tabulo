@@ -1,6 +1,13 @@
 import { env } from "cloudflare:workers"
 import { generateNKeysBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
+import {
+  closeFinishedNote,
+  closePreview,
+  closeUnfinishedNote,
+  planLists,
+  sprintLists,
+} from "../src/client/plan/plan-view.ts"
 import type { BoardSprintList, CloseSprintResult, Plan, Sprint } from "../src/shared/api.ts"
 import { MAX_SPRINT_HISTORY } from "../src/shared/api.ts"
 import { PAGE_BUDGET } from "../src/worker/forgejo/client.ts"
@@ -211,6 +218,35 @@ describe("POST /api/sprints/close", () => {
     expect(text).not.toContain("secret")
     expect(text).not.toContain(`"repoId":${PLAN_REPO_IDS.secret},`)
     expect(await row()).toEqual({ sprint_id: next.id })
+  })
+
+  it("says the plan lists no open issue of a sprint whose only issue the closer cannot read, which rolls over", async () => {
+    const { get, post, cookies } = await session()
+    const sprint = await addSprint(post, { name: "Current" })
+    const next = await addSprint(post, {
+      name: "Next",
+      startsOn: "2026-12-15",
+      endsOn: "2026-12-28",
+    })
+    // ada places acme/secret#4, which grace cannot read, alone in Current.
+    await place(post, "secret", 4, sprint.id)
+    const active = await started(post, sprint)
+    const graceReads = async () =>
+      planLists(await plan(await get("/api/plan?org=acme", cookies.grace)))
+
+    const shown = (await graceReads()).active
+    if (shown === null) throw new Error("Current is active")
+    const preview = closePreview(shown)
+    expect(preview).toEqual({ finished: 0, points: 0, unfinished: 0, unlisted: 1 })
+    expect(closeUnfinishedNote(preview, "Next")).toBe("No open issue is listed here.")
+    expect(closeFinishedNote(preview)).toBe(
+      "No issue listed here is finished. The close counts the issues the plan leaves out as Forgejo has them, so History may show more.",
+    )
+
+    const answer = await closed(await close(post, active, next.id, cookies.grace))
+    expect(answer).toMatchObject({ rolledOver: 1, kept: 0, moved: [] })
+    const after = sprintLists(await graceReads()).find((list) => list.sprint.id === next.id)
+    expect(after).toMatchObject({ items: [], unlisted: 1 })
   })
 
   it("keeps the closed sprint's totals when a finished issue reopens, joins another sprint, and gets new points", async () => {

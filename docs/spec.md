@@ -793,7 +793,8 @@ it after a confirmation, focused on Keep it open, that says how many of its list
 has closed and their points, which count in History, and how many open ones move on, and asks where.
 When the plan leaves out an issue of the sprint, as one closed before the plan's window, or cannot
 count those it leaves out, the confirmation promises no totals: it says what the issues listed
-finished, and that the close counts the rest as Forgejo has them, so History may show more. It asks:
+finished and how many listed open issues move on, and that the close counts the rest as Forgejo has
+them, so History may show more. It asks:
 to a planned sprint of the board, the next one by default, each with its days, after its place among
 those that share its name and days, as a menu says it, or to the backlog, in their place. A board
 without a planned sprint sends them to the backlog and says so. When someone deletes or starts the

@@ -1245,6 +1245,28 @@ export const closeFinishedNote = ({
 }
 
 /**
+ * What a close's confirmation says of the sprint's open issues (`closePreview`), which move to
+ * `into`: how many it holds only when the plan lists every issue of the sprint; otherwise how many
+ * the plan lists, since one it leaves out moves too unless finished, which the dialog says apart.
+ */
+export const closeUnfinishedNote = (
+  { unfinished, unlisted }: ReturnType<typeof closePreview>,
+  into: string,
+) => {
+  const every = unlisted === 0
+  if (unfinished === 0) {
+    return every ? "No open issue is left in it." : "No open issue is listed here."
+  }
+  const one = unfinished === 1
+  const open = every
+    ? `${issueCount(unfinished)} still open`
+    : one
+      ? "1 listed open issue"
+      : `${unfinished} listed open issues`
+  return `${open} ${one ? "moves" : "move"} to ${into}, in ${one ? "its place" : "their order"}.`
+}
+
+/**
  * The list a close's unfinished issues go to, as the close dialog shows and sends it, of the board's
  * planned sprints as the page shows them now (`targets`, next first): `chosen`, what the member
  * picked or the dialog first offered, while it is the backlog (null) or still one of them;

@@ -4,6 +4,7 @@ import { buttonClass } from "../ui/primitives.tsx"
 import {
   closeFinishedNote,
   closePreview,
+  closeUnfinishedNote,
   dayRange,
   isNewSprint,
   rolloverChoice,
@@ -54,7 +55,7 @@ export const CloseSprintDialog = ({
   )
   const { sprint } = closing
   const preview = closePreview(closing)
-  const { unfinished, unlisted } = preview
+  const { unlisted } = preview
   const into = targets.find((list) => list.sprint.id === rollover)
   const intoHint = into === undefined ? undefined : hints.get(into.sprint.id)
   const intoName =
@@ -82,9 +83,7 @@ export const CloseSprintDialog = ({
           <div id={`${id}-detail`} className="mt-1.5 grid gap-1 text-sm text-pretty">
             <p className="text-zinc-600 dark:text-zinc-400">{closeFinishedNote(preview)}</p>
             <p className="text-zinc-600 dark:text-zinc-400">
-              {unfinished === 0
-                ? "No open issue is left in it."
-                : `${issues(unfinished)} still open ${unfinished === 1 ? "moves" : "move"} to ${intoName}, in ${unfinished === 1 ? "its place" : "their order"}.`}
+              {closeUnfinishedNote(preview, intoName)}
             </p>
           </div>
           {targets.length > 0 ? (
