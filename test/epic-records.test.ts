@@ -303,6 +303,74 @@ describe("POST /api/epics", () => {
   })
 })
 
+describe("an epic's title", () => {
+  // Cutting the string splits its last character, which leaves a lone surrogate.
+  const splitPair = `${"A".repeat(254)}🚀`.slice(0, 255)
+
+  it.each([
+    ["a lone surrogate at the limit", splitPair],
+    ["a lone low surrogate", "A\udc00B"],
+    ["a NUL first", "\u0000B"],
+    ["a NUL inside", "A\u0000B"],
+    ["256 emoji", "🚀".repeat(256)],
+  ])("answers 400 to %s on both routes, and changes nothing", async (_, title) => {
+    const { post } = await epics()
+    const epic = await addEpic(post)
+    const before = await epicRows()
+
+    const created = await post("/api/epics", { org: "acme", title })
+    const updated = await post("/api/epics/update", {
+      org: "acme",
+      epic: epic.id,
+      version: 1,
+      title,
+      state: "open",
+    })
+
+    expect(created.status).toBe(400)
+    expect(updated.status).toBe(400)
+    expect(await epicRows()).toEqual(before)
+  })
+
+  it.each([
+    ["255 characters, the last an emoji", `${"A".repeat(254)}🚀`],
+    ["255 emoji", "🚀".repeat(255)],
+    ["a tab inside", "Check\tout"],
+  ])(
+    "takes %s on both routes, answers it unchanged, and closes the epic with it",
+    async (_, title) => {
+      const { get, post } = await epics()
+      const created = await addEpic(post, title)
+      const other = await addEpic(post, "Checkout")
+      const renamed = await epicOf(
+        await post("/api/epics/update", {
+          org: "acme",
+          epic: other.id,
+          version: 1,
+          title,
+          state: "open",
+        }),
+      )
+      const listed = ((await (await get("/api/epics/open?org=acme")).json()) as OpenEpics).epics
+
+      expect([created.title, renamed.title, ...listed.map((epic) => epic.title)]).toEqual(
+        Array(4).fill(title),
+      )
+      for (const epic of listed) {
+        const version = epic.id === created.id ? 1 : 2
+        const closed = await post("/api/epics/update", {
+          org: "acme",
+          epic: epic.id,
+          version,
+          title: epic.title,
+          state: "closed",
+        })
+        expect(await epicOf(closed)).toEqual({ ...epic, state: "closed", version: version + 1 })
+      }
+    },
+  )
+})
+
 describe("GET /api/epics/open", () => {
   it("lists the open epics by title to anyone who can see the organization", async () => {
     const { get, post, cookies } = await epics()

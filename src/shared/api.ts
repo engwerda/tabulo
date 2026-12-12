@@ -606,13 +606,24 @@ export type CloseSprintResult = typeof CloseSprintResult.Type
 export const MAX_OPEN_EPICS = 100
 /** The most issues an epic holds. */
 export const MAX_EPIC_ISSUES = 200
-/** The longest title an epic has. */
+/** The longest title an epic has, in characters (code points), as D1's `length()` counts them. */
 export const MAX_EPIC_TITLE = 255
 
+/**
+ * A title D1 stores and answers unchanged: well-formed, since D1 replaces a lone surrogate, and
+ * without NUL, at which SQLite's `length()` stops counting.
+ */
 const EpicTitle = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isNonEmpty(),
-  Schema.isMaxLength(MAX_EPIC_TITLE),
+  Schema.makeFilter((title: string) =>
+    /[\0\p{Cs}]/u.test(title) ? "Expected a title without NUL or a lone surrogate" : undefined,
+  ),
+  Schema.makeFilter(
+    (title: string) =>
+      [...title].length <= MAX_EPIC_TITLE ||
+      `Expected a title of at most ${MAX_EPIC_TITLE} characters`,
+  ),
 )
 
 /** An organization's open epics, by title, for pickers. */

@@ -322,13 +322,14 @@ does not list `repo`."
 
 > ### Epics
 >
-> An epic is a Tabulo record of one organization: a title of 1 to 255 characters, open or closed,
-> and its issues. An issue belongs to at most one epic, an epic holds at most 200 issues, and an
-> organization has at most 100 open epics. An epic is not an issue, so epics do not nest. An epic
-> imported from a labeled issue names that issue, which describes it; only the import sets this
-> link. That issue is not one of its issues unless it is added, and an issue describes at most one
-> epic. An epic's title belongs to the organization: everyone who can see the organization reads
-> it, also when it was copied from an issue they cannot read.
+> An epic is a Tabulo record of one organization: a title of 1 to 255 characters, with no space at
+> either end and no NUL character, open or closed, and its issues. An issue belongs to at most one
+> epic, an epic holds at most 200 issues, and an organization has at most 100 open epics. An epic is
+> not an issue, so epics do not nest. An epic imported from a labeled issue names that issue, which
+> describes it; only the import sets this link. That issue is not one of its issues unless it is
+> added, and an issue describes at most one epic. An epic's title belongs to the organization:
+> everyone who can see the organization reads it, also when it was copied from an issue they cannot
+> read.
 >
 > - **Membership.** Only members of the organization add epics, change them, or change their
 >   issues. Adding an issue to an epic moves it out of any other. A closed epic takes no issues.
@@ -961,10 +962,12 @@ const SprintName = Schema.String.check(
   Schema.isNonEmpty(),
   Schema.isMaxLength(MAX_SPRINT_NAME),
 )
+/** What D1 stores and answers unchanged, counted in code points as `length()` counts them. */
 const EpicTitle = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isNonEmpty(),
-  Schema.isMaxLength(MAX_EPIC_TITLE),
+  Schema.makeFilter((title: string) => !/[\0\p{Cs}]/u.test(title)),
+  Schema.makeFilter((title: string) => [...title].length <= MAX_EPIC_TITLE),
 )
 const PlanId = Schema.Int.check(Schema.isGreaterThan(0))
 /** The version the client loaded; another answers 409 and changes nothing. */
