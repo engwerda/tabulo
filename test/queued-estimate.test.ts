@@ -14,7 +14,7 @@ import { identityKey, type Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, review } from "./fixtures.ts"
-import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
+import { type Call, defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
 import { deferred, type OrgClient, orgClient } from "./org-client.ts"
 import {
   addSprint,
@@ -39,14 +39,19 @@ beforeEach(async () => {
 
 /**
  * A member of acme whose default board shows acme/api, with issues 1 to 4 in Todo. `planned`
- * get plans in this order, one directly after another; the rest are New.
+ * get plans in this order, one directly after another; the rest are New. The client's requests go
+ * through `through`.
  */
-const session = async (planned: ReadonlyArray<number>) => {
+const session = async (
+  planned: ReadonlyArray<number>,
+  through: (call: Call) => Call = (call) => call,
+) => {
   const forgejo = createFakeForgejo({
     orgs: [acme([boardRepo("api", { issues: [1, 2, 3, 4].map((n) => boardIssue("api", n)) })])],
   })
-  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-  const cookie = await signIn(call, forgejo)
+  const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+  const call = through(worker)
+  const cookie = await signIn(worker, forgejo)
   await defaultBoardRepos(call, "acme")(cookie, ["api"])
   for (const number of planned) {
     const response = await postJson(call, cookie, "/api/plan/place", {
@@ -484,13 +489,48 @@ describe("a failed estimate", () => {
 })
 
 describe("the notice and news of an estimate whose answer was lost", () => {
-  it("closes the notice once a read of the plan shows its points, and says it was saved", async () => {
+  it("raises no notice when the plan's read after it, before the notice, shows its points", async () => {
     const client = await session([1])
     const write = client.estimate("default", "acme/api#1", 3)
     expect(await client.lose()).toMatchObject({ status: "rejected" })
     expect(client.lostAnswers.at(-1)?.status).toBe(200)
+
+    expect(pointsOf(client.views().plans.get("default"))).toMatchObject({ "api#1": 3 })
+    expect(client.estimateNotice(write)).toBeUndefined()
+    const news = client.estimateNews().get(identityKey("acme", write))
+    expect(estimateSaid(news, 3)).toBe("3 points saved")
+  })
+
+  it("keeps the notice when the read after it shows the points the member saw, from before it", async () => {
+    const client = await session([1])
+    const first = client.estimate("default", "acme/api#1", 3)
+    await client.step()
+    expect(client.estimateNews().get(identityKey("acme", first))?.outcome).toBe("saved")
+    // The member sets 3 points again, which a gateway answers before the server.
+    const write = client.estimate("default", "acme/api#1", 3)
+    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+
+    expect(pointsOf(client.views().plans.get("default"))).toMatchObject({ "api#1": 3 })
+    expect(client.estimateNotice(write)).toBe("unknown")
+  })
+
+  it("closes the notice once a later read of the plan shows its points, and says it was saved", async () => {
+    // The plan's read after the lost answer fails, so the notice goes up.
+    let planReads: "fail" | "answer" = "answer"
+    const failing =
+      (call: Call): Call =>
+      (path, init) =>
+        planReads === "fail" && path.startsWith("/api/plan?")
+          ? Promise.resolve(Response.json({ error: "unavailable" }, { status: 503 }))
+          : call(path, init)
+    const client = await session([1], failing)
+    const write = client.estimate("default", "acme/api#1", 3)
+    planReads = "fail"
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
     expect(client.estimateNotice(write)).toBe("unknown")
     expect(client.estimateNews().get(identityKey("acme", write))?.outcome).toBe("unknown")
+    planReads = "answer"
 
     await client.readPlan("default")
 

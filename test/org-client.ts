@@ -26,6 +26,7 @@ import {
   keepNewestPlans,
   moveWrites,
   orgQueue,
+  orgReads,
   orgViews,
   pendingWrites,
   placeWrites,
@@ -448,7 +449,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       estimateNews.saved(write, pendingWrites(queryClient, org))
     },
     onError: (error: Error, write: PointsWrite) => {
-      const outcome = estimateNews.failed(write, error, pendingWrites(queryClient, org))
+      const reads = [...orgReads(queryClient, org).plans.values()].map(({ data }) => data)
+      const outcome = estimateNews.failed(write, error, pendingWrites(queryClient, org), reads)
       if (outcome !== undefined) estimateNews.shown(write, outcome)
     },
   }

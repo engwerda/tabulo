@@ -683,9 +683,11 @@ it was placed next to. A drop beside an issue that is in another list than the d
 member's placement of that issue there or deletion of its sprint failed, goes all the same, and the
 server refuses it, as below. An estimate
 the server refused says so and that the issue keeps the estimate it had, or stays New. One that
-failed any other way may have been saved: its notice says it could not be confirmed, and "Refreshing
-the plan…" while the plan reads itself again to show the issue's estimate, and it closes once a read
-of a plan shows the issue, by its repository id and number, with those points. Neither offers Retry:
+failed any other way may have been saved, and the plan reads itself again before the page says
+anything: when that read shows the issue, by its repository id and number, with those points and a
+plan written since the member saw it, the estimate was saved, and the page says so. Otherwise its
+notice says it could not be confirmed, and "Refreshing the plan…" while the plan reads itself again,
+and it closes once a read of a plan shows the issue with those points. Neither offers Retry:
 the server refuses a refused estimate again, and one sent again after a save could undo another
 member's estimate since. A failed estimate says nothing while a later estimate of the same issue is
 on its way, and a stored estimate takes back every earlier notice that one failed.
