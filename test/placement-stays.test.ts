@@ -270,27 +270,39 @@ describe("a placement after the member's deletion of the sprint its issue was in
     return { client, onward, a, c }
   }
 
-  for (const graceDeletes of [false, true]) {
-    it(`is refused, and grace's move stays, once grace moved the issue out of the sprint before ada's deletion ${graceDeletes ? "and deleted the sprint first, so ada's deletion answers 404" : "was saved, which then returned no issue"}`, async () => {
-      const { client, onward } = await deletedThenPlaced(true, graceDeletes)
+  it("is refused, and grace's move stays, once grace moved the issue out of the sprint before ada's deletion and deleted the sprint first, so ada's deletion answers 404", async () => {
+    const { client, onward } = await deletedThenPlaced(true, true)
 
-      expect(await client.step()).toMatchObject(
-        graceDeletes
-          ? { status: "rejected", reason: { status: 404, code: "sprint_not_found" } }
-          : { status: "fulfilled", value: { returned: [] } },
-      )
-      await refusedOnce(client)
-      expect(client.notice(onward)).toEqual({
-        tone: "warning",
-        title: "The plan changed before the move could be saved",
-        detail: `Someone else changed the plan meanwhile, so api#2 did not move. ${READS_AGAIN}`,
-      })
-      const plan = await client.fetchPlan("default")
-      expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(
-        stay(null, 2),
-      )
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 404, code: "sprint_not_found" },
     })
-  }
+    await refusedOnce(client)
+    expect(client.notice(onward)).toEqual({
+      tone: "warning",
+      title: "The plan changed before the move could be saved",
+      detail: `Someone else changed the plan meanwhile, so api#2 did not move. ${READS_AGAIN}`,
+    })
+    const plan = await client.fetchPlan("default")
+    expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(stay(null, 2))
+  })
+
+  // By design: the deletion names no issue, yet it may have returned api#2 to the backlog itself,
+  // as it does an issue that joined the sprint after the server read it, so ada's placement names
+  // the backlog one change of list on, where grace's single move left the issue.
+  it("is taken, though grace moved the issue to the backlog before ada's deletion was saved, which then returned no issue", async () => {
+    const { client, onward, a, c } = await deletedThenPlaced(true, false)
+
+    expect(await client.step()).toMatchObject({ status: "fulfilled", value: { returned: [] } })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      from: [stay(a.id, 1), stay(null, 2)],
+      toSprint: c.id,
+    })
+    expect(client.notice(onward)).toBeUndefined()
+    const plan = await client.fetchPlan("default")
+    expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(stay(c.id, 3))
+  })
 
   it("goes from the backlog the deletion's answer returned the issue to, and the server takes it", async () => {
     const { client, c } = await deletedThenPlaced(false, false)

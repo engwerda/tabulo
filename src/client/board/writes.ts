@@ -583,10 +583,13 @@ export const changedNothing = (error: Error) =>
 /**
  * How the member's write `earlier`, a placement or a deletion of a sprint, ended for `issue` as
  * `queue` has it. A saved placement answered the issue's plan, and a saved deletion each issue it
- * returned to the backlog, by its identity (`sameIssue`): one it does not name was no longer in the
- * sprint, so the deletion did not move it. A deletion the server refused because someone else
- * deleted the sprint moved nothing either. A write the client keeps no end of may have been saved,
- * and so may one that failed any other way than `changedNothing` says.
+ * returned to the backlog that the member can read and the server checked within its budget, by
+ * its identity (`sameIssue`). So a saved deletion may have moved an issue it does not name, as one
+ * added to the sprint after the server's reads, one the member could read only since, or one of a
+ * repository past the budget: its end for that issue is unknown, as a deletion's that may have been
+ * saved. A deletion the server refused because someone else deleted the sprint moved nothing. A
+ * write the client keeps no end of may have been saved, and so may one that failed any other way
+ * than `changedNothing` says.
  */
 export const endedAs =
   ({ answers, failed, deletions }: Pick<OrgQueue, "answers" | "failed" | "deletions">) =>
@@ -603,10 +606,7 @@ export const endedAs =
     if (ended === undefined) return UNKNOWN
     if (!(ended instanceof Error)) {
       const returned = ended.returned.find((each) => sameIssue(each, issue))
-      return {
-        _tag: "saved",
-        list: returned && planList(returned.plan),
-      }
+      return returned === undefined ? UNKNOWN : { _tag: "saved", list: planList(returned.plan) }
     }
     return changedNothing(ended) ? NOT_SAVED : UNKNOWN
   }

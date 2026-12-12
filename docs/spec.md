@@ -780,10 +780,16 @@ every list, with the issue's count of list changes there, that the member's own 
 its issue in when its turn comes. It starts from the list and count the newest read had the issue in
 when the member made the placement, and follows the member's own placements of the issue and
 deletions of sprints that were on their way then, by how each ended. The writes go one at a time, so
-each of them has ended by then. A saved placement put the issue where its answer says. A saved
-deletion answers each issue it returned to the backlog with its count of list changes, and moved
-only those: an issue it does not name was no longer in the sprint. Either counts unless the read
-counts more list changes, which it then made after that save. One the server refused below 500
+each of them has ended by then. A saved placement put the issue where its answer says, and so did a
+saved deletion for each issue it answers as returned to the backlog, with its count of list changes.
+Either counts unless the read counts more list changes, which it then made after that save. A saved
+deletion names only issues of the repositories it read before it wrote, so it may have returned one
+it does not name: one that joined the sprint meanwhile, or that the member could not read then. Of
+an issue in the sprint that the answer does not name, the placement names both the sprint and the
+backlog one list change on. Once such a deletion ends, when a cached board or plan has an issue in
+the sprint that the answer does not name, the client reads again before the next write every board
+and plan a page shows or a write on its way was made on, so a placement made after it goes from
+where the issue is. One the server refused below 500
 changed nothing, and so did a deletion Tabulo refused with 404 `sprint_not_found` because someone
 else deleted the sprint first, whose deletion then returned the issues. Any other failure, offline,
 through a gateway's error, or with an error of 500 and above, Tabulo's own among them, since a
@@ -905,7 +911,8 @@ server reads no issue and:
 4. Answers 400 to a 21st planned or active sprint of a board.
 
 Before it writes, a deletion reads the sprint's issues and, as the user, each of their
-repositories by its id and then its issue listing. It answers `{ returned: [{ key, plan }] }`:
+repositories by its id and then its issue listing. It answers
+`{ returned: [{ key, repoId, number, plan }] }`:
 each issue it returned to the backlog of a repository of the organization whose issues the user
 can read, with its plan as stored after the deletion, its rank, estimate, and count of list
 changes. The page puts each in the backlog at once with that plan, also one it had as New because
@@ -913,7 +920,8 @@ someone else planned it after the page read the plan, so the member's next place
 from the backlog at that count. A repository Forgejo refuses either read of goes unnamed,
 as one hidden from the user or one whose issues the user's teams cannot read, and so does one
 that no longer belongs to the organization or that the deletion did not read because its issue
-joined the sprint meanwhile. An issue that was no longer in the sprint is not named.
+joined the sprint meanwhile. An issue that was no longer in the sprint is not named either, so the
+page cannot tell from the answer whether it returned an issue it does not name.
 
 `POST /api/boards/delete` answers 409 with the code `board_has_sprints` and changes nothing when
 the board has a planned or active sprint.

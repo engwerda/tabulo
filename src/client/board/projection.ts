@@ -479,12 +479,12 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
       ? undefined
       : projectedRank(projecting.plans, write.key, { after: null, before, at: null })
   if (rank === undefined) return
-  // The issue has no number yet, nor so the identity the server will give it, which no read of
-  // it holds: only a read's card or the server's answer is compared by identity (`sameIssue`).
+  // The issue has no number yet, nor the identity the server will give it (`KnownIssue`), so it is
+  // the same issue as none (`sameIssue`).
   const card: BoardCard = {
     key: write.key,
     repo,
-    repoId: 0,
+    repoId: null,
     number: 0,
     title,
     url: "",
@@ -823,10 +823,8 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     endsAs: (earlier, issue) => {
       if (!onTheirWay.has(earlier)) return ended(earlier, issue)
       if (earlier._tag === "Place") return showing.get(earlier) ?? { _tag: "unknown" }
-      const returns = deleting.get(earlier)
-      return returns === undefined
-        ? { _tag: "unknown" }
-        : { _tag: "saved", list: returns.get(identityOf(issue)) }
+      const list = deleting.get(earlier)?.get(identityOf(issue))
+      return list === undefined ? { _tag: "unknown" } : { _tag: "saved", list }
     },
     named: new Map(),
   }

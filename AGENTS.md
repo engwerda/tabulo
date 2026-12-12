@@ -192,8 +192,9 @@ major version.
   - Start: the list and count of the newest read when the member made it, or of the page when none
     of the member's writes that may move the issue was on its way (`from`).
   - Then each of those writes, in the order made (`before`: its placements, sprint deletions).
-  - Saved: where its answer says; a deletion moved only the issues it returned (`SprintDeleted`). A
-    read with more list changes wins.
+  - Saved: where its answer says. A saved deletion may also have moved an issue its answer leaves
+    out, from its sprint or not (`endedAs`); `sprintWrites` then reads again before the next write
+    when a cache has one in the sprint (`leftOut`). A read with more list changes wins.
   - Changed nothing: a refusal below 500, never sent, a deletion refused 404 `sprint_not_found`.
   - Any other failure, 500 and above included, moved the issue one list change on or not: from each
     list its request named (`namedLists`, at most `MAX_FROM_LISTS`, most list changes first), or a

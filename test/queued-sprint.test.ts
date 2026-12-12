@@ -12,8 +12,10 @@ import {
 } from "../src/client/plan/plan-view.ts"
 import type { Plan, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
+import type { FakeOrg } from "./fake-forgejo.ts"
+import { boardIssue } from "./fixtures.ts"
 import { tabulo } from "./harness.ts"
-import { type OrgClient, orgClient, type Settled } from "./org-client.ts"
+import { deferred, type OrgClient, orgClient, type Settled } from "./org-client.ts"
 import {
   API,
   clearQueuedPlan,
@@ -24,7 +26,7 @@ import {
   short,
   shownIn,
 } from "./plan-client.ts"
-import { addSprint, session, sprintPlacement, stay } from "./plan-session.ts"
+import { addSprint, planOrg, session, sprintPlacement, stay } from "./plan-session.ts"
 
 beforeEach(clearQueuedPlan)
 
@@ -1337,5 +1339,178 @@ describe("a sprint's issues the plan leaves out once a repository comes back to 
     const shown = sprintOf(client.views().plans.get("default"), sprint)
     expect(shown).toEqual({ unlisted: 1, listed: ["api#1"] })
     expect(sprintOf(await client.fetchPlan("default"), sprint)).toEqual(shown)
+  })
+})
+
+describe("a placement after the member's saved deletion of its issue's sprint, whose answer leaves the issue out", () => {
+  const side = { kind: "plan", board: "" } as { kind: "plan"; board: string }
+  /**
+   * Ada's client of a session in which Sprint A of the default board holds acme/api#1, and the
+   * plan of a second board, Side, which reads acme/web and acme/api and has Sprint B. Its worker
+   * holds the deletion of A once `holds` picks a request it makes to Forgejo, after Forgejo
+   * answered it, until `release`: by then the worker read the sprint's issues and which of their
+   * repositories Ada reads, and has not deleted A.
+   */
+  const deletingA = async (holds: (path: string) => boolean, setUp: ExtraSetUp = {}) => {
+    const { post, forgejo, cookies } = await session(
+      setUp.orgs === undefined ? {} : { orgs: setUp.orgs },
+    )
+    const board = (
+      (await (
+        await post("/api/boards", { org: "acme", name: "Side", repos: ["web", "api"] })
+      ).json()) as { board: { id: string } }
+    ).board.id
+    const a = await addSprint(post, { name: "A" })
+    const b = await addSprint(post, { name: "B", board })
+    for (const [repo, number] of setUp.inA ?? [["api", 1] as const]) {
+      expect((await post("/api/plan/place", sprintPlacement(repo, number, a.id))).status).toBe(200)
+    }
+    setUp.after?.(forgejo)
+    const held = deferred()
+    const release = deferred()
+    let armed = false
+    const worker = tabulo(
+      async (request) => {
+        const answer = await forgejo.fetch(request)
+        if (armed && holds(new URL(request.url).pathname)) {
+          armed = false
+          held.resolve()
+          await release.promise
+        }
+        return answer
+      },
+      { clock: createFakeClock().clock },
+    )
+    const client = orgClient(worker, cookies.ada)
+    await client.readPlan("default")
+    client.changeSprint("default", a.id, "SprintDelete")
+    armed = true
+    const deletion = client.step()
+    await held.promise
+    const view = { ...side, board }
+    return { post, forgejo, cookies, client, a, b, view, deletion, release: release.resolve }
+  }
+  type ExtraSetUp = {
+    readonly orgs?: ReadonlyArray<FakeOrg>
+    /** Changes Forgejo once the issues are in A. */
+    readonly after?: (forgejo: Awaited<ReturnType<typeof session>>["forgejo"]) => void
+    readonly inA?: ReadonlyArray<readonly [string, number]>
+  }
+  /** A read of a repository by its id, which the deletion makes of each of its issues' repositories. */
+  const ofARepository = (path: string) => path.startsWith("/api/v1/repositories/")
+  const web9 = (plan: Plan) => plan.items.find((item) => item.key === "acme/web#9")
+  /** Ada opens Side, whose plan reads acme/web#9 in A. */
+  const openSide = async (client: OrgClient, view: { kind: "plan"; board: string }, a: Sprint) => {
+    await client.open(view)
+    await client.land(view)
+    expect(web9(await client.fetchPlan(view.board))?.plan).toMatchObject({
+      sprint: a.id,
+      listChanges: 1,
+    })
+  }
+  const toB = (client: OrgClient, view: { board: string }, b: Sprint) =>
+    client.place(view.board, {
+      key: "acme/web#9",
+      toSprint: b.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+  const returned = (settled: Settled) =>
+    settled.status === "fulfilled"
+      ? (settled.value as { returned: ReadonlyArray<{ key: string }> }).returned.map(
+          (each) => each.key,
+        )
+      : undefined
+
+  it.each([
+    ["names", [["api", 1] as const, ["web", 8] as const]],
+    ["leaves out", undefined],
+  ])(
+    "sends a placement made while it was on its way from A and the backlog when its answer %s the issue, and the server takes it",
+    async (_, inA) => {
+      const org = planOrg()
+      org.repos.find((repo) => repo.name === "web")?.issues.push(boardIssue("web", 8))
+      const { post, cookies, client, a, b, view, deletion, release } = await deletingA(
+        ofARepository,
+        { orgs: [org], ...(inA === undefined ? {} : { inA }) },
+      )
+      let onward: ReturnType<typeof toB> | undefined
+      try {
+        // Grace puts acme/web#9 into A after the worker read A's issues.
+        expect(
+          (await post("/api/plan/place", sprintPlacement("web", 9, a.id), cookies.grace)).status,
+        ).toBe(200)
+        await openSide(client, view, a)
+        onward = toB(client, view, b)
+      } finally {
+        release()
+      }
+      const deleted = await deletion
+      expect(returned(deleted)?.includes("acme/web#9")).toBe(inA !== undefined)
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect(client.sent.at(-1)?.body).toMatchObject({
+        from: inA === undefined ? [stay(a.id, 1), stay(null, 2)] : [stay(null, 2)],
+      })
+      expect(onward && client.notice(onward)).toBeUndefined()
+      expect(web9(await client.fetchPlan(view.board))?.plan).toMatchObject({
+        sprint: b.id,
+        listChanges: 3,
+      })
+      client.close(view)
+    },
+  )
+
+  it("sends a placement made while it was on its way from A and the backlog when Ada could read the issue only after the worker checked, and the server takes it", async () => {
+    const { client, forgejo, a, b, view, deletion, release } = await deletingA(
+      (path) => path.startsWith("/api/v1/repos/acme/web/issues"),
+      {
+        inA: [["web", 9]],
+        after: (forgejo) => {
+          const web = forgejo.repo("acme", "web")
+          if (web !== undefined) web.issuesHiddenFrom = ["ada"]
+        },
+      },
+    )
+    let onward: ReturnType<typeof toB> | undefined
+    try {
+      const web = forgejo.repo("acme", "web")
+      if (web !== undefined) web.issuesHiddenFrom = []
+      await openSide(client, view, a)
+      onward = toB(client, view, b)
+    } finally {
+      release()
+    }
+    expect(returned(await deletion)).toEqual([])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a.id, 1), stay(null, 2)] })
+    expect(onward && client.notice(onward)).toBeUndefined()
+    expect(web9(await client.fetchPlan(view.board))?.plan).toMatchObject({
+      sprint: b.id,
+      listChanges: 3,
+    })
+    client.close(view)
+  })
+
+  it("reads the plan the page shows again before a placement made once it was saved, which goes from the backlog, and the server takes it", async () => {
+    const { post, cookies, client, a, b, view, deletion, release } = await deletingA(ofARepository)
+    try {
+      expect(
+        (await post("/api/plan/place", sprintPlacement("web", 9, a.id), cookies.grace)).status,
+      ).toBe(200)
+      await openSide(client, view, a)
+    } finally {
+      release()
+    }
+    expect(returned(await deletion)).toEqual(["acme/api#1"])
+    // The read every page makes once no write is pending has not landed.
+    expect(client.reading()).toContainEqual(view)
+    expect(web9(client.views().plans.get(view.board) as Plan)?.plan).toMatchObject({
+      sprint: null,
+      listChanges: 2,
+    })
+    const onward = toB(client, view, b)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 2)] })
+    expect(client.notice(onward)).toBeUndefined()
+    client.close(view)
   })
 })

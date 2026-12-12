@@ -2013,8 +2013,9 @@ describe("a placement after the member's writes before it whose end the client c
    * The stays the move on to C names, by how the move to A and the deletion ended: a move saved
    * puts api#1 in A after two changes of list, one not saved leaves it in X, and one whose end the
    * client cannot tell does either; a saved deletion answers where it returned it, from A to the
-   * backlog after three, and names nothing when it was not in A, and one whose end the client cannot
-   * tell may have returned it.
+   * backlog after three, and names nothing when it was not in A, which the client cannot tell from
+   * an issue it returned without naming it, so a deletion that names nothing, and one whose end the
+   * client cannot tell, may have returned it.
    */
   const NAMED: Record<`${Ending} ${Ending}`, (sprints: Sprints) => ReadonlyArray<InList>> = {
     "saved saved": () => [stay(null, 3)],
@@ -2029,7 +2030,7 @@ describe("a placement after the member's writes before it whose end the client c
     "lostSaved notSaved": ({ x, a }) => [stay(x, 1), stay(a, 2)],
     "lostSaved lostSaved": ({ x, a }) => [stay(x, 1), stay(a, 2), stay(null, 3)],
     "lostSaved gatewayNotSaved": ({ x, a }) => [stay(x, 1), stay(a, 2), stay(null, 3)],
-    "gatewayNotSaved saved": ({ x, a }) => [stay(x, 1), stay(a, 2)],
+    "gatewayNotSaved saved": ({ x, a }) => [stay(x, 1), stay(a, 2), stay(null, 3)],
     "gatewayNotSaved notSaved": ({ x, a }) => [stay(x, 1), stay(a, 2)],
     "gatewayNotSaved lostSaved": ({ x, a }) => [stay(x, 1), stay(a, 2), stay(null, 3)],
     "gatewayNotSaved gatewayNotSaved": ({ x, a }) => [stay(x, 1), stay(a, 2), stay(null, 3)],

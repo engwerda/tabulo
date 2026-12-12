@@ -190,8 +190,6 @@ const deletedAt = (listChanges: number): Ended => ({
   _tag: "saved",
   list: stay(null, listChanges),
 })
-/** A deletion of a sprint of the member's that was saved, and did not return api#2. */
-const NOT_RETURNED: Ended = { _tag: "saved", list: undefined }
 const NOT_SAVED: Ended = { _tag: "notSaved" }
 const UNKNOWN: Ended = { _tag: "unknown" }
 
@@ -354,18 +352,17 @@ describe("placedFrom", () => {
           ),
         )
       expect(from(savedAt(1, 1), deletedAt(2))).toEqual([stay(null, 2)])
-      expect(from(NOT_SAVED, NOT_RETURNED)).toEqual([stay(null, 0)])
-      // Saved without returning the issue: someone else moved it out of Sprint 1 first, which the
-      // server then tells.
-      expect(from(savedAt(1, 1), NOT_RETURNED)).toEqual([stay(1, 1)])
+      expect(from(NOT_SAVED, UNKNOWN)).toEqual([stay(null, 0)])
       expect(from(NOT_SAVED, NOT_SAVED)).toEqual([stay(null, 0)])
       expect(from(savedAt(1, 1), NOT_SAVED)).toEqual([stay(1, 1)])
-      // The client cannot tell whether Sprint 1 is gone.
+      // The client cannot tell whether Sprint 1 is gone, or the deletion was saved without naming
+      // the issue (`endedAs`): it may have returned it, or someone else moved it out first.
       expect(from(savedAt(1, 1), UNKNOWN)).toEqual([stay(1, 1), stay(null, 2)])
       expect(from(savedAt(1, 1))).toEqual([stay(1, 1), stay(null, 2)])
     }
-    // A deletion of another sprint than the issue is in changes nothing.
-    for (const how of [NOT_RETURNED, NOT_SAVED, UNKNOWN]) {
+    // A deletion of another sprint than the issue is in, saved without naming it or not, changes
+    // nothing.
+    for (const how of [NOT_SAVED, UNKNOWN]) {
       const other = deleting(3)
       expect(
         placedFrom(
@@ -399,7 +396,7 @@ describe("placedFrom", () => {
         returns ? [stay(null, 0), stay(1, 1), stay(null, 2)] : [stay(null, 0), stay(1, 1)],
       )
       // The answer says where it returned the issue, wherever the first put it.
-      expect(from(returns ? deletedAt(2) : NOT_RETURNED)).toEqual(
+      expect(from(returns ? deletedAt(2) : UNKNOWN)).toEqual(
         returns ? [stay(null, 2)] : [stay(null, 0), stay(1, 1)],
       )
     }
@@ -498,12 +495,13 @@ describe("placedFrom", () => {
     const renamed = { returned: [{ ...entry, key: "acme/legacy#2" }] }
     expect(endedAs(queueWith([], [], [[gone, renamed]]))(gone, ISSUE)).toEqual(deletedAt(2))
     const other = { returned: [{ ...entry, repoId: entry.repoId + 1 }] }
-    expect(endedAs(queueWith([], [], [[gone, other]]))(gone, ISSUE)).toEqual(NOT_RETURNED)
-    // A saved deletion moved only the issues its answer names.
+    expect(endedAs(queueWith([], [], [[gone, other]]))(gone, ISSUE)).toEqual(UNKNOWN)
+    // A saved deletion names only the issues the member can read that the server checked, so it
+    // may have moved one it does not name.
     const saved = endedAs(queueWith([], [], [[gone, returned]]))
     expect([saved(gone, ISSUE), saved(gone, { ...ISSUE, number: 7 })]).toEqual([
       deletedAt(2),
-      NOT_RETURNED,
+      UNKNOWN,
     ])
     expect(endedAs(queueWith([], [], [[gone, planChanged]]))(gone, ISSUE)).toEqual(NOT_SAVED)
     expect(endedAs(queueWith([], [], [[gone, gateway]]))(gone, ISSUE)).toEqual(UNKNOWN)

@@ -123,7 +123,7 @@ const ownReach = (state: State, id: number): ReadonlyArray<InList> => {
         (how._tag === "unknown" && ((bits >> unknown.indexOf(each)) & 1) === 1)
       if (earlier === undefined || !saved) continue
       if (how._tag === "saved") {
-        if (how.list !== undefined && how.list.listChanges >= write.from.listChanges) at = how.list
+        if (how.list.listChanges >= write.from.listChanges) at = how.list
       } else if (earlier.tag === "Delete") {
         if (at.sprint === A) at = listMoved(at, null)
       } else if (holds(state.named[each] ?? [], at)) {
@@ -250,14 +250,20 @@ const steps = (
         ])
         return next
       }
-      // It answers the issue only when it returned it.
+      // It answers the issue only when it returned it, and then only when the member can read it
+      // and the server checked its repository, so it may also leave out one it returned.
       const returned = state.server.sprint === A
       const server = returned ? listMoved(state.server, null) : state.server
-      const result = { saved: true, ...(returned ? { list: server } : {}) }
-      next.push([
-        "server deletes A",
-        { ...state, server, sprintA: false, flight: { stage: "handled", result } },
-      ])
+      const deleted = (result: Result): State => ({
+        ...state,
+        server,
+        sprintA: false,
+        flight: { stage: "handled", result },
+      })
+      next.push(["server deletes A", deleted({ saved: true })])
+      if (returned) {
+        next.push(["server deletes A and names the issue", deleted({ saved: true, list: server })])
+      }
       return next
     }
     const named = state.named[id] ?? []
@@ -289,10 +295,19 @@ const steps = (
   next.push(["answer lost", ends({ _tag: "unknown" })])
   if (result?.saved !== true) {
     next.push(["refusal arrives", ends({ _tag: "notSaved" })])
+  } else if (write.tag === "Delete" && result.list === undefined) {
+    // Saved without naming the issue, which it may have moved: the client reads again only when its
+    // cache has the issue in the deleted sprint (`sprintWrites`).
+    const left = state.cache.sprint === A
+    next.push([
+      "answer arrives",
+      left
+        ? ends({ _tag: "unknown" })
+        : { ...ends({ _tag: "unknown" }), cache: state.cache, seenAt: state.seenAt },
+    ])
   } else {
-    const list = write.tag === "Delete" ? result.list : (result.list ?? state.server)
-    const newer =
-      list !== undefined && list.listChanges >= state.cache.listChanges ? list : undefined
+    const list = result.list ?? state.server
+    const newer = list.listChanges >= state.cache.listChanges ? list : undefined
     next.push([
       "answer arrives",
       ends({ _tag: "saved", list }, newer ?? state.cache, newer?.listChanges ?? state.seenAt),
@@ -344,7 +359,7 @@ describe("where a placement says its issue is, over every interleaving up to a b
 
   it("does so with the member's deletion of a sprint and another member's", () => {
     expect(walk({ places: 2, deletes: 1, reads: 1, moves: 1 })).toEqual({
-      states: 146437,
+      states: 138118,
       found: [],
     })
   })
