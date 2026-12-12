@@ -4,6 +4,7 @@ import type {
   PlaceIssueRequest,
   Plan,
   PlanResult,
+  SetEpicRequest,
   SetPointsRequest,
 } from "../shared/api.ts"
 import { compareRanks } from "../shared/card-order.ts"
@@ -41,6 +42,7 @@ import {
 } from "./errors.ts"
 import { type AccessToken, ForgejoClient, type RepoRef } from "./forgejo/client.ts"
 import {
+  EpicIdNumber,
   type PlanIssue,
   PlanStore,
   placeBounds,
@@ -227,6 +229,7 @@ const readNeighbour = (token: AccessToken, key: string, closedSince: number | nu
   )
 
 const toSprintId = Schema.decodeUnknownSync(Schema.NullOr(SprintIdNumber))
+const toEpicId = Schema.decodeUnknownSync(EpicIdNumber)
 
 /**
  * The planned or active sprint a placement puts an issue in: SprintGone when the organization has
@@ -394,4 +397,25 @@ export const setPoints = (token: AccessToken, login: string, request: SetPointsR
     if (points === null) return answer(yield* store.clearPoints(target.org, target.issue, login))
     const rank = yield* rankAfterEvery(target.org, target.issue)
     return answer(yield* store.setPoints(target.org, target.issue, points, rank, login))
+  })
+
+/**
+ * Adds the issue the request names to an epic of its organization, which takes it out of any
+ * other, or takes it out of its epic with null. It writes only the issue's epic: its rank, sprint,
+ * and estimate stay. Adding gives an issue without a plan one in the backlog, ranked after every
+ * other plan of the organization; taking it out changes only a plan the issue has, so an issue
+ * without one stays New, and reads no rank. The epic's statement decides whether the epic exists,
+ * is open, and has room. Every Forgejo read comes before the one D1 write.
+ */
+export const setEpic = (token: AccessToken, login: string, request: SetEpicRequest) =>
+  Effect.gen(function* () {
+    const target = yield* memberTarget(token, request)
+    const store = yield* PlanStore
+    const answer = planResult(target)
+    if (request.epic === null) {
+      return answer(yield* store.clearEpic(target.org, target.issue, login))
+    }
+    const epic = toEpicId(request.epic)
+    const rank = yield* rankAfterEvery(target.org, target.issue)
+    return answer(yield* store.setEpic(target.org, target.issue, epic, rank, login))
   })
