@@ -59,6 +59,7 @@ import {
   placeColumnAsIn,
   toUpdateRequest,
 } from "./board-settings.ts"
+import { sprintBar } from "./board-sprint.ts"
 import {
   moveWrites,
   orgQueue,
@@ -930,8 +931,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const filtered = isFiltered(boardFilters)
   // The sprint the board shows the issues of, which a new issue joins; null while it shows all.
   const sprint = data === undefined ? null : shownSprint(data, filters.sprint)
-  const sprintEmpty =
-    sprint !== null && data?.cards.some((card) => card.plan?.sprint === sprint.id) === false
+  const bar = data?.sprint == null ? undefined : sprintBar(data, board.data, data.sprint)
+  const sprintEmpty = sprint !== null && bar?.empty === true
   const showAll = (all: boolean) =>
     setParams((current) => withFilter(current, "sprint", all ? [ALL_ISSUES] : []))
   const shownCount = data === undefined ? 0 : data.cards.filter(visible).length
@@ -1123,10 +1124,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           </p>
         </div>
 
-        {filtersShown && data.sprint !== null && (
+        {filtersShown && data.sprint !== null && bar !== undefined && (
           <BoardSprint
             sprint={data.sprint}
-            cards={data.cards}
+            bar={bar}
             today={today}
             all={sprint === null}
             onShowAll={showAll}

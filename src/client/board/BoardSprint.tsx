@@ -1,27 +1,26 @@
 import type { Sprint } from "../../shared/api.ts"
-import { dayRange, daysLeftLabel, pointsLabel, sprintProgress } from "../plan/plan-view.ts"
+import { dayRange, daysLeftLabel } from "../plan/plan-view.ts"
 import { ClockIcon } from "../ui/icons.tsx"
 import { Segmented } from "../ui/primitives.tsx"
-import type { ShownCard } from "./board-view.ts"
+import type { SprintBar } from "./board-sprint.ts"
 
 const muted = "text-zinc-500 dark:text-zinc-400"
 
 /**
  * The board's active sprint above its columns: its name, days, and days left, its issues on the
- * board done and their points, and the switch between its issues and all of them, which the
- * address keeps (`sprint=all`).
+ * board done and their points (`sprintBar`), and the switch between its issues and all of them,
+ * which the address keeps (`sprint=all`).
  */
 export const BoardSprint = ({
   sprint,
-  cards,
+  bar: { share, progress },
   today,
   all,
   onShowAll,
   className,
 }: {
   sprint: Sprint
-  /** The board's cards, whatever the filters show. */
-  cards: ReadonlyArray<ShownCard>
+  bar: SprintBar
   /** The member's day, `YYYY-MM-DD`. */
   today: string
   /** Whether the board shows every issue rather than the sprint's. */
@@ -29,12 +28,6 @@ export const BoardSprint = ({
   onShowAll: (all: boolean) => void
   className: string
 }) => {
-  const { issues, points } = sprintProgress(cards.filter((card) => card.plan?.sprint === sprint.id))
-  const byPoints = points.total > 0
-  const share = byPoints ? points.done / points.total : issues.done / Math.max(issues.total, 1)
-  const progress = byPoints
-    ? `${points.done} of ${pointsLabel(points.total)} done`
-    : `${issues.done} of ${issues.total} ${issues.total === 1 ? "issue" : "issues"} done`
   return (
     <section
       aria-label={`Active sprint ${sprint.name}`}

@@ -345,9 +345,11 @@ the board.
   the address has `sprint=all`. Above the columns, the board names the sprint, its days, and its
   days left, with a bar of its issues on the board done, by points when they have estimates and by
   count otherwise, and a switch between "Sprint" and "All issues", which adds an address entry, so
-  Back goes back to the other; Clear keeps the choice. While the sprint has no issues on the board,
-  a notice links to the Plan page and offers to show all issues, and an empty column says "No
-  sprint issues". A card shows its estimate as a quiet badge. A new issue made from the board while
+  Back goes back to the other; Clear keeps the choice. While a repository's read failed or was cut
+  short, or a column the board shows has not loaded, the bar says it counts the issues the board
+  could read, and neither the board nor a column says the sprint has no issues. Once the board read
+  them all and the sprint has no issues on it, a notice links to the Plan page and offers to show
+  all issues, and an empty column says "No sprint issues". A card shows its estimate as a quiet badge. A new issue made from the board while
   it shows the sprint joins the sprint, which its composer says: it sends the sprint the board
   showed when the member made it, and shows in that sprint until the server answers, unless a
   close or deletion of the sprint made before it, or a read since, takes the sprint off the board.

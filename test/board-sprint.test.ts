@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
+import { sprintBar } from "../src/client/board/board-sprint.ts"
 import {
   boardQueryKey,
   everyBoardQueryKey,
@@ -28,6 +29,7 @@ import {
   clearPlanTables,
   PLAN_REPO_IDS,
   plan,
+  saveDefault,
   session,
   sprintPlacement,
 } from "./plan-session.ts"
@@ -538,6 +540,58 @@ describe("the board's sprint on the client", () => {
 })
 
 /** The card panel's plan of `card` on `board`, from the client's reads as the board page has them. */
+/** The default board's sprint bar as the page shows it, from the shown board and its own read. */
+const barOf = (client: OrgClient) => {
+  const shown = shownBoard(client)
+  if (shown.sprint === null) throw new Error("the default board has no active sprint")
+  return sprintBar(
+    shown,
+    client.queryClient.getQueryData<Board>(boardQueryKey("acme", "default")),
+    shown.sprint,
+  )
+}
+
+describe("the board's sprint bar", () => {
+  it("says the sprint has no issues only when the board read every repository and column", async () => {
+    const { post, forgejo, call, cookies, readNow } = await session()
+    await saveDefault(post, ["api", "web"], ["Status/Review"])
+    const planned = await addSprint(post, { startsOn: "2026-11-02", endsOn: "2026-11-15" })
+    await placeIn(post, "web", 9, planned.id)
+    const sprint = await start(post, planned)
+    const client = orgClient(call, cookies.ada)
+    const partial = "0 of 0 issues done among the issues this board could read"
+
+    forgejo.repo("acme", "web").failIssueListing = true
+    await client.readBoard("default")
+    expect(barOf(client)).toMatchObject({ complete: false, empty: false, progress: partial })
+
+    forgejo.repo("acme", "web").failIssueListing = false
+    await client.readBoard("default")
+    expect(barOf(client)).toMatchObject({
+      complete: true,
+      empty: true,
+      progress: "0 of 0 issues done",
+    })
+
+    client.saveSettings("default", { hidden: [] })
+    expect(barOf(client)).toMatchObject({ complete: false, empty: false, progress: partial })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    await client.readBoard("default")
+    expect(barOf(client)).toMatchObject({
+      complete: true,
+      empty: false,
+      progress: "0 of 1 issue done",
+    })
+
+    const from = await readNow("web", 9, sprint.id)
+    expect((await post("/api/plan/place", sprintPlacement("web", 9, null, { from }))).status).toBe(
+      200,
+    )
+    await client.readBoard("default")
+    expect(barOf(client)).toMatchObject({ complete: true, empty: true })
+  })
+})
+
 const panelOf = (client: OrgClient, board: string, card: BoardCard) => {
   const views = client.views()
   const histories = client.queryClient

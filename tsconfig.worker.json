@@ -13,6 +13,7 @@
     "src/client/format.ts",
     "src/client/board/board-commands.ts",
     "src/client/board/board-settings.ts",
+    "src/client/board/board-sprint.ts",
     "src/client/board/board-sync.ts",
     "src/client/board/board-view.ts",
     "src/client/board/card-plan.ts",
