@@ -4,6 +4,10 @@ import boardDeleteSprints from "../docs/planning/sql/statements/board-delete-spr
 import epicCreate from "../docs/planning/sql/statements/epic-create.sql?raw"
 import epicDelete1 from "../docs/planning/sql/statements/epic-delete-1.sql?raw"
 import epicDelete2 from "../docs/planning/sql/statements/epic-delete-2.sql?raw"
+import epicImport1 from "../docs/planning/sql/statements/epic-import-1.sql?raw"
+import epicImport2 from "../docs/planning/sql/statements/epic-import-2.sql?raw"
+import epicImport3 from "../docs/planning/sql/statements/epic-import-3.sql?raw"
+import epicImportPreview from "../docs/planning/sql/statements/epic-import-preview.sql?raw"
 import epicRefusal from "../docs/planning/sql/statements/epic-refusal.sql?raw"
 import epicRename from "../docs/planning/sql/statements/epic-rename.sql?raw"
 import epicUpdate from "../docs/planning/sql/statements/epic-update.sql?raw"
@@ -47,6 +51,10 @@ const FILES: Record<keyof typeof PLAN_SQL, string> = {
   "epic-create": epicCreate,
   "epic-delete-1": epicDelete1,
   "epic-delete-2": epicDelete2,
+  "epic-import-1": epicImport1,
+  "epic-import-2": epicImport2,
+  "epic-import-3": epicImport3,
+  "epic-import-preview": epicImportPreview,
   "epic-refusal": epicRefusal,
   "epic-rename": epicRename,
   "epic-update": epicUpdate,
