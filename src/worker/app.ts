@@ -12,6 +12,7 @@ import {
   type Dashboard,
   DeleteBoardRequest,
   DeleteEpicRequest,
+  ImportEpicsRequest,
   type Instance,
   MAX_BOARDS,
   MarkNotificationReadRequest,
@@ -52,6 +53,7 @@ import { createCard, moveCard } from "./board-write.ts"
 import { createBoard, deleteBoard, listBoards, updateBoard } from "./boards.ts"
 import { loadConfig } from "./config.ts"
 import { loadDashboardSections } from "./dashboard.ts"
+import { importEpics } from "./epic-import.ts"
 import { createEpic, deleteEpic, listOpenEpics, updateEpic } from "./epics.ts"
 import {
   type BoardChanged,
@@ -65,6 +67,7 @@ import {
   type ColumnHidden,
   type ConfigInvalid,
   describeForgejoError,
+  type EpicImportIncomplete,
   type ForgejoError,
   type ForgejoMovePartlyApplied,
   type IssueClosed,
@@ -132,6 +135,7 @@ type AppError =
   | CloseReadFailed
   | ColumnHidden
   | ConfigInvalid
+  | EpicImportIncomplete
   | ForgejoError
   | ForgejoMovePartlyApplied
   | IssueClosed
@@ -285,6 +289,17 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
           code: "move_partly_applied",
         },
         502,
+      )
+    case "EpicImportIncomplete":
+      return c.json(
+        {
+          error:
+            error.reason === "renamed"
+              ? "A repository was renamed while Tabulo read it, so nothing was imported. Try again."
+              : "Tabulo could not read every epic and child of these repositories, so nothing was imported. Choose fewer repositories, or try again.",
+          code: "import_incomplete",
+        },
+        503,
       )
     case "PageBudgetExhausted":
       return c.json(
@@ -628,7 +643,11 @@ export const createApp = (dependencies: Dependencies) => {
         token: AccessToken,
         login: string,
         request: A,
-      ) => Effect.Effect<R, AppError, BoardConfig | BoardStore | ForgejoClient | PlanStore>,
+      ) => Effect.Effect<
+        R,
+        AppError,
+        BoardConfig | BoardStore | EpicsConfig | ForgejoClient | PlanStore
+      >,
     ) =>
     (c: AppContext) =>
       run(
@@ -655,6 +674,13 @@ export const createApp = (dependencies: Dependencies) => {
   app.post("/api/epics", jsonWrite(CreateEpicRequest, createEpic))
   app.post("/api/epics/update", jsonWrite(UpdateEpicRequest, updateEpic))
   app.post("/api/epics/delete", jsonWrite(DeleteEpicRequest, deleteEpic))
+  app.post("/api/epics/import", (c) => {
+    // Outside the token's refresh, so a retry reads from the same pool.
+    const pool: PageBudget = { remaining: PAGE_BUDGET }
+    return jsonWrite(ImportEpicsRequest, (token, login, request) =>
+      importEpics(token, login, request, pool),
+    )(c)
+  })
   app.post("/api/sprints", jsonWrite(CreateSprintRequest, createSprint))
   app.post("/api/sprints/update", jsonWrite(UpdateSprintRequest, updateSprint))
   app.post("/api/sprints/start", jsonWrite(SprintVersionRequest, startSprint))

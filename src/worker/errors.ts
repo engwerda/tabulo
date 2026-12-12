@@ -182,6 +182,16 @@ export class ForgejoMovePartlyApplied extends Schema.TaggedError<ForgejoMovePart
   { reason: Schema.String },
 ) {}
 
+/**
+ * The epic import could not read all that the parsed epics of its repositories need, so it writes
+ * nothing: a read failed or ran out of pages (`unread`), or a repository's name changed hands
+ * while it read, so an issue's address named two repositories (`renamed`).
+ */
+export class EpicImportIncomplete extends Schema.TaggedError<EpicImportIncomplete>()(
+  "EpicImportIncomplete",
+  { reason: Schema.Literals(["unread", "renamed"]) },
+) {}
+
 /** A listing that the whole response depends on did not fit in the request's Forgejo pages. */
 export class PageBudgetExhausted extends Schema.TaggedError<PageBudgetExhausted>()(
   "PageBudgetExhausted",

@@ -613,7 +613,7 @@ export const MAX_EPIC_TITLE = 255
  * A title D1 stores and answers unchanged: well-formed, since D1 replaces a lone surrogate, and
  * without NUL, at which SQLite's `length()` stops counting.
  */
-const EpicTitle = Schema.String.check(
+export const EpicTitle = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isNonEmpty(),
   Schema.makeFilter((title: string) =>
@@ -664,6 +664,48 @@ export const DeleteEpicRequest = Schema.Struct({
   version: PlanVersion,
 })
 export type DeleteEpicRequest = typeof DeleteEpicRequest.Type
+
+// The import of parsed epics, which #29 deletes with the parser.
+
+/**
+ * Runs the parsed epic detector over 1 to 20 repositories of the organization and adds what it
+ * finds, or with `dryRun` answers the epics it would add and writes nothing.
+ */
+export const ImportEpicsRequest = Schema.Struct({
+  org: Schema.String,
+  repos: Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_REPOS)),
+  dryRun: Schema.Boolean,
+})
+export type ImportEpicsRequest = typeof ImportEpicsRequest.Type
+
+/**
+ * What a dry run answers: each epic an import would add now, with the title it would get and
+ * whether its issue's repository is private, since the title becomes readable to everyone who can
+ * see the organization.
+ */
+export const ImportEpicsPreview = Schema.Struct({
+  preview: Schema.Array(Schema.Struct({ title: Schema.String, private: Schema.Boolean })),
+})
+export type ImportEpicsPreview = typeof ImportEpicsPreview.Type
+
+/**
+ * What an import answers: the epics and issues it added, and the children of the parsed epics it
+ * skipped, each counted once for every epic that lists it.
+ */
+export const ImportEpicsResult = Schema.Struct({
+  epics: Schema.Number,
+  issues: Schema.Number,
+  skipped: Schema.Struct({
+    pulls: Schema.Number,
+    /** Children the user cannot read, which the answer does not name. */
+    unavailable: Schema.Number,
+    /** Children another epic of the import, or an epic they have already, holds. */
+    claimed: Schema.Number,
+    /** Children beyond an epic's 200. */
+    full: Schema.Number,
+  }),
+})
+export type ImportEpicsResult = typeof ImportEpicsResult.Type
 
 /** An issue on the Plan page is a board card: its plan, or null for a New issue. */
 export const PlanItem = BoardCard
