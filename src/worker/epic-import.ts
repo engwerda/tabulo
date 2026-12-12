@@ -11,7 +11,7 @@ import {
 } from "../shared/api.ts"
 import { rankSuffix } from "../shared/card-order.ts"
 import { parseName, requireVisibleMember } from "./board.ts"
-import { EpicImportIncomplete } from "./errors.ts"
+import { EpicImportIncomplete, FORGEJO_READ_ERRORS } from "./errors.ts"
 import { type AccessToken, ForgejoClient, type PageBudget } from "./forgejo/client.ts"
 import { loadEpics } from "./parsed-epics.ts"
 import { type ImportedEpic, type PlanIssue, PlanStore, planKey, toRepoId } from "./plan-store.ts"
@@ -145,6 +145,10 @@ export const importEpics = (
     const reads = keepingAnswers(yield* ForgejoClient)
     const parsed = yield* loadEpics(token, { org, repos: [...repos] }, pool).pipe(
       Effect.provideService(ForgejoClient, reads.client),
+      // A refused sign-in still fails as itself, so the route refreshes the token and retries.
+      Effect.catchTag([...FORGEJO_READ_ERRORS, "PageBudgetExhausted"], () =>
+        Effect.fail(new EpicImportIncomplete({ reason: "unread" })),
+      ),
     )
     if (!readWhole(parsed)) return yield* new EpicImportIncomplete({ reason: "unread" })
     const epics: Array<ImportedEpic & { readonly private: boolean }> = []

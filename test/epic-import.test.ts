@@ -781,6 +781,18 @@ describe("a read that fails or is cut short", () => {
     expect(await everyRow()).toEqual([[], [], []])
   })
 
+  it.each([
+    ["a child's lookup", "/api/v1/repos/acme/api/issues/3"],
+    ["the organization's label listing", "/api/v1/orgs/acme/labels"],
+  ])("answers 503 when %s fails, and writes nothing", async (_, failing) => {
+    const { importEpics } = await importing({
+      intercept: (_, path) => (path === failing ? new Response(null, { status: 500 }) : undefined),
+    })
+
+    expect(await errorOf(await importEpics({ repos: ["web"] }))).toEqual(UNREAD)
+    expect(await everyRow()).toEqual([[], [], []])
+  })
+
   it("answers 503 when more children need a lookup than it may make, and writes nothing", async () => {
     const list = (from: number, count: number) =>
       Array.from({ length: count }, (_, index) => `- api#${from + index}`).join("\n")
