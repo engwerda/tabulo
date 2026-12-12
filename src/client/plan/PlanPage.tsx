@@ -101,6 +101,7 @@ import {
   type ShownPlan,
   sprintLists,
 } from "./plan-view.ts"
+import { SprintHistory } from "./SprintHistory.tsx"
 import { BoardSprints, NewSprintButton, OPEN_BOARD_LINK } from "./SprintSection.tsx"
 import { PLAN_SHORTCUTS } from "./shortcuts.ts"
 import { useSprintWrites } from "./use-sprint-writes.tsx"
@@ -829,6 +830,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
                 if (isDragging) void queryClient.cancelQueries({ queryKey: planKey })
               }}
             />
+          )}
+          {!orgMissing && !boardMissing && data !== undefined && (
+            <SprintHistory org={org} board={boardId} today={today} />
           )}
         </div>
         {preview.panel}
