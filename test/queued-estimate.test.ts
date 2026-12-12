@@ -10,7 +10,7 @@ import {
   planQueryKey,
   type ShownPlan,
 } from "../src/client/plan/plan-view.ts"
-import { identityKey, type Plan } from "../src/shared/api.ts"
+import { identityKey, MAX_BOARDS, type Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, review } from "./fixtures.ts"
@@ -669,5 +669,104 @@ describe("an estimate another member saved while the page read the board and the
     settlesOnFive(client)
     client.close(planPage)
     client.close(boardPage)
+  })
+})
+
+describe("the reads after an estimate whose answer was lost", () => {
+  /**
+   * Ada's client of a plan session, with every request it sends (`calls`) and the most of them on
+   * their way at once (`most`), and `gone`, which adds a board of acme/api that Ada reads and Grace
+   * then deletes.
+   */
+  const reading = async () => {
+    const { forgejo, post, cookies } = await planSession()
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const calls: Array<{ readonly path: string; readonly status: number }> = []
+    let inFlight = 0
+    const most = { reads: 0 }
+    const client = orgClient(async (path, init) => {
+      inFlight += 1
+      most.reads = Math.max(most.reads, inFlight)
+      const response = await worker(path, init).finally(() => {
+        inFlight -= 1
+      })
+      calls.push({ path, status: response.status })
+      return response
+    }, cookies.ada)
+    const gone = async (name: string, read: (board: string) => Promise<unknown>) => {
+      const made = await post("/api/boards", { org: "acme", name, repos: ["api"] }, cookies.grace)
+      expect(made.status).toBe(200)
+      const { board } = (await made.json()) as { board: { id: string; version: number } }
+      await read(board.id)
+      const body = { org: "acme", board: board.id, version: board.version }
+      expect((await post("/api/boards/delete", body, cookies.grace)).status).toBe(200)
+      return board.id
+    }
+    return { client, calls, most, gone }
+  }
+  const reads = <C extends { readonly path: string }>(calls: ReadonlyArray<C>) =>
+    calls.filter(({ path }) => path.startsWith("/api/board?") || path.startsWith("/api/plan?"))
+
+  it("reads four at a time, and only the boards that exist once a read found the others gone", async () => {
+    const { client, calls, most, gone } = await reading()
+    for (let i = 0; i < MAX_BOARDS; i += 1) {
+      await gone(`Gone ${i}`, async (board: string) => {
+        await client.readPlan(board)
+        await client.readBoard(board)
+      })
+    }
+    const page = { kind: "plan", board: "default" } as const
+    await client.open(page)
+    await client.landAll()
+    await client.readBoard("default")
+
+    calls.length = 0
+    most.reads = 0
+    client.estimate("default", "acme/api#1", 3)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    // The plan the page shows first, then the rest.
+    expect(reads(calls)[0]).toEqual({ path: "/api/plan?org=acme&board=default", status: 200 })
+    expect(
+      reads(calls).filter(({ path }) => path.includes("board=default")).length,
+    ).toBeGreaterThan(1)
+    expect(most.reads).toBeLessThanOrEqual(4)
+
+    calls.length = 0
+    client.estimate("default", "acme/api#1", 5)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    expect(reads(calls).length).toBeGreaterThan(0)
+    expect(
+      reads(calls).every(({ path, status }) => path.includes("board=default") && status === 200),
+    ).toBe(true)
+    client.close(page)
+  })
+
+  it("does not read again a board a page shows once it answered that it is gone", async () => {
+    const { client, calls, gone } = await reading()
+    const board = await gone("Shown", async (board: string) => {
+      await client.open({ kind: "plan", board })
+      await client.landAll()
+    })
+    const shown = { kind: "plan", board } as const
+    await client.readPlan("default")
+
+    client.estimate("default", "acme/api#1", 3)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    const gonePlan = reads(calls).filter(({ path }) => path.includes(`board=${board}`))
+    expect(gonePlan.at(-1)).toMatchObject({ status: 404 })
+
+    calls.length = 0
+    client.estimate("default", "acme/api#1", 5)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    // The plan reads itself again after the lost answer, and the page reads the gone board once no
+    // write is on its way, as it reads every board it shows then.
+    const second = reads(calls)
+    expect(second.filter(({ path }) => path.includes("board=default"))).toHaveLength(1)
+    expect(second.filter(({ path }) => path.includes(`board=${board}`))).toHaveLength(1)
+    client.close(shown)
   })
 })

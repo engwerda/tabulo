@@ -846,7 +846,9 @@ those with the most list changes, and a placement after it takes it to have move
 from those. A Retry sends the request that failed again, from the lists it named. A placement whose
 failure says nothing of whether it was saved reads the boards and plans again before the next write,
 as a sprint write does, and so does an estimate: also each the client keeps a read of that lists its
-issue, shown or not, since a plan the member opens next shows its kept read until its own lands. The
+issue, shown or not, since a plan the member opens next shows its kept read until its own lands.
+Those a page shows and those a write on its way was made on go first, the rest four at a time, and a
+board whose read answers that it is gone is not read again. The
 page shows a placement only while it has the issue in a list the
 placement names and no issue around the drop in another list. For that it takes a placement of the
 member's still on its way as saved where the page shows it, and as one that may have been saved

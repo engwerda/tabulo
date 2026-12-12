@@ -662,18 +662,23 @@ export type BoardReads = {
   readonly plan: (org: string, board: string) => Promise<Plan>
 }
 
+/** How many of the reads past those a page shows or a write on its way was made on go at once. */
+const READS_AT_ONCE = 4
+
 /**
  * Reads again the organization's cached boards and plans that a page shows, that a write on its
  * way was made on, a sprint write's plan among them, or that list an issue the write that ended may
  * have changed (`changed`), shown or not, and stores the answers: what the member sees, what the
  * writes on their way show over, and every read a later write may build on, since a page that shows
  * a cached read shows it before its own read lands. Every other board and plan reads itself again
- * when a page shows it, once no write is pending. It reads at most every cached read of the
- * organization, two for each of its boards (`MAX_BOARDS`). The reads go past the query cache, so a
- * write that starts meanwhile, which stops the organization's reads, does not stop these. A read
- * that fails leaves its board or plan as it was.
+ * when a page shows it, once no write is pending. The reads a page shows and those writes were made
+ * on go first, all at once, then the rest `READS_AT_ONCE` at a time. A read that answered 404 is
+ * not read again, and a board whose read answers that it is gone has its reads dropped
+ * (`dropBoardReads`), so it costs one 404 and not one for each write that may have been saved. The
+ * reads go past the query cache, so a write that starts meanwhile, which stops the organization's
+ * reads, does not stop these. A read that fails leaves its board or plan as it was.
  */
-const readBoardsAgain = (
+const readBoardsAgain = async (
   queryClient: QueryClient,
   org: string,
   reads: BoardReads,
@@ -698,22 +703,41 @@ const readBoardsAgain = (
     ].map(hashKey),
   )
   const cache = queryClient.getQueryCache()
-  const needed = (query: Query, cards: ReadonlyArray<BoardCard>) =>
-    query.getObserversCount() > 0 || madeOn.has(query.queryHash) || cards.some(changed)
+  const first = (query: Query) => query.getObserversCount() > 0 || madeOn.has(query.queryHash)
   const reading = [
     ...cache.findAll(everyBoardOnly(org)).map((query) => ({
       query,
       cards: (query.state.data as Board | undefined)?.cards ?? [],
-      read: () => reads.board(org, String(query.queryKey.at(-1))),
+      read: (board: string) => reads.board(org, board),
     })),
     ...cache.findAll({ queryKey: everyPlanQueryKey(org) }).map((query) => ({
       query,
       cards: (query.state.data as Plan | undefined)?.items ?? [],
-      read: () => reads.plan(org, String(query.queryKey.at(-1))),
+      read: (board: string) => reads.plan(org, board),
     })),
-  ].filter(({ query, cards }) => needed(query, cards))
-  return Promise.allSettled(
-    reading.map(async ({ query, read }) => queryClient.setQueryData(query.queryKey, await read())),
+  ].filter(
+    ({ query, cards }) => !isNotFound(query.state.error) && (first(query) || cards.some(changed)),
+  )
+  /** Whether the cache still holds `query`, which `dropBoardReads` lets go of once its board is gone. */
+  const held = (query: Query) => cache.get(query.queryHash) === query
+  const readAgain = async ({ query, read }: (typeof reading)[number]) => {
+    if (!held(query)) return
+    const board = String(query.queryKey.at(-1))
+    try {
+      const answer = await read(board)
+      if (held(query)) queryClient.setQueryData(query.queryKey, answer)
+    } catch (error) {
+      if (error instanceof RequestFailed && error.code === "board_not_found") {
+        dropBoardReads(queryClient, org, board)
+      }
+    }
+  }
+  await Promise.all(reading.filter(({ query }) => first(query)).map(readAgain))
+  const rest = reading.filter(({ query }) => !first(query))
+  await Promise.all(
+    Array.from({ length: Math.min(READS_AT_ONCE, rest.length) }, async () => {
+      for (let next = rest.shift(); next !== undefined; next = rest.shift()) await readAgain(next)
+    }),
   )
 }
 

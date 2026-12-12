@@ -636,10 +636,11 @@ describe("a move that Forgejo applied only in part", () => {
     saving.resolve()
     await saved
 
+    // The board the new issue was made on and the plan the page shows first, then the side board.
     expect(happened).toEqual([
       "read board acme default",
-      "read board acme side",
       "read plan acme default",
+      "read board acme side",
       "create in Status/Blocked",
     ])
     const stored = queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))

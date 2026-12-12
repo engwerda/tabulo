@@ -1001,12 +1001,12 @@ describe("a placement's turn after a write whose outcome the client does not kno
       backlog: ["api#2", "api#3"],
     })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    // The plan the writes were made on, and the board, whose read from before api#1 went into
-    // Sprint 1 lists it, so the deletion may have moved it there too.
+    // The plan the writes were made on first, then the board, whose read from before api#1 went
+    // into Sprint 1 lists it, so the deletion may have moved it there too.
     expect(requests.slice(asked)).toEqual([
       "POST /api/sprints/delete",
-      "GET /api/board",
       "GET /api/plan",
+      "GET /api/board",
       "POST /api/plan/place",
     ])
   })
@@ -1041,8 +1041,8 @@ describe("a placement's turn after a write whose outcome the client does not kno
     expect(await client.lose()).toMatchObject({ status: "rejected", reason: { status: 502 } })
     expect(requests.slice(asked)).toEqual([
       "POST /api/plan/place",
-      "GET /api/board",
       "GET /api/plan",
+      "GET /api/board",
     ])
     expect(listsOf(client.views().plans.get("default"))).toEqual({
       sprints: [["Sprint 1", ["api#2"]]],
