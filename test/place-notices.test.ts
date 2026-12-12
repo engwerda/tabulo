@@ -11,6 +11,7 @@ import {
   type OrgWrite,
   type PlaceWrite,
   type SprintDelete,
+  type SprintEnd,
   sentPlacement,
 } from "../src/client/board/writes.ts"
 import {
@@ -58,6 +59,7 @@ const SPRINTS = [1, 2, 3].map(
     endsOn: "2026-12-14",
     state: "planned",
     version: 1,
+    done: null,
   }),
 )
 
@@ -151,7 +153,7 @@ const queueWith = (
       },
     ]),
   ),
-  deletions: new Map(deletions),
+  endings: new Map(deletions),
 })
 
 const offline = new TypeError("Failed to fetch")
@@ -165,11 +167,19 @@ const offBoard = new RequestFailed("The board no longer shows api", 409, "off_bo
 const boardGone = new RequestFailed("There is no such board", 404, "board_not_found")
 const closed = new RequestFailed("acme/api#2 is closed", 409, "issue_closed")
 const sprintGone = new RequestFailed("There is no such sprint", 409, "sprint_not_found")
-/** What became of each sprint once the plans list `sprints` and the member deletes `deleting`. */
+/**
+ * What became of each sprint once the plans list `sprints` and the member deletes `deleting` and
+ * closes `closing`.
+ */
 const nowIn =
-  (sprints: ReadonlyArray<Sprint>, deleting: ReadonlyArray<number> = []) =>
+  (
+    sprints: ReadonlyArray<Sprint>,
+    deleting: ReadonlyArray<number> = [],
+    closing: ReadonlyArray<number> = [],
+  ) =>
   (sprint: number): SprintNow => {
     if (deleting.includes(sprint)) return "deleting"
+    if (closing.includes(sprint)) return "closing"
     return sprints.some((each) => each.id === sprint) ? "listed" : "gone"
   }
 const listed = nowIn(SPRINTS)
@@ -216,9 +226,9 @@ describe("placedFrom", () => {
   // The newest read had api#2 in the backlog; the member moved it to Sprint 1, then to Sprint 2.
   const first = placing(null, 1)
   const second = placing(1, 2, [first])
-  const ends = (how: ReadonlyArray<readonly [PlaceWrite | SprintDelete, Ended]>) => {
+  const ends = (how: ReadonlyArray<readonly [PlaceWrite | SprintEnd, Ended]>) => {
     const ended = new Map(how)
-    return (earlier: PlaceWrite | SprintDelete) => ended.get(earlier) ?? UNKNOWN
+    return (earlier: PlaceWrite | SprintEnd) => ended.get(earlier) ?? UNKNOWN
   }
 
   it("names the list and count the page showed the issue at when no write of the member's that may move it was on its way", () => {
@@ -708,7 +718,7 @@ describe("placementFailedNotice", () => {
               firstError === undefined ? [] : [[first, firstError]],
               firstError === undefined ? [[first, stay(1, 1)]] : [],
             ),
-            deletions: new Map([[gone, deleted]]),
+            endings: new Map([[gone, deleted]]),
           },
         ),
         SPRINTS,
@@ -985,7 +995,7 @@ describe("placementFailedNotice", () => {
   })
 
   it("offers no Retry into or out of a sprint the plans no longer list", () => {
-    const gone = "The sprint was deleted meanwhile, so Retry would change nothing."
+    const gone = "The sprint was deleted or closed meanwhile, so Retry would change nothing."
     const withoutTwo = SPRINTS.filter((each) => each.id !== 2)
     expect(notice(refused, undefined, withoutTwo)).toEqual({
       tone: "error",
@@ -1016,7 +1026,7 @@ describe("placementFailedNotice", () => {
     }
   })
 
-  it("says the member's deletion on its way of the sprint it would go into or out of, not that the sprint was deleted", () => {
+  it("says the member's deletion or close on its way of the sprint it would go into or out of, not that the sprint was deleted", () => {
     const deleting = "The sprint is being deleted, so Retry would change nothing."
     expect(notice(refused, undefined, SPRINTS, [2])).toEqual({
       tone: "error",
@@ -1030,6 +1040,17 @@ describe("placementFailedNotice", () => {
     )
     expect(outOfOne).toMatchObject({ detail: `Gateway refused the request. ${deleting}` })
     expect(outOfOne).not.toHaveProperty("retry")
+    // A close on its way moves every issue out of the sprint, so Retry out of it changes nothing.
+    const closingOne = noticeFor(
+      placementOutcome({ write: failing, error: refused }, queueWith([], [[first, stay(1, 1)]])),
+      SPRINTS,
+      nowIn(SPRINTS, [], [1]),
+    )
+    expect(closingOne).toMatchObject({
+      detail:
+        "Gateway refused the request. The sprint is being closed, so Retry would change nothing.",
+    })
+    expect(closingOne).not.toHaveProperty("retry")
     // A sprint it names that is gone decides, whatever else is being deleted.
     expect(
       notice(
@@ -1040,22 +1061,25 @@ describe("placementFailedNotice", () => {
       ),
     ).toMatchObject({
       detail:
-        "Gateway refused the request. The sprint was deleted meanwhile, so Retry would change nothing.",
+        "Gateway refused the request. The sprint was deleted or closed meanwhile, so Retry would change nothing.",
     })
   })
 
-  it("says a sprint deleted since, or being deleted, sent nothing when the member chooses Retry", () => {
+  it("says a sprint deleted or closed since, or being deleted or closed, sent nothing when the member chooses Retry", () => {
     const { retry } = placementOutcome({ write: failing, error: refused }, queueWith())
     if (retry === undefined) throw new Error("no Retry")
     expect(retryWithheldNotice(retry, "gone")).toEqual({
       tone: "warning",
       title: { before: "", issue, after: " did not move" },
-      detail: "The sprint was deleted meanwhile, so Retry would change nothing.",
+      detail: "The sprint was deleted or closed meanwhile, so Retry would change nothing.",
     })
     expect(retryWithheldNotice(retry, "deleting")).toEqual({
       tone: "warning",
       title: { before: "", issue, after: " did not move" },
       detail: "The sprint is being deleted, so Retry would change nothing.",
+    })
+    expect(retryWithheldNotice(retry, "closing")).toMatchObject({
+      detail: "The sprint is being closed, so Retry would change nothing.",
     })
   })
 

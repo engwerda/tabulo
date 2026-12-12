@@ -5,12 +5,10 @@ import type {
   Plan,
   PlanResult,
   SetPointsRequest,
-  Sprint,
 } from "../shared/api.ts"
 import { compareRanks } from "../shared/card-order.ts"
 import {
   answersAs,
-  BoardConfig,
   boardRepos,
   cardKey,
   type OpenedBoard,
@@ -19,15 +17,17 @@ import {
   parsePlace,
   planIssueOf,
   plannedCards,
+  readBoardRecord,
   readShownIssue,
   refuseArchived,
   requireMember,
   shownSince,
   sprintWindowStart,
   toCardPlan,
+  toSprint,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
-import { type BoardId, BoardStore, DEFAULT_BOARD, unchangedDefault } from "./board-store.ts"
+import type { BoardId } from "./board-store.ts"
 import { boardTakes, openBoardToWrite, plannedEnd } from "./board-write.ts"
 import {
   BoardRequestInvalid,
@@ -56,17 +56,6 @@ import {
   type StoredPlan,
   toRepoId,
 } from "./plan-store.ts"
-
-/** A sprint as an answer names it. */
-const toSprint = ({ id, board, name, startsOn, endsOn, state, version }: SprintRecord): Sprint => ({
-  id,
-  board,
-  name,
-  startsOn,
-  endsOn,
-  state,
-  version,
-})
 
 /**
  * The board's plan: every open issue of its repositories that the user can read, whatever
@@ -133,7 +122,7 @@ export const loadPlan = (
       ...boardRepos(board, results),
       viewerCanArrange,
       columns: layout.columns,
-      sprints: sprints.map(toSprint),
+      sprints: sprints.map((sprint) => toSprint(sprint)),
       items,
       unlisted,
       closedSince: new Date(windowStart).toISOString(),
@@ -277,13 +266,10 @@ const sprintTakes = (
     const repos =
       sprint.board === opened.board.id
         ? opened.board.repos
-        : yield* Effect.gen(function* () {
-            const stored = yield* BoardStore.use((boards) => boards.find(org, sprint.board))
-            if (stored !== undefined) return stored.repos
-            if (sprint.board !== DEFAULT_BOARD) return []
-            const orgRepos = yield* ForgejoClient.use((forgejo) => forgejo.orgRepos(token, org))
-            return unchangedDefault((yield* BoardConfig).defaultColumns, orgRepos).repos
-          })
+        : yield* readBoardRecord(token, org, sprint.board).pipe(
+            Effect.map(({ board }) => board.repos),
+            Effect.catchTag("BoardNotFound", () => Effect.succeed([])),
+          )
     if (!repos.includes(repo.toLowerCase())) {
       return yield* new BoardRequestInvalid({
         message: `${sprint.name} takes only issues of its board's repositories, which leave out ${repo}`,

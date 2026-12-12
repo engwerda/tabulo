@@ -20,6 +20,7 @@ import {
 import { BoardChanged, BoardNotFound, BoardRequestInvalid } from "./errors.ts"
 import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
 import type { ForgejoRepo } from "./forgejo/schemas.ts"
+import { PlanStore } from "./plan-store.ts"
 
 const byName = new Intl.Collator("en").compare
 
@@ -140,5 +141,12 @@ export const deleteBoard = (token: AccessToken, _login: string, request: DeleteB
     yield* requireMember(token, org, `Only members of ${org} can delete its boards`)
     if (id === null) return yield* new BoardNotFound()
     yield* BoardStore.use((boards) => boards.remove(org, { id, version: request.version }))
+    // Its closed sprints go after it. Nothing reads the rows a failure leaves, so the board's
+    // deletion stands, and the failure is logged.
+    yield* PlanStore.use((plans) => plans.deleteBoardSprints(org, id)).pipe(
+      Effect.catchDefect((defect) =>
+        Effect.sync(() => console.error(`Closed sprints of ${org}/${id} were not deleted`, defect)),
+      ),
+    )
     return {}
   })

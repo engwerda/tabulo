@@ -5,14 +5,14 @@ import { XIcon } from "../ui/icons.tsx"
 import { buttonClass, inputClass } from "../ui/primitives.tsx"
 import { type SprintDraft, sprintDays, sprintDraftErrors } from "./plan-view.ts"
 
-const dialogClass =
+export const dialogClass =
   "m-auto max-h-[calc(100dvh-2rem)] animate-palette-in overflow-hidden rounded-2xl border border-zinc-200 bg-white p-0 text-zinc-900 shadow-pop outline-none backdrop:bg-zinc-950/40 backdrop:backdrop-blur-[3px] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:backdrop:bg-black/60"
 
 const dangerButton =
   "inline-flex h-8 pointer-coarse:h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-red-600 px-3 text-sm font-medium text-white shadow-sm shadow-red-600/20 transition hover:bg-red-500 active:bg-red-700 dark:bg-red-500 dark:hover:bg-red-400"
 
 /** A modal dialog that opens as it mounts and tells `onClose` once it closes. */
-const useModal = (focus: () => HTMLElement | null) => {
+export const useModal = (focus: () => HTMLElement | null) => {
   const dialog = useRef<HTMLDialogElement>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: it opens once, as it mounts
   useLayoutEffect(() => {

@@ -1,10 +1,12 @@
 import {
   type BacklogPlace,
   type CardPlan,
+  type CloseSprintResult,
   type IdentityKey,
   identityKey,
   listMoved,
   MAX_POINTS,
+  MAX_SPRINT_HISTORY,
   MAX_SPRINT_ISSUES,
   MAX_SPRINT_NAME,
   type Plan,
@@ -21,7 +23,7 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { listedSince } from "../../shared/closed-window.ts"
-import { failedRequestAs, RequestFailed } from "../api.ts"
+import { failedRequestAs, type ReadTimes, RequestFailed } from "../api.ts"
 import {
   boardWriteKey,
   everyBoardQueryKey,
@@ -30,7 +32,14 @@ import {
   type ShownCard,
   withAnswers,
 } from "../board/board-view.ts"
-import type { SprintCreate, SprintDelete, SprintFields, SprintWrite } from "../board/writes.ts"
+import type {
+  SprintClose,
+  SprintCreate,
+  SprintDelete,
+  SprintEnd,
+  SprintFields,
+  SprintWrite,
+} from "../board/writes.ts"
 import { sentence } from "../format.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
@@ -43,6 +52,50 @@ export const everyPlanQueryKey = (org: string) => [...everyBoardQueryKey(org), "
 
 export const planQueryKey = (org: string, board: string) =>
   [...everyPlanQueryKey(org), board] as const
+
+/**
+ * A board's sprint history (`BoardSprintList`), under the organization's board key like its plan,
+ * so the board writes' sync stops a read of it in flight when a write starts and reads it again
+ * when the last one ends, as it does the plans. A saved deletion or close reads it again too
+ * (`storeSprintEnded`).
+ */
+export const historyQueryKey = (org: string, board: string) =>
+  [...everyBoardQueryKey(org), "history", board] as const
+
+/** How often the Plan page reads its plan and history again while it is settled. */
+export const PLAN_REFRESH_MS = 60_000
+
+/**
+ * How each read of the Plan page refreshes, its plan's and its board's history's alike, so History
+ * shows a close when the plan does: every minute, on focus, on reconnect, and when the page opens,
+ * but not while the member drags or a write of the organization is pending (`settled` false), whose
+ * end reads them again (`syncBoardsWithWrites`).
+ */
+const planPageRefresh = (settled: boolean) => ({
+  refetchInterval: settled ? PLAN_REFRESH_MS : (false as const),
+  refetchOnWindowFocus: settled,
+  refetchOnReconnect: settled,
+  refetchOnMount: settled,
+})
+
+/**
+ * The Plan page's reads of `board`, which `read` makes: its plan, and the board's sprint history,
+ * which History shows and which tells a close from a deletion. Both refresh alike
+ * (`planPageRefresh`).
+ */
+export const planPageReads = <P, H>(
+  org: string,
+  board: string,
+  settled: boolean,
+  read: { readonly plan: () => Promise<P>; readonly history: () => Promise<H> },
+) => ({
+  plan: { queryKey: planQueryKey(org, board), queryFn: read.plan, ...planPageRefresh(settled) },
+  history: {
+    queryKey: historyQueryKey(org, board),
+    queryFn: read.history,
+    ...planPageRefresh(settled),
+  },
+})
 
 /** The mutation key of an organization's placements, which are board writes. */
 export const placeMutationKey = (org: string) => [...boardWriteKey(org), "place"] as const
@@ -881,16 +934,19 @@ export const addedAs = (
       !add.known.includes(sprint.id) && !taken.has(sprint.id) && hasFields(sprint, add.fields),
   )
 
+/** A sprint write that leaves the sprint open: an add, a save, or a start. */
+export type SprintChange = Exclude<SprintWrite, SprintEnd>
+
 /**
  * Whether a read of the plan made after a sprint write failed without saying it was not saved
  * (`failedRequestAs`) shows that the server saved it: it lists a sprint the add was saved as
  * (`addedAs`, beside the sprints the member's other adds were saved as, `taken`), the started one
- * active, the changed one with the change's name and days at a later version than the change named,
- * or no longer the deleted one.
+ * active, or the changed one with the change's name and days at a later version than the change
+ * named. A deletion or close takes the board's history too (`sprintEndAsRead`).
  */
 export const savedAsRead = (
   error: Error,
-  write: SprintWrite,
+  write: SprintChange,
   sprints: ReadonlyArray<Sprint>,
   taken: ReadonlySet<number>,
 ) => {
@@ -902,8 +958,6 @@ export const savedAsRead = (
       return read?.state === "active"
     case "SprintUpdate":
       return read !== undefined && read.version > write.version && hasFields(read, write.fields)
-    case "SprintDelete":
-      return read === undefined
   }
 }
 
@@ -915,13 +969,81 @@ export const savedAsRead = (
  */
 export const settledAsRead = (
   error: Error,
-  write: SprintWrite,
+  write: SprintChange,
   sprints: ReadonlyArray<Sprint>,
   taken: ReadonlySet<number>,
 ): ReadonlySet<number> | undefined => {
   if (!savedAsRead(error, write, sprints, taken)) return undefined
   const sprint = write._tag === "SprintCreate" ? addedAs(sprints, write, taken) : undefined
   return sprint === undefined ? taken : new Set([...taken, sprint.id])
+}
+
+/** A read's answer, with when the page sent it and when its answer came. */
+export type DatedRead<A> = { readonly data: A } & ReadTimes
+
+/**
+ * What reads show became of `sprint`, which a deletion or close whose answer was lost named, so
+ * whether it was saved. While `plan`, the board's plan as last read, lists the sprint, it is
+ * `open`. Once it does not, the sprint was deleted or closed before the server read the plan, and
+ * neither is ever undone, so `history`, the board's history, tells which only when the page sent it
+ * after the plan's answer came; until then it is `unread`. It is `closed` when that history lists
+ * the sprint, and `deleted` when it lists fewer closed sprints than the `MAX_SPRINT_HISTORY` latest
+ * it holds, so it lists every one. Otherwise it is `undecided`: the sprint may be closed among older
+ * ones, and a first day the page knew may have changed since.
+ */
+export const sprintEndAsRead = (
+  sprint: number,
+  plan: DatedRead<{ readonly sprints: ReadonlyArray<Pick<Sprint, "id">> }>,
+  history: DatedRead<{ readonly closed: ReadonlyArray<Pick<Sprint, "id">> }> | undefined,
+): "open" | "unread" | SprintEndOutcome => {
+  if (plan.data.sprints.some((each) => each.id === sprint)) return "open"
+  if (history === undefined || history.sentAt <= plan.landedAt) return "unread"
+  if (history.data.closed.some((each) => each.id === sprint)) return "closed"
+  return history.data.closed.length < MAX_SPRINT_HISTORY ? "deleted" : "undecided"
+}
+
+/** How reads decided that a sprint was deleted or closed (`sprintEndAsRead`). */
+export type SprintEndOutcome = "closed" | "deleted" | "undecided"
+
+/**
+ * What the plan says once reads decide how a sprint ended (`outcome`) that `write`, a deletion or
+ * close whose answer was lost, named, as the page showed it (`name`, `rolloverName`): that it was
+ * deleted or closed when it ended as the write would end it; that the write was not saved when it
+ * ended the other way; and, undecided, only that the sprint is no longer open.
+ */
+export const sprintEndedNotice = (
+  write: SprintEnd,
+  name: string,
+  rolloverName: string,
+  outcome: SprintEndOutcome,
+) => {
+  const key = `sprint:${write.sprint}`
+  if (outcome === "undecided") {
+    return {
+      tone: "warning" as const,
+      title: `${name} is no longer open`,
+      detail: `This page cannot tell whether it was deleted or closed: History lists only the board's ${MAX_SPRINT_HISTORY} latest closed sprints.`,
+      key,
+    }
+  }
+  if (write._tag === "SprintClose") {
+    return outcome === "closed"
+      ? sprintClosedNotice(write, name, rolloverName, undefined)
+      : {
+          tone: "warning" as const,
+          title: `Could not close ${name}`,
+          detail: "It was deleted meanwhile.",
+          key,
+        }
+  }
+  return outcome === "deleted"
+    ? sprintDeletedNotice(write, name, undefined)
+    : {
+        tone: "warning" as const,
+        title: `Could not delete ${name}`,
+        detail: "It was closed meanwhile, so History lists it.",
+        key,
+      }
 }
 
 /**
@@ -964,6 +1086,38 @@ export const sprintDeletedNotice = (
   key: `sprint:${write.sprint}`,
 })
 
+/** `count` of `thing`, with the plural for any count but one. */
+const counted = (count: number, thing: string) => `${count} ${thing}${count === 1 ? "" : "s"}`
+
+/**
+ * What the plan says once a sprint's close is saved, naming the sprint and the list its unfinished
+ * issues went to (`rolloverName`) as the page showed them when the member closed it: how many
+ * issues rolled over, and what it finished, which History keeps. One whose answer was lost says only
+ * that the sprint closed, since the page cannot tell what it moved.
+ */
+export const sprintClosedNotice = (
+  write: SprintClose,
+  name: string,
+  rolloverName: string,
+  answer: CloseSprintResult | undefined,
+) => {
+  const detail =
+    answer === undefined
+      ? undefined
+      : [
+          answer.rolledOver === 0
+            ? "No unfinished issue was left."
+            : `${counted(answer.rolledOver, "unfinished issue")} moved to ${rolloverName}.`,
+          `It finished ${counted(answer.kept, "issue")} for ${pointsLabel(answer.sprint.done?.points ?? 0)}, which History keeps.`,
+        ].join(" ")
+  return {
+    tone: "success" as const,
+    title: `Closed ${name}`,
+    ...(detail === undefined ? {} : { detail }),
+    key: `sprint:${write.sprint}`,
+  }
+}
+
 /**
  * The add `write` was, when its failure says nothing of how it went (`failedRequestAs`), as offline
  * or on an error of 500 and above: the server may have saved it and lost its answer, so the page
@@ -983,6 +1137,8 @@ const sprintVerb = (write: SprintWrite) => {
       return { doing: "start", done: "started" }
     case "SprintDelete":
       return { doing: "delete", done: "deleted" }
+    case "SprintClose":
+      return { doing: "close", done: "closed" }
   }
 }
 
@@ -1030,7 +1186,9 @@ export const sprintFailedNotice = (
         : code === "plan_changed"
           ? write._tag === "SprintStart"
             ? "Another sprint of the board started, or someone changed this one, meanwhile. The plan shows it as it is now."
-            : "Someone changed it meanwhile. The plan shows it as it is now."
+            : write._tag === "SprintClose"
+              ? "Someone changed it, or the sprint its issues were to roll over to, meanwhile. The plan shows them as they are now."
+              : "Someone changed it meanwhile. The plan shows it as it is now."
           : sentence(error.message)
   return { tone: "warning", title: `Could not ${doing} ${name}`, detail, key }
 }
@@ -1041,4 +1199,183 @@ const UNCONFIRMED_SPRINT: Record<SprintWrite["_tag"], string> = {
   SprintUpdate: "The plan shows the sprint as it is once it reloads.",
   SprintStart: "The plan shows whether it started once it reloads.",
   SprintDelete: "If it was, the plan no longer shows it once it reloads.",
+  SprintClose: "If it was, the plan no longer shows it once it reloads.",
+}
+
+/**
+ * What closing the active sprint of `list` does, as the page shows it: its listed issues Forgejo
+ * has closed are finished, count in its totals with their points, and return to the backlog; its
+ * listed open issues roll over. Those the plan leaves out (`unlisted`, null when the page cannot
+ * count them) go by what the server reads of them. The server decides by its own read.
+ */
+export const closePreview = (list: SprintList) => {
+  const { issues, points } = sprintProgress(list.items)
+  return {
+    finished: issues.done,
+    points: points.done,
+    unfinished: issues.total - issues.done,
+    unlisted: list.unlisted,
+  }
+}
+
+/** `count` issues in words. */
+const issueCount = (count: number) => (count === 1 ? "1 issue" : `${count} issues`)
+
+/**
+ * What a close's confirmation says the sprint finished (`closePreview`): its totals, which History
+ * keeps, only when the plan lists every issue of the sprint; otherwise what it finished among the
+ * issues listed, and that the close counts the rest as Forgejo has them, since the plan leaves out
+ * an issue closed before its window, which the close finishes too.
+ */
+export const closeFinishedNote = ({
+  finished,
+  points,
+  unlisted,
+}: ReturnType<typeof closePreview>) => {
+  if (unlisted === 0) {
+    return finished === 0
+      ? "It has no finished issues, so it closes with 0 points."
+      : `${issueCount(finished)} finished, for ${pointsLabel(points)}. ${finished === 1 ? "It counts" : "They count"} in History and ${finished === 1 ? "leaves" : "leave"} the plan.`
+  }
+  const listed =
+    finished === 0
+      ? "No issue listed here is finished."
+      : `${issueCount(finished)} listed here ${finished === 1 ? "is" : "are"} finished, for ${pointsLabel(points)}.`
+  return `${listed} The close counts the issues the plan leaves out as Forgejo has them, so History may show more.`
+}
+
+/**
+ * What a close's confirmation says of the sprint's open issues (`closePreview`), which move to
+ * `into`: how many it holds only when the plan lists every issue of the sprint; otherwise how many
+ * the plan lists, since one it leaves out moves too unless finished, which the dialog says apart.
+ */
+export const closeUnfinishedNote = (
+  { unfinished, unlisted }: ReturnType<typeof closePreview>,
+  into: string,
+) => {
+  const every = unlisted === 0
+  if (unfinished === 0) {
+    return every ? "No open issue is left in it." : "No open issue is listed here."
+  }
+  const one = unfinished === 1
+  const open = every
+    ? `${issueCount(unfinished)} still open`
+    : one
+      ? "1 listed open issue"
+      : `${unfinished} listed open issues`
+  return `${open} ${one ? "moves" : "move"} to ${into}, in ${one ? "its place" : "their order"}.`
+}
+
+/**
+ * The list a close's unfinished issues go to, as the close dialog shows and sends it, of the board's
+ * planned sprints as the page shows them now (`targets`, next first): `chosen`, what the member
+ * picked or the dialog first offered, while it is the backlog (null) or still one of them;
+ * otherwise, as once someone deleted or started it, the next of them now, or the backlog without
+ * one.
+ */
+export const rolloverChoice = (
+  targets: ReadonlyArray<{ readonly sprint: Pick<Sprint, "id"> }>,
+  chosen: number | null,
+) =>
+  chosen === null || targets.some((list) => list.sprint.id === chosen)
+    ? chosen
+    : (targets[0]?.sprint.id ?? null)
+
+/**
+ * What the close dialog says once its choice of where unfinished issues go moved on by itself
+ * (`rolloverChoice`): that `gone`, the planned sprint it showed, is planned no more, and `into`.
+ */
+export const rolloverFallbackNote = (gone: string, into: string) =>
+  `${gone} is no longer planned, so unfinished issues now go to ${into}.`
+
+/**
+ * Whether the planned sprint `into` may lack room for the issues a close of `closing` rolls over:
+ * the issues it holds and those that roll over as the page counts them, the ones the plan leaves
+ * out of the closing sprint among them, pass the most a sprint holds. The server decides, and
+ * refuses a close that would pass it (400 `sprint_full`); the page only warns, since an issue the
+ * plan leaves out may be finished.
+ */
+export const rolloverMayOverflow = (into: SprintList, closing: SprintList) =>
+  into.unlisted !== null &&
+  into.items.length + into.unlisted + closePreview(closing).unfinished + (closing.unlisted ?? 0) >
+    MAX_SPRINT_ISSUES
+
+/** What History shows of the board's sprint history as the page read it. */
+export type HistoryView =
+  | { readonly _tag: "Loading" }
+  | { readonly _tag: "Failed"; readonly message: string }
+  /** The latest read answered no closed sprint. */
+  | { readonly _tag: "Empty" }
+  /** A read answered no closed sprint, and a later one failed, for the reason it gives. */
+  | { readonly _tag: "WasEmpty"; readonly refreshFailed: string }
+  | {
+      readonly _tag: "Shown"
+      /** The closed sprints a read answered, at least one. */
+      readonly closed: ReadonlyArray<Sprint>
+      /** Why the latest read failed, when it did after an earlier one answered. */
+      readonly refreshFailed: string | null
+    }
+
+/**
+ * What History shows of `history`, the page's read of the board's sprint history: once a read
+ * answered, the closed sprints it answered, or that it answered none, and why a later read failed;
+ * before, why the read failed, or that it is loading.
+ */
+export const historyView = (history: {
+  readonly data: { readonly closed: ReadonlyArray<Sprint> } | undefined
+  readonly error: Error | null
+}): HistoryView => {
+  if (history.data === undefined) {
+    return history.error !== null
+      ? { _tag: "Failed", message: history.error.message }
+      : { _tag: "Loading" }
+  }
+  const refreshFailed = history.error?.message ?? null
+  if (history.data.closed.length > 0) {
+    return { _tag: "Shown", closed: history.data.closed, refreshFailed }
+  }
+  return refreshFailed === null ? { _tag: "Empty" } : { _tag: "WasEmpty", refreshFailed }
+}
+
+/**
+ * What History says when a read failed after one answered (`historyView`): why, and what it shows
+ * of the last that answered, the sprints below it or that it was empty; null when none failed.
+ */
+export const historyRefreshFailedNote = (view: HistoryView) =>
+  view._tag === "WasEmpty"
+    ? `${sentence(view.refreshFailed)} History was empty when it last loaded.`
+    : view._tag === "Shown" && view.refreshFailed !== null
+      ? `${sentence(view.refreshFailed)} The sprints below are as History last loaded them.`
+      : null
+
+/**
+ * What History says it shows, by how many closed sprints its read listed, `listed`: the latest
+ * `MAX_SPRINT_HISTORY` only when it listed that many, which may leave older ones out.
+ */
+export const historyNote = (listed: number | undefined) =>
+  listed === MAX_SPRINT_HISTORY
+    ? `The board's ${MAX_SPRINT_HISTORY} latest closed sprints, with what each finished`
+    : "The board's closed sprints, with what each finished"
+
+/**
+ * How History without a closed sprint says one gets there, by whether the board has an active
+ * sprint to close (`active`).
+ */
+export const historyEmptyNote = (active: boolean) =>
+  `${active ? "Close the active sprint from its menu." : "Start a sprint, and close it from its menu once it ends."} Its finished issues and points show here, with the board's velocity.`
+
+/**
+ * The sprints of a board's history oldest first, by first day, each with the points it finished,
+ * and their mean: none and null without a closed sprint.
+ */
+export const velocity = (closed: ReadonlyArray<Sprint>) => {
+  const sprints = closed
+    .flatMap((sprint) =>
+      sprint.done === null
+        ? []
+        : [{ ...sprint, points: sprint.done.points, issues: sprint.done.issues }],
+    )
+    .sort((a, b) => a.startsOn.localeCompare(b.startsOn) || a.id - b.id)
+  const total = sprints.reduce((sum, sprint) => sum + sprint.points, 0)
+  return { sprints, mean: sprints.length === 0 ? null : total / sprints.length }
 }

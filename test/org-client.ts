@@ -11,7 +11,7 @@ import {
   timeoutManager,
 } from "@tanstack/react-query"
 import { Schema } from "effect"
-import { RequestFailed, sentRead } from "../src/client/api.ts"
+import { failedRequestAs, RequestFailed, sentRead } from "../src/client/api.ts"
 import {
   type BoardDraft,
   columnSave,
@@ -40,10 +40,11 @@ import {
   storePlan,
   storeSavedBoard,
   storeSprint,
-  storeSprintDeleted,
+  storeSprintEnded,
   syncBoardsWithWrites,
   undoWhenSaved,
   writesAhead,
+  writingBoards,
 } from "../src/client/board/board-sync.ts"
 import {
   boardQueryKey,
@@ -58,6 +59,7 @@ import { identityOf } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type CreateWrite,
+  endsSprint,
   type IssueMove,
   itemEstimate,
   type MoveOrigin,
@@ -76,6 +78,8 @@ import {
   planPlacement,
   retryMove,
   type SprintCreate,
+  type SprintEnd,
+  type SprintEnded,
   type SprintFields,
   type SprintWrite,
   writtenKey,
@@ -89,13 +93,19 @@ import {
   readPlansInto,
 } from "../src/client/plan/place-notices.ts"
 import {
+  historyQueryKey,
   type PickedIssue,
   type Placement,
+  planPageReads,
   planQueryKey,
+  type SprintEndOutcome,
   settledAsRead,
 } from "../src/client/plan/plan-view.ts"
+import { lostSprintEnds } from "../src/client/plan/sprint-ends.ts"
 import {
   Board,
+  BoardSprintList,
+  CloseSprintResult,
   CreateCardResult,
   type DeleteBoardRequest,
   MoveCardResult,
@@ -129,10 +139,22 @@ timeoutManager.setTimeoutProvider({
   clearTimeout: (id) => {
     tanstackTimers.delete(Number(id))
   },
-  setInterval: () => {
-    throw new Error("The org client starts no interval")
+  setInterval: (callback, delay) => {
+    const id = nextTimer++
+    const schedule = (from: number) =>
+      tanstackTimers.set(id, {
+        due: from + delay,
+        run: () => {
+          schedule(tanstackNow)
+          callback()
+        },
+      })
+    schedule(tanstackNow)
+    return id
   },
-  clearInterval: () => {},
+  clearInterval: (id) => {
+    tanstackTimers.delete(Number(id))
+  },
 })
 
 /** Lets `ms` pass for TanStack Query's timers, which run those due by then, in order. */
@@ -161,8 +183,8 @@ export const deferred = () => {
   return { promise, resolve }
 }
 
-/** A board or the plan of a board, as a page reads it. */
-export type ViewId = { readonly kind: "board" | "plan"; readonly board: string }
+/** A board, the plan of a board, or the board's sprint history, as a page reads it. */
+export type ViewId = { readonly kind: "board" | "plan" | "history"; readonly board: string }
 
 /** A write that waits for its turn in the organization's queue. */
 export type QueuedWrite = OrgWrite | UpdateBoardRequest | DeleteBoardRequest | SprintWrite
@@ -228,6 +250,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     sentRead(() => get(`/api/board?${query(board)}`, Board))
   const fetchPlan = (_: string, board: string) =>
     sentRead(() => get(`/api/plan?${query(board)}`, Plan))
+  const fetchHistory = (_: string, board: string) =>
+    sentRead(() => get(`/api/sprints?${query(board)}`, BoardSprintList))
   const readBoard = async (board: string) => {
     const read = await fetchBoard(org, board)
     queryClient.setQueryData(boardQueryKey(org, board), read, { updatedAt: clock++ })
@@ -238,17 +262,27 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     queryClient.setQueryData(planQueryKey(org, board), read, { updatedAt: clock++ })
     return read
   }
+  const readHistory = async (board: string) => {
+    const read = await fetchHistory(org, board)
+    queryClient.setQueryData(historyQueryKey(org, board), read, { updatedAt: clock++ })
+    return read
+  }
 
   // Reads as the pages make them. Each read takes the worker's answer when it starts, then waits
   // for `land`; a read started again replaces the one it stopped.
   const viewKey = ({ kind, board }: ViewId): QueryKey =>
-    kind === "board" ? boardQueryKey(org, board) : planQueryKey(org, board)
+    kind === "board"
+      ? boardQueryKey(org, board)
+      : kind === "plan"
+        ? planQueryKey(org, board)
+        : historyQueryKey(org, board)
+  const readOf = { board: fetchBoard, plan: fetchPlan, history: fetchHistory }
   const holding = new Map<string, { readonly view: ViewId; readonly land: () => void }>()
   const answering = new Set<Promise<unknown>>()
   const readFn = (view: ViewId) => async () => {
     const held = deferred()
     holding.set(hashKey(viewKey(view)), { view, land: () => held.resolve() })
-    const answer = (view.kind === "board" ? fetchBoard : fetchPlan)(org, view.board)
+    const answer: Promise<unknown> = readOf[view.kind](org, view.board)
     answering.add(answer)
     const data = await answer.finally(() => answering.delete(answer))
     await held.promise
@@ -259,16 +293,70 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     while (answering.size > 0) await Promise.allSettled([...answering])
   }
   const opened = new Map<string, () => void>()
-  /** Opens a board or plan as its page does, which reads it. */
-  const open = async (view: ViewId) => {
+  /** Opens a board or plan as its page does, which reads it, and refreshes it as `refresh` says. */
+  const open = async (view: ViewId, refresh: object = {}) => {
     const key = viewKey(view)
     if (opened.has(hashKey(key))) throw new Error(`${view.kind} ${view.board} is open`)
-    const observer = new QueryObserver(queryClient, { queryKey: key, queryFn: readFn(view) })
+    const observer = new QueryObserver(queryClient, {
+      queryKey: key,
+      queryFn: readFn(view),
+      ...refresh,
+    })
     opened.set(
       hashKey(key),
       observer.subscribe(() => {}),
     )
     await answered()
+    return observer
+  }
+  /**
+   * Opens the Plan page of `board` as it reads (`planPageReads`): its plan and the board's sprint
+   * history, each refreshing as the page's reads do, settled while no write is pending, as the page
+   * renders again when a write starts or ends. The client is mounted as the page's is, so focus and
+   * reconnecting refresh them. TanStack Query runs no refetch interval outside a browser
+   * (`isServer`), so each read's interval runs on the fake timers here, as it would there. While it
+   * is open, each read of either that lands may decide a deletion or close whose answer was lost
+   * (`lostSprintEnds`). The page's address may spell the organization otherwise (`spelling`).
+   */
+  const openPlanPage = async (board: string, spelling = org) => {
+    queryClient.mount()
+    const pageReads = () =>
+      planPageReads(org, board, !writingBoards(queryClient, org), {
+        plan: readFn({ kind: "plan", board }),
+        history: readFn({ kind: "history", board }),
+      })
+    const { plan, history } = pageReads()
+    const observers = [
+      { observer: await open({ kind: "plan", board }, plan), interval: undefined as unknown },
+      { observer: await open({ kind: "history", board }, history), interval: undefined as unknown },
+    ]
+    const render = () => {
+      const reads = pageReads()
+      for (const [index, page] of observers.entries()) {
+        const { refetchInterval, ...options } = index === 0 ? reads.plan : reads.history
+        page.observer.setOptions({ ...page.observer.options, ...options, refetchInterval })
+        timeoutManager.clearInterval(page.interval as number)
+        page.interval =
+          refetchInterval === false
+            ? undefined
+            : timeoutManager.setInterval(() => void page.observer.refetch(), refetchInterval)
+      }
+    }
+    render()
+    const rendered = queryClient.getMutationCache().subscribe(render)
+    const watched = lostEnds.watch(queryClient, spelling, board, tellEnded)
+    opened.set(`page:${board}`, () => {
+      rendered()
+      watched()
+      for (const { interval } of observers) timeoutManager.clearInterval(interval as number)
+    })
+  }
+  /** Leaves the Plan page of `board`, whose plan and history stay in the cache. */
+  const leavePlanPage = (board: string) => {
+    close({ kind: "plan", board })
+    close({ kind: "history", board })
+    opened.get(`page:${board}`)?.()
+    opened.delete(`page:${board}`)
   }
   /** Closes a board or plan, which stays in the cache as long as one that no page shows does. */
   const close = (view: ViewId) => {
@@ -473,22 +561,39 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     update: async (request) => (await sending("/api/sprints/update", SprintResult)(request)).sprint,
     start: async (request) => (await sending("/api/sprints/start", SprintResult)(request)).sprint,
     delete: sending("/api/sprints/delete", SprintDeleted),
+    close: sending("/api/sprints/close", CloseSprintResult),
   }
   /**
    * By board, the ids of the sprints the member's adds were saved as, as the Plan page keeps them:
    * each enters as the server answers an add, or as `settles` shows an add saved.
    */
   const savedAdds = new Map<string, ReadonlySet<number>>()
+  /**
+   * The member's deletions and closes whose answer was lost, as the Plan page keeps them, and what
+   * the page said of each once reads decided it, in order.
+   */
+  const lostEnds = lostSprintEnds<SprintEnd>(() => {})
+  const endsTold: Array<{ readonly write: SprintEnd; readonly outcome: SprintEndOutcome }> = []
+  const tellEnded = (write: SprintEnd, outcome: SprintEndOutcome) => {
+    endsTold.push({ write, outcome })
+  }
   const sprints = {
     ...sprintWrites(queryClient, org, sprintSends, reads),
-    onSuccess: (sprint: Sprint | SprintDeleted, write: SprintWrite) => {
-      if ("returned" in sprint) {
-        storeSprintDeleted(queryClient, org, write.sprint, sprint)
+    onSuccess: (sprint: Sprint | SprintEnded, write: SprintWrite) => {
+      lostEnds.saved(write)
+      if (endsSprint(write)) {
+        storeSprintEnded(queryClient, org, write, sprint as SprintEnded)
         return
       }
+      sprint = sprint as Sprint
       storeSprint(queryClient, org, sprint)
       if (write._tag === "SprintCreate") {
         savedAdds.set(write.board, new Set([...(savedAdds.get(write.board) ?? []), sprint.id]))
+      }
+    },
+    onError: async (error: Error, write: SprintWrite) => {
+      if (endsSprint(write) && failedRequestAs(error) === "unknown") {
+        await lostEnds.failed(queryClient, write, fetchHistory, () => write, tellEnded)
       }
     },
   }
@@ -497,6 +602,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * (`settledAsRead`): an add it shows saved takes the sprint it was saved as.
    */
   const settles = (error: Error, write: SprintWrite, sprints: ReadonlyArray<Sprint>) => {
+    // The page decides a deletion or close by the board's history too (`lostSprintEnds`).
+    if (endsSprint(write)) return false
     const taken = settledAsRead(error, write, sprints, savedAdds.get(write.board) ?? new Set())
     if (taken === undefined) return false
     savedAdds.set(write.board, taken)
@@ -686,25 +793,29 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
 
   /**
    * A change of the sprint `id` as the plan of `board` shows it now, at the version it shows: a
-   * rename or redate with `fields`, otherwise a start or a delete.
+   * rename or redate with `fields`, a close that rolls its unfinished issues over to `rollover`,
+   * otherwise a start or a delete, from a page whose address spells the organization `spelling`.
    */
   const changeSprint = (
     board: string,
     id: number,
-    change: "SprintStart" | "SprintDelete" | SprintFields,
+    change: "SprintStart" | "SprintDelete" | { readonly rollover: number | null } | SprintFields,
+    spelling = org,
   ): SprintWrite => {
     const shown = views()
       .plans.get(board)
       ?.sprints.find((sprint) => sprint.id === id)
     if (shown === undefined) throw new Error(`the plan of ${board} does not show sprint ${id}`)
-    const named = { org, board, sprint: id, version: shown.version }
+    const named = { org: spelling, board, sprint: id, version: shown.version }
     return enqueue(
       sprints,
       change === "SprintStart"
         ? { ...named, _tag: change }
         : change === "SprintDelete"
           ? { ...named, _tag: change }
-          : { ...named, _tag: "SprintUpdate", fields: change },
+          : "rollover" in change
+            ? { ...named, _tag: "SprintClose", rollover: change.rollover }
+            : { ...named, _tag: "SprintUpdate", fields: change },
     )
   }
 
@@ -792,9 +903,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     queryClient,
     readBoard,
     readPlan,
+    readHistory,
     fetchBoard: (board: string) => fetchBoard(org, board),
     fetchPlan: (board: string) => fetchPlan(org, board),
     open,
+    openPlanPage,
+    leavePlanPage,
     close,
     refresh,
     reading,
@@ -825,6 +939,13 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     addSprint,
     changeSprint,
     settles,
+    /** The deletions and closes whose answer was lost that wait for reads to decide them. */
+    lostEnds: () => lostEnds.waiting(),
+    /** What the page said of each deletion or close whose answer was lost once reads decided it. */
+    endsTold: (): ReadonlyArray<{
+      readonly write: SprintEnd
+      readonly outcome: SprintEndOutcome
+    }> => [...endsTold],
     addedSprints,
     step,
     fail,

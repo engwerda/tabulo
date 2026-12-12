@@ -104,11 +104,12 @@ export const notEstimatedNotice = (
 
 /**
  * What a placement's Retry says when the sprint it would go into or out of is gone, whoever deleted
- * it, or is being deleted by the member's deletion on its way.
+ * or closed it, or is being deleted or closed by the member's write on its way.
  */
 const WITHHELD: Record<Exclude<SprintNow, "listed">, string> = {
-  gone: "The sprint was deleted meanwhile, so Retry would change nothing.",
+  gone: "The sprint was deleted or closed meanwhile, so Retry would change nothing.",
   deleting: "The sprint is being deleted, so Retry would change nothing.",
+  closing: "The sprint is being closed, so Retry would change nothing.",
 }
 
 /**

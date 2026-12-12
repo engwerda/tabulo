@@ -5,7 +5,7 @@ import {
   type ForgejoError,
   type ForgejoUnauthorized,
 } from "./errors.ts"
-import { type AccessToken, ForgejoClient, type Listing } from "./forgejo/client.ts"
+import { type AccessToken, ForgejoClient, type Listing, type PageBudget } from "./forgejo/client.ts"
 import type { ForgejoRepo, ForgejoRepoIssue } from "./forgejo/schemas.ts"
 
 // Each repository needs three Forgejo reads at once; Workers allow six open connections.
@@ -19,7 +19,13 @@ export type RepoIssues =
       /** Every open issue, then every closed issue updated since `closedSince`, each once. */
       readonly issues: ReadonlyArray<ForgejoRepoIssue>
     }
-  | { readonly _tag: "Failed"; readonly name: string; readonly message: string }
+  | {
+      readonly _tag: "Failed"
+      readonly name: string
+      readonly message: string
+      /** Whether it failed because a listing needs more than 100 pages, or more than `pool`. */
+      readonly cutShort: boolean
+    }
   | { readonly _tag: "Unreadable" }
 
 type RepoRead =
@@ -29,6 +35,7 @@ type RepoRead =
       readonly _tag: "ListingFailed"
       readonly repo: ForgejoRepo
       readonly message: string
+      readonly cutShort: boolean
     }
   | { readonly _tag: "AccessUnknown"; readonly name: string; readonly message: string }
 
@@ -74,7 +81,8 @@ const isIssueOf = (repo: ForgejoRepo, issue: ForgejoRepoIssue) =>
 /**
  * Reads each repository of a board as the user, in the order given. `closedSince` null reads
  * only open issues. `listed` is the organization's repository listing when the caller has read it
- * already; otherwise it is read only when a repository's own read leaves its access unknown.
+ * already; otherwise it is read only when a repository's own read leaves its access unknown. The
+ * listings' pages come from `pool` when given, besides the 100 each may take.
  */
 export const readBoardRepos = (
   token: AccessToken,
@@ -82,6 +90,7 @@ export const readBoardRepos = (
   repos: ReadonlyArray<string>,
   closedSince: string | null,
   listed?: ReadonlyArray<ForgejoRepo>,
+  pool?: PageBudget,
 ) =>
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
@@ -91,10 +100,10 @@ export const readBoardRepos = (
       return Effect.all(
         [
           forgejo.repo(token, ref),
-          forgejo.repoIssues(token, ref, { state: "open" }),
+          forgejo.repoIssues(token, ref, { state: "open" }, pool),
           closedSince === null
             ? Effect.succeed(NO_ISSUES)
-            : forgejo.repoIssues(token, ref, { state: "closed", updatedSince: closedSince }),
+            : forgejo.repoIssues(token, ref, { state: "closed", updatedSince: closedSince }, pool),
         ],
         { concurrency: "unbounded", mode: "result" },
       ).pipe(
@@ -127,6 +136,7 @@ export const readBoardRepos = (
                 _tag: "ListingFailed",
                 repo: forgejoRepo,
                 message: openIssues.complete ? TOO_MANY_CLOSED : TOO_MANY_OPEN,
+                cutShort: true,
               })
             }
             // A read of an issue that fails fails the listing, as a listing that fails does.
@@ -144,6 +154,7 @@ export const readBoardRepos = (
                     _tag: "ListingFailed",
                     repo: forgejoRepo,
                     message: describeForgejoError(failure),
+                    cutShort: false,
                   }
                 }),
               ),
@@ -163,7 +174,7 @@ export const readBoardRepos = (
             console.warn(`Board repository ${org}/${name} failed`, failure)
             const message = describeForgejoError(failure)
             return Result.isSuccess(repo)
-              ? { _tag: "ListingFailed", repo: repo.success, message }
+              ? { _tag: "ListingFailed", repo: repo.success, message, cutShort: false }
               : { _tag: "AccessUnknown", name, message }
           })
         }),
@@ -190,12 +201,17 @@ export const readBoardRepos = (
         return { _tag: "Unreadable" }
       }
       if (read._tag === "ListingFailed") {
-        return { _tag: "Failed", name: read.repo.name, message: read.message }
+        return {
+          _tag: "Failed",
+          name: read.repo.name,
+          message: read.message,
+          cutShort: read.cutShort,
+        }
       }
       if (read._tag !== "AccessUnknown") return read
       const shown = visible.find((repo) => repo.name.toLowerCase() === read.name)
       return shown === undefined
         ? { _tag: "Unreadable" }
-        : { _tag: "Failed", name: shown.name, message: read.message }
+        : { _tag: "Failed", name: shown.name, message: read.message, cutShort: false }
     })
   })

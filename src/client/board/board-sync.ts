@@ -10,6 +10,8 @@ import type {
   Board,
   BoardCard,
   CardPlan,
+  CloseSprintRequest,
+  CloseSprintResult,
   CreateCardRequest,
   CreateCardResult,
   CreateSprintRequest,
@@ -34,10 +36,18 @@ import {
   laterPlan,
   sameIssue,
 } from "../../shared/api.ts"
-import { failedRequestAs, isNotFound, keepReadTimes, RequestFailed, readTimesOf } from "../api.ts"
+import {
+  failedRequestAs,
+  isNotFound,
+  keepReadTimes,
+  RequestFailed,
+  readClock,
+  readTimesOf,
+} from "../api.ts"
 import {
   compareSprints,
   everyPlanQueryKey,
+  historyQueryKey,
   placedPlan,
   placeMutationKey,
   placeScope,
@@ -53,6 +63,7 @@ import {
   everyBoardOnly,
   everyBoardQueryKey,
   moveMutationKey,
+  orgKey,
   replaceCard,
   savedBoardQueryKey,
   settingsMutationKey,
@@ -76,15 +87,17 @@ import {
   type Ahead,
   type BoardChange,
   type CreateWrite,
-  isSprintDelete,
+  endsSprint,
   type MoveWrite,
+  movedBy,
   type OrgQueue,
   type OrgWrite,
   type PlaceWrite,
   type PointsWrite,
   refusal,
   type SavedAnswer,
-  type SprintDelete,
+  type SprintEnd,
+  type SprintEnded,
   type SprintWrite,
   sentCreate,
   sentEstimate,
@@ -98,6 +111,18 @@ const [BOARD_WRITE] = boardWriteKey("")
 /** Whether a board write of the organization is pending, so a read now could undo it on screen. */
 export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
+
+/**
+ * The Plan page's refresh (R): reads the board's plan and its history again, each one the page has
+ * read already only while no write of the organization is pending, whose end reads them again.
+ */
+export const refreshPlanPage = (queryClient: QueryClient, org: string, board: string) => {
+  for (const queryKey of [planQueryKey(org, board), historyQueryKey(org, board)]) {
+    if (queryClient.getQueryData(queryKey) === undefined || !writingBoards(queryClient, org)) {
+      void queryClient.refetchQueries({ queryKey, exact: true })
+    }
+  }
+}
 
 const isAnswer = (data: unknown): data is object => typeof data === "object" && data !== null
 
@@ -141,7 +166,7 @@ const learnPlans = (
 ) => {
   const orgs = newestPlans.get(queryClient)
   if (orgs === undefined) return
-  const name = org.toLowerCase()
+  const name = orgKey(org)
   const kept = orgs.get(name) ?? new Map<string, CardPlan>()
   let learnt: Map<string, CardPlan> | undefined
   for (const answer of answered) {
@@ -160,7 +185,7 @@ const NO_PLANS: ReadonlyMap<string, CardPlan> = new Map()
 
 /** The newest plan the server answered of each issue of `org` this session (`keepNewestPlans`). */
 const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, CardPlan> =>
-  newestPlans.get(queryClient)?.get(org.toLowerCase()) ?? NO_PLANS
+  newestPlans.get(queryClient)?.get(orgKey(org)) ?? NO_PLANS
 
 /**
  * Keeps, for the session, the newest plan the server answered of each issue of every organization,
@@ -398,21 +423,50 @@ export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprin
 }
 
 /**
- * Takes a sprint the server deleted off every cached plan of the organization, and puts the issues
- * the deletion's answer names (`returned`) in the backlog on every cached plan and board with the
- * plan it answered, as the server did, one a cache has as New among them, but not on a cached card
- * of the key that is another issue (`sameIssue`); a plan lists its closed ones no more. An issue it
- * does not name stays as cached until a read shows where it is (`sprintWrites` reads again when a
- * cache has one in the sprint), and so does one a cache has no earlier plan of (`laterPlan`), as a
- * read made after the deletion has.
+ * By query client and sprint id, when `storeSprintEnded` took a sprint off the cached plans, on the
+ * clock that dates reads. Its edit keeps each plan's read times (`editCached`), so only this says
+ * since when a plan without the sprint shows it ended (`sprintTakenOffAt`).
  */
-export const storeSprintDeleted = (
+const sprintsTakenOff = new WeakMap<QueryClient, Map<number, number>>()
+
+/**
+ * When the answer to a deletion or close of `sprint`, or reads that decided one whose answer was
+ * lost, took it off the cached plans (`storeSprintEnded`), on the clock that dates reads; undefined
+ * when nothing did.
+ */
+export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
+  sprintsTakenOff.get(queryClient)?.get(sprint)
+
+/**
+ * Takes a sprint the server deleted or closed (`ended`) off every cached plan of the organization,
+ * and puts the issues the answer names (`movedBy`) where it moved them on every cached plan and
+ * board with the plan it answered, as the server did, one a cache has as New among them, but not
+ * on a cached card of the key that is another issue (`sameIssue`); a plan lists the closed ones in
+ * the backlog no more. An issue it does not name stays as cached until a read shows where it is
+ * (`sprintWrites` reads again when a cache has one in the sprint), and so does one a cache has no
+ * earlier plan of (`laterPlan`), as a read made after the write has. A close's rollover counts the
+ * issues it rolled over without naming them among those its plan leaves out (`unlisted`), on a plan
+ * that lists the sprint at the version the close named, so read before it; one read since counts
+ * them already. An
+ * answer that was lost (undefined), once a read shows the write saved, names no issue. A saved
+ * deletion or close changes the board's sprint history, which reads itself again.
+ */
+export const storeSprintEnded = (
   queryClient: QueryClient,
   org: string,
-  sprint: number,
-  { returned: answered }: SprintDeleted,
+  ended: SprintEnd,
+  answer: SprintEnded | undefined,
 ) => {
+  const { sprint } = ended
+  const takenOff = sprintsTakenOff.get(queryClient) ?? new Map<number, number>()
+  sprintsTakenOff.set(queryClient, takenOff.set(sprint, readClock()))
+  const answered = answer === undefined ? [] : movedBy(answer)
   learnPlans(queryClient, org, answered)
+  const rollover = ended._tag === "SprintClose" ? ended.rollover : null
+  const unnamed =
+    answer !== undefined && "rolledOver" in answer
+      ? answer.rolledOver - answered.filter((each) => each.plan.sprint === rollover).length
+      : 0
   const answers = new Map(answered.map((each) => [each.key, each]))
   const returned = (card: BoardCard): BoardCard => {
     const answer = answers.get(card.key)
@@ -421,7 +475,16 @@ export const storeSprintDeleted = (
       : { ...card, plan: answer.plan }
   }
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
-    const { [sprint]: _, ...unlisted } = plan.unlisted
+    const { [sprint]: _, ...rest } = plan.unlisted
+    // Only a plan read before the close, which lists the sprint as the close found it, counts the
+    // issues it rolled over in the sprint still; one read since counts them in the rollover.
+    const before = plan.sprints.some(
+      (known) => known.id === sprint && known.version === ended.version,
+    )
+    const unlisted =
+      before && rollover !== null && rest[rollover] !== undefined
+        ? { ...rest, [rollover]: (rest[rollover] ?? 0) + unnamed }
+        : rest
     const without = {
       ...plan,
       sprints: plan.sprints.filter((known) => known.id !== sprint),
@@ -440,6 +503,7 @@ export const storeSprintDeleted = (
     return cards.every((card, index) => card === board.cards[index]) ? board : { ...board, cards }
   })
   readAgainInFlight(queryClient, org)
+  void queryClient.invalidateQueries({ queryKey: historyQueryKey(org, ended.board) })
 }
 
 /**
@@ -492,19 +556,22 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
 
 /**
  * What became of a sprint of the organization as the client holds it now (`SprintNow`): a deletion
- * of the member's on its way removes it, which waits before any write made now; no cached read of a
- * plan lists it, as once someone deleted it or the server saved the member's deletion of it
- * (`storeSprintDeleted`); or a cached read lists it.
+ * or close of the member's on its way removes it from the plans, which waits before any write made
+ * now; no cached read of a plan lists it, as once someone deleted or closed it or the server saved
+ * the member's deletion or close of it (`storeSprintEnded`); or a cached read lists it.
  */
 export const sprintNow = (queryClient: QueryClient, org: string) => {
   const plans = [...orgReads(queryClient, org).plans.values()]
-  const deleting = new Set(
+  const ending = new Map(
     orgQueue(queryClient, org).changing.flatMap((change) =>
-      change._tag === "Sprint" && isSprintDelete(change.write) ? [change.write.sprint] : [],
+      change._tag === "Sprint" && endsSprint(change.write)
+        ? [[change.write.sprint, change.write._tag] as const]
+        : [],
     ),
   )
   return (sprint: number): SprintNow => {
-    if (deleting.has(sprint)) return "deleting"
+    const tag = ending.get(sprint)
+    if (tag !== undefined) return tag === "SprintClose" ? "closing" : "deleting"
     return plans.some(({ data }) => data.sprints.some((each) => each.id === sprint))
       ? "listed"
       : "gone"
@@ -531,7 +598,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const unplaced: Array<OrgWrite> = []
   const created = new Map<string, string>()
   const answers = new Map<OrgWrite, SavedAnswer>()
-  const deletions = new Map<SprintDelete, Error | SprintDeleted>()
+  const endings = new Map<SprintEnd, Error | SprintEnded>()
   const settings = hashKey(settingsMutationKey(org))
   const sprints = hashKey(sprintMutationKey(org))
   for (const { options, state } of queryClient
@@ -551,9 +618,9 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
       const sprint = write as SprintWrite
       if (status === "pending")
         changing.push({ _tag: "Sprint", write: sprint, after: pending.length })
-      else if (isSprintDelete(sprint) && status === "success") {
-        deletions.set(sprint, state.data as SprintDeleted)
-      } else if (isSprintDelete(sprint) && error !== null) deletions.set(sprint, error)
+      else if (endsSprint(sprint) && status === "success") {
+        endings.set(sprint, state.data as SprintEnded)
+      } else if (endsSprint(sprint) && error !== null) endings.set(sprint, error)
     }
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
@@ -564,7 +631,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     if (answer.orderSaved === false) unplaced.push(write)
     if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card.key)
   }
-  return { pending, changing, failed, unplaced, created, answers, deletions }
+  return { pending, changing, failed, unplaced, created, answers, endings }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -582,6 +649,7 @@ export const dropBoardReads = (queryClient: QueryClient, org: string, board: str
     boardQueryKey(org, board),
     planQueryKey(org, board),
     savedBoardQueryKey(org, board),
+    historyQueryKey(org, board),
   ]) {
     queryClient.removeQueries({ queryKey, exact: true, type: "inactive" })
     void queryClient.invalidateQueries({ queryKey, exact: true })
@@ -768,14 +836,13 @@ const readAgainUnlessNotSaved = async <A>(
 }
 
 /**
- * Whether `card`, an issue a cached read of `org` lists, is in the sprint `deleted` deletes, which
- * may return it to the backlog: as the read has it, or as the newest plan the server answered of it
+ * Whether `card`, an issue a cached read of `org` lists, is in the sprint `ended` deletes or
+ * closes, which may move it: as the read has it, or as the newest plan the server answered of it
  * has it (`keepNewestPlans`), so a read that lists the issue in any list is read again.
  */
-const inDeleted =
-  (queryClient: QueryClient, org: string, deleted: SprintDelete) => (card: BoardCard) =>
-    card.plan?.sprint === deleted.sprint ||
-    knownPlans(queryClient, org).get(identityOf(card))?.sprint === deleted.sprint
+const inEnded = (queryClient: QueryClient, org: string, ended: SprintEnd) => (card: BoardCard) =>
+  card.plan?.sprint === ended.sprint ||
+  knownPlans(queryClient, org).get(identityOf(card))?.sprint === ended.sprint
 
 /**
  * What every card move of the organization shares, wherever it is made: it waits for the writes
@@ -819,8 +886,8 @@ export const moveWrites = (
  * board's moves among them, then sends what the member made, never read from a cache
  * (`sentPlacement`). It names every list, with its count of list changes, that the member's own
  * writes can have left its issue in: the one the newest read had it in when the member made it, as
- * the member's placements of the issue and deletions of sprints on their way then left it by how
- * each ended (`placedFrom`), so the server refuses it only once someone else moved the issue since
+ * the member's placements of the issue and deletions and closes of sprints on their way then left
+ * it by how each ended (`placedFrom`), so the server refuses it only once someone else moved the issue since
  * or a neighbour is in another list. It is not sent when it was dropped beside an issue whose move
  * or placement made before it was not saved (`NeighbourNotSaved`). One that may have been saved is
  * read again with `reads` before the write queued behind it starts (`readAgainUnlessNotSaved`). As
@@ -909,13 +976,14 @@ export type SprintSends = {
   readonly update: (request: UpdateSprintRequest) => Promise<Sprint>
   readonly start: (request: SprintVersionRequest) => Promise<Sprint>
   readonly delete: (request: SprintVersionRequest) => Promise<SprintDeleted>
+  readonly close: (request: CloseSprintRequest) => Promise<CloseSprintResult>
 }
 
 /**
  * What a sprint write sends: what the member made, never read from a cache. It answers the sprint
- * as stored, or for a deletion the issues it returned to the backlog.
+ * as stored, or for a deletion or close the issues it moved.
  */
-const sendSprint = (write: SprintWrite, sends: SprintSends): Promise<Sprint | SprintDeleted> => {
+const sendSprint = (write: SprintWrite, sends: SprintSends): Promise<Sprint | SprintEnded> => {
   const { org, sprint } = write
   switch (write._tag) {
     case "SprintCreate":
@@ -926,40 +994,36 @@ const sendSprint = (write: SprintWrite, sends: SprintSends): Promise<Sprint | Sp
       return sends.start({ org, sprint, version: write.version })
     case "SprintDelete":
       return sends.delete({ org, sprint, version: write.version })
+    case "SprintClose":
+      return sends.close({ org, sprint, version: write.version, rollover: write.rollover })
   }
 }
 
 /**
- * Whether a cached board or plan of `org` has an issue in the sprint `deleted` deleted that its
- * answer does not name: the answer names only the issues the member can read that the server
- * checked, so the deletion may have returned it to the backlog, and only a read tells.
+ * Whether a cached board or plan of `org` has an issue in the sprint `ended` deleted or closed that
+ * its answer does not name: the answer names only the issues the member can read that the server
+ * checked, so the write may have moved it, and only a read tells.
  */
-const leftOut = (
-  queryClient: QueryClient,
-  org: string,
-  deleted: SprintDelete,
-  answer: SprintDeleted,
-) => {
+const leftOut = (queryClient: QueryClient, org: string, ended: SprintEnd, answer: SprintEnded) => {
   const { boards, plans } = orgReads(queryClient, org)
   const cards = [
     ...[...boards.values()].flatMap(({ data }) => data.cards),
     ...[...plans.values()].flatMap(({ data }) => data.items),
   ]
-  const inSprint = inDeleted(queryClient, org, deleted)
-  return cards.some(
-    (card) => inSprint(card) && !answer.returned.some((returned) => sameIssue(returned, card)),
-  )
+  const inSprint = inEnded(queryClient, org, ended)
+  const moved = movedBy(answer)
+  return cards.some((card) => inSprint(card) && !moved.some((each) => sameIssue(each, card)))
 }
 
 /**
  * What every sprint write shares: it goes in the organization's one queue with its moves, new
  * issues, placements, and estimates, so a placement the member makes after it reaches the server
  * once the sprint is saved, or failed. While it waits, the plan of its board shows it (`project`).
- * Its answer, the sprint as stored or the issues a delete returned, is stored (`storeSprint`,
- * `storeSprintDeleted`, in the page's `onSuccess`) before the next write starts. A refusal is shown
+ * Its answer, the sprint as stored or the issues a delete or close moved, is stored (`storeSprint`,
+ * `storeSprintEnded`, in the page's `onSuccess`) before the next write starts. A refusal is shown
  * and never sent again, and a board that is gone has its cached reads dropped (`dropBoardReads`).
  * One that may have been saved is read again with `reads` before the next write starts
- * (`readAgainUnlessNotSaved`), and so is a saved deletion whose answer leaves out an issue a cache
+ * (`readAgainUnlessNotSaved`), and so is a saved deletion or close whose answer leaves out an issue a cache
  * has in its sprint (`leftOut`), so a placement the member makes once it ended names where the
  * issue is; one made while it waits names both lists (`endedAs`).
  */
@@ -973,13 +1037,12 @@ export const sprintWrites = (
   scope: placeScope(org),
   ...KEPT_WRITES,
   mutationFn: async (write: SprintWrite) => {
-    // A deletion may have returned its sprint's issues to the backlog; no other sprint write moves
-    // an issue.
-    const changed = isSprintDelete(write) ? inDeleted(queryClient, org, write) : () => false
+    // A deletion or close may have moved its sprint's issues; no other sprint write moves an issue.
+    const changed = endsSprint(write) ? inEnded(queryClient, org, write) : () => false
     const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, () =>
       sendTo(queryClient, write, () => sendSprint(write, sends)),
     )
-    if (isSprintDelete(write) && leftOut(queryClient, org, write, answer as SprintDeleted)) {
+    if (endsSprint(write) && leftOut(queryClient, org, write, answer as SprintEnded)) {
       await readBoardsAgain(queryClient, org, reads, changed)
     }
     return answer

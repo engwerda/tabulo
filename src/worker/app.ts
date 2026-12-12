@@ -4,6 +4,7 @@ import { bodyLimit } from "hono/body-limit"
 import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import {
   AddCommentRequest,
+  CloseSprintRequest,
   CreateBoardRequest,
   CreateCardRequest,
   CreateSprintRequest,
@@ -56,6 +57,7 @@ import {
   type BoardReadFailed,
   BoardRequestInvalid,
   type BoardWriteForbidden,
+  type CloseReadFailed,
   type ColumnHidden,
   type ConfigInvalid,
   describeForgejoError,
@@ -98,7 +100,14 @@ import {
   SESSION_LIFETIME_MS,
   SessionStore,
 } from "./session-store.ts"
-import { createSprint, deleteSprint, startSprint, updateSprint } from "./sprints.ts"
+import {
+  closeSprint,
+  createSprint,
+  deleteSprint,
+  listSprints,
+  startSprint,
+  updateSprint,
+} from "./sprints.ts"
 import { sha256Hex } from "./token-crypto.ts"
 
 export type Dependencies = {
@@ -115,6 +124,7 @@ type AppError =
   | BoardNotFound
   | BoardReadFailed
   | BoardRequestInvalid
+  | CloseReadFailed
   | ColumnHidden
   | ConfigInvalid
   | ForgejoError
@@ -220,7 +230,7 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "BoardHasSprints":
       return c.json(
         {
-          error: "Delete this board's planned and active sprints first",
+          error: "Close or delete this board's active sprint and delete its planned ones first",
           code: "board_has_sprints",
         },
         409,
@@ -245,6 +255,14 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
           code: "board_read_failed",
         },
         503,
+      )
+    case "CloseReadFailed":
+      return c.json(
+        {
+          error: `Tabulo could not read ${error.repo} to tell which of the sprint's issues are done, so nothing changed. ${error.message}`,
+          code: "close_read_failed",
+        },
+        error.cutShort ? 503 : 502,
       )
     case "BoardLimitReached":
       return c.json({ error: `An organization can have at most ${MAX_BOARDS} boards` }, 400)
@@ -488,6 +506,17 @@ export const createApp = (dependencies: Dependencies) => {
     ),
   )
 
+  app.get("/api/sprints", (c) =>
+    run(
+      c,
+      Effect.flatMap(parseBoardQuery(c.req.query("org"), c.req.query("board")), (query) =>
+        withAccessToken(getCookie(c, SESSION_COOKIE), (token) =>
+          listSprints(token, query).pipe(Effect.map((sprints) => c.json(sprints))),
+        ),
+      ),
+    ),
+  )
+
   app.get("/api/epics", (c) =>
     run(
       c,
@@ -607,6 +636,13 @@ export const createApp = (dependencies: Dependencies) => {
   app.post("/api/sprints/update", jsonWrite(UpdateSprintRequest, updateSprint))
   app.post("/api/sprints/start", jsonWrite(SprintVersionRequest, startSprint))
   app.post("/api/sprints/delete", jsonWrite(SprintVersionRequest, deleteSprint))
+  app.post("/api/sprints/close", (c) => {
+    // Outside the token's refresh, so a retry reads from the same pool.
+    const pool: PageBudget = { remaining: PAGE_BUDGET }
+    return jsonWrite(CloseSprintRequest, (token, login, request) =>
+      closeSprint(token, login, request, pool),
+    )(c)
+  })
   app.post("/api/notifications/read", jsonWrite(MarkNotificationReadRequest, markNotificationRead))
 
   return app

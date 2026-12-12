@@ -5,9 +5,12 @@ import {
   AddCommentResult,
   Board,
   BoardList,
+  BoardSprintList,
   CardDetail,
   CardPullRequests,
   CardUpdateResult,
+  type CloseSprintRequest,
+  CloseSprintResult,
   type CreateBoardRequest,
   type CreateCardRequest,
   CreateCardResult,
@@ -93,6 +96,8 @@ const decodePlan = Schema.decodeUnknownPromise(Plan)
 const decodePlanResult = Schema.decodeUnknownPromise(PlanResult)
 const decodeSprintResult = Schema.decodeUnknownPromise(SprintResult)
 const decodeSprintDeleted = Schema.decodeUnknownPromise(SprintDeleted)
+const decodeCloseSprintResult = Schema.decodeUnknownPromise(CloseSprintResult)
+const decodeBoardSprintList = Schema.decodeUnknownPromise(BoardSprintList)
 
 const requestJson = async (path: string, init?: RequestInit): Promise<unknown> => {
   const response = await fetch(path, {
@@ -146,7 +151,8 @@ export type ReadTimes = { readonly sentAt: number; readonly landedAt: number }
 // made again is dated by the fetch whose answer the page keeps.
 const readTimes = new WeakMap<object, ReadTimes>()
 let lastTick = 0
-const tick = () => {
+/** Now on the clock that dates reads (`ReadTimes`), later than every time it gave before. */
+export const readClock = () => {
   lastTick = Math.max(Date.now(), lastTick + 0.001)
   return lastTick
 }
@@ -155,9 +161,9 @@ const tick = () => {
  * `read`'s answer, which keeps when it was sent, later than every read sent before it, and came.
  */
 export const sentRead = async <A extends object>(read: () => Promise<A>): Promise<A> => {
-  const sentAt = tick()
+  const sentAt = readClock()
   const answer = await read()
-  readTimes.set(answer, { sentAt, landedAt: tick() })
+  readTimes.set(answer, { sentAt, landedAt: readClock() })
   return answer
 }
 
@@ -268,6 +274,16 @@ export const startSprint = async (request: SprintVersionRequest): Promise<Sprint
 
 export const deleteSprint = async (request: SprintVersionRequest): Promise<SprintDeleted> =>
   decodeSprintDeleted(await postJson("/api/sprints/delete", request))
+
+export const closeSprint = async (request: CloseSprintRequest): Promise<CloseSprintResult> =>
+  decodeCloseSprintResult(await postJson("/api/sprints/close", request))
+
+/** A board's open sprints and its latest closed ones with their totals. */
+/** A board's sprints and history, dated as a plan is, which tells a close from a deletion. */
+export const fetchSprints = (org: string, board: string): Promise<BoardSprintList> =>
+  sentRead(async () =>
+    decodeBoardSprintList(await requestJson(`/api/sprints?${new URLSearchParams({ org, board })}`)),
+  )
 
 export const fetchEpics = async (org: string, repos: ReadonlyArray<string>): Promise<Epics> =>
   decodeEpics(

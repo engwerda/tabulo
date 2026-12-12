@@ -20,6 +20,8 @@ export type SprintActions = {
   readonly add: () => void
   readonly edit: (sprint: Sprint) => void
   readonly start: (sprint: Sprint) => void
+  /** Asks how to close the active sprint (`CloseSprintDialog`). */
+  readonly close: (sprint: Sprint) => void
   readonly remove: (sprint: Sprint) => void
 }
 
@@ -113,9 +115,9 @@ const Progress = ({ list }: { list: SprintList }) => {
 }
 
 /**
- * A sprint's menu: start it while it is planned, edit its name and days, or delete it. While a
- * write of the sprint is on its way, its button stays where it is, so focus can come back to it,
- * and its items wait.
+ * A sprint's menu: start it while it is planned, close it while it is active, edit its name and
+ * days, or delete it. While a write of the sprint is on its way, its button stays where it is, so
+ * focus can come back to it, and its items wait.
  */
 const SprintMenu = ({
   sprint,
@@ -131,7 +133,7 @@ const SprintMenu = ({
   const [open, setOpen] = useState(false)
   const blockedId = useId()
   const savingId = useId()
-  // A board has at most one active sprint, and #24 ends one; until it ends, no other starts.
+  // A board has at most one active sprint; until it closes, no other starts.
   const blocked = activeSprint !== null && activeSprint.id !== sprint.id ? activeSprint : null
   const waiting = {
     "aria-disabled": saving || undefined,
@@ -185,6 +187,21 @@ const SprintMenu = ({
                   </span>
                 )}
               </span>
+            </button>
+          )}
+          {sprint.state === "active" && (
+            <button
+              type="button"
+              role="menuitem"
+              {...waiting}
+              className={itemClass}
+              onClick={() => {
+                if (saving) return
+                close()
+                actions.close(sprint)
+              }}
+            >
+              Close sprint…
             </button>
           )}
           <button

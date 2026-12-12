@@ -38,6 +38,7 @@
     "src/client/plan/estimate-notices.ts",
     "src/client/plan/place-notices.ts",
     "src/client/plan/plan-view.ts",
+    "src/client/plan/sprint-ends.ts",
     "src/client/scope/first-visit.ts",
     "src/client/scope/remembered.ts",
     "src/client/scope/views.ts",

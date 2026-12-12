@@ -645,12 +645,19 @@ export class PlanStore extends Context.Service<
       org: string,
       issues: ReadonlyArray<PlanIssue>,
     ) => Effect.Effect<ReadonlyMap<string, StoredPlan>>
-    /** The board's closed sprints with their totals, latest first day first. */
-    readonly closedSprints: (
+    /**
+     * The board's planned and active sprints, as `openSprints` orders them, and its latest `limit`
+     * closed sprints with their totals, latest first day first, read in one batch, so a close
+     * meanwhile never shows a sprint in both.
+     */
+    readonly boardSprints: (
       org: string,
       board: BoardId,
       limit: number,
-    ) => Effect.Effect<ReadonlyArray<SprintRecord & { readonly done: SprintTotals }>>
+    ) => Effect.Effect<{
+      readonly open: ReadonlyArray<SprintRecord>
+      readonly closed: ReadonlyArray<SprintRecord & { readonly done: SprintTotals }>
+    }>
     readonly sprintIssues: (
       org: string,
       sprints: ReadonlyArray<SprintId>,
@@ -896,7 +903,7 @@ numbers are inferred, not measured):
 |---|---|---|
 | `GET /api/board`, every refresh | `activeSprint`, `plansOf(cards)` | 1, plus one row per answered card and one more per card with a plan, plus one per distinct sprint and epic among them. A board of 300 cards with 60 planned in 2 sprints and 5 epics reads about 368; with all 300 planned, about 608. |
 | `GET /api/plan` | `openSprints`, `plansOf(items)`, `sprintIssues(open sprints)` | At most 20 + 1 per item + 1 per planned item + distinct sprints and epics + the open sprints' issues (at most 20 × 200; typically 2 sprints of 30). |
-| `GET /api/sprints` | `openSprints`, `closedSprints(12)` | At most 33, read when the history opens, not on a timer. |
+| `GET /api/sprints` | `boardSprints(12)`, one batch | At most 33, read with the plan, every minute while the Plan page shows. |
 | `GET /api/epics`, every minute while open | `shownEpics`, `epicIssues` | The shown epics plus their issues: at most 100 × 200, typically 10 epics of 15 issues. |
 | `POST /api/plan/place` | `plansOf(3)`, one rank seek, the upsert; for an end, also `plansOf` of the board's open issues | About 5 between issues, plus the target sprint's index entries counted by the 200 guard; an end adds one row per listed issue of the board. |
 | `POST /api/sprints/close` | `sprint`, `sprintIssues`, two batch statements | About 3 × the sprint's issues. |

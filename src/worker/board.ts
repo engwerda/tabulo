@@ -19,6 +19,7 @@ import type {
   SetAssigneeRequest,
   SetLabelRequest,
   SetMilestoneRequest,
+  Sprint,
 } from "../shared/api.ts"
 import { MAX_REPOS } from "../shared/api.ts"
 import { compareCardOrder } from "../shared/card-order.ts"
@@ -58,7 +59,15 @@ import {
   type ForgejoRepoIssue,
   labelHexColor,
 } from "./forgejo/schemas.ts"
-import { type PlanIssue, PlanStore, planKey, type StoredPlan, toRepoId } from "./plan-store.ts"
+import {
+  type PlanIssue,
+  PlanStore,
+  planKey,
+  type SprintRecord,
+  type SprintTotals,
+  type StoredPlan,
+  toRepoId,
+} from "./plan-store.ts"
 
 export class BoardConfig extends Context.Service<BoardConfig, BoardSettings>()(
   "tabulo/BoardConfig",
@@ -209,6 +218,12 @@ export const planIssueOf = (issue: ForgejoRepoIssue): PlanIssue => ({
 })
 
 export const toCardPlan = (plan: StoredPlan): CardPlan => ({ ...plan, epic: null })
+
+/** A sprint as an answer names it, with what it finished once it closed (`done`). */
+export const toSprint = (
+  { id, board, name, startsOn, endsOn, state, version }: SprintRecord,
+  done: SprintTotals | null = null,
+): Sprint => ({ id, board, name, startsOn, endsOn, state, version, done })
 
 /** A card's fields from Forgejo, without its plan. */
 export const toBoardCard = (
@@ -520,6 +535,21 @@ export const openBoard = (
   })
 
 export type OpenedBoard = Effect.Success<ReturnType<typeof openBoard>>
+
+/**
+ * The board `id` of `org` without the reads of its labels and of the user's membership that
+ * `openBoard` makes: as stored, or the unchanged default board as `loadBoard` derives it from the
+ * organization's listing, which it answers as `listed`. BoardNotFound for a board the organization
+ * does not have.
+ */
+export const readBoardRecord = (token: AccessToken, org: string, id: BoardId) =>
+  Effect.gen(function* () {
+    const stored = yield* BoardStore.use((boards) => boards.find(org, id))
+    if (stored !== undefined) return { board: stored, listed: undefined }
+    if (id !== DEFAULT_BOARD) return yield* new BoardNotFound()
+    const listed = yield* ForgejoClient.use((forgejo) => forgejo.orgRepos(token, org))
+    return { board: unchangedDefault((yield* BoardConfig).defaultColumns, listed), listed }
+  })
 
 /**
  * What an answer says about the board's repositories: the ones the user can read by name, how

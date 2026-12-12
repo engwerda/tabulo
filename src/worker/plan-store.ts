@@ -74,8 +74,27 @@ export type SprintVersion = Pick<SprintRecord, "id" | "version">
 /** An issue of a sprint, as `sprintIssues` answers it. */
 export type SprintIssue = PlanIssue & { readonly sprint: SprintId }
 
-/** An issue a deletion of its sprint returned to the backlog, with its plan after it. */
+/**
+ * An issue a deletion or close of its sprint moved to another list, the backlog or the sprint the
+ * close rolled over to, with its plan after it.
+ */
 export type ReturnedIssue = PlanIssue & { readonly plan: StoredPlan }
+
+/** What a closed sprint finished, frozen when it closed: its issues and the sum of their points. */
+export type SprintTotals = { readonly issues: number; readonly points: number }
+
+/** A closed sprint with the totals it froze when it closed. */
+export type ClosedSprint = SprintRecord & { readonly done: SprintTotals }
+
+/**
+ * What a close stored: the sprint, closed with its totals, the issues it rolled over, and the
+ * issues it kept, which it then returned to the backlog.
+ */
+export type StoredClose = {
+  readonly sprint: ClosedSprint
+  readonly rolledOver: ReadonlyArray<ReturnedIssue>
+  readonly kept: ReadonlyArray<ReturnedIssue>
+}
 
 /** Where a placement puts the issue: a planned or active sprint, or null for the backlog. */
 export type Placement = {
@@ -187,6 +206,68 @@ WHERE org = ?1
               WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed')
 RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes, revision;`,
   "sprint-delete-2": `DELETE FROM sprints WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed';`,
+  "sprint-close-1": `UPDATE issue_plans SET sprint_id = ?3, list_changes = list_changes + 1,
+  revision = revision + 1, updated_at = ?5, updated_by = ?6
+WHERE org = ?1
+  AND (repo_id, number) IN (SELECT repo_id, number FROM issue_plans
+                            WHERE org = ?1 AND sprint_id = ?2)
+  AND (repo_id, number) NOT IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]')
+                                FROM json_each(?4))
+  AND EXISTS (SELECT 1 FROM sprints
+              WHERE org = ?1 AND id = ?2 AND version = ?7 AND state = 'active')
+  AND (?3 IS NULL OR (
+    EXISTS (SELECT 1 FROM sprints AS target
+            WHERE target.org = ?1 AND target.id = ?3 AND target.state = 'planned'
+              AND target.board_id = (SELECT board_id FROM sprints WHERE org = ?1 AND id = ?2))
+    AND (SELECT count(*) FROM issue_plans WHERE org = ?1 AND sprint_id = ?3)
+      + (SELECT count(*) FROM issue_plans
+         WHERE org = ?1 AND sprint_id = ?2
+           AND (repo_id, number) NOT IN (SELECT json_extract(value, '$[0]'),
+                                                json_extract(value, '$[1]')
+                                         FROM json_each(?4))) <= 200))
+RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes, revision;`,
+  "sprint-close-2": `UPDATE sprints SET state = 'closed', closed_at = ?5,
+  (done_issues, done_points) = (SELECT count(*), coalesce(sum(points), 0) FROM issue_plans
+                                WHERE org = ?1 AND sprint_id = ?2),
+  version = version + 1, updated_at = ?5, updated_by = ?6
+WHERE org = ?1 AND id = ?2 AND version = ?7 AND state = 'active'
+  AND (?3 IS NULL OR EXISTS (SELECT 1 FROM sprints AS target
+                             WHERE target.org = ?1 AND target.id = ?3 AND target.state = 'planned'
+                               AND target.board_id = sprints.board_id))
+  AND NOT EXISTS (SELECT 1 FROM issue_plans
+                  WHERE org = ?1 AND sprint_id = ?2
+                    AND (repo_id, number) NOT IN (SELECT json_extract(value, '$[0]'),
+                                                         json_extract(value, '$[1]')
+                                                  FROM json_each(?4)))
+RETURNING id, board_id, name, starts_on, ends_on, state, version, done_issues, done_points;`,
+  "sprint-close-3": `UPDATE issue_plans SET sprint_id = NULL, list_changes = list_changes + 1,
+  revision = revision + 1, updated_at = ?5, updated_by = ?6
+WHERE org = ?1
+  AND (repo_id, number) IN (SELECT repo_id, number FROM issue_plans
+                            WHERE org = ?1 AND sprint_id = ?2)
+  AND EXISTS (SELECT 1 FROM sprints
+              WHERE org = ?1 AND id = ?2 AND version = ?7 + 1 AND state = 'closed')
+RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes, revision;`,
+  "sprint-close-refusal": `SELECT (SELECT state FROM sprints WHERE org = ?1 AND id = ?2) AS state,
+  (SELECT version FROM sprints WHERE org = ?1 AND id = ?2) AS version,
+  ?3 IS NULL OR EXISTS (SELECT 1 FROM sprints AS target
+                        WHERE target.org = ?1 AND target.id = ?3 AND target.state = 'planned'
+                          AND target.board_id = (SELECT board_id FROM sprints
+                                                 WHERE org = ?1 AND id = ?2)) AS rollover_open,
+  (SELECT count(*) FROM issue_plans WHERE org = ?1 AND sprint_id = ?3)
+    + (SELECT count(*) FROM issue_plans
+       WHERE org = ?1 AND sprint_id = ?2
+         AND (repo_id, number) NOT IN (SELECT json_extract(value, '$[0]'),
+                                              json_extract(value, '$[1]')
+                                       FROM json_each(?4))) AS rollover_holds;`,
+  "read-closed-sprints": `SELECT id, board_id, name, starts_on, ends_on, state, version, closed_at, done_issues, done_points
+FROM sprints
+WHERE org = ?1 AND board_id = ?2 AND state = 'closed'
+ORDER BY starts_on DESC, id DESC
+LIMIT ?3;`,
+  "board-delete-sprints": `DELETE FROM sprints
+WHERE ?2 <> 'default' AND org = ?1 AND board_id = ?2 AND state = 'closed'
+  AND NOT EXISTS (SELECT 1 FROM boards WHERE org = ?1 AND id = ?2);`,
 } as const
 
 // D1 binds at most 100 parameters, and read-plans binds the organization and the repository.
@@ -267,6 +348,39 @@ export class PlanStore extends Context.Service<
       current: SprintVersion,
       updatedBy: string,
     ) => Effect.Effect<ReadonlyArray<ReturnedIssue>, PlanChanged | PlanNotFound>
+    /**
+     * Closes the active sprint at `current.version` in one batch: every issue of it but `finished`
+     * rolls over to `rollover`, a planned sprint of the same board, or the backlog for null; the
+     * sprint freezes the count and points of the issues left in it (S11); and those return to the
+     * backlog (S12). PlanNotFound when the sprint is gone; PlanChanged when it is not active at
+     * `current.version` or the rollover is not a planned sprint of its board (S9); SprintFull when
+     * the rollover would hold more than 200 issues (P8).
+     */
+    readonly closeSprint: (
+      org: string,
+      current: SprintVersion,
+      rollover: SprintId | null,
+      finished: ReadonlyArray<PlanIssue>,
+      updatedBy: string,
+    ) => Effect.Effect<StoredClose, PlanChanged | PlanNotFound | SprintFull>
+    /**
+     * The board's planned and active sprints, as `openSprints` orders them, and its latest `limit`
+     * closed sprints with their totals, latest first day first, read in one batch, so a close
+     * meanwhile never shows a sprint in both.
+     */
+    readonly boardSprints: (
+      org: string,
+      board: BoardId,
+      limit: number,
+    ) => Effect.Effect<{
+      readonly open: ReadonlyArray<SprintRecord>
+      readonly closed: ReadonlyArray<ClosedSprint>
+    }>
+    /**
+     * Deletes the closed sprints of `board` once the board is gone (S13); it deletes nothing while
+     * the board exists, so it is safe to run again.
+     */
+    readonly deleteBoardSprints: (org: string, board: BoardId) => Effect.Effect<void>
     /**
      * Stores the issue's rank and sprint while it is in one of the stays `placement.from` names
      * (P6), counting a change of list, and answers its plan. PlanChanged when it is in none;
@@ -352,6 +466,21 @@ const SprintIssueRow = Schema.Struct({
 
 const ReturnedRow = Schema.Struct({ repo_id: RepoIdNumber, number: Schema.Int })
 
+const TotalsRow = Schema.Struct({ done_issues: Schema.Int, done_points: Schema.Int })
+
+const toClosedSprint = (row: unknown): ClosedSprint => {
+  const { done_issues, done_points } = Schema.decodeUnknownSync(TotalsRow)(row)
+  return { ...toSprintRecord(row), done: { issues: done_issues, points: done_points } }
+}
+
+/** Why a close found no row, as sprint-close-refusal reads it in the same batch. */
+const CloseRefusalRow = Schema.Struct({
+  state: Schema.NullOr(Schema.Literals(["planned", "active", "closed"])),
+  version: Schema.NullOr(Schema.Int),
+  rollover_open: Schema.Int,
+  rollover_holds: Schema.Int,
+})
+
 const OPEN_SPRINTS_FULL = `A board can have at most ${MAX_OPEN_SPRINTS} planned or active sprints`
 const SPRINT_FULL = `A sprint holds at most ${MAX_SPRINT_ISSUES} issues`
 
@@ -373,6 +502,12 @@ const toStoredPlan = (row: unknown): StoredPlan => {
     listChanges: placed.list_changes,
     revision: placed.revision,
   }
+}
+
+/** An issue a write of its sprint moved, as its RETURNING row names it with its plan. */
+const toReturnedIssue = (row: unknown): ReturnedIssue => {
+  const issue = Schema.decodeUnknownSync(ReturnedRow)(row)
+  return { repoId: issue.repo_id, number: issue.number, plan: toStoredPlan(row) }
 }
 
 // Only this module writes the tables, so a row that does not decode is a defect.
@@ -508,11 +643,61 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
           ]),
         )
         if (deleted?.meta.changes === 0) return yield* sprintRefusal(org, current.id)
-        return (returned?.results ?? []).map((row): ReturnedIssue => {
-          const issue = Schema.decodeUnknownSync(ReturnedRow)(row)
-          return { repoId: issue.repo_id, number: issue.number, plan: toStoredPlan(row) }
-        })
+        return (returned?.results ?? []).map(toReturnedIssue)
       }),
+
+    closeSprint: (org, current, rollover, finished, updatedBy) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const closed = JSON.stringify(finished.map(({ repoId, number }) => [repoId, number]))
+        const values = [org, current.id, rollover, closed, now, updatedBy, current.version]
+        // The read after the three statements sees the tables as they did when they changed
+        // nothing, and tells a stale close from an invalid or full rollover.
+        const [rolled, sprint, kept, refusal] = yield* query(() =>
+          db.batch([
+            db.prepare(PLAN_SQL["sprint-close-1"]).bind(...values),
+            db.prepare(PLAN_SQL["sprint-close-2"]).bind(...values),
+            db.prepare(PLAN_SQL["sprint-close-3"]).bind(...values),
+            db.prepare(PLAN_SQL["sprint-close-refusal"]).bind(...values.slice(0, 4)),
+          ]),
+        )
+        const [row] = sprint?.results ?? []
+        if (row !== undefined) {
+          return {
+            sprint: toClosedSprint(row),
+            rolledOver: (rolled?.results ?? []).map(toReturnedIssue),
+            kept: (kept?.results ?? []).map(toReturnedIssue),
+          }
+        }
+        const why = Schema.decodeUnknownSync(CloseRefusalRow)(refusal?.results[0])
+        if (why.state === null) return yield* new PlanNotFound({ what: "sprint" })
+        if (why.state !== "active" || why.version !== current.version || why.rollover_open === 0) {
+          return yield* new PlanChanged()
+        }
+        return yield* why.rollover_holds > MAX_SPRINT_ISSUES
+          ? new SprintFull({
+              message: `${SPRINT_FULL}, and the sprint the issues roll over to would hold ${why.rollover_holds}`,
+            })
+          : new PlanChanged()
+      }),
+
+    boardSprints: (org, board, limit) =>
+      query(() =>
+        db.batch([
+          db.prepare(PLAN_SQL["read-open-sprints"]).bind(org, board),
+          db.prepare(PLAN_SQL["read-closed-sprints"]).bind(org, board, limit),
+        ]),
+      ).pipe(
+        Effect.map(([open, closed]) => ({
+          open: (open?.results ?? []).map(toSprintRecord),
+          closed: (closed?.results ?? []).map(toClosedSprint),
+        })),
+      ),
+
+    deleteBoardSprints: (org, board) =>
+      query(() => db.prepare(PLAN_SQL["board-delete-sprints"]).bind(org, board).run()).pipe(
+        Effect.asVoid,
+      ),
 
     plansOf: (org, issues) =>
       Effect.gen(function* () {
