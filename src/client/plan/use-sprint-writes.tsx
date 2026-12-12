@@ -442,8 +442,9 @@ export const useSprintWrites = (
             onCloseSprint={(rollover) => {
               const order = sprintLists(lists).map((each) => each.sprint.id)
               const below = order[order.indexOf(closingSprint.id) + 1]
+              // Focus goes to the list the unfinished issues went to.
               focusFallback([
-                ...(rollover === null ? [] : [sectionHeadingId(sprintListId(rollover))]),
+                sectionHeadingId(rollover === null ? "backlog" : sprintListId(rollover)),
                 ...(below === undefined ? [] : [sectionHeadingId(sprintListId(below))]),
                 sectionHeadingId("backlog"),
                 NEW_SPRINT_BUTTON,
