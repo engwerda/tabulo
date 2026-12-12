@@ -184,10 +184,13 @@ describe("a close of the active sprint on its way", () => {
     })
   })
 
-  it("reads again before the next write a cached board that lists an issue of the sprint its answer leaves out", async () => {
-    const { client, active, next, ok, requests } = await closing()
-    // web#1 joins Sprint 1 while the default board reads acme/web, which it then leaves, and the
-    // Web board, which the client read, still shows it in Sprint 1.
+  /**
+   * `closing`, with web#1 in Sprint 1, placed while the default board read acme/web, which it then
+   * left, so the default plan leaves web#1 out, and the Web board, which reads acme/web.
+   */
+  const leavingWeb = async () => {
+    const context = await closing()
+    const { ok, active } = context
     const board = await ok<{ board: { version: number } }>("/api/boards/update", {
       org: "acme",
       board: "default",
@@ -217,16 +220,46 @@ describe("a close of the active sprint on its way", () => {
       name: "Web",
       repos: ["web"],
     })
-    await client.readBoard(web.id)
+    return { ...context, web: web.id }
+  }
+
+  it("reads again before the next write a cached board that lists an issue of the sprint its answer leaves out", async () => {
+    const { client, active, next, requests, web } = await leavingWeb()
+    // The Web board, which the client read, still shows web#1 in Sprint 1.
+    await client.readBoard(web)
     await client.readPlan("default")
-    expect(sprintOfCard(client.views().boards.get(web.id), "acme/web#1")).toBe(active.id)
+    expect(sprintOfCard(client.views().boards.get(web), "acme/web#1")).toBe(active.id)
     client.changeSprint("default", active.id, { rollover: next.id })
     const asked = requests.length
 
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(requests.slice(asked)).toContain("GET /api/board")
-    expect(sprintOfCard(client.views().boards.get(web.id), "acme/web#1")).toBe(next.id)
+    expect(sprintOfCard(client.views().boards.get(web), "acme/web#1")).toBe(next.id)
   })
+
+  it.each([
+    ["a plan read before it, which it adds the issue to", false],
+    ["the plan read again before it is stored, which counts the issue already", true],
+  ])(
+    "counts an issue its answer leaves out among those the rollover's plan leaves out, on %s",
+    async (_, readsWeb) => {
+      const { client, active, next, web } = await leavingWeb()
+      // A cached Web board that shows web#1 in Sprint 1 has the plans read again before the store.
+      if (readsWeb) await client.readBoard(web)
+      await client.readPlan("default")
+      expect(client.views().plans.get("default")?.unlisted).toEqual({
+        [active.id]: 1,
+        [next.id]: 0,
+      })
+      client.changeSprint("default", active.id, { rollover: next.id })
+
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      // As the cache has it, before the read the write's end starts lands.
+      const cached = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+      expect(cached?.unlisted).toEqual({ [next.id]: 1 })
+      expect((await client.fetchPlan("default")).unlisted).toEqual({ [next.id]: 1 })
+    },
+  )
 })
 
 describe("a deletion or close whose answer was lost", () => {

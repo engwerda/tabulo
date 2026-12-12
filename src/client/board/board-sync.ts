@@ -422,7 +422,9 @@ export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprin
  * the backlog no more. An issue it does not name stays as cached until a read shows where it is
  * (`sprintWrites` reads again when a cache has one in the sprint), and so does one a cache has no
  * earlier plan of (`laterPlan`), as a read made after the write has. A close's rollover counts the
- * issues it rolled over without naming them among those its plan leaves out (`unlisted`). An
+ * issues it rolled over without naming them among those its plan leaves out (`unlisted`), on a plan
+ * that lists the sprint at the version the close named, so read before it; one read since counts
+ * them already. An
  * answer that was lost (undefined), once a read shows the write saved, names no issue. A saved
  * deletion or close changes the board's sprint history, which reads itself again.
  */
@@ -449,8 +451,13 @@ export const storeSprintEnded = (
   }
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
     const { [sprint]: _, ...rest } = plan.unlisted
+    // Only a plan read before the close, which lists the sprint as the close found it, counts the
+    // issues it rolled over in the sprint still; one read since counts them in the rollover.
+    const before = plan.sprints.some(
+      (known) => known.id === sprint && known.version === ended.version,
+    )
     const unlisted =
-      rollover !== null && rest[rollover] !== undefined
+      before && rollover !== null && rest[rollover] !== undefined
         ? { ...rest, [rollover]: (rest[rollover] ?? 0) + unnamed }
         : rest
     const without = {
