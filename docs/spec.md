@@ -362,20 +362,21 @@ the board.
   the backlog; when someone else planned the issue first, it stays where they put it, and its
   notice says so. When the sprint it joined is not the board's active one by then, its notice names
   it, and says it has not started only when the answer read it planned (`sprintState`), never by
-  what the page read before: "It is in Sprint 4, which has not started". The card
-  panel shows and sets the issue's sprint and estimate as the board's plan, which the page reads
-  while a panel is open, lists the issue now, whatever a held board shows; until then it shows them
-  as the board read them, and a sprint no read names as unavailable, never none. An issue in another
-  board's sprint shows that sprint, by name and board as the board's plan names them, which every
-  read of the plan renews, and only that board's Plan page, which the panel links to, moves it; its estimate stays the panel's to set. A card the
-  member moves out of the sprint leaves the sprint's view at once, as the member's own writes show;
-  the panel stays open on it and says it is not in the sprint, at every width, which screen readers
-  hear. A panel that closes puts focus on its card, or, when the board no longer shows the card, on
-  the sprint switch, or else on its column's heading. A change by someone else that takes
-  a card into or out of the sprint, or starts, closes, or deletes it, waits while the member uses
-  the board, as a change into or out of the filters does (**Refresh**), though no card changed;
-  meanwhile the board, its header, and an open composer keep the sprint they showed. A new issue
-  sent then goes to that sprint: the server puts it there while the sprint is not closed, planned
+  what the page read before: "It is in Sprint 4, which has not started". The card panel shows and
+  sets the issue's sprint and estimate as the board's plan, which the page reads while a panel is
+  open, lists the issue now, whatever a held board shows; until then it shows them as the board read
+  them, and a sprint the plan does not name, as one a newer read of the board put the issue in, as
+  unavailable, never none or another board's. An issue in another board's sprint shows that sprint,
+  by name and board as the board's plan names them, which every read of the plan renews, and only
+  that board's Plan page, which the panel links to, moves it; its estimate stays the panel's to set.
+  A card the member moves out of the sprint leaves the sprint's view at once, as the member's own
+  writes show; the panel stays open on it and says it is not in the sprint, at every width, which
+  screen readers hear. A panel that closes puts focus on its card, or, when the board no longer
+  shows the card, on the sprint switch, or else on its column's heading. A change by someone else
+  that takes a card into or out of the sprint, or starts, closes, or deletes it, waits while the
+  member uses the board, as a change into or out of the filters does (**Refresh**), though no card
+  changed; meanwhile the board, its header, and an open composer keep the sprint they showed. A new
+  issue sent then goes to that sprint: the server puts it there while the sprint is not closed, planned
   included, and in the backlog once it closed or was deleted, and its notice says where it went.
   A start, change, close, or
   deletion of the member's own shows on the board at once, and a close or deletion takes the

@@ -399,7 +399,7 @@ const SprintValue = ({ sprint }: { sprint: Sprint | undefined }) =>
 /**
  * A sprint the board's plan does not list, which no picker here changes: another board's, by name
  * as the plan names it, whose board's Plan page changes an open issue's sprint, which the row links
- * to; or one the plan does not name.
+ * to; or one the plan does not name, which is unavailable.
  */
 const OutsideSprint = ({
   sprint,
@@ -408,40 +408,31 @@ const OutsideSprint = ({
   sprint: Exclude<IssueSprint, { _tag: "Board" }>
   /** The issue is open, so a plan places it. */
   open: boolean
-}) => {
-  const board = sprint._tag === "Named" ? sprint.board : null
-  const elsewhere = sprint._tag === "Elsewhere" || board !== null
-  return (
+}) =>
+  sprint._tag === "Unknown" ? (
+    <span className={`block px-1.5 py-1 ${muted}`}>Unavailable</span>
+  ) : (
     <span className="flex min-w-0 flex-col gap-0.5 px-1.5 py-1">
-      {sprint._tag === "Named" ? (
-        <span className="min-w-0 break-words">
-          <span className="font-medium text-zinc-900 dark:text-zinc-50">{sprint.name}</span>
-          <span className={muted}> on {sprint.board.name ?? "another board"}</span>
-        </span>
-      ) : (
-        <span className={muted}>
-          {sprint._tag === "Elsewhere" ? "A sprint of another board" : "Unavailable"}
-        </span>
-      )}
-      {open && elsewhere && (
+      <span className="min-w-0 break-words">
+        <span className="font-medium text-zinc-900 dark:text-zinc-50">{sprint.name}</span>
+        <span className={muted}> on {sprint.board.name ?? "another board"}</span>
+      </span>
+      {open && (
         <span className={`text-xs ${muted}`}>
           Change it on{" "}
-          {board === null ? (
-            "its board's Plan page"
-          ) : (
-            <Link
-              href={board.plan}
-              className="rounded-sm font-medium text-indigo-700 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center dark:text-indigo-300"
-            >
-              {board.name === null ? "that board's Plan page" : `${board.name}'s Plan page`}
-            </Link>
-          )}
+          <Link
+            href={sprint.board.plan}
+            className="rounded-sm font-medium text-indigo-700 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center dark:text-indigo-300"
+          >
+            {sprint.board.name === null
+              ? "that board's Plan page"
+              : `${sprint.board.name}'s Plan page`}
+          </Link>
           .
         </span>
       )}
     </span>
   )
-}
 
 type PlanPropertiesProps = {
   /** The issue the preview shows, which a picker keeps from its opening. */

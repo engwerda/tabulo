@@ -9,8 +9,8 @@ import { pickedAs } from "./writes.ts"
  *   Only this one a picker changes.
  * - `Named`: another board's open sprint, as the plan names it (`Plan.otherSprints`), with that
  *   board and its Plan page, the one place that changes it.
- * - `Elsewhere`: a sprint the plan lists the issue in but does not name.
- * - `Unknown`: a sprint no plan read names yet, as while the board's plan is on its way.
+ * - `Unknown`: a sprint the plan does not name, as while it is on its way, or one a newer read put
+ *   the issue in since, which may be this board's, until a read of the plan names it.
  */
 export type IssueSprint =
   | { readonly _tag: "Board"; readonly id: number | null }
@@ -19,7 +19,6 @@ export type IssueSprint =
       readonly name: string
       readonly board: { readonly name: string | null; readonly plan: string }
     }
-  | { readonly _tag: "Elsewhere" }
   | { readonly _tag: "Unknown" }
 
 /** The card panel's sprint and estimate of an issue, as `cardPlan` finds them. */
@@ -57,7 +56,7 @@ export type PanelReads = {
  * a placement or an estimate from the panel leaves from, so the panel shows where the issue is
  * whatever the board holds. While the plan does not list it, the card's, which no picker changes.
  * A sprint the plan does not list is never none: the panel names another board's sprint as the
- * plan read names it, and says otherwise that it is not known.
+ * plan read names it, and says otherwise that it is unavailable, never whose it is.
  */
 export const cardPlan = (
   plan: ShownPlan | undefined,
@@ -75,7 +74,7 @@ export const cardPlan = (
   return {
     issue,
     listed: item !== undefined,
-    sprint: issueSprint(issue.plan?.sprint ?? null, plan, sprints, item !== undefined, reads),
+    sprint: issueSprint(issue.plan?.sprint ?? null, plan, sprints, reads),
     sprints,
     points: issue.plan?.points ?? null,
     fresh: issue.plan === null,
@@ -86,12 +85,11 @@ const issueSprint = (
   id: number | null,
   plan: ShownPlan | undefined,
   sprints: ReadonlyArray<Sprint>,
-  listed: boolean,
   { org, boards }: PanelReads,
 ): IssueSprint => {
   if (id === null || sprints.some((sprint) => sprint.id === id)) return { _tag: "Board", id }
   const other = plan?.otherSprints.find((sprint) => sprint.id === id)
-  if (other === undefined) return listed ? { _tag: "Elsewhere" } : { _tag: "Unknown" }
+  if (other === undefined) return { _tag: "Unknown" }
   return {
     _tag: "Named",
     name: other.name,

@@ -967,6 +967,28 @@ describe("the card panel's sprint and estimate", () => {
     ).toBe("Initial")
   })
 
+  it("shows this board's new sprint as unavailable, never another board's, until a read of the plan names it", async () => {
+    const { post, call, cookies } = await session()
+    const client = orgClient(call, cookies.ada)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Grace adds Next to this board and puts api#1 in it, which the board's next read shows.
+    const next = await addSprint(post, { name: "Next" })
+    expect(
+      (await post("/api/plan/place", sprintPlacement("api", 1, next.id), cookies.grace)).status,
+    ).toBe(200)
+    await client.readBoard("default")
+    const card = cardOn(client, "default", "acme/api#1")
+    expect(card.plan?.sprint).toBe(next.id)
+    expect(panelOf(client, "default", card)).toMatchObject({
+      listed: true,
+      sprint: { _tag: "Unknown" },
+      sprints: [],
+    })
+    await client.readPlan("default")
+    expect(panelOf(client, "default", card).sprint).toEqual({ _tag: "Board", id: next.id })
+  })
+
   it("shows a card's sprint as unavailable while the plan that names it is on its way, never none", async () => {
     const { post, call, cookies } = await session()
     const planned = await addSprint(post, { name: "Next" })
