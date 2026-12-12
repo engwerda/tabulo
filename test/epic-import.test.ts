@@ -616,6 +616,26 @@ describe("a write between the import's reads and its batch", () => {
     expect(await planOf(`${WEB}#2`)).toEqual({ ...placed, epic: "Checkout", revision: 2 })
   })
 
+  it("ranks its new plans after the last rank it read, beside a plan placed at the end meanwhile", async () => {
+    const { importEpics, post, beforeImport } = await importing({
+      orgs: [importOrg({ web: [boardIssue("web", 5), boardIssue("web", 6)] })],
+    })
+    expect((await post("/api/plan/place", backlogPlacement("web", 6))).status).toBe(200)
+    beforeImport(async () =>
+      expect((await post("/api/plan/place", backlogPlacement("web", 5))).status).toBe(200),
+    )
+
+    const answer = await imported(await importEpics())
+
+    expect(answer).toEqual({ epics: 1, issues: 3, skipped: NONE_SKIPPED })
+    const ranked = await plans()
+    expect(ranked[0]?.issue).toBe(`${WEB}#6`)
+    expect(ranked.map(({ issue }) => issue).sort()).toEqual(
+      [`${API}#3`, `${WEB}#2`, `${WEB}#4`, `${WEB}#5`, `${WEB}#6`].sort(),
+    )
+    expect(new Set(ranked.map(({ rank }) => rank)).size).toBe(5)
+  })
+
   it("gives two imports at once distinct ranks, though both read the same last rank", async () => {
     const { importEpics, beforeImport } = await importing({
       orgs: [
