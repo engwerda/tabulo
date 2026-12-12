@@ -18,7 +18,7 @@ import {
 import type { InList, SavedBoard, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { acme, boardIssue, boardRepo, inProgress } from "./fixtures.ts"
-import { tabulo } from "./harness.ts"
+import { postJson, tabulo } from "./harness.ts"
 import { deferred, type OrgClient, orgClient } from "./org-client.ts"
 import {
   API,
@@ -2420,6 +2420,176 @@ describe("a placement of an issue picked up before another issue took its name",
       expect(await order()).toEqual(saved)
     },
   )
+})
+
+describe("reads on their way together that disagree about an issue", () => {
+  const board = { kind: "board", board: "default" } as const
+  const plan = { kind: "plan", board: "default" } as const
+
+  /**
+   * Ada's client, whose first read of the default board waits before it reaches the worker, or
+   * before its answer comes back, as `hold` says, until `release`; `planRead` once the worker
+   * answered the first read of the plan.
+   */
+  const heldBoard = (
+    forgejo: { readonly fetch: Parameters<typeof tabulo>[0] },
+    cookie: string,
+    hold: "before" | "after",
+  ) => {
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const sent = deferred()
+    const release = deferred()
+    const planRead = deferred()
+    let holding = true
+    const client = orgClient(async (path, init) => {
+      const held = holding && path.startsWith("/api/board?")
+      if (held) holding = false
+      if (held) sent.resolve()
+      if (held && hold === "before") await release.promise
+      const response = await worker(path, init)
+      if (held && hold === "after") await release.promise
+      if (path.startsWith("/api/plan?")) planRead.resolve()
+      return response
+    }, cookie)
+    return {
+      client,
+      sent: sent.promise,
+      planRead: planRead.promise,
+      release: () => release.resolve(),
+    }
+  }
+
+  /** The plan of issue `number` as `client`'s views of the default board and plan show it. */
+  const shownOf = (client: OrgClient, number: number) => ({
+    board: client
+      .views()
+      .boards.get("default")
+      ?.cards.find((card) => card.number === number)?.plan,
+    plan: client
+      .views()
+      .plans.get("default")
+      ?.items.find((item) => item.number === number)?.plan,
+  })
+
+  /** The plan of issue `number` as the server's default board and plan list it. */
+  const serverOf = async (client: OrgClient, number: number) => ({
+    board: (await client.fetchBoard("default")).cards.find((card) => card.number === number)?.plan,
+    plan: (await client.fetchPlan("default")).items.find((item) => item.number === number)?.plan,
+  })
+
+  it("shows an issue a sprint holds as the board's read lists it when the plan's, sent later, reached the worker first, and settles there", async () => {
+    const { post, forgejo, cookies } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const { client, sent, planRead, release } = heldBoard(forgejo, cookies.ada, "before")
+    // The board's read waits on its way; the plan's, sent after it, leaves out api#3, closed and
+    // in no sprint.
+    const boardOpened = client.open(board)
+    await sent
+    client.close(board)
+    const planOpened = client.open(plan)
+    await planRead
+    // Then someone reopens api#3, puts it in Sprint A, and closes it again; the board's read then
+    // reaches the worker and lists it there.
+    const issue = forgejo.issue("acme", "api", 3)
+    Object.assign(issue ?? {}, { state: "open", closed_at: null })
+    expect((await post("/api/plan/place", sprintPlacement("api", 3, a.id))).status).toBe(200)
+    Object.assign(issue ?? {}, { state: "closed", closed_at: "2026-11-06T09:00:00Z" })
+    release()
+    await Promise.all([boardOpened, planOpened])
+    await client.land(plan)
+    await client.land(board)
+
+    // Either may have reached the worker last, so the views show the issue as the board has it.
+    expect(shownOf(client, 3)).toMatchObject({ board: stay(a.id, 1), plan: stay(a.id, 1) })
+    await client.landAll()
+
+    expect(client.waiting()).toEqual([])
+    expect(shownOf(client, 3)).toEqual(await serverOf(client, 3))
+    expect(shownOf(client, 3).plan).toMatchObject(stay(a.id, 1))
+    client.close(plan)
+  })
+
+  it("shows an issue that closed while someone added it to a sprint as the board's read lists it, and settles there", async () => {
+    const { post, forgejo, cookies } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const { client, sent, planRead, release } = heldBoard(forgejo, cookies.ada, "before")
+    // Grace's placement of api#2 reads it open, and its answer waits.
+    const read = deferred()
+    const go = deferred()
+    const placing = tabulo(
+      async (request) => {
+        const response = await forgejo.fetch(request)
+        if (new URL(request.url).pathname === "/api/v1/repos/acme/api/issues/2") {
+          read.resolve()
+          await go.promise
+        }
+        return response
+      },
+      { clock: createFakeClock().clock },
+    )
+    const saved = postJson(
+      placing,
+      cookies.grace,
+      "/api/plan/place",
+      sprintPlacement("api", 2, a.id),
+    )
+    await read.promise
+    Object.assign(forgejo.issue("acme", "api", 2) ?? {}, {
+      state: "closed",
+      closed_at: "2026-11-07T08:59:58Z",
+    })
+    // The board's read waits on its way; the plan's leaves out api#2, closed and in no sprint yet.
+    const boardOpened = client.open(board)
+    await sent
+    client.close(board)
+    const planOpened = client.open(plan)
+    await planRead
+    go.resolve()
+    expect((await saved).status).toBe(200)
+    release()
+    await Promise.all([boardOpened, planOpened])
+    await client.land(plan)
+    await client.land(board)
+
+    expect(shownOf(client, 2)).toMatchObject({ board: stay(a.id, 1), plan: stay(a.id, 1) })
+    await client.landAll()
+
+    expect(client.waiting()).toEqual([])
+    expect(shownOf(client, 2)).toEqual(await serverOf(client, 2))
+    expect(shownOf(client, 2).plan).toMatchObject(stay(a.id, 1))
+    client.close(plan)
+  })
+
+  it("hides an issue the plan's read, sent later, leaves out once the reads of both views overlap neither, when the board's reached the worker first", async () => {
+    const { post, forgejo, cookies } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    expect((await post("/api/plan/place", sprintPlacement("api", 1, a.id))).status).toBe(200)
+    const { client, sent, planRead, release } = heldBoard(forgejo, cookies.ada, "after")
+    // The board's read lists api#1 in Sprint A, and its answer waits on its way back.
+    const boardOpened = client.open(board)
+    await sent
+    // Then Grace returns api#1 to the backlog and closes it, and the plan's read leaves it out.
+    const back = sprintPlacement("api", 1, null, { from: [stay(a.id, 1)] })
+    expect((await post("/api/plan/place", back, cookies.grace)).status).toBe(200)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, {
+      state: "closed",
+      closed_at: "2026-11-06T09:00:00Z",
+    })
+    const planOpened = client.open(plan)
+    await planRead
+    release()
+    await Promise.all([boardOpened, planOpened])
+    await client.land(plan)
+    await client.land(board)
+    await client.landAll()
+
+    expect(client.waiting()).toEqual([])
+    const server = await serverOf(client, 1)
+    expect(server).toMatchObject({ board: stay(null, 2), plan: undefined })
+    expect(shownOf(client, 1)).toEqual(server)
+    client.close(board)
+    client.close(plan)
+  })
 })
 
 describe("reads that land in another order than they were sent", () => {

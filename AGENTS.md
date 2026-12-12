@@ -234,10 +234,13 @@ major version.
   so the read keeps the settings it was listed under. No store lowers a plan's revision
   (`laterPlan`), puts a plan on another issue's card (`sameIssue`), or touches a board or plan that
   answered 404. Moves, new issues, placements, and estimates start again the reads in flight. A read
-  is dated by when it was sent (`sentRead` in `src/client/api.ts`, which `fetchBoard` and
-  `fetchPlan` use, read back by `orgReads`), which orders only Forgejo's facts and `goneIssues`;
-  `keepBoardReads` and `editCached` keep that date. No settings save edits a cache on its way;
-  `project` shows it.
+  is dated by when it was sent and when its answer came (`ReadTimes`, `sentRead` in
+  `src/client/api.ts`, which `fetchBoard` and `fetchPlan` use, read back by `orgReads`), which
+  order only Forgejo's facts and `goneIssues`; `keepBoardReads` and `editCached` keep those dates.
+  A read leaves an issue out only when it was sent after the listing read's answer came; two reads
+  on their way together that disagree overlap (`overlappingReads`), and `settleOverlappingReads`,
+  installed in `main.tsx`, reads both views again, once, one after the other. No settings save
+  edits a cache on its way; `project` shows it.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `settingsWrites`, `sprintWrites`, and
   `boardDeletes` in `board-sync.ts` share one mutation scope per organization (`placeScope`,
   whatever the spelling of its name), so the writes reach the server one at a time in the order

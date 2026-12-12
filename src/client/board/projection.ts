@@ -57,8 +57,25 @@ import {
   withSavedKeys,
 } from "./writes.ts"
 
-/** A board or plan as the server last answered it, and when it read it (`dataUpdatedAt`). */
-export type Read<A> = { readonly data: A; readonly readAt: number }
+/**
+ * A board or plan as the server last answered it, when the page sent the read (`readAt`), and when
+ * its answer came (`landedAt`, by default `readAt`), on one clock (`ReadTimes`).
+ */
+export type Read<A> = { readonly data: A; readonly readAt: number; readonly landedAt?: number }
+
+/** Which read of a board an issue's newest facts come from: the board's own or its plan's. */
+export type ReadRef = { readonly kind: "board" | "plan"; readonly board: string }
+
+/**
+ * Two reads on their way together that disagree about the issue `key`: one lists it, the other
+ * leaves it out although it would show it as the listing one has it (`goneIssues`). Either may have
+ * reached the server last.
+ */
+export type Overlap = {
+  readonly key: string
+  readonly omitting: ReadRef
+  readonly listing: ReadRef
+}
 
 /**
  * What the client holds of an organization, by board id: its cached boards and plans, each listed
@@ -105,26 +122,32 @@ const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${number}`
  * another issue once a repository takes the name of one renamed away.
  */
 export const newestCards = (reads: OrgReads) => {
-  const newest = new Map<string, SeenCard>()
+  const newest = new Map<string, NewestCard>()
   const plans = new Map<string, CardPlan | null>()
-  const take = (cards: ReadonlyArray<BoardCard>, readAt: number) => {
+  const take = (cards: ReadonlyArray<BoardCard>, from: ReadRef, read: Read<unknown>) => {
+    const { readAt, landedAt = readAt } = read
     for (const card of cards) {
       const known = newest.get(card.key)
-      if (known === undefined || readAt > known.readAt) newest.set(card.key, { data: card, readAt })
+      if (known === undefined || readAt > known.readAt) {
+        newest.set(card.key, { data: card, readAt, landedAt, from })
+      }
       const planned = plans.get(identityOf(card))
       if (planned === undefined || laterPlan(card.plan, planned)) {
         plans.set(identityOf(card), card.plan)
       }
     }
   }
-  for (const { data, readAt } of reads.boards.values()) take(data.cards, readAt)
-  for (const { data, readAt } of reads.plans.values()) take(data.items, readAt)
+  for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
+  for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
   for (const [key, seen] of newest) {
     const plan = plans.get(identityOf(seen.data)) ?? null
     if (plan !== seen.data.plan) newest.set(key, { ...seen, data: { ...seen.data, plan } })
   }
   return newest
 }
+
+/** An issue as the newest read that lists it has it, when that read landed, and which read it is. */
+type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef }
 
 /**
  * The issues the moves and placements on their way were dropped beside (`beside`) as the member
@@ -189,25 +212,49 @@ const accessLost = (reads: OrgReads, { data, readAt, by }: KeptCard) => {
 
 /**
  * The issues that a read leaves out although it would show them as the newest read that lists
- * them has them, and that read answered before it: someone moved or closed them since, and no
- * read has shown where they went.
+ * them has them, and that was sent after that read's answer came, so the server answered it later:
+ * someone moved or closed them since, and no read has shown where they went (`gone`). Two reads
+ * that were on their way together may have reached the server in either order, so the issue shows
+ * as the listing read has it, and the two overlap (`overlaps`) until the views of both are read
+ * again (`settleOverlappingReads`).
  */
-const goneIssues = (reads: OrgReads, newest: ReadonlyMap<string, Read<BoardCard>>) => {
+const goneIssues = (
+  reads: OrgReads,
+  newest: ReadonlyMap<string, SeenCard & { readonly landedAt?: number; readonly from?: ReadRef }>,
+) => {
   const gone = new Set<string>()
+  const overlaps: Array<Overlap> = []
   const leftOut = <A>(
-    { data, readAt }: Read<A>,
+    omitting: ReadRef,
+    { data, readAt, landedAt = readAt }: Read<A>,
     cards: ReadonlyArray<BoardCard>,
     shows: (data: A, card: BoardCard) => boolean,
   ) => {
     const listed = new Set(cards.map((card) => card.key))
     for (const [key, card] of newest) {
-      if (card.readAt < readAt && !listed.has(key) && shows(data, card.data)) gone.add(key)
+      if (listed.has(key) || !shows(data, card.data)) continue
+      if (readAt > (card.landedAt ?? card.readAt)) gone.add(key)
+      else if (card.readAt <= landedAt && card.from !== undefined) {
+        overlaps.push({ key, omitting, listing: card.from })
+      }
     }
   }
-  for (const read of reads.boards.values()) leftOut(read, read.data.cards, showsCard)
-  for (const read of reads.plans.values()) leftOut(read, read.data.items, listsCard)
-  return gone
+  for (const [board, read] of reads.boards) {
+    leftOut({ kind: "board", board }, read, read.data.cards, showsCard)
+  }
+  for (const [board, read] of reads.plans) {
+    leftOut({ kind: "plan", board }, read, read.data.items, listsCard)
+  }
+  return { gone, overlaps }
 }
+
+/**
+ * The reads of `reads` that were on their way together and disagree about an issue, one listing it
+ * and the other leaving it out (`Overlap`): the views show it as the listing read has it until reads
+ * of both views that overlap neither land.
+ */
+export const overlappingReads = (reads: OrgReads): ReadonlyArray<Overlap> =>
+  goneIssues(reads, newestCards(reads)).overlaps
 
 /** A board's settings as a read of the board or its plan, or a save of them, has them. */
 type Settings = {
@@ -774,8 +821,8 @@ const withUnlistedOff = (
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newest = newestCards(reads)
   const keptRead = keptNeighbours(queue, newest)
-  const gone = goneIssues(reads, newest)
-  const keptGone = goneIssues(reads, keptRead)
+  const { gone } = goneIssues(reads, newest)
+  const keptGone = goneIssues(reads, keptRead).gone
   const shown = new Map(
     [...newest].flatMap(([key, { data }]) => (gone.has(key) ? [] : [[key, data] as const])),
   )

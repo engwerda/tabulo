@@ -134,28 +134,38 @@ export const fetchOrgs = async (): Promise<ReadonlyArray<Org>> =>
 export const fetchOrgRepos = async (org: string): Promise<ReadonlyArray<OrgRepo>> =>
   decodeOrgRepos(await requestJson(`/api/orgs/${encodeURIComponent(org)}/repos`))
 
-// When the page sent each read of a board or plan, by its answer: a read sent later says what the
-// server had later, whichever answer lands first (`orgReads`). The answer is the key, so a read
-// whose fetch was cancelled and made again is dated by the fetch whose answer the page keeps.
-const sentAt = new WeakMap<object, number>()
-let lastSent = 0
+/**
+ * When the page sent a read of a board or plan (`sentAt`) and when its answer came (`landedAt`),
+ * on one clock that never goes back. The server read what it answered in between, so a read sent
+ * after another's answer came says what the server had later, and two reads on their way together
+ * may have reached the server in either order (`orgReads`).
+ */
+export type ReadTimes = { readonly sentAt: number; readonly landedAt: number }
 
-/** `read`'s answer, which keeps when it was sent: later than every read sent before it. */
+// Each read's times, by its answer. The answer is the key, so a read whose fetch was cancelled and
+// made again is dated by the fetch whose answer the page keeps.
+const readTimes = new WeakMap<object, ReadTimes>()
+let lastTick = 0
+const tick = () => {
+  lastTick = Math.max(Date.now(), lastTick + 0.001)
+  return lastTick
+}
+
+/** `read`'s answer, which keeps when it was sent, later than every read sent before it, and came. */
 export const sentRead = async <A extends object>(read: () => Promise<A>): Promise<A> => {
-  lastSent = Math.max(Date.now(), lastSent + 0.001)
-  const at = lastSent
+  const sentAt = tick()
   const answer = await read()
-  sentAt.set(answer, at)
+  readTimes.set(answer, { sentAt, landedAt: tick() })
   return answer
 }
 
-/** When the read whose answer `answer` is, or holds edited, was sent; undefined for no read's. */
-export const sentAtOf = (answer: object) => sentAt.get(answer)
+/** When the read whose answer `answer` is, or holds edited, was sent and came; none for no read's. */
+export const readTimesOf = (answer: object) => readTimes.get(answer)
 
-/** Dates `copy`, an edit or a structurally shared copy of `answer`, by when its read was sent. */
-export const keepSentAt = (answer: object, copy: object) => {
-  const at = sentAt.get(answer)
-  if (at !== undefined) sentAt.set(copy, at)
+/** Dates `copy`, an edit or a structurally shared copy of `answer`, as the read of `answer`. */
+export const keepReadTimes = (answer: object, copy: object) => {
+  const times = readTimes.get(answer)
+  if (times !== undefined) readTimes.set(copy, times)
 }
 
 export const fetchBoard = (org: string, board = DEFAULT_BOARD_ID): Promise<Board> =>

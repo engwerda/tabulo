@@ -31,6 +31,7 @@ import {
   pointsWrites,
   type SprintSends,
   settingsWrites,
+  settleOverlappingReads,
   sprintNow,
   sprintWrites,
   storeBoardCard,
@@ -201,6 +202,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   })
   keepBoardReads(queryClient)
   syncBoardsWithWrites(queryClient)
+  settleOverlappingReads(queryClient)
   let clock = 1
   const get = async <A>(path: string, schema: Schema.Decoder<A>) => {
     const response = await call(path, { headers: { cookie } })
@@ -292,6 +294,19 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
     await answered()
+  }
+
+  /**
+   * Lets every read in flight land, one at a time, and each read a landing starts, as the reads of
+   * two views that overlapped (`settleOverlappingReads`), until no read is in flight.
+   */
+  const landAll = async () => {
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const [view] = reading()
+      if (view === undefined) return
+      await land(view)
+    }
   }
 
   const gates = new Map<object, ReturnType<typeof deferred>>()
@@ -745,6 +760,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     refresh,
     reading,
     land,
+    landAll,
     views,
     move,
     drop,

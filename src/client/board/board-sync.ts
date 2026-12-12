@@ -27,7 +27,7 @@ import type {
   UpdateSprintRequest,
 } from "../../shared/api.ts"
 import { type IdentityKey, identityKey, laterPlan, sameIssue } from "../../shared/api.ts"
-import { failedRequestAs, isNotFound, keepSentAt, RequestFailed, sentAtOf } from "../api.ts"
+import { failedRequestAs, isNotFound, keepReadTimes, RequestFailed, readTimesOf } from "../api.ts"
 import {
   compareSprints,
   everyPlanQueryKey,
@@ -59,8 +59,10 @@ import {
   newestCards,
   type OrgReads,
   type OrgViews,
+  overlappingReads,
   project,
   type Read,
+  type ReadRef,
 } from "./projection.ts"
 import {
   type Ahead,
@@ -93,11 +95,11 @@ const isAnswer = (data: unknown): data is object => typeof data === "object" && 
 
 /**
  * TanStack Query's structural sharing, which dates what it keeps by when the read of `next` was
- * sent (`sentAtOf`): `previous` itself, when the answers are equal, is now the newer read's.
+ * sent (`readTimesOf`): `previous` itself, when the answers are equal, is now the newer read's.
  */
 const sharedAsSent = (previous: unknown, next: unknown) => {
   const shared = replaceEqualDeep(previous, next)
-  if (isAnswer(next) && isAnswer(shared)) keepSentAt(next, shared)
+  if (isAnswer(next) && isAnswer(shared)) keepReadTimes(next, shared)
   return shared
 }
 
@@ -143,6 +145,57 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
 }
 
 /**
+ * Reads again, once, the views of two reads of an organization that were on their way together and
+ * disagree about an issue, one listing it and the other leaving it out (`overlappingReads`): either
+ * may have reached the server last, so the views show the issue as the listing read has it until
+ * reads that overlap neither land. It reads the omitting read's view first, then the listing one's,
+ * one after the other, so the two new reads do not overlap; a read that lands meanwhile is looked at
+ * once they did. It reads nothing while a write of the organization is pending, whose end reads the
+ * boards and plans again, nor a view no page read itself.
+ */
+export const settleOverlappingReads = (queryClient: QueryClient) => {
+  const settling = new Set<string>()
+  // When each view's read the last settling started from was sent, by organization and view.
+  const settled = new Map<string, number>()
+  const settle = async (org: string) => {
+    if (settling.has(org) || writingBoards(queryClient, org)) return
+    const reads = orgReads(queryClient, org)
+    const sentAt = (ref: ReadRef) =>
+      (ref.kind === "board" ? reads.boards : reads.plans).get(ref.board)?.readAt
+    const name = (ref: ReadRef) => JSON.stringify([org, ref.kind, ref.board])
+    const fresh = (ref: ReadRef) => settled.get(name(ref)) !== sentAt(ref)
+    const views = new Map<string, ReadRef>()
+    for (const { omitting, listing } of overlappingReads(reads)) {
+      if (fresh(omitting) || fresh(listing)) {
+        views.set(name(omitting), omitting)
+        views.set(name(listing), listing)
+      }
+    }
+    if (views.size === 0) return
+    settling.add(org)
+    try {
+      for (const [view, ref] of views) settled.set(view, sentAt(ref) ?? 0)
+      for (const ref of views.values()) {
+        if (writingBoards(queryClient, org)) break
+        const queryKey =
+          ref.kind === "board" ? boardQueryKey(org, ref.board) : planQueryKey(org, ref.board)
+        const query = queryClient.getQueryCache().find({ queryKey, exact: true })
+        if (query?.options.queryFn === undefined) continue
+        await queryClient.refetchQueries({ queryKey, exact: true, type: "all" })
+      }
+    } finally {
+      settling.delete(org)
+    }
+    await settle(org)
+  }
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return
+    const [scope, org] = event.query.queryKey
+    if (scope === BOARD_READ && typeof org === "string") void settle(org)
+  })
+}
+
+/**
  * Changes a cached board or plan without changing when its read was sent, which says whose
  * Forgejo facts are newest when two caches disagree (`project`). Nothing when it is not cached.
  */
@@ -157,7 +210,7 @@ export const editCached = <A>(
     (data) => {
       if (data === undefined) return data
       const edited = edit(data)
-      if (isAnswer(data) && isAnswer(edited)) keepSentAt(data, edited)
+      if (isAnswer(data) && isAnswer(edited)) keepReadTimes(data, edited)
       return edited
     },
     readAt === undefined ? {} : { updatedAt: readAt },
@@ -329,10 +382,10 @@ const readAgainInFlight = (queryClient: QueryClient, org: string) => {
 
 /**
  * The organization's cached boards, plans, and saved settings as the server answered them, and
- * when: a board or plan by when its read was sent (`sentAtOf`), the page's best guess at which read
- * the server answered later, whichever lands first, and saved settings, or a read the page did not
- * date, by when the answer landed. A board that answered 404 keeps its last answer in the cache,
- * which nothing may act on.
+ * when: a board or plan by when its read was sent and when its answer came (`readTimesOf`), which
+ * tell which read the server answered later, whichever lands first, unless the two were on their
+ * way together; saved settings, or a read the page did not date, by when the answer landed. A
+ * board that answered 404 keeps its last answer in the cache, which nothing may act on.
  */
 export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
   const boards = new Map<string, Read<Board>>()
@@ -343,13 +396,17 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     .findAll({ queryKey: everyBoardQueryKey(org) })) {
     if (state.data === undefined || isNotFound(state.error)) continue
     const id = String(queryKey.at(-1))
-    const readAt = (isAnswer(state.data) ? sentAtOf(state.data) : undefined) ?? state.dataUpdatedAt
+    const times = isAnswer(state.data) ? readTimesOf(state.data) : undefined
+    const read = {
+      readAt: times?.sentAt ?? state.dataUpdatedAt,
+      landedAt: times?.landedAt ?? state.dataUpdatedAt,
+    }
     if (queryHash === hashKey(boardQueryKey(org, id))) {
-      boards.set(id, { data: state.data as Board, readAt })
+      boards.set(id, { data: state.data as Board, ...read })
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
-      plans.set(id, { data: state.data as Plan, readAt })
+      plans.set(id, { data: state.data as Plan, ...read })
     } else if (queryHash === hashKey(savedBoardQueryKey(org, id))) {
-      saved.set(id, { data: state.data as SavedBoard, readAt })
+      saved.set(id, { data: state.data as SavedBoard, ...read })
     }
   }
   return { boards, plans, saved }
