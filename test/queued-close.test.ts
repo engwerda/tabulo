@@ -8,6 +8,7 @@ import {
   closeFinishedNote,
   closePreview,
   historyQueryKey,
+  historyRefreshFailedNote,
   historyView,
   PLAN_REFRESH_MS,
   planLists,
@@ -593,7 +594,7 @@ describe("the Plan page's History", () => {
     })
   })
 
-  it("keeps the sprints it last read beside a refresh that failed, and shows the close once Retry reads it", async () => {
+  it("says it was empty when it last loaded beside a refresh that failed, and shows the close once Retry reads it", async () => {
     const { client, ok, reading, active, next } = await closing()
     await client.openPlanPage("default")
     await client.landAll()
@@ -614,7 +615,10 @@ describe("the Plan page's History", () => {
     reading.fails = true
     client.passTime(PLAN_REFRESH_MS)
     await client.landAll()
-    expect(historyNow()).toEqual({ _tag: "Shown", closed: [], refreshFailed: "Bad gateway" })
+    expect(historyNow()).toEqual({ _tag: "WasEmpty", refreshFailed: "Bad gateway" })
+    expect(historyRefreshFailedNote(historyNow())).toBe(
+      "Bad gateway. History was empty when it last loaded.",
+    )
 
     reading.fails = false
     void client.queryClient.refetchQueries({

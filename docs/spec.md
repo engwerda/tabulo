@@ -931,7 +931,9 @@ window gets focus or the browser comes back online, on Refresh (`R`), and once t
 pending write of the organization ends; a read in flight when one of the member's writes starts
 stops and goes again after, as a board's does, so another member's close shows. It shows a
 placeholder while it loads, and the error with Retry when its read fails: in place of the sprints
-before any read answered, and above the sprints as History last read them after.
+before any read answered, and above the sprints as History last read them after. When that last
+read listed no closed sprint, the error says History was empty when it last loaded, and the page
+gives no advice on closing a sprint until a read answers.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
   backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.

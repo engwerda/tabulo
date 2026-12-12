@@ -4,7 +4,6 @@ import type { BoardSprintList } from "../../shared/api.ts"
 import { ChartCard } from "../charts/ChartCard.tsx"
 import { StackedColumns } from "../charts/columns.tsx"
 import { DataTable } from "../charts/DataTable.tsx"
-import { sentence } from "../format.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ClockIcon } from "../ui/icons.tsx"
 import { cardClass } from "../ui/primitives.tsx"
@@ -12,6 +11,7 @@ import {
   dayRange,
   historyEmptyNote,
   historyNote,
+  historyRefreshFailedNote,
   historyView,
   pointsLabel,
   velocity,
@@ -33,7 +33,8 @@ const axisLabel = (name: string) => (name.length > 12 ? `${name.slice(0, 11)}…
  * The board's closed sprints: the points each finished, oldest first, with their mean (its
  * velocity), and each sprint's days and totals, latest first. The totals are those frozen when the
  * sprint closed. The page reads the board's history as often as its plan (`planPageReads`); a
- * read that fails after one answered says so beside the sprints it answered.
+ * read that fails after one answered says so beside the sprints it answered, or that it answered
+ * none, without the empty state's advice, which only a read that answers shows.
  */
 export const SprintHistory = ({
   history,
@@ -50,6 +51,7 @@ export const SprintHistory = ({
   const view = historyView(history)
   const closed = view._tag === "Shown" ? view.closed : undefined
   const { sprints, mean } = velocity(closed ?? [])
+  const refreshFailed = historyRefreshFailedNote(view)
   const retry = () => void history.refetch()
   return (
     <section aria-labelledby={HISTORY_HEADING} aria-describedby={descriptionId} className="mt-8">
@@ -65,37 +67,35 @@ export const SprintHistory = ({
           {historyNote(closed?.length)}
         </p>
       </div>
-      {view._tag === "Shown" && view.refreshFailed !== null && (
+      {refreshFailed !== null && (
         <ErrorNotice
           tone="warning"
           title="Could not refresh the sprint history"
           onRetry={retry}
           retrying={history.isFetching}
-          className="mb-3"
+          className={view._tag === "Shown" ? "mb-3" : ""}
         >
-          {sentence(view.refreshFailed)} The sprints below are as History last loaded them.
+          {refreshFailed}
         </ErrorNotice>
       )}
-      {closed === undefined ? (
-        view._tag === "Failed" ? (
-          <ErrorNotice
-            title="Could not load the sprint history"
-            onRetry={retry}
-            retrying={history.isFetching}
-          >
-            {view.message}
-          </ErrorNotice>
-        ) : (
-          <div
-            role="status"
-            className={`${cardClass} grid gap-3 p-5`}
-            aria-label="Loading the sprint history"
-          >
-            <div className="h-4 w-40 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800" />
-            <div className="h-28 animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800" />
-          </div>
-        )
-      ) : closed.length === 0 ? (
+      {view._tag === "Failed" ? (
+        <ErrorNotice
+          title="Could not load the sprint history"
+          onRetry={retry}
+          retrying={history.isFetching}
+        >
+          {view.message}
+        </ErrorNotice>
+      ) : view._tag === "Loading" ? (
+        <div
+          role="status"
+          className={`${cardClass} grid gap-3 p-5`}
+          aria-label="Loading the sprint history"
+        >
+          <div className="h-4 w-40 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800" />
+          <div className="h-28 animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800" />
+        </div>
+      ) : view._tag === "Empty" ? (
         <div className={`${cardClass} flex flex-col items-center px-6 py-8 text-center`}>
           <span
             aria-hidden="true"
@@ -108,7 +108,7 @@ export const SprintHistory = ({
           </p>
           <p className={`mt-1 max-w-sm text-sm text-pretty ${muted}`}>{historyEmptyNote(active)}</p>
         </div>
-      ) : (
+      ) : view._tag === "WasEmpty" ? null : (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] lg:gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
           <ChartCard
             title="Velocity"
@@ -155,7 +155,7 @@ export const SprintHistory = ({
             aria-label="Closed sprints, latest first"
             className={`${cardClass} divide-y divide-zinc-100 dark:divide-zinc-800/80`}
           >
-            {closed.map((sprint) => (
+            {view.closed.map((sprint) => (
               <li key={sprint.id} className="flex items-center gap-3 px-4 py-2.5">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">

@@ -36,6 +36,7 @@ import {
   findPlanPreview,
   historyEmptyNote,
   historyNote,
+  historyRefreshFailedNote,
   historyView,
   isNewSprint,
   listedForAnotherAdd,
@@ -1626,6 +1627,23 @@ describe("sprints on the Plan page", () => {
       closed,
       refreshFailed: "Forgejo is down",
     })
+    expect(
+      historyRefreshFailedNote(
+        historyView({ data: { closed }, error: new Error("Forgejo is down") }),
+      ),
+    ).toBe("Forgejo is down. The sprints below are as History last loaded them.")
+    expect(historyRefreshFailedNote(historyView({ data: { closed }, error: null }))).toBeNull()
+  })
+
+  it("says History was empty when it last loaded once a later read failed, and only a read that answers shows it empty", () => {
+    const empty = { closed: [] }
+    expect(historyView({ data: empty, error: null })).toEqual({ _tag: "Empty" })
+    expect(historyRefreshFailedNote(historyView({ data: empty, error: null }))).toBeNull()
+    const failed = historyView({ data: empty, error: new Error("Forgejo is down") })
+    expect(failed).toEqual({ _tag: "WasEmpty", refreshFailed: "Forgejo is down" })
+    expect(historyRefreshFailedNote(failed)).toBe(
+      "Forgejo is down. History was empty when it last loaded.",
+    )
   })
 
   it("counts a sprint's issues and points, done and in all, and those without an estimate", () => {

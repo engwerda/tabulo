@@ -1297,8 +1297,13 @@ export const rolloverMayOverflow = (into: SprintList, closing: SprintList) =>
 export type HistoryView =
   | { readonly _tag: "Loading" }
   | { readonly _tag: "Failed"; readonly message: string }
+  /** The latest read answered no closed sprint. */
+  | { readonly _tag: "Empty" }
+  /** A read answered no closed sprint, and a later one failed, for the reason it gives. */
+  | { readonly _tag: "WasEmpty"; readonly refreshFailed: string }
   | {
       readonly _tag: "Shown"
+      /** The closed sprints a read answered, at least one. */
       readonly closed: ReadonlyArray<Sprint>
       /** Why the latest read failed, when it did after an earlier one answered. */
       readonly refreshFailed: string | null
@@ -1306,18 +1311,35 @@ export type HistoryView =
 
 /**
  * What History shows of `history`, the page's read of the board's sprint history: once a read
- * answered, the closed sprints it answered, and why a later read failed beside them; before, why the
- * read failed, or that it is loading.
+ * answered, the closed sprints it answered, or that it answered none, and why a later read failed;
+ * before, why the read failed, or that it is loading.
  */
 export const historyView = (history: {
   readonly data: { readonly closed: ReadonlyArray<Sprint> } | undefined
   readonly error: Error | null
-}): HistoryView =>
-  history.data !== undefined
-    ? { _tag: "Shown", closed: history.data.closed, refreshFailed: history.error?.message ?? null }
-    : history.error !== null
+}): HistoryView => {
+  if (history.data === undefined) {
+    return history.error !== null
       ? { _tag: "Failed", message: history.error.message }
       : { _tag: "Loading" }
+  }
+  const refreshFailed = history.error?.message ?? null
+  if (history.data.closed.length > 0) {
+    return { _tag: "Shown", closed: history.data.closed, refreshFailed }
+  }
+  return refreshFailed === null ? { _tag: "Empty" } : { _tag: "WasEmpty", refreshFailed }
+}
+
+/**
+ * What History says when a read failed after one answered (`historyView`): why, and what it shows
+ * of the last that answered, the sprints below it or that it was empty; null when none failed.
+ */
+export const historyRefreshFailedNote = (view: HistoryView) =>
+  view._tag === "WasEmpty"
+    ? `${sentence(view.refreshFailed)} History was empty when it last loaded.`
+    : view._tag === "Shown" && view.refreshFailed !== null
+      ? `${sentence(view.refreshFailed)} The sprints below are as History last loaded them.`
+      : null
 
 /**
  * What History says it shows, by how many closed sprints its read listed, `listed`: the latest
