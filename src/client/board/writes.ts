@@ -4,6 +4,9 @@ import {
   type BoardCard,
   type CreateCardRequest,
   type InList,
+  type IssueIdentity,
+  isKnownIssue,
+  type KnownIssue,
   type MoveCardRequest,
   type MoveCardResult,
   type MovePlace,
@@ -15,6 +18,7 @@ import {
   type SetPointsRequest,
   type Sprint,
   type SprintDeleted,
+  sameIssue,
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { failedRequestAs } from "../api.ts"
@@ -416,8 +420,11 @@ export type PlaceWrite = {
   readonly org: string
   readonly board: string
   readonly placement: Placement
-  /** The issue as the member saw it. */
-  readonly shown: PlanItem
+  /**
+   * The issue as the member saw it, by whose identity (`sameIssue`) the client matches the
+   * member's other writes of it and their answers, never by its key.
+   */
+  readonly shown: KnownIssue<PlanItem>
   /**
    * The sprints of the plan it was made on as the page showed them then, by which its notices name
    * a sprint deleted since.
@@ -463,14 +470,13 @@ export type PlaceWrite = {
 }
 
 /**
- * Whether a later placement of the same issue is on its way, so that one decides where the issue
- * ends and a failure of `write` needs no notice. An organization's writes go one at a time, so
- * every other placement of the issue in `pending` was made after `write`.
+ * Whether a later placement of the same issue (`sameIssue`) is on its way, so that one decides where
+ * the issue ends and a failure of `write` needs no notice. An organization's writes go one at a
+ * time, so every other placement of the issue in `pending` was made after `write`.
  */
 export const placedAgain = (write: PlaceWrite, pending: ReadonlyArray<OrgWrite>) =>
   pending.some(
-    (other) =>
-      other !== write && other._tag === "Place" && other.placement.key === write.placement.key,
+    (other) => other !== write && other._tag === "Place" && sameIssue(other.shown, write.shown),
   )
 
 /**
@@ -486,12 +492,12 @@ export type IssuePlacement = Pick<
 
 /**
  * The placement a member makes on `plan`, which shows the writes on their way. Undefined when the
- * plan does not list the issue, the issue is new and has no number yet, or the placement does not
- * fit the plan as the member sees it.
+ * plan does not list the issue, the issue is new and the server has not answered it yet, or the
+ * placement does not fit the plan as the member sees it.
  */
 export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement | undefined => {
   const shown = plan.items.find((item) => item.key === placement.key)
-  if (shown === undefined || isNewIssue(shown.key) || resolvePlace(plan, placement) === undefined) {
+  if (shown === undefined || !isKnownIssue(shown) || resolvePlace(plan, placement) === undefined) {
     return undefined
   }
   return {
@@ -505,11 +511,14 @@ export const planPlacement = (plan: Plan, placement: Placement): IssuePlacement 
 }
 
 /**
- * The member's writes among `ahead` that may move the issue `key` to another list, in the order
- * made: their placements of it, and their deletions of sprints, each of which the member made
+ * The member's writes among `ahead` that may move `issue` to another list, in the order made: their
+ * placements of it (`sameIssue`), and their deletions of sprints, each of which the member made
  * after the first `after` writes on their way.
  */
-const listChanges = (ahead: Ahead, key: string): ReadonlyArray<PlaceWrite | SprintDelete> => {
+const listChanges = (
+  ahead: Ahead,
+  issue: IssueIdentity,
+): ReadonlyArray<PlaceWrite | SprintDelete> => {
   const deletionsAfter = (count: number) =>
     ahead.changing.flatMap((change) =>
       change._tag === "Sprint" && change.after === count && isSprintDelete(change.write)
@@ -519,7 +528,7 @@ const listChanges = (ahead: Ahead, key: string): ReadonlyArray<PlaceWrite | Spri
   return [
     ...ahead.writes.flatMap((write, index) => [
       ...deletionsAfter(index),
-      ...(write._tag === "Place" && write.placement.key === key ? [write] : []),
+      ...(write._tag === "Place" && sameIssue(write.shown, issue) ? [write] : []),
     ]),
     ...deletionsAfter(ahead.writes.length),
   ]
@@ -538,12 +547,14 @@ export const madePlacement = (
   ahead: Ahead,
   origin: PlaceOrigin = "plan",
 ): PlaceWrite => {
-  const { key } = placement.placement
+  const { shown } = placement
   const last = ahead.writes.findLast(
-    (write): write is PlaceWrite => write._tag === "Place" && write.placement.key === key,
+    (write): write is PlaceWrite => write._tag === "Place" && sameIssue(write.shown, shown),
   )
-  const read = ahead.read.get(key)
-  const before = origin === "retry" || read === undefined ? [] : listChanges(ahead, key)
+  // The newest read of the key, when it is the issue the member placed.
+  const newest = ahead.read.get(placement.placement.key)
+  const read = newest !== undefined && sameIssue(newest.data, shown) ? newest : undefined
+  const before = origin === "retry" || read === undefined ? [] : listChanges(ahead, shown)
   return {
     _tag: "Place",
     ...placement,
@@ -570,16 +581,16 @@ export const changedNothing = (error: Error) =>
   error instanceof NeighbourNotSaved || failedRequestAs(error) === "notSaved"
 
 /**
- * How the member's write `earlier`, a placement or a deletion of a sprint, ended for the issue
- * `key` as `queue` has it. A saved placement answered the issue's plan, and a saved deletion each
- * issue it returned to the backlog: one it does not name was no longer in the sprint, so the
- * deletion did not move it. A deletion the server refused because someone else deleted the sprint
- * moved nothing either. A write the client keeps no end of may have been saved, and so may one that
- * failed any other way than `changedNothing` says.
+ * How the member's write `earlier`, a placement or a deletion of a sprint, ended for `issue` as
+ * `queue` has it. A saved placement answered the issue's plan, and a saved deletion each issue it
+ * returned to the backlog, by its identity (`sameIssue`): one it does not name was no longer in the
+ * sprint, so the deletion did not move it. A deletion the server refused because someone else
+ * deleted the sprint moved nothing either. A write the client keeps no end of may have been saved,
+ * and so may one that failed any other way than `changedNothing` says.
  */
 export const endedAs =
   ({ answers, failed, deletions }: Pick<OrgQueue, "answers" | "failed" | "deletions">) =>
-  (earlier: PlaceWrite | SprintDelete, key: string): Ended => {
+  (earlier: PlaceWrite | SprintDelete, issue: IssueIdentity): Ended => {
     if (earlier._tag === "Place") {
       const answer = answers.get(earlier)
       if (answer !== undefined) {
@@ -591,7 +602,7 @@ export const endedAs =
     const ended = deletions.get(earlier)
     if (ended === undefined) return UNKNOWN
     if (!(ended instanceof Error)) {
-      const returned = ended.returned.find((each) => each.key === key)
+      const returned = ended.returned.find((each) => sameIssue(each, issue))
       return {
         _tag: "saved",
         list: returned && planList(returned.plan),
@@ -763,7 +774,7 @@ export type IssueEstimate = Omit<PointsWrite, "_tag">
  */
 export const itemEstimate = (
   org: string,
-  item: Pick<PlanItem, "key" | "repo" | "repoId" | "number" | "plan">,
+  item: KnownIssue<Pick<PlanItem, "key" | "repo" | "repoId" | "number" | "plan">>,
   points: number | null,
 ): IssueEstimate => ({
   org,
@@ -791,12 +802,12 @@ export const sentEstimate = ({
 }: PointsWrite): SetPointsRequest => ({ org, repo, number, repoId, points })
 
 /**
- * Whether a later estimate of the same issue is on its way, so that one decides its points and a
- * failure of `write` needs no notice. An organization's writes go one at a time, so every other
- * estimate of the issue in `pending` was made after `write`.
+ * Whether a later estimate of the same issue (`sameIssue`) is on its way, so that one decides its
+ * points and a failure of `write` needs no notice. An organization's writes go one at a time, so
+ * every other estimate of the issue in `pending` was made after `write`.
  */
 export const estimatedAgain = (write: PointsWrite, pending: ReadonlyArray<OrgWrite>) =>
-  pending.some((other) => other !== write && other._tag === "Points" && other.key === write.key)
+  pending.some((other) => other !== write && other._tag === "Points" && sameIssue(other, write))
 
 /**
  * `write` as it shows once the new issues it was dropped beside have their keys: the projection

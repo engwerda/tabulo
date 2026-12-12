@@ -238,7 +238,9 @@ major version.
     `from`).
   - Each issue shows as the newest read that lists it has it (`withCards`, `withBoardCards`), with
     the plan of most list changes, the newest read on a tie (`newestCards`, `laterPlan`).
-  - Plans match by `repoId` and number (`sameIssue`), never by key.
+  - Plans match by `repoId` and number (`sameIssue`), never by key, and so do a placement's or
+    estimate's target and the member's other writes of its issue (`PlaceWrite.shown`, `endedAs`).
+    A new issue on its way has `repoId` null (`KnownIssue`, `isKnownIssue`).
   - `goneIssues`: an issue a newer read leaves out shows nowhere, and is no neighbour, until a read
     lists it.
   - Each write in the order made names its neighbours where it was made, is ranked once among every

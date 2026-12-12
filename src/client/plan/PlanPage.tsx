@@ -1,7 +1,13 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
-import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type Plan, type PlanItem } from "../../shared/api.ts"
+import {
+  DEFAULT_BOARD_ID,
+  DEFAULT_BOARD_NAME,
+  type KnownIssue,
+  type Plan,
+  type PlanItem,
+} from "../../shared/api.ts"
 import {
   failedRequestAs,
   fetchBoard,
@@ -458,7 +464,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
    * the bottom of the backlog, where the page shows it landed. Its notices tell how it went, and the
    * issue's preview says so to a screen reader.
    */
-  const estimateItem = (item: PlanItem, points: number | null) => {
+  const estimateItem = (item: KnownIssue<PlanItem>, points: number | null) => {
     if (item.plan === null && points !== null) setLanded(item.key)
     const made = itemEstimate(data?.org ?? org, item, points)
     if (!navigator.onLine) {

@@ -1,4 +1,10 @@
-import { type InList, listMoved, MAX_FROM_LISTS, sameList } from "../../shared/api.ts"
+import {
+  type InList,
+  type IssueIdentity,
+  listMoved,
+  MAX_FROM_LISTS,
+  sameList,
+} from "../../shared/api.ts"
 import type { PlaceWrite, SprintDelete } from "./writes.ts"
 
 // Where a placement says its issue is: every list, with its count of list changes, that the
@@ -48,7 +54,7 @@ const withLists = (lists: ReadonlyArray<InList>, more: ReadonlyArray<InList>) =>
  */
 export const placedFrom = (
   write: PlaceWrite,
-  ended: (earlier: PlaceWrite | SprintDelete, key: string) => Ended,
+  ended: (earlier: PlaceWrite | SprintDelete, issue: IssueIdentity) => Ended,
   known: Map<PlaceWrite, ReadonlyArray<InList>> = new Map(),
 ): ReadonlyArray<InList> => {
   const worked = known.get(write)
@@ -56,7 +62,7 @@ export const placedFrom = (
   const readChanges = Math.max(...write.from.map((each) => each.listChanges))
   let lists = write.from
   for (const earlier of write.before) {
-    const how = ended(earlier, write.placement.key)
+    const how = ended(earlier, write.shown)
     if (how._tag === "notSaved") continue
     if (how._tag === "saved") {
       if (how.list !== undefined && how.list.listChanges >= readChanges) lists = [how.list]

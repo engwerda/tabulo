@@ -83,6 +83,7 @@ import {
   type BoardCard,
   CreateCardResult,
   type DeleteBoardRequest,
+  isKnownIssue,
   MoveCardResult,
   Plan,
   PlanResult,
@@ -137,7 +138,8 @@ export type Settled =
   | { readonly status: "fulfilled"; readonly value: unknown }
   | { readonly status: "rejected"; readonly reason: unknown }
 
-const deferred = () => {
+/** A promise and what settles it, for a test that holds a request until it lets it go. */
+export const deferred = () => {
   let resolve: () => void = () => {}
   const promise = new Promise<void>((ok) => {
     resolve = ok
@@ -547,7 +549,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     const item = views()
       .plans.get(board)
       ?.items.find((each) => each.key === key)
-    if (item === undefined) throw new Error(`the plan of ${board} does not list ${key}`)
+    if (item === undefined || !isKnownIssue(item)) {
+      throw new Error(`the plan of ${board} does not list ${key} as an issue the server answered`)
+    }
     return enqueue(estimates, madeEstimate(itemEstimate(org, item, points)))
   }
 

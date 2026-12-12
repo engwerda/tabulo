@@ -2,6 +2,8 @@ import {
   type BacklogPlace,
   type BoardCard,
   type CardPlan,
+  isKnownIssue,
+  type KnownIssue,
   listMoved,
   MAX_POINTS,
   MAX_SPRINT_NAME,
@@ -389,7 +391,8 @@ export const withBoardCard = (plan: Plan, card: BoardCard): Plan =>
 /** The issue a preview shows, and where the page lists it. */
 export type PlanPreview = {
   readonly issue: PanelIssue
-  readonly item: PlanItem
+  /** An issue the server answered: a new issue on its way has no preview. */
+  readonly item: KnownIssue<PlanItem>
   readonly list: PlanListId
   /** Its place in the list, from 0. */
   readonly index: number
@@ -415,9 +418,11 @@ export const findPlanPreview = (
   ]
   for (const list of shown) {
     const items = listItems(lists, list)
-    const index = items.findIndex((item) => planItemRef(org, item).toLowerCase() === wanted)
+    const index = items.findIndex(
+      (item) => isKnownIssue(item) && planItemRef(org, item).toLowerCase() === wanted,
+    )
     const item = items[index]
-    if (item !== undefined) {
+    if (item !== undefined && isKnownIssue(item)) {
       return {
         issue: panelIssue(`${org}/${item.repo}`, item.number, {
           kind: "issue",

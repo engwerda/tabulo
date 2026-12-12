@@ -73,7 +73,11 @@ browser; a tab whose session changes to another user reloads.
   repository keeps the plan. Every card and plan answer carries that identity (`repoId` and
   `number`), and the page compares and merges plans by it, never by the name in the card's key: once
   another repository takes the name of one renamed away, the key names another issue, which never
-  shows the first one's plan. A transfer to another organization leaves the plan with the old
+  shows the first one's plan. The page also matches the member's placements and estimates of an
+  issue, their answers, and the issues a deletion of a sprint answers by it, and a placement or
+  estimate names it to the server, which refuses one whose name now names another issue. A new
+  issue on its way has no repository id until the server answers it, so it is no issue a plan
+  names. A transfer to another organization leaves the plan with the old
   organization, and the receiving organization plans the issue afresh. Pull requests have no plan.
 - **Backlog.** An open issue without a plan is New. An open issue with a plan is in its sprint
   while that sprint is planned or active, whichever board it belongs to, and in the backlog

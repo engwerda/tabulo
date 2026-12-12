@@ -13,7 +13,7 @@ import { createFakeClock } from "./fake-clock.ts"
 import { tabulo } from "./harness.ts"
 import { type OrgClient, orgClient } from "./org-client.ts"
 import { clearQueuedPlan, PLAN_CHANGED, refusedOnce, setUp, shownIn } from "./plan-client.ts"
-import { addSprint, session, sprintPlacement, stay } from "./plan-session.ts"
+import { addSprint, PLAN_REPO_IDS, session, sprintPlacement, stay } from "./plan-session.ts"
 
 // Where a placement says its issue is, against another member's moves, a gateway's answers, and the
 // member's own writes whose end the client cannot tell: each sequence a review found, ending where
@@ -221,7 +221,8 @@ describe("a placement after the member's deletion of its sprint that a gateway r
         status: "rejected",
         reason: { status: 403, code },
       })
-      expect(endedAs(orgQueue(client.queryClient, "acme"))(deletion, "acme/api#2")).toEqual({
+      const issue = { repoId: PLAN_REPO_IDS.api ?? 0, number: 2 }
+      expect(endedAs(orgQueue(client.queryClient, "acme"))(deletion, issue)).toEqual({
         _tag: "notSaved",
       })
       expect(await client.fail()).toMatchObject({ reason: { code: "forgejo_failed" } })

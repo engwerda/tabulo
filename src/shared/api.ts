@@ -130,9 +130,10 @@ export const BoardCard = Schema.Struct({
   /**
    * The repository's Forgejo id, which a rename keeps. With `number` it is the issue's identity,
    * by which a plan is compared and merged (`sameIssue`): a key names another issue once a
-   * repository takes the name of one renamed away.
+   * repository takes the name of one renamed away. The server answers every card with one; only
+   * a new issue on its way, which the page shows before the server answers, has none (null).
    */
-  repoId: Schema.Number,
+  repoId: Schema.NullOr(Schema.Number),
   number: Schema.Number,
   title: Schema.String,
   url: Schema.String,
@@ -565,12 +566,25 @@ export const planList = (plan: Pick<CardPlan, "sprint" | "listChanges"> | null):
 export const laterPlan = (plan: CardPlan | null, than: CardPlan | null) =>
   plan !== null && (than === null || plan.listChanges > than.listChanges)
 
-/** An issue's identity: its repository's Forgejo id and its number. */
-export type IssueIdentity = { readonly repoId: number; readonly number: number }
+/**
+ * An issue's identity: its repository's Forgejo id and its number. A new issue on its way has no
+ * repository id yet (null), so it is no issue the server answered.
+ */
+export type IssueIdentity = { readonly repoId: number | null; readonly number: number }
 
-/** Whether `a` and `b` name the same issue, whatever name its repository had for each. */
+/**
+ * Whether `a` and `b` name the same issue, whatever name its repository had for each. A new issue
+ * on its way is none.
+ */
 export const sameIssue = (a: IssueIdentity, b: IssueIdentity) =>
-  a.repoId === b.repoId && a.number === b.number
+  a.repoId !== null && a.repoId === b.repoId && a.number === b.number
+
+/** An issue the server answered, which has its repository's id: every one but a new issue. */
+export type KnownIssue<A extends IssueIdentity = BoardCard> = A & { readonly repoId: number }
+
+/** Whether `issue` is one the server answered, not a new issue on its way. */
+export const isKnownIssue = <A extends IssueIdentity>(issue: A): issue is KnownIssue<A> =>
+  issue.repoId !== null
 
 /** Whether `a` and `b` are the same stay of an issue in a list. */
 export const sameList = (a: InList, b: InList) =>

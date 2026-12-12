@@ -8,7 +8,7 @@ import type { InList, Plan, SavedBoard, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { acme, boardIssue, boardRepo, inProgress } from "./fixtures.ts"
 import { tabulo } from "./harness.ts"
-import { type OrgClient, orgClient } from "./org-client.ts"
+import { deferred, type OrgClient, orgClient } from "./org-client.ts"
 import {
   API,
   clearQueuedPlan,
@@ -2161,6 +2161,52 @@ describe("an issue whose repository took the name of one renamed away", () => {
       title: { before: "Could not move ", issue: { repo: "web", number: 9 }, after: "" },
       detail: "acme/web#9 is now another issue: its repository was renamed or replaced meanwhile.",
     })
+  })
+
+  it("places the issue that took the name from its own list, whatever the member's queued placement of the one renamed away left", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
+    const { post, forgejo, cookies } = await session({ orgs: [org] })
+    const side = await post("/api/boards", { org: "acme", name: "Side", repos: ["web"] })
+    const sideId = ((await side.json()) as { board: SavedBoard }).board.id
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B", board: sideId })
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const saved = deferred()
+    const release = deferred()
+    let holding = true
+    // The server saves the first placement, and its answer waits.
+    const client = orgClient(async (path, init) => {
+      const answer = await worker(path, init)
+      if (holding && path === "/api/plan/place") {
+        holding = false
+        saved.resolve()
+        await release.promise
+      }
+      return answer
+    }, cookies.ada)
+    await client.readPlan("default")
+    client.place("default", { key: "acme/web#9", toSprint: a.id, target: BOTTOM })
+    const first = client.step()
+    await saved.promise
+    // Meanwhile next takes web's name, and Ada opens the side board's plan, which shows it New.
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const newer = await client.readPlan(sideId)
+    const replacement = newer.items.find((item) => item.key === "acme/web#9")
+    expect(replacement).toMatchObject({ title: "Replacement", plan: null })
+    client.place(sideId, { key: "acme/web#9", toSprint: b.id, target: BOTTOM })
+    release.resolve()
+    expect(await first).toMatchObject({ status: "fulfilled" })
+
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      repoId: replacement?.repoId,
+      from: [stay(null, 0)],
+      toSprint: b.id,
+    })
+    const placed = (await client.fetchPlan(sideId)).items.find((item) => item.key === "acme/web#9")
+    expect(placed?.plan).toMatchObject({ sprint: b.id, listChanges: 1 })
   })
 
   it("shows no plan of the issue that had the name, and the member's placement of it goes from New", async () => {

@@ -4,12 +4,14 @@ import {
   type BoardColumn,
   type CardPlan,
   type InList,
+  type IssueIdentity,
   laterPlan,
   listMoved,
   type Plan,
   planList,
   type SavedBoard,
   type Sprint,
+  sameIssue,
   sameList,
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
@@ -87,8 +89,8 @@ export const shownIssue = (views: OrgViews, key: string): BoardCard | undefined 
   return undefined
 }
 
-/** The issue a card names, by its identity (`sameIssue`), as a map's key. */
-const identityOf = ({ repoId, number }: BoardCard) => `${repoId}#${number}`
+/** An issue by its identity (`sameIssue`), as a map's key. */
+const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${number}`
 
 /**
  * Each issue as the newest read that lists it has it, and when; a tie keeps the read met first. Its
@@ -344,15 +346,18 @@ type Projecting = {
   readonly showing: Map<PlaceWrite, Ended>
   /**
    * The deletions of sprints on their way so far that show, each with the issues it returns to the
-   * backlog as the server will answer them: those the projection has in the sprint so far.
+   * backlog as the server will answer them, by identity (`identityOf`): those the projection has in
+   * the sprint so far.
    */
   readonly deleting: Map<SprintDelete, ReadonlyMap<string, InList>>
+  /** Each issue the reads and the writes' kept neighbours have, by key, as its identity. */
+  readonly identities: ReadonlyMap<string, IssueIdentity>
   /**
-   * How the member's write `earlier` ends for the issue `key` as the projection has it so far: as it
-   * did once it ended, and for one still on its way, saved as it shows, or unknown when it does not
+   * How the member's write `earlier` ends for `issue` as the projection has it so far: as it did
+   * once it ended, and for one still on its way, saved as it shows, or unknown when it does not
    * show: a read may have it saved already, or the server refuses it.
    */
-  readonly endsAs: (earlier: PlaceWrite | SprintDelete, key: string) => Ended
+  readonly endsAs: (earlier: PlaceWrite | SprintDelete, issue: IssueIdentity) => Ended
   /** The lists each placement so far names (`placedFrom`). */
   readonly named: Map<PlaceWrite, ReadonlyArray<InList>>
 }
@@ -539,7 +544,11 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
     madeOn === undefined
       ? undefined
       : resolvePlace(madeOn, write.placement, (key) => neighbourOf(projecting, key))
-  const item = madeOn?.items.find((each) => each.key === write.placement.key)
+  // The issue the member placed, which the key may no longer name, as once another repository took
+  // the name of its own: the server refuses that placement (`issue_replaced`).
+  const item = madeOn?.items.find(
+    (each) => each.key === write.placement.key && sameIssue(each, write.shown),
+  )
   if (place === undefined || item === undefined || item.state === "closed") return
   const from = planList(item.plan)
   const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
@@ -576,7 +585,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
 const projectPoints = (projecting: Projecting, write: PointsWrite) => {
   const { plans, cards } = projecting
   const card = cards.get(write.key)
-  if (card === undefined) return
+  if (card === undefined || !sameIssue(card, write)) return
   const plan = plans.get(card.key) ?? null
   if (plan === null && write.points === null) return
   const rank = projectedRank(plans, card.key, NOWHERE)
@@ -678,7 +687,8 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   for (const [key, itemPlan] of plans) {
     if (itemPlan?.sprint !== known.id) continue
     const backlog = { ...itemPlan, ...listMoved(itemPlan, null) }
-    returns.set(key, planList(backlog))
+    const issue = projecting.identities.get(key)
+    if (issue !== undefined) returns.set(identityOf(issue), planList(backlog))
     const card = cards.get(key)
     plans.set(key, backlog)
     if (card === undefined) continue
@@ -809,11 +819,14 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     placedBy: new Map(),
     showing,
     deleting,
-    endsAs: (earlier, key) => {
-      if (!onTheirWay.has(earlier)) return ended(earlier, key)
+    identities: new Map([...keptRead, ...newest].map(([key, { data }]) => [key, data] as const)),
+    endsAs: (earlier, issue) => {
+      if (!onTheirWay.has(earlier)) return ended(earlier, issue)
       if (earlier._tag === "Place") return showing.get(earlier) ?? { _tag: "unknown" }
       const returns = deleting.get(earlier)
-      return returns === undefined ? { _tag: "unknown" } : { _tag: "saved", list: returns.get(key) }
+      return returns === undefined
+        ? { _tag: "unknown" }
+        : { _tag: "saved", list: returns.get(identityOf(issue)) }
     },
     named: new Map(),
   }

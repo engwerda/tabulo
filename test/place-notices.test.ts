@@ -20,6 +20,7 @@ import {
 } from "../src/client/plan/place-notices.ts"
 import {
   type InList,
+  type KnownIssue,
   MAX_FROM_LISTS,
   type PlanItem,
   planList,
@@ -32,6 +33,8 @@ import { stay } from "./plan-session.ts"
 
 /** The issue the member places throughout. */
 const KEY = "acme/api#2"
+/** The issue `KEY` names, by its identity, as `endedAs` asks of it. */
+const ISSUE = { repoId: testRepoId("api"), number: 2 }
 
 const SPRINTS = [1, 2, 3].map(
   (id): Sprint => ({
@@ -52,7 +55,7 @@ const SPRINTS = [1, 2, 3].map(
 const shownIn = (
   list: number | null | "new",
   listChanges = list === null || list === "new" ? 0 : 1,
-): PlanItem => ({
+): KnownIssue<PlanItem> => ({
   key: "acme/api#2",
   repo: "api",
   repoId: testRepoId("api"),
@@ -157,9 +160,13 @@ describe("madePlacement", () => {
     const first = placing(null, 1)
     const other: PlaceWrite = {
       ...placing(null, 3),
+      shown: { ...shownIn(null), key: "acme/api#7", number: 7 },
       placement: { key: "acme/api#7", toSprint: 3, target: { _tag: "End", end: "bottom" } },
     }
     expect(placing(1, 2, [first, other]).earlier).toBe(first)
+    // By the issue's identity, never by its key, which may name another issue since.
+    const replaced: PlaceWrite = { ...first, shown: { ...first.shown, repoId: testRepoId("web") } }
+    expect(placing(1, 2, [first, replaced]).earlier).toBe(first)
     // Whether or not the page showed the issue where that one put it, as once it failed.
     expect(placing(null, 2, [first]).earlier).toBe(first)
     // Only the last.
@@ -466,12 +473,12 @@ describe("placedFrom", () => {
     )
     // A gateway may answer Tabulo's own 502 after the server saved the placement. The sprint
     // someone else deleted first: this deletion returned no issue.
-    expect([ended(first, KEY), ended(second, KEY), ended(gone, KEY)]).toEqual([
+    expect([ended(first, ISSUE), ended(second, ISSUE), ended(gone, ISSUE)]).toEqual([
       UNKNOWN,
       UNKNOWN,
       NOT_SAVED,
     ])
-    expect(endedAs(queueWith([], [], [[gone, forgejo]]))(gone, KEY)).toEqual(UNKNOWN)
+    expect(endedAs(queueWith([], [], [[gone, forgejo]]))(gone, ISSUE)).toEqual(UNKNOWN)
     const returned: SprintDeleted = {
       returned: [
         {
@@ -482,26 +489,36 @@ describe("placedFrom", () => {
         },
       ],
     }
-    expect(endedAs(queueWith([], [[first, stay(1, 1)]], [[gone, returned]]))(first, KEY)).toEqual(
+    expect(endedAs(queueWith([], [[first, stay(1, 1)]], [[gone, returned]]))(first, ISSUE)).toEqual(
       savedAt(1, 1),
     )
+    // The answer names an issue by its identity, whatever its repository's name: another issue
+    // under the key is not it.
+    const entry = returned.returned[0] as SprintDeleted["returned"][number]
+    const renamed = { returned: [{ ...entry, key: "acme/legacy#2" }] }
+    expect(endedAs(queueWith([], [], [[gone, renamed]]))(gone, ISSUE)).toEqual(deletedAt(2))
+    const other = { returned: [{ ...entry, repoId: entry.repoId + 1 }] }
+    expect(endedAs(queueWith([], [], [[gone, other]]))(gone, ISSUE)).toEqual(NOT_RETURNED)
     // A saved deletion moved only the issues its answer names.
     const saved = endedAs(queueWith([], [], [[gone, returned]]))
-    expect([saved(gone, KEY), saved(gone, "acme/api#7")]).toEqual([deletedAt(2), NOT_RETURNED])
-    expect(endedAs(queueWith([], [], [[gone, planChanged]]))(gone, KEY)).toEqual(NOT_SAVED)
-    expect(endedAs(queueWith([], [], [[gone, gateway]]))(gone, KEY)).toEqual(UNKNOWN)
+    expect([saved(gone, ISSUE), saved(gone, { ...ISSUE, number: 7 })]).toEqual([
+      deletedAt(2),
+      NOT_RETURNED,
+    ])
+    expect(endedAs(queueWith([], [], [[gone, planChanged]]))(gone, ISSUE)).toEqual(NOT_SAVED)
+    expect(endedAs(queueWith([], [], [[gone, gateway]]))(gone, ISSUE)).toEqual(UNKNOWN)
     // A placement the server refused, whatever for, changed nothing.
-    expect(endedAs(queueWith([[first, planChanged]]))(first, KEY)).toEqual(NOT_SAVED)
+    expect(endedAs(queueWith([[first, planChanged]]))(first, ISSUE)).toEqual(NOT_SAVED)
     // A gateway's 502 may carry any code, and may follow a saved deletion.
     const gatewayCoded = new RequestFailed("Bad gateway", 502, "sprint_not_found")
-    expect(endedAs(queueWith([], [], [[gone, gatewayCoded]]))(gone, KEY)).toEqual(UNKNOWN)
+    expect(endedAs(queueWith([], [], [[gone, gatewayCoded]]))(gone, ISSUE)).toEqual(UNKNOWN)
     const forbidden = new RequestFailed("Forbidden", 403, "sprint_not_found")
-    expect(endedAs(queueWith([], [], [[gone, forbidden]]))(gone, KEY)).toEqual(NOT_SAVED)
+    expect(endedAs(queueWith([], [], [[gone, forbidden]]))(gone, ISSUE)).toEqual(NOT_SAVED)
     expect(
-      endedAs(queueWith([[first, new NeighbourNotSaved(second, "failed")]]))(first, KEY),
+      endedAs(queueWith([[first, new NeighbourNotSaved(second, "failed")]]))(first, ISSUE),
     ).toEqual(NOT_SAVED)
     // A write the client keeps no end of may have been saved.
-    expect([endedAs(queueWith())(first, KEY), endedAs(queueWith())(gone, KEY)]).toEqual([
+    expect([endedAs(queueWith())(first, ISSUE), endedAs(queueWith())(gone, ISSUE)]).toEqual([
       UNKNOWN,
       UNKNOWN,
     ])
