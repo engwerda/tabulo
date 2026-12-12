@@ -488,6 +488,21 @@ describe("a failed estimate", () => {
   })
 })
 
+/**
+ * Requests through `through` answer 503, as an unavailable gateway, while their path starts with
+ * one of `failing`, which a test fills and empties.
+ */
+const unavailable = () => {
+  const failing = new Set<string>()
+  const through =
+    (call: Call): Call =>
+    (path, init) =>
+      [...failing].some((start) => path.startsWith(start))
+        ? Promise.resolve(Response.json({ error: "unavailable" }, { status: 503 }))
+        : call(path, init)
+  return { failing, through }
+}
+
 describe("the notice and news of an estimate whose answer was lost", () => {
   it("raises no notice when the plan's read after it, before the notice, shows its points", async () => {
     const client = await session([1])
@@ -501,36 +516,38 @@ describe("the notice and news of an estimate whose answer was lost", () => {
     expect(estimateSaid(news, 3)).toBe("3 points saved")
   })
 
-  it("keeps the notice when the read after it shows the points the member saw, from before it", async () => {
-    const client = await session([1])
-    const first = client.estimate("default", "acme/api#1", 3)
+  it("keeps the notice when the newest plan the page has is from before it, with its points", async () => {
+    const { failing, through } = unavailable()
+    const client = await session([1], through)
+    const three = client.estimate("default", "acme/api#1", 3)
     await client.step()
-    expect(client.estimateNews().get(identityKey("acme", first))?.outcome).toBe("saved")
-    // The member sets 3 points again, which a gateway answers before the server.
+    expect(client.estimateNews().get(identityKey("acme", three))?.outcome).toBe("saved")
+    // The member sets 5 points, then 3 again while the 5 is on its way. The server saves the 5,
+    // whose answer is lost, and a gateway answers the 3 before the server; the reads after both
+    // fail, so the newest plan the page has is still the one of 3 points from before them.
+    client.estimate("default", "acme/api#1", 5)
     const write = client.estimate("default", "acme/api#1", 3)
+    failing.add("/api/plan?").add("/api/board?")
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
     expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
 
-    expect(pointsOf(client.views().plans.get("default"))).toMatchObject({ "api#1": 3 })
+    expect(client.estimateNotice(write)).toBe("unknown")
+    failing.clear()
+    expect(pointsOf(await client.readPlan("default"))).toMatchObject({ "api#1": 5 })
     expect(client.estimateNotice(write)).toBe("unknown")
   })
 
   it("closes the notice once a later read of the plan shows its points, and says it was saved", async () => {
-    // The plan's read after the lost answer fails, so the notice goes up.
-    let planReads: "fail" | "answer" = "answer"
-    const failing =
-      (call: Call): Call =>
-      (path, init) =>
-        planReads === "fail" && path.startsWith("/api/plan?")
-          ? Promise.resolve(Response.json({ error: "unavailable" }, { status: 503 }))
-          : call(path, init)
-    const client = await session([1], failing)
+    // The reads after the lost answer fail, so the notice goes up.
+    const { failing, through } = unavailable()
+    const client = await session([1], through)
     const write = client.estimate("default", "acme/api#1", 3)
-    planReads = "fail"
+    failing.add("/api/plan?").add("/api/board?")
     expect(await client.lose()).toMatchObject({ status: "rejected" })
     expect(client.lostAnswers.at(-1)?.status).toBe(200)
     expect(client.estimateNotice(write)).toBe("unknown")
     expect(client.estimateNews().get(identityKey("acme", write))?.outcome).toBe("unknown")
-    planReads = "answer"
+    failing.clear()
 
     await client.readPlan("default")
 

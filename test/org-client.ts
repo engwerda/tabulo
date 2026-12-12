@@ -54,6 +54,7 @@ import {
   type ShownCard,
 } from "../src/client/board/board-view.ts"
 import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
+import { identityOf } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type CreateWrite,
@@ -449,8 +450,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       estimateNews.saved(write, pendingWrites(queryClient, org))
     },
     onError: (error: Error, write: PointsWrite) => {
-      const reads = [...orgReads(queryClient, org).plans.values()].map(({ data }) => data)
-      const outcome = estimateNews.failed(write, error, pendingWrites(queryClient, org), reads)
+      const newest = orgReads(queryClient, org).known.get(identityOf(write))
+      const outcome = estimateNews.failed(write, error, pendingWrites(queryClient, org), newest)
       if (outcome !== undefined) estimateNews.shown(write, outcome)
     },
   }

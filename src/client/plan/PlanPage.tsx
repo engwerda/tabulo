@@ -37,6 +37,7 @@ import {
   useOnline,
 } from "../board/page-parts.tsx"
 import { placementOutcome, retryWithheld } from "../board/placement-outcome.ts"
+import { identityOf } from "../board/projection.ts"
 import { useOrgViews } from "../board/use-org-views.ts"
 import {
   type IssuePlacement,
@@ -381,9 +382,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // another member's estimate since, so the plan reads itself again and shows the issue's points.
     onError: (error, write) => {
       // A later estimate of the same issue decides its points, and tells how that went.
-      // The plans read themselves again before the write ended, and may show it saved.
-      const reads = [...orgReads(queryClient, org).plans.values()].map(({ data }) => data)
-      const outcome = estimates.failed(write, error, pendingWrites(queryClient, org), reads)
+      // The boards and plans read themselves again before the write ended, and may show it saved.
+      const newest = orgReads(queryClient, org).known.get(identityOf(write))
+      const outcome = estimates.failed(write, error, pendingWrites(queryClient, org), newest)
       if (outcome === undefined) return
       const unknown = outcome === "unknown"
       const name = <IssueRef repo={write.repo} number={write.number} />

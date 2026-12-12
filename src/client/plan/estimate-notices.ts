@@ -1,6 +1,5 @@
-import { type IdentityKey, identityKey, sameIssue } from "../../shared/api.ts"
+import { type CardPlan, type IdentityKey, identityKey } from "../../shared/api.ts"
 import { failedRequestAs } from "../api.ts"
-import { isAnswered } from "../board/board-view.ts"
 import { estimatedAgain, type OrgWrite, type PointsWrite } from "../board/writes.ts"
 import { type EstimateNews, type EstimateOutcome, newsAsRead, type ShownPlan } from "./plan-view.ts"
 
@@ -13,19 +12,13 @@ type Told = Estimated & Pick<PointsWrite, "points">
 const keyOf = (write: Estimated) => identityKey(write.org, write)
 
 /**
- * Whether `read`, a read of a plan, shows `write`'s issue with its points, with a plan written
- * since the member saw it (`PointsWrite.revision`), so the estimate was saved, or someone else's of
- * the same points since.
+ * Whether `newest`, the newest plan the server answered of `write`'s issue, has its points and was
+ * written since the member saw the issue (`PointsWrite.revision`), so the estimate was saved, or
+ * someone else's of the same points since. A plan from before it, as a read kept from then has,
+ * shows nothing.
  */
-export const estimatedAsRead = (write: PointsWrite, read: ShownPlan) =>
-  read.items.some(
-    (item) =>
-      isAnswered(item) &&
-      sameIssue(item, write) &&
-      item.plan !== null &&
-      item.plan.points === write.points &&
-      item.plan.revision > write.revision,
-  )
+export const estimatedAsRead = (write: PointsWrite, newest: CardPlan | undefined) =>
+  newest !== undefined && newest.points === write.points && newest.revision > write.revision
 
 /**
  * The news of the member's estimates, which an issue's preview says to a screen reader
@@ -66,12 +59,12 @@ export const estimateNotices = <N>(dismiss: (notice: N) => void): EstimateNotice
       closeKey(keyOf(write))
       if (!estimatedAgain(write, pending)) tell(write, "saved")
     },
-    failed: (write, error, pending, reads) => {
+    failed: (write, error, pending, newest) => {
       if (estimatedAgain(write, pending)) return undefined
       const outcome = failedRequestAs(error) === "unknown" ? "unknown" : "failed"
-      // A plan read since it ended, as each that lists its issue reads itself again then, may show
-      // it saved.
-      if (outcome === "unknown" && reads.some((read) => estimatedAsRead(write, read))) {
+      // A read since it ended, as each that lists its issue reads itself again then, may show it
+      // saved.
+      if (outcome === "unknown" && estimatedAsRead(write, newest)) {
         tell(write, "saved")
         return undefined
       }
@@ -111,17 +104,17 @@ export type EstimateNotices<N> = {
    */
   readonly saved: (write: PointsWrite, pending: ReadonlyArray<OrgWrite>) => void
   /**
-   * `write` failed with `error` while `pending` are on their way, and `reads` are the plans as read
-   * once it ended: its news says it was not saved (`failed`), or could not be confirmed (`unknown`,
-   * `failedRequestAs`), which it answers for its notice, unless one of `reads` shows it saved
-   * (`estimatedAsRead`), as its news then says; undefined, and nothing said, when a later estimate
-   * of the issue is among them.
+   * `write` failed with `error` while `pending` are on their way, and `newest` is the newest plan
+   * of its issue the server answered once it ended (`keepNewestPlans`): its news says it was not
+   * saved (`failed`), or could not be confirmed (`unknown`, `failedRequestAs`), which it answers for
+   * its notice, unless `newest` shows it saved (`estimatedAsRead`), as its news then says;
+   * undefined, and nothing said, when a later estimate of the issue is among them.
    */
   readonly failed: (
     write: PointsWrite,
     error: Error,
     pending: ReadonlyArray<OrgWrite>,
-    reads: ReadonlyArray<ShownPlan>,
+    newest: CardPlan | undefined,
   ) => "failed" | "unknown" | undefined
   /** Shows `notice` that `write` failed, in place of the issue's notice before it. */
   readonly shown: (write: Estimated, notice: N) => void
