@@ -131,6 +131,40 @@ export type EpicFields = Pick<EpicRecord, "title" | "state">
 /** An epic at the version its writer read, which a write compares and swaps on (E4). */
 export type EpicVersion = Pick<EpicRecord, "id" | "version">
 
+/** A parsed epic as the import adds it: the issue that describes it, its title, and its state. */
+export type ImportedEpic = {
+  readonly issue: PlanIssue
+  /** A title the API's epic title rule takes, so a rename or close can send it back. */
+  readonly title: string
+  readonly state: EpicState
+  /** When the issue closed, in epoch milliseconds; null for an open epic. */
+  readonly closedAt: number | null
+}
+
+/**
+ * An issue an epic of the import lists, which it names by the issue that describes it, with the
+ * rank a plan of the issue gets when it has none yet. The import names each issue once for each
+ * epic that lists it, in its order: the issue joins only the first.
+ */
+export type ImportedIssue = {
+  readonly issue: PlanIssue
+  readonly epic: PlanIssue
+  readonly rank: string
+}
+
+/**
+ * What an import's batch did: the epics and issues it added, and the issues it left out, each
+ * once for every epic that lists it and does not hold it.
+ */
+export type ImportOutcome = {
+  readonly epics: number
+  readonly issues: number
+  /** Issues another epic holds, which they keep. */
+  readonly claimed: number
+  /** Issues that hold no epic, since the first epic that lists them holds 200. */
+  readonly full: number
+}
+
 /** Where a placement puts the issue: a planned or active sprint, or null for the backlog. */
 export type Placement = {
   readonly to: SprintId | null
@@ -396,6 +430,70 @@ WHERE org = ?1
                             WHERE org = ?1 AND epic_id = ?2)
   AND EXISTS (SELECT 1 FROM epics WHERE org = ?1 AND id = ?2 AND version = ?5);`,
   "epic-delete-2": `DELETE FROM epics WHERE org = ?1 AND id = ?2 AND version = ?5;`,
+  "epic-import-1": `INSERT INTO epics (org, title, state, closed_at, issue_repo_id, issue_number, version,
+  updated_at, updated_by)
+SELECT ?1, json_extract(want.value, '$[2]'), json_extract(want.value, '$[3]'),
+  json_extract(want.value, '$[4]'), json_extract(want.value, '$[0]'),
+  json_extract(want.value, '$[1]'), 1, ?3, ?4
+FROM json_each(?2) AS want
+WHERE NOT EXISTS (SELECT 1 FROM epics
+                  WHERE org = ?1 AND issue_repo_id = json_extract(want.value, '$[0]')
+                    AND issue_number = json_extract(want.value, '$[1]'))
+  AND (SELECT count(*) FROM epics WHERE org = ?1 AND state = 'open')
+    + (SELECT count(*) FROM json_each(?5) AS fresh
+       WHERE json_extract(fresh.value, '$[2]') = 1
+         AND NOT EXISTS (SELECT 1 FROM epics
+                         WHERE org = ?1 AND issue_repo_id = json_extract(fresh.value, '$[0]')
+                           AND issue_number = json_extract(fresh.value, '$[1]'))) <= 100
+RETURNING id;`,
+  "epic-import-2": `WITH named AS MATERIALIZED (
+  SELECT part.key AS at, part.value AS issues, epics.id AS epic_id,
+    (SELECT count(*) FROM issue_plans WHERE org = ?1 AND epic_id = epics.id) AS held
+  FROM json_each(?5) AS part
+  CROSS JOIN epics ON epics.org = ?1
+    AND epics.issue_repo_id = json_extract(part.value, '$[0]')
+    AND epics.issue_number = json_extract(part.value, '$[1]')
+)
+INSERT INTO issue_plans (org, repo_id, number, rank, points, sprint_id, epic_id, updated_at,
+  updated_by)
+SELECT ?1, joining.repo_id, joining.number, joining.rank, NULL, NULL, joining.epic_id, ?3, ?4
+FROM (SELECT json_extract(member.value, '$[0]') AS repo_id,
+        json_extract(member.value, '$[1]') AS number,
+        json_extract(member.value, '$[2]') AS rank, named.epic_id,
+        plan.epic_id IS NULL AS joins,
+        named.held + sum(plan.epic_id IS NULL)
+          OVER (PARTITION BY named.epic_id ORDER BY named.at, member.key) AS count
+      FROM named
+      CROSS JOIN json_each(named.issues, '$[2]') AS member
+      LEFT JOIN issue_plans AS plan ON plan.org = ?1
+        AND plan.repo_id = json_extract(member.value, '$[0]')
+        AND plan.number = json_extract(member.value, '$[1]')) AS joining
+WHERE joining.joins AND joining.count <= 200
+  AND NOT EXISTS (SELECT 1 FROM json_each(?2) AS want
+                  WHERE NOT EXISTS (SELECT 1 FROM epics
+                                    WHERE org = ?1
+                                      AND issue_repo_id = json_extract(want.value, '$[0]')
+                                      AND issue_number = json_extract(want.value, '$[1]')))
+ON CONFLICT (org, repo_id, number) DO UPDATE SET epic_id = excluded.epic_id,
+  revision = issue_plans.revision + 1,
+  updated_at = excluded.updated_at, updated_by = excluded.updated_by
+WHERE issue_plans.epic_id IS NULL
+RETURNING repo_id, number;`,
+  "epic-import-3": `SELECT count(*) FILTER (WHERE plan.epic_id <> epics.id) AS claimed,
+  count(*) FILTER (WHERE plan.epic_id IS NULL) AS full
+FROM json_each(?2) AS part
+CROSS JOIN epics ON epics.org = ?1
+  AND epics.issue_repo_id = json_extract(part.value, '$[0]')
+  AND epics.issue_number = json_extract(part.value, '$[1]')
+CROSS JOIN json_each(part.value, '$[2]') AS member
+LEFT JOIN issue_plans AS plan ON plan.org = ?1
+  AND plan.repo_id = json_extract(member.value, '$[0]')
+  AND plan.number = json_extract(member.value, '$[1]');`,
+  "epic-import-preview": `SELECT want.key AS at, (SELECT count(*) FROM epics WHERE org = ?1 AND state = 'open') AS open
+FROM json_each(?2) AS want
+WHERE NOT EXISTS (SELECT 1 FROM epics
+                  WHERE org = ?1 AND issue_repo_id = json_extract(want.value, '$[0]')
+                    AND issue_number = json_extract(want.value, '$[1]'));`,
 } as const
 
 // D1 binds at most 100 parameters, and read-plans binds the organization and the repository.
@@ -646,6 +744,29 @@ export class PlanStore extends Context.Service<
       issue: PlanIssue,
       updatedBy: string,
     ) => Effect.Effect<StoredPlan | null>
+    /**
+     * The parsed epics that no epic describes, which an import adds now, in their order
+     * (epic-import-preview.sql). PlanLimitReached when their open ones would pass 100 (E2).
+     */
+    readonly newEpics: <E extends ImportedEpic>(
+      org: string,
+      epics: ReadonlyArray<E>,
+    ) => Effect.Effect<ReadonlyArray<E>, PlanLimitReached>
+    /**
+     * One batch: epic-import-1.sql adds the parsed epics that no epic describes, all or none (E2,
+     * E6); epic-import-2.sql adds each issue, in order, to the first epic that lists it, unless it
+     * has an epic or that epic holds 200 (E6, P10); epic-import-3.sql counts, for each epic, the
+     * issues it lists that another epic holds and those that hold none; epic-import-preview.sql
+     * tells a refusal. Statements 1 to 3 run once per
+     * part of their list, so no value they bind comes near D1's 2,000,000 bytes. PlanLimitReached
+     * when the open epics would pass 100, and then the batch wrote nothing.
+     */
+    readonly importEpics: (
+      org: string,
+      epics: ReadonlyArray<ImportedEpic>,
+      issues: ReadonlyArray<ImportedIssue>,
+      updatedBy: string,
+    ) => Effect.Effect<ImportOutcome, PlanLimitReached>
   }
 >()("tabulo/PlanStore") {}
 
@@ -785,6 +906,62 @@ const EpicJoinRefusalRow = Schema.Struct({
 
 const OPEN_EPICS_FULL = `An organization can have at most ${MAX_OPEN_EPICS} open epics`
 const EPIC_FULL = `An epic holds at most ${MAX_EPIC_ISSUES} issues`
+
+const NewEpicRow = Schema.Struct({ at: Schema.Int, open: Schema.Int })
+const SkippedRow = Schema.Struct({ claimed: Schema.Int, full: Schema.Int })
+
+/** The most bytes of one part of an import's list: a quarter of the most D1 binds in one value. */
+const PART_BYTES = 500_000
+const utf8 = new TextEncoder()
+
+/** `values`, each a JSON value, as JSON arrays of at most PART_BYTES bytes each, in order. */
+const inParts = (values: ReadonlyArray<string>) => {
+  const parts: Array<string> = []
+  let part: Array<string> = []
+  let bytes = 2
+  for (const value of values) {
+    const size = utf8.encode(value).byteLength + 1
+    if (part.length > 0 && bytes + size > PART_BYTES) {
+      parts.push(`[${part.join(",")}]`)
+      part = []
+      bytes = 2
+    }
+    part.push(value)
+    bytes += size
+  }
+  return part.length === 0 ? parts : [...parts, `[${part.join(",")}]`]
+}
+
+/** Every parsed epic as the import's statements name it: its issue, and 1 when it is open. */
+const everyEpic = (epics: ReadonlyArray<ImportedEpic>) =>
+  JSON.stringify(
+    epics.map(({ issue, state }) => [issue.repoId, issue.number, state === "open" ? 1 : 0]),
+  )
+
+/** The import's issues, each run of one epic's as one value: its epic, then each as `entry`. */
+const byEpic = (
+  issues: ReadonlyArray<ImportedIssue>,
+  entry: (issue: ImportedIssue) => ReadonlyArray<unknown>,
+) => {
+  const runs: Array<{ readonly epic: PlanIssue; readonly issues: Array<unknown> }> = []
+  for (const imported of issues) {
+    const run = runs.at(-1)
+    if (run !== undefined && planKey(run.epic) === planKey(imported.epic)) {
+      run.issues.push(entry(imported))
+    } else runs.push({ epic: imported.epic, issues: [entry(imported)] })
+  }
+  return runs.map(({ epic, issues }) => JSON.stringify([epic.repoId, epic.number, issues]))
+}
+
+/** The first of each issue's entries: the epic it joins. */
+const joining = (issues: ReadonlyArray<ImportedIssue>) => {
+  const seen = new Set<string>()
+  return issues.filter(({ issue }) => {
+    const first = !seen.has(planKey(issue))
+    seen.add(planKey(issue))
+    return first
+  })
+}
 
 /** An issue a write of its sprint moved, as its RETURNING row names it with its plan. */
 const toReturnedIssue = (row: unknown): ReturnedIssue => {
@@ -1257,6 +1434,64 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
             .first(),
         )
         return row === null ? null : toStoredPlan(row)
+      }),
+
+    newEpics: (org, epics) =>
+      Effect.gen(function* () {
+        if (epics.length === 0) return []
+        const { results } = yield* query(() =>
+          db.prepare(PLAN_SQL["epic-import-preview"]).bind(org, everyEpic(epics)).all(),
+        )
+        const rows = decode(NewEpicRow, results)
+        const fresh = rows.flatMap(({ at }) => epics[at] ?? [])
+        const open = (rows[0]?.open ?? 0) + fresh.filter(({ state }) => state === "open").length
+        return open > MAX_OPEN_EPICS
+          ? yield* new PlanLimitReached({ message: OPEN_EPICS_FULL })
+          : fresh
+      }),
+
+    importEpics: (org, epics, issues, updatedBy) =>
+      Effect.gen(function* () {
+        if (epics.length === 0) return { epics: 0, issues: 0, claimed: 0, full: 0 }
+        const now = yield* Clock.currentTimeMillis
+        const every = everyEpic(epics)
+        const epicParts = inParts(
+          epics.map(({ issue, title, state, closedAt }) =>
+            JSON.stringify([issue.repoId, issue.number, title, state, closedAt]),
+          ),
+        )
+        const issueParts = inParts(
+          byEpic(joining(issues), ({ issue, rank }) => [issue.repoId, issue.number, rank]),
+        )
+        const listedParts = inParts(byEpic(issues, ({ issue }) => [issue.repoId, issue.number]))
+        const results = yield* query(() =>
+          db.batch([
+            ...epicParts.map((part) =>
+              db.prepare(PLAN_SQL["epic-import-1"]).bind(org, part, now, updatedBy, every),
+            ),
+            ...issueParts.map((part) =>
+              db.prepare(PLAN_SQL["epic-import-2"]).bind(org, every, now, updatedBy, part),
+            ),
+            ...listedParts.map((part) => db.prepare(PLAN_SQL["epic-import-3"]).bind(org, part)),
+            db.prepare(PLAN_SQL["epic-import-preview"]).bind(org, every),
+          ]),
+        )
+        const rowsOf = (from: number, count: number) =>
+          results.slice(from, from + count).flatMap(({ results }) => results)
+        const added = rowsOf(0, epicParts.length)
+        const joined = rowsOf(epicParts.length, issueParts.length)
+        const counted = epicParts.length + issueParts.length
+        const skipped = decode(SkippedRow, rowsOf(counted, listedParts.length))
+        // Statement 1 adds every parsed epic or none, so one still missing tells its refusal.
+        if (rowsOf(counted + listedParts.length, 1).length > 0) {
+          return yield* new PlanLimitReached({ message: OPEN_EPICS_FULL })
+        }
+        return {
+          epics: added.length,
+          issues: joined.length,
+          claimed: skipped.reduce((total, { claimed }) => total + claimed, 0),
+          full: skipped.reduce((total, { full }) => total + full, 0),
+        }
       }),
   }
 }

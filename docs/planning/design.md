@@ -241,8 +241,8 @@ does not list `repo`."
 > | `POST /api/sprints/start` | Starts a planned sprint and answers with `{ sprint }`. |
 > | `POST /api/sprints/close` | Closes the active sprint and answers with `{ sprint, rolledOver, kept }`. |
 > | `POST /api/sprints/delete` | Deletes a sprint and answers with `{}`. |
-> | `POST /api/plan/place` | Puts an issue in the backlog or a sprint, at a place in the order, and answers with `{ key, plan }`. |
-> | `POST /api/plan/points` | Sets or clears an issue's estimate and answers with `{ key, plan }`. |
+> | `POST /api/plan/place` | Puts an issue in the backlog or a sprint, at a place in the order, and answers with `{ key, repoId, number, plan }`. |
+> | `POST /api/plan/points` | Sets or clears an issue's estimate and answers with `{ key, repoId, number, plan }`. |
 >
 > A sprint in an answer is `{ id, board, name, startsOn, endsOn, state, version, done }`, where
 > `done` is `{ issues, points }` for a closed sprint and null otherwise. A plan is
@@ -312,11 +312,11 @@ does not list `repo`."
 >    the **Order** rule gives. An end of an empty list keeps the issue's rank, or ranks it after
 >    every other when it had no plan.
 >
-> `POST /api/plan/points` takes `{ org, repo, number, points }`, a whole number from 0 to 100, or
-> null to clear the estimate. Clearing the estimate of an issue without a plan changes nothing
-> and answers `plan: null`, so the issue stays New. It answers as `POST /api/plan/place` does to
-> an invalid key, a pull request, a non-member, an archived repository, and an issue the user
-> cannot read.
+> `POST /api/plan/points` takes `{ org, repo, number, repoId, points }`, where `points` is a whole
+> number from 0 to 100, or null to clear the estimate. Clearing the estimate of an issue without a
+> plan changes nothing and answers `plan: null`, so the issue stays New. It answers as
+> `POST /api/plan/place` does to an invalid key, a pull request, a non-member, an archived
+> repository, and an issue the user cannot read.
 
 ### 1.9 Epics section (replaces the whole current section)
 
@@ -391,22 +391,57 @@ does not list `repo`."
 > `{ org, repos, dryRun }`, 1 to 20 repository names, and runs that detector once as the user, a
 > member, over those repositories. The rules below say what the detector finds.
 >
-> - With `dryRun: true` it writes nothing and answers `{ preview }`: each epic it would add as
->   `{ title, private }`, where `private` says that the epic's issue is in a private repository.
->   The import copies each title into Tabulo, where everyone who can see the organization reads
->   it, so the page shows the preview and says so before the member imports.
+> - With `dryRun: true` it writes nothing and answers `{ preview, unread }`: each epic it would
+>   add as `{ title, private }`, where `private` says that the epic's issue is in a private
+>   repository, and how many children it would skip unread. The import copies each title into
+>   Tabulo, where everyone who can see the organization reads it, so the page shows the preview
+>   and says so before the member imports.
+> - A requested repository that does not exist, that the user cannot read, or that moved to
+>   another organization answers 400 `repos_unavailable`, naming it as the member sent it: a
+>   retry cannot change that, and a moved repository's short references would name issues of the
+>   wrong organization. Every answer of a requested repository must name the organization: the
+>   repository, each page of its listings, and its read after the detector (below). The 400 comes
+>   before any 503 of the same import, by the answers the import holds: a listing whose later page
+>   fails drops its earlier pages, so a move that only they showed answers 503, and the next run
+>   400. Nothing is written.
 > - Each epic it finds, open or closed within `BOARD_DONE_DAYS`, becomes an epic with the issue's
 >   title, state, and closing time, describing that issue. An epic that already describes the
 >   issue is kept, so the import can run again, for example over other repositories.
+> - An epic takes the issue's title as the epic title rule takes it. Otherwise the title loses
+>   its NUL characters, has each lone surrogate replaced by U+FFFD, is trimmed, and keeps its
+>   first 255 characters, trimmed again; a title left empty becomes the issue's
+>   `owner/repo#number`. The dry run shows the title the import stores.
 > - Each child issue joins the epic. A child that several epics list joins the open one that was
->   updated last. A child that already has an epic keeps it, and a child a member removed from an
->   imported epic joins it again when the import runs again. Pull requests leave their epics, and
->   children the user cannot read are skipped.
-> - It writes nothing when the new open epics would pass 100, and adds no child to an epic that
->   would pass 200.
+>   updated last, and only that one. A child that already has an epic keeps it, and a child a
+>   member removed from an imported epic joins it again when the import runs again. A child in
+>   another organization's repository, whether the epic names it there, its repository moved
+>   there, or it names the epic from there, joins the importing organization's plan by its
+>   repository's id; the importing organization's boards do not show it. Pull requests leave
+>   their epics, and children the user cannot read are skipped as unavailable. A new plan goes to
+>   the end of the backlog.
+> - The detector looks up at most 200 children that no listing or timeline holds, such as issues
+>   closed before `BOARD_DONE_DAYS`. The import looks up the rest itself, from the pages left of
+>   the request's 800, and skips the children no page is left for as unread. A reference no issue
+>   can have, such as `#12345678901`, is unavailable. The import spends no lookup or page on it,
+>   though among the detector's 200 the detector still looks it up once.
+> - It names each epic and child by the repository Forgejo answered it with, so a child named by
+>   its repository's old name joins the issue it names now. Every repository path it reads by,
+>   ignoring case, must name one repository in all its answers: each requested repository's
+>   listings, each epic's timeline and its referrers, and each child it looks up. A timeline does
+>   not say which repository answered it, so the import reads each epic's repository once more
+>   after the detector, outside the 800 pages, as each repository's own read is. When a path
+>   names two repositories, a name passed to another repository while the import read, and it
+>   writes nothing and answers 503 `import_incomplete`. A name that leaves its repository and
+>   returns to it between two of those reads looks to the import like a name that never moved,
+>   since Forgejo reads a timeline only by name. The import then takes the other repository's
+>   timeline for the epic's. It answers 503 `import_incomplete` too when a read fails, or a
+>   listing or timeline is cut short.
+> - It writes nothing when the new open epics would pass 100, and adds children to an epic, in
+>   the order above, only until it holds 200.
 > - The answer is `{ epics, issues, skipped }`: the epics and issues it added, and the children it
->   skipped as `{ pulls, unavailable, claimed, full }`, where `full` counts the children beyond an
->   epic's 200.
+>   skipped as `{ pulls, unavailable, unread, claimed, full }`. `claimed` counts children another
+>   epic holds, and `full` children that hold no epic because the epic they join holds 200. A
+>   child counts once for each epic that lists it and does not hold it.
 >
 > (The current **Children**, **Listed children**, **References**, **Linked children**, and the
 > detector's **Reads** and **Page budget** bullets move here unchanged.)
@@ -488,7 +523,7 @@ Each row names what enforces it; the ids match the check names that `sql/run-che
 | P7 | An issue joins only a planned or active sprint of its organization. | `plan-place.sql` and `plan-create.sql`: `EXISTS (... state <> 'closed')` |
 | P8 | A sprint holds at most 200 issues. | `plan-place.sql` and `plan-create.sql` count; `sprint-close-1.sql` count of the target plus the sprint's issues outside `?4` |
 | P9 | An issue joins only an open epic of its organization. | `plan-epic.sql`: `EXISTS (... state = 'open')`; `plan-epic-refusal.sql` in the same batch tells a gone, closed, or full epic apart |
-| P10 | An epic holds at most 200 issues. | `plan-epic.sql` count of the epic's other issues; `epic-import-2.sql` per-epic count |
+| P10 | An epic holds at most 200 issues. | `plan-epic.sql` count of the epic's other issues; `epic-import-2.sql` counts each epic's issues once, then each child it adds, in order, across parts |
 | L | Every change of an issue's list adds one to its `list_changes`, and nothing else changes it; no statement deletes a plan. | `plan-place.sql`, `sprint-delete-1.sql`, `sprint-close-1.sql`, `sprint-close-3.sql` add one where `sprint_id` changes; no `DELETE FROM issue_plans` |
 | P11 | Clearing an estimate or an epic gives an issue without a plan none; it stays New. | `plan-points.sql`: insert only when the points are not NULL; `plan-points-clear.sql`: an `UPDATE`, which inserts nothing; `plan-epic-clear.sql`: an `UPDATE`, which inserts nothing |
 | P12 | A new issue's first plan does not replace a plan saved for it meanwhile. | `plan-create.sql`: `ON CONFLICT ... DO NOTHING` |
@@ -506,11 +541,11 @@ Each row names what enforces it; the ids match the check names that `sql/run-che
 | S12 | No issue names a closed sprint: the batch that closes a sprint returns the issues it kept to the backlog after freezing their totals. | `sprint-close-3.sql`, guarded on the sprint being closed at version `?7 + 1`; P7 keeps issues out afterwards |
 | S13 | A deleted board's closed sprints are deleted after it; the default board's never are. | `board-delete-sprints.sql`: `state = 'closed'`, `NOT EXISTS` in `boards`, `?2 <> 'default'` |
 | E1 | An epic's title has 1 to 255 characters, `closed_at` is set exactly when closed, and a link has both parts. | `CHECK`s on `epics` |
-| E2 | An organization has at most 100 open epics. | Counts in `epic-create.sql`, `epic-update.sql` (reopen), `epic-import-1.sql` (all or none) |
+| E2 | An organization has at most 100 open epics. | Counts in `epic-create.sql`, `epic-update.sql` (reopen), `epic-import-1.sql` (all or none, across parts, by every parsed epic in `?5`; `epic-import-2.sql` adds no child unless every parsed epic exists, and `epic-import-preview.sql` tells the refusal) |
 | E3 | An issue describes at most one epic of an organization. | `epics_by_issue` partial unique index; `NOT EXISTS` in `epic-import-1.sql`, the only statement that sets a link |
 | E4 | Epic writes compare and swap on the version. | `WHERE version = ?` in `epic-rename.sql`, `epic-update.sql`, and `epic-delete-1/2.sql`; `epic-refusal.sql` in the same batch tells a gone epic, another version, and a reopening past 100 apart |
 | E5 | An epic is deleted only together with clearing its issues. | `NO ACTION` foreign key; `epic-delete-1/2.sql` in one batch |
-| E6 | The import can rerun: it adds only epics no epic describes yet, and an issue keeps an epic it has. | `epic-import-1.sql` `NOT EXISTS`; `epic-import-2.sql` `DO UPDATE ... WHERE epic_id IS NULL` |
+| E6 | The import can rerun: it adds only epics no epic describes yet, and an issue keeps an epic it has, its rank, sprint, estimate, and list changes. | `epic-import-1.sql` `NOT EXISTS`; `epic-import-2.sql` `DO UPDATE SET epic_id ... WHERE epic_id IS NULL`, which adds one to the revision |
 | E7 | A plan's answer carries its epic's title, so a rename adds one to the revision of each of the epic's plans and writes nothing else of them; no other epic update touches a plan. | `epic-rename.sql`, first in `updateEpic`'s batch, under `epic-update.sql`'s guards and `title <> ?3`, naming the plans through `issue_plans_by_epic` |
 
 Two SQLite facts the counts rely on, both checked: an uncorrelated subquery in an `UPDATE` is
@@ -519,10 +554,11 @@ evaluates the whole `SELECT` before it inserts. So "count plus incoming at most 
 table as it was before the statement (checks S9 and P10 in the import).
 
 Ranks are the one place that reads before it writes: the store reads the neighbouring ranks
-(`read-rank-above.sql`, `read-rank-below.sql`, `read-last-rank.sql`) and then writes. That is the
+(`read-rank-above.sql`, `read-rank-below.sql`, `read-last-rank.sql`) and then writes, and the
+import reads the last rank once for all its new plans. That is the
 rule card order has always had. A rank ends in a suffix that encodes the issue's repository id
-and number (`rankSuffix`), which no other issue's suffix ends, so two placements at once store
-different ranks. Equal ranks can still exist; the key orders
+and number (`rankSuffix`), which no other issue's suffix ends, so two placements, or two imports, at once
+store different ranks. Equal ranks can still exist; the key orders
 them the same way for everyone, and a placement that would need a rank between two equal ranks
 answers 409 `plan_changed`. Order is not an invariant; nothing else reads first.
 
@@ -542,7 +578,7 @@ organization to an index that then needs a lookup. So `points` is the last colum
 and epic indexes, and the delete and close statements name issues by key, which keeps every read
 on an index. It also fails when `issue_plans` is read through an index that does not cover the
 read, on a parse error or an `Error:` line, and when fewer results are recorded than there are
-checks, and it exits 1 on any failure. The run reports 117 checks, 0 failed.
+checks, and it exits 1 on any failure. The run reports 170 checks, 0 failed.
 
 Replacing guards with wrong versions makes checks fail and the script exit 1, so the checks bite:
 22 of 23 mutations did (a missing rollover, version, or state guard in the close, a delete
@@ -564,7 +600,7 @@ statements against the test D1 in workerd, so the constraints are proven on D1 a
 | `src/worker/plan.ts` (new) | `loadPlan`, `placeIssue`, `setPoints`, and (#26) `setEpic`. `planTarget` is the one check every plan write makes before it writes. |
 | `src/worker/sprints.ts` (new) | The sprint endpoints, like `boards.ts` for boards: membership, validation, and the close flow. |
 | `src/worker/epics.ts` | #26 moves today's file to `parsed-epics.ts` and starts this one with epic CRUD; #28 adds the explicit `loadEpics`. |
-| `src/worker/epic-import.ts` (#27) | The one-time importer. #29 deletes it with `parsed-epics.ts` and `epic-links.ts`. |
+| `src/worker/epic-import.ts` (#27) | The one-time importer: it runs `loadEpics` through a Forgejo client that keeps each answer's repository id and the repository each path named, looks up the children the detector left, picks each child's epic, and writes through `PlanStore.importEpics`. #29 deletes it with `parsed-epics.ts` and `epic-links.ts`. |
 | `src/shared/card-order.ts` | Gains `rankBetween(lower, upper, suffix)` and `rankSuffix(issue)`, the rank the server stores and the client's optimistic placement shows; the client, which knows no repository ids, passes any suffix that does not end in 0. `compareCardOrder` sorts planned cards by rank and key, then cards without a plan newest first, for the board and the plan alike. |
 | `src/worker/card-ranks.ts` | #30 deletes it, and #29 drops the `card_ranks` table; `loadBoard`, `moveCard`, and `createCard` read and write the plan through `PlanStore`. |
 
@@ -750,6 +786,10 @@ export class PlanStore extends Context.Service<
     // statement or one batch with its refusal read, and openEpics. #28 adds shownEpics and
     // epicIssues. Every statement that returns a plan reads its epic's title too, and a rename
     // adds one to the revision of each of the epic's plans (E7).
+    // The import (#27, deleted by #29): newEpics, the parsed epics no epic describes
+    // (`epic-import-preview.sql`), and importEpics, one batch of `epic-import-1.sql`,
+    // `epic-import-2.sql`, and `epic-import-3.sql`, each once per part of at most 500,000 bytes of
+    // its list, then `epic-import-preview.sql`, whose rows tell that statement 1 refused (E2).
   }
 >()("tabulo/PlanStore") {}
 
@@ -772,6 +812,8 @@ In `src/worker/errors.ts`, mapped in `errorResponse` only:
 | `SprintFull { message }` | 400 `{ error: message, code: "sprint_full" }` |
 | `PlanLimitReached { message }` | 400 `{ error: message }` |
 | `BoardHasSprints` | 409 `{ error: "Close or delete this board's sprints first", code: "board_has_sprints" }` |
+| `EpicImportIncomplete { reason: "unread" \| "renamed" }` (#27) | 503 `{ error, code: "import_incomplete" }` |
+| `EpicImportReposUnavailable { org, unreadable, moved }` (#27) | 400 `{ error, code: "repos_unavailable" }`, naming the repositories as the member sent them |
 
 ### 3.5 Flows
 
@@ -917,6 +959,7 @@ numbers are inferred, not measured):
 | `POST /api/plan/place` | `plansOf(3)`, one rank seek, the upsert; for an end, also `plansOf` of the board's open issues | About 5 between issues, plus the target sprint's index entries counted by the 200 guard; an end adds one row per listed issue of the board. |
 | `POST /api/sprints/close` | `sprint`, `sprintIssues`, two batch statements | About 3 × the sprint's issues. |
 | `POST /api/epics/update`, a rename | `epic-rename`, `epic-update`, `epic-refusal`, one batch | The epic's plans through the epic index, at most 200 written: 804 rows read for 200 plans beside 2,000 others (measured). A change of state alone writes no plan. |
+| `POST /api/epics/import` (#27) | the last rank, then one batch: statements 1 to 3 per part, and the preview | Measured for the largest, 100 epics of 200 new plans: about 162,000 rows read and 80,400 written, the same beside 2,000 other plans; running it again reads about 161,000 and writes none. It runs once per set of repositories. |
 
 No read happens per issue the board does not show, and no read touches closed sprints' history:
 `sprintIssues` and `plansOf` filter by sprint id and by the issues passed in. Plans are never
@@ -965,8 +1008,11 @@ const SprintName = Schema.String.check(
   Schema.isNonEmpty(),
   Schema.isMaxLength(MAX_SPRINT_NAME),
 )
-/** What D1 stores and answers unchanged, counted in code points as `length()` counts them. */
-const EpicTitle = Schema.String.check(
+/**
+ * What D1 stores and answers unchanged, counted in code points as `length()` counts them.
+ * Exported for the importer (#27), which gives every title it stores this rule.
+ */
+export const EpicTitle = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isNonEmpty(),
   Schema.makeFilter((title: string) => !/[\0\p{Cs}]/u.test(title)),
@@ -1088,7 +1134,12 @@ export const PlaceIssueRequest = Schema.Struct({
   /** Between the issues shown around the drop, or an end of the target list (#30). */
   place: BacklogPlace,
 })
-export const SetPointsRequest = Schema.Struct({ ...IssueRef, points: Schema.NullOr(Points) })
+/** The issue, also by its repository's Forgejo id, which `readPlanIssue` checks. */
+export const SetPointsRequest = Schema.Struct({
+  ...IssueRef,
+  repoId: Schema.Int.check(Schema.isGreaterThan(0)),
+  points: Schema.NullOr(Points),
+})
 /** The issue, also by its repository's Forgejo id, which `readPlanIssue` checks (#26). */
 export const SetEpicRequest = Schema.Struct({
   ...IssueRef,
@@ -1195,16 +1246,22 @@ export const ImportEpicsRequest = Schema.Struct({
 })
 export const ImportEpicsPreview = Schema.Struct({
   preview: Schema.Array(Schema.Struct({ title: Schema.String, private: Schema.Boolean })),
+  /** Children the import would skip unread, as `skipped.unread`. */
+  unread: Schema.Number,
 })
 export const ImportEpicsResult = Schema.Struct({
   epics: Schema.Number,
   issues: Schema.Number,
+  /** Each child once for every epic that lists it and does not hold it. */
   skipped: Schema.Struct({
     pulls: Schema.Number,
+    /** Children the user cannot read, or that no issue can be. */
     unavailable: Schema.Number,
-    /** Children another epic of the import, or an explicit epic, already holds. */
+    /** Children no page was left to look up. */
+    unread: Schema.Number,
+    /** Children another epic of the import, or an explicit epic, holds. */
     claimed: Schema.Number,
-    /** Children beyond an epic's 200. */
+    /** Children that hold no epic, since the epic they join holds 200. */
     full: Schema.Number,
   }),
 })
@@ -1237,7 +1294,7 @@ the schema above (400 on failure). "Member" means `requireMember`; "visible" mea
 | `GET /api/epics/open?org=` | visible | 404 |
 | `POST /api/epics`, `/update`, `/delete` | visible, member | 400 title, 101st open, reopening past 100; 403; 404, 404 `epic_not_found`; 409 `plan_changed` |
 | `POST /api/plan/epic` | member, issue readable | 400 201st issue, pull request; 403 non-member, archived; 404 `epic_not_found`, issue; 409 `plan_changed` (closed epic), `issue_replaced`, `off_board` |
-| `POST /api/epics/import` | member | 400 repositories; 403; 404; 503 |
+| `POST /api/epics/import` | member | 400 0 or 21 repositories, 101st open epic, `repos_unavailable` (before any 503 of the answers it holds); 403; 404; 503 `import_incomplete` |
 
 A Forgejo read failure in any route answers as today (`errorResponse`), and an expired token
 refreshes and reruns the whole route; every route does its Forgejo reads before its one D1 write
@@ -1358,15 +1415,23 @@ explicit model has no UI until the Epics page switches, and the parser has no UI
    `src/worker/epics.ts` moves to `parsed-epics.ts` unchanged; `GET /api/epics` still answers
    parsed epics.
 2. **#27** adds `POST /api/epics/import`. It runs `loadEpics` from `parsed-epics.ts`
-   unchanged, as the user, over the requested repositories with the 800-page pool. Then it
-   resolves names to ids: one `orgRepos` listing maps `owner/name` to the repository id for every
-   repository of the organization the user can read; a child outside it is read with
-   `forgejo.repo` (shares the pool; a 403 or 404 makes it unavailable). It assigns each child
-   issue to one epic: with the epics ordered open first, then most recently updated, then by
-   key, the first epic that lists a child takes it. Pull request children
-   and unavailable children are skipped. Each new plan gets a rank after the organization's last,
-   in that order (`generateNKeysBetween`). One D1 batch runs `epic-import-1.sql` and
-   `epic-import-2.sql`; the counts come from their `RETURNING` and `meta.changes`.
+   unchanged, as the user, over the requested repositories with the 800-page pool, through a
+   Forgejo client that keeps, by issue address, the repository id each answer came with, and by
+   path, ignoring case, the repository each read answered for. So each epic and child is named by
+   the id of the very answer the detector built it from, never by a name resolved later, and a
+   child named by a renamed or moved repository's old name lands on its issue. A requested
+   repository Forgejo answers 403 or 404 for, or that any of its answers names another owner,
+   answers 400, before any 503. The importer looks up the children past the detector's 200
+   lookups from the pages left, then reads each epic's repository once more, outside the pool,
+   since a timeline does not say which repository answered it.
+   Two answers that give one path different ids mean a name changed hands while it read, and the
+   import writes nothing (503). It assigns each child issue to one epic: with the epics ordered
+   open first, then most recently updated, then by key, the first epic that lists a child takes
+   it, and none when that epic holds 200. Pull request children and unavailable children are
+   skipped. Each new plan gets a rank after the organization's last, in that order
+   (`generateNKeysBetween`, ending in the issue's `rankSuffix`). One D1 batch runs `epic-import-1.sql`, `epic-import-2.sql`, and
+   `epic-import-3.sql`, then `epic-import-preview.sql`; the counts come from their `RETURNING`
+   rows and statement 3's counts, which it makes from every pair of an epic and a child it lists.
 3. **#28** replaces `GET /api/epics` with the explicit read and switches the page, the
    pickers, and the chips. The Epics page shows "Import from labels" while the endpoint exists.
    The spec's Epics section is replaced, and the parser's grammar moves under "Importing parsed
@@ -1758,12 +1823,13 @@ organization. No client change yet.
 
 - **Spec:** none yet (1.10 lands with #28); the pull request carries 1.10's rules.
 - **Files:** `src/worker/epic-import.ts`, `src/worker/plan-store.ts`, `src/worker/app.ts`,
-  `src/shared/api.ts`, `test/epic-import.test.ts`, `test/fixtures.ts`.
+  `src/worker/errors.ts`, `src/shared/api.ts`, `epic-import-1.sql` to `epic-import-3.sql` and
+  `epic-import-preview.sql`, `checks.sql`, `test/epic-import.test.ts`, `test/fake-forgejo.ts`.
 - **Acceptance:**
   1. With `web#1` labeled `Type/Epic` listing `- #2` and `- api#3`, and `web#4` whose
-     description says `Part of #1`, importing `{ org, repos: ["web", "api"] }` answers
-     `{ epics: 1, issues: 3 }`; `GET /api/epics/open` lists an epic titled as `web#1`, and
-     `GET /api/plan` shows that epic on `#2`, `api#3`, and `#4`.
+     description says `Part of #1`, importing `{ org, repos: ["web", "api"], dryRun: false }`
+     answers `{ epics: 1, issues: 3 }`; `GET /api/epics/open` lists an epic titled as `web#1`,
+     and `GET /api/plan` shows that epic on `#2`, `api#3`, and `#4`.
   2. Importing again answers `{ epics: 0, issues: 0 }` and changes no plan. With `dryRun: true`
      the answer lists each epic it would add as `{ title, private }`, where `private` says the
      issue's repository is private, and nothing is written.

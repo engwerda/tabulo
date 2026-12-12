@@ -96,6 +96,7 @@ const WRITES_A_PARENT = new Set([
   "board-delete-sprints",
   "epic-create",
   "epic-delete-2",
+  "epic-import-1",
 ])
 
 /**
