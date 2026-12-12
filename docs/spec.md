@@ -366,7 +366,9 @@ the board.
   board's sprint shows that sprint, by name and board when a read names them, and only that board's
   Plan page, which the panel links to, moves it; its estimate stays the panel's to set. A card the
   member moves out of the sprint leaves the sprint's view at once, as the member's own writes show;
-  the panel stays open on it and says it is not in the sprint. A change by someone else that takes
+  the panel stays open on it and says it is not in the sprint, at every width, which screen readers
+  hear. A panel that closes puts focus on its card, or, when the board no longer shows the card, on
+  the sprint switch, or else on its column's heading. A change by someone else that takes
   a card into or out of the sprint, or starts, closes, or deletes it, waits while the member uses
   the board, as a change into or out of the filters does (**Refresh**), though no card changed;
   meanwhile the board, its header, and an open composer keep the sprint they showed. A new issue

@@ -94,7 +94,7 @@ import {
   withFilter,
   withoutFilters,
 } from "./board-view.ts"
-import { CardPanel } from "./CardPanel.tsx"
+import { CardPanel, focusCardOrBoard } from "./CardPanel.tsx"
 import { moveToast } from "./card-notices.tsx"
 import { cardPlan, readNames } from "./card-plan.ts"
 import { aboutCard, movedNotice, moveFailedNotice } from "./move-notices.ts"
@@ -773,18 +773,13 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   })
   const openPanel = (card: ShownCard) => setCardParam(cardRef(card), selectedRef !== null)
   const closePanel = () => {
-    const key = selectedCard?.key
     if (pushedFrom.current !== null && pushedFrom.current === boardAddress()) {
       window.history.back()
     } else {
       setCardParam(null, true)
     }
     pushedFrom.current = null
-    if (key !== undefined) {
-      document
-        .querySelector<HTMLElement>(`[data-card-key="${CSS.escape(key)}"] a[data-card-link]`)
-        ?.focus()
-    }
+    if (selectedCard !== undefined) focusCardOrBoard(selectedCard.key, selectedCard.column)
   }
 
   // A card in the address that the board does not have, such as a closed issue's old link.

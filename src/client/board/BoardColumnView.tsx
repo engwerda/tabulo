@@ -138,6 +138,8 @@ export const Column = ({
         <ColumnDot column={column} />
         <h2
           id={headingId}
+          data-column-key={column.key}
+          tabIndex={-1}
           className="text-sm font-semibold text-zinc-700 [writing-mode:vertical-rl] dark:text-zinc-300"
         >
           {column.title}
@@ -160,6 +162,8 @@ export const Column = ({
         <ColumnDot column={column} />
         <h2
           id={headingId}
+          data-column-key={column.key}
+          tabIndex={-1}
           className="truncate text-sm font-semibold text-zinc-800 dark:text-zinc-200"
         >
           {column.title}

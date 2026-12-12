@@ -30,6 +30,7 @@ export const BoardSprint = ({
 }) => {
   return (
     <section
+      data-board-sprint
       aria-label={`Active sprint ${sprint.name}`}
       className={`flex flex-wrap items-center gap-x-4 gap-y-2 ${className}`}
     >

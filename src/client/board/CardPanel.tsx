@@ -181,6 +181,18 @@ type CardPanelProps = {
   readonly onClose: () => void
 }
 
+/**
+ * Focuses the link of the card `key` on the board, or, once the board no longer shows the card, as
+ * one the member moved out of the sprint the board shows, the sprint switch, or else the heading
+ * of the card's `column`.
+ */
+export const focusCardOrBoard = (key: string, column: string) =>
+  (
+    document.querySelector<HTMLElement>(`[data-card-key="${CSS.escape(key)}"] a[data-card-link]`) ??
+    document.querySelector<HTMLElement>('[data-board-sprint] button[aria-pressed="true"]') ??
+    document.querySelector<HTMLElement>(`h2[data-column-key="${CSS.escape(column)}"]`)
+  )?.focus()
+
 /** The issue panel with the board's own controls: the card's column, its edits, and stepping. */
 export const CardPanel = ({
   org,
@@ -280,15 +292,19 @@ export const CardPanel = ({
       canComment={editable}
       headerControls={
         <>
-          <span className="mr-1.5 hidden text-xs text-zinc-500 tabular-nums sm:inline dark:text-zinc-400">
+          {/* Why the board does not show the card, at every width, and said as it changes. */}
+          <span aria-live="polite" className="mr-1.5 text-xs text-zinc-500 dark:text-zinc-400">
             {position.hidden === "filters"
               ? "Hidden by filters"
               : position.hidden === "sprint"
                 ? "Not in the sprint"
-                : position.count > 0 &&
-                  position.index >= 0 &&
-                  `${position.index + 1} of ${position.count}`}
+                : null}
           </span>
+          {position.hidden === null && position.count > 0 && position.index >= 0 && (
+            <span className="mr-1.5 hidden text-xs text-zinc-500 tabular-nums sm:inline dark:text-zinc-400">
+              {`${position.index + 1} of ${position.count}`}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => onStep(-1)}
@@ -551,11 +567,7 @@ export const CardPanel = ({
         </>
       }
       onCommented={() => onCommented(card.key)}
-      restoreFocus={() =>
-        document
-          .querySelector<HTMLElement>(`[data-card-key="${CSS.escape(card.key)}"] a[data-card-link]`)
-          ?.focus()
-      }
+      restoreFocus={() => focusCardOrBoard(card.key, card.column)}
       onClose={onClose}
     />
   )
