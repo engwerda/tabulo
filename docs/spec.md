@@ -347,8 +347,10 @@ the board.
   days left, with a bar of its issues on the board done, by points when they have estimates and by
   count otherwise, and a switch between "Sprint" and "All issues", which adds an address entry, so
   Back goes back to the other; Clear keeps the choice. While a repository's read failed or was cut
-  short, in the board's read or a newer read of its plan, or a column the board shows has not
-  loaded, the bar says it counts the issues the board could read, and neither the board nor a column says the sprint has no issues. Once the board read
+  short, in the board's read or a newer read of its plan, a column the board shows has not
+  loaded, or the closed listings did not reach back to the sprint's first day, or 90 days when it
+  began earlier, as after it started while the board read, the bar says it counts the issues the
+  board could read, and neither the board nor a column says the sprint has no issues. Once the board read
   them all and the sprint has no issues on it, a notice links to the Plan page and offers to show
   all issues, and an empty column says "No sprint issues". A card shows its estimate as a quiet badge. A new issue made from the board while
   it shows the sprint joins the sprint, which its composer says: it sends the sprint the board
@@ -428,7 +430,7 @@ the board.
 | `POST /api/boards` | Adds a board and answers with `{ board }`. |
 | `POST /api/boards/update` | Changes a board and answers with `{ board }`. |
 | `POST /api/boards/delete` | Deletes a board and answers with `{}`. |
-| `GET /api/board?org=&board=` | The board, `columns` (the shown columns), `allColumns` (every column in the board's order), cards, `viewerCanArrange`, `failedRepos`, `closedSince` (the start of the Done window, as an ISO time), `sprint` (the board's active sprint, or null), and `sprintSince` (since when Done shows the sprint's closed issues, as an ISO time, or null without a sprint). `board` is a board id and defaults to `default`. |
+| `GET /api/board?org=&board=` | The board, `columns` (the shown columns), `allColumns` (every column in the board's order), cards, `viewerCanArrange`, `failedRepos`, `closedSince` (the start of the Done window, as an ISO time), `sprint` (the board's active sprint, or null), `sprintSince` (since when Done shows the sprint's closed issues, as an ISO time, or null without a sprint), and `sprintLimit` (how far back a read lists a sprint's closed issues at most: 90 days before it, as an ISO time). `board` is a board id and defaults to `default`. |
 | `POST /api/board/move` | Moves one card and answers with `{ card, orderSaved, was }`. |
 | `POST /api/board/issues` | Creates an issue in a column and answers with `{ card, orderSaved, planSaved, sprintState }`. |
 | `POST /api/board/assignees` | Adds or removes one assignee and answers with `{ card }`. |
@@ -494,9 +496,9 @@ answers, and the board's active sprint with them in one D1 batch, so a card's sp
 board's agree: a closed card shows when it closed within the Done window, or is in that sprint and
 closed since `sprintSince`, the sprint's first day or the start of the closed listings when that
 is later, so a sprint that started while the board read shows only the closed issues the listings
-reached. Each card carries its `plan`, as the Plan section describes it, or null for a New issue,
-and the cards come in the order **Card order** gives. A board read writes nothing, and hiding a
-column changes no plan.
+reached, which the page tells by `sprintLimit`. Each card carries its `plan`, as the Plan section
+describes it, or null for a New issue, and the cards come in the order **Card order** gives. A
+board read writes nothing, and hiding a column changes no plan.
 Moves and new issues name the board they were made on; card edits do not. A move changes the
 issue's column on every board.
 

@@ -273,6 +273,7 @@ const boardOf = (cards: ReadonlyArray<BoardCard>): Board => ({
   closedSince: "2026-10-24T09:00:00.000Z",
   sprint: null,
   sprintSince: null,
+  sprintLimit: "2026-08-09T09:00:00.000Z",
 })
 
 const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({

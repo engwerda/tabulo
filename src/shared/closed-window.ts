@@ -59,3 +59,23 @@ export const sprintListedSince = (listedFrom: number | string, startsOn: string)
       dayStart(startsOn),
     ),
   ).toISOString()
+
+/**
+ * Whether a board read by `window` lists every closed issue of its active sprint that Done shows:
+ * its closed listings reached back to the sprint's first day, or to `sprintLimit`, 90 days back,
+ * when the sprint began earlier. A sprint that started or moved its first day earlier while the
+ * board read, or since, as a write on its way, may have finished work the read did not list.
+ * Without an active sprint, it does.
+ */
+export const coversSprint = ({
+  sprint,
+  sprintSince,
+  sprintLimit,
+}: {
+  readonly sprint: { readonly startsOn: string } | null
+  readonly sprintSince: string | null
+  readonly sprintLimit: string
+}) =>
+  sprint === null ||
+  (sprintSince !== null &&
+    Date.parse(sprintSince) <= Math.max(dayStart(sprint.startsOn), Date.parse(sprintLimit)))

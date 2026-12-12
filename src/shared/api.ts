@@ -292,6 +292,13 @@ export const Board = Schema.Struct({
    * or the start of the read's closed listings when that is later. Null without a sprint.
    */
   sprintSince: Schema.NullOr(Schema.String),
+  /**
+   * How far back a read lists a sprint's closed issues at most, as an ISO time: 90 days before the
+   * read. The read lists every closed issue of `sprint` that Done shows when `sprintSince` is no
+   * later than the sprint's first day, or than this for a sprint that began earlier
+   * (`coversSprint`).
+   */
+  sprintLimit: Schema.String,
 })
 export type Board = typeof Board.Type
 

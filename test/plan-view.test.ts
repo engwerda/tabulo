@@ -845,6 +845,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
+      sprintLimit: "2026-08-09T09:00:00.000Z",
     })
     const move = madeMove(
       {
@@ -1401,6 +1402,7 @@ describe("sprints on the Plan page", () => {
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
+      sprintLimit: "2026-08-09T09:00:00.000Z",
     }
 
     const views = project(

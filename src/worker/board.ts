@@ -594,8 +594,8 @@ export const boardRepos = (board: BoardRecord, results: ReadonlyArray<RepoIssues
  * closed listings read back to `boardWindowStart` of the board's active sprint as read before
  * them, and the window judges the cards by the sprint read again with their plans in one batch
  * (`PlanStore.boardPlans`), so the sprint a card is in and the board's agree. A sprint that started
- * between the two reads shows only the closed issues the listings went back to (`sprintSince`).
- * Writes nothing.
+ * between the two reads shows only the closed issues the listings went back to (`sprintSince`),
+ * which the window says (`coversSprint`). Writes nothing.
  */
 export const readBoardCards = (
   token: AccessToken,
@@ -641,6 +641,8 @@ export const readBoardCards = (
         active === undefined || listedFrom === null
           ? null
           : sprintListedSince(listedFrom, active.startsOn),
+      // Read after the listings, so never earlier than the limit they were listed by.
+      sprintLimit: new Date(yield* oldestForSprint).toISOString(),
     }
     const cards = listed.flatMap(({ repo, issue }) => {
       const card = {

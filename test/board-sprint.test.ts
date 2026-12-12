@@ -21,6 +21,7 @@ import type {
   CreateCardResult,
   Sprint,
 } from "../src/shared/api.ts"
+import { coversSprint } from "../src/shared/closed-window.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import type { createFakeForgejo, FakeForgejoFixtures } from "./fake-forgejo.ts"
 import { postJson, tabulo } from "./harness.ts"
@@ -148,6 +149,9 @@ describe("GET /api/board and the active sprint", () => {
     // Closed before the listings reach back, the sprint's issue is not listed; outside the sprint,
     // an issue closed after that is not in Done either.
     expect(keysIn(read, "done")).toEqual(["acme/api#3"])
+    // The read went as far back as a read goes for a sprint, so it lists all the board shows of it.
+    expect(read.sprintLimit).toBe("2026-08-09T09:00:00.000Z")
+    expect(coversSprint(read)).toBe(true)
   })
 
   it("reads a Done window of more than 90 days whole, and a sprint's first day at most 90 days back, while the plan keeps 90 days", async () => {
@@ -229,9 +233,65 @@ describe("GET /api/board and the active sprint", () => {
     const read = await readBoard(get)
     expect(begin).toBeUndefined()
     expect(read.sprint?.id).toBe(sprint.id)
-    // The listings went back to the Done window only, so the sprint shows what they listed.
+    // The listings went back to the Done window only, so the sprint shows what they listed, and
+    // the read says it did not list all the sprint's finished work.
     expect(read.sprintSince).toBe(read.closedSince)
     expect(keysIn(read, "done")).toEqual(["acme/api#3"])
+    expect(coversSprint(read)).toBe(false)
+  })
+
+  it("leaves the bar partial and Done unloaded after a read that a start overtook, until a read lists the sprint's finished work", async () => {
+    let begin: (() => Promise<void>) | undefined
+    const intercept: FakeForgejoFixtures["intercept"] = async (method, path) => {
+      const run = begin
+      if (method !== "GET" || path !== "/api/v1/repos/acme/web/issues" || run === undefined) {
+        return undefined
+      }
+      begin = undefined
+      await run()
+      return undefined
+    }
+    const { post, forgejo, call, cookies } = await session({ intercept })
+    const sprint = await addSprint(post, { startsOn: "2026-10-18", endsOn: "2026-11-14" })
+    await placeIn(post, "api", 1, sprint.id)
+    closeAt(forgejo, "api", 1, "2026-10-20T10:00:00Z")
+    begin = async () => {
+      await start(post, sprint)
+    }
+    const client = orgClient(call, cookies.ada)
+    const unloaded = () =>
+      unloadedColumns(
+        shownBoard(client),
+        client.queryClient.getQueryData<Board>(boardQueryKey("acme", "default")),
+      )
+
+    await client.readBoard("default")
+    expect(begin).toBeUndefined()
+    expect(shownBoard(client).sprint?.id).toBe(sprint.id)
+    expect(barOf(client)).toMatchObject({ complete: false, empty: false })
+    expect([...unloaded()]).toEqual(["done"])
+
+    await client.readBoard("default")
+    expect(barOf(client)).toMatchObject({
+      complete: true,
+      empty: false,
+      progress: "1 of 1 issue done on this board",
+    })
+    expect(unloaded().size).toBe(0)
+  })
+
+  it("leaves Done unloaded while a start on its way needs closed issues the board read did not list", async () => {
+    const { post, call, cookies } = await session()
+    const sprint = await addSprint(post, { startsOn: "2026-10-18", endsOn: "2026-11-14" })
+    const client = orgClient(call, cookies.ada)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.changeSprint("default", sprint.id, "SprintStart")
+    expect(shownBoard(client).sprint?.id).toBe(sprint.id)
+    expect(barOf(client)).toMatchObject({ complete: false, empty: false })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    await client.readBoard("default")
+    expect(barOf(client)).toMatchObject({ complete: true, empty: true })
   })
 })
 

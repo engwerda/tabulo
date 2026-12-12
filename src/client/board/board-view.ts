@@ -5,7 +5,7 @@ import {
   type RankedKey,
   rankOrder,
 } from "../../shared/card-order.ts"
-import { inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
+import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
 
 /**
  * An organization as the client keys and compares it. Organization names compare without regard to
@@ -651,7 +651,8 @@ export const readsRepo = (
  * The columns of `shown`, a board as it shows by its newest settings, whose cards it may not all
  * show: every column when `shown` reads a repository that `read`, the board's own read, did not
  * list, as one that failed, or that failed in the read `shown` takes its settings from, as a newer
- * plan read; and each column that `read` hid. Empty when the board has not been read.
+ * plan read; each column that `read` hid; and Done while the closed listings did not reach back as
+ * far as `shown`'s active sprint needs (`coversSprint`). Empty when the board has not been read.
  */
 export const unloadedColumns = (
   shown: ShownBoard | undefined,
@@ -665,9 +666,12 @@ export const unloadedColumns = (
   const everyColumn = shown.board.repos.some(
     (repo) => !listed.has(repo.toLowerCase()) || !readsRepo(shown, repo),
   )
+  const covered = coversSprint(shown)
   return new Set(
     shown.columns.flatMap((column) =>
-      everyColumn || !readColumns.has(column.key) ? [column.key] : [],
+      everyColumn || !readColumns.has(column.key) || (!covered && column._tag === "Done")
+        ? [column.key]
+        : [],
     ),
   )
 }
@@ -856,6 +860,7 @@ export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: Visible
     allColumns: held.allColumns,
     sprint: sprint.sprint,
     sprintSince: sprint.sprintSince,
+    sprintLimit: sprint.sprintLimit,
   }
   return cards.every((card, index) => card === held.cards[index]) &&
     sameFields({ ...board, cards: held.cards }, held)
