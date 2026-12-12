@@ -66,8 +66,9 @@ export class BoardChanged extends Schema.TaggedError<BoardChanged>()("BoardChang
 
 /**
  * The plan changed since the user loaded it: a placement's issue is in none of the lists the
- * placement names, so someone else moved it, or a sprint is at another version or state than the
- * one a sprint write names.
+ * placement names, so someone else moved it, a sprint is at another version or state than the one a
+ * sprint write names, an epic is at another version than the one an epic write names, or the epic
+ * an issue is added to is closed.
  */
 export class PlanChanged extends Schema.TaggedError<PlanChanged>()("PlanChanged", {}) {}
 
@@ -97,12 +98,15 @@ export class SprintFull extends Schema.TaggedError<SprintFull>()("SprintFull", {
   message: Schema.String,
 }) {}
 
-/** The organization has no such sprint: it never had one, or it was deleted. */
+/** The organization has no such sprint or epic: it never had one, or it was deleted. */
 export class PlanNotFound extends Schema.TaggedError<PlanNotFound>()("PlanNotFound", {
-  what: Schema.Literal("sprint"),
+  what: Schema.Literals(["sprint", "epic"]),
 }) {}
 
-/** A plan write would pass a limit, such as a board's 20 open sprints or a sprint's 200 issues. */
+/**
+ * A plan write would pass a limit, such as a board's 20 open sprints, an organization's 100 open
+ * epics, or an epic's 200 issues.
+ */
 export class PlanLimitReached extends Schema.TaggedError<PlanLimitReached>()("PlanLimitReached", {
   message: Schema.String,
 }) {}

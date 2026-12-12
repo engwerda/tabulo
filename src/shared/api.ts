@@ -508,7 +508,9 @@ const SprintName = Schema.String.check(
   Schema.isNonEmpty(),
   Schema.isMaxLength(MAX_SPRINT_NAME),
 )
-/** The version of a sprint the client loaded; another answers 409 and changes nothing. */
+/**
+ * The version of a sprint or an epic the client loaded; another answers 409 and changes nothing.
+ */
 const PlanVersion = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
 /**
@@ -598,6 +600,12 @@ export const CloseSprintResult = Schema.Struct({
 })
 export type CloseSprintResult = typeof CloseSprintResult.Type
 
+// Epics: records of an organization that hold its issues through their plans.
+
+/** The most open epics an organization has. */
+export const MAX_OPEN_EPICS = 100
+/** The most issues an epic holds. */
+export const MAX_EPIC_ISSUES = 200
 /** An issue on the Plan page is a board card: its plan, or null for a New issue. */
 export const PlanItem = BoardCard
 export type PlanItem = BoardCard

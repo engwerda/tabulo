@@ -25,7 +25,6 @@ import {
   type ShownIssue,
   shownSince,
   toBoardCard,
-  toCardPlan,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
 import { parseBoardId } from "./board-store.ts"
@@ -489,7 +488,7 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     return {
       card: {
         ...toBoardCard(layout, org, repo, moved),
-        plan: plan === undefined ? null : toCardPlan(plan),
+        plan: plan ?? null,
       },
       orderSaved: stored,
       was: { column: layout.columnOf(issue), rank: current?.rank ?? null },
@@ -593,7 +592,7 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     if (Exit.isFailure(saved)) console.error(`Storing the plan of ${card.key} failed`, saved.cause)
     // A plan someone else saved for the issue meanwhile stays, and the answer names it.
     const stored = Exit.isSuccess(saved) ? saved.value : undefined
-    const plan = stored === undefined ? null : toCardPlan(stored.plan)
+    const plan = stored?.plan ?? null
     const planned = stored?.created === true
     const active = stored?.active
     return {

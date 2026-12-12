@@ -224,7 +224,10 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "SprintGone":
       return c.json({ error: "There is no such sprint", code: "sprint_not_found" }, 409)
     case "PlanNotFound":
-      return c.json({ error: "There is no such sprint", code: "sprint_not_found" }, 404)
+      return c.json(
+        { error: `There is no such ${error.what}`, code: `${error.what}_not_found` },
+        404,
+      )
     case "PlanLimitReached":
       return c.json({ error: error.message }, 400)
     case "BoardHasSprints":

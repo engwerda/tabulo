@@ -28,6 +28,7 @@ export const clearPlanTables = () =>
       "DELETE FROM boards",
       "DELETE FROM issue_plans",
       "DELETE FROM sprints",
+      "DELETE FROM epics",
     ].map((sql) => env.DB.prepare(sql)),
   )
 

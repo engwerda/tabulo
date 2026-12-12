@@ -17,7 +17,6 @@ import {
   readBoardRecord,
   requireOrgVisible,
   requireVisibleMember,
-  toCardPlan,
   toSprint,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
@@ -199,9 +198,7 @@ export const deleteSprint = (token: AccessToken, login: string, request: SprintV
     return {
       returned: returned.flatMap(({ repoId, number, plan }) => {
         const repo = names.get(repoId)
-        return repo === undefined
-          ? []
-          : [{ key: cardKey(org, repo, number), repoId, number, plan: toCardPlan(plan) }]
+        return repo === undefined ? [] : [{ key: cardKey(org, repo, number), repoId, number, plan }]
       }),
     } satisfies SprintDeleted
   })
@@ -335,7 +332,7 @@ export const closeSprint = (
       const read = loaded.get(repoId)
       return read === undefined || unconfirmed.has(planKey({ repoId, number }))
         ? []
-        : [{ key: cardKey(org, read.repo.name, number), repoId, number, plan: toCardPlan(plan) }]
+        : [{ key: cardKey(org, read.repo.name, number), repoId, number, plan }]
     }
     return {
       sprint: toSprint(closed.sprint, closed.sprint.done),

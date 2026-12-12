@@ -21,7 +21,6 @@ import {
   requireMember,
   shownSince,
   sprintWindowStart,
-  toCardPlan,
   toSprint,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
@@ -340,8 +339,45 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
       },
       login,
     )
-    return { key: target.key, ...target.issue, plan: toCardPlan(plan) } satisfies PlanResult
+    return { key: target.key, ...target.issue, plan } satisfies PlanResult
   })
+
+/**
+ * The issue an estimate or an epic write names, read as the user once they are known to be a member
+ * of its organization: such a write names no board, so membership is the first read.
+ */
+const memberTarget = (
+  token: AccessToken,
+  request: {
+    readonly org: string
+    readonly repo: string
+    readonly number: number
+    readonly repoId: number
+  },
+) =>
+  Effect.gen(function* () {
+    const repoRef = yield* parseRepoRef(request)
+    yield* requireMember(
+      token,
+      repoRef.owner,
+      `Only members of ${repoRef.owner} can change its plans`,
+    )
+    const target = yield* readPlanIssue(token, repoRef, request.number, request.repoId)
+    return { ...target, org: repoRef.owner }
+  })
+
+/** The rank an estimate or an epic gives an issue without a plan: after every other plan. */
+const rankAfterEvery = (org: string, issue: PlanIssue) =>
+  Effect.flatMap(
+    placementRank(org, issue, { lower: null, upper: null, current: null }),
+    (rank): Effect.Effect<string, PlanChanged> =>
+      rank === undefined ? Effect.fail(new PlanChanged()) : Effect.succeed(rank),
+  )
+
+/** What a write of one issue's estimate or epic answers: its plan, or null without one. */
+const planResult =
+  (target: { readonly key: string; readonly issue: PlanIssue }) =>
+  (plan: StoredPlan | null): PlanResult => ({ key: target.key, ...target.issue, plan })
 
 /**
  * Sets the estimate of the issue the request names, or clears it with null. A member's estimate
@@ -351,27 +387,11 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
  */
 export const setPoints = (token: AccessToken, login: string, request: SetPointsRequest) =>
   Effect.gen(function* () {
-    const repoRef = yield* parseRepoRef(request)
-    yield* requireMember(
-      token,
-      repoRef.owner,
-      `Only members of ${repoRef.owner} can change its plans`,
-    )
-    const target = yield* readPlanIssue(token, repoRef, request.number, request.repoId)
+    const target = yield* memberTarget(token, request)
     const store = yield* PlanStore
-    const answer = (plan: StoredPlan | null) =>
-      ({
-        key: target.key,
-        ...target.issue,
-        plan: plan === null ? null : toCardPlan(plan),
-      }) satisfies PlanResult
+    const answer = planResult(target)
     const { points } = request
-    if (points === null) return answer(yield* store.clearPoints(repoRef.owner, target.issue, login))
-    const rank = yield* placementRank(repoRef.owner, target.issue, {
-      lower: null,
-      upper: null,
-      current: null,
-    })
-    if (rank === undefined) return yield* new PlanChanged()
-    return answer(yield* store.setPoints(repoRef.owner, target.issue, points, rank, login))
+    if (points === null) return answer(yield* store.clearPoints(target.org, target.issue, login))
+    const rank = yield* rankAfterEvery(target.org, target.issue)
+    return answer(yield* store.setPoints(target.org, target.issue, points, rank, login))
   })
