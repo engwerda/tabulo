@@ -6,7 +6,7 @@ import type {
   SprintVersionRequest,
   UpdateSprintRequest,
 } from "../shared/api.ts"
-import { cardKey, parseName, requireVisibleMember } from "./board.ts"
+import { cardKey, parseName, requireVisibleMember, toCardPlan } from "./board.ts"
 import { parseBoardId } from "./board-store.ts"
 import { BoardNotFound, BoardRequestInvalid } from "./errors.ts"
 import { type AccessToken, ForgejoClient } from "./forgejo/client.ts"
@@ -127,7 +127,8 @@ const issueReadableRepos = (token: AccessToken, org: string, ids: ReadonlySet<nu
 /**
  * Deletes a planned or active sprint at the version the member read; its issues return to the
  * backlog with their ranks. The answer names each issue it returned, by its card key, with its
- * count of list changes, so the member's next placement of one names where the deletion left it.
+ * plan, so the member's next placement of one names where the deletion left it, one the page had as
+ * New among them.
  * It names only issues of repositories the user can read issues of (`issueReadableRepos`), read
  * before the one D1 write, which every Forgejo read comes before, so an issue added to the sprint
  * meanwhile from a repository not read goes unnamed.
@@ -141,9 +142,11 @@ export const deleteSprint = (token: AccessToken, login: string, request: SprintV
     const names = yield* issueReadableRepos(token, org, new Set(held.map(({ repoId }) => repoId)))
     const returned = yield* store.deleteSprint(org, sprint, login)
     return {
-      returned: returned.flatMap(({ repoId, number, listChanges }) => {
+      returned: returned.flatMap(({ repoId, number, plan }) => {
         const repo = names.get(repoId)
-        return repo === undefined ? [] : [{ key: cardKey(org, repo, number), listChanges }]
+        return repo === undefined
+          ? []
+          : [{ key: cardKey(org, repo, number), plan: toCardPlan(plan) }]
       }),
     } satisfies SprintDeleted
   })

@@ -38,10 +38,14 @@ const addBoard = async (
 }
 
 /** The issues a deletion of a sprint answered it returned to the backlog, in order of key. */
-const returnedBy = async (response: Response) =>
+const returnedPlans = async (response: Response) =>
   [...((await response.json()) as SprintDeleted).returned].sort((a, b) =>
     a.key.localeCompare(b.key),
   )
+
+/** The issues a deletion of a sprint answered it returned, with their counts, in order of key. */
+const returnedBy = async (response: Response) =>
+  (await returnedPlans(response)).map(({ key, plan }) => ({ key, listChanges: plan.listChanges }))
 
 const sprintOf = async (response: Response) => {
   expect(response.status).toBe(200)
@@ -299,12 +303,14 @@ describe("the sprint writes", () => {
     })
 
     expect(removed.status).toBe(200)
-    expect(await returnedBy(removed)).toEqual([
-      { key: "acme/api#1", listChanges: 2 },
-      { key: "acme/api#2", listChanges: 2 },
-      { key: "acme/web#9", listChanges: 2 },
-    ])
     const after = await plan(await get("/api/plan?org=acme"))
+    // Each issue it returned with its plan as stored now.
+    expect(await returnedPlans(removed)).toEqual(
+      ["acme/api#1", "acme/api#2", "acme/web#9"].map((key) => ({
+        key,
+        plan: after.items.find((item) => item.key === key)?.plan,
+      })),
+    )
     expect(after.sprints).toEqual([])
     expect(after.unlisted).toEqual({})
     // Each issue of the sprint changed lists once more, and every other issue kept its count.

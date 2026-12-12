@@ -95,7 +95,7 @@ major version.
   of a board, and the limit of open sprints. A deletion first reads the sprint's issues and each of
   their repositories as the user (`issueReadableRepos`: by id, in the organization, and its issue
   listing), and answers each issue it returned to the backlog of a repository whose issues the user
-  can read, with its count of list changes (`SprintDeleted`, `sprint-delete-1.sql`'s `RETURNING`). `BoardStore`'s
+  can read, with its plan (`SprintDeleted`, `sprint-delete-1.sql`'s `RETURNING`). `BoardStore`'s
   delete refuses a board with a planned or active sprint (`BoardHasSprints`, 409
   `board_has_sprints`).
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
@@ -312,7 +312,8 @@ major version.
   issue as its newest read has it. Moves, new issues, placements, and estimates start again the
   reads in flight, whose answers predate the write. A saved sprint goes on every cached plan of its
   board (`storeSprint`), and a deleted one leaves every cached plan, the issues its answer names
-  back in the backlog at their ranks and counts on every board and plan (`storeSprintDeleted`).
+  back in the backlog with the plans it answered on every board and plan, one cached as New among
+  them (`storeSprintDeleted`).
   `editCached` keeps a cache's `dataUpdatedAt`, so the newest read stays known, and the stores leave
   a board or plan that answered 404 alone, which would otherwise count as current again. A settings
   save, a column drag's among them, stores the server's answer apart from the board's read

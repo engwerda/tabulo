@@ -1549,7 +1549,7 @@ describe("sprintFailedNotice", () => {
     const returned = (count: number) => ({
       returned: Array.from({ length: count }, (_, i) => ({
         key: `acme/api#${i + 1}`,
-        listChanges: 2,
+        plan: { rank: `a${i}`, sprint: null, points: null, epic: null, listChanges: 2 },
       })),
     })
     expect(sprintDeletedNotice(deletion, "Empty", returned(0))).toEqual({

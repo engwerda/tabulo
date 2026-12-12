@@ -594,7 +594,7 @@ export const endedAs =
       const returned = ended.returned.find((each) => each.key === key)
       return {
         _tag: "saved",
-        list: returned && { sprint: null, listChanges: returned.listChanges },
+        list: returned && planList(returned.plan),
       }
     }
     return changedNothing(ended) ? NOT_SAVED : UNKNOWN

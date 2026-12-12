@@ -466,7 +466,11 @@ describe("placedFrom", () => {
       NOT_SAVED,
     ])
     expect(endedAs(queueWith([], [], [[gone, forgejo]]))(gone, KEY)).toEqual(UNKNOWN)
-    const returned: SprintDeleted = { returned: [{ key: KEY, listChanges: 2 }] }
+    const returned: SprintDeleted = {
+      returned: [
+        { key: KEY, plan: { rank: "a", sprint: null, points: null, epic: null, listChanges: 2 } },
+      ],
+    }
     expect(endedAs(queueWith([], [[first, stay(1, 1)]], [[gone, returned]]))(first, KEY)).toEqual(
       savedAt(1, 1),
     )

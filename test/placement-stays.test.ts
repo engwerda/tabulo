@@ -296,12 +296,37 @@ describe("a placement after the member's deletion of the sprint its issue was in
 
     expect(await client.step()).toMatchObject({
       status: "fulfilled",
-      value: { returned: [{ key: "acme/api#2", listChanges: 2 }] },
+      value: { returned: [{ key: "acme/api#2", plan: stay(null, 2) }] },
     })
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 2)], toSprint: c.id })
     const plan = await client.fetchPlan("default")
     expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(stay(c.id, 3))
+  })
+
+  it("shows an issue its read had as New in the backlog once its deletion's answer names it, and the next placement goes from there", async () => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const c = await addSprint(post, { name: "Sprint C" })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    // Grace plans api#2 after ada read the plan, which has it New.
+    const planned = sprintPlacement("api", 2, a.id)
+    expect((await post("/api/plan/place", planned, cookies.grace)).status).toBe(200)
+    client.changeSprint("default", a.id, "SprintDelete")
+
+    expect(await client.step()).toMatchObject({
+      status: "fulfilled",
+      value: { returned: [{ key: "acme/api#2", plan: stay(null, 2) }] },
+    })
+    const stored = await client.fetchPlan("default")
+    const shown = client.views().plans.get("default")
+    expect(shown?.items.find((item) => item.key === "acme/api#2")?.plan).toEqual(
+      stored.items.find((item) => item.key === "acme/api#2")?.plan,
+    )
+    client.place("default", { key: "acme/api#2", toSprint: c.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 2)], toSprint: c.id })
   })
 
   it("is refused once grace's deletion of the sprint first returned the issue, which ada's deletion then cannot", async () => {

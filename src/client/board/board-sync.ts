@@ -243,12 +243,12 @@ export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprin
 }
 
 /**
- * Takes a sprint the server deleted off every cached plan of the organization, and returns the
- * issues the deletion's answer names (`returned`) to the backlog on every cached plan and board at
- * their ranks, with the count of list changes it answered, as the server did; a plan lists its
- * closed ones no more. An issue it does not name was no longer in the sprint, and stays as cached
- * until a read shows where it is, and so does one a cache counts more list changes of, which a read
- * made after the deletion has.
+ * Takes a sprint the server deleted off every cached plan of the organization, and puts the issues
+ * the deletion's answer names (`returned`) in the backlog on every cached plan and board with the
+ * plan it answered, as the server did, one a cache has as New among them; a plan lists its closed
+ * ones no more. An issue it does not name was no longer in the sprint, and stays as cached until a
+ * read shows where it is, and so does one a cache counts as many list changes of or more, which a
+ * read made after the deletion has.
  */
 export const storeSprintDeleted = (
   queryClient: QueryClient,
@@ -256,15 +256,12 @@ export const storeSprintDeleted = (
   sprint: number,
   { returned: answered }: SprintDeleted,
 ) => {
-  const counts = new Map(answered.map((each) => [each.key, each.listChanges]))
+  const plans = new Map(answered.map((each) => [each.key, each.plan]))
   const returned = (card: BoardCard): BoardCard => {
-    const listChanges = counts.get(card.key)
-    return card.plan === null ||
-      listChanges === undefined ||
-      card.plan.listChanges > listChanges ||
-      (card.plan.sprint === null && card.plan.listChanges === listChanges)
+    const plan = plans.get(card.key)
+    return plan === undefined || (card.plan !== null && card.plan.listChanges >= plan.listChanges)
       ? card
-      : { ...card, plan: { ...card.plan, sprint: null, listChanges } }
+      : { ...card, plan }
   }
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
     const { [sprint]: _, ...unlisted } = plan.unlisted

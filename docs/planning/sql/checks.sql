@@ -1570,8 +1570,10 @@ INSERT INTO result SELECT 'L deleting a sprint counts one list change for each o
                                     FROM issue_plans WHERE org = 'lc' ORDER BY number))
     = '1:' || (SELECT id FROM sprints WHERE org = 'lc' AND name = 'L3') || ':4,2:-:2,3:-:0,6:-:0'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-INSERT INTO result SELECT 'L deleting a sprint answers each issue it returned with its count, and no other',
-  trim(readfile('returned.tmp'), char(10)) = '21|2|2'
+INSERT INTO result SELECT 'L deleting a sprint answers each issue it returned with its plan, and no other',
+  trim(readfile('returned.tmp'), char(10))
+    = (SELECT '21|2|' || rank || '||' || coalesce(points, '') || '|' || coalesce(epic_id, '') || '|2'
+       FROM issue_plans WHERE org = 'lc' AND repo_id = 21 AND number = 2)
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 
 -- L2 holds 21#4 (open) and 21#5 (closed), written directly; closing it rolls 21#4 over to L3 and

@@ -72,8 +72,8 @@ export type SprintVersion = Pick<SprintRecord, "id" | "version">
 /** An issue of a sprint, as `sprintIssues` answers it. */
 export type SprintIssue = PlanIssue & { readonly sprint: SprintId }
 
-/** An issue a deletion of its sprint returned to the backlog, with its count of list changes. */
-export type ReturnedIssue = PlanIssue & { readonly listChanges: number }
+/** An issue a deletion of its sprint returned to the backlog, with its plan after it. */
+export type ReturnedIssue = PlanIssue & { readonly plan: StoredPlan }
 
 /** Where a placement puts the issue: a planned or active sprint, or null for the backlog. */
 export type Placement = {
@@ -177,7 +177,7 @@ WHERE org = ?1
                             WHERE org = ?1 AND sprint_id = ?2)
   AND EXISTS (SELECT 1 FROM sprints
               WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed')
-RETURNING repo_id, number, list_changes;`,
+RETURNING repo_id, number, rank, sprint_id, points, epic_id, list_changes;`,
   "sprint-delete-2": `DELETE FROM sprints WHERE org = ?1 AND id = ?2 AND version = ?5 AND state <> 'closed';`,
 } as const
 
@@ -252,7 +252,7 @@ export class PlanStore extends Context.Service<
     /**
      * Deletes a planned or active sprint at `current.version` and returns its issues to the
      * backlog with their ranks, in one batch (S8), and answers each issue it returned with its
-     * count of list changes after it.
+     * plan after it.
      */
     readonly deleteSprint: (
       org: string,
@@ -335,11 +335,7 @@ const SprintIssueRow = Schema.Struct({
   number: Schema.Int,
 })
 
-const ReturnedRow = Schema.Struct({
-  repo_id: RepoIdNumber,
-  number: Schema.Int,
-  list_changes: Schema.Int,
-})
+const ReturnedRow = Schema.Struct({ repo_id: RepoIdNumber, number: Schema.Int })
 
 const OPEN_SPRINTS_FULL = `A board can have at most ${MAX_OPEN_SPRINTS} planned or active sprints`
 const SPRINT_FULL = `A sprint holds at most ${MAX_SPRINT_ISSUES} issues`
@@ -495,13 +491,10 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
           ]),
         )
         if (deleted?.meta.changes === 0) return yield* sprintRefusal(org, current.id)
-        return decode(ReturnedRow, returned?.results ?? []).map(
-          (row): ReturnedIssue => ({
-            repoId: row.repo_id,
-            number: row.number,
-            listChanges: row.list_changes,
-          }),
-        )
+        return (returned?.results ?? []).map((row): ReturnedIssue => {
+          const issue = Schema.decodeUnknownSync(ReturnedRow)(row)
+          return { repoId: issue.repo_id, number: issue.number, plan: toStoredPlan(row) }
+        })
       }),
 
     plansOf: (org, issues) =>

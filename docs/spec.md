@@ -889,9 +889,12 @@ server reads no issue and:
 4. Answers 400 to a 21st planned or active sprint of a board.
 
 Before it writes, a deletion reads the sprint's issues and, as the user, each of their
-repositories by its id and then its issue listing. It answers `{ returned: [{ key, listChanges }] }`:
+repositories by its id and then its issue listing. It answers `{ returned: [{ key, plan }] }`:
 each issue it returned to the backlog of a repository of the organization whose issues the user
-can read, with its count of list changes. A repository Forgejo refuses either read of goes unnamed,
+can read, with its plan as stored after the deletion, its rank, estimate, and count of list
+changes. The page puts each in the backlog at once with that plan, also one it had as New because
+someone else planned it after the page read the plan, so the member's next placement of it goes
+from the backlog at that count. A repository Forgejo refuses either read of goes unnamed,
 as one hidden from the user or one whose issues the user's teams cannot read, and so does one
 that no longer belongs to the organization or that the deletion did not read because its issue
 joined the sprint meanwhile. An issue that was no longer in the sprint is not named.
