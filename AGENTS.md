@@ -41,8 +41,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   decides the columns and an issue's column. A board passes its column order and hidden keys as
   the plan, and so do moves, new issues, and placements, which name their board; card edits and
   issue options pass `UNORDERED`, and epics pass the default board's order without hiding
-  anything. A board orders its cards by the plan: `loadBoard` reads one `plansOf` for the cards it
-  answers and writes nothing, and `moveCard` and `createCard` place plans through `PlanStore`.
+  anything. A board orders its cards by the plan: `readBoardCards` reads their plans and the active
+  sprint in one batch (`boardPlans`), writing nothing, and `moveCard` and `createCard` place plans
+  through `PlanStore`.
   `card_ranks` stays in the schema, unread and unwritten, until #29 drops it, because a migration
   runs before the Worker deploys.
 - `parseEpicChildren` and `parseEpicParents` in `src/worker/epic-links.ts` own the epic link
@@ -127,18 +128,20 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `moveCard` makes every check, the identity of the issue's repository and the neighbours' plans
   included, before its first Forgejo write, reuses each neighbour's issue read for its column and
   repository id, stores the plan only after the Forgejo writes succeed, and answers where the card
-  was (`was`), which Undo sends back. `createCard` finds its column's top before Forgejo creates the
-  issue. The card edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) in
+  was (`was`), which Undo sends back. `createCard` finds its column's top, and checks that the sprint
+  it names takes the repository (`sprintTakes`), before Forgejo creates the issue; a sprint gone,
+  closed, or full gives a backlog plan (`planSaved`). The card edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) in
   `src/worker/board.ts` refuse archived repositories and let Forgejo decide the rest.
 - `src/shared/card-order.ts` owns the order rules the server and the client share.
   `compareCardOrder` sorts a board column and a plan's lists. `rankBetween` and `rankSuffix` build
   a rank. `optimisticRank` ranks a drop on the client as `placementRank` ranks it on the server.
 - `sprintWindowStart` in `src/worker/board.ts` is the one rule for how far back a plan lists its
   sprints' closed issues: the earlier of the Done window's start and the active sprint's first day,
-  at most 90 days back. `loadPlan`, `readNeighbour`, and a sprint's end in `plannedEnd` use it. A
-  board read names its Done window and a plan read its own (`closedSince`), and `listedSince` in
-  `src/shared/closed-window.ts` decides by them whether a read lists a closed issue, on the server
-  and the client (`showsCard`, `listsCard`) alike.
+  at most 90 days back. `loadPlan`, `readNeighbour`, `readBoardCards`, and a sprint's end in
+  `plannedEnd` use it. A plan read names its window (`closedSince`), and a board read the Done
+  window, its active sprint, and since when Done shows that sprint's issues (`sprintSince`, from
+  `sprintListedSince`); `listedSince` and `inBoardWindow` in `src/shared/closed-window.ts` decide by
+  them whether a read lists a closed issue, on the server and the client (`listsCard`, `showsCard`).
 - `src/client/board/board-view.ts` owns the board's pure view logic: column order, filters, and
   where a dropped card lands. `columnLandings` is the one rule for a drop. The drag's gap, its
   announcements, its keyboard moves, and the drop all follow it, and a drop that leaves the card
@@ -155,7 +158,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `nextHold` keep the layout still while the member uses the board, and hold nothing while a
   write is pending. `nextSeen` decides what screen readers hear. A new issue on its way has a key
   of its own (`isNewIssue`): `cardName` names it by its title, and the issue panel's previous and
-  next skip it (`panelCards`).
+  next skip it (`panelCards`). The board shows its active sprint's cards unless `sprint=all`
+  (`matchesFilters`), which `shownSprint` names for a new issue to join, and a held board keeps the
+  held sprint; `withActiveSprint` and `withSprintEnded` show a sprint write on a board.
 - `src/client/board/board-settings.ts` owns the settings dialog's draft, its requests, and the
   rebase after a 409, and the column drag's order (`dropColumn`, `placeColumnAsIn`,
   `withColumnOrder`) and save (`columnSave`), which starts from the newest settings the member sees.
@@ -187,7 +192,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - One that may have been saved says it could not be confirmed, whatever its code, and the plan
     reads itself again.
 - `src/client/plan/place-notices.ts` holds a failed placement's notice.
-  - `placementNotices`, shared by the Plan page and `test/org-client.ts`, keeps each notice and its
+  - `placementNotices`, shared by `usePlanWrites` and `test/org-client.ts`, keeps each notice and its
     Retry by the issue's identity (`identityKey` in `src/shared/api.ts`, `placedIssue`), never its
     key: a new placement of the issue takes them back as `placeWrites` makes it (`onMutate`); a read
     of a plan closes one that could not be confirmed once it shows the issue where the member put it
@@ -302,7 +307,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - What a screen reader hears of an estimate in that issue's preview (`estimateSaid`): of a saved
     one only while the issue shows its points, and of a lost answer until a read shows them saved
     (`newsAsRead`).
-- `estimateNotices` in `src/client/plan/estimate-notices.ts`, shared by the Plan page and
+- `estimateNotices` in `src/client/plan/estimate-notices.ts`, shared by `usePlanWrites` and
   `test/org-client.ts`, keeps each estimate's news and failed notice by the issue's identity, since
   an estimate may end after its page is gone. A saved estimate of the issue closes its notice. A
   lost one is saved before its notice when the newest plan (`known`) has its points and is later
@@ -312,7 +317,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   it from its start, and a row's menu and a preview's pickers from their opening. `pickedAs` in
   `src/client/board/writes.ts` finds it by key and identity; a placement (`planPlacement`) or
   estimate sends nothing when it misses, which the page says (`didNotMoveNotice`). The Sprint
-  picker's end comes from the plan now (`pickerEnd`).
+  picker's end comes from the plan now (`pickerEnd`). `usePlanWrites` in
+  `src/client/plan/use-plan-writes.tsx` makes both for the Plan page and the board's card panel.
 - `src/client/plan/PlanProperties.tsx` is an issue preview's sprint and estimate. `PlanSection.tsx`
   is a list's frame and drop target, `SprintSection.tsx` a sprint's header, menu, progress, and
   empty state, the New sprint button, and the sprints a plan with no issues to list still shows
@@ -328,7 +334,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - The worker tsconfig includes the client's pure modules for tests.
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
-  composes it with the status menu, the pickers, and previous and next; the dashboard's
+  composes it with the status menu, the pickers, the sprint and estimate (`PlanProperties`), and
+  previous and next; the dashboard's
   `DashboardPanel` composes it with read-only properties and Mark read; the Epics page's `EpicPanel`
   composes it with read-only properties, Part of, and Open on board; the Plan page's `PlanPanel`
   composes it with the issue's place in the plan, Add to backlog, its estimate (`PlanProperties`),

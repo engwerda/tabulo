@@ -34,7 +34,7 @@ that Forgejo has no place for.
 | View | Milestone | Contents |
 |---|---|---|
 | My dashboard | 1 | My contribution calendar, review requests, open issues and pull requests assigned to me, mentions, items I created, and unread notifications. |
-| Board | 2, 4 | Shared boards per organization, each with its own repositories, column order, and hidden columns. Columns come from exclusive scoped labels. A card drag changes the issue's status label or closes or reopens it. |
+| Board | 2, 4, 5 | Shared boards per organization, each with its own repositories, column order, and hidden columns. Columns come from exclusive scoped labels. A card drag changes the issue's status label or closes or reopens it. While the board has an active sprint, it shows that sprint. |
 | Plan | 5 | A board's new issues, its ranked backlog, and its sprints. |
 | Insights | 2 | Throughput, backlog, merge time, CI health, needs attention, and repository health for chosen repositories. |
 | Epics | 3 | Each epic with its child issues and progress. |
@@ -191,7 +191,11 @@ the board.
   everyone. A drag moves the column among the columns the board shows, by its newest settings,
   and the board shows the new order while it is saved.
 - **Card column.** A closed issue is in Done if it was closed within `BOARD_DONE_DAYS`, and is
-  left off the board otherwise. An open issue with a label named like a status column is in
+  left off the board otherwise. A closed issue of the board's active sprint that was closed on or
+  after the sprint's first day (UTC) is in Done too, so the sprint's finished work stays on its
+  board. The board reads closed issues back to the earlier of the Done window's start and the
+  sprint's first day, and never more than 90 days back, so a sprint with a wrong year does not make
+  every board read list a year of closed issues. An open issue with a label named like a status column is in
   that column, whether the label is the organization's or the repository's own. Every other
   open issue is in Todo. Such labels are hidden from the card; other labels in the scope, such
   as a repository's `Status/Abandoned`, show as ordinary labels. `boardLayout` in
@@ -337,6 +341,27 @@ the board.
   - **Privacy.** Ranks span repositories that different users can read, so the ranks a user sees
     can show that cards they cannot read lie between two of theirs, though never which issues
     those are.
+- **Sprint.** While the board has an active sprint, it shows only that sprint's issues, unless
+  the address has `sprint=all`. Above the columns, the board names the sprint, its days, and its
+  days left, with a bar of its issues on the board done, by points when they have estimates and by
+  count otherwise, and a switch between "Sprint" and "All issues", which adds an address entry, so
+  Back goes back to the other; Clear keeps the choice. While the sprint has no issues on the board,
+  a notice links to the Plan page and offers to show all issues, and an empty column says "No
+  sprint issues". A card shows its estimate as a quiet badge. A new issue made from the board while
+  it shows the sprint joins the sprint, which its composer says: it sends the sprint the board
+  showed when the member made it, and shows in that sprint until the server answers, unless a
+  close or deletion of the sprint made before it, or a read since, takes the sprint off the board.
+  When the sprint closed, was deleted, or holds 200 issues when the server creates the issue, the
+  issue gets a backlog plan at the same place, and its notice says it is in the backlog. The card
+  panel shows the card's sprint and estimate as the Plan page's preview does, and sets them there
+  once the board's plan, which the page reads while a panel is open, lists the card. A card the
+  member moves out of the sprint leaves the sprint's view at once, as the member's own writes show;
+  the panel stays open on it and says it is not in the sprint. A change by someone else that takes
+  a card into or out of the sprint, or starts, closes, or deletes it, waits while the member uses
+  the board, as a change into or out of the filters does (**Refresh**). A start, change, close, or
+  deletion of the member's own shows on the board at once, and a close or deletion takes the
+  sprint's issues closed before the Done window out of Done. Without an active sprint, the board
+  shows every issue, offers no switch, and says nothing of sprints.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
   a card's title, labels, assignees, milestone, comments, or plan other than its rank shows at once,
   unless it takes the card into or out of the active filters. That, and a change to the layout, a
@@ -372,7 +397,7 @@ the board.
   client-side filters `q` (title words, or `#number` for one issue number), `assignee` (a
   login, `@me` for the viewer, or `@none`), `label` (a full label name or `@none`), and
   `milestone` (a title or `@none`). `assignee` and `label` can repeat; a card matches any of
-  their values.
+  their values. `sprint=all` shows every issue of a board with an active sprint (**Sprint**).
   `card=<repo>#<number>` opens that card's details. Logins cannot contain `@`; a milestone
   titled `@none` cannot be chosen by name.
 
@@ -384,9 +409,9 @@ the board.
 | `POST /api/boards` | Adds a board and answers with `{ board }`. |
 | `POST /api/boards/update` | Changes a board and answers with `{ board }`. |
 | `POST /api/boards/delete` | Deletes a board and answers with `{}`. |
-| `GET /api/board?org=&board=` | The board, `columns` (the shown columns), `allColumns` (every column in the board's order), cards, `viewerCanArrange`, `failedRepos`, and `closedSince` (the start of the Done window, as an ISO time). `board` is a board id and defaults to `default`. |
+| `GET /api/board?org=&board=` | The board, `columns` (the shown columns), `allColumns` (every column in the board's order), cards, `viewerCanArrange`, `failedRepos`, `closedSince` (the start of the Done window, as an ISO time), `sprint` (the board's active sprint, or null), and `sprintSince` (since when Done shows the sprint's closed issues, as an ISO time, or null without a sprint). `board` is a board id and defaults to `default`. |
 | `POST /api/board/move` | Moves one card and answers with `{ card, orderSaved, was }`. |
-| `POST /api/board/issues` | Creates an issue in a column and answers with `{ card, orderSaved }`. |
+| `POST /api/board/issues` | Creates an issue in a column and answers with `{ card, orderSaved, planSaved }`. |
 | `POST /api/board/assignees` | Adds or removes one assignee and answers with `{ card }`. |
 | `POST /api/board/labels` | Adds or removes one label and answers with `{ card }`. |
 | `POST /api/board/milestone` | Sets or clears the milestone and answers with `{ card }`. |
@@ -427,7 +452,8 @@ to the user, and `GET /api/board` also, with the code `board_not_found`, when Fo
 organization but it has no such board. It reads the
 board, the organization's labels, and whether the user is a member, then for each of the
 board's repositories the repository, its open issues, and the issues closed since the start of
-the Done window. An issue that closes or reopens between the two listings is in both, and is a
+the Done window, or since the active sprint's first day when that is earlier, at most 90 days
+back. An issue that closes or reopens between the two listings is in both, and is a
 card once, as the listing that Forgejo updated it in last has it. Forgejo keeps that time to the
 second, so when both listings have the same time and differ in state, the issue is read once more,
 and that read decides; when it fails, the repository fails to load. A repository the user cannot
@@ -445,7 +471,11 @@ the listing's error instead of guessing. The columns depend on every label, so w
 need more than 100 pages, the board and `POST /api/board/move` answer HTTP 503 with
 `{ error: "Too many Forgejo pages for one request; choose fewer repositories", code:
 "page_budget_exhausted" }` instead of using part of them. It then reads the plans of the cards it
-answers. Each card carries its `plan`, as the Plan section describes it, or null for a New issue,
+answers, and the board's active sprint with them in one D1 batch, so a card's sprint and the
+board's agree: a closed card shows when it closed within the Done window, or is in that sprint and
+closed since `sprintSince`, the sprint's first day or the start of the closed listings when that
+is later, so a sprint that started while the board read shows only the closed issues the listings
+reached. Each card carries its `plan`, as the Plan section describes it, or null for a New issue,
 and the cards come in the order **Card order** gives. A board read writes nothing, and hiding a
 column changes no plan.
 Moves and new issues name the board they were made on; card edits do not. A move changes the
@@ -517,8 +547,8 @@ The server makes every check before it writes anything:
    after a refusal the server reads it again, since someone else changed it. The answer's `was`
    holds the column and the rank, or null, the card had before the move, which Undo sends back.
 
-`POST /api/board/issues` takes `{ org, board, repo, title, column }`. The title is trimmed text of
-1 to 255 characters. A new issue shows first in its column on the board it was made on, so it
+`POST /api/board/issues` takes `{ org, board, repo, title, column }` and an optional `sprint`, the
+id of the sprint the issue joins. The title is trimmed text of 1 to 255 characters. A new issue shows first in its column on the board it was made on, so it
 ranks before a card the filters hide too, which keeps it first once the filters change. The
 server makes every check, and reads the column's top, before Forgejo creates the issue:
 
@@ -530,7 +560,9 @@ server makes every check, and reads the column's top, before Forgejo creates the
 3. Answers 409 with the code `off_board` when the board does not read the repository, or when
    Forgejo answers the repository under another full name, and `column_hidden` when the board
    hides `column`, as a move does. Only the repository's name is checked before whether the
-   repository is archived; the rest comes after step 2.
+   repository is archived; the rest comes after step 2. With a `sprint` of the organization that
+   belongs to a board that does not list the repository, it answers 400. A sprint that is gone is
+   no refusal.
 4. Reads the board's repositories and takes the first planned card it shows in `column`, as a move
    to the top does, and answers 503 with the code `board_read_failed` when a repository's listing
    fails or needs more than 100 pages.
@@ -542,8 +574,11 @@ server makes every check, and reads the column's top, before Forgejo creates the
    show, and the issue gets no plan, with `orderSaved: false`.
 6. Gives the new issue a plan ranked directly before that card, so it shows first in its column.
    When the column has no planned card, or the issue landed in another column, it ranks after
-   every other plan, which shows it first in a column without planned cards. If D1 fails or
-   refuses the placement here, it answers 200 with `orderSaved: false` and a card without a plan.
+   every other plan, which shows it first in a column without planned cards. With `sprint`, the
+   plan is in that sprint; when the sprint closed, was deleted, or holds 200 issues by then, the
+   plan is in the backlog at the same rank. If D1 fails or refuses the placement here, it answers
+   200 with `orderSaved: false` and a card without a plan. `planSaved` says whether the plan is in
+   the list the request named: the sprint, or the backlog without one.
 
 The card edits `POST /api/board/assignees`, `labels`, `milestone`, and `comment` take
 `{ org, repo, number }` and their own fields. Each answers 400 to an invalid name, number, or
