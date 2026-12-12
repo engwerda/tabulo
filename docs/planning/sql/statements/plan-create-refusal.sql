@@ -3,7 +3,8 @@
 -- it, all NULL when it has none, the state of `toSprint`, NULL for a sprint the organization does
 -- not have, and how many issues it holds. It runs in the same batch as plan-create, so it tells
 -- why the write returned no row: a plan the issue already has, which stays, or else a gone,
--- closed, or full `toSprint`. After a write that created the plan, PlanStore does not read it.
+-- closed, or full `toSprint`. After a write that created the plan, PlanStore reads only the state,
+-- which the answer names as the state of the sprint the new issue joined.
 SELECT plan.rank, plan.sprint_id, plan.points, plan.list_changes, plan.revision,
   (SELECT state FROM sprints WHERE org = ?1 AND id = ?5) AS state,
   (SELECT count(*) FROM issue_plans WHERE org = ?1 AND sprint_id = ?5) AS others

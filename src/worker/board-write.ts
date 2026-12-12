@@ -507,7 +507,8 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
  * the plan is in that sprint, which must belong to a board that lists the repository; when the
  * sprint closed, went, or holds 200 issues by then, the plan is in the backlog at the same rank,
  * and `planSaved` is false. A plan someone else saved for the new issue meanwhile stays, and the
- * answer names it, with `orderSaved` and `planSaved` false.
+ * answer names it, with `orderSaved` and `planSaved` false. `sprintState` is the state of the sprint
+ * the new plan joined, as the plan's write read it.
  */
 export const createCard = (token: AccessToken, login: string, request: CreateCardRequest) =>
   Effect.gen(function* () {
@@ -566,6 +567,7 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
         card: { ...toBoardCard(opened.layout, owner, { ...repo, name }, created), plan: null },
         orderSaved: false,
         planSaved: false,
+        sprintState: null,
       } satisfies CreateCardResult
     }
     const card = toBoardCard(opened.layout, org, repo, created)
@@ -595,5 +597,6 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
       card: { ...card, plan },
       orderSaved: planned,
       planSaved: planned && plan?.sprint === (request.sprint ?? null),
+      sprintState: stored?.created === true ? stored.joined : null,
     } satisfies CreateCardResult
   })

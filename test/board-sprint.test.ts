@@ -268,10 +268,18 @@ describe("POST /api/board/issues with a sprint", () => {
     )
     expect([answer.orderSaved, answer.planSaved]).toEqual([true, true])
     expect(answer.card.plan?.sprint).toBe(sprint.id)
+    expect(answer.sprintState).toBe("planned")
     const items = (await plan(await get("/api/plan?org=acme&board=default"))).items
     const inSprint = items.filter((item) => item.plan?.sprint === sprint.id).map((item) => item.key)
     expect(inSprint).toContain(answer.card.key)
     expect(keysIn(await readBoard(get), "todo")[0]).toBe(answer.card.key)
+
+    // The answer names the sprint's state as the write that saved the plan read it.
+    await start(post, sprint)
+    const later = await created(
+      await post("/api/board/issues", createRequest({ sprint: sprint.id })),
+    )
+    expect([later.planSaved, later.sprintState]).toEqual([true, "active"])
   })
 
   it("puts it in the backlog at the same place when the sprint was deleted, closed, or went while Forgejo created it", async () => {
@@ -325,7 +333,7 @@ describe("POST /api/board/issues with a sprint", () => {
     )
 
     for (const answer of [before, meanwhile, after]) {
-      expect([answer.orderSaved, answer.planSaved]).toEqual([true, false])
+      expect([answer.orderSaved, answer.planSaved, answer.sprintState]).toEqual([true, false, null])
       expect(answer.card.plan?.sprint).toBeNull()
     }
     // Each goes first in its column, as one without a sprint does.
@@ -395,11 +403,12 @@ describe("POST /api/board/issues with a sprint", () => {
   it("answers planSaved as orderSaved without a sprint", async () => {
     const { post } = await session()
     const answer = await created(await post("/api/board/issues", createRequest()))
-    expect([answer.orderSaved, answer.planSaved, answer.card.plan?.sprint]).toEqual([
-      true,
-      true,
-      null,
-    ])
+    expect([
+      answer.orderSaved,
+      answer.planSaved,
+      answer.card.plan?.sprint,
+      answer.sprintState,
+    ]).toEqual([true, true, null, null])
   })
 
   it("keeps the plan in a sprint of another board that lists the repository", async () => {
@@ -554,6 +563,41 @@ describe("the board's sprint on the client", () => {
         sprintsNow(views.boards.get("default"), views.plans.get("default")),
       ),
     ).toBe("It is in A, which has not started.")
+  })
+
+  it("names the sprint a new issue joined without saying it has not started when someone else started it before the member's start was refused", async () => {
+    const { post, call, cookies } = await session()
+    const a = await addSprint(post, { name: "A" })
+    const client = orgClient(call, cookies.ada)
+    await client.readPlan("default")
+    client.changeSprint("default", a.id, "SprintStart")
+    await client.readBoard("default")
+    expect(shownBoard(client).sprint?.id).toBe(a.id)
+    // Grace starts A before the member's start reaches the server.
+    await start(post, a)
+    const write = client.create("default", { repo: "api", title: "New", column: "todo" })
+    expect(write.sprint).toBe(a.id)
+
+    expect(await client.step()).toMatchObject({ status: "rejected" })
+    const ended = await client.step()
+    if (ended.status !== "fulfilled") throw new Error("the new issue was not created")
+    const answer = ended.value as CreateCardResult
+    expect([answer.card.plan?.sprint, answer.sprintState]).toEqual([a.id, "active"])
+    // The cached plan still lists A as planned, which the answer does not.
+    const views = client.views()
+    expect(views.plans.get("default")?.sprints.find((each) => each.id === a.id)?.state).toBe(
+      "planned",
+    )
+    expect(
+      createdDetail(
+        answer,
+        write,
+        sprintsNow(views.boards.get("default"), views.plans.get("default")),
+      ),
+    ).toBe("It is in A.")
+    const fresh = await client.fetchBoard("default")
+    expect(fresh.sprint?.id).toBe(a.id)
+    expect(fresh.cards.find((card) => card.key === answer.card.key)?.plan?.sprint).toBe(a.id)
   })
 
   it("takes the board's sprint and its finished work before the Done window off once a close or deletion is on its way, and after", async () => {

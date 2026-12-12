@@ -424,9 +424,10 @@ export class PlanStore extends Context.Service<
     ) => Effect.Effect<StoredPlan, PlanChanged | SprintGone | SprintClosed | SprintFull>
     /**
      * Gives an issue Tabulo just created its first plan, at `rank` in `to`, or the backlog for
-     * null, and answers it, `created`. An issue that has a plan by then keeps it, which it answers,
-     * not created. SprintGone, SprintClosed, or SprintFull when `to` is gone, closed, or holds 200
-     * issues.
+     * null, and answers it, `created`, with the state of `to` as the write's batch read it
+     * (`joined`), null for the backlog. An issue that has a plan by then keeps it, which it
+     * answers, not created. SprintGone, SprintClosed, or SprintFull when `to` is gone, closed, or
+     * holds 200 issues.
      */
     readonly create: (
       org: string,
@@ -434,7 +435,12 @@ export class PlanStore extends Context.Service<
       placement: { readonly to: SprintId | null; readonly rank: string },
       updatedBy: string,
     ) => Effect.Effect<
-      { readonly plan: StoredPlan; readonly created: boolean },
+      | {
+          readonly plan: StoredPlan
+          readonly created: true
+          readonly joined: "planned" | "active" | null
+        }
+      | { readonly plan: StoredPlan; readonly created: false },
       PlanChanged | SprintGone | SprintClosed | SprintFull
     >
     /**
@@ -873,14 +879,18 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
           ]),
         )
         const [row] = written?.results ?? []
-        if (row !== undefined) return { plan: toStoredPlan(row), created: true }
         const why = Schema.decodeUnknownSync(CreateRefusalRow)(refusal?.results[0])
+        if (row !== undefined) {
+          // The batch read `to` after the write took the issue into it, null for the backlog.
+          const joined = why.state === "planned" || why.state === "active" ? why.state : null
+          return { plan: toStoredPlan(row), created: true, joined } as const
+        }
         if (why.rank !== null && why.list_changes !== null && why.revision !== null) {
           const { rank, sprint_id, points, list_changes, revision } = why
           return {
             plan: { rank, sprint: sprint_id, points, listChanges: list_changes, revision },
             created: false,
-          }
+          } as const
         }
         if (to === null) return yield* new PlanChanged()
         if (why.state === null) return yield* new SprintGone()

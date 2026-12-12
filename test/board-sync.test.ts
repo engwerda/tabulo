@@ -473,7 +473,12 @@ describe("a confirmed card move or new issue", () => {
           queryClient.getQueryData<Board>(boardQueryKey("acme", "k3x9q2m7"))?.cards ?? [],
           "todo",
         ).map((card) => card.number)
-        return Promise.resolve({ card: issue(9, "a0F"), orderSaved: true, planSaved: true })
+        return Promise.resolve({
+          card: issue(9, "a0F"),
+          orderSaved: true,
+          planSaved: true,
+          sprintState: null,
+        })
       }),
     ).mutate(
       madeCreate(
@@ -623,6 +628,7 @@ describe("a move that Forgejo applied only in part", () => {
           card: inColumn(issue(90, "a0"), request.column),
           orderSaved: true,
           planSaved: true,
+          sprintState: null,
         })
       }),
     ).mutate(

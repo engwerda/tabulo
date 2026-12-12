@@ -270,6 +270,7 @@ describe("create", () => {
     ).toEqual({
       plan: { rank: "a0", sprint: null, points: null, listChanges: 0, revision: 1 },
       created: true,
+      joined: null,
     })
   })
 })

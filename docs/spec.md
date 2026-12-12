@@ -359,7 +359,8 @@ the board.
   creates the issue, the issue gets a backlog plan at the same place, and its notice says it is in
   the backlog; when someone else planned the issue first, it stays where they put it, and its
   notice says so. When the sprint it joined is not the board's active one by then, its notice names
-  it, for example "It is in Sprint 4, which has not started". The card
+  it, and says it has not started only when the answer read it planned (`sprintState`), never by
+  what the page read before: "It is in Sprint 4, which has not started". The card
   panel shows and sets the issue's sprint and estimate as the board's plan, which the page reads
   while a panel is open, lists the issue now, whatever a held board shows; until then it shows them
   as the board read them, and a sprint no read names as unavailable, never none. An issue in another
@@ -429,7 +430,7 @@ the board.
 | `POST /api/boards/delete` | Deletes a board and answers with `{}`. |
 | `GET /api/board?org=&board=` | The board, `columns` (the shown columns), `allColumns` (every column in the board's order), cards, `viewerCanArrange`, `failedRepos`, `closedSince` (the start of the Done window, as an ISO time), `sprint` (the board's active sprint, or null), and `sprintSince` (since when Done shows the sprint's closed issues, as an ISO time, or null without a sprint). `board` is a board id and defaults to `default`. |
 | `POST /api/board/move` | Moves one card and answers with `{ card, orderSaved, was }`. |
-| `POST /api/board/issues` | Creates an issue in a column and answers with `{ card, orderSaved, planSaved }`. |
+| `POST /api/board/issues` | Creates an issue in a column and answers with `{ card, orderSaved, planSaved, sprintState }`. |
 | `POST /api/board/assignees` | Adds or removes one assignee and answers with `{ card }`. |
 | `POST /api/board/labels` | Adds or removes one label and answers with `{ card }`. |
 | `POST /api/board/milestone` | Sets or clears the milestone and answers with `{ card }`. |
@@ -599,6 +600,8 @@ server makes every check, and reads the column's top, before Forgejo creates the
    plan, with `orderSaved` and `planSaved` false. If D1 fails or refuses the placement here, it
    answers 200 with `orderSaved: false` and a card without a plan. `planSaved` says whether the
    plan Tabulo created is in the list the request named: the sprint, or the backlog without one.
+   `sprintState` is the state of the sprint that plan joined, `planned` or `active`, as the write
+   that saved it read it, and null for a plan in no sprint or none saved.
 
 The card edits `POST /api/board/assignees`, `labels`, `milestone`, and `comment` take
 `{ org, repo, number }` and their own fields. Each answers 400 to an invalid name, number, or

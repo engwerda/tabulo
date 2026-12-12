@@ -363,6 +363,11 @@ export const CreateCardResult = Schema.Struct({
    * sprint closed, went, or filled up meanwhile, or without a plan (`orderSaved` false).
    */
   planSaved: Schema.Boolean,
+  /**
+   * The state of the sprint the card joined, as the write that saved its plan read it: planned or
+   * active. Null when the plan is in no sprint or was not saved.
+   */
+  sprintState: Schema.NullOr(Schema.Literals(["planned", "active"])),
 })
 export type CreateCardResult = typeof CreateCardResult.Type
 

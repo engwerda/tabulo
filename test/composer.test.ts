@@ -312,6 +312,7 @@ describe("a created issue's notice", () => {
     },
     orderSaved,
     planSaved: orderSaved,
+    sprintState: null,
   })
 
   it("says where the issue is when Forgejo created it under its repository's new name", () => {
@@ -356,28 +357,36 @@ describe("a created issue's notice", () => {
     expect(createdAsMade(backlog, failedCreate)).toBe(true)
   })
 
-  it("names the sprint a new issue joined when the board does not show it as active", () => {
+  it("names the sprint a new issue joined when the board does not show it as active, by the state its answer read", () => {
     const inSprint = { ...failedCreate, sprint: 7 }
     const made = created("acme/web#12", true)
-    const joined = {
-      ...made,
-      card: {
-        ...made.card,
-        plan: { rank: "a5", sprint: 7, points: null, epic: null, listChanges: 1, revision: 1 },
-      },
+    const card = {
+      ...made.card,
+      plan: { rank: "a5", sprint: 7, points: null, epic: null, listChanges: 1, revision: 1 },
     }
-    const planned = { id: 7, name: "Sprint 4", state: "planned" as const }
-    const active = { id: 8, name: "Sprint 5", state: "active" as const }
-    expect(createdAsMade(joined, inSprint)).toBe(true)
-    expect(createdDetail(joined, inSprint, { active: 7, sprints: [planned] })).toBe("Fix the login")
-    expect(createdDetail(joined, inSprint, { active: null, sprints: [planned] })).toBe(
+    const planned = { ...made, card, sprintState: "planned" as const }
+    const started = { ...made, card, sprintState: "active" as const }
+    const sprint4 = { id: 7, name: "Sprint 4" }
+    const sprint5 = { id: 8, name: "Sprint 5" }
+    expect(createdAsMade(planned, inSprint)).toBe(true)
+    expect(createdDetail(planned, inSprint, { active: 7, sprints: [sprint4] })).toBe(
+      "Fix the login",
+    )
+    expect(createdDetail(planned, inSprint, { active: null, sprints: [sprint4] })).toBe(
       "It is in Sprint 4, which has not started.",
     )
-    expect(createdDetail(joined, inSprint, { active: 8, sprints: [active, planned] })).toBe(
+    expect(createdDetail(planned, inSprint, { active: 8, sprints: [sprint5, sprint4] })).toBe(
       "It is in Sprint 4, which has not started, so the board shows it only under All issues.",
     )
-    expect(createdDetail(joined, inSprint, { active: 8, sprints: [active] })).toBe(
-      "It is in a sprint that is not the board's active one, so the board shows it only under All issues.",
+    expect(createdDetail(planned, inSprint, { active: 8, sprints: [sprint5] })).toBe(
+      "It is in a sprint that has not started, so the board shows it only under All issues.",
+    )
+    // Someone else started the sprint meanwhile: the cached plan's planned state is not its state.
+    expect(createdDetail(started, inSprint, { active: null, sprints: [sprint4] })).toBe(
+      "It is in Sprint 4.",
+    )
+    expect(createdDetail(started, inSprint, { active: 8, sprints: [sprint5] })).toBe(
+      "It is in the board's active sprint.",
     )
   })
 })
