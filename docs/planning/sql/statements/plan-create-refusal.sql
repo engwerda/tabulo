@@ -1,4 +1,4 @@
--- PlanStore.create, batch statement 2 of 2 (org ?1, repoId ?2, number ?3, toSprint ?5 or NULL, as
+-- PlanStore.create, batch statement 2 of 3 (org ?1, repoId ?2, number ?3, toSprint ?5 or NULL, as
 -- plan-create.sql, statement 1, binds them; ?4 is not read): the issue's plan as the write found
 -- it, all NULL when it has none, the state of `toSprint`, NULL for a sprint the organization does
 -- not have, and how many issues it holds. It runs in the same batch as plan-create, so it tells

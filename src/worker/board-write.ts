@@ -508,7 +508,7 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
  * sprint closed, went, or holds 200 issues by then, the plan is in the backlog at the same rank,
  * and `planSaved` is false. A plan someone else saved for the new issue meanwhile stays, and the
  * answer names it, with `orderSaved` and `planSaved` false. `sprintState` is the state of the sprint
- * the new plan joined, as the plan's write read it.
+ * the new plan joined, and `activeSprint` the board's active sprint, as the plan's write read them.
  */
 export const createCard = (token: AccessToken, login: string, request: CreateCardRequest) =>
   Effect.gen(function* () {
@@ -568,6 +568,7 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
         orderSaved: false,
         planSaved: false,
         sprintState: null,
+        activeSprint: null,
       } satisfies CreateCardResult
     }
     const card = toBoardCard(opened.layout, org, repo, created)
@@ -580,7 +581,8 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
           current: null,
         })
         if (rank === undefined) return yield* new PlanChanged()
-        const create = (to: SprintId | null) => store.create(org, named, { to, rank }, login)
+        const create = (to: SprintId | null) =>
+          store.create(org, opened.board.id, named, { to, rank }, login)
         return sprint === undefined || sprint.state === "closed"
           ? yield* create(null)
           : yield* create(sprint.id).pipe(
@@ -593,10 +595,12 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     const stored = Exit.isSuccess(saved) ? saved.value : undefined
     const plan = stored === undefined ? null : toCardPlan(stored.plan)
     const planned = stored?.created === true
+    const active = stored?.active
     return {
       card: { ...card, plan },
       orderSaved: planned,
       planSaved: planned && plan?.sprint === (request.sprint ?? null),
       sprintState: stored?.created === true ? stored.joined : null,
+      activeSprint: active === undefined ? null : { id: active.id, name: active.name },
     } satisfies CreateCardResult
   })

@@ -365,9 +365,10 @@ the board.
   notice says so. When the sprint it joined is not the board's active one by then, its notice names
   it, and says it has not started only when the answer read it planned (`sprintState`), never by
   what the page read before: "It is in Sprint 4, which has not started". A new issue made while the
-  board showed every issue goes to the backlog; when the board shows only a sprint's issues by the
-  time it is created, as after a sprint started meanwhile, its notice says "It is in the backlog;
-  the board now shows Sprint 4", with Open. The card panel shows and
+  board showed every issue goes to the backlog; when the board has an active sprint by the time it
+  is created (`activeSprint`), as after a sprint started meanwhile, which the page may read only
+  later, and the page does not show all issues, its notice says "It is in the backlog; the board
+  now shows Sprint 4", with Open. The card panel shows and
   sets the issue's sprint and estimate as the board's plan, which the page reads while a panel is
   open, lists the issue now, whatever a held board shows; until then it shows them as the board read
   them, and a sprint the plan does not name, as one a newer read of the board put the issue in, as
@@ -439,7 +440,7 @@ the board.
 | `POST /api/boards/delete` | Deletes a board and answers with `{}`. |
 | `GET /api/board?org=&board=` | The board, `columns` (the shown columns), `allColumns` (every column in the board's order), cards, `viewerCanArrange`, `failedRepos`, `closedSince` (the start of the Done window, as an ISO time), `sprint` (the board's active sprint, or null), `sprintSince` (since when Done shows the sprint's closed issues, as an ISO time, or null without a sprint), and `sprintLimit` (how far back a read lists a sprint's closed issues at most: 90 days before it, as an ISO time). `board` is a board id and defaults to `default`. |
 | `POST /api/board/move` | Moves one card and answers with `{ card, orderSaved, was }`. |
-| `POST /api/board/issues` | Creates an issue in a column and answers with `{ card, orderSaved, planSaved, sprintState }`. |
+| `POST /api/board/issues` | Creates an issue in a column and answers with `{ card, orderSaved, planSaved, sprintState, activeSprint }`. |
 | `POST /api/board/assignees` | Adds or removes one assignee and answers with `{ card }`. |
 | `POST /api/board/labels` | Adds or removes one label and answers with `{ card }`. |
 | `POST /api/board/milestone` | Sets or clears the milestone and answers with `{ card }`. |
@@ -610,7 +611,9 @@ server makes every check, and reads the column's top, before Forgejo creates the
    answers 200 with `orderSaved: false` and a card without a plan. `planSaved` says whether the
    plan Tabulo created is in the list the request named: the sprint, or the backlog without one.
    `sprintState` is the state of the sprint that plan joined, `planned` or `active`, as the write
-   that saved it read it, and null for a plan in no sprint or none saved.
+   that saved it read it, and null for a plan in no sprint or none saved. `activeSprint` is the
+   board's active sprint, its `id` and `name`, as the write of the plan read it, and null when the
+   board had none or no write of the plan answered.
 
 The card edits `POST /api/board/assignees`, `labels`, `milestone`, and `comment` take
 `{ org, repo, number }` and their own fields. Each answers 400 to an invalid name, number, or

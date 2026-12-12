@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers"
 import { Effect } from "effect"
 import { generateKeyBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
-import { BOARD_DELETE_SQL } from "../src/worker/board-store.ts"
+import { BOARD_DELETE_SQL, DEFAULT_BOARD } from "../src/worker/board-store.ts"
 import {
   makePlanStore,
   PLAN_SQL,
@@ -260,17 +260,20 @@ describe("create", () => {
     )
 
     const answer = await Effect.runPromise(
-      store.create("acme", issue, { to: null, rank: "a0" }, "ada"),
+      store.create("acme", DEFAULT_BOARD, issue, { to: null, rank: "a0" }, "ada"),
     )
 
-    expect(answer).toEqual({ plan: theirs, created: false })
+    expect(answer).toEqual({ plan: theirs, created: false, active: undefined })
     const fresh = { repoId: toRepoId(11), number: 71 }
     expect(
-      await Effect.runPromise(store.create("acme", fresh, { to: null, rank: "a0" }, "ada")),
+      await Effect.runPromise(
+        store.create("acme", DEFAULT_BOARD, fresh, { to: null, rank: "a0" }, "ada"),
+      ),
     ).toEqual({
       plan: { rank: "a0", sprint: null, points: null, listChanges: 0, revision: 1 },
       created: true,
       joined: null,
+      active: undefined,
     })
   })
 })

@@ -459,6 +459,31 @@ describe("POST /api/board/issues with a sprint", () => {
     expect(createsIssue(forgejo)).toBe(0)
   })
 
+  it("answers the board's active sprint as the write of the new issue's plan read it, a start while Forgejo created the issue included", async () => {
+    let startNow: (() => Promise<void>) | undefined
+    const intercept: FakeForgejoFixtures["intercept"] = async (method, path) => {
+      const run = startNow
+      if (method !== "POST" || path !== "/api/v1/repos/acme/api/issues" || run === undefined) {
+        return undefined
+      }
+      startNow = undefined
+      await run()
+      return undefined
+    }
+    const { post } = await session({ intercept })
+    const a = await addSprint(post, { name: "A" })
+    const before = await created(await post("/api/board/issues", createRequest()))
+    expect(before.activeSprint).toBeNull()
+
+    startNow = async () => {
+      await start(post, a)
+    }
+    const answer = await created(await post("/api/board/issues", createRequest()))
+    expect(startNow).toBeUndefined()
+    expect([answer.planSaved, answer.card.plan?.sprint]).toEqual([true, null])
+    expect(answer.activeSprint).toEqual({ id: a.id, name: "A" })
+  })
+
   it("answers planSaved as orderSaved without a sprint", async () => {
     const { post } = await session()
     const answer = await created(await post("/api/board/issues", createRequest()))
@@ -684,6 +709,39 @@ describe("the board's sprint on the client", () => {
         sprintsNow(views.boards.get("default"), views.plans.get("default")),
       ),
     ).toBe("It is in the backlog; the board now shows A.")
+  })
+
+  it("says a new issue made while the board showed no sprint is in the backlog once a sprint started meanwhile, though the page reads the start only after the answer", async () => {
+    const { post, call, cookies } = await session()
+    const a = await addSprint(post, { name: "A" })
+    const client = orgClient(call, cookies.ada)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Someone else starts A before the member sends; the page has not read it since.
+    await start(post, a)
+    const write = client.create("default", { repo: "api", title: "New", column: "todo" })
+    expect(write.sprint).toBeNull()
+
+    const ended = await client.step()
+    if (ended.status !== "fulfilled") throw new Error("the new issue was not created")
+    const answer = ended.value as CreateCardResult
+    expect(answer.card.plan?.sprint).toBeNull()
+    // Reads wait while a write is on its way, so the page still shows no sprint.
+    const views = client.views()
+    expect(views.boards.get("default")?.sprint).toBeNull()
+    const now = sprintsNow(views.boards.get("default"), views.plans.get("default"))
+    expect(createdDetail(answer, write, now)).toBe("It is in the backlog; the board now shows A.")
+    // Under All issues the board shows it.
+    expect(createdDetail(answer, write, { ...now, all: true })).toBe("New")
+    // The read after the write shows A, and the sprint's view no longer shows the new issue.
+    const board = await client.readBoard("default")
+    expect(board.sprint?.id).toBe(a.id)
+    const card = shownBoard(client).cards.find((each) => each.key === answer.card.key)
+    expect(card?.plan?.sprint).toBeNull()
+    expect(
+      card !== undefined &&
+        matchesFilters(card, readFilters(new URLSearchParams()), "ada", board.sprint?.id ?? null),
+    ).toBe(false)
   })
 
   it("takes the board's sprint and its finished work before the Done window off once a close or deletion is on its way, and after", async () => {

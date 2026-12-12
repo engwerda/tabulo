@@ -1,4 +1,4 @@
--- PlanStore.create, batch statement 1 of 2 (org ?1, repoId ?2, number ?3, rank ?4, toSprint ?5 or
+-- PlanStore.create, batch statement 1 of 3 (org ?1, repoId ?2, number ?3, rank ?4, toSprint ?5 or
 -- NULL, now ?6, login ?7): the first plan of an issue Tabulo just created. It only inserts, so a
 -- plan someone saved for the issue meanwhile, as an Add to backlog of it as New, stays as they
 -- saved it. `toSprint` takes the issue only while it is not closed and holds fewer than 200 issues.

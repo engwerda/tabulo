@@ -375,6 +375,12 @@ export const CreateCardResult = Schema.Struct({
    * active. Null when the plan is in no sprint or was not saved.
    */
   sprintState: Schema.NullOr(Schema.Literals(["planned", "active"])),
+  /**
+   * The board's active sprint, its id and name, as the write of the card's plan read it, or null
+   * when the board had none or no write of the plan answered. A new issue in the backlog does not
+   * show while the board shows only that sprint's issues.
+   */
+  activeSprint: Schema.NullOr(Schema.Struct({ id: PlanId, name: Schema.String })),
 })
 export type CreateCardResult = typeof CreateCardResult.Type
 

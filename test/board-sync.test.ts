@@ -480,6 +480,7 @@ describe("a confirmed card move or new issue", () => {
           orderSaved: true,
           planSaved: true,
           sprintState: null,
+          activeSprint: null,
         })
       }),
     ).mutate(
@@ -631,6 +632,7 @@ describe("a move that Forgejo applied only in part", () => {
           orderSaved: true,
           planSaved: true,
           sprintState: null,
+          activeSprint: null,
         })
       }),
     ).mutate(

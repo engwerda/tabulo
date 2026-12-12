@@ -439,24 +439,28 @@ export class PlanStore extends Context.Service<
       updatedBy: string,
     ) => Effect.Effect<StoredPlan, PlanChanged | SprintGone | SprintClosed | SprintFull>
     /**
-     * Gives an issue Tabulo just created its first plan, at `rank` in `to`, or the backlog for
-     * null, and answers it, `created`, with the state of `to` as the write's batch read it
-     * (`joined`), null for the backlog. An issue that has a plan by then keeps it, which it
-     * answers, not created. SprintGone, SprintClosed, or SprintFull when `to` is gone, closed, or
-     * holds 200 issues.
+     * Gives an issue Tabulo just created on `board` its first plan, at `rank` in `to`, or the
+     * backlog for null, and answers it, `created`, with the state of `to` as the write's batch read
+     * it (`joined`), null for the backlog. An issue that has a plan by then keeps it, which it
+     * answers, not created. Either answer names the board's active sprint as the batch read it
+     * (`active`). SprintGone, SprintClosed, or SprintFull when `to` is gone, closed, or holds 200
+     * issues.
      */
     readonly create: (
       org: string,
+      board: BoardId,
       issue: PlanIssue,
       placement: { readonly to: SprintId | null; readonly rank: string },
       updatedBy: string,
     ) => Effect.Effect<
-      | {
-          readonly plan: StoredPlan
-          readonly created: true
-          readonly joined: "planned" | "active" | null
-        }
-      | { readonly plan: StoredPlan; readonly created: false },
+      (
+        | {
+            readonly plan: StoredPlan
+            readonly created: true
+            readonly joined: "planned" | "active" | null
+          }
+        | { readonly plan: StoredPlan; readonly created: false }
+      ) & { readonly active: SprintRecord | undefined },
       PlanChanged | SprintGone | SprintClosed | SprintFull
     >
     /**
@@ -891,30 +895,34 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
           : new PlanChanged()
       }),
 
-    create: (org, issue, { to, rank }, updatedBy) =>
+    create: (org, board, issue, { to, rank }, updatedBy) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
         const values = [org, issue.repoId, issue.number, rank, to, now, updatedBy]
         // The statement only inserts. The read in the same batch sees the plan as the write did,
         // so a plan someone saved meanwhile is the one answered, and tells a refused `to` apart.
-        const [written, refusal] = yield* query(() =>
+        const [written, refusal, activeRead] = yield* query(() =>
           db.batch([
             db.prepare(PLAN_SQL["plan-create"]).bind(...values),
             db.prepare(PLAN_SQL["plan-create-refusal"]).bind(...values.slice(0, 5)),
+            db.prepare(PLAN_SQL["read-active-sprint"]).bind(org, board),
           ]),
         )
         const [row] = written?.results ?? []
         const why = Schema.decodeUnknownSync(CreateRefusalRow)(refusal?.results[0])
+        const [activeRow] = activeRead?.results ?? []
+        const active = activeRow === undefined ? undefined : toSprintRecord(activeRow)
         if (row !== undefined) {
           // The batch read `to` after the write took the issue into it, null for the backlog.
           const joined = why.state === "planned" || why.state === "active" ? why.state : null
-          return { plan: toStoredPlan(row), created: true, joined } as const
+          return { plan: toStoredPlan(row), created: true, joined, active } as const
         }
         if (why.rank !== null && why.list_changes !== null && why.revision !== null) {
           const { rank, sprint_id, points, list_changes, revision } = why
           return {
             plan: { rank, sprint: sprint_id, points, listChanges: list_changes, revision },
             created: false,
+            active,
           } as const
         }
         if (to === null) return yield* new PlanChanged()

@@ -938,6 +938,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           filteredOut: noMatches,
           repos: creatableRepos,
           sprint,
+          allIssues: filters.sprint === ALL_ISSUES,
           pending: queued,
           offlineNotice,
           openCard: openPanel,

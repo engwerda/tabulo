@@ -42,6 +42,8 @@ export type ComposerPage = {
   readonly repos: ReadonlyArray<string>
   /** The sprint a new issue joins: the board's active sprint while the board shows only its issues. */
   readonly sprint: { readonly id: number; readonly name: string } | null
+  /** Whether the address shows every issue (`sprint=all`), whatever sprint the board has. */
+  readonly allIssues: boolean
   /** The organization's writes on their way. */
   readonly pending: ReadonlyArray<OrgWrite>
   readonly offlineNotice: (detail: string) => void
@@ -91,8 +93,7 @@ export const useComposer = (org: string, board: string) => {
       const { card } = answer
       storeBoardCard(queryClient, org, card)
       const views = orgViews(queryClient, org)
-      // The page shows every issue when it shows no sprint, as the sprint=all address does.
-      const all = page.current !== undefined && page.current.sprint === null
+      const all = page.current?.allIssues === true
       const now = sprintsNow(views.boards.get(write.board), views.plans.get(write.board), all)
       composerTitles.edit({ org, board: write.board, column: write.column }, (title) =>
         draftAfterCreate(title, write.title),
