@@ -11,6 +11,7 @@ import { LabelChip, LabelList } from "../ui/LabelChip.tsx"
 import { buttonClass, MenuOption, Popover, propertyTrigger } from "../ui/primitives.tsx"
 import { SearchField } from "../ui/SearchField.tsx"
 import { ColumnDot, LabelName, RepoIssueRef } from "./BoardCardView.tsx"
+import type { CardsHidden } from "./BoardColumnView.tsx"
 import type { CardUpdate } from "./BoardPage.tsx"
 import type { ShownCard } from "./board-view.ts"
 
@@ -160,13 +161,15 @@ type CardPanelProps = {
   readonly movable: boolean
   /**
    * Position among the shown cards of its column, for the previous and next buttons. A card the
-   * filters hide still counts, so stepping starts from it.
+   * filters or the sprint hide (`hidden`) still counts, so stepping starts from it.
    */
   readonly position: {
     readonly index: number
     readonly count: number
-    readonly hiddenByFilters: boolean
+    readonly hidden: CardsHidden
   }
+  /** The card's sprint and estimate (`PlanProperties`), after its status. */
+  readonly plan: ReactNode
   readonly onStep: (step: -1 | 1) => void
   readonly onMoveTo: (column: string) => void
   readonly onToggleAssigned: () => void
@@ -186,6 +189,7 @@ export const CardPanel = ({
   viewer,
   movable,
   position,
+  plan,
   onStep,
   onMoveTo,
   onToggleAssigned,
@@ -277,11 +281,13 @@ export const CardPanel = ({
       headerControls={
         <>
           <span className="mr-1.5 hidden text-xs text-zinc-500 tabular-nums sm:inline dark:text-zinc-400">
-            {position.hiddenByFilters
+            {position.hidden === "filters"
               ? "Hidden by filters"
-              : position.count > 0 &&
-                position.index >= 0 &&
-                `${position.index + 1} of ${position.count}`}
+              : position.hidden === "sprint"
+                ? "Not in the sprint"
+                : position.count > 0 &&
+                  position.index >= 0 &&
+                  `${position.index + 1} of ${position.count}`}
           </span>
           <button
             type="button"
@@ -355,6 +361,7 @@ export const CardPanel = ({
               </span>
             )}
           </Property>
+          {plan}
 
           <Property name="Assignees">
             <div className="flex flex-wrap items-center gap-1">

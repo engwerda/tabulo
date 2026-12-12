@@ -2,16 +2,20 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useSearchParams } from "wouter"
 import {
+  type BoardCard,
   type CardUpdateResult,
   DEFAULT_BOARD_ID,
   DEFAULT_BOARD_NAME,
+  identityKey,
   MAX_BOARDS,
+  sameIssue,
 } from "../../shared/api.ts"
 import {
   fetchBoard,
   fetchOrgRepos,
   fetchOrgs,
   fetchPlan,
+  fetchSprints,
   moveCard,
   RequestFailed,
   setAssignee,
@@ -20,7 +24,16 @@ import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
-import { localDay } from "../plan/plan-view.ts"
+import { PlanProperties } from "../plan/PlanProperties.tsx"
+import {
+  estimateSaid,
+  localDay,
+  planLists,
+  planPageReads,
+  sprintHints,
+  sprintLists,
+} from "../plan/plan-view.ts"
+import { usePlanWrites } from "../plan/use-plan-writes.tsx"
 import { ORGS, OrgSwitcher } from "../scope/OrgPicker.tsx"
 import { forgetBoard, rememberBoard } from "../scope/remembered.ts"
 import {
@@ -69,6 +82,7 @@ import {
   boardWriteKey,
   type CardMove,
   FILTER_PARAMS,
+  isAnswered,
   isFiltered,
   isNewIssue,
   ME,
@@ -109,6 +123,8 @@ import {
   type MoveOrigin,
   madeMove,
   movedAgain,
+  pickedAs,
+  pickerEnd,
   retryMove,
   seenFrom,
   undoMove,
@@ -366,6 +382,18 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       dismissOffline.current = null
     }
   }, [online])
+
+  // The card panel's Sprint and Points rows place and estimate the card on the board's plan, as
+  // the Plan page does, which the page reads while a card's panel is open.
+  useQuery({
+    ...planPageReads(org, boardId, settled, {
+      plan: () => fetchPlan(org, boardId),
+      history: () => fetchSprints(org, boardId),
+    }).plan,
+    enabled: selectedRef !== null,
+  })
+  const planWrites = usePlanWrites(org, boardId, { offlineNotice, landed: () => {} })
+  const today = localDay(now)
 
   // Cards whose move or placement the server has not confirmed yet.
   const saving = new Set(queued.map(writtenKey))
@@ -664,6 +692,56 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const step = (offset: -1 | 1) => {
     const target = selectedColumn[selectedIndex + offset]
     if (target !== undefined) setCardParam(cardRef(target), true)
+  }
+  // What hides the open card from the columns: the filters, or the sprint alone.
+  const selectedHidden =
+    selectedCard === undefined || visible(selectedCard)
+      ? null
+      : matchesFilters(selectedCard, { ...boardFilters, sprint: ALL_ISSUES }, viewer.login)
+        ? "sprint"
+        : "filters"
+
+  /**
+   * The open card's sprint and estimate, which a member sets once the board's plan lists the card
+   * (`pickedAs`); until then they show as the board knows them: its active sprint, and the points.
+   */
+  const planRows = (card: BoardCard) => {
+    const shown = views.plans.get(boardId)
+    const listed = shown !== undefined && pickedAs(shown, card) !== undefined
+    const active = data?.sprint ?? null
+    const inActive = active !== null && card.plan?.sprint === active.id
+    const sprints =
+      shown !== undefined
+        ? sprintLists(planLists(shown)).map((each) => each.sprint)
+        : inActive
+          ? [active]
+          : []
+    const arrange = data?.viewerCanArrange === true && card.readOnlyReason === null && listed
+    const points = card.plan?.points ?? null
+    return (
+      <PlanProperties
+        // A picker belongs to one issue, by its identity, so nothing it holds or says reaches
+        // another's panel.
+        key={identityKey(org, card)}
+        issue={card}
+        points={points}
+        fresh={card.plan === null}
+        editable={arrange}
+        estimating={queued.some((write) => write._tag === "Points" && sameIssue(write, card))}
+        said={estimateSaid(planWrites.news.get(identityKey(data?.org ?? org, card)), points)}
+        onEstimate={planWrites.estimateItem}
+        sprint={shown !== undefined || inActive ? (card.plan?.sprint ?? null) : null}
+        sprints={sprints}
+        sprintHints={sprintHints(sprints, today)}
+        movable={arrange && card.state === "open"}
+        onSprint={(picked, sprint) => {
+          const plan = planWrites.shownPlan()
+          if (plan === undefined) return
+          const target = { _tag: "End", end: pickerEnd(plan, picked, sprint) } as const
+          planWrites.startPlace({ key: picked.key, toSprint: sprint, target }, picked)
+        }}
+      />
+    )
   }
 
   // Opening the panel adds a history entry, so Back closes it. Closing goes back to that entry
@@ -1053,7 +1131,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           <BoardSprint
             sprint={data.sprint}
             cards={data.cards}
-            today={localDay(now)}
+            today={today}
             all={sprint === null}
             onShowAll={showAll}
             className="mx-4 mb-3 sm:mx-6"
@@ -1297,8 +1375,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
               position={{
                 index: selectedIndex,
                 count: selectedColumn.length,
-                hiddenByFilters: !visible(selectedCard),
+                hidden: selectedHidden,
               }}
+              plan={isAnswered(selectedCard) ? planRows(selectedCard) : null}
               onStep={step}
               onMoveTo={(column) => moveToTop(selectedCard, column)}
               onToggleAssigned={() => toggleAssigned(selectedCard)}
