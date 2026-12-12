@@ -871,29 +871,131 @@ describe("children named by a repository's other names", () => {
     expect(await planOf(`${API}#3`)).toMatchObject({ epic: "Checkout" })
   })
 
-  it("answers 400 naming a requested repository moved to another organization, and writes nothing", async () => {
-    const theirs = boardIssue("api", 3, {
-      html_url: "https://forgejo.example/globex/api/issues/3",
-      repository: { id: 9, name: "api", owner: "globex", full_name: "globex/api" },
-    })
-    const { importEpics, forgejo } = await importing({
-      orgs: [
-        importOrg({ epic: { body: "", timeline: [] } }),
-        globex({ repos: [boardRepo("api", { id: 9, issues: [theirs] })] }),
-      ],
-    })
-    forgejo.transferRepo("acme", "web", "globex")
-    const epic = forgejo.issue("globex", "web", 1)
-    if (epic !== undefined) epic.body = "- api#3"
-
-    const response = await importEpics({ repos: ["web"] })
-
-    expect(await errorOf(response)).toEqual({
+  describe("a requested repository moved to another organization", () => {
+    const MOVED = {
       status: 400,
       code: "repos_unavailable",
       error: "web is no longer in acme. Check the names and your access, then import again.",
+    }
+
+    /** Globex, whose api#3 of repository 9 the moved epic's `- api#3` names there. */
+    const globexApi = () =>
+      globex({
+        repos: [
+          boardRepo("api", {
+            id: 9,
+            issues: [
+              boardIssue("api", 3, {
+                html_url: "https://forgejo.example/globex/api/issues/3",
+                repository: { id: 9, name: "api", owner: "globex", full_name: "globex/api" },
+              }),
+            ],
+          }),
+        ],
+      })
+
+    /** acme of importOrg with `epic`, whose web lists #100 before its epic. */
+    const pagedWeb = (epic: Partial<FakeIssue> = {}) => {
+      const org = importOrg({ epic })
+      org.repos.find(({ name }) => name === "web")?.issues.unshift(boardIssue("web", 100))
+      return org
+    }
+
+    /** An intercept that runs `change` once, before Forgejo answers the `nth` request of `path`. */
+    const onRequest = (path: string, nth: number, change: () => void) => {
+      let seen = 0
+      return (_: string, requested: string) => {
+        if (requested === path && ++seen === nth) change()
+        return undefined
+      }
+    }
+
+    /** Moves acme/web to Globex, where its epic's description says `- api#3`. */
+    const moveWeb = (forgejo: FakeForgejo) => {
+      forgejo.transferRepo("acme", "web", "globex")
+      const epic = forgejo.issue("globex", "web", 1)
+      if (epic !== undefined) epic.body = "- api#3"
+    }
+
+    it("answers 400 naming it, and writes nothing", async () => {
+      const { importEpics, forgejo } = await importing({
+        orgs: [importOrg({ epic: { body: "", timeline: [] } }), globexApi()],
+      })
+      moveWeb(forgejo)
+
+      const response = await importEpics({ repos: ["web"] })
+
+      expect(await errorOf(response)).toEqual(MOVED)
+      expect(await everyRow()).toEqual([[], [], []])
     })
-    expect(await everyRow()).toEqual([[], [], []])
+
+    it("answers the same when it moves between two pages of its issues", async () => {
+      const { importEpics, forgejo } = await importing({
+        orgs: [pagedWeb({ body: "", timeline: [] }), globexApi()],
+        maxPageSize: 1,
+        intercept: onRequest("/api/v1/repos/acme/web/issues", 3, () => moveWeb(forgejo)),
+      })
+
+      const response = await importEpics({ repos: ["web"] })
+
+      expect(forgejo.issue("globex", "web", 1)).toBeDefined()
+      expect(await errorOf(response)).toEqual(MOVED)
+      expect(await everyRow()).toEqual([[], [], []])
+    })
+
+    it("answers the same when it moves away between two pages of its issues, and back", async () => {
+      const moves: Array<string> = []
+      const away = onRequest("/api/v1/repos/acme/web/issues", 3, () => {
+        moveWeb(forgejo)
+        moves.push("away")
+      })
+      const back = onRequest("/api/v1/repos/acme/web/issues/1/timeline", 1, () => {
+        forgejo.transferRepo("globex", "web", "acme")
+        moves.push("back")
+      })
+      const { importEpics, forgejo } = await importing({
+        orgs: [pagedWeb({ body: "", timeline: [] }), globexApi()],
+        maxPageSize: 1,
+        intercept: (method, path) => away(method, path) ?? back(method, path),
+      })
+
+      const response = await importEpics({ repos: ["web"] })
+
+      expect(moves).toEqual(["away", "back"])
+      expect(await errorOf(response)).toEqual(MOVED)
+      expect(await everyRow()).toEqual([[], [], []])
+    })
+
+    it("answers the same when it moves before the import reads it again", async () => {
+      const { importEpics, forgejo } = await importing({
+        orgs: [importOrg(), globex()],
+        intercept: onRequest("/api/v1/repos/acme/web", 2, () =>
+          forgejo.transferRepo("acme", "web", "globex"),
+        ),
+      })
+
+      const response = await importEpics({ repos: ["web"] })
+
+      expect(forgejo.issue("globex", "web", 1)).toBeDefined()
+      expect(await errorOf(response)).toEqual(MOVED)
+      expect(await everyRow()).toEqual([[], [], []])
+    })
+
+    it("still adds a child whose repository moves between two pages", async () => {
+      const { importEpics, forgejo } = await importing({
+        orgs: [pagedWeb(), globex()],
+        maxPageSize: 1,
+        intercept: onRequest("/api/v1/repos/acme/web/issues", 3, () =>
+          forgejo.transferRepo("acme", "api", "globex"),
+        ),
+      })
+
+      const answer = await imported(await importEpics({ repos: ["web"] }))
+
+      expect(forgejo.issue("globex", "api", 3)).toBeDefined()
+      expect(answer).toEqual({ epics: 1, issues: 3, skipped: NONE_SKIPPED })
+      expect(await planOf(`${API}#3`)).toMatchObject({ epic: "Checkout" })
+    })
   })
 
   /** Renames web to legacy and next to web when the import reads web#1's timeline. */
