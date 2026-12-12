@@ -1412,7 +1412,7 @@ INSERT INTO result SELECT 'R sprintIssues answers the issues of the given sprint
 .output closed-sprints.tmp
 .read statements/read-closed-sprints.sql
 .output stdout
-INSERT INTO result SELECT 'R closedSprints answers a board''s closed sprints, the latest first day first, with the totals frozen when each closed',
+INSERT INTO result SELECT 'R boardSprints, of closed sprints, answers a board''s closed sprints, the latest first day first, with the totals frozen when each closed',
   trim(readfile('closed-sprints.tmp'), char(10)) =
     (SELECT id FROM sprints WHERE name = 'Sprint 3')
       || '|default|Sprint 3|2026-12-29|2027-01-11|closed|3|6000|1|5' || char(10)
@@ -1423,7 +1423,7 @@ INSERT INTO result SELECT 'R closedSprints answers a board''s closed sprints, th
 .output closed-sprints.tmp
 .read statements/read-closed-sprints.sql
 .output stdout
-INSERT INTO result SELECT 'R closedSprints answers at most the limit',
+INSERT INTO result SELECT 'R boardSprints, of closed sprints, answers at most the limit',
   trim(readfile('closed-sprints.tmp'), char(10)) =
     (SELECT id FROM sprints WHERE name = 'Sprint 3')
       || '|default|Sprint 3|2026-12-29|2027-01-11|closed|3|6000|1|5'
@@ -1433,13 +1433,13 @@ INSERT INTO result SELECT 'R closedSprints answers at most the limit',
 .output closed-sprints.tmp
 .read statements/read-closed-sprints.sql
 .output stdout
-INSERT INTO result SELECT 'R closedSprints answers nothing for a deleted board once its sprints went with it',
+INSERT INTO result SELECT 'R boardSprints, of closed sprints, answers nothing for a deleted board once its sprints went with it',
   trim(readfile('closed-sprints.tmp'), char(10)) = '' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 "'cap00001'"
 .output closed-sprints.tmp
 .read statements/read-closed-sprints.sql
 .output stdout
-INSERT INTO result SELECT 'R closedSprints leaves out planned and active sprints',
+INSERT INTO result SELECT 'R boardSprints, of closed sprints, leaves out planned and active sprints',
   trim(readfile('closed-sprints.tmp'), char(10)) =
     (SELECT id FROM sprints WHERE name = 'Old') || '|cap00001|Old|2026-01-01|2026-01-14|closed|2|5|4|7'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
