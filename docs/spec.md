@@ -268,11 +268,11 @@ the board.
     two reads of the same settings, the later one says which repositories the member can read. While
     the member's save of the settings is on its way, the board and its plan show by the settings it
     sends, the counts of each sprint's issues the plan leaves out among them.
-    The new-issue composer offers those repositories; when the one the member chose leaves
-    the board, it asks for another rather than pick one. A column whose cards the board's own read
-    did not list, as while a save that adds a repository waits, says that its cards have not loaded
-    yet rather than that it has none; after a repository failed to list or was cut short, in the
-    board's read or a newer read of its plan, it says that some cards could not load. A move, new issue, or
+    The new-issue composer offers those repositories; when the one the member chose leaves the
+    board, it asks for another rather than pick one. A column whose cards the board's own read did
+    not list, as while a save that adds a repository waits, says that its cards have not loaded yet
+    rather than that it has none; after a repository failed to list or was cut short, in the board's
+    read or a newer read of its plan, it says that some cards could not load. A move, new issue, or
     placement names the board it was made on, and the server checks it against the board's settings
     when it comes: one made after a settings save comes once the save is answered. One in a
     repository the board no longer reads, or to a column it no longer shows, changes nothing, and a
@@ -381,13 +381,12 @@ the board.
   that takes a card into or out of the sprint, or starts, closes, or deletes it, waits while the
   member uses the board, as a change into or out of the filters does (**Refresh**), though no card
   changed; meanwhile the board, its header, and an open composer keep the sprint they showed. A new
-  issue sent then goes to that sprint: the server puts it there while the sprint is not closed, planned
-  included, and in the backlog once it closed or was deleted, and its notice says where it went.
-  A start, change, close, or
-  deletion of the member's own shows on the board at once, and a close or deletion takes the
-  sprint's issues closed before the Done window out of Done, as a later first day takes out those
-  closed before both. Without an active sprint, the board
-  shows every issue, offers no switch, and says nothing of sprints.
+  issue sent then goes to that sprint: the server puts it there while the sprint is not closed,
+  planned included, and in the backlog once it closed or was deleted, and its notice says where it
+  went. A start, change, close, or deletion of the member's own shows on the board at once, and a
+  close or deletion takes the sprint's issues closed before the Done window out of Done, as a later
+  first day takes out those closed before both. Without an active sprint, the board shows every
+  issue, offers no switch, and says nothing of sprints.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
   a card's title, labels, assignees, milestone, comments, or plan other than its rank shows at once,
   unless it takes the card into or out of the active filters. That, and a change to the layout, a
@@ -1090,11 +1089,11 @@ the board's planned and active sprints that closed since `closedSince`, the star
 window as an ISO time. An item in another board's sprint names that sprint, which `sprints` does not
 hold and `otherSprints` does, with its `id`, `board`, `name`, and `state`, as the read of the items'
 plans found it, by id. It names no other sprint, so only a sprint of an issue the user can read,
-which that board's plan shows anyone who sees the organization. `unlisted` counts, by sprint id, the issues of each of the board's planned or active sprints
-that `items` leaves out: closed before `closedSince`, in a repository the board does not list or
-that failed to load, or in one the user cannot read. It names none of them, and counts by identity
-the sprint's issues that are no item, so an issue placed into the sprint while the plan is read is
-an item or counted, never both.
+which that board's plan shows anyone who sees the organization. `unlisted` counts, by sprint id, the
+issues of each of the board's planned or active sprints that `items` leaves out: closed before
+`closedSince`, in a repository the board does not list or that failed to load, or in one the user
+cannot read. It names none of them, and counts by identity the sprint's issues that are no item, so
+an issue placed into the sprint while the plan is read is an item or counted, never both.
 
 `GET /api/plan` answers 404 when Forgejo does not show the organization to the user, and 404
 with the code `board_not_found` when the organization has no such board. It reads the board's
