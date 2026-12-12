@@ -53,6 +53,7 @@ import {
   pointsLabel,
   pointsStep,
   resolvePlace,
+  rolloverChoice,
   rolloverMayOverflow,
   rowMoves,
   type ShownPlan,
@@ -1471,6 +1472,31 @@ describe("sprints on the Plan page", () => {
     expect(rolloverMayOverflow({ ...next, unlisted: 197 }, active)).toBe(true)
     // A rollover the page cannot count may hold anything; the server decides.
     expect(rolloverMayOverflow({ ...next, unlisted: null }, active)).toBe(false)
+  })
+
+  it("sends a close's unfinished issues where its dialog shows them, the next planned sprint once someone deletes or starts the chosen one", () => {
+    const withSprints = (sprints: ReadonlyArray<Sprint>) => planLists({ ...sprinted, sprints })
+    const three = sprint(3, { startsOn: "2027-01-18" })
+    const open = withSprints([...sprinted.sprints, three])
+    expect(open.planned.map((list) => list.sprint.id)).toEqual([2, 3])
+    expect(rolloverChoice(open.planned, 3)).toBe(3)
+    expect(rolloverChoice(open.planned, null)).toBeNull()
+
+    // Someone deletes Sprint 3 while the dialog is open.
+    expect(rolloverChoice(withSprints(sprinted.sprints).planned, 3)).toBe(2)
+    // Someone starts it, so it is no longer planned.
+    const started = withSprints([sprint(2), { ...three, state: "active" }])
+    expect(rolloverChoice(started.planned, 3)).toBe(2)
+    // The member's own deletion of Sprint 2 on its way, with no other planned sprint left.
+    const deleting = planLists(
+      sprintWrites([
+        { _tag: "SprintDelete", org: "acme", board: "default", sprint: 2, version: 1 },
+      ]),
+    )
+    expect(deleting.planned).toEqual([])
+    expect(rolloverChoice(deleting.planned, 2)).toBeNull()
+    // The backlog the member chose stays chosen.
+    expect(rolloverChoice(started.planned, null)).toBeNull()
   })
 
   it("says what a saved close moved and finished, and of a lost answer only that it closed", () => {

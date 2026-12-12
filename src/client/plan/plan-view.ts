@@ -1219,6 +1219,21 @@ export const closePreview = (list: SprintList) => {
 }
 
 /**
+ * The list a close's unfinished issues go to, as the close dialog shows and sends it, of the board's
+ * planned sprints as the page shows them now (`targets`, next first): `chosen`, what the member
+ * picked or the dialog first offered, while it is the backlog (null) or still one of them;
+ * otherwise, as once someone deleted or started it, the next of them now, or the backlog without
+ * one.
+ */
+export const rolloverChoice = (
+  targets: ReadonlyArray<{ readonly sprint: Pick<Sprint, "id"> }>,
+  chosen: number | null,
+) =>
+  chosen === null || targets.some((list) => list.sprint.id === chosen)
+    ? chosen
+    : (targets[0]?.sprint.id ?? null)
+
+/**
  * Whether the planned sprint `into` may lack room for the issues a close of `closing` rolls over:
  * the issues it holds and those that roll over as the page counts them, the ones the plan leaves
  * out of the closing sprint among them, pass the most a sprint holds. The server decides, and

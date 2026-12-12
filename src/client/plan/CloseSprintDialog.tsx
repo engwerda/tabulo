@@ -6,8 +6,10 @@ import {
   dayRange,
   isNewSprint,
   pointsLabel,
+  rolloverChoice,
   rolloverMayOverflow,
   type SprintList,
+  sprintHints,
 } from "./plan-view.ts"
 import { dialogClass, useModal } from "./SprintDialog.tsx"
 
@@ -19,8 +21,10 @@ const issues = (count: number) => (count === 1 ? "1 issue" : `${count} issues`)
 /**
  * Asks how to close the board's active sprint, and says what happens: its finished issues, those
  * Forgejo has closed, stay in its totals for History and leave the plan; its unfinished ones move
- * to the sprint the member picks, the next planned one at first, or the backlog. Tabulo checks
- * each issue in Forgejo as it closes the sprint. Keep it open has focus, so Enter closes nothing.
+ * to the sprint the member picks, the next planned one at first, or the backlog, as the board's
+ * planned sprints are now (`rolloverChoice`), which the radios, the words, and the request share.
+ * Sprints that share a name say what tells them apart (`sprintHints`). Tabulo checks each issue in
+ * Forgejo as it closes the sprint. Keep it open has focus, so Enter closes nothing.
  */
 export const CloseSprintDialog = ({
   closing,
@@ -42,11 +46,20 @@ export const CloseSprintDialog = ({
   const keep = useRef<HTMLButtonElement>(null)
   const { dialog, close } = useModal(() => keep.current)
   const targets = planned.filter((list) => !isNewSprint(list.sprint.id))
-  const [rollover, setRollover] = useState<number | null>(targets[0]?.sprint.id ?? null)
+  const [chosen, setChosen] = useState<number | null>(targets[0]?.sprint.id ?? null)
+  const rollover = rolloverChoice(targets, chosen)
+  const hints = sprintHints(
+    targets.map((list) => list.sprint),
+    today,
+  )
   const { sprint } = closing
   const { finished, points, unfinished, unlisted } = closePreview(closing)
   const into = targets.find((list) => list.sprint.id === rollover)
-  const intoName = into === undefined ? "the backlog" : into.sprint.name
+  const intoHint = into === undefined ? undefined : hints.get(into.sprint.id)
+  const intoName =
+    into === undefined
+      ? "the backlog"
+      : `${into.sprint.name}${intoHint === undefined ? "" : ` (${intoHint})`}`
   const overflow = into !== undefined && rolloverMayOverflow(into, closing)
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is on the backdrop
@@ -99,7 +112,7 @@ export const CloseSprintDialog = ({
                         type="radio"
                         name={`${id}-rollover`}
                         checked={checked}
-                        onChange={() => setRollover(value)}
+                        onChange={() => setChosen(value)}
                         className="size-4 shrink-0 accent-indigo-600"
                       />
                       <span className="min-w-0 flex-1">
@@ -109,7 +122,7 @@ export const CloseSprintDialog = ({
                         <span className={`block text-xs ${muted}`}>
                           {target === null
                             ? "In their place among the ranked work"
-                            : `${dayRange(target, today)}${target.id === targets[0]?.sprint.id ? " · Next sprint" : ""}`}
+                            : `${hints.get(target.id) ?? dayRange(target, today)}${target.id === targets[0]?.sprint.id ? " · Next sprint" : ""}`}
                         </span>
                       </span>
                     </label>

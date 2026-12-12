@@ -791,8 +791,11 @@ deleted, a notice says so, and that its issues are back in the backlog unless th
 none, as when someone moved them out first, or its answer was lost. The active sprint's menu closes
 it after a confirmation, focused on Keep it open, that says how many of its listed issues Forgejo
 has closed and their points, which count in History, and how many open ones move on, and asks where:
-to a planned sprint of the board, the next one by default, each with its days, or to the backlog, in
-their place. A board without a planned sprint sends them to the backlog and says so. The
+to a planned sprint of the board, the next one by default, each with its days, after its place among
+those that share its name and days, as a menu says it, or to the backlog, in their place. A board
+without a planned sprint sends them to the backlog and says so. When someone deletes or starts the
+chosen sprint while the confirmation is open, it chooses the next planned sprint then, or the
+backlog without one, and says so, and the close sends what it shows. The
 confirmation says how many issues of the sprint the plan does not list, which move on too unless
 finished, and, when the sprint they go to may lack room, that the server refuses a close that would
 pass 200 issues there. Once closed, a notice says how many unfinished issues moved and where, and
