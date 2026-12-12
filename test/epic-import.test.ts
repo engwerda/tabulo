@@ -764,6 +764,27 @@ describe("a write between the import's reads and its batch", () => {
     expect(new Set(ranked.map(({ rank }) => rank)).size).toBe(5)
   })
 
+  it("acts as a rerun when an import of the same repositories lands meanwhile", async () => {
+    const { importEpics, beforeImport, cookies } = await importing()
+    let other: ImportEpicsResult | undefined
+    let saved: unknown
+    beforeImport(async () => {
+      other = await imported(await importEpics({}, cookies.grace))
+      saved = await everyRow()
+    })
+
+    const answer = await imported(await importEpics())
+
+    expect(other).toEqual({ epics: 1, issues: 3, skipped: NONE_SKIPPED })
+    expect(answer).toEqual({ epics: 0, issues: 0, skipped: NONE_SKIPPED })
+    expect(await everyRow()).toEqual(saved)
+    expect((await plans()).map(({ revision, updatedBy }) => [revision, updatedBy])).toEqual([
+      [1, "grace"],
+      [1, "grace"],
+      [1, "grace"],
+    ])
+  })
+
   it("gives two imports at once distinct ranks, though both read the same last rank", async () => {
     const { importEpics, beforeImport } = await importing({
       orgs: [
