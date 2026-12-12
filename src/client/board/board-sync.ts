@@ -26,7 +26,7 @@ import type {
   UpdateBoardRequest,
   UpdateSprintRequest,
 } from "../../shared/api.ts"
-import { laterPlan, sameIssue } from "../../shared/api.ts"
+import { type IdentityKey, identityKey, laterPlan, sameIssue } from "../../shared/api.ts"
 import { failedRequestAs, isNotFound, keepSentAt, RequestFailed, sentAtOf } from "../api.ts"
 import {
   compareSprints,
@@ -636,12 +636,13 @@ export const placeWrites = (
   org: string,
   send: (request: PlaceIssueRequest) => Promise<PlanResult>,
   reads: BoardReads,
-  notices: { readonly close: (key: string) => void },
+  notices: { readonly close: (key: IdentityKey) => void },
 ) => ({
   mutationKey: placeMutationKey(org),
   scope: placeScope(org),
   ...KEPT_WRITES,
-  onMutate: (write: PlaceWrite) => notices.close(write.placement.key),
+  // By the issue's identity: a placement of an issue that took its name since closes none.
+  onMutate: (write: PlaceWrite) => notices.close(identityKey(write.org, write.shown)),
   mutationFn: async (write: PlaceWrite) => {
     const queue = orgQueue(queryClient, org)
     const refused = refusal(write, queue)

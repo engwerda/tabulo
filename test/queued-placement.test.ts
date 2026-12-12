@@ -1,10 +1,16 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed, Unauthenticated } from "../src/client/api.ts"
-import { columnCards } from "../src/client/board/board-view.ts"
-import { madeSprint, NeighbourNotSaved, type PlaceWrite } from "../src/client/board/writes.ts"
+import { columnCards, isAnswered } from "../src/client/board/board-view.ts"
+import {
+  madeSprint,
+  NeighbourNotSaved,
+  type PlaceWrite,
+  pickedAs,
+} from "../src/client/board/writes.ts"
 import {
   planLists,
+  planQueryKey,
   type ShownPlan,
   sprintFailedNotice,
   sprintLists,
@@ -2255,6 +2261,104 @@ describe("an issue whose repository took the name of one renamed away", () => {
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 0)], toSprint: c.id })
   })
+})
+
+describe("a placement of an issue picked up before another issue took its name", () => {
+  /**
+   * Grace's backlog with web#9 and next#9, two issues of the same title in two repositories, after
+   * `before`, and Ada's client; `rename` gives web's name to next, and web another.
+   */
+  const twoNines = async (before: ReadonlyArray<string> = []) => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Dark mode" })] }))
+    const { post, forgejo, cookies } = await session({ orgs: [org] })
+    const a = await addSprint(post, { name: "Sprint A" })
+    for (const key of [...before, "web#9", "next#9"]) {
+      const [name = "", number] = key.split("#")
+      const repoId = forgejo.issue("acme", name, Number(number))?.repository.id
+      const placement = sprintPlacement(name, Number(number), null, { repoId })
+      expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+    }
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const idOf = (name: string) => forgejo.issue("acme", name, 9)?.repository.id
+    const ids = { web: idOf("web"), next: idOf("next") }
+    const rename = () => {
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+    }
+    return { forgejo, client, a, ids, rename }
+  }
+
+  it("places nothing when a read during the drag gives the name to another issue, and says so", async () => {
+    const { client, a, ids, rename } = await twoNines()
+    const view = { kind: "plan", board: "default" } as const
+    await client.open(view)
+    await client.land(view)
+    const shown = () => client.views().plans.get("default")
+    // Another issue's estimate is on its way as Ada picks up web#9.
+    client.estimate("default", "acme/api#1", 3)
+    const picked = shown()?.items.find((item) => item.key === "acme/web#9")
+    if (picked === undefined || !isAnswered(picked)) throw new Error("the plan lists no web#9")
+    // The drag stops the plan's read; the estimate's end reads it again, which lands mid-drag.
+    await client.queryClient.cancelQueries({ queryKey: planQueryKey("acme", "default") })
+    rename()
+    expect((await client.step()).status).toBe("fulfilled")
+    await client.land(view)
+    expect(shown()?.items.find((item) => item.key === "acme/web#9")?.repoId).toBe(ids.next)
+    const before = await client.fetchPlan("default")
+    const sent = client.sent.length
+
+    // Ada drops the row she picked up into the empty Sprint A.
+    const placement = { key: "acme/web#9", toSprint: a.id, target: BOTTOM }
+    const plan = shown()
+    expect(plan === undefined ? "no plan" : pickedAs(plan, placement, picked)).toBeUndefined()
+    expect(() => client.place("default", placement, picked)).toThrow("does not fit")
+
+    expect(client.sent.length).toBe(sent)
+    expect(placesOf(await client.fetchPlan("default"))).toEqual(placesOf(before))
+    client.close(view)
+  })
+
+  it.each([
+    ["the backlog's top", null],
+    ["a sprint", "sprint"],
+  ] as const)(
+    "takes back the Retry of a refused placement to %s once the member places the issue again under its new name, so a rename back sends nothing",
+    async (_, into) => {
+      const { forgejo, client, a, ids } = await twoNines(["api#1"])
+      await client.readPlan("default")
+      const toSprint = into === null ? null : a.id
+      const first = client.place("default", {
+        key: "acme/web#9",
+        toSprint,
+        target: { _tag: "End", end: "top" },
+      })
+      expect((await client.refuse()).status).toBe("rejected")
+      expect(client.notice(first)?.retry).toBeDefined()
+      // web is renamed; Ada reads the new name and moves the same issue to the backlog's bottom.
+      forgejo.renameRepo("acme", "web", "legacy")
+      await client.readPlan("default")
+      const again = client.place("default", {
+        key: "acme/legacy#9",
+        toSprint: null,
+        target: BOTTOM,
+      })
+      expect(again.shown.repoId).toBe(first.shown.repoId)
+      expect((await client.step()).status).toBe("fulfilled")
+      const order = async () =>
+        planLists(await client.fetchPlan("default")).backlog.map((item) => item.repoId)
+      const saved = await order()
+      expect(saved).toEqual([PLAN_REPO_IDS.api, ids.next, ids.web])
+
+      expect(client.notice(first)).toBeUndefined()
+      // Once the old name is back, the first placement's request would go through.
+      forgejo.renameRepo("acme", "legacy", "web")
+      const sent = client.sent.length
+      expect(client.retry(first)).toBeNull()
+      expect(client.sent.length).toBe(sent)
+      expect(await order()).toEqual(saved)
+    },
+  )
 })
 
 describe("reads that land in another order than they were sent", () => {

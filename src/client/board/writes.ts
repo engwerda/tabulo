@@ -18,7 +18,12 @@ import {
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { failedRequestAs } from "../api.ts"
-import { type Placement, resolvePlace, type ShownPlan } from "../plan/plan-view.ts"
+import {
+  type PickedIssue,
+  type Placement,
+  resolvePlace,
+  type ShownPlan,
+} from "../plan/plan-view.ts"
 import {
   type CardMove,
   isAnswered,
@@ -493,18 +498,17 @@ export type IssuePlacement = Pick<
 >
 
 /**
- * The placement a member makes on `plan`, which shows the writes on their way. Undefined when the
- * plan does not list the issue, the issue is new and the server has not answered it yet, or the
- * placement does not fit the plan as the member sees it.
+ * The placement a member makes on `plan`, which shows the writes on their way, of `picked`, the
+ * issue they picked up. Undefined when the plan does not list that issue under the key it had then
+ * (`pickedAs`), or the placement does not fit the plan as the member sees it.
  */
 export const planPlacement = (
   plan: ShownPlan,
   placement: Placement,
+  picked: PickedIssue,
 ): IssuePlacement | undefined => {
-  const shown = plan.items.find((item) => item.key === placement.key)
-  if (shown === undefined || !isAnswered(shown) || resolvePlace(plan, placement) === undefined) {
-    return undefined
-  }
+  const shown = pickedAs(plan, placement, picked)
+  if (shown === undefined || resolvePlace(plan, placement) === undefined) return undefined
   return {
     org: plan.org,
     board: plan.board.id,
@@ -513,6 +517,16 @@ export const planPlacement = (
     from: [planList(shown.plan)],
     placement,
   }
+}
+
+/**
+ * The issue `plan` lists under the key `placement` names when it is `picked`, the issue the member
+ * picked up; undefined when it lists none there, or another issue, as one whose repository took
+ * the name of the picked one's while the member dragged it.
+ */
+export const pickedAs = (plan: ShownPlan, placement: Placement, picked: PickedIssue) => {
+  const shown = plan.items.find((item) => item.key === placement.key)
+  return shown !== undefined && isAnswered(shown) && sameIssue(shown, picked) ? shown : undefined
 }
 
 /**

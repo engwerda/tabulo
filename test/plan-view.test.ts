@@ -66,7 +66,16 @@ import {
   unconfirmedAdd,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
-import type { Board, BoardCard, CardPlan, Plan, PlanItem, Sprint } from "../src/shared/api.ts"
+import {
+  type Board,
+  type BoardCard,
+  type CardPlan,
+  type IdentityKey,
+  identityKey,
+  type Plan,
+  type PlanItem,
+  type Sprint,
+} from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
@@ -988,35 +997,53 @@ describe("the estimate a member types", () => {
     expect(estimateSaid({ points: 20, outcome: "saved" }, null)).toBe("")
   })
 
+  /** Issue `number` of the repository `repoId`, by its identity. */
+  const issue = (number: number, repoId = 1) => identityKey("acme", { repoId, number })
+  /** Issue `number` of the repository `repoId`, listed under `name`, with `points`. */
+  const item = (number: number, points: number | null, repoId = 1, name = "api") => ({
+    key: `acme/${name}#${number}`,
+    repoId,
+    number,
+    plan: { points },
+  })
+  const plan = (...items: ReturnType<typeof item>[]) => ({ org: "acme", items }) as unknown as Plan
+
   it("forgets a saved estimate once the plan shows its issue with other points", () => {
-    const item = (key: string, points: number | null) => ({ key, plan: { points } })
-    const plan = (...items: ReturnType<typeof item>[]) => ({ items }) as unknown as Plan
-    const news = new Map<string, EstimateNews>([
-      ["a", { points: 20, outcome: "saved" }],
-      ["b", { points: 8, outcome: "saved" }],
-      ["c", { points: 3, outcome: "failed" }],
-      ["d", { points: 5, outcome: "saved" }],
+    const news = new Map<IdentityKey, EstimateNews>([
+      [issue(1), { points: 20, outcome: "saved" }],
+      [issue(2), { points: 8, outcome: "saved" }],
+      [issue(3), { points: 3, outcome: "failed" }],
+      [issue(4), { points: 5, outcome: "saved" }],
     ])
-    const kept = newsAsRead(news, plan(item("a", 5), item("b", 8), item("c", 1)))
-    expect([...kept.keys()]).toEqual(["b", "c", "d"])
-    expect(estimateSaid(kept.get("a"), 20)).toBe("")
-    expect(newsAsRead(kept, plan(item("b", 8)))).toBe(kept)
+    const kept = newsAsRead(news, plan(item(1, 5), item(2, 8), item(3, 1)))
+    expect([...kept.keys()]).toEqual([issue(2), issue(3), issue(4)])
+    expect(estimateSaid(kept.get(issue(1)), 20)).toBe("")
+    expect(newsAsRead(kept, plan(item(2, 8)))).toBe(kept)
   })
 
   it("takes an estimate that could not be confirmed as saved once the plan shows its points, so another's change since silences it", () => {
-    const item = (key: string, points: number | null) => ({ key, plan: { points } })
-    const plan = (...items: ReturnType<typeof item>[]) => ({ items }) as unknown as Plan
-    const news = new Map<string, EstimateNews>([
-      ["a", { points: 8, outcome: "unknown" }],
-      ["b", { points: 3, outcome: "unknown" }],
+    const news = new Map<IdentityKey, EstimateNews>([
+      [issue(1), { points: 8, outcome: "unknown" }],
+      [issue(2), { points: 3, outcome: "unknown" }],
     ])
-    const read = newsAsRead(news, plan(item("a", 8), item("b", 1)))
-    expect(read.get("a")).toEqual({ points: 8, outcome: "saved" })
-    expect(read.get("b")).toEqual({ points: 3, outcome: "unknown" })
-    expect(estimateSaid(read.get("a"), 8)).toBe("8 points saved")
+    const read = newsAsRead(news, plan(item(1, 8), item(2, 1)))
+    expect(read.get(issue(1))).toEqual({ points: 8, outcome: "saved" })
+    expect(read.get(issue(2))).toEqual({ points: 3, outcome: "unknown" })
+    expect(estimateSaid(read.get(issue(1)), 8)).toBe("8 points saved")
     // Someone else then sets 5: the member's estimate goes unsaid.
-    const changed = newsAsRead(read, plan(item("a", 5)))
-    expect(estimateSaid(changed.get("a"), 5)).toBe("")
+    const changed = newsAsRead(read, plan(item(1, 5)))
+    expect(estimateSaid(changed.get(issue(1)), 5)).toBe("")
+  })
+
+  it("takes no estimate as saved by the points of another issue that took its name", () => {
+    // web#9 of repository 2 was estimated at 5, with its answer lost; then web was renamed away and
+    // next, whose #9 has 5 points, renamed to web.
+    const news = new Map<IdentityKey, EstimateNews>([
+      [issue(9, 2), { points: 5, outcome: "unknown" }],
+    ])
+    const read = newsAsRead(news, plan(item(9, 5, 4, "web"), item(9, null, 2, "legacy")))
+    expect(read).toBe(news)
+    expect(read.get(issue(9, 4))).toBeUndefined()
   })
 
   it("offers a planning-poker deck that ends at the most an estimate takes", () => {

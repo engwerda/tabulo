@@ -5,11 +5,12 @@ import { estimatedAgain, NeighbourNotSaved, notSavedBeside } from "../src/client
 import {
   dropNeighbours,
   dropPlace,
+  estimateSaid,
   planLists,
   planQueryKey,
   type ShownPlan,
 } from "../src/client/plan/plan-view.ts"
-import type { Plan } from "../src/shared/api.ts"
+import { identityKey, type Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, review } from "./fixtures.ts"
@@ -18,6 +19,7 @@ import { deferred, type OrgClient, orgClient } from "./org-client.ts"
 import {
   addSprint,
   PLAN_REPO_IDS,
+  planOrg,
   session as planSession,
   sprintPlacement,
 } from "./plan-session.ts"
@@ -478,6 +480,67 @@ describe("a failed estimate", () => {
     const shown = client.views().plans.get("default")
     expect(listsOf(shown).backlog).toEqual(["api#1", "api#3"])
     expect(pointsOf(shown)).toMatchObject({ "api#3": 5 })
+  })
+})
+
+describe("the notice and news of an estimate whose answer was lost", () => {
+  it("closes the notice once a read of the plan shows its points, and says it was saved", async () => {
+    const client = await session([1])
+    const write = client.estimate("default", "acme/api#1", 3)
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+    expect(client.estimateNotice(write)).toBe("unknown")
+    expect(client.estimateNews().get(identityKey("acme", write))?.outcome).toBe("unknown")
+
+    await client.readPlan("default")
+
+    expect(client.estimateNotice(write)).toBeUndefined()
+    const news = client.estimateNews().get(identityKey("acme", write))
+    expect(estimateSaid(news, 3)).toBe("3 points saved")
+  })
+
+  it("keeps the notice while reads show the points the issue had, as when a gateway answered before the server", async () => {
+    const client = await session([1])
+    const write = client.estimate("default", "acme/api#1", 3)
+    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+
+    await client.readPlan("default")
+
+    expect(client.estimateNotice(write)).toBe("unknown")
+    const news = client.estimateNews().get(identityKey("acme", write))
+    expect(estimateSaid(news, null)).toBe("Estimate could not be confirmed")
+  })
+
+  it("is not confirmed by the points of an issue that took its issue's name", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9)] }))
+    const { post, forgejo, cookies } = await planSession({ orgs: [org] })
+    const repoId = (name: string) => forgejo.issue("acme", name, 9)?.repository.id
+    for (const name of ["web", "next"]) {
+      const placement = sprintPlacement(name, 9, null, { repoId: repoId(name) })
+      expect((await post("/api/plan/place", placement)).status).toBe(200)
+    }
+    const points = { org: "acme", repo: "next", repoId: repoId("next"), number: 9, points: 5 }
+    expect((await post("/api/plan/points", points)).status).toBe(200)
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    // Ada's 5 points for web#9 meet a gateway, which answers 502 before the server.
+    const write = client.estimate("default", "acme/web#9", 5)
+    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+    // web is renamed away and next, whose #9 has 5 points, takes its name.
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+
+    const read = await client.readPlan("default")
+
+    const replacement = read.items.find((item) => item.key === "acme/web#9")
+    expect(replacement).toMatchObject({ repoId: repoId("web"), plan: { points: 5 } })
+    expect(read.items.find((item) => item.key === "acme/legacy#9")?.plan?.points).toBeNull()
+    const news = client.estimateNews()
+    expect(news.get(identityKey("acme", write))).toEqual({ points: 5, outcome: "unknown" })
+    const said = replacement === undefined ? "" : news.get(identityKey("acme", replacement))
+    expect(estimateSaid(said === "" ? undefined : said, 5)).toBe("")
+    expect(client.estimateNotice(write)).toBe("unknown")
   })
 })
 

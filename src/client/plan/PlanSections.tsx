@@ -24,7 +24,7 @@ import {
 } from "@dnd-kit/sortable"
 import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "react"
 import type { BoardColumn } from "../../shared/api.ts"
-import { isNewIssue, type ShownCard } from "../board/board-view.ts"
+import { isAnswered, isNewIssue, type ShownCard } from "../board/board-view.ts"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
@@ -49,6 +49,7 @@ import {
   listItems,
   listName,
   listSprint,
+  type PickedIssue,
   type Placement,
   type PlanListId,
   type PlanLists,
@@ -93,7 +94,8 @@ type PlanSectionsProps = {
   readonly selectedKey: string | null
   readonly actions: RowActions
   readonly sprintActions: SprintActions
-  readonly onPlace: (placement: Placement) => void
+  /** A drop of `picked`, the issue the member picked up, as the plan showed it then. */
+  readonly onPlace: (placement: Placement, picked: PickedIssue) => void
   readonly onDragChange: (dragging: boolean) => void
 }
 
@@ -178,6 +180,9 @@ export const PlanSections = ({
 }: PlanSectionsProps) => {
   useFocusFollows(lists, PLAN_ROWS)
   const [activeKey, setActiveKey] = useState<string | null>(null)
+  // The issue picked up, as the plan showed it then: a refresh during the drag may give its key to
+  // another issue, which the drop then does not place (`planPlacement`).
+  const picked = useRef<PickedIssue | null>(null)
   const [overList, setOverList] = useState<PlanListId | null>(null)
   // An issue dragged over another list shows there, so that list opens a gap where it lands.
   const [arriving, setArriving] = useState<Arriving | null>(null)
@@ -378,6 +383,7 @@ export const PlanSections = ({
   }
 
   const finish = () => {
+    picked.current = null
     setActiveKey(null)
     setOverList(null)
     setArriving(null)
@@ -401,9 +407,10 @@ export const PlanSections = ({
 
   const dropped = ({ active, over }: DragEndEvent) => {
     const key = String(active.id)
+    const issue = picked.current
     const land = over === null ? undefined : landing(active, over)
     finish()
-    if (land === undefined) return
+    if (land === undefined || issue === null) return
     const items = listItems(lists, land.list)
     const neighbours = dropNeighbours(items, key, land.index)
     if (ownList(key) === land.list) {
@@ -419,7 +426,7 @@ export const PlanSections = ({
         return
       }
     }
-    onPlace({ key, toSprint: listSprint(land.list), target: dropPlace(neighbours) })
+    onPlace({ key, toSprint: listSprint(land.list), target: dropPlace(neighbours) }, issue)
     // A row dropped into a long list stays in sight.
     requestAnimationFrame(() =>
       rowOf(key)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
@@ -501,6 +508,8 @@ export const PlanSections = ({
       accessibility={{ announcements, screenReaderInstructions }}
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
       onDragStart={({ active }) => {
+        const item = itemsByKey.get(String(active.id))
+        picked.current = item !== undefined && isAnswered(item) ? item : null
         setActiveKey(String(active.id))
         onDragChange(true)
       }}

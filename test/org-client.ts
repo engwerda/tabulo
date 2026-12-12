@@ -74,13 +74,20 @@ import {
   type SprintWrite,
   writtenKey,
 } from "../src/client/board/writes.ts"
+import { estimateNotices } from "../src/client/plan/estimate-notices.ts"
 import {
   type PlacementNotice,
+  placedIssue,
   placementFailedNotice,
   placementNotices,
   readPlansInto,
 } from "../src/client/plan/place-notices.ts"
-import { type Placement, planQueryKey, settledAsRead } from "../src/client/plan/plan-view.ts"
+import {
+  type PickedIssue,
+  type Placement,
+  planQueryKey,
+  settledAsRead,
+} from "../src/client/plan/plan-view.ts"
 import {
   Board,
   CreateCardResult,
@@ -388,7 +395,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   // (`placeWrites`), and so does a read of its plan that shows a placement it could not confirm
   // saved, as each plan the Plan page shows reads it.
   const placeNotices = placementNotices<PlacementNotice>(() => {})
-  readPlansInto(queryClient, org, placeNotices)
+  // How each estimate went, and the notice of each that failed, kept as the Plan page keeps them
+  // (`estimateNotices`): what the notice says of it, and whether it is still shown.
+  const estimateNews = estimateNotices<"failed" | "unknown">(() => {})
+  readPlansInto(queryClient, org, placeNotices, estimateNews)
   const placing = (write: PlaceWrite) => enqueue(placements, write)
   const reads = { board: fetchBoard, plan: fetchPlan }
   const moves = {
@@ -410,12 +420,19 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       const read = queryClient.getQueryData<Plan>(planQueryKey(org, write.board))
       const outcome = placementOutcome({ write, error }, queue)
       const notice = placementFailedNotice(outcome, sprints, now, read)
-      if (notice !== undefined) placeNotices.shown(write.placement.key, notice, { write, error })
+      if (notice !== undefined) placeNotices.shown(placedIssue(write), notice, { write, error })
     },
   }
   const estimates = {
     ...pointsWrites(queryClient, org, sending("/api/plan/points", PlanResult), reads),
-    onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
+    onSuccess: (result: PlanResult, write: PointsWrite) => {
+      storePlan(queryClient, org, result)
+      estimateNews.saved(write, pendingWrites(queryClient, org))
+    },
+    onError: (error: Error, write: PointsWrite) => {
+      const outcome = estimateNews.failed(write, error, pendingWrites(queryClient, org))
+      if (outcome !== undefined) estimateNews.shown(write, outcome)
+    },
   }
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
@@ -529,10 +546,13 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
 
   /** A placement made on the plan of `board` as it shows now. */
-  const place = (board: string, placement: Placement): PlaceWrite => {
+  const place = (board: string, placement: Placement, picked?: PickedIssue): PlaceWrite => {
     const shown = views().plans.get(board)
     if (shown === undefined) throw new Error(`the plan of ${board} is not cached`)
-    const made = planPlacement(shown, placement)
+    const issue =
+      picked ?? shown.items.filter(isAnswered).find((item) => item.key === placement.key)
+    if (issue === undefined) throw new Error(`the plan of ${board} does not list ${placement.key}`)
+    const made = planPlacement(shown, placement, issue)
     if (made === undefined) throw new Error(`the placement of ${placement.key} does not fit`)
     return placing(madePlacement(made, writesAhead(queryClient, org)))
   }
@@ -548,7 +568,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     if (item === undefined || !isAnswered(item)) {
       throw new Error(`the plan of ${board} does not list ${key} as an issue the server answered`)
     }
-    return enqueue(estimates, madeEstimate(itemEstimate(org, item, points)))
+    const made = madeEstimate(itemEstimate(org, item, points))
+    estimateNews.saving(made)
+    return enqueue(estimates, made)
   }
 
   /**
@@ -730,6 +752,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     retry,
     /** The notice the Plan page shows for a placement that failed; none for one it silenced. */
     notice: (write: PlaceWrite) => placeNotices.retries(write),
+    /** What the notice the Plan page shows of `write`'s issue's failed estimate says, if one shows. */
+    estimateNotice: (write: PointsWrite) => estimateNews.notice(write),
+    /** How the member's latest estimate of each issue went, by its identity, as previews say it. */
+    estimateNews: () => estimateNews.news(),
     place,
     estimate,
     create,

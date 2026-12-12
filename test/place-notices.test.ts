@@ -21,6 +21,7 @@ import {
 } from "../src/client/plan/place-notices.ts"
 import {
   type InList,
+  identityKey,
   MAX_FROM_LISTS,
   type Plan,
   type PlanItem,
@@ -45,6 +46,8 @@ const noticeFor = (
 const KEY = "acme/api#2"
 /** The issue `KEY` names, by its identity, as `endedAs` asks of it. */
 const ISSUE = { repoId: testRepoId("api"), number: 2 }
+/** The issue `KEY` names, by its identity in the organization, by which its notices are kept. */
+const NOTICE_KEY = identityKey("acme", ISSUE)
 
 const SPRINTS = [1, 2, 3].map(
   (id): Sprint => ({
@@ -1105,10 +1108,10 @@ describe("placementNotices", () => {
   it("takes back an issue's notice and its Retry once the member places the issue again", () => {
     const { dismissed, shown } = notices()
     const failed = placing(null, 1)
-    shown.shown(KEY, "failed", { write: failed, error: refused })
+    shown.shown(NOTICE_KEY, "failed", { write: failed, error: refused })
 
     expect(shown.retries(failed)).toBe("failed")
-    shown.close(KEY)
+    shown.close(NOTICE_KEY)
 
     expect(dismissed).toEqual(["failed"])
     expect(shown.retries(failed)).toBeUndefined()
@@ -1118,24 +1121,24 @@ describe("placementNotices", () => {
     const { dismissed, shown } = notices()
     const first = placing(null, 1)
     const second = placing(null, 2)
-    shown.shown(KEY, "first", { write: first, error: refused })
-    shown.shown(KEY, "second", { write: second, error: refused })
+    shown.shown(NOTICE_KEY, "first", { write: first, error: refused })
+    shown.shown(NOTICE_KEY, "second", { write: second, error: refused })
 
     expect(dismissed).toEqual(["first"])
     expect([shown.retries(first), shown.retries(second)]).toEqual([undefined, "second"])
     // The first notice's own leaving changes nothing of the second's.
-    shown.gone(KEY, "first")
+    shown.gone(NOTICE_KEY, "first")
     expect(shown.retries(second)).toBe("second")
-    shown.gone(KEY, "second")
+    shown.gone(NOTICE_KEY, "second")
     expect(shown.retries(second)).toBeUndefined()
-    shown.close(KEY)
+    shown.close(NOTICE_KEY)
     expect(dismissed).toEqual(["first"])
   })
 
   it("closes a notice that offers no Retry too", () => {
     const { dismissed, shown } = notices()
-    shown.shown(KEY, "did not move")
-    shown.close(KEY)
+    shown.shown(NOTICE_KEY, "did not move")
+    shown.close(NOTICE_KEY)
 
     expect(dismissed).toEqual(["did not move"])
   })
@@ -1245,7 +1248,7 @@ describe("a placement that may have been saved, once a read shows its issue wher
     for (const error of [gateway, forgejo]) {
       const dismissed: Array<string> = []
       const notices = placementNotices<string>((notice) => dismissed.push(notice))
-      notices.shown(KEY, "lost", { write, error })
+      notices.shown(NOTICE_KEY, "lost", { write, error })
       notices.read(notThere)
       expect(dismissed).toEqual([])
       notices.read(there)
@@ -1254,7 +1257,7 @@ describe("a placement that may have been saved, once a read shows its issue wher
     }
     const dismissed: Array<string> = []
     const notices = placementNotices<string>((notice) => dismissed.push(notice))
-    notices.shown(KEY, "refused", { write, error: refused })
+    notices.shown(NOTICE_KEY, "refused", { write, error: refused })
     notices.read(there)
     expect(dismissed).toEqual([])
     expect(notices.retries(write)).toBe("refused")

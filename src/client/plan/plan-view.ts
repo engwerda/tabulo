@@ -1,6 +1,8 @@
 import {
   type BacklogPlace,
   type CardPlan,
+  type IdentityKey,
+  identityKey,
   listMoved,
   MAX_POINTS,
   MAX_SPRINT_ISSUES,
@@ -262,6 +264,13 @@ export type PlannedPlace = {
 export type BacklogEnd = "top" | "bottom"
 
 /**
+ * The issue a member picked up to place, as the plan showed it then: by its key, which names it to
+ * the member, and its identity, which a placement must still find under that key when it is made
+ * (`planPlacement`), since a refresh meanwhile may give the key to another issue.
+ */
+export type PickedIssue = Pick<PlanItem, "key" | "repo" | "repoId" | "number">
+
+/**
  * A member's placement of the issue `key` in a list, `toSprint`'s or the backlog for null, with its
  * place as the request carries it: between the issues shown directly around a drop, or at an end
  * of the list, which the server finds on the board's plan when the placement comes.
@@ -521,17 +530,22 @@ export const estimateSaid = (news: EstimateNews | undefined, shown: number | nul
             : `${pointsLabel(news.points)} saved`
 
 /**
- * `news` as `plan` shows its issues: an estimate whose end the page could not tell is saved once
- * the plan shows its issue with its points, and a saved estimate goes once the plan shows its
- * issue without them, since someone else changed the estimate since, so the member's save is not
- * said again if the estimate comes back to its points. The same map when nothing changes, so a page
- * that keeps it sees no change.
+ * `news`, by issue identity (`identityKey`), as `plan` shows its issues: an estimate whose end the
+ * page could not tell is saved once the plan shows its issue with its points, and a saved estimate
+ * goes once the plan shows its issue without them, since someone else changed the estimate since,
+ * so the member's save is not said again if the estimate comes back to its points. An issue that
+ * took the name of the estimated one says nothing of it. The same map when nothing changes, so a
+ * page that keeps it sees no change.
  */
 export const newsAsRead = (
-  news: ReadonlyMap<string, EstimateNews>,
+  news: ReadonlyMap<IdentityKey, EstimateNews>,
   plan: ShownPlan,
-): ReadonlyMap<string, EstimateNews> => {
-  const shown = new Map(plan.items.map((item) => [item.key, item.plan?.points ?? null]))
+): ReadonlyMap<IdentityKey, EstimateNews> => {
+  const shown = new Map(
+    plan.items.flatMap((item) =>
+      isAnswered(item) ? [[identityKey(plan.org, item), item.plan?.points ?? null] as const] : [],
+    ),
+  )
   const changed = [...news].filter(
     ([key, each]) =>
       shown.has(key) &&

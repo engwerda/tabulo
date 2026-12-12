@@ -585,6 +585,22 @@ export type IssueIdentity = { readonly repoId: number | null; readonly number: n
 export const sameIssue = (a: IssueIdentity, b: IssueIdentity) =>
   a.repoId !== null && a.repoId === b.repoId && a.number === b.number
 
+/**
+ * An issue of an organization by its identity (`identityKey`), by which the client keeps what it
+ * holds of an issue past one read: its notices, their Retry, and its estimate's news.
+ */
+export type IdentityKey = string & { readonly _brand: "IdentityKey" }
+
+/**
+ * The key of the issue `issue` of `org` by its identity, whatever the spelling of the
+ * organization's name. Never the issue's card key, which names another issue once a repository
+ * takes the name of one renamed away.
+ */
+export const identityKey = (
+  org: string,
+  { repoId, number }: { readonly repoId: number; readonly number: number },
+) => `${org.toLowerCase()}:${repoId}#${number}` as IdentityKey
+
 /** Whether `a` and `b` are the same stay of an issue in a list. */
 export const sameList = (a: InList, b: InList) =>
   a.sprint === b.sprint && a.listChanges === b.listChanges

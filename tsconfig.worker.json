@@ -35,6 +35,7 @@
     "src/client/palette/item.ts",
     "src/client/palette/rank.ts",
     "src/client/palette/shortcuts.ts",
+    "src/client/plan/estimate-notices.ts",
     "src/client/plan/place-notices.ts",
     "src/client/plan/plan-view.ts",
     "src/client/scope/first-visit.ts",

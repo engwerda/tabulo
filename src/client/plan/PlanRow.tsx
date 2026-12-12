@@ -203,6 +203,10 @@ const RowMenu = ({
 }) => {
   const name = `${item.repo}#${item.number}`
   const moves = movable ? menuMoves(list, edges, sprints) : []
+  // The issue the menu was opened on: a refresh while it is open may give the row another issue of
+  // the same name, which a move then does not place (`planPlacement`).
+  const openedOn = useRef(item)
+  if (!open) openedOn.current = item
   return (
     <Popover
       align="end"
@@ -247,7 +251,7 @@ const RowMenu = ({
                 className={menuItemClass}
                 onClick={() => {
                   close()
-                  actions.placeIn(item, toSprint, end)
+                  actions.placeIn(openedOn.current, toSprint, end)
                 }}
               >
                 <Icon className="size-4 shrink-0 text-zinc-400" />

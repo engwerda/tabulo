@@ -610,7 +610,12 @@ wide screen and above it on a narrow one. An issue in another board's sprint
 is in none of the lists, and a line below the backlog says how many there are. A member drags an
 issue from New into the backlog or a sprint, or within or between them, to place it there, by
 pointer or by keyboard; the arrow keys move it through the rows of every list in turn, and the
-announcements name the list and the place, such as 2 of 3 in Sprint 1. An issue's menu puts it at
+announcements name the list and the place, such as 2 of 3 in Sprint 1. A drop places the issue the
+member picked up, by its repository's id and number: when the plan no longer lists that issue under
+the key it had then, as when a read during the drag gave the key to an issue whose repository took
+the name, nothing is sent and the page says "web#9 did not move. It changed while you moved it, so
+nothing was saved. Move it again." A move from an issue's menu places the issue the menu was opened
+on, alike. An issue's menu puts it at
 the top or the bottom of its list, moves it to the top of the backlog or the bottom of another
 sprint, or, for a New issue, adds it at either end of the backlog or the bottom of a sprint, and a
 New issue's row also adds it at the bottom of the backlog with one press. The preview says where the
@@ -634,7 +639,9 @@ the issue was added. For a screen reader the issue's preview says that the estim
 names the points once the server saved them while the issue shows them, says that they were not
 saved, or, when the answer was lost, that the estimate could not be confirmed until a read of the
 plan shows the issue with those points, and then names them as saved; it says so also once the
-member left the page and came back to the preview, and another issue's preview says nothing of it.
+member left the page and came back to the preview, and another issue's preview says nothing of it,
+also one whose repository took the estimated issue's name since: the page keeps the news by the
+issue's repository id and number.
 Each row of a backlog issue
 with an estimate shows it at its end, in a slot that rows without one keep empty, so the assignees
 line up, and its link names the estimate. **Open on board** goes to the issue's card on the board
@@ -667,17 +674,20 @@ member's placement of that issue there or deletion of its sprint failed, goes al
 server refuses it, as below. An estimate
 the server refused says so and that the issue keeps the estimate it had, or stays New. One that
 failed any other way may have been saved: its notice says it could not be confirmed, and "Refreshing
-the plan…" while the plan reads itself again to show the issue's estimate. Neither offers Retry: the
-server refuses a refused
-estimate again, and one sent again after a save could undo another member's estimate since. A
-failed estimate says nothing while a later estimate of the same issue is on its way, and a stored
-estimate takes back every earlier notice that one failed.
+the plan…" while the plan reads itself again to show the issue's estimate, and it closes once a read
+of a plan shows the issue, by its repository id and number, with those points. Neither offers Retry:
+the server refuses a refused estimate again, and one sent again after a save could undo another
+member's estimate since. A failed estimate says nothing while a later estimate of the same issue is
+on its way, and a stored estimate takes back every earlier notice that one failed.
 After a 409 the page reads the plan again and says so, and it never sends a refused placement again
 by itself, because the same placement can answer 409 again. A refused placement says nothing while a
 later placement of the same issue is on its way, which decides where the issue ends, and a placement
 the member makes takes back an earlier notice that its issue did not move, with its Retry, on
-whichever board's plan either was made. A Retry chosen after the member placed its issue again sends
-nothing, since that placement decides where the issue ends.
+whichever board's plan either was made. The page keeps a notice and its Retry by the issue's
+repository id and number, never its name: a placement of the issue under a new name since its
+repository was renamed takes them back, and one of another issue that took the name takes back
+nothing. A Retry chosen after the member placed its issue again sends nothing, since that placement
+decides where the issue ends.
 
 A placement's Retry sends the request that failed again: from the list it named, to the same place.
 Only the server knows where the issue is once another member may have moved it, so no other list is

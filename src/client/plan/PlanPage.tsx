@@ -1,16 +1,15 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
-import { DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, type PlanItem } from "../../shared/api.ts"
 import {
-  failedRequestAs,
-  fetchBoard,
-  fetchOrgs,
-  fetchPlan,
-  placeIssue,
-  RequestFailed,
-  setPoints,
-} from "../api.ts"
+  DEFAULT_BOARD_ID,
+  DEFAULT_BOARD_NAME,
+  type IdentityKey,
+  identityKey,
+  type PlanItem,
+  sameIssue,
+} from "../../shared/api.ts"
+import { fetchBoard, fetchOrgs, fetchPlan, placeIssue, RequestFailed, setPoints } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import {
   orgQueue,
@@ -24,7 +23,7 @@ import {
   writesAhead,
   writingBoards,
 } from "../board/board-sync.ts"
-import { boardWriteKey, type ShownCard } from "../board/board-view.ts"
+import { boardWriteKey, isAnswered, type ShownCard } from "../board/board-view.ts"
 import { moveToast } from "../board/card-notices.tsx"
 import {
   BoardNotFound,
@@ -39,16 +38,13 @@ import {
 import { placementOutcome, retryWithheld } from "../board/placement-outcome.ts"
 import { useOrgViews } from "../board/use-org-views.ts"
 import {
-  estimatedAgain,
   type IssuePlacement,
   itemEstimate,
   madeEstimate,
   madePlacement,
-  type NeighbourNotSaved,
-  notSavedBeside,
   type PlaceOrigin,
   type PlaceWrite,
-  type PointsWrite,
+  pickedAs,
   placedAgain,
   planPlacement,
   writtenKey,
@@ -71,10 +67,12 @@ import { IssueRef } from "../ui/IssueRef.tsx"
 import { buttonClass, cardClass, isTypingTarget, pageContainer } from "../ui/primitives.tsx"
 import { RepoPaletteProvider } from "../ui/repo-palette.tsx"
 import { type ToastInput, useToast } from "../ui/toast.tsx"
+import { estimateNotices } from "./estimate-notices.ts"
 import { focusRow, type RowActions, rowOf } from "./PlanRow.tsx"
 import { PlanSections } from "./PlanSections.tsx"
 import {
   type FailedPlacement,
+  placedIssue,
   placementFailedNotice,
   placementNotices,
   readPlansInto,
@@ -82,13 +80,11 @@ import {
 } from "./place-notices.ts"
 import {
   type BacklogEnd,
-  type EstimateNews,
-  type EstimateOutcome,
   estimateSaid,
   findPlanPreview,
   listName,
   localDay,
-  newsAsRead,
+  type PickedIssue,
   type Placement,
   planItemRef,
   planLists,
@@ -111,7 +107,7 @@ const REFRESH_MS = 60_000
 const LANDED_MS = 1600
 
 /**
- * The notices that a placement failed, by card key, which names the organization and the issue
+ * The notices that a placement failed, by the issue's identity in its organization
  * (`placementNotices`): a later placement of the issue takes its notice and Retry back as the member
  * makes it, on whichever board's plan it was made, so the notices outlive the page that showed them,
  * and each lets go of what it holds once it leaves. Each is what dismisses its toast.
@@ -119,42 +115,15 @@ const LANDED_MS = 1600
 const failedNotices = placementNotices<{ dismiss: () => void }>((notice) => notice.dismiss())
 
 /**
- * What dismisses the notice of each failed estimate, by card key. A later estimate of the issue
- * takes it back once the server stores it.
+ * How the member's latest estimate of each issue went, which the issue's preview says to a screen
+ * reader (`estimateSaid`), and what dismisses the notice of each that failed, by the issue's
+ * identity (`estimateNotices`). An estimate may end after the page that made it is gone, so both
+ * outlive it, and whichever Plan page shows the issue's preview says how the estimate went.
  */
-const failedEstimates = new Map<string, () => void>()
-
-/**
- * What each issue's preview says to a screen reader of the issue's latest estimate, by card key
- * (`estimateSaid`). An estimate may end after the page that made it is gone, so the news outlives
- * it, and whichever Plan page shows the issue's preview says how the estimate went.
- */
-let estimateNews: ReadonlyMap<string, EstimateNews> = new Map()
-const estimateListeners = new Set<() => void>()
-
-const tellEstimate = (write: Pick<PointsWrite, "key" | "points">, outcome: EstimateOutcome) => {
-  estimateNews = new Map(estimateNews).set(write.key, { points: write.points, outcome })
-  for (const listener of estimateListeners) listener()
-}
-
-/** Takes the news of each estimate as `plan` shows its issue (`newsAsRead`). */
-const readEstimateNews = (plan: ShownPlan) => {
-  const kept = newsAsRead(estimateNews, plan)
-  if (kept === estimateNews) return
-  estimateNews = kept
-  for (const listener of estimateListeners) listener()
-}
-
-const listenToEstimates = (listener: () => void) => {
-  estimateListeners.add(listener)
-  return () => {
-    estimateListeners.delete(listener)
-  }
-}
+const estimates = estimateNotices<() => void>((dismiss) => dismiss())
 
 /** The toast key of an issue: a newer toast about it replaces an older one. */
-const aboutIssue = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
-  `plan:${repo}#${number}`
+const aboutIssue = (issue: IdentityKey) => `plan:${issue}`
 
 const LIST_GRID =
   "grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] lg:gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]"
@@ -222,7 +191,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const [dismissedFailures, setDismissedFailures] = useState<string | null>(null)
   const [landed, setLanded] = useState<string | null>(null)
   // How the latest estimate of each issue went, which only that issue's preview says.
-  const news = useSyncExternalStore(listenToEstimates, () => estimateNews)
+  const news = useSyncExternalStore(estimates.listen, estimates.news)
   // Where focus goes when the shortcuts dialog closes and what had it before is gone.
   const shortcutsOpener = useRef<HTMLElement | null>(null)
   const openShortcuts = () => {
@@ -255,14 +224,11 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const { views, writes: queued, queue } = useOrgViews(org)
   const data = views.plans.get(boardId)
   const lists = useMemo(() => (data === undefined ? undefined : planLists(data)), [data])
-  // An estimate that could not be confirmed is said saved once the plan shows its points, and a
-  // saved one someone else changed since is not said again if it comes back.
-  useEffect(() => {
-    if (data !== undefined) readEstimateNews(data)
-  }, [data])
   // A placement that could not be confirmed says nothing more once a read of its plan shows its
-  // issue where the member put it.
-  useEffect(() => readPlansInto(queryClient, org, failedNotices), [queryClient, org])
+  // issue where the member put it. An estimate that could not be confirmed is said saved, and its
+  // notice closes, once a read shows its points, and a saved one someone else changed since is not
+  // said again if it comes back.
+  useEffect(() => readPlansInto(queryClient, org, failedNotices, estimates), [queryClient, org])
   const boardMissing = plan.error instanceof RequestFailed && plan.error.code === "board_not_found"
   const orgMissing =
     plan.error instanceof RequestFailed &&
@@ -316,22 +282,21 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   // Issues whose placement or move the server has not confirmed yet, for example while offline.
   const saving = new Set(queued.map(writtenKey))
 
-  /** Shows `notice` about `item`'s placement, which tells of `failed`'s failure when given. */
-  const placeFailed = (
-    item: Pick<ShownCard, "key">,
-    notice: ToastInput,
-    failed?: FailedPlacement,
-  ) => {
+  /** Shows `notice` about the placement of `issue`, which tells of `failed`'s failure when given. */
+  const placeFailed = (issue: IdentityKey, notice: ToastInput, failed?: FailedPlacement) => {
     const shown = { dismiss: () => {} }
-    shown.dismiss = toast({ ...notice, onDismiss: () => failedNotices.gone(item.key, shown) })
-    failedNotices.shown(item.key, shown, failed)
+    shown.dismiss = toast({ ...notice, onDismiss: () => failedNotices.gone(issue, shown) })
+    failedNotices.shown(issue, shown, failed)
   }
 
-  const didNotMove = (
-    item: Pick<ShownCard, "key" | "repo" | "number">,
-    beside?: NeighbourNotSaved,
-  ) =>
-    placeFailed(item, {
+  /**
+   * Says that `item`, the issue the member picked up, did not move: the issues around the place
+   * they chose changed, or the plan no longer lists the issue under its key (`changed`), as when
+   * another issue took its name while they dragged it.
+   */
+  const didNotMove = (item: PickedIssue, why: "around" | "changed") => {
+    const issue = identityKey(data?.org ?? org, item)
+    placeFailed(issue, {
       tone: "warning",
       title: (
         <>
@@ -339,11 +304,12 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         </>
       ),
       detail:
-        beside === undefined
+        why === "around"
           ? "The issues around the place you chose changed before it was saved."
-          : notSavedBeside(beside),
-      key: aboutIssue(item),
+          : "It changed while you moved it, so nothing was saved. Move it again.",
+      key: aboutIssue(issue),
     })
+  }
 
   const place = useMutation({
     // One at a time with the board's writes, in the order the member made them: a placement can
@@ -369,7 +335,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           </>
         ),
         detail: shown.title,
-        key: aboutIssue(shown),
+        key: aboutIssue(identityKey(org, shown)),
       })
     },
     // The issue goes back to where the plan has it, as it leaves the queue the page shows.
@@ -386,10 +352,11 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       )
       if (told === undefined) return
       const { retry, ...notice } = told
+      const issue = placedIssue(write)
       placeFailed(
-        write.shown,
+        issue,
         {
-          ...moveToast({ ...notice, key: aboutIssue(write.shown) }),
+          ...moveToast({ ...notice, key: aboutIssue(issue) }),
           ...(retry === undefined
             ? {}
             : { action: { label: "Retry", run: () => retryPlacementNow(retry, write) } }),
@@ -404,11 +371,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // issue puts it in the backlog, and a placement beside it may follow.
     ...pointsWrites(queryClient, org, setPoints, { board: fetchBoard, plan: fetchPlan }),
     onSuccess: (result, write) => {
-      failedEstimates.get(write.key)?.()
-      failedEstimates.delete(write.key)
       storePlan(queryClient, org, result)
-      // A later estimate of the same issue on its way decides its points, and says how it went.
-      if (!estimatedAgain(write, pendingWrites(queryClient, org))) tellEstimate(write, "saved")
+      estimates.saved(write, pendingWrites(queryClient, org))
       if (!write.fromNew || result.plan?.points == null) return
       toast({
         tone: "success",
@@ -418,7 +382,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           </>
         ),
         detail: `Estimated at ${pointsLabel(result.plan.points)}.`,
-        key: aboutIssue(write),
+        key: aboutIssue(identityKey(write.org, write)),
       })
     },
     // The issue shows its estimate as the plan has it, as the write leaves the queue. None offers
@@ -426,35 +390,29 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     // another member's estimate since, so the plan reads itself again and shows the issue's points.
     onError: (error, write) => {
       // A later estimate of the same issue decides its points, and tells how that went.
-      if (estimatedAgain(write, pendingWrites(queryClient, org))) return
-      const unknown = failedRequestAs(error) === "unknown"
-      tellEstimate(write, unknown ? "unknown" : "failed")
+      const outcome = estimates.failed(write, error, pendingWrites(queryClient, org))
+      if (outcome === undefined) return
+      const unknown = outcome === "unknown"
       const name = <IssueRef repo={write.repo} number={write.number} />
-      const key = `${aboutIssue(write)}:points`
-      if (unknown) {
-        failedEstimates.set(
-          write.key,
-          toast({
-            tone: "warning",
-            title: <>Could not confirm the estimate of {name}</>,
-            detail: `${sentence(error.message)} Refreshing the plan…`,
-            key,
-          }),
-        )
-        return
-      }
       // The server refused it, as for an archived or renamed repository, and would again.
       const stays =
         write.fromNew && write.points !== null ? "It stays New." : "It keeps the estimate it had."
-      failedEstimates.set(
-        write.key,
-        toast({
-          tone: "warning",
-          title: <>Could not save the estimate of {name}</>,
-          detail: `${sentence(error.message)} ${stays}`,
-          key,
-        }),
-      )
+      const shown = { dismiss: () => {} }
+      shown.dismiss = toast({
+        tone: "warning",
+        ...(unknown
+          ? {
+              title: <>Could not confirm the estimate of {name}</>,
+              detail: `${sentence(error.message)} Refreshing the plan…`,
+            }
+          : {
+              title: <>Could not save the estimate of {name}</>,
+              detail: `${sentence(error.message)} ${stays}`,
+            }),
+        key: `${aboutIssue(identityKey(write.org, write))}:points`,
+        onDismiss: () => estimates.gone(write, shown.dismiss),
+      })
+      estimates.shown(write, shown.dismiss)
     },
   })
 
@@ -491,7 +449,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         `The estimate of ${made.repo}#${made.number} is saved once you are back online.`,
       )
     }
-    tellEstimate(made, "saving")
+    estimates.saving(made)
     estimate.mutate(madeEstimate(made))
   }
 
@@ -499,15 +457,20 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const shownPlan = () => orgViews(queryClient, org).plans.get(boardId)
 
   /**
-   * A placement of an issue the plan shows, from a drop, its row's menu, or its preview. False when
-   * it did not start, as when the issues around the place changed, which a notice says.
+   * A placement of `picked`, an issue the plan shows, from a drop, its row's menu, or its preview.
+   * False when it did not start, as when the plan no longer lists the issue under the key it had
+   * when the member picked it up, or the issues around the place changed, which a notice says.
    */
-  const startPlace = (placement: Placement) => {
+  const startPlace = (placement: Placement, picked: PickedIssue) => {
     const shown = shownPlan()
-    const made = shown === undefined ? undefined : planPlacement(shown, placement)
+    if (shown === undefined) return false
+    if (pickedAs(shown, placement, picked) === undefined) {
+      didNotMove(picked, "changed")
+      return false
+    }
+    const made = planPlacement(shown, placement, picked)
     if (made === undefined) {
-      const item = shown?.items.find((each) => each.key === placement.key)
-      if (item !== undefined) didNotMove(item)
+      didNotMove(picked, "around")
       return false
     }
     sendPlacement(made)
@@ -538,9 +501,11 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (failedNotices.retries(failed) === undefined) return
     const withheld = retryWithheld(retry, sprintNow(queryClient, org))
     if (withheld !== undefined) {
-      placeFailed(retry.shown, {
-        ...moveToast({ ...retryWithheldNotice(retry, withheld), key: aboutIssue(retry.shown) }),
-      })
+      const issue = placedIssue(retry)
+      placeFailed(
+        issue,
+        moveToast({ ...retryWithheldNotice(retry, withheld), key: aboutIssue(issue) }),
+      )
       return
     }
     sendPlacement(retry, "retry")
@@ -553,11 +518,11 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
    */
   const placeIn = (item: ShownCard, toSprint: number | null, end: BacklogEnd) => {
     const shown = shownPlan()
-    if (shown === undefined) return
+    if (shown === undefined || !isAnswered(item)) return
     const { fresh } = planLists(shown)
     const hadFocus = rowOf(item.key)?.contains(document.activeElement) === true
     const freshIndex = fresh.findIndex((other) => other.key === item.key)
-    if (!startPlace({ key: item.key, toSprint, target: { _tag: "End", end } })) return
+    if (!startPlace({ key: item.key, toSprint, target: { _tag: "End", end } }, item)) return
     setLanded(item.key)
     if (freshIndex !== -1) {
       // Before the row leaves New, so focus never drops to the page.
@@ -598,10 +563,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           onPlaceIn={placeIn}
           onEstimate={estimateItem}
           estimating={queued.some(
-            (write) => write._tag === "Points" && write.key === previewed.item.key,
+            (write) => write._tag === "Points" && sameIssue(write, previewed.item),
           )}
           estimateSaid={estimateSaid(
-            news.get(previewed.item.key),
+            news.get(identityKey(data.org, previewed.item)),
             previewed.item.plan?.points ?? null,
           )}
           onCommented={(key) => storeComment(queryClient, org, key)}

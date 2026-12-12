@@ -1,5 +1,11 @@
 import { matchQuery, type QueryClient } from "@tanstack/react-query"
-import { MAX_SPRINT_ISSUES, type Sprint, sameIssue } from "../../shared/api.ts"
+import {
+  type IdentityKey,
+  identityKey,
+  MAX_SPRINT_ISSUES,
+  type Sprint,
+  sameIssue,
+} from "../../shared/api.ts"
 import { failedRequestAs, RequestFailed } from "../api.ts"
 import type { NoticeTitle } from "../board/move-notices.ts"
 import {
@@ -334,8 +340,10 @@ export const retryWithheldNotice = (
 })
 
 /**
- * The notices about the member's placements that show, one per issue, by card key, each with the
- * failed placement it tells of, if any, whose Retry it may send again. The member's next placement
+ * The notices about the member's placements that show, one per issue, by its identity
+ * (`identityKey`), never its key, each with the failed placement it tells of, if any, whose Retry
+ * it may send again: a placement of an issue that took the name of the placed one closes no notice
+ * of it, and its Retry stays the placed issue's. The member's next placement
  * of the issue decides where it ends, so it closes the issue's notice, whose Retry would name the
  * list the issue was in before (`close`, which `placeWrites` calls as the member makes one); a
  * newer notice of the issue takes the place of the one before (`shown`), a read of the plan closes
@@ -345,8 +353,8 @@ export const retryWithheldNotice = (
  * keep their notices so.
  */
 export const placementNotices = <N>(dismiss: (notice: N) => void): PlacementNotices<N> => {
-  const live = new Map<string, { readonly notice: N; readonly failed?: FailedPlacement }>()
-  const close = (key: string) => {
+  const live = new Map<IdentityKey, { readonly notice: N; readonly failed?: FailedPlacement }>()
+  const close = (key: IdentityKey) => {
     const shown = live.get(key)
     live.delete(key)
     if (shown !== undefined) dismiss(shown.notice)
@@ -367,27 +375,31 @@ export const placementNotices = <N>(dismiss: (notice: N) => void): PlacementNoti
       if (live.get(key)?.notice === notice) live.delete(key)
     },
     retries: (failed) => {
-      const shown = live.get(failed.placement.key)
+      const shown = live.get(placedIssue(failed))
       return shown?.failed?.write === failed ? shown.notice : undefined
     },
   }
 }
 
 /**
- * Lets `notices` read each plan of `org` that the cache stores, a read or a store of an answer
- * (`PlacementNotices.read`), from now on; answers what stops it.
+ * Lets each of `readers` read each plan of `org` that the cache stores, a read or a store of an
+ * answer (`PlacementNotices.read`, `EstimateNotices.read`), from now on; answers what stops it.
  */
 export const readPlansInto = (
   queryClient: QueryClient,
   org: string,
-  notices: Pick<PlacementNotices<unknown>, "read">,
+  ...readers: ReadonlyArray<{ readonly read: (plan: ShownPlan) => void }>
 ) =>
   queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return
     if (!matchQuery({ queryKey: everyPlanQueryKey(org) }, event.query)) return
     const plan: ShownPlan | undefined = event.query.state.data
-    if (plan !== undefined) notices.read(plan)
+    if (plan !== undefined) for (const reader of readers) reader.read(plan)
   })
+
+/** The issue `write` places, by its identity, by which its notice is kept. */
+export const placedIssue = (write: Pick<PlaceWrite, "org" | "shown">) =>
+  identityKey(write.org, write.shown)
 
 /** A placement that failed, and how. */
 export type FailedPlacement = { readonly write: PlaceWrite; readonly error: Error }
@@ -395,16 +407,16 @@ export type FailedPlacement = { readonly write: PlaceWrite; readonly error: Erro
 /** The notices about the member's placements that show (`placementNotices`). */
 export type PlacementNotices<N> = {
   /** Shows `notice` about the issue `key`, which tells of `failed`'s failure when given. */
-  readonly shown: (key: string, notice: N, failed?: FailedPlacement) => void
+  readonly shown: (key: IdentityKey, notice: N, failed?: FailedPlacement) => void
   /** Closes the notice about the issue `key`. */
-  readonly close: (key: string) => void
+  readonly close: (key: IdentityKey) => void
   /**
    * `read`, a read of a board's plan, came: the notices it shows confirmed by it close
    * (`placedAsRead`).
    */
   readonly read: (read: ShownPlan) => void
   /** `notice` left the page. */
-  readonly gone: (key: string, notice: N) => void
+  readonly gone: (key: IdentityKey, notice: N) => void
   /** The notice that tells of `failed`'s failure while it shows, whose Retry may send. */
   readonly retries: (failed: PlaceWrite) => N | undefined
 }

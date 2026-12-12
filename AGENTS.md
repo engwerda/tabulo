@@ -189,9 +189,10 @@ major version.
   - One that may have been saved says it could not be confirmed, whatever its code, and the plan
     reads itself again.
 - `src/client/plan/place-notices.ts` holds a failed placement's notice.
-  - `placementNotices`, shared by the Plan page and `test/org-client.ts`: a new placement of the
-    issue takes back its notice and Retry as `placeWrites` makes it (`onMutate`); a read of a plan
-    closes one that could not be confirmed once it shows the issue where the member put it
+  - `placementNotices`, shared by the Plan page and `test/org-client.ts`, keeps each notice and its
+    Retry by the issue's identity (`identityKey` in `src/shared/api.ts`, `placedIssue`), never its
+    key: a new placement of the issue takes them back as `placeWrites` makes it (`onMutate`); a read
+    of a plan closes one that could not be confirmed once it shows the issue where the member put it
     (`readPlansInto`, `placedAsRead`), and `placementFailedNotice` shows none when the read as it
     ended shows it so; a toast that leaves runs `onDismiss`, which lets it go.
   - `placementFailedNotice` words each code as the server means it: `plan_changed` as someone
@@ -295,8 +296,15 @@ major version.
   - What a screen reader hears of an estimate (`estimateSaid`), said in that issue's preview from
     the estimate's outcome, and of a saved one only while the issue shows its points. One whose
     answer was lost could not be confirmed until a read shows its points, then is saved
-    (`newsAsRead`). `PlanPage` keeps that news by issue beside `failedEstimates`, since an estimate
-    may end after the page that made it is gone.
+    (`newsAsRead`), by the issue's identity (`identityKey`).
+- `estimateNotices` in `src/client/plan/estimate-notices.ts`, shared by the Plan page and
+  `test/org-client.ts`, keeps each estimate's news and the notice of one that failed by the issue's
+  identity, since an estimate may end after the page that made it is gone: a saved estimate of the
+  issue closes its notice, and so does a read of a plan that shows the points of one that could not
+  be confirmed (`readPlansInto`).
+- A placement places the issue the member picked up (`PickedIssue`): a drag keeps it from its start
+  and a row's menu from its opening, and `planPlacement` makes none when the plan no longer lists
+  it under its key (`pickedAs`), which the page says.
 - `src/client/plan/PlanProperties.tsx` is the plan's own properties in an issue's preview: its
   sprint and its estimate. `PlanSection.tsx` is a list's frame and drop target, `SprintSection.tsx`
   a sprint's header, menu, progress, and empty state, the New sprint button, and the sprints a plan
