@@ -401,7 +401,9 @@ does not list `repo`."
 >   retry cannot change that, and a moved repository's short references would name issues of the
 >   wrong organization. Every answer of a requested repository must name the organization: the
 >   repository, each page of its listings, and its read after the detector (below). The 400 comes
->   before any 503 of the same import. Nothing is written.
+>   before any 503 of the same import, by the answers the import holds: a listing whose later page
+>   fails drops its earlier pages, so a move that only they showed answers 503, and the next run
+>   400. Nothing is written.
 > - Each epic it finds, open or closed within `BOARD_DONE_DAYS`, becomes an epic with the issue's
 >   title, state, and closing time, describing that issue. An epic that already describes the
 >   issue is kept, so the import can run again, for example over other repositories.
@@ -420,7 +422,8 @@ does not list `repo`."
 > - The detector looks up at most 200 children that no listing or timeline holds, such as issues
 >   closed before `BOARD_DONE_DAYS`. The import looks up the rest itself, from the pages left of
 >   the request's 800, and skips the children no page is left for as unread. A reference no issue
->   can have, such as `#12345678901`, takes no lookup or page and is unavailable.
+>   can have, such as `#12345678901`, is unavailable. The import spends no lookup or page on it,
+>   though among the detector's 200 the detector still looks it up once.
 > - It names each epic and child by the repository Forgejo answered it with, so a child named by
 >   its repository's old name joins the issue it names now. Every repository path it reads by,
 >   ignoring case, must name one repository in all its answers: each requested repository's
@@ -1291,7 +1294,7 @@ the schema above (400 on failure). "Member" means `requireMember`; "visible" mea
 | `GET /api/epics/open?org=` | visible | 404 |
 | `POST /api/epics`, `/update`, `/delete` | visible, member | 400 title, 101st open, reopening past 100; 403; 404, 404 `epic_not_found`; 409 `plan_changed` |
 | `POST /api/plan/epic` | member, issue readable | 400 201st issue, pull request; 403 non-member, archived; 404 `epic_not_found`, issue; 409 `plan_changed` (closed epic), `issue_replaced`, `off_board` |
-| `POST /api/epics/import` | member | 400 0 or 21 repositories, 101st open epic, `repos_unavailable` (before any 503); 403; 404; 503 `import_incomplete` |
+| `POST /api/epics/import` | member | 400 0 or 21 repositories, 101st open epic, `repos_unavailable` (before any 503 of the answers it holds); 403; 404; 503 `import_incomplete` |
 
 A Forgejo read failure in any route answers as today (`errorResponse`), and an expired token
 refreshes and reruns the whole route; every route does its Forgejo reads before its one D1 write
