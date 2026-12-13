@@ -738,8 +738,15 @@ export const dropBoardReads = (queryClient: QueryClient, org: string, board: str
 }
 
 /**
+ * Whether the server answered that the board is gone. Only its 404 says so: a gateway may answer
+ * another status with any code, as after a write it saved.
+ */
+const boardGone = (error: unknown) =>
+  error instanceof RequestFailed && error.status === 404 && error.code === "board_not_found"
+
+/**
  * Sends a write, and lets go of the cached reads of the board it names when the server answers
- * that the board is gone.
+ * that the board is gone (`boardGone`).
  */
 const sendTo = async <A>(
   queryClient: QueryClient,
@@ -749,9 +756,7 @@ const sendTo = async <A>(
   try {
     return await send()
   } catch (error) {
-    if (error instanceof RequestFailed && error.code === "board_not_found") {
-      dropBoardReads(queryClient, write.org, write.board)
-    }
+    if (boardGone(error)) dropBoardReads(queryClient, write.org, write.board)
     throw error
   }
 }
@@ -877,9 +882,7 @@ const readBoardsAgain = async (
       const answer = await read(board)
       if (held(query)) queryClient.setQueryData(query.queryKey, answer)
     } catch (error) {
-      if (error instanceof RequestFailed && error.code === "board_not_found") {
-        dropBoardReads(queryClient, org, board)
-      }
+      if (boardGone(error)) dropBoardReads(queryClient, org, board)
     }
   }
   const rest = reading.filter(({ first }) => !first)

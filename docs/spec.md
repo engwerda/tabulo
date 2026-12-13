@@ -332,7 +332,9 @@ the board.
     api#1. Upstream response lost. It may have been saved, so check the card before moving it
     again.", and offers no Retry, whatever code the answer carries, since a gateway may answer any
     status with any code; only `move_partly_applied` says instead that Forgejo applied the move in
-    part. Retry sends a failed move or placement again as the member made it, also when the board or plan no longer shows the issue, as after its repository failed
+    part. Likewise only a 404 `board_not_found` lets the page drop a board's cached reads as gone.
+    A later move of the card not sent behind an earlier one that was itself not sent, as one
+    dropped beside an issue whose write failed, says neither was sent, and offers no Retry. Retry sends a failed move or placement again as the member made it, also when the board or plan no longer shows the issue, as after its repository failed
     to list, and the server decides. A move's Retry
     goes from the column the failed move went from, never the one the board shows now or one that a
     move of the card on its way takes it to, so the server refuses it when the card moved or closed

@@ -228,7 +228,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   options. Every board and plan read stays cached for the session, shown or not
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold an
   issue's newest facts or a board's newest settings. A gone board's cached reads are dropped
-  (`dropBoardReads`). Every write that changes what boards, plans, or epics show runs under
+  (`dropBoardReads`) on a 404 `board_not_found` only (`boardGone`), since a gateway may answer
+  another status with any code. Every write that changes what boards, plans, or epics show runs under
   `boardWriteKey(org)`. `syncBoardsWithWrites` stops the organization's reads in flight when one
   starts, and when the last ends stops those started meanwhile and reads every board and plan again.
   `planQueryKey`, `historyQueryKey`, and `epicsQueryKey` sit under `everyBoardQueryKey(org)`, so

@@ -194,6 +194,26 @@ describe("a move that was not sent after an earlier move of its card", () => {
     ).toBeUndefined()
   })
 
+  it("says neither was sent, without Retry, when the earlier one was dropped beside an issue whose write failed", () => {
+    const neighbour = madeMove(
+      issueMove(
+        { org: "acme", board: "default" },
+        { repo: "web", number: 70, column: "todo" },
+        { key: "acme/web#70", toColumn: "Status/Review", target: { _tag: "End", end: "top" } },
+      ),
+      { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
+    )
+    const skipped = new MoveSkipped(earlier, new NeighbourNotSaved(neighbour, "failed"))
+
+    expect(moveFailedNotice(skipped, later, columnTitle, retry)).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: "" },
+      detail:
+        "Its move to Review was not sent, so its move to Done was not sent either. It was placed next to web#70, which could not be saved.",
+      key: "card:web#68",
+    })
+  })
+
   it("offers nothing when it was dropped beside an issue whose own write failed", () => {
     const beside = new NeighbourNotSaved(earlier, "failed")
 

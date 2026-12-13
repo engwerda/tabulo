@@ -103,6 +103,20 @@ export const moveFailedNotice = (
   // that move found the card, which a move applied in part may have changed already.
   if (error instanceof MoveSkipped) {
     const { reason } = error
+    // The earlier move was dropped beside a card whose own write was not saved, so neither move
+    // was sent, and neither offers Retry.
+    if (reason instanceof NeighbourNotSaved) {
+      return {
+        tone: "error",
+        title: couldNotMove,
+        detail: [
+          `Its move to ${columnTitle(error.after.cardMove.toColumn)} was not sent,`,
+          `so its move to ${columnTitle(write.cardMove.toColumn)} was not sent either.`,
+          notSavedBeside(reason),
+        ].join(" "),
+        key,
+      }
+    }
     const partly = refusedWith(reason, "move_partly_applied")
     const unconfirmed = !partly && failedRequestAs(reason) === "unknown"
     return {

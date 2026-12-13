@@ -719,7 +719,7 @@ describe("a move that failed", () => {
         "2026-11-09T12:00:00Z",
       ),
     )
-    return { happened, read, done: Promise.allSettled([move, create]) }
+    return { queryClient, happened, read, done: Promise.allSettled([move, create]) }
   }
 
   it.each([
@@ -727,6 +727,10 @@ describe("a move that failed", () => {
     [
       "Tabulo answered 503",
       new RequestFailed("A repository failed to list", 503, "board_read_failed"),
+    ],
+    [
+      "a gateway answered 502 with a gone board's code",
+      new RequestFailed("There is no such board", 502, "board_not_found"),
     ],
     ["the network failed", new TypeError("Failed to fetch")],
   ])(
@@ -740,6 +744,22 @@ describe("a move that failed", () => {
       read.resolve(board)
       await done
       expect(happened).toEqual(["read board acme default", "create in todo"])
+    },
+  )
+
+  it.each([
+    ["keeps", 502, true],
+    ["lets go of", 404, false],
+  ])(
+    "%s the board's cached read when reading it again answers %i board_not_found",
+    async (_, status, kept) => {
+      const lost = new RequestFailed("Upstream response lost", 502, undefined)
+      const { queryClient, happened, read, done } = failThenCreate(lost)
+      await vi.waitFor(() => expect(happened).toContain("read board acme default"))
+
+      read.reject(new RequestFailed("There is no such board", status, "board_not_found"))
+      await done
+      expect(queryClient.getQueryData(boardQueryKey("acme", "default")) !== undefined).toBe(kept)
     },
   )
 
