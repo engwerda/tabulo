@@ -373,7 +373,9 @@ export const madeMove = (
   madeAt: made.madeAt,
   origin: made.origin,
   ahead: made.ahead.writes,
-  rests: restsOn(made.ahead, move.cardMove.target, ["column", "rank"]),
+  // Undo and Retry send their notice's request again, which the server decides.
+  rests:
+    made.origin === "board" ? restsOn(made.ahead, move.cardMove.target, ["column", "rank"]) : [],
   beside: besideAs(made.ahead, move.cardMove.target),
   seenOn: seenSettings(made.ahead, move.board),
 })
@@ -1096,7 +1098,8 @@ export const mayHaveSaved = (error: Error) =>
  * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
  * made before it ended. A move made on the board is not sent after an earlier move of its card
  * failed, since the board showed the card where that move put it (`MoveSkipped`), naming one that
- * may have been saved before one the server refused; Undo and Retry rest on no earlier move. A move or placement dropped beside an issue is not sent when a write
+ * may have been saved before one the server refused; Undo and Retry rest on no earlier write, so the
+ * server decides them. A move or placement dropped beside an issue is not sent when a write
  * that put the issue where the page showed it as the member made the drop (`rests`) failed or was
  * saved without its place, since the issue may not be there (`NeighbourNotSaved`): the last move
  * or new issue that put it in its column, and the last write that ranked it there, on a board and a

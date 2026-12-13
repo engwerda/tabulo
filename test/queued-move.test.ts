@@ -1943,6 +1943,37 @@ describe("Retry of a write dropped beside a new issue", () => {
     expect(column(await client.fetchBoard("default"))).toEqual(["api#4", "api#3", "api#1", "api#2"])
   })
 
+  it("sends a Retry beside an issue whose later move failed, and the server decides it", async () => {
+    const { client, order } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3)]),
+    ])
+    await order(["acme/api#1", "acme/api#2", "acme/api#3"])
+    await client.readBoard("default")
+    const drop = client.drop("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      afterKey: "acme/api#1",
+      beforeKey: "acme/api#2",
+    })
+    if (drop === undefined) throw new Error("the drop moved nothing")
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    // The member moves api#1 to the bottom, and clicks Retry while that move is on its way.
+    client.move("default", {
+      key: "acme/api#1",
+      toColumn: "todo",
+      target: { _tag: "End", end: "bottom" },
+    })
+
+    client.retry(drop)
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      number: 3,
+      place: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+    })
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#1", "api#3", "api#2"])
+  })
+
   it("names the number the issue got on the Plan page, once no write is pending", async () => {
     const { client, order } = await session([
       repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3)]),

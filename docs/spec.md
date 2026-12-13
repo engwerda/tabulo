@@ -365,7 +365,8 @@ the board.
     Likewise only a 404 `board_not_found` lets the page drop a board's cached reads as gone.
     A later move of the card not sent behind an earlier one that was itself not sent, as one
     dropped beside an issue whose write failed, says neither was sent, and offers no Retry. Retry sends a failed move or placement again as the member made it, also when the board or plan no longer shows the issue, as after its repository failed
-    to list, and the server decides. A move's Retry
+    to list, and the server decides: it rests on no write on its way when it is made, so none that
+    fails keeps it from being sent. A move's Retry
     goes from the column the failed move went from, never the one the board shows now or one that a
     move of the card on its way takes it to, so the server refuses it when the card moved or closed
     since, also by the member's own later move. Undo likewise goes from the column its notice names.

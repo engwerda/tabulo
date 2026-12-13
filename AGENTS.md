@@ -192,7 +192,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository's issue under the key (`neighbourOf`).
   `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`). A move names where
   it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove`
-  of `was`, `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only from its
+  of `was`, `IssueMove`, `IssuePlacement`, `retryMove`) and rest on no write on its way (`rests`);
+  a new issue goes again only from its
   composer (`sendingFrom`, `draftAfterCreate`). Sprint and epic record writes wait as settings saves
   do (`sprintSaving`, `epicSaving`) and are never sent again (`sprintFailedNotice`).
 - `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
