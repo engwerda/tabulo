@@ -318,7 +318,9 @@ the board.
     that others may see the card elsewhere in the column. A move the member makes on the board while
     an earlier move of the same card is on its way starts where the earlier move puts the card; when
     the earlier move is not saved, the later one is not sent, and one notice says why and offers
-    Retry of the later move, unless the earlier move could not be confirmed. When a move may have
+    Retry of the later move, unless the earlier move could not be confirmed. Of several earlier
+    moves of the card that were not saved, it names one that could not be confirmed before one the
+    server refused, whose Retry could undo it. When a move may have
     been saved (below), as when Forgejo applied it in part, the board reads again every board and
     plan that a page shows, that a write on its way was made on, or that the client keeps a read of
     that lists the card, before it sends the next write. A move

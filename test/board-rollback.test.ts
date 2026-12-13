@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { RequestFailed } from "../src/client/api.ts"
 import { withColumnOrder } from "../src/client/board/board-settings.ts"
 import {
   type CardMove,
@@ -14,7 +15,7 @@ import { project } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type MoveOrigin,
-  type MoveSkipped,
+  MoveSkipped,
   type MoveWrite,
   madeCreate,
   madeMove,
@@ -350,6 +351,30 @@ describe("a move made on top of the member's earlier moves of the card", () => {
     expect(skippedAfter(back, [toDone, toReview])).toBe(toReview)
     expect(refusal(back, failing(other))).toBeUndefined()
     expect(refusal(other, failing(toReview))).toBeUndefined()
+  })
+
+  it("names an earlier move that may have been saved before one the server refused", () => {
+    // #1's move to Review is refused; its move to Done, made on top, may have been saved behind a
+    // gateway's 502. The move back to Todo is not sent, and names the second, so its notice offers
+    // no Retry that could undo it.
+    const refused = new RequestFailed("The board changed", 409, "board_changed")
+    const lost = new RequestFailed("Upstream response lost", 502, undefined)
+    const failed = new Map<OrgWrite, Error>([
+      [toReview, refused],
+      [toDone, lost],
+    ])
+
+    expect(refusal(back, { ...NO_WRITES, failed })).toMatchObject({ after: toDone, reason: lost })
+    // Also when the move that may have been saved is named only through the move skipped behind
+    // it, as when it ended before the member made the move back.
+    const skippedBehind = new Map<OrgWrite, Error>([
+      [toReview, refused],
+      [toDone, new MoveSkipped(other as MoveWrite, lost)],
+    ])
+    expect(refusal(back, { ...NO_WRITES, failed: skippedBehind })).toMatchObject({
+      after: other,
+      reason: lost,
+    })
   })
 
   it("tells how an earlier move went in place of that move's own notice", () => {

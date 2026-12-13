@@ -1027,8 +1027,8 @@ export const mayHaveSaved = (error: Error) =>
 /**
  * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
  * made before it ended. A move made on the board is not sent after an earlier move of its card
- * failed, since the board showed the card where that move put it (`MoveSkipped`); Undo and Retry
- * rest on no earlier move. A move or placement dropped beside an issue is not sent when a write
+ * failed, since the board showed the card where that move put it (`MoveSkipped`), naming one that
+ * may have been saved before one the server refused; Undo and Retry rest on no earlier move. A move or placement dropped beside an issue is not sent when a write
  * that put the issue where the page showed it as the member made the drop (`rests`) failed or was
  * saved without its place, since the issue may not be there (`NeighbourNotSaved`): the last move
  * or new issue that put it in its column, and the last write that ranked it there, on a board and a
@@ -1040,9 +1040,14 @@ export const mayHaveSaved = (error: Error) =>
 export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
   if (write._tag === "Create" || isFieldWrite(write)) return undefined
   if (write._tag === "Move") {
-    const after = earlierMoves(write).find((earlier) => failed.has(earlier))
-    const reason = after === undefined ? undefined : failed.get(after)
-    if (after !== undefined && reason !== undefined) return new MoveSkipped(after, reason)
+    // An earlier move that may have been saved, itself or the one it was skipped behind, comes
+    // before one the server refused, whose notice would offer a Retry that could undo it.
+    const failures = earlierMoves(write).flatMap((earlier) => {
+      const reason = failed.get(earlier)
+      return reason === undefined ? [] : [new MoveSkipped(earlier, reason)]
+    })
+    const skipped = failures.find((each) => mayHaveSaved(each.reason)) ?? failures[0]
+    if (skipped !== undefined) return skipped
   }
   const neighbour = write.rests.findLast(
     (earlier) => failed.has(earlier) || unplaced.includes(earlier),
