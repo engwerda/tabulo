@@ -138,8 +138,8 @@ export type Ahead = {
   readonly unconfirmed: number
   readonly placedBy: ReadonlyMap<string, PlacedBy>
   /**
-   * The estimates and epic choices on their way that move no issue (`OrgViews.movesNone`). One
-   * that ended may have moved one.
+   * The writes on their way that move no issue (`OrgViews.movesNone`): those that will not be
+   * sent, and some estimates and epic choices. One that ended may have moved one.
    */
   readonly movesNone: ReadonlySet<OrgWrite>
   readonly read: ReadonlyMap<string, SeenCard>
@@ -250,9 +250,11 @@ const sameWritten = (a: OrgWrite, b: OrgWrite, read: ReadonlyMap<string, SeenCar
  * The writes among `before`, made before `end`, a write to an end of a list, that may have decided
  * where that end was, in the order made. The server finds the end among the other issues of the
  * list when the write comes, so the issue's own writes decide none of it (`sameWritten`), and
- * neither does an estimate or epic choice that moves no issue as the writes before it leave it
- * (`movesNone`), however the page showed its issue when the member made it: one made for an issue
- * an earlier write gave a plan gives it its first once that one failed. Any other write may have.
+ * neither does a write that moves no issue (`movesNone`): one that will not be sent, since a write
+ * it rests on already ended without being saved, and an estimate or epic choice that moves none as
+ * the writes before it leave it, however the page showed its issue when the member made it: one
+ * made for an issue an earlier write gave a plan gives it its first once that one failed. Any other
+ * write may have.
  * A write to an end among those had its own end found the same way, by the writes before it, the
  * issue's of `end` among them, as one that put that issue at the end the other went to.
  */

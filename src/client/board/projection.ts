@@ -105,10 +105,12 @@ export type OrgViews = {
   readonly plans: ReadonlyMap<string, ShownPlan>
   readonly placedBy: ReadonlyMap<string, PlacedBy>
   /**
-   * The estimates and epic choices on their way that move no issue, as the writes before them
-   * leave it (`projectField`): one of an issue with a plan, which keeps its place, whether a read
-   * lists it so or the server answered it so this session (`OrgReads.known`), and one that clears a
-   * field, which gives no issue a plan. Any other one may give its issue its first plan.
+   * The writes on their way that move no issue: each that will not be sent (`refusal`), since a
+   * write it rests on already ended without being saved, and each estimate and epic choice that
+   * moves none as the writes before it leave its issue (`projectField`): one of an issue with a
+   * plan, which keeps its place, whether a read lists it so or the server answered it so this
+   * session (`OrgReads.known`), and one that clears a field, which gives no issue a plan. Any other
+   * estimate or epic choice may give its issue its first plan.
    */
   readonly movesNone: ReadonlySet<OrgWrite>
 }
@@ -646,7 +648,7 @@ type Projecting = {
   readonly lists: Map<string, ShownPlan>
   /** The writes so far that put each issue where it shows. */
   readonly placedBy: Map<string, PlacedBy>
-  /** The estimates and epic choices so far that move no issue (`OrgViews.movesNone`). */
+  /** The writes so far that move no issue (`OrgViews.movesNone`). */
   readonly movesNone: Set<OrgWrite>
   /** The placements on their way so far that show, each saved in the list it shows its issue in. */
   readonly showing: Map<PlaceWrite, Ended>
@@ -1197,8 +1199,8 @@ const withUnlistedOff = (
  * sent (`refusal`), or that the server will refuse, leaves its issue where it is until the server
  * answers. Without writes, and with reads that agree, each board and plan is the one read. The
  * views also say which write put each issue where they show it (`placedBy`): a drop the member
- * makes beside the issue rests on it; and which estimates and epic choices move no issue
- * (`movesNone`), so decide no end of a list that a later write goes to.
+ * makes beside the issue rests on it; and which writes move no issue (`movesNone`), those it leaves
+ * out as not sent among them, so decide no end of a list that a later write goes to.
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newest = newestCards(reads)
@@ -1298,6 +1300,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     const refused = refusal(made, { ...queue, failed })
     if (refused !== undefined) {
       failed.set(made, refused)
+      projecting.movesNone.add(made)
       continue
     }
     const write = withSavedKeys(made, queue.created)

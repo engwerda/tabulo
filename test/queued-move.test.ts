@@ -181,6 +181,8 @@ const toTop = (key: string, toColumn: string): CardMove => ({
   target: { _tag: "End", end: "top" },
 })
 
+const BOTTOM_END = { _tag: "End", end: "bottom" } as const
+
 const fulfilled = { status: "fulfilled" }
 
 describe("a move on its way on another board", () => {
@@ -1498,6 +1500,39 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       expect(column(await client.fetchBoard("default"))).toEqual(seen)
     },
   )
+
+  it("is sent beside an issue at an end once a move made before that end is sure to be skipped", async () => {
+    const { client, order } = await session([
+      repo("api", API, [1, 2, 3, 5].map((n) => issue("api", n)).concat(issue("api", 4, REVIEW))),
+    ])
+    await order(backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`))
+    await client.readBoard("default")
+    // Offline, on the board, api#1 goes to the top of Review and then to its bottom, below api#4;
+    // then api#2 goes to the bottom of Review, below api#1.
+    const first = client.move("default", toTop("acme/api#1", REVIEW))
+    client.move("default", { key: "acme/api#1", toColumn: REVIEW, target: BOTTOM_END })
+    client.move("default", { key: "acme/api#2", toColumn: REVIEW, target: BOTTOM_END })
+    expect(layout(client.views().boards.get("default"))).toEqual({
+      todo: ["api#3", "api#5"],
+      [REVIEW]: ["api#4", "api#1", "api#2"],
+    })
+    // The first move fails, so the second is not sent, and the board shows api#2 directly below
+    // api#4; then api#3 goes between them while the second waits.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    client.drop("default", {
+      key: "acme/api#3",
+      toColumn: REVIEW,
+      afterKey: "acme/api#4",
+      beforeKey: "acme/api#2",
+    })
+    const seen = { todo: ["api#1", "api#5"], [REVIEW]: ["api#4", "api#3", "api#2"] }
+    expect(layout(client.views().boards.get("default"))).toEqual(seen)
+
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { after: first } })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(layout(await client.fetchBoard("default"))).toEqual(seen)
+  })
 })
 
 describe("Undo of a move", () => {
