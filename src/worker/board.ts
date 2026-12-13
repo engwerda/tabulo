@@ -1046,18 +1046,20 @@ const pullState = ({ state, pull_request }: ForgejoReferringIssue): CardPullRequ
         : "open"
 
 /**
- * One entry per pull request that references the issue, open ones first. A reference that a
- * later edit removed (`neutered`) does not count, and a closing keyword in any reference wins.
+ * One entry per pull request that references the issue, by its repository's id and number, open
+ * ones first. A reference that a later edit removed (`neutered`) does not count, and a closing
+ * keyword in any reference wins.
  */
 const toCardPullRequests = (key: string, references: Listing<PullReference>): CardPullRequests => {
-  const byKey = new Map<string, CardPullRequest>()
+  const byPull = new Map<string, CardPullRequest>()
   for (const { pull, action } of references.items) {
     if (action === "neutered") continue
-    const pullKey = cardKey(pull.repository.owner, pull.repository.name, pull.number)
-    if (byKey.get(pullKey)?.reference === "closes") continue
-    byKey.set(pullKey, {
-      key: pullKey,
+    const id = `${pull.repository.id}#${pull.number}`
+    if (byPull.get(id)?.reference === "closes") continue
+    byPull.set(id, {
+      key: cardKey(pull.repository.owner, pull.repository.name, pull.number),
       repo: pull.repository.full_name,
+      repoId: pull.repository.id,
       number: pull.number,
       title: pull.title,
       url: pull.html_url,
@@ -1067,11 +1069,12 @@ const toCardPullRequests = (key: string, references: Listing<PullReference>): Ca
   }
   return {
     key,
-    pullRequests: [...byKey.values()].sort(
+    pullRequests: [...byPull.values()].sort(
       (a, b) =>
         PULL_STATE_ORDER[a.state] - PULL_STATE_ORDER[b.state] ||
         byName(a.repo, b.repo) ||
-        a.number - b.number,
+        a.number - b.number ||
+        a.repoId - b.repoId,
     ),
     complete: references.complete,
   }

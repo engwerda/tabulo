@@ -713,9 +713,10 @@ a lead can see whether work on it is in flight. Pull requests stay off the board
 Issues and comments that reference the issue do not count. It is a separate route from
 `GET /api/board/issue`, so a timeline failure leaves the description and comments in place.
 Anyone who can read the repository may ask; Forgejo answers 404 for an issue the user cannot
-see. Each entry of `pullRequests` is `{ key, repo, number, title, url, state, reference }`:
+see. Each entry of `pullRequests` is `{ key, repo, repoId, number, title, url, state, reference }`:
 
-- `key` is `owner/repo#number`, lowercased like a card key, and `repo` is `owner/repo`.
+- `key` is `owner/repo#number`, lowercased like a card key, `repo` is `owner/repo`, and
+  `repoId` the Forgejo id of that repository.
 - `state` is `merged` for a merged pull request, `closed` for one closed without merging,
   `draft` for an open draft, and `open` otherwise.
 - `reference` is `closes` when a reference uses a closing keyword, such as `Closes #12`, and
@@ -724,7 +725,8 @@ see. Each entry of `pullRequests` is `{ key, repo, number, title, url, state, re
   request per pull request, so `closes` says only that the keyword is there.
 - A reference that a later edit removed is neutered in Forgejo and does not count. A pull
   request that references the issue more than once has one entry, `closes` if any of its
-  references closes.
+  references closes. Entries are told apart by `repoId` and number, so the pull requests of two
+  repositories that held one name while the timeline was read keep one entry each.
 - Open pull requests come first, then drafts, merged, and closed ones, each by repository
   and number.
 

@@ -417,6 +417,8 @@ export const CardPullRequest = Schema.Struct({
   key: Schema.String,
   /** The pull request's repository as `owner/repo`. */
   repo: Schema.String,
+  /** The Forgejo id of the pull request's repository, which another may take the name of. */
+  repoId: Schema.Number,
   number: Schema.Number,
   title: Schema.String,
   url: Schema.String,

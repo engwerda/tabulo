@@ -389,7 +389,7 @@ const PullRequestList = ({ issue }: { issue: PanelIssue }) => {
         <>
           <ul className="mt-2 space-y-0.5">
             {data.pullRequests.map((pull) => (
-              <li key={pull.key}>
+              <li key={`${pull.repoId}:${pull.key}`}>
                 <a
                   href={pull.url}
                   target="_blank"

@@ -104,6 +104,7 @@ export const ForgejoReferringIssue = Schema.Struct({
   html_url: ForgejoRepoIssue.fields.html_url,
   state: ForgejoRepoIssue.fields.state,
   repository: Schema.Struct({
+    id: Schema.Number,
     owner: Schema.String,
     name: Schema.String,
     full_name: Schema.String,

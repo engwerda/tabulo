@@ -35,7 +35,7 @@ const pull = (repo: string, number: number, state: PullState, owner = "acme"): F
       draft: state === "draft",
       html_url,
     },
-    repository: { id: 200, name: repo, owner, full_name: `${owner}/${repo}` },
+    repository: { id: testRepoId(repo), name: repo, owner, full_name: `${owner}/${repo}` },
   })
 }
 
@@ -133,6 +133,7 @@ describe("GET /api/board/issue-pulls", () => {
     const entry = (owner: string, repo: string, number: number, state: PullState) => ({
       key: `${owner}/${repo}#${number}`,
       repo: `${owner}/${repo}`,
+      repoId: testRepoId(repo),
       number,
       title: `Pull ${number} in ${repo}`,
       url: `https://forgejo.example/${owner}/${repo}/pulls/${number}`,
@@ -274,6 +275,46 @@ describe("GET /api/board/issue-pulls", () => {
       forgejo.requests.filter(({ path }) => path === "/api/v1/repos/acme/api/issues/1/timeline"),
       "pages 1 to 3, where page 2 is short, and the empty page 4",
     ).toHaveLength(4)
+  })
+
+  it("lists apart two pull requests of one name and number from two repositories", async () => {
+    // web is renamed site, and next takes its name, between the timeline's first and second page;
+    // both pages reference web#9.
+    const first = pull("web", 9, "merged")
+    const taken = pull("next", 9, "open")
+    const orgs = cardOrgs(
+      [reference(first, "closes"), ...Array.from({ length: 49 }, () => LABELLED), reference(first)],
+      [],
+      { web: [first] },
+    )
+    orgs[0]?.repos.push(boardRepo("next", { id: testRepoId("next"), issues: [taken] }))
+    let pages = 0
+    const { forgejo, call, cookie } = await session({
+      orgs,
+      intercept: (method, path) => {
+        if (method === "GET" && path === "/api/v1/repos/acme/api/issues/1/timeline") {
+          pages += 1
+          if (pages === 2) {
+            forgejo.renameRepo("acme", "web", "site")
+            forgejo.renameRepo("acme", "next", "web")
+          }
+        }
+        return undefined
+      },
+    })
+
+    const response = await call(PULLS, { headers: { cookie } })
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      pullRequests: Array<{ key: string; repoId: number; state: PullState; reference: string }>
+    }
+    expect(
+      body.pullRequests.map(({ key, repoId, state, reference }) => [key, repoId, state, reference]),
+    ).toEqual([
+      ["acme/web#9", testRepoId("next"), "open", "mentions"],
+      ["acme/web#9", testRepoId("web"), "merged", "closes"],
+    ])
   })
 
   it("refuses to answer the pull requests of a repository that took the name of the one the member saw", async () => {
