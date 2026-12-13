@@ -1946,10 +1946,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * whose write to an end came after such a write (`end`), and it names that write. One of the
    * issue itself came before a write of another issue made before the end. A clear of an estimate
    * or epic moves no issue whether the server saves it or not, and neither does one of an issue
-   * that an estimate or epic choice on its way when it was made gave a plan, once the server saved
-   * that one, whatever page showed the issue since, so it is never that write. Which of those it
-   * may still send is judged by where a sent one lands (`expectWhereSeen`), not by a copy of the
-   * rule.
+   * that a write on its way when it was made gave a plan, once the server saved that one with its
+   * place: a placement or move of the issue, or an estimate or epic choice of it with a value,
+   * whatever page showed the issue since, so it is never that write. Which of those it may still
+   * send is judged by where a sent one lands (`expectWhereSeen`), not by a copy of the rule.
    */
   const expectRefusedBeside = (write: OrgWrite, reason: NeighbourNotSaved, label: string) => {
     const { neighbour, end } = reason
@@ -1960,15 +1960,17 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const value = (field: FieldWrite) => (field._tag === "Points" ? field.points : field.epic)
     const clears = isFieldWrite(neighbour) && value(neighbour) === null
     expect(clears, `${label}: a clear decided its place`).toBe(false)
+    // No repository is renamed here, so a move plans the issue it was made of.
+    const plans = (each: OrgWrite, issue: FieldWrite) =>
+      !rejected.has(each) &&
+      !unplaced.has(each) &&
+      (each._tag === "Place"
+        ? sameIssue(each.shown, issue)
+        : (each._tag === "Move" || (isFieldWrite(each) && value(each) !== null)) &&
+          sameIssue(each, issue))
     const planned =
       isFieldWrite(neighbour) &&
-      (aheadOf.get(neighbour) ?? []).some(
-        (each) =>
-          isFieldWrite(each) &&
-          sameIssue(each, neighbour) &&
-          value(each) !== null &&
-          !rejected.has(each),
-      )
+      (aheadOf.get(neighbour) ?? []).some((each) => plans(each, neighbour))
     expect(planned, `${label}: a write of an issue with a plan decided its place`).toBe(false)
     if (end === undefined) return
     expect(ahead, `${label}: its neighbour's write to an end`).toContain(end)
