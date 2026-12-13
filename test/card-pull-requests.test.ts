@@ -411,6 +411,105 @@ describe("GET /api/board/issue-pulls", () => {
     })
   }
 
+  /**
+   * The pull requests of acme/api#1 whose timeline references `first` on its first page and `last`
+   * on its second, with `renames` made between the two pages.
+   */
+  const pullsAcrossRenames = async (
+    first: ReadonlyArray<FakeIssue>,
+    last: FakeIssue,
+    repos: ReadonlyArray<readonly [string, ReadonlyArray<FakeIssue>]>,
+    renames: ReadonlyArray<readonly [string, string]>,
+  ) => {
+    const orgs = cardOrgs(
+      [
+        ...first.map((each) => reference(each)),
+        ...Array.from({ length: 50 - first.length }, () => LABELLED),
+        reference(last),
+      ],
+      [],
+    )
+    for (const [name, issues] of repos) {
+      const repo = orgs[0]?.repos.find((each) => each.name === name)
+      if (repo !== undefined) repo.issues.push(...issues)
+      else orgs[0]?.repos.push(boardRepo(name, { id: testRepoId(name), issues: [...issues] }))
+    }
+    let pages = 0
+    const { forgejo, call, cookie } = await session({
+      orgs,
+      intercept: (method, path) => {
+        if (method === "GET" && path === "/api/v1/repos/acme/api/issues/1/timeline") {
+          pages += 1
+          if (pages === 2) for (const [from, to] of renames) forgejo.renameRepo("acme", from, to)
+        }
+        return undefined
+      },
+    })
+    const response = await call(PULLS, { headers: { cookie } })
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      complete: boolean
+      pullRequests: Array<{ key: string; repoId: number; url: string }>
+    }
+    return { body, forgejo }
+  }
+
+  it("reads by id a repository whose name another took meanwhile, once a read by id names that one so", async () => {
+    // Page one references web#9 and site#9. site is renamed legacy, web takes site's name, and next
+    // takes web's, before page two references web#9: next's now.
+    const web = pull("web", 9, "merged")
+    const site = pull("site", 9, "closed")
+    const next = pull("next", 9, "open")
+    const { body, forgejo } = await pullsAcrossRenames(
+      [web, site],
+      web,
+      [
+        ["web", [web]],
+        ["site", [site]],
+        ["next", [next]],
+      ],
+      [
+        ["site", "legacy"],
+        ["web", "site"],
+        ["next", "web"],
+      ],
+    )
+
+    expect(body.pullRequests.map(({ key, repoId, url }) => [key, repoId, url])).toEqual([
+      ["acme/web#9", testRepoId("next"), `${FORGEJO_URL}/acme/web/pulls/9`],
+      ["acme/site#9", testRepoId("web"), `${FORGEJO_URL}/acme/site/pulls/9`],
+      ["acme/legacy#9", testRepoId("site"), `${FORGEJO_URL}/acme/legacy/pulls/9`],
+    ])
+    expect(body.complete).toBe(true)
+    expect(
+      forgejo.requests.filter(({ path }) => path.startsWith("/api/v1/repositories/")),
+    ).toHaveLength(3)
+  })
+
+  it("leaves out a pull request whose link has another shape, though its repository kept its name", async () => {
+    // web is renamed site, and next takes its name, between the pages; next's pull request links
+    // elsewhere than to its pull request page.
+    const web = pull("web", 9, "merged")
+    const next = { ...pull("next", 9, "open"), html_url: `${FORGEJO_URL}/acme/next/issues/9` }
+    const { body } = await pullsAcrossRenames(
+      [web],
+      web,
+      [
+        ["web", [web]],
+        ["next", [next]],
+      ],
+      [
+        ["web", "site"],
+        ["next", "web"],
+      ],
+    )
+
+    expect(body.pullRequests.map(({ key, repoId }) => [key, repoId])).toEqual([
+      ["acme/site#9", testRepoId("web")],
+    ])
+    expect(body.complete).toBe(false)
+  })
+
   it("reads repositories by id only as far as the 20 reads the timeline leaves, and says Forgejo may list more", async () => {
     // web is renamed site, and next takes its name, after the first of 19 timeline pages.
     const first = pull("web", 9, "merged")

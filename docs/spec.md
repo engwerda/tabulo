@@ -731,8 +731,10 @@ see. Each entry of `pullRequests` is `{ key, repo, repoId, number, title, url, s
   timeline was read, in any of its references, a removed one included, keep one entry each.
   Tabulo then reads each of those repositories by its id and names its pull requests, key and
   link, as the repository is named now, changing only the repository's name before `/pulls/` in
-  the link. A pull request whose repository Tabulo did not read, or that read does not answer,
-  leaves the list, and `complete` is false.
+  the link; a repository so named may now hold the name of another one listed, which Tabulo then
+  reads too. A pull request whose repository Tabulo did not read, or that read does not answer,
+  or whose link does not end in its repository's name, `/pulls/`, and its number, leaves the list,
+  and `complete` is false.
 - Open pull requests come first, then drafts, merged, and closed ones, each by repository
   and number.
 
