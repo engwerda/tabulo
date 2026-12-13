@@ -427,24 +427,26 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
    * Moves a card the board shows, from a drag, its menu, or its panel; a drag names the repository
    * of the card it picked up (`picked`).
    */
+  const notOnBoard = (gone: Pick<ShownCard, "repo" | "repoId" | "number">) => {
+    land()
+    toast({
+      tone: "warning",
+      title: (
+        <>
+          <IssueRef repo={gone.repo} number={gone.number} /> is no longer on this board
+        </>
+      ),
+      detail: "Someone changed it meanwhile, so it did not move.",
+      key: aboutCard(gone),
+    })
+  }
+
   const startMove = (cardMove: CardMove, picked?: number) => {
     const current = boardNow()
     const made = current === undefined ? undefined : boardMove(current, cardMove)
     if (made === undefined) {
       const gone = shownBoard.current?.cards.find((candidate) => candidate.key === cardMove.key)
-      if (gone !== undefined) {
-        land()
-        toast({
-          tone: "warning",
-          title: (
-            <>
-              <IssueRef repo={gone.repo} number={gone.number} /> is no longer on this board
-            </>
-          ),
-          detail: "Someone changed it meanwhile, so it did not move.",
-          key: aboutCard(gone),
-        })
-      }
+      if (gone !== undefined) notOnBoard(gone)
       return
     }
     // From the column the member sees the card in, so the server refuses a move made on a held
@@ -1377,6 +1379,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                   actions={actions}
                   hrefBase={hrefBase}
                   onMove={(cardMove, picked) => startMove(cardMove, picked)}
+                  onMissed={notOnBoard}
                   onArrange={(key, overKey) =>
                     arrangeColumns(key, (draft) => dropColumn(draft, key, overKey), "move", "Retry")
                   }
