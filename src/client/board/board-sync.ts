@@ -103,6 +103,7 @@ import {
   endsSprint,
   isFieldWrite,
   type MoveWrite,
+  mayHaveSaved,
   movedBy,
   type OrgQueue,
   type OrgWrite,
@@ -127,11 +128,11 @@ const [BOARD_WRITE] = boardWriteKey("")
 export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
 
-/**
- * By query client, the views a drag on their page holds still (`holdForDrag`), by query hash, each
- * with whether it is to be read again as the drag ends.
- */
-const draggedViews = new WeakMap<QueryClient, Map<string, { readAgain: boolean }>>()
+/** A view a drag holds still (`holdForDrag`), and whether it is to be read again as the drag ends. */
+type DragHold = { readonly queryKey: QueryKey; readAgain: boolean }
+
+/** By query client, the views a drag on their page holds still (`holdForDrag`), by query hash. */
+const draggedViews = new WeakMap<QueryClient, Map<string, DragHold>>()
 
 /** Whether a drag holds the view `hash` still, which then reads it again as it ends. */
 const heldByDrag = (queryClient: QueryClient, hash: string) => {
@@ -167,7 +168,31 @@ const readOwed = async (queryClient: QueryClient, hash: string, owed: OwedRead) 
     now.errorUpdateCount === before?.errorUpdateCount &&
     (!isAnswer(now.data) || readTimesOf(now.data)?.sentAt === sentAt)
   const owing = owedReads.get(queryClient)
-  if (!stopped && owing?.get(hash) === owed) owing.delete(hash)
+  if (stopped || owing?.get(hash) !== owed) return
+  owing.delete(hash)
+  letGoOfEnded(queryClient, String(owed.queryKey[1]))
+}
+
+/**
+ * Whether a view of `org` may show what predates a write of the organization that ended: a drag
+ * holds it still, and a read passed it by, or a read the drag's end owes it has not landed yet.
+ */
+const readsOwed = (queryClient: QueryClient, org: string) =>
+  [...(draggedViews.get(queryClient)?.values() ?? [])].some(
+    (hold) => hold.readAgain && hold.queryKey[1] === org,
+  ) || [...(owedReads.get(queryClient)?.values() ?? [])].some((owed) => owed.queryKey[1] === org)
+
+/**
+ * Lets go of the writes of `org` that ended (`KEPT_WRITES`) once none is pending and no view of the
+ * organization shows what may predate them (`readsOwed`): a write the member makes meanwhile, as the
+ * drop of a drag that held its view, rests on how they ended (`placedFrom`).
+ */
+const letGoOfEnded = (queryClient: QueryClient, org: string) => {
+  if (writingBoards(queryClient, org) || readsOwed(queryClient, org)) return
+  const writes = queryClient.getMutationCache()
+  for (const write of writes.findAll({ mutationKey: boardWriteKey(org) })) {
+    if (write.state.status !== "pending") writes.remove(write)
+  }
 }
 
 /**
@@ -182,9 +207,10 @@ const readOwed = async (queryClient: QueryClient, hash: string, owed: OwedRead) 
  */
 export const holdForDrag = (queryClient: QueryClient, org: string, queryKey: QueryKey) => {
   const hash = hashKey(queryKey)
-  const held = draggedViews.get(queryClient) ?? new Map<string, { readAgain: boolean }>()
+  const held = draggedViews.get(queryClient) ?? new Map<string, DragHold>()
   draggedViews.set(queryClient, held)
-  const hold = {
+  const hold: DragHold = {
+    queryKey,
     readAgain: queryClient
       .getQueryCache()
       .findAll({ queryKey })
@@ -369,7 +395,8 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
  * the organization's board reads in flight, whose answers predate it. When the organization's last
  * pending write ends, it stops the reads that started meanwhile and reads the boards again, once,
  * however many writes ended with it, and lets go of the writes that ended, which the writes that
- * the board's moves, new issues, and placements keep (`KEPT_WRITES`). A board's first read would
+ * the board's moves, new issues, and placements keep (`KEPT_WRITES`), unless a view a drag held may
+ * show what predates them (`letGoOfEnded`). A board's first read would
  * otherwise not restart: the read again joins a read in flight while the board has no answer yet.
  */
 export const syncBoardsWithWrites = (queryClient: QueryClient) => {
@@ -397,9 +424,7 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
       if (heldByDrag(queryClient, hash)) owing?.delete(hash)
       else void readOwed(queryClient, hash, owed)
     }
-    for (const write of writes.findAll({ mutationKey: boardWriteKey(org) })) {
-      if (write.state.status !== "pending") writes.remove(write)
-    }
+    letGoOfEnded(queryClient, org)
   })
 }
 
@@ -941,16 +966,23 @@ export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), orgQueue(queryClient, org))
 
 /**
- * The organization's writes on their way as the member makes a write now, which of them put each
- * issue where the pages show it, which a drop made now rests on, and each issue as the newest read
- * that lists it has it, which a drop made now keeps of its neighbours.
+ * The organization's writes on their way as the member makes a write now, and those that ended and
+ * may have been saved while a view a drag held may not show them, which of them put each issue
+ * where the pages show it, which a drop made now rests on, and each issue as the newest read that
+ * lists it has it, which a drop made now keeps of its neighbours.
  */
 export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
   const queue = orgQueue(queryClient, org)
   const reads = orgReads(queryClient, org)
   const views = project(reads, queue)
+  // While a drag holds a view a read passed by, the view may still show an issue where it was
+  // before a write that ended and may have been saved, whose read it owes (`letGoOfEnded`): a write
+  // made now rests on how that one ended, as on a write on its way.
+  const unconfirmed = readsOwed(queryClient, org)
+    ? [...queue.failed].flatMap(([write, reason]) => (mayHaveSaved(reason) ? [write] : []))
+    : []
   return {
-    writes: queue.pending,
+    writes: [...unconfirmed, ...queue.pending],
     placedBy: views.placedBy,
     read: newestCards(reads),
     settings: new Map(

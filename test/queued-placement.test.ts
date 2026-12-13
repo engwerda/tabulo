@@ -3285,6 +3285,33 @@ describe("two reads of one view on their way together", () => {
     client.close(board)
   })
 
+  it("sends a drop of a drag from the lists a placement whose answer was lost may have left the issue in, though the drag held the plan from its read", async () => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.landAll()
+    const key = "acme/api#1"
+    client.place("default", { key, toSprint: a.id, target: { _tag: "End", end: "bottom" } })
+    // The member starts another drag while the placement is on its way, whose answer a gateway
+    // loses; the drag holds the plan from the read after it.
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+
+    // The drop puts the issue in Sprint B.
+    client.place("default", { key, toSprint: b.id, target: { _tag: "End", end: "bottom" } })
+    end()
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+    expect(listOf(await client.fetchPlan("default"), key)).toBe(b.id)
+    await client.landAll()
+    // Once the plan's read landed, the page lets go of the writes that ended.
+    expect(client.queryClient.getMutationCache().getAll()).toEqual([])
+    client.close(plan)
+  })
+
   it("reads a view a drag owed a read at the end of a later write that stopped that read, though no page shows it by then", async () => {
     const { forgejo, cookies } = await session()
     const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
