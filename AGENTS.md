@@ -230,7 +230,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     per run, `known`), `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`), and `placedBy` with `givesRank`
     (`kept` when a placement keeps the rank), and `movesNone`: the estimates and epic choices of an
-    issue with a plan as the writes before them leave it, or that clear their field.
+    issue with a plan as the writes before them leave it or as the server answered it this session
+    (`OrgReads.known`), or that clear their field.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

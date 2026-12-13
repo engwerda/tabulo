@@ -106,8 +106,9 @@ export type OrgViews = {
   readonly placedBy: ReadonlyMap<string, PlacedBy>
   /**
    * The estimates and epic choices on their way that move no issue, as the writes before them
-   * leave it (`projectField`): one of an issue with a plan, which keeps its place, and one that
-   * clears a field, which gives no issue a plan. Any other one may give its issue its first plan.
+   * leave it (`projectField`): one of an issue with a plan, which keeps its place, whether a read
+   * lists it so or the server answered it so this session (`OrgReads.known`), and one that clears a
+   * field, which gives no issue a plan. Any other one may give its issue its first plan.
    */
   readonly movesNone: ReadonlySet<OrgWrite>
 }
@@ -658,6 +659,11 @@ type Projecting = {
   /** Each issue the reads and the writes' kept neighbours have, by key, as the newest read has it. */
   readonly identities: ReadonlyMap<string, BoardCard>
   /**
+   * The newest plan the server answered of each issue this session, by its identity, also once no
+   * read lists it (`OrgReads.known`).
+   */
+  readonly known: ReadonlyMap<string, CardPlan>
+  /**
    * How the member's write `earlier` ends for `issue` as the projection has it so far: as it did
    * once it ended, and for one still on its way, saved as it shows, or unknown when it does not
    * show: a read may have it saved already, or the server refuses it.
@@ -942,8 +948,11 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
   const plan = shows ? (plans.get(write.key) ?? null) : null
   const value = write._tag === "Points" ? write.points : write.epic
   // Only a value for an issue without a plan moves it: the server gives it its first, after every
-  // other.
-  if (value === null || plan !== null) projecting.movesNone.add(write)
+  // other. One the server answered with a plan this session has one still, though no read lists it
+  // now, since no statement deletes a plan.
+  if (value === null || plan !== null || projecting.known.has(identityOf(write))) {
+    projecting.movesNone.add(write)
+  }
   if (plan === null && value === null) return
   const withField = (on: CardPlan | null, at: string): CardPlan => ({
     rank: at,
@@ -1262,6 +1271,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     showing,
     ending,
     identities: new Map([...keptRead, ...newest].map(([key, { data }]) => [key, data] as const)),
+    known: reads.known,
     endsAs: (earlier, issue) => {
       if (!onTheirWay.has(earlier)) return ended(earlier, issue)
       if (earlier._tag === "Place") return showing.get(earlier) ?? { _tag: "unknown" }

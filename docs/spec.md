@@ -331,11 +331,13 @@ the board.
     own and an estimate or epic that moves no issue: one that clears it, or one of an issue that has
     a plan as the writes before it leave it, however the page showed the issue when the member made
     it, since one made for an issue an earlier estimate gave a plan gives it its first once that
-    earlier one fails. Each write to an end among those had its end found the same way, so the drop
-    also rests on the writes made before it that may have decided that end, which may be the issue's
-    own. This holds for each issue the drop names. When the server does not save one of those, or
-    saves such a move without its place, the drop is not sent either, since the server may have
-    found another end and the drop would land beside the issue past issues nobody moved. A write
+    earlier one fails. An issue the server answered with a plan this session has one, though no read
+    lists it now, since no plan is ever deleted. Each write to an end among those had its end found
+    the same way, so the drop also rests on the writes made before it that may have decided that
+    end, which may be the issue's own. This holds for each issue the drop names. When the server
+    does not save one of those, or saves such a move without its place, the drop is not sent
+    either, since the server may have found another end and the drop would land beside the issue
+    past issues nobody moved. A write
     that failed before the member made the drop counts for nothing, since the board then showed the
     issue where the writes after it put it. The dropped card shows where
     it stays once the write it rests on ends, and a notice says it did not move, naming the issue

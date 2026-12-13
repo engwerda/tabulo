@@ -1386,6 +1386,55 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       "api#5",
     ])
   })
+
+  it("is sent beside an issue at an end once an estimate failed of a planned issue no read lists since", async () => {
+    const { client, ok, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/web#1", ...backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`)])
+    const { board } = await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the Plan page, web#1, which has a plan, gets an estimate; then someone takes web
+    // off the board, and the page reads it again, so no read lists web#1.
+    client.estimate("default", "acme/web#1", 3)
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: board.version,
+      name: board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // On the board, api#3 goes to the bottom of Todo, and then api#6 directly above it.
+    client.move("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      target: { _tag: "End", end: "bottom" },
+    })
+    client.drop("default", {
+      key: "acme/api#6",
+      toColumn: "todo",
+      afterKey: "acme/api#5",
+      beforeKey: "acme/api#3",
+    })
+    const seen = ["api#1", "api#2", "api#4", "api#5", "api#6", "api#3"]
+    expect(column(client.views().boards.get("default"))).toEqual(seen)
+
+    // web#1 keeps its plan, so the estimate decided no end of a list.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(column(await client.fetchBoard("default"))).toEqual(seen)
+  })
 })
 
 describe("Undo of a move", () => {
