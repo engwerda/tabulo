@@ -735,8 +735,9 @@ issue's epic, and a member picks another there, or None, which takes the issue o
 picker lists the organization's open epics by title, which a search field narrows, read as it
 opens and every minute while it stays open. While a write of the organization is on its way it
 reads nothing, also when it opens then, with nothing read before or with the epics it read last
-time, and the write's end reads them, so an epic renamed meanwhile shows its new title in the
-picker as on the issue. It shows an epic's id after its title when another open epic has that title,
+time, and offers no retry of a failed read; the write's end reads them, so an epic renamed
+meanwhile shows its new title in the picker as on the issue. It shows an epic's id after its
+title when another open epic has that title,
 case and accents aside, as the server orders titles; the Epics page shows a card's id alike when
 another listed epic has its title. The issue's epic, when the open epics leave it out, shows as
 chosen, as not among the open epics, and cannot be chosen. An epic puts a New issue at the bottom of
@@ -1431,9 +1432,11 @@ issue they cannot read.
   filters show, by its repository's current name and its number. An address that the epics do not
   list once a read since the page opened has succeeded closes with a notice that says which epics
   the page lists, the open ones and those closed in the last `closedDays` days, however old the
-  answer, unless a repository failed to load. When Tabulo could not read every issue, or an epic
-  holds one not available to the member, the notice says it may be one of them, and its title says
-  only that the page cannot show it. A preview keeps showing its issue when a refresh no longer
+  answer, unless a repository failed to load. Its title says only that the page cannot show the
+  address, which may name an issue shown under its repository's new name. When Tabulo could not
+  read every issue, the notice says it may be one of them; otherwise, when an epic holds one not
+  available to the member, it says so, and that it may be one of them. A preview keeps showing its
+  issue when a refresh no longer
   lists it, until it closes. It reads and comments through the endpoints of the dashboard's
   preview, and shows the issue's column, **Epic**, the epic it belongs to, the epic it
   describes, its estimate, assignees, and labels. The issue that describes an epic carries its own

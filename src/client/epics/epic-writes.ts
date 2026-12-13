@@ -294,8 +294,8 @@ export type DialogEvent =
 /**
  * The Epics page's dialog after `event`. A save closes the dialog as the member makes it, and the
  * close its element tells of afterwards closes nothing, so a failed write's dialog shows with what
- * the member typed whether its answer comes before that close or after it. A failed write's dialog
- * waits while another shows.
+ * the member typed whether its answer comes before that close or after it, unless another dialog
+ * is open, which it leaves as it is.
  */
 export const nextDialog = (
   current: EpicDialogState | null,
