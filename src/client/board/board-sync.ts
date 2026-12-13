@@ -383,23 +383,22 @@ export const settleOverlappingReads = (queryClient: QueryClient) => {
       queryKey: ref.kind === "board" ? boardQueryKey(org, ref.board) : planQueryKey(org, ref.board),
       sentAt: (ref.kind === "board" ? reads.boards : reads.plans).get(ref.board)?.readAt,
     })
-    // A view a drag holds still is read as the drag ends (`holdForDrag`).
-    const add = (each: { readonly queryKey: QueryKey; readonly sentAt: number | undefined }) => {
-      const hash = hashKey(each.queryKey)
-      if (!heldByDrag(queryClient, hash)) views.set(hash, each)
-    }
+    // A view a drag holds still is read as the drag ends (`holdForDrag`), and settles nothing
+    // until then.
+    const free = (queryKey: QueryKey) => !heldByDrag(queryClient, hashKey(queryKey))
     for (const pair of overlappingReads(reads)) {
-      const [other, newest] = [view(pair.other), view(pair.newest)]
-      if (fresh(other.queryKey, other.sentAt) || fresh(newest.queryKey, newest.sentAt)) {
-        add(other)
-        add(newest)
+      const pairViews = [view(pair.other), view(pair.newest)].filter((each) => free(each.queryKey))
+      if (pairViews.some((each) => fresh(each.queryKey, each.sentAt))) {
+        for (const each of pairViews) views.set(hashKey(each.queryKey), each)
       }
     }
     for (const query of cache.findAll({ queryKey: everyBoardQueryKey(org) })) {
       const data = query.state.data
       if (!isAnswer(data) || !overlapped.has(data)) continue
       const sentAt = readTimesOf(data)?.sentAt
-      if (fresh(query.queryKey, sentAt)) add({ queryKey: query.queryKey, sentAt })
+      if (fresh(query.queryKey, sentAt) && free(query.queryKey)) {
+        views.set(query.queryHash, { queryKey: query.queryKey, sentAt })
+      }
     }
     if (views.size === 0) return
     settling.add(org)

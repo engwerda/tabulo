@@ -3122,6 +3122,54 @@ describe("two reads of one view on their way together", () => {
     expect(titleOf(client, 1)).toBe("Renamed")
   })
 
+  it("reads a view whose settling read failed once, though a drag holds the view its read overlapped", async () => {
+    const { forgejo, cookies } = await session()
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const planAnswered = deferred()
+    const release = deferred()
+    let holding = true
+    let boardReads = 0
+    let failing = false
+    let failures = 0
+    const client = orgClient(async (path, init) => {
+      if (path.startsWith("/api/plan?")) {
+        const response = await worker(path, init)
+        if (!holding) return response
+        holding = false
+        planAnswered.resolve()
+        await release.promise
+        return response
+      }
+      if (!path.startsWith("/api/board?")) return worker(path, init)
+      boardReads += 1
+      if (!failing || failures >= 4) return worker(path, init)
+      failures += 1
+      return Response.json({ error: "Forgejo did not answer" }, { status: 503 })
+    }, cookies.ada)
+    const board = { kind: "board", board: "default" } as const
+    // The plan's read, answered before someone renamed api#1, and the board's, answered after, are
+    // on their way together.
+    const planOpened = client.open(plan)
+    await planAnswered.promise
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    const boardOpened = client.open(board)
+    release.resolve()
+    await Promise.all([planOpened, boardOpened])
+    await client.land(plan)
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    failing = true
+    await client.land(board)
+    await client.landAll()
+
+    // Settling read the board once, which failed, and leaves the plan to the drag's end.
+    expect(boardReads).toBe(2)
+    end()
+    await client.landAll()
+    expect(titleOf(client, 1)).toBe("Renamed")
+    client.close(board)
+    client.close(plan)
+  })
+
   it("reads the view again once, though that read says the same as the earlier read", async () => {
     const { forgejo, cookies } = await session()
     const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
