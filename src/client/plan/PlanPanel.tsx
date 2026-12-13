@@ -10,6 +10,7 @@ import {
 import { Avatar } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
 import type { ShownCard } from "../board/board-view.ts"
+import type { ChosenEpic } from "../board/writes.ts"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
 import type { PreviewControls } from "../issue/use-issue-preview.tsx"
@@ -61,6 +62,10 @@ type PlanPanelProps = PreviewControls & {
   readonly estimating: boolean
   /** What a screen reader hears of the issue's latest estimate, from the picker or a Retry. */
   readonly estimateSaid: string
+  /** Puts `picked`, the issue the Epic picker was opened on, in `epic`, or in none for null. */
+  readonly onEpic: (picked: PlanItem, epic: ChosenEpic | null) => void
+  /** Whether an epic choice for the issue is on its way. */
+  readonly choosingEpic: boolean
   readonly onCommented: (key: string) => void
 }
 
@@ -178,6 +183,8 @@ export const PlanPanel = ({
   onEstimate,
   estimating,
   estimateSaid,
+  onEpic,
+  choosingEpic,
   onCommented,
   close,
   restoreFocus,
@@ -220,6 +227,7 @@ export const PlanPanel = ({
             // A picker belongs to one issue, by its identity, so nothing it holds or says reaches
             // another's preview, as one's that took its name while the picker was open.
             key={identityKey(issue.owner, item)}
+            org={issue.owner}
             issue={item}
             points={item.plan?.points ?? null}
             fresh={item.plan === null}
@@ -236,6 +244,8 @@ export const PlanPanel = ({
               viewerCanArrange && item.readOnlyReason === null && listed && item.state === "open"
             }
             onSprint={onPickSprint}
+            choosingEpic={choosingEpic}
+            onEpic={onEpic}
           />
           <Property name="Status">
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 py-1">

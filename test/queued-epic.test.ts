@@ -1,0 +1,492 @@
+import { env } from "cloudflare:workers"
+import { beforeEach, describe, expect, it } from "vitest"
+import { columnCards, type ShownBoard } from "../src/client/board/board-view.ts"
+import type { OrgViews } from "../src/client/board/projection.ts"
+import { NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
+import { planLists, type ShownPlan } from "../src/client/plan/plan-view.ts"
+import type { EpicResult } from "../src/shared/api.ts"
+import { createFakeClock } from "./fake-clock.ts"
+import { createFakeForgejo } from "./fake-forgejo.ts"
+import { acme, boardIssue, boardRepo } from "./fixtures.ts"
+import { type Call, defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
+import { type OrgClient, orgClient } from "./org-client.ts"
+import { clearQueuedPlan } from "./plan-client.ts"
+
+// An epic chosen in an issue's preview goes in the organization's one queue with the board's
+// moves, the Plan page's placements, and the estimates, shows at once on every card and row
+// through the projection, and sends only the epic the member chose. A rename or deletion of an
+// epic goes in the same queue, and no read from before it puts the old title or the deleted epic
+// back on a chip.
+
+beforeEach(async () => {
+  await clearQueuedPlan()
+  await env.DB.prepare("DELETE FROM epics").run()
+})
+
+const BOARD = { kind: "board", board: "default" } as const
+const PLAN = { kind: "plan", board: "default" } as const
+
+/**
+ * A member of acme whose default board shows acme/api, with issues 1 to 4 in Todo, `planned` in
+ * the backlog in this order, the rest New, and the open epics `titles`. The client's requests go
+ * through `through`.
+ */
+const session = async (
+  planned: ReadonlyArray<number>,
+  titles: ReadonlyArray<string> = ["Checkout", "Search"],
+  through: (call: Call) => Call = (call) => call,
+) => {
+  const forgejo = createFakeForgejo({
+    orgs: [acme([boardRepo("api", { issues: [1, 2, 3, 4].map((n) => boardIssue("api", n)) })])],
+  })
+  const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+  const call = through(worker)
+  const cookie = await signIn(worker, forgejo)
+  await defaultBoardRepos(call, "acme")(cookie, ["api"])
+  for (const number of planned) {
+    const response = await postJson(call, cookie, "/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number,
+      repoId: forgejo.issue("acme", "api", number)?.repository.id,
+      from: [{ sprint: null, listChanges: 0 }],
+      toSprint: null,
+      place: { _tag: "End", end: "bottom" },
+    })
+    expect(response.status).toBe(200)
+  }
+  const epics: Array<EpicResult["epic"]> = []
+  for (const title of titles) {
+    const response = await postJson(worker, cookie, "/api/epics", { org: "acme", title })
+    expect(response.status).toBe(200)
+    epics.push(((await response.json()) as EpicResult).epic)
+  }
+  const client = orgClient(call, cookie)
+  await client.readBoard("default")
+  await client.readPlan("default")
+  const post = (path: string, body: unknown) => postJson(worker, cookie, path, body)
+  /** The epic added `index`th, by `titles`. */
+  const epic = (index: number) => {
+    const added = epics[index]
+    if (added === undefined) throw new Error(`no epic ${index}`)
+    return added
+  }
+  return { client, epic, post }
+}
+
+const short = (key: string) => key.replace("acme/", "")
+
+/** The epic title each issue shows, by short key, on the plan and on the board. */
+const epicsOn = (views: Pick<OrgViews, "boards" | "plans">) => {
+  const titles = (cards: ReadonlyArray<{ readonly key: string; readonly plan: unknown }>) =>
+    Object.fromEntries(
+      cards.map((card) => [
+        short(card.key),
+        (card.plan as { readonly epic: { readonly title: string } | null } | null)?.epic?.title ??
+          null,
+      ]),
+    )
+  return {
+    plan: titles(views.plans.get("default")?.items ?? []),
+    board: titles(views.boards.get("default")?.cards ?? []),
+  }
+}
+
+/** The plan's backlog and New, in order. */
+const listsOf = (plan: ShownPlan | undefined) => {
+  const lists = planLists(plan ?? { items: [], sprints: [], unlisted: {} })
+  return {
+    backlog: lists.backlog.map((item) => short(item.key)),
+    fresh: lists.fresh.map((item) => short(item.key)),
+  }
+}
+
+/** The board's planned cards in Todo, in order. */
+const plannedIn = (board: ShownBoard | undefined) =>
+  columnCards(board?.cards ?? [], "todo")
+    .filter((card) => card.plan !== null)
+    .map((card) => short(card.key))
+
+/** What the server's plan and board show of each issue's epic now. */
+const serverEpics = async (client: OrgClient) =>
+  epicsOn({
+    plans: new Map([["default", await client.fetchPlan("default")]]),
+    boards: new Map([["default", await client.fetchBoard("default")]]),
+  })
+
+const fulfilled = { status: "fulfilled" }
+
+describe("an epic chosen in a preview, on its way", () => {
+  it("shows a New issue last in the backlog with its epic at once, where the server puts it", async () => {
+    const { client, epic } = await session([1, 2])
+    const checkout = epic(0)
+
+    client.chooseEpic("default", "acme/api#3", { id: checkout.id, title: checkout.title })
+
+    const shown = client.views()
+    expect(listsOf(shown.plans.get("default"))).toEqual({
+      backlog: ["api#1", "api#2", "api#3"],
+      fresh: ["api#4"],
+    })
+    expect(plannedIn(shown.boards.get("default"))).toEqual(["api#1", "api#2", "api#3"])
+    expect(epicsOn(shown)).toMatchObject({
+      plan: { "api#3": "Checkout", "api#1": null },
+      board: { "api#3": "Checkout", "api#1": null },
+    })
+    expect(await client.settle()).toMatchObject([fulfilled])
+    expect(client.sent).toEqual([
+      {
+        path: "/api/plan/epic",
+        body: { org: "acme", repo: "api", number: 3, repoId: 1, epic: checkout.id },
+      },
+    ])
+    expect(await serverEpics(client)).toEqual(epicsOn(client.views()))
+    expect(listsOf(await client.fetchPlan("default"))).toEqual(listsOf(shown.plans.get("default")))
+  })
+
+  it("keeps a planned issue's place, and takes it out of its epic with None", async () => {
+    const { client, epic } = await session([1, 2])
+    const checkout = epic(0)
+    const search = epic(1)
+    client.chooseEpic("default", "acme/api#1", { id: checkout.id, title: checkout.title })
+    client.chooseEpic("default", "acme/api#1", { id: search.id, title: search.title })
+    expect(epicsOn(client.views()).plan["api#1"]).toBe("Search")
+    client.chooseEpic("default", "acme/api#1", null)
+
+    expect(epicsOn(client.views()).plan["api#1"]).toBeNull()
+    expect(listsOf(client.views().plans.get("default")).backlog).toEqual(["api#1", "api#2"])
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled, fulfilled])
+    expect(client.sent.map(({ body }) => (body as { epic: number | null }).epic)).toEqual([
+      checkout.id,
+      search.id,
+      null,
+    ])
+    expect(await serverEpics(client)).toEqual(epicsOn(client.views()))
+    expect(listsOf(await client.fetchPlan("default")).backlog).toEqual(["api#1", "api#2"])
+  })
+
+  it("shows nothing for None on a New issue, which the server leaves New", async () => {
+    const { client } = await session([1])
+    client.chooseEpic("default", "acme/api#3", null)
+
+    expect(listsOf(client.views().plans.get("default")).fresh).toEqual(["api#2", "api#3", "api#4"])
+    expect(await client.settle()).toMatchObject([fulfilled])
+    expect(listsOf(await client.fetchPlan("default")).fresh).toEqual(["api#2", "api#3", "api#4"])
+  })
+
+  it("refuses a drop beside the New issue it planned once it failed, whose notice names the epic", async () => {
+    const { client, epic } = await session([1])
+    const checkout = epic(0)
+    const chosen = client.chooseEpic("default", "acme/api#3", {
+      id: checkout.id,
+      title: checkout.title,
+    })
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: null },
+    })
+    expect(listsOf(client.views().plans.get("default")).backlog).toEqual([
+      "api#1",
+      "api#3",
+      "api#2",
+    ])
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    const skipped = await client.step()
+
+    expect(skipped).toMatchObject({ status: "rejected", reason: expect.any(NeighbourNotSaved) })
+    const { reason } = skipped as { reason: NeighbourNotSaved }
+    expect(reason.neighbour).toBe(chosen)
+    expect(notSavedBeside(reason)).toBe(
+      "It was placed next to api#3, whose epic could not be saved.",
+    )
+    expect(client.sent).toEqual([])
+    expect(client.epicNotice(chosen)).toBe("unknown")
+  })
+})
+
+describe("a refused epic choice", () => {
+  it("says a closed epic takes no issue, offers no Retry, and shows the epic the issue had", async () => {
+    const { client, epic, post } = await session([1])
+    const checkout = epic(0)
+    // Someone closes the epic after the page listed it as open.
+    const closed = await post("/api/epics/update", {
+      org: "acme",
+      epic: checkout.id,
+      version: checkout.version,
+      title: checkout.title,
+      state: "closed",
+    })
+    expect(closed.status).toBe(200)
+    const write = client.chooseEpic("default", "acme/api#1", {
+      id: checkout.id,
+      title: checkout.title,
+    })
+
+    const [ended] = await client.settle()
+    expect(ended).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "plan_changed" },
+    })
+    expect(client.epicNotice(write)).toBe("failed")
+    expect(client.retry(write)).toBeNull()
+    expect(epicsOn(client.views()).plan["api#1"]).toBeNull()
+  })
+
+  it("names a deleted epic's refusal, and leaves a New issue New", async () => {
+    const { client, epic, post } = await session([])
+    const checkout = epic(0)
+    expect(
+      (
+        await post("/api/epics/delete", {
+          org: "acme",
+          epic: checkout.id,
+          version: checkout.version,
+        })
+      ).status,
+    ).toBe(200)
+    const write = client.chooseEpic("default", "acme/api#2", {
+      id: checkout.id,
+      title: checkout.title,
+    })
+
+    const [ended] = await client.settle()
+    expect(ended).toMatchObject({ status: "rejected", reason: { code: "epic_not_found" } })
+    expect(client.epicNotice(write)).toBe("failed")
+    expect(listsOf(client.views().plans.get("default")).fresh).toContain("api#2")
+  })
+})
+
+/**
+ * Requests through `through` answer 503, as an unavailable gateway, while their path starts with
+ * one of `failing`, which a test fills and empties.
+ */
+const unavailable = () => {
+  const failing = new Set<string>()
+  const through =
+    (call: Call): Call =>
+    (path, init) =>
+      [...failing].some((start) => path.startsWith(start))
+        ? Promise.resolve(Response.json({ error: "unavailable" }, { status: 503 }))
+        : call(path, init)
+  return { failing, through }
+}
+
+describe("an epic choice whose answer was lost", () => {
+  it("raises no notice when the reads after it show the issue in the epic", async () => {
+    const { client, epic } = await session([1])
+    const checkout = epic(0)
+    await client.open(PLAN)
+    await client.land(PLAN)
+    const write = client.chooseEpic("default", "acme/api#3", {
+      id: checkout.id,
+      title: checkout.title,
+    })
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+
+    expect(client.epicNotice(write)).toBeUndefined()
+    expect(epicsOn(client.views()).plan["api#3"]).toBe("Checkout")
+    expect(listsOf(client.views().plans.get("default")).backlog).toEqual(["api#1", "api#3"])
+    client.close(PLAN)
+  })
+
+  it("says it could not be confirmed until a read of the plan shows the issue in the epic", async () => {
+    const { failing, through } = unavailable()
+    const { client, epic } = await session([1], undefined, through)
+    const checkout = epic(0)
+    const write = client.chooseEpic("default", "acme/api#1", {
+      id: checkout.id,
+      title: checkout.title,
+    })
+    failing.add("/api/plan?").add("/api/board?")
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    expect(client.epicNotice(write)).toBe("unknown")
+    failing.clear()
+
+    await client.readPlan("default")
+
+    expect(client.epicNotice(write)).toBeUndefined()
+  })
+
+  it("keeps the notice while reads show the epic the issue had, as when a gateway answered first", async () => {
+    const { client, epic } = await session([1])
+    const checkout = epic(0)
+    const write = client.chooseEpic("default", "acme/api#1", {
+      id: checkout.id,
+      title: checkout.title,
+    })
+    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+
+    await client.readPlan("default")
+
+    expect(client.epicNotice(write)).toBe("unknown")
+    expect(epicsOn(client.views()).plan["api#1"]).toBeNull()
+  })
+})
+
+describe("a rename or deletion of an epic", () => {
+  /** Ada's session with api#1 in Checkout and both pages open and read. */
+  const chosen = async (through?: (call: Call) => Call) => {
+    const opened = await session([1], ["Checkout"], through)
+    const checkout = opened.epic(0)
+    opened.client.chooseEpic("default", "acme/api#1", { id: checkout.id, title: checkout.title })
+    expect(await opened.client.settle()).toMatchObject([fulfilled])
+    await opened.client.open(BOARD)
+    await opened.client.land(BOARD)
+    await opened.client.open(PLAN)
+    await opened.client.land(PLAN)
+    expect(epicsOn(opened.client.views())).toMatchObject({
+      plan: { "api#1": "Checkout" },
+      board: { "api#1": "Checkout" },
+    })
+    return { ...opened, checkout }
+  }
+  const renamed = (checkout: EpicResult["epic"], title: string) =>
+    ({
+      _tag: "EpicUpdate",
+      org: "acme",
+      epic: checkout.id,
+      version: checkout.version,
+      title,
+      state: "open",
+      was: { title: checkout.title, state: "open" },
+    }) as const
+
+  it("drops the reads on their way when it starts, and shows the new title once it ends", async () => {
+    const { client, checkout } = await chosen()
+    // Reads that took the server's answer before the rename, which would land after it.
+    await client.refresh(BOARD)
+    await client.refresh(PLAN)
+    expect(client.reading()).toEqual([BOARD, PLAN])
+
+    client.writeEpic(renamed(checkout, "Payments"))
+    expect(await client.step()).toMatchObject(fulfilled)
+
+    await client.landAll()
+    expect(epicsOn(client.views())).toMatchObject({
+      plan: { "api#1": "Payments" },
+      board: { "api#1": "Payments" },
+    })
+    client.close(BOARD)
+    client.close(PLAN)
+  })
+
+  it("never shows the old title again once a read from before the rename lands after it", async () => {
+    // The board's read is answered before the rename, and its answer arrives after it.
+    let held: Response | undefined
+    let replay = false
+    const through =
+      (call: Call): Call =>
+      async (path, init) => {
+        if (replay && held !== undefined && path.startsWith("/api/board?")) return held.clone()
+        const response = await call(path, init)
+        if (path.startsWith("/api/board?")) held = response.clone()
+        return response
+      }
+    const { client, checkout } = await chosen(through)
+    await client.readBoard("default")
+    client.close(BOARD)
+    client.close(PLAN)
+
+    client.writeEpic(renamed(checkout, "Payments"))
+    expect(await client.step()).toMatchObject(fulfilled)
+    await client.readPlan("default")
+    replay = true
+    await client.readBoard("default")
+
+    expect(epicsOn(client.views())).toMatchObject({
+      plan: { "api#1": "Payments" },
+      board: { "api#1": "Payments" },
+    })
+  })
+
+  it("never shows a deleted epic again once a read from before the deletion lands after it", async () => {
+    let held: Response | undefined
+    let replay = false
+    const through =
+      (call: Call): Call =>
+      async (path, init) => {
+        if (replay && held !== undefined && path.startsWith("/api/board?")) return held.clone()
+        const response = await call(path, init)
+        if (path.startsWith("/api/board?")) held = response.clone()
+        return response
+      }
+    const { client, checkout } = await chosen(through)
+    await client.readBoard("default")
+    client.close(BOARD)
+    client.close(PLAN)
+
+    client.writeEpic({
+      _tag: "EpicDelete",
+      org: "acme",
+      epic: checkout.id,
+      version: checkout.version,
+      title: checkout.title,
+    })
+    expect(await client.step()).toMatchObject(fulfilled)
+    await client.readPlan("default")
+    replay = true
+    await client.readBoard("default")
+
+    expect(epicsOn(client.views())).toMatchObject({
+      plan: { "api#1": null },
+      board: { "api#1": null },
+    })
+    expect(listsOf(client.views().plans.get("default")).backlog).toEqual(["api#1"])
+  })
+
+  it("reads again the cached views no page shows that list an issue of the epic, before the next write", async () => {
+    const { client, checkout } = await chosen()
+    // The member leaves both pages, whose reads stay cached as they were.
+    client.close(BOARD)
+    client.close(PLAN)
+
+    client.writeEpic(renamed(checkout, "Payments"))
+    expect(await client.step()).toMatchObject(fulfilled)
+
+    expect(client.reading()).toEqual([])
+    expect(epicsOn(client.views())).toMatchObject({
+      plan: { "api#1": "Payments" },
+      board: { "api#1": "Payments" },
+    })
+  })
+
+  it("reads them again once a deletion may have been saved, which shows the issue in no epic", async () => {
+    const { client, checkout } = await chosen()
+    client.close(BOARD)
+    client.close(PLAN)
+
+    client.writeEpic({
+      _tag: "EpicDelete",
+      org: "acme",
+      epic: checkout.id,
+      version: checkout.version,
+      title: checkout.title,
+    })
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+
+    expect(epicsOn(client.views())).toMatchObject({
+      plan: { "api#1": null },
+      board: { "api#1": null },
+    })
+  })
+
+  it("is never sent again after a failure that may have been saved, nor is a choice before it", async () => {
+    const { client, checkout } = await chosen()
+    client.close(BOARD)
+    client.close(PLAN)
+    client.chooseEpic("default", "acme/api#2", { id: checkout.id, title: checkout.title })
+    client.writeEpic(renamed(checkout, "Payments"))
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+
+    expect(client.queued()).toEqual([])
+    expect(client.failedRequests.map(({ path }) => path)).toEqual([
+      "/api/plan/epic",
+      "/api/epics/update",
+    ])
+  })
+})

@@ -1,8 +1,8 @@
-import { useMutation, useMutationState } from "@tanstack/react-query"
+import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import type { Epic } from "../../shared/api.ts"
-import { createEpic, deleteEpic, updateEpic } from "../api.ts"
-import { placeScope } from "../plan/plan-view.ts"
+import { createEpic, deleteEpic, fetchBoard, fetchPlan, updateEpic } from "../api.ts"
+import { epicRecordWrites } from "../board/board-sync.ts"
 import { useToast } from "../ui/toast.tsx"
 import {
   type EpicDialogState,
@@ -13,39 +13,19 @@ import {
   epicSaving,
 } from "./epic-writes.ts"
 
-/** Sends what the member made, never read from a cache. */
-const send = async (write: EpicRecordWrite) => {
-  const { org } = write
-  switch (write._tag) {
-    case "EpicCreate":
-      return createEpic({ org, title: write.title })
-    case "EpicUpdate":
-      return updateEpic({
-        org,
-        epic: write.epic,
-        version: write.version,
-        title: write.title,
-        state: write.state,
-      })
-    case "EpicDelete":
-      await deleteEpic({ org, epic: write.epic, version: write.version })
-      return null
-  }
-}
+const SENDS = { create: createEpic, update: updateEpic, delete: deleteEpic }
 
 /** The toast key of an epic, or of an add: a newer toast about it replaces an older one. */
 const aboutEpic = (write: EpicRecordWrite) =>
   write._tag === "EpicCreate" ? `epic-add:${write.title}` : `epic:${write.epic}`
 
 /**
- * The Epics page's writes of its organization's epics, and the dialog that makes one. Each goes in
- * the organization's one queue (`placeScope`), behind the moves, placements, and estimates made
- * before it, and is never sent again. Once the organization's last write ends, the Epics page, the
- * plans, and the boards read themselves again (`syncBoardsWithWrites`), so a chip shows a renamed
- * epic's title and no deleted epic. A write that failed, and that the member may make again,
- * opens its dialog again with what the member typed, unless another dialog shows.
+ * The Epics page's writes of its organization's epics (`epicRecordWrites`), and the dialog that
+ * makes one. A write that failed, and that the member may make again, opens its dialog again with
+ * what the member typed, unless another dialog shows.
  */
 export const useEpicWrites = (org: string) => {
+  const queryClient = useQueryClient()
   const toast = useToast()
   const [dialog, setDialog] = useState<EpicDialogState | null>(null)
   const pending = useMutationState({
@@ -53,9 +33,7 @@ export const useEpicWrites = (org: string) => {
     select: (mutation) => mutation.state.variables as EpicRecordWrite,
   })
   const mutation = useMutation({
-    mutationKey: epicRecordMutationKey(org),
-    scope: placeScope(org),
-    mutationFn: send,
+    ...epicRecordWrites(queryClient, org, SENDS, { board: fetchBoard, plan: fetchPlan }),
     onSuccess: (_, write) => {
       toast({ tone: "success", ...epicSavedNotice(write), key: aboutEpic(write) })
     },

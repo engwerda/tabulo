@@ -214,7 +214,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   // Issues whose placement or move the server has not confirmed yet, for example while offline.
   const saving = new Set(queued.map(writtenKey))
 
-  const { news, shownPlan, startPlace, estimateItem } = usePlanWrites(org, boardId, {
+  const { news, shownPlan, startPlace, estimateItem, chooseEpic } = usePlanWrites(org, boardId, {
     offlineNotice,
     landed: setLanded,
   })
@@ -306,6 +306,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           estimateSaid={estimateSaid(
             news.get(identityKey(data.org, previewed.item)),
             previewed.item.plan?.points ?? null,
+          )}
+          onEpic={chooseEpic}
+          choosingEpic={queued.some(
+            (write) => write._tag === "Epic" && sameIssue(write, previewed.item),
           )}
           onCommented={(key) => storeComment(queryClient, org, key)}
           {...controls}

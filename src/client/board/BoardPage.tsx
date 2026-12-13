@@ -699,7 +699,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         : "filters"
 
   /**
-   * The open card's sprint and estimate, which a member sets once the board's plan lists the card;
+   * The open card's sprint, estimate, and epic, which a member sets once the board's plan lists the
+   * card;
    * the panel shows and writes them from the issue as the plan lists it now, whatever a held board
    * shows (`cardPlan`). Until then they show as the board knows them, and a sprint the plan does
    * not list as the page's reads name it.
@@ -716,6 +717,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         // A picker belongs to one issue, by its identity, so nothing it holds or says reaches
         // another's panel.
         key={identityKey(org, card)}
+        org={data?.org ?? org}
         issue={issue}
         points={points}
         fresh={fresh}
@@ -733,6 +735,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           const target = { _tag: "End", end: pickerEnd(plan, picked, sprint) } as const
           planWrites.startPlace({ key: picked.key, toSprint: sprint, target }, picked)
         }}
+        choosingEpic={queued.some((write) => write._tag === "Epic" && sameIssue(write, issue))}
+        onEpic={planWrites.chooseEpic}
       />
     )
   }

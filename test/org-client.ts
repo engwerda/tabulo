@@ -22,6 +22,8 @@ import {
   boardDeletes,
   createWrites,
   dropBoardReads,
+  epicRecordWrites,
+  epicWrites,
   keepBoardReads,
   keepNewestPlans,
   moveWrites,
@@ -60,13 +62,17 @@ import { placementOutcome, retryWithheld } from "../src/client/board/placement-o
 import { identityOf } from "../src/client/board/projection.ts"
 import {
   boardMove,
+  type ChosenEpic,
   type CreateWrite,
+  type EpicWrite,
   endsSprint,
   type IssueMove,
+  itemEpic,
   itemEstimate,
   type MoveOrigin,
   type MoveWrite,
   madeCreate,
+  madeEpic,
   madeEstimate,
   madeMove,
   madePlacement,
@@ -86,6 +92,8 @@ import {
   type SprintWrite,
   writtenKey,
 } from "../src/client/board/writes.ts"
+import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
+import { epicNotices } from "../src/client/plan/epic-notices.ts"
 import { estimateNotices, estimateSavedNotice } from "../src/client/plan/estimate-notices.ts"
 import {
   type PlacementNotice,
@@ -110,6 +118,7 @@ import {
   CloseSprintResult,
   CreateCardResult,
   type DeleteBoardRequest,
+  EpicResult,
   MoveCardResult,
   Plan,
   PlanResult,
@@ -189,7 +198,12 @@ export const deferred = () => {
 export type ViewId = { readonly kind: "board" | "plan" | "history"; readonly board: string }
 
 /** A write that waits for its turn in the organization's queue. */
-export type QueuedWrite = OrgWrite | UpdateBoardRequest | DeleteBoardRequest | SprintWrite
+export type QueuedWrite =
+  | OrgWrite
+  | UpdateBoardRequest
+  | DeleteBoardRequest
+  | SprintWrite
+  | EpicRecordWrite
 
 /** What a test does around a write's turn. */
 export type TurnHooks = {
@@ -511,7 +525,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const estimateNews = estimateNotices<"failed" | "unknown">(() => {})
   // What the Plan page says of each estimate the server saved (`estimateSavedNotice`).
   const savedEstimates = new Map<PointsWrite, ReturnType<typeof estimateSavedNotice>>()
-  readPlansInto(queryClient, org, placeNotices, estimateNews)
+  // How each epic choice that failed is told, kept as the Plan page keeps it (`epicNotices`).
+  const epicNews = epicNotices<"failed" | "unknown">(() => {})
+  readPlansInto(queryClient, org, placeNotices, estimateNews, epicNews)
   const placing = (write: PlaceWrite) => enqueue(placements, write)
   const reads = { board: fetchBoard, plan: fetchPlan }
   const moves = {
@@ -549,6 +565,28 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       if (outcome !== undefined) estimateNews.shown(write, outcome)
     },
   }
+  const epicChoices = {
+    ...epicWrites(queryClient, org, sending("/api/plan/epic", PlanResult), reads, epicNews),
+    onSuccess: (result: PlanResult, write: EpicWrite) => {
+      storePlan(queryClient, org, result)
+      epicNews.saved(write)
+    },
+    onError: (error: Error, write: EpicWrite) => {
+      const newest = orgReads(queryClient, org).known.get(identityOf(write))
+      const outcome = epicNews.failed(write, error, pendingWrites(queryClient, org), newest)
+      if (outcome !== undefined) epicNews.shown(write, outcome, outcome)
+    },
+  }
+  const epicRecords = epicRecordWrites(
+    queryClient,
+    org,
+    {
+      create: async (request) => (await sending("/api/epics", EpicResult)(request)).epic,
+      update: async (request) => (await sending("/api/epics/update", EpicResult)(request)).epic,
+      delete: sending("/api/epics/delete", Schema.Unknown),
+    },
+    reads,
+  )
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
     onSuccess: ({ card }: CreateCardResult) => storeBoardCard(queryClient, org, card),
@@ -737,13 +775,42 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
 
   /**
+   * The member's choice of `epic` for the issue `key`, or of none for null, made in its preview on
+   * the plan of `board` as it shows now, and queued behind the writes on their way: of `picked`,
+   * the issue the picker was opened on, by default the one the plan lists under the key now.
+   */
+  const chooseEpic = (
+    board: string,
+    key: string,
+    epic: ChosenEpic | null,
+    picked?: PickedIssue,
+  ): EpicWrite => {
+    const shown = views().plans.get(board)
+    const listed = shown?.items.find((each) => each.key === key)
+    const issue = picked ?? (listed !== undefined && isAnswered(listed) ? listed : undefined)
+    if (shown === undefined || issue === undefined) {
+      throw new Error(`the plan of ${board} does not list ${key} as an issue the server answered`)
+    }
+    const item = pickedAs(shown, issue)
+    if (item === undefined) throw new Error(`the plan of ${board} lists ${key} as another issue`)
+    return enqueue(epicChoices, madeEpic(itemEpic(org, item, epic)))
+  }
+
+  /**
+   * A write of an epic of the organization, as the Epics page makes it from the epic as the member
+   * saw it (`version`), queued behind the writes on their way: a rename, a close, a reopen, or a
+   * delete, or with no epic an add.
+   */
+  const writeEpic = (write: EpicRecordWrite) => enqueue(epicRecords, write)
+
+  /**
    * Retry of a move or placement that failed, made as its notice makes it, whether or not its board
    * or plan shows the issue. Retry of an Undo waits as Undo does, until no write of the
    * organization is pending, and answers undefined meanwhile. A placement whose notice offers no
    * Retry, or whose Retry would go into or out of a sprint the plans no longer list, and an
-   * estimate, whose notice never offers one, make nothing and answer null.
+   * estimate or epic choice, whose notice never offers one, make nothing and answer null.
    */
-  const retry = (write: MoveWrite | PlaceWrite | PointsWrite): OrgWrite | undefined | null => {
+  const retry = (write: Exclude<OrgWrite, CreateWrite>): OrgWrite | undefined | null => {
     if (write._tag === "Move") {
       const again = moveRetries.get(write)
       if (again !== undefined) return write.origin === "undo" ? undo(again) : send(again, "retry")
@@ -935,9 +1002,13 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     estimateSaved: (write: PointsWrite) => savedEstimates.get(write),
     /** How the member's latest estimate of each issue went, by its identity, as previews say it. */
     estimateNews: () => estimateNews.news(),
+    /** The notice the page shows of `write`'s issue's failed epic choice, if one shows. */
+    epicNotice: (write: EpicWrite) => epicNews.notice(write),
     place,
     pickSprint,
     estimate,
+    chooseEpic,
+    writeEpic,
     create,
     saveSettings,
     arrangeColumns,

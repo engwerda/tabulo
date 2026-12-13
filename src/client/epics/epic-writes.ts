@@ -30,6 +30,20 @@ export type EpicRecordWrite =
 
 export const epicRecordMutationKey = (org: string) => [...boardWriteKey(org), "epic"] as const
 
+/** Whether `write`, a write of the organization's one queue, is an epic record write. */
+export const isEpicRecordWrite = (write: object): write is EpicRecordWrite =>
+  "_tag" in write &&
+  (write._tag === "EpicCreate" || write._tag === "EpicUpdate" || write._tag === "EpicDelete")
+
+/**
+ * Whether `write` changes what a chip shows of its epic's issues: a rename, or a deletion, which
+ * takes them out of it. An add, a close, and a reopen change no chip.
+ */
+export const changesChips = (
+  write: EpicRecordWrite,
+): write is Extract<EpicRecordWrite, { _tag: "EpicUpdate" | "EpicDelete" }> =>
+  write._tag === "EpicDelete" || (write._tag === "EpicUpdate" && write.title !== write.was.title)
+
 /** Whether a write of the epic `id` is on its way, so the page offers no other until it ends. */
 export const epicSaving = (pending: ReadonlyArray<EpicRecordWrite>, id: number) =>
   pending.some((write) => write._tag !== "EpicCreate" && write.epic === id)

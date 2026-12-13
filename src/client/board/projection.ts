@@ -46,12 +46,13 @@ import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
   type CreateWrite,
   endedAs,
+  type FieldWrite,
+  isFieldWrite,
   type MoveWrite,
   type OrgQueue,
   type OrgWrite,
   type PlacedBy,
   type PlaceWrite,
-  type PointsWrite,
   refusal,
   type SeenCard,
   type SprintEnd,
@@ -691,28 +692,28 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
 }
 
 /**
- * An estimate, on every plan and board as the server's answer will be: the issue's plan as the
- * writes before it leave it, with the estimate's points, or for an issue without a plan, a plan in
- * the backlog ranked after every plan the client knows, as the server ranks it after every plan of
- * the organization. Clearing the estimate of an issue without a plan changes nothing, and an issue
- * that shows nowhere shows nowhere still.
+ * An estimate or an epic choice, on every plan and board as the server's answer will be: the
+ * issue's plan as the writes before it leave it, with the estimate's points or the chosen epic, or
+ * for an issue without a plan, a plan in the backlog ranked after every plan the client knows, as
+ * the server ranks it after every plan of the organization. Clearing the field of an issue without
+ * a plan changes nothing, and an issue that shows nowhere shows nowhere still.
  */
-const projectPoints = (projecting: Projecting, write: PointsWrite) => {
+const projectField = (projecting: Projecting, write: FieldWrite) => {
   const { plans, cards } = projecting
   const card = cards.get(write.key)
   if (card === undefined || !sameIssue(card, write)) return
   const plan = plans.get(card.key) ?? null
-  if (plan === null && write.points === null) return
+  if (plan === null && (write._tag === "Points" ? write.points : write.epic) === null) return
   const rank = projectedRank(plans, card.key, NOWHERE)
   if (rank === undefined) return
-  const points = {
+  const fields = {
     rank,
     ...planList(plan),
-    points: write.points,
-    epic: plan?.epic ?? null,
+    points: write._tag === "Points" ? write.points : (plan?.points ?? null),
+    epic: write._tag === "Epic" ? write.epic : (plan?.epic ?? null),
     revision: (plan?.revision ?? 0) + 1,
   }
-  placePlan(projecting, card, points, givesRank(plans, card.key, NOWHERE) ? { rank: write } : {})
+  placePlan(projecting, card, fields, givesRank(plans, card.key, NOWHERE) ? { rank: write } : {})
 }
 
 /**
@@ -909,7 +910,7 @@ const withUnlistedOff = (
  * new issue shows under a key of its own, first in its column, until the server answers with its
  * number, and a write dropped beside it names the number once the server has answered. An estimate
  * names no neighbour: it sets the points of the issue's plan, and gives an issue without one a plan
- * in the backlog after every plan the client knows (`projectPoints`). A placement puts its issue in
+ * in the backlog after every plan the client knows (`projectField`). A placement puts its issue in
  * the list it goes to, a sprint's or the backlog, and shows nowhere once the issue is in none of
  * the lists it names (`placedFrom`), with each write of the member's still on its way taken as
  * saved where it shows, and as one that may have been saved where it does not (`endsAs`), since a
@@ -1005,7 +1006,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     // A drop rests on the write as the member made it, not on the copy that names saved keys.
     if (write._tag === "Move") projectMove(projecting, write, made)
     else if (write._tag === "Create") projectCreate(projecting, write)
-    else if (write._tag === "Points") projectPoints(projecting, write)
+    else if (isFieldWrite(write)) projectField(projecting, write)
     else if (made._tag === "Place") projectPlacement(projecting, write, made)
   }
   changeBefore(queue.pending.length)

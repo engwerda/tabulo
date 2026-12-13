@@ -14,19 +14,24 @@ import type {
   CloseSprintResult,
   CreateCardRequest,
   CreateCardResult,
+  CreateEpicRequest,
   CreateSprintRequest,
   DeleteBoardRequest,
+  DeleteEpicRequest,
+  EpicResult,
   MoveCardRequest,
   MoveCardResult,
   PlaceIssueRequest,
   Plan,
   PlanResult,
   SavedBoard,
+  SetEpicRequest,
   SetPointsRequest,
   Sprint,
   SprintDeleted,
   SprintVersionRequest,
   UpdateBoardRequest,
+  UpdateEpicRequest,
   UpdateSprintRequest,
 } from "../../shared/api.ts"
 import {
@@ -44,6 +49,7 @@ import {
   readClock,
   readTimesOf,
 } from "../api.ts"
+import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
 import {
   compareSprints,
   everyPlanQueryKey,
@@ -89,7 +95,9 @@ import {
   type Ahead,
   type BoardChange,
   type CreateWrite,
+  type EpicWrite,
   endsSprint,
+  isFieldWrite,
   type MoveWrite,
   movedBy,
   type OrgQueue,
@@ -102,6 +110,7 @@ import {
   type SprintEnded,
   type SprintWrite,
   sentCreate,
+  sentEpic,
   sentEstimate,
   sentMove,
   sentPlacement,
@@ -599,7 +608,7 @@ const KEPT_WRITES = { gcTime: Number.POSITIVE_INFINITY } as const
 
 const isOrgWrite = (variables: unknown): variables is OrgWrite => {
   const tag = (variables as { readonly _tag?: unknown } | undefined)?._tag
-  return tag === "Move" || tag === "Place" || tag === "Create" || tag === "Points"
+  return tag === "Move" || tag === "Place" || tag === "Create" || tag === "Points" || tag === "Epic"
 }
 
 /** The organization's writes as the mutation cache holds them, in the order made. */
@@ -760,7 +769,7 @@ const readBoardsAgain = async (
   const madeOn = new Set(
     [
       ...pending.flatMap((write) =>
-        write._tag === "Points"
+        isFieldWrite(write)
           ? []
           : [
               write._tag === "Place"
@@ -961,6 +970,92 @@ export const pointsWrites = (
       (card) => sameIssue(card, write),
       () => send(sentEstimate(write)),
     )
+  },
+})
+
+/**
+ * What every epic choice of the organization shares, as an estimate's (`pointsWrites`): it waits
+ * for the writes made before it, then sends the epic the member chose, never read from a cache
+ * (`sentEpic`). Its answer is stored (`storePlan`, in the page's `onSuccess`) before the write
+ * queued behind it starts, and one that may have been saved is read again with `reads` first
+ * (`readAgainUnlessNotSaved`). As it goes, `notices` learn the revision of the newest plan of its
+ * issue the server answered, which a read after a lost answer must pass to show it saved.
+ */
+export const epicWrites = (
+  queryClient: QueryClient,
+  org: string,
+  send: (request: SetEpicRequest) => Promise<PlanResult>,
+  reads: BoardReads,
+  notices: { readonly sent: (write: EpicWrite, revision: number) => void },
+) => ({
+  mutationKey: [...boardWriteKey(org), "plan-epic"],
+  scope: placeScope(org),
+  ...KEPT_WRITES,
+  mutationFn: (write: EpicWrite) => {
+    notices.sent(write, knownPlans(queryClient, org).get(identityOf(write))?.revision ?? 0)
+    return readAgainUnlessNotSaved(
+      queryClient,
+      org,
+      reads,
+      (card) => sameIssue(card, write),
+      () => send(sentEpic(write)),
+    )
+  },
+})
+
+/** How an epic record write reaches the server, by what it does. */
+export type EpicRecordSends = {
+  readonly create: (request: CreateEpicRequest) => Promise<EpicResult["epic"]>
+  readonly update: (request: UpdateEpicRequest) => Promise<EpicResult["epic"]>
+  readonly delete: (request: DeleteEpicRequest) => Promise<unknown>
+}
+
+const sendEpicRecord = async (write: EpicRecordWrite, sends: EpicRecordSends) => {
+  switch (write._tag) {
+    case "EpicCreate":
+      return sends.create({ org: write.org, title: write.title })
+    case "EpicUpdate":
+      return sends.update({
+        org: write.org,
+        epic: write.epic,
+        version: write.version,
+        title: write.title,
+        state: write.state,
+      })
+    case "EpicDelete":
+      await sends.delete({ org: write.org, epic: write.epic, version: write.version })
+      return null
+  }
+}
+
+/**
+ * What every write of the organization's epics shares, the Epics page's and the tests' client's:
+ * it goes in the organization's one queue, under `boardWriteKey(org)`, so once the last write ends
+ * the Epics page, the plans, and the boards read themselves again (`syncBoardsWithWrites`); it
+ * sends what the member made, never read from a cache, and is never sent again. A rename or
+ * deletion changes the chip of each issue in the epic, which a cached read of a page no one shows
+ * would show as it was, so once it was saved, or may have been (`readAgainUnlessNotSaved`), each
+ * cached board and plan that lists an issue in the epic, as the read or the newest plan has it,
+ * reads again before the next write starts (`readBoardsAgain`).
+ */
+export const epicRecordWrites = (
+  queryClient: QueryClient,
+  org: string,
+  sends: EpicRecordSends,
+  reads: BoardReads,
+) => ({
+  mutationKey: epicRecordMutationKey(org),
+  scope: placeScope(org),
+  mutationFn: async (write: EpicRecordWrite) => {
+    if (!changesChips(write)) return sendEpicRecord(write, sends)
+    const changed = (card: BoardCard) =>
+      card.plan?.epic?.id === write.epic ||
+      knownPlans(queryClient, org).get(identityOf(card))?.epic?.id === write.epic
+    const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, () =>
+      sendEpicRecord(write, sends),
+    )
+    await readBoardsAgain(queryClient, org, reads, changed)
+    return answer
   },
 })
 
