@@ -82,17 +82,22 @@ export const previewRepoId = (
 
 /**
  * What the preview of `ref` shows, and what to hold for the next render. A preview keeps what it
- * showed when a refetch no longer lists the issue, such as after Mark read, until it closes; once
- * no preview is open the hold goes, so Forward finds nothing stale.
+ * showed when a refetch no longer lists the issue, such as after Mark read, until it closes, while
+ * it is of the repository `repoId` the preview names (`previewRepoId`); once no preview is open the
+ * hold goes, so Forward finds nothing stale.
  */
 export const holdPreview = <P extends { readonly issue: PanelIssue }>(
   held: P | null,
   found: P | undefined,
   ref: string | null,
+  repoId: number | undefined,
 ): { readonly shown: P | undefined; readonly held: P | null } => {
   if (ref === null) return { shown: undefined, held: null }
   if (found !== undefined) return { shown: found, held: found }
-  const same = held !== null && issueRef(held.issue).toLowerCase() === ref.toLowerCase()
+  const same =
+    held !== null &&
+    issueRef(held.issue).toLowerCase() === ref.toLowerCase() &&
+    (repoId === undefined || held.issue.repoId === repoId)
   return { shown: same ? held : undefined, held }
 }
 

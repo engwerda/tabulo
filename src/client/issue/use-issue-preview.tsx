@@ -1,5 +1,6 @@
 import { type MouseEvent, type ReactNode, Suspense, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "wouter"
+import { useHistoryState } from "wouter/use-browser-location"
 import { isMac } from "../palette/keys.tsx"
 import { type ShortcutSection, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { isTypingTarget } from "../ui/primitives.tsx"
@@ -156,9 +157,12 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   const setRef = (value: string | null, options: { replace: boolean; state?: unknown }) =>
     setParams((current) => withPreviewParam(current, value), options)
 
+  // The history entry names the repository of the row that opened the preview, which another row of
+  // the same name changes without changing the address.
+  const entry = useHistoryState<unknown>()
   const held = useRef<P | null>(null)
-  const repoId = previewRepoId(previewedRepoId(window.history.state), held.current, ref)
-  const hold = holdPreview(held.current, ref === null ? undefined : find(ref, repoId), ref)
+  const repoId = previewRepoId(previewedRepoId(entry), held.current, ref)
+  const hold = holdPreview(held.current, ref === null ? undefined : find(ref, repoId), ref, repoId)
   held.current = hold.held
   const shown = hold.shown
 

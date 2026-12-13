@@ -85,28 +85,43 @@ describe("holdPreview", () => {
   const listed = preview("acme/api", 12, "Listed")
 
   it("shows and holds what the page lists", () => {
-    expect(holdPreview(null, listed, "acme/api#12")).toEqual({ shown: listed, held: listed })
+    expect(holdPreview(null, listed, "acme/api#12", undefined)).toEqual({
+      shown: listed,
+      held: listed,
+    })
   })
 
   it("keeps showing the held preview while the address names it and the page no longer lists it", () => {
-    expect(holdPreview(listed, undefined, "ACME/Api#12")).toEqual({ shown: listed, held: listed })
+    expect(holdPreview(listed, undefined, "ACME/Api#12", undefined)).toEqual({
+      shown: listed,
+      held: listed,
+    })
   })
 
   it("shows a fresher read over the held one", () => {
     const renamed = preview("acme/api", 12, "Renamed")
 
-    expect(holdPreview(listed, renamed, "acme/api#12").shown?.issue.title).toBe("Renamed")
+    expect(holdPreview(listed, renamed, "acme/api#12", undefined).shown?.issue.title).toBe(
+      "Renamed",
+    )
+  })
+
+  it("never shows the held preview for another repository's issue under the name", () => {
+    const other = testRepoId("acme/other")
+
+    expect(holdPreview(listed, undefined, "acme/api#12", other).shown).toBeUndefined()
+    expect(holdPreview(listed, undefined, "acme/api#12", listed.issue.repoId).shown).toBe(listed)
   })
 
   it("never shows the held preview for another reference", () => {
-    expect(holdPreview(listed, undefined, "acme/api#13").shown).toBeUndefined()
+    expect(holdPreview(listed, undefined, "acme/api#13", undefined).shown).toBeUndefined()
   })
 
   it("drops the hold once no preview is open, so Forward finds nothing stale", () => {
-    const closed = holdPreview(listed, undefined, null)
+    const closed = holdPreview(listed, undefined, null, undefined)
 
     expect(closed).toEqual({ shown: undefined, held: null })
-    expect(holdPreview(closed.held, undefined, "acme/api#12").shown).toBeUndefined()
+    expect(holdPreview(closed.held, undefined, "acme/api#12", undefined).shown).toBeUndefined()
   })
 })
 
@@ -123,11 +138,13 @@ describe("previewRepoId", () => {
 
   it("keeps the repository of the issue a shared link first showed when a refresh lists another's under the name", () => {
     const ref = "acme/web#9"
-    const opened = holdPreview(null, find([first])(ref, previewRepoId(undefined, null, ref)), ref)
+    const firstRepo = previewRepoId(undefined, null, ref)
+    const opened = holdPreview(null, find([first])(ref, firstRepo), ref, firstRepo)
     expect(opened.shown).toBe(first)
 
-    const refreshed = find([replacement])(ref, previewRepoId(undefined, opened.held, ref))
-    expect(holdPreview(opened.held, refreshed, ref).shown).toBe(first)
+    const repoId = previewRepoId(undefined, opened.held, ref)
+    const refreshed = find([replacement])(ref, repoId)
+    expect(holdPreview(opened.held, refreshed, ref, repoId).shown).toBe(first)
   })
 
   it("takes the history entry's repository first, and no held issue of another reference", () => {
