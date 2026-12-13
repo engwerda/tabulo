@@ -81,7 +81,6 @@ import {
 import {
   ALL_ISSUES,
   boardQueryKey,
-  boardRepoIds,
   boardWriteKey,
   CARD_PARAM,
   CARD_REPO_PARAM,
@@ -122,6 +121,7 @@ import {
   useNow,
   useOnline,
 } from "./page-parts.tsx"
+import { ownerIds } from "./projection.ts"
 import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
 import { useComposer } from "./use-composer.tsx"
@@ -708,9 +708,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       ? undefined
       : panelCard(data.cards, selectedRef, panelRepoId).card
   const shownRepoId = selectedCard?.repoId
-  // A held board may show the open card under a name the board as read now lists another
-  // repository's issue under: its Forgejo address by that name would open the other one.
-  const taken = nameTaken((repo) => boardRepoIds(org, live, repo))
+  // A held board may show a card under a name a newer read read as another repository's: its
+  // Forgejo address by that name would open the other one.
+  const taken = nameTaken((repo) => ownerIds(org, views.owners, repo))
   // A card's Forgejo address, by the board as read now (`forgejoUrl`); a card's open menu follows.
   const forgejoLink = useForgejoLinks(taken)
   const cardUrl = (card: ShownCard) =>

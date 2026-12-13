@@ -9,6 +9,7 @@ import {
   listMoved,
   type MovePlace,
   planList,
+  type ReadRepo,
   type SavedBoard,
   type Sprint,
   sameIssue,
@@ -34,6 +35,7 @@ import {
   movedCard,
   moveNeighbours,
   type NewIssueCard,
+  orgKey,
   plannedEnd,
   readsRepo,
   type ShownBoard,
@@ -99,13 +101,14 @@ export type OrgReads = {
 }
 
 /**
- * The organization's cached boards and plans as they show, by board id, and which writes on their
- * way put each issue where they show it, by key.
+ * The organization's cached boards and plans as they show, by board id, which writes on their way
+ * put each issue where they show it, by key, and which repository has each name (`nameOwners`).
  */
 export type OrgViews = {
   readonly boards: ReadonlyMap<string, ShownBoard>
   readonly plans: ReadonlyMap<string, ShownPlan>
   readonly placedBy: ReadonlyMap<string, PlacedBy>
+  readonly owners: NameOwners
 }
 
 /** The issue `key` as the boards and plans show it, which agree on it; undefined when none does. */
@@ -125,32 +128,102 @@ export const shownIssue = (views: OrgViews, key: string): ShownCard | undefined 
 export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${number}`
 
 /**
+ * Which repository has each name of the organization, lowercased, by its Forgejo id: the one the
+ * newest read that read the name says (`nameOwners`).
+ */
+export type NameOwners = ReadonlyMap<string, number>
+
+/**
+ * The id of the repository that has the name `repo`, an `owner/name` of the organization `org`
+ * in any case (`NameOwners`); none for a name no cached read read. With `nameTaken`, whether
+ * another repository took the name an issue shows under, whose Forgejo address by that name would
+ * open that repository's page, as on a board held still that shows a card a newer read displaced.
+ */
+export const ownerIds = (org: string, owners: NameOwners, repo: string): ReadonlyArray<number> => {
+  const owner = `${orgKey(org)}/`
+  const name = repo.toLowerCase()
+  const id = name.startsWith(owner) ? owners.get(name.slice(owner.length)) : undefined
+  return id === undefined ? [] : [id]
+}
+
+/** A read's word that the repository `repoId` had the name `repo` when the read was sent. */
+type NameClaim = { readonly repo: string; readonly repoId: number; readonly readAt: number }
+
+/**
+ * Which repository has each name (`NameOwners`): the one the newest of `claims` names, by when its
+ * read was sent, whatever issues or columns that read shows; of one read's claims, the last. A
+ * read sent later may still reach the server first, so this is the page's best guess, as it is of
+ * Forgejo's facts (`goneIssues`).
+ */
+export const nameOwners = (claims: Iterable<NameClaim>): NameOwners => {
+  const newest = new Map<string, NameClaim>()
+  for (const claim of claims) {
+    const name = claim.repo.toLowerCase()
+    const known = newest.get(name)
+    if (known === undefined || claim.readAt >= known.readAt) newest.set(name, claim)
+  }
+  return new Map([...newest].map(([name, { repoId }]) => [name, repoId]))
+}
+
+/**
+ * What a cached read says of which repository has each name: each repository whose issues it listed
+ * by the name it read it under (`readRepos`), then each issue it lists under a name of another
+ * repository than that, which an answer stored on the read since put there and is newer than it.
+ */
+const readClaims = (
+  { readRepos }: { readonly readRepos: ReadonlyArray<ReadRepo> },
+  cards: ReadonlyArray<BoardCard>,
+  readAt: number,
+): ReadonlyArray<NameClaim> => {
+  const read = new Set(readRepos.map(({ repo, repoId }) => `${repoId}:${repo.toLowerCase()}`))
+  return [
+    ...readRepos.map((each) => ({ ...each, readAt })),
+    ...cards.flatMap(({ repo, repoId }) =>
+      read.has(`${repoId}:${repo.toLowerCase()}`) ? [] : [{ repo, repoId, readAt }],
+    ),
+  ]
+}
+
+/**
  * Every listing of an issue that the cached reads have, resolved once: each issue as the newest
  * read that lists it has it, and when, by its identity and by its key (`newestListings`), and which
  * read it is; a tie keeps the read met first. A read sent later may still reach the server first,
  * so that order decides only Forgejo's facts of the issue, the name it is under among them, and
- * which reads leave it out (`goneIssues`). An issue shows under one key at most (`shown`), never
- * the name a read from before a rename or transfer of its repository lists it under (`renamedIn`).
- * Its plan is its newest by its identity (`newestPlans`), whatever order the reads reached the
- * server in. Plans are compared by the issue's identity, never by its key, which names another
- * issue once a repository takes the name of one renamed away.
+ * which reads leave it out (`goneIssues`). An issue shows under one key at most (`shown`), and only
+ * while its repository has the name the key names (`owners`), never the name a read from before a
+ * rename or transfer of its repository lists it under (`renamedIn`). Its plan is its newest by its
+ * identity (`newestPlans`), whatever order the reads reached the server in. Plans are compared by
+ * the issue's identity, never by its key, which names another issue once a repository takes the
+ * name of one renamed away.
  */
 export const resolveListings = (reads: OrgReads, plans = newestPlans(reads)) => {
   const listings: Array<NewestCard> = []
-  const take = (cards: ReadonlyArray<BoardCard>, from: ReadRef, read: Read<unknown>) => {
+  const claims: Array<NameClaim> = []
+  const take = (
+    data: Board | CachedPlan,
+    cards: ReadonlyArray<BoardCard>,
+    from: ReadRef,
+    read: Read<unknown>,
+  ) => {
     const { readAt, landedAt = readAt } = read
+    claims.push(...readClaims(data, cards, readAt))
     for (const card of cards) listings.push({ data: card, readAt, landedAt, from })
   }
-  for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
-  for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
-  const { byIssue, byKey, shown } = newestListings(listings)
+  for (const [board, read] of reads.boards) {
+    take(read.data, read.data.cards, { kind: "board", board }, read)
+  }
+  for (const [board, read] of reads.plans) {
+    take(read.data, read.data.items, { kind: "plan", board }, read)
+  }
+  const owners = nameOwners(claims)
+  const { byIssue, byKey, shown } = newestListings(listings, owners)
   // Each issue's newest listing with its newest plan; a listing that shows is its issue's newest.
   for (const [id, seen] of byIssue) {
     const plan = plans.get(id) ?? null
     if (plan !== seen.data.plan) byIssue.set(id, { ...seen, data: { ...seen.data, plan } })
   }
   for (const [key, seen] of shown) shown.set(key, byIssue.get(identityOf(seen.data)) ?? seen)
-  return { byIssue, byKey, shown }
+  return { byIssue, byKey, shown, owners }
 }
 
 /** Each issue as `resolveListings` shows it, by the one key it shows under. */
@@ -187,18 +260,26 @@ export const newestPlans = (reads: OrgReads): ReadonlyMap<string, CardPlan | nul
 
 /**
  * `listings` resolved: each issue's newest listing by its identity, whatever key it has
- * (`byIssue`); each key's newest listing, whichever issue it lists (`byKey`); and the listings
- * newest of both, by key, which are the issues the views show (`shown`). An issue whose newest
- * listing is not the newest of its key shows under no key: a newer read lists another
- * repository's issue under that name, since a repository took the name of another renamed away,
- * and no read lists it under the name its repository has now. A key whose newest listing is not
- * the newest of its issue shows no issue: the issue it names moved to another name since. Either
- * tie keeps the listing met first.
+ * (`byIssue`); each key's newest listing, whichever issue it lists (`byKey`); and, by key, each
+ * issue's newest listing under a name its repository has (`owners`, by default what the listings
+ * themselves say), which are the issues the views show (`shown`). An issue whose newest listing is
+ * under a name another repository has shows under no key: a newer read read that name as the other
+ * repository's, whatever issues it lists of it, since a repository took the name of another renamed
+ * away, and no read lists the issue under the name its repository has now. A tie keeps the listing
+ * met first.
  */
 export const newestListings = <
-  L extends { readonly data: IssueIdentity & { readonly key: string }; readonly readAt: number },
+  L extends {
+    readonly data: IssueIdentity & { readonly key: string; readonly repo: string }
+    readonly readAt: number
+  },
 >(
   listings: ReadonlyArray<L>,
+  owners: NameOwners = nameOwners(
+    listings.flatMap(({ data: { repo, repoId }, readAt }) =>
+      repoId === null ? [] : [{ repo, repoId, readAt }],
+    ),
+  ),
 ) => {
   const byIssue = new Map<string, L>()
   const byKey = new Map<string, L>()
@@ -211,8 +292,10 @@ export const newestListings = <
     newer(byKey, listing.data.key, listing)
   }
   const shown = new Map<string, L>()
-  for (const [key, listing] of byKey) {
-    if (byIssue.get(identityOf(listing.data)) === listing) shown.set(key, listing)
+  for (const listing of byIssue.values()) {
+    const { repo, repoId, key } = listing.data
+    const owner = owners.get(repo.toLowerCase())
+    if (owner === undefined || owner === repoId) shown.set(key, listing)
   }
   return { byIssue, byKey, shown }
 }
@@ -228,8 +311,8 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
 /**
  * The key each issue shows under (`Listings.shown`), by its identity, for a card a read lists:
  * another key than the card's once a newer read lists the issue under its repository's new name;
- * undefined once it is under none, as when a newer read lists another issue under the key the
- * newest read that lists it has (`newestListings`).
+ * undefined once it is under none, as when a newer read read the name the newest read that lists
+ * it has as another repository's (`newestListings`).
  */
 const renamedIn = (shown: ReadonlyMap<string, SeenCard>) => {
   const keys = new Map([...shown.values()].map(({ data }) => [identityOf(data), data.key]))
@@ -1185,5 +1268,10 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       projecting.lists.set(id, withUnlistedOff(view, read.data, planOf, renamed))
     }
   }
-  return { boards: projecting.boards, plans: projecting.lists, placedBy: projecting.placedBy }
+  return {
+    boards: projecting.boards,
+    plans: projecting.lists,
+    placedBy: projecting.placedBy,
+    owners: listings.owners,
+  }
 }

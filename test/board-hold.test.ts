@@ -6,7 +6,6 @@ import {
   type BoardFilters,
   type BoardHold,
   type BoardSeen,
-  boardRepoIds,
   cardMountKey,
   cardRepoId,
   heldBoard,
@@ -19,18 +18,19 @@ import {
   nextSeen,
   panelCard,
   type ShownBoard,
-  type ShownCard,
   shownSprint,
   shownThrough,
   type VisibleOn,
   withCardParams,
   withoutCardParams,
 } from "../src/client/board/board-view.ts"
+import { ownerIds, project } from "../src/client/board/projection.ts"
 import { madeMove, NOTHING_AHEAD, writtenCard } from "../src/client/board/writes.ts"
 import { panelMountKey } from "../src/client/issue/panel-issue.ts"
 import { nameTaken } from "../src/client/issue/preview.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
 import { testReadRepos, testRepoId } from "./fixtures.ts"
+import { NO_WRITES } from "./org-queue.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const REVIEW: BoardColumn = {
@@ -718,42 +718,44 @@ describe("the card the board's panel shows", () => {
     expect(panelCard([renamed], "api#2", undefined)).toEqual({ card: undefined, replaced: false })
   })
 
-  it("takes a held card's name as taken once the board as read now lists another repository under it", () => {
-    // The member holds the board, which shows api#2; a read lists the issue as core#2 after api
-    // was renamed core, and another repository's #2 under api's name.
-    const renamed = { ...card(2, "todo", "a1"), key: "acme/core#2", repo: "core" }
-    const taken = (cards: ReadonlyArray<BoardCard>) =>
-      nameTaken((repo) => boardRepoIds("acme", { cards }, repo))("ACME/api", testRepoId("api"))
+  it("takes a held card's name as taken once a newer read read it as another repository's", () => {
+    // The member holds the board, which shows api#2; a newer read of another board reads api as
+    // `repoId`, whatever issues it lists of it.
+    const taken = (readRepos: Board["readRepos"], cards: ReadonlyArray<BoardCard> = []) => {
+      const other = { ...held, board: { ...held.board, id: "other" }, cards, readRepos }
+      const { owners } = project(
+        {
+          boards: new Map([
+            [held.board.id, { data: held, readAt: 1 }],
+            ["other", { data: other, readAt: 2 }],
+          ]),
+          plans: new Map(),
+          saved: new Map(),
+          known: new Map(),
+        },
+        NO_WRITES,
+      )
+      return nameTaken((repo) => ownerIds("acme", owners, repo))("ACME/api", testRepoId("api"))
+    }
 
-    expect(taken([renamed, replacement])).toBe(true)
-    expect(taken([renamed])).toBe(false)
-    expect(taken([card(2, "todo", "a1")])).toBe(false)
-    expect(nameTaken((repo) => boardRepoIds("acme", undefined, repo))("acme/api", 1)).toBe(false)
+    expect(taken([{ repo: "API", repoId: 77 }])).toBe(true)
+    // An answer stored on the read since lists another repository's issue under the name.
+    expect(taken(testReadRepos(["api"]), [replacement])).toBe(true)
+    // api took the name core, and no read has read api since.
+    expect(taken([{ repo: "core", repoId: testRepoId("api") }])).toBe(false)
+    expect(taken(testReadRepos(["api"]))).toBe(false)
   })
 
-  it("names each repository's id once among the cards under a name, whatever the case", () => {
-    // Thousands of cards of api, one of a repository that took api's name since, a new issue on its
-    // way, and a card of web.
-    const cards: ReadonlyArray<ShownCard> = [
-      ...Array.from({ length: 5000 }, (_, index) => card(index + 1, "todo", "a1")),
-      { ...card(9, "todo", "a1"), repo: "API", repoId: 77 },
-      { ...card(1, "todo", "a1"), key: "new:1", repoId: null },
-      { ...card(3, "todo", "a1"), key: "acme/web#3", repo: "web", repoId: 78 },
-    ]
+  it("names the repository that has a name of the organization, whatever the case", () => {
+    const owners = new Map([
+      ["api", 77],
+      ["web", 78],
+    ])
 
-    expect(boardRepoIds("acme", { cards }, "ACME/api")).toEqual([testRepoId("api"), 77])
-    expect(boardRepoIds("Acme", { cards }, "acme/web")).toEqual([78])
-    expect(boardRepoIds("acme", { cards }, "globex/api")).toEqual([])
-    expect(boardRepoIds("acme", { cards }, "acme/ap")).toEqual([])
-  })
-
-  it("names the ids of the cards a read lists now, not of the cards an earlier read listed", () => {
-    const first = { cards: [card(1, "todo", "a1")] }
-    const next = { cards: [...first.cards, { ...card(2, "todo", "a2"), repoId: 77 }] }
-
-    expect(boardRepoIds("acme", first, "acme/api")).toEqual([testRepoId("api")])
-    expect(boardRepoIds("acme", next, "acme/api")).toEqual([testRepoId("api"), 77])
-    expect(boardRepoIds("acme", first, "acme/api")).toEqual([testRepoId("api")])
+    expect(ownerIds("acme", owners, "ACME/Api")).toEqual([77])
+    expect(ownerIds("Acme", owners, "acme/web")).toEqual([78])
+    expect(ownerIds("acme", owners, "globex/api")).toEqual([])
+    expect(ownerIds("acme", owners, "acme/ap")).toEqual([])
   })
 
   it("names the card's repository in the address, which a new tab, Back, and Forward keep", () => {

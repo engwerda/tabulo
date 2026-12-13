@@ -247,13 +247,16 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     and never by key, as a write's issue is (`PlaceWrite.shown`), and `goneIssues`, which compares
     two reads' Forgejo facts of an issue by its identity, its name among them, and still by key for
     another repository's issue under it (`Overlap`). `resolveListings` resolves every cached
-    listing once, and each consumer takes one of its maps (`newestListings`): each issue's newest
-    listing across all reads (`byIssue`), which `goneIssues` and `overlappingReads` compare, so a
-    displaced issue's reads on either side of its rename still overlap; each key's newest listing,
-    whichever issue (`byKey`), which `keptNeighbours` compares a kept neighbour with; and the
-    listings newest of both (`shown`, which `newestCards` answers), the only map the views show
-    from (`renamedIn`, `identities`, the projection's plans by key). An issue whose newest listing
-    loses its key to another repository's newer one is under no key, and `project`
+    listing once, and each consumer takes one of its maps (`newestListings`): which repository has
+    each name (`owners`, `nameOwners`), by the newest read that read the name, whatever issues or
+    columns it shows: each read's `readRepos`, and each card an answer stored on it under a name of
+    another repository than its `readRepos` say (`readClaims`); each issue's newest listing across
+    all reads (`byIssue`), which `goneIssues` and `overlappingReads` compare, so a displaced issue's
+    reads on either side of its rename still overlap; each key's newest listing, whichever issue
+    (`byKey`), which `keptNeighbours` compares a kept neighbour with; and each issue's newest listing
+    under a name its repository has (`shown`, which `newestCards` answers), the only map the views
+    show from (`renamedIn`, `identities`, the projection's plans by key). An issue whose newest
+    listing is under a name another repository has is under no key, and `project`
     drops every other key of it from each board and plan before `withCards` places it,
     counting it in a plan's sprint that no longer lists it by its own newest plan, also when it is
     under no key (`renamedIn`, `newestPlans`, `withUnlistedOff`, `withLeftCounted`), and each
@@ -416,9 +419,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
   adds the status menu, the pickers, `PlanProperties` as the plan now lists the issue, under any
   name by its identity (`cardPlan`: another board's sprint by `otherSprints`, else unavailable),
-  previous and next, and the board as read now's `nameTaken` (`boardRepoIds`), for a held board
-  that shows the card under a name another repository's issue has now, which the card's Forgejo
-  links follow too (`forgejoUrl`, `SortableCardProps.linked`); the
+  previous and next, and the organization's `nameTaken` (`ownerIds` of `OrgViews.owners`), for a
+  held board that shows the card under a name a newer read read as another repository's, which the
+  card's Forgejo links follow too (`forgejoUrl`, `SortableCardProps.linked`); the
   dashboard's `DashboardPanel` read-only properties and Mark read; the Epics page's `EpicPanel`
   read-only properties, Epic, Describes, and Open on board; the Plan page's `PlanPanel` the issue's
   place in the plan, Add to backlog, `PlanProperties`, read-only properties, and Open on board. All
@@ -440,21 +443,24 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   that answer came, answers an issue (`nameReplaced`; a read sent before answers the server as it
   was, however late it comes; an answer the cache is given, `manual`, as a stored comment's, neither
   keeps nor clears it), or a read of this issue did (`readAsReplaced`), or the page's `NameTaken`
-  lists another repository's issue under the name. Components ask through `useForgejoLinks(taken)` in
+  says another repository has the name. Components ask through `useForgejoLinks(taken)` in
   `src/client/issue/use-forgejo-links.ts`, which subscribes to `replacedReadsOf`, so the page
   renders again when a panel answers and the function is a new one, which a memo follows. Every
   Forgejo link, Copy issue link, Open in Forgejo, and `O` takes its address from it: the board
-  (`boardRepoIds`), the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
+  (`ownerIds`), the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
   `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, by the
   item's `fullName`, no `taken`), repository health rows (`repoPage`, by `RepoInsight.fullName`,
   no number) and milestones (`milestonePage`, by `MilestoneInsight.fullName`, no number), and the
   palette (`takenAmong` its repositories, by `OrgRepo.repoId`,
   cards, work, and search results), its repository commands included (`repositoryLinks` in
   `src/client/palette/repositories.ts`, a repository's address with no number). A memoized row takes
-  the address as a `string | null` prop, never the function. Each `NameTaken` looks a name up in
-  an index of the listing's repository ids by name, each id once (`repoIdsByName` in
-  `src/client/issue/repo-ids.ts`), which `boardRepoIds`, `planRepoIds`, `listedRepoIds`, and
-  `epicRepoIds` build once per listing (`indexedRepoIds`), never a scan of the listing per row. Without one, a menu or palette item
+  the address as a `string | null` prop, never the function. The board and the Plan page take a
+  name as taken when the projection's owner of it is another repository (`ownerIds` of
+  `OrgViews.owners`, `nameOwners`), whatever issues or columns the reads show. The dashboard's and
+  the Epics page's `NameTaken`, each of one answer, look a name up in an index of the listing's
+  repository ids by name, each id once (`repoIdsByName` in `src/client/issue/repo-ids.ts`), which
+  `listedRepoIds` and `epicRepoIds` build once per listing (`indexedRepoIds`), never a scan of the
+  listing per row. Without one, a menu or palette item
   offers no Forgejo action, a row or palette item that only opened Forgejo links or lists nothing,
   and a row link that opens a preview links the page itself (`href=""`).
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=` names
@@ -462,9 +468,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   the repository id of the row that opened it (`previewedRepoId`), the preview it holds with the
   address it was found for (`HeldPreview`, `previewNow`), which keeps the address on that issue's
   repository id through renames and shows it when a refresh no longer lists the issue, and whether
-  the page lists another repository's issue, of any number, under the shown issue's repository
-  name (`nameTaken`, a `NameTaken` of a repository name and id, by the page's `listed`:
-  `listedRepoIds`, `planRepoIds` of every issue the plan answered, `epicRepoIds`), which `PreviewControls` passes to `IssuePanel`
+  another repository has the shown issue's repository name (`nameTaken`, a `NameTaken` of a
+  repository name and id, by the page's `listed`: `listedRepoIds` and `epicRepoIds`, of any
+  number the dashboard or Epics page lists under the name, and the Plan page's `ownerIds`), which `PreviewControls` passes to `IssuePanel`
   and the page's rows take their Forgejo address by (`forgejoLink`, `forgejoUrl`),
   which then links nothing to Forgejo, nor a referencing pull request of a taken name, the notice for an address the page does not list, `O` and
   `Escape`, and where focus returns, to a row of the issue's repository id and number, whatever

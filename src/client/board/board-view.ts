@@ -6,7 +6,6 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
-import { indexedRepoIds } from "../issue/repo-ids.ts"
 
 /**
  * An organization as the client keys and compares it. Organization names compare without regard to
@@ -225,31 +224,6 @@ export type ShownBoard = Omit<Board, "cards"> & { readonly cards: ReadonlyArray<
 
 /** Whether `card` is one the server answered, not a new issue on its way. */
 export const isAnswered = (card: ShownCard): card is BoardCard => card.repoId !== null
-
-/** The ids of the repositories a listing of cards has issues of, by name without the owner. */
-const cardRepoIds = indexedRepoIds((cards: ReadonlyArray<ShownCard>) => cards.filter(isAnswered))
-
-/**
- * The ids of the repositories `cards`, of the organization `org`, has issues of under `repo`, an
- * `owner/name`, whatever the case: each id once (`indexedRepoIds`).
- */
-export const orgCardRepoIds = (org: string, cards: ReadonlyArray<ShownCard>, repo: string) => {
-  const owner = `${orgKey(org)}/`
-  const name = repo.toLowerCase()
-  return name.startsWith(owner) ? cardRepoIds(cards, name.slice(owner.length)) : []
-}
-
-/**
- * The ids of the repositories the cards `board`, of the organization `org`, lists issues of under
- * `repo`, an `owner/name`, whatever the case (`orgCardRepoIds`): with `nameTaken`, whether the
- * board as read now lists another repository's issue under the name a held card shows, whose
- * Forgejo address that name would open.
- */
-export const boardRepoIds = (
-  org: string,
-  board: Pick<ShownBoard, "cards"> | undefined,
-  repo: string,
-) => (board === undefined ? [] : orgCardRepoIds(org, board.cards, repo))
 
 /**
  * The React key of a card: its repository's id with its key, so another repository's

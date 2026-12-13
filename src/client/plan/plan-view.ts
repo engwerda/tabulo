@@ -30,7 +30,6 @@ import {
   boardWriteKey,
   everyBoardQueryKey,
   isAnswered,
-  orgCardRepoIds,
   readsRepo,
   type ShownCard,
   withAnswers,
@@ -678,13 +677,6 @@ const previewLists = (lists: PlanLists): ReadonlyArray<PlanListId> => [
   "backlog",
   "fresh",
 ]
-
-/**
- * The ids of the repositories the plan lists issues of under `repo`, an `owner/name`, whatever the
- * case, in any list, another board's sprint included (`orgCardRepoIds`).
- */
-export const planRepoIds = (plan: ShownPlan, repo: string) =>
-  orgCardRepoIds(plan.org, plan.items, repo)
 
 /**
  * The preview of `ref` among the lists of `org`'s plan, matching without regard to case. A preview

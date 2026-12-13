@@ -22,6 +22,7 @@ import {
   useNow,
   useOnline,
 } from "../board/page-parts.tsx"
+import { ownerIds } from "../board/projection.ts"
 import { useOrgViews } from "../board/use-org-views.ts"
 import { pickerEnd, writtenCard } from "../board/writes.ts"
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
@@ -55,7 +56,6 @@ import {
   planPageReads,
   planPreviewMiss,
   planQueryKey,
-  planRepoIds,
   planSectionId,
   sprintLists,
 } from "./plan-view.ts"
@@ -296,7 +296,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       data === undefined || lists === undefined
         ? undefined
         : findPlanPreview(data.org, lists, ref, repoId),
-    listed: (repo) => (data === undefined ? [] : planRepoIds(data, repo)),
+    listed: (repo) => ownerIds(org, views.owners, repo),
     fresh: plan.isFetchedAfterMount && plan.isSuccess,
     missing: (ref) => (data === undefined ? null : planPreviewMiss(data, ref)),
     homeSection: (previewed) => planSectionId(previewed.list),

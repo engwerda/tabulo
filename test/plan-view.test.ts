@@ -56,7 +56,6 @@ import {
   placeScope,
   planLists,
   planPreviewMiss,
-  planRepoIds,
   planSectionId,
   pointsChoice,
   pointsLabel,
@@ -1084,25 +1083,6 @@ describe("findPlanPreview and planPreviewMiss", () => {
     expect(found?.item.title).toBe(shown.item.title)
     // A link, which names no row, finds the issue under the name.
     expect(findPlanPreview("acme", planLists(read), "acme/api#2")?.item.title).toBe("Another")
-  })
-
-  it("names the id of each repository it lists issues of under a name, once, whatever the case", () => {
-    const shown = findPlanPreview("acme", planLists(backlog), "acme/api#2")
-
-    expect(backlog.items.filter((item) => item.repo === "api").length).toBeGreaterThan(1)
-    expect(planRepoIds(backlog, "ACME/Api")).toEqual([shown?.issue.repoId])
-    expect(planRepoIds(backlog, "acme/ap")).toEqual([])
-  })
-
-  it("names the repository of an issue only in another board's sprint", () => {
-    // api#4 is in another board's sprint, which the page lists in no list of its own.
-    const taken = {
-      ...backlog,
-      items: backlog.items.map((item) => (item.number === 4 ? { ...item, repoId: 999 } : item)),
-    }
-
-    expect(findPlanPreview("acme", planLists(taken), "acme/api#4")).toBeUndefined()
-    expect(planRepoIds(taken, "acme/api")).toContain(999)
   })
 
   it("closes a preview the plan does not list, unless a repository failed to load", () => {

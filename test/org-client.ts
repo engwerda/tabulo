@@ -53,7 +53,6 @@ import {
 import {
   type BoardFilters,
   boardQueryKey,
-  boardRepoIds,
   type CardDrop,
   type CardMove,
   cardLanding,
@@ -62,7 +61,7 @@ import {
   shownSprint,
 } from "../src/client/board/board-view.ts"
 import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
-import { identityOf } from "../src/client/board/projection.ts"
+import { identityOf, ownerIds } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type ChosenEpic,
@@ -982,7 +981,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   ): CreateWrite => {
     const shown = shownBoard(board)
     const joins = shownSprint(shown, sprint)?.id ?? null
-    const shownIds = boardRepoIds(org, shown, `${org}/${issue.repo}`)
+    const shownIds = ownerIds(org, views().owners, `${org}/${issue.repo}`)
     const repoId = issue.repoId ?? (shownIds.length === 1 ? shownIds[0] : undefined)
     if (repoId === undefined) {
       throw new Error(`board ${board} shows no one repository ${issue.repo}: name its repoId`)

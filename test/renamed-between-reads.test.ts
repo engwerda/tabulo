@@ -299,7 +299,7 @@ describe("two reads on either side of a rename, another repository taking the ne
 
 describe("newestListings", () => {
   const listing = (key: string, repoId: number, readAt: number) => ({
-    data: { key, repoId, number: 7 },
+    data: { key, repo: key.slice("acme/".length, key.indexOf("#")), repoId, number: 7 },
     readAt,
   })
   // api's #7 under its first name, then under service, the name api took; then the first service's

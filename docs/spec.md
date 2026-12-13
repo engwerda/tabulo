@@ -86,10 +86,13 @@ browser; a tab whose session changes to another user reloads.
   that answer came counts: one sent before, as a description that took long to render, read the
   repository as it was then, however late its answer comes. A comment saved on an
   issue whose read answered so is no read: it neither tells the page the name was taken nor that
-  it is the repository's again. It knows so too while it
-  lists another repository's issue, of any number, under the name: the board as read now, the dashboard's sections, the plan with other boards' sprints, the
-  Epics page's issues, or the command palette's cards, work, and search results; the palette also
-  while the organization's repository listing names another repository by it (`repoId`). It then
+  it is the repository's again. It knows so too while the
+  newest board or plan read that read the name, of any board, read it as another repository's,
+  whatever issues or columns that read shows (`readRepos`, or an answer stored on it since), which
+  the board and the Plan page follow; while the dashboard's sections or the Epics page's issues
+  list another repository's issue, of any number, under the name; or while the command palette's
+  cards, work, and search results do, or the organization's repository listing names another
+  repository by it (`repoId`). It then
   neither links, copies, nor opens the issue's address, nor another page of its repository by that
   name, and the palette offers no command that opens that repository in Forgejo.
   The board, the dashboard, the Plan and Epics pages, insights' attention list, milestones,
@@ -194,8 +197,9 @@ others. A preview keeps the issue it first found for the
 address it was opened with, whatever name later reads give it: a link opened before a rename stays
 on that issue when another repository takes the name, and a preview whose issue a refresh no
 longer lists keeps showing it. When the page lists an issue of another repository, of any
-number, under the repository name of the issue a preview shows, in any of its sections or, on the Plan
-page, in another board's sprint, that issue's Forgejo address may open the other
+number, under the repository name of the issue a preview shows, in any of its sections, or, on the
+Plan page, the newest board or plan read that read the name read it as another repository's
+(**Forgejo links**), that issue's Forgejo address may open the other
 one, so the preview links neither it nor its pull requests to Forgejo, nor the links of its
 description and comments to pages of its repository by that name, `O` does nothing, and the
 preview says why. A pull request that references the issue links nothing either while the page
@@ -306,11 +310,13 @@ the board.
     number, has: a board or plan whose read lists it under the name its repository had before a
     rename or transfer shows it there no more, and under the new name only where it reads that name,
     and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out.
-    When a newer read lists another repository's issue under that name, which a rename gave it
-    since, the issue shows under no name until a read lists it under its repository's name now,
-    never again under a name its repository had before, also once that other issue moved on to
-    another name, and a plan that listed it still counts it in its sprint by its own newest plan,
-    not by the plan of the issue that took its name.
+    When a newer read read that name as another repository's, which a rename gave it since,
+    whatever issues of it that read lists and whichever columns it shows, the issue shows under no
+    name until a read lists it under its repository's name now, never again under a name its
+    repository had before, also once that other repository moved on to another name, and a plan
+    that listed it still counts it in its sprint by its own newest plan, not by the plan of an issue
+    of the repository that took its name. A read says which repository it read under each name
+    (`readRepos`), and an answer stored on a read since says so of its issue's name too.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read
@@ -537,8 +543,8 @@ the board.
   `card=<repo>#<number>` opens that card's details, and `cardRepo=<id>`, the Forgejo id of its
   repository, which every link to a card names, keeps them on that issue, in a new tab and after
   Back and Forward too, and once a read lists it under its repository's new name. While the board
-  holds still and a read lists another repository's issue under the name a card shows, the card
-  and its details link nothing to Forgejo (**Forgejo links**). An address without `cardRepo` gets the id of the card it first shows. When a board read sent since the
+  holds still and a newer read of any board or plan read the name a card shows as another
+  repository's, the card and its details link nothing to Forgejo (**Forgejo links**). An address without `cardRepo` gets the id of the card it first shows. When a board read sent since the
   address named the card lists the name only as another repository's issue, as after a rename,
   and no write of the member's is on its way, the details close with a notice ("web#9 is now
   another issue"); a cached board that does not list the issue reads itself again before it says

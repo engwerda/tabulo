@@ -2182,11 +2182,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             boards: new Map<string, Board>(),
             plans: new Map([[write.board, await client.fetchPlan(write.board)]]),
             placedBy: new Map(),
+            owners: new Map(),
           }
         : {
             boards: new Map([[write.board, await client.fetchBoard(write.board)]]),
             plans: new Map<string, Plan>(),
             placedBy: new Map(),
+            owners: new Map(),
           }
     return {
       shown: endNeighbour(shown, write, writtenKey(write), end),
