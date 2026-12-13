@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers"
+import { onlineManager } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed, Unauthenticated } from "../src/client/api.ts"
 import {
@@ -3043,6 +3044,34 @@ describe("two reads of one view on their way together", () => {
       client.close(plan)
     })
   }
+
+  it("reads the view again when a write stops its settling read, which waited offline", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.land(plan)
+    client.estimate("default", "acme/api#1", 3)
+    await client.refresh(plan)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    await client.readPlan("default")
+    await client.land(plan)
+    client.close(plan)
+    try {
+      // The estimate was sent before the connection went; settling's read waits for it.
+      onlineManager.setOnline(false)
+      await client.step()
+      expect(client.reading()).toEqual([])
+      // Another estimate stops that read before the connection is back.
+      client.estimate("default", "acme/api#1", 5)
+    } finally {
+      onlineManager.setOnline(true)
+    }
+    await client.step()
+
+    expect(client.reading()).toEqual([plan])
+    await client.land(plan)
+    expect(titleOf(client, 1)).toBe("Renamed")
+  })
 
   it("reads a view a page shows once when the write on its way ends", async () => {
     const { forgejo, cookies } = await session()
