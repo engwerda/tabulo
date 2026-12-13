@@ -893,7 +893,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const changing: Array<BoardChange> = []
   const failed = new Map<OrgWrite, Error>()
   const unplaced: Array<OrgWrite> = []
-  const created = new Map<string, string>()
+  const created = new Map<string, BoardCard>()
   const answers = new Map<OrgWrite, SavedAnswer>()
   const endings = new Map<SprintEnd, Error | SprintEnded>()
   const settings = hashKey(settingsMutationKey(org))
@@ -926,7 +926,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     const answer = state.data as SavedAnswer & { readonly orderSaved?: boolean }
     answers.set(write, answer)
     if (answer.orderSaved === false) unplaced.push(write)
-    if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card.key)
+    if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card)
   }
   return { pending, changing, failed, unplaced, created, answers, endings }
 }

@@ -81,8 +81,8 @@ export type OrgQueue = {
   readonly failed: ReadonlyMap<OrgWrite, Error>
   /** The moves and new issues that were saved without their place in the order. */
   readonly unplaced: ReadonlyArray<OrgWrite>
-  /** The key each saved new issue got, by the key it showed under before. */
-  readonly created: ReadonlyMap<string, string>
+  /** The key and repository id each saved new issue got, by the key it showed under before. */
+  readonly created: Created
   /** What the server answered each saved write it still keeps (`KEPT_WRITES`). */
   readonly answers: ReadonlyMap<OrgWrite, SavedAnswer>
   /**
@@ -91,6 +91,9 @@ export type OrgQueue = {
    */
   readonly endings: ReadonlyMap<SprintEnd, Error | SprintEnded>
 }
+
+/** The key and repository id each saved new issue got, by the key it showed under before. */
+export type Created = ReadonlyMap<string, Pick<BoardCard, "key" | "repoId">>
 
 /** The server's answer to a saved write: the card of a move or new issue, or an issue's plan. */
 export type SavedAnswer =
@@ -190,21 +193,34 @@ const restsOn = (
   return ahead.writes.filter((write) => placers.has(write))
 }
 
-/** `key`, or the key the new issue it names got once the server answered. */
-const savedKey = (key: string | null, created: ReadonlyMap<string, string>) =>
-  key === null ? key : (created.get(key) ?? key)
+type Neighbours = Extract<MovePlace, { readonly _tag: "Between" }>
 
-/** A drop's neighbours with the keys new issues got in place of the keys they showed under. */
-const savedNeighbours = <
-  T extends { readonly afterKey: string | null; readonly beforeKey: string | null },
->(
+/**
+ * A drop's neighbours with the keys new issues got in place of the keys they showed under, each
+ * with the repository id it showed with: the one the drop already names, as Retry's, else the new
+ * issue's or the one the read the member saw (`beside`) had it with, so the server refuses another
+ * repository's issue that took the key since. A neighbour none of those has goes by its key alone.
+ */
+const savedNeighbours = <T extends Neighbours>(
   drop: T,
-  created: ReadonlyMap<string, string>,
-): T => ({
-  ...drop,
-  afterKey: savedKey(drop.afterKey, created),
-  beforeKey: savedKey(drop.beforeKey, created),
-})
+  created: Created,
+  beside: ReadonlyArray<SeenCard>,
+): T => {
+  const saved = (key: string | null, repoId: number | undefined) => {
+    const made = key === null ? undefined : created.get(key)
+    const id = repoId ?? made?.repoId ?? beside.find((seen) => seen.data.key === key)?.data.repoId
+    return { key: made?.key ?? key, id }
+  }
+  const after = saved(drop.afterKey, drop.afterRepoId)
+  const before = saved(drop.beforeKey, drop.beforeRepoId)
+  return {
+    ...drop,
+    afterKey: after.key,
+    beforeKey: before.key,
+    ...(after.id === undefined ? {} : { afterRepoId: after.id }),
+    ...(before.id === undefined ? {} : { beforeRepoId: before.id }),
+  }
+}
 
 /**
  * The move that puts a card back where a move's answer says it was (`was`): a planned card at its
@@ -365,11 +381,15 @@ const earlierMoves = (write: MoveWrite) =>
 export const movedAgain = (write: MoveWrite, pending: ReadonlyArray<OrgWrite>) =>
   pending.some((later) => later._tag === "Move" && earlierMoves(later).includes(write))
 
-/** `write` naming the keys new issues got, where it was dropped beside one before it had one. */
-const savedMove = (write: MoveWrite, created: ReadonlyMap<string, string>): MoveWrite => {
+/**
+ * `write` naming the keys new issues got, where it was dropped beside one before it had one, and
+ * the repository id of each issue it was dropped beside (`savedNeighbours`).
+ */
+const savedMove = (write: MoveWrite, created: Created): MoveWrite => {
   const { target } = write.cardMove
   if (target._tag !== "Between") return write
-  return { ...write, cardMove: { ...write.cardMove, target: savedNeighbours(target, created) } }
+  const named = savedNeighbours(target, created, write.beside)
+  return { ...write, cardMove: { ...write.cardMove, target: named } }
 }
 
 /**
@@ -378,10 +398,7 @@ const savedMove = (write: MoveWrite, created: ReadonlyMap<string, string>): Move
  * column it names: the one the member saw the card in, or for Undo and Retry the one their notice
  * names. An end of a column goes as an end, which the server finds on the board as it is then.
  */
-export const sentMove = (
-  write: MoveWrite,
-  created: ReadonlyMap<string, string>,
-): MoveCardRequest => {
+export const sentMove = (write: MoveWrite, created: Created): MoveCardRequest => {
   const { cardMove } = savedMove(write, created)
   return {
     org: write.org,
@@ -694,14 +711,15 @@ export const endedAs =
     return changedNothing(ended) ? NOT_SAVED : UNKNOWN
   }
 
-/** `write` naming the keys new issues got, where it was dropped beside one before it had one. */
-export const savedPlacement = (
-  write: PlaceWrite,
-  created: ReadonlyMap<string, string>,
-): PlaceWrite => {
+/**
+ * `write` naming the keys new issues got, where it was dropped beside one before it had one, and
+ * the repository id of each issue it was dropped beside (`savedNeighbours`).
+ */
+export const savedPlacement = (write: PlaceWrite, created: Created): PlaceWrite => {
   const { target } = write.placement
   if (target._tag !== "Between") return write
-  return { ...write, placement: { ...write.placement, target: savedNeighbours(target, created) } }
+  const named = savedNeighbours(target, created, write.beside)
+  return { ...write, placement: { ...write.placement, target: named } }
 }
 
 /**
@@ -733,11 +751,7 @@ export const sentPlacement = (
  * that was not sent after an earlier move of its card failed goes from where that move found the
  * card. Made as the move fails, since the queue lets go of those keys once no write is pending.
  */
-export const retryMove = (
-  write: MoveWrite,
-  error: Error,
-  created: ReadonlyMap<string, string>,
-): IssueMove => {
+export const retryMove = (write: MoveWrite, error: Error, created: Created): IssueMove => {
   const { org, board, repo, repoId, number, cardMove } = savedMove(write, created)
   const from = sentMove(error instanceof MoveSkipped ? error.after : write, created).fromColumn
   return { org, board, repo, repoId, number, fromColumn: from, cardMove }
@@ -996,7 +1010,7 @@ export const epicChosenAgain = (write: EpicWrite, pending: ReadonlyArray<OrgWrit
  * `write` as it shows once the new issues it was dropped beside have their keys: the projection
  * places it among the cards the server answered with those keys.
  */
-export const withSavedKeys = (write: OrgWrite, created: ReadonlyMap<string, string>): OrgWrite =>
+export const withSavedKeys = (write: OrgWrite, created: Created): OrgWrite =>
   write._tag === "Move"
     ? savedMove(write, created)
     : write._tag === "Place"

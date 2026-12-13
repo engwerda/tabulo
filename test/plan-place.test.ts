@@ -475,6 +475,41 @@ describe("POST /api/plan/place of an issue whose repository's name another repos
     expect(await storedRows()).toEqual(before)
   })
 
+  it("answers 409 neighbour_moved to a drop beside an issue of the repository that took the name", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
+    const { post, forgejo } = await session({ orgs: [org] })
+    const nextId = forgejo.issue("acme", "next", 9)?.repository.id
+    // The member saw web's #9 in the backlog; next's #9 is there too.
+    for (const [name, repoId] of [
+      ["web", PLAN_REPO_IDS.web],
+      ["next", nextId],
+    ] as const) {
+      expect(
+        (await post("/api/plan/place", sprintPlacement(name, 9, null, { repoId }))).status,
+      ).toBe(200)
+    }
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const before = await storedRows()
+
+    const response = await post(
+      "/api/plan/place",
+      sprintPlacement("api", 1, null, {
+        place: {
+          _tag: "Between",
+          afterKey: "acme/web#9",
+          beforeKey: null,
+          afterRepoId: PLAN_REPO_IDS.web,
+        },
+      }),
+    )
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "neighbour_moved" })
+    expect(await storedRows()).toEqual(before)
+  })
+
   it("answers 409 issue_replaced, not 404, when the repository that took the name has no such issue", async () => {
     const org = planOrg()
     org.repos.push(boardRepo("next"))

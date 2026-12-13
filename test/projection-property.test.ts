@@ -1811,7 +1811,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       ])
       for (const madeKey of named) {
         if (madeKey === null) continue
-        const key = queue.created.get(madeKey) ?? madeKey
+        const key = queue.created.get(madeKey)?.key ?? madeKey
         const shown = shownIssue(views, key)
         const where = `${step}: ${writtenKey(write)} beside ${key}`
         const keptNewer = write.beside.some(

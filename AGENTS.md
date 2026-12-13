@@ -92,7 +92,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `plan-place-refusal.sql`, in the write's batch.
   - `PlanNotFound` answers 404 `sprint_not_found` or `epic_not_found`.
   - `placementRank` in `src/worker/plan-store.ts` alone ranks a drop, for plan placements and board
-    moves alike; `readShownIssue` in `src/worker/board.ts` alone reads a drop's neighbour.
+    moves alike; `readShownIssue` in `src/worker/board.ts` alone reads a drop's neighbour, and
+    refuses another repository's issue than the id the request names for it (`afterRepoId`,
+    `beforeRepoId`).
 - `src/worker/sprints.ts` holds the sprint writes: add, update, start, close, and delete;
   `src/worker/epics.ts` the epic records' writes. Each checks its fields, then the organization and
   membership (`requireVisibleMember`), and makes one `PlanStore` write, whose statement decides the
@@ -183,7 +185,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   which `writesAhead` in `board-sync.ts` reads from the projection's `placedBy`); a placement names
   its lists (`from`, `InList`), and an estimate or epic choice (`FieldWrite`, `fromNew`) no board or
   neighbour. `sentMove`, `sentCreate`, `sentPlacement`, `sentEstimate`, and `sentEpic` build each
-  request from the write and the numbers new issues got, never from a cache, board, or plan.
+  request from the write and the numbers and repository ids new issues got (`Created`), never from
+  a cache, board, or plan; a drop names each neighbour's repository id as `beside` or the new
+  issue's answer had it (`savedNeighbours`).
   `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`). A move names where
   it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove`
   of `was`, `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only from its

@@ -306,10 +306,16 @@ export const Board = Schema.Struct({
 })
 export type Board = typeof Board.Type
 
-/** Between the planned cards shown directly above and below a drop: card keys, at least one. */
+/**
+ * Between the planned cards shown directly above and below a drop: card keys, at least one, and the
+ * repository id each showed with, which a request names so the server refuses another repository's
+ * issue that took the key since. The page's own drops name keys only, and the request adds the ids.
+ */
 const Between = Schema.TaggedStruct("Between", {
   afterKey: Schema.NullOr(Schema.String),
   beforeKey: Schema.NullOr(Schema.String),
+  afterRepoId: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  beforeRepoId: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 })
 
 /**

@@ -1035,7 +1035,11 @@ describe("a drop beside an issue of a repository a settings save took off the bo
         expect.objectContaining({
           from: [stay(null, 0)],
           toSprint: a.id,
-          place: drop.placement.target,
+          place: {
+            ...drop.placement.target,
+            afterRepoId: PLAN_REPO_IDS.web,
+            beforeRepoId: PLAN_REPO_IDS.api,
+          },
         }),
         expect.objectContaining({ from: [stay(a.id, 1)], toSprint: b.id }),
       ])

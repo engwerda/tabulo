@@ -943,10 +943,14 @@ describe("sentPlacement", () => {
     })
 
     expect(
-      sentPlacement(write, { ...NO_WRITES, created: new Map([["new:1", "acme/api#9"]]) }).place,
+      sentPlacement(write, {
+        ...NO_WRITES,
+        created: new Map([["new:1", { key: "acme/api#9", repoId: testRepoId("api") }]]),
+      }).place,
     ).toEqual({
       _tag: "Between",
       afterKey: "acme/api#9",
+      afterRepoId: testRepoId("api"),
       beforeKey: "acme/api#1",
     })
   })

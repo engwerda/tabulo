@@ -890,17 +890,27 @@ type MoveBody = {
   /** Between these planned cards; with neither, `end` or `rank` names the place. */
   afterKey?: string | null
   beforeKey?: string | null
+  /** The repository id the member saw each neighbour with; none by default. */
+  afterRepoId?: number
+  beforeRepoId?: number
   /** An end of the column; the bottom when nothing else names the place. */
   end?: "top" | "bottom"
   rank?: string
 }
 
 /** The place a move body names, as the request carries it. */
-const placeOf = ({ afterKey = null, beforeKey = null, end, rank }: MoveBody) =>
+const placeOf = ({
+  afterKey = null,
+  beforeKey = null,
+  afterRepoId,
+  beforeRepoId,
+  end,
+  rank,
+}: MoveBody) =>
   rank !== undefined
     ? { _tag: "Rank", rank }
     : afterKey !== null || beforeKey !== null
-      ? { _tag: "Between", afterKey, beforeKey }
+      ? { _tag: "Between", afterKey, beforeKey, afterRepoId, beforeRepoId }
       : { _tag: "End", end: end ?? "bottom" }
 
 const boardSession = async (
@@ -3164,6 +3174,39 @@ describe("a write to an issue whose repository's name another repository took si
     expect(await response.json()).toMatchObject({ code: "issue_replaced" })
     expect(writes(forgejo)).toEqual([])
     expect(forgejo.issue("acme", "web", 9)?.labels).toEqual([inProgress])
+    expect(await planRows()).toEqual(before)
+  })
+
+  it("refuses a move beside a card whose repository's name another repository took, with 409 board_changed", async () => {
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("api", { issues: [boardIssue("api", 3)] }),
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+        ]),
+      ],
+    })
+    // The member saw web's #9 planned in Todo; next's #9 is planned there too.
+    for (const repo of ["web", "next"]) {
+      expect((await move({ repo, number: 9, toColumn: "todo", end: "top" })).status).toBe(200)
+    }
+    const seen = actedOn("web")
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const [before, written] = [await planRows(), writes(forgejo).length]
+
+    const response = await move({
+      repo: "api",
+      number: 3,
+      toColumn: "todo",
+      afterKey: "acme/web#9",
+      afterRepoId: seen,
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "board_changed" })
+    expect(writes(forgejo)).toHaveLength(written)
     expect(await planRows()).toEqual(before)
   })
 

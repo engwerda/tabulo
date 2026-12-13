@@ -577,9 +577,12 @@ drag whose board shows another repository's issue under the key by the drop, the
 showed the pressed card in. An issue of another repository that a read shows under the same key since is another
 issue: a move rests on none of its moves, and the boards show no move of the first issue on it. Undo and Retry send the column their notice names. `place` is one of:
 
-- `{ _tag: "Between", afterKey, beforeKey }`: the planned cards shown directly above and below the
-  drop. Either may be null, not both. Keys are `owner/repo#number`, lowercased, in the request's
-  organization, at most 200 characters.
+- `{ _tag: "Between", afterKey, beforeKey, afterRepoId?, beforeRepoId? }`: the planned cards
+  shown directly above and below the drop. Either key may be null, not both. Keys are
+  `owner/repo#number`, lowercased, in the request's organization, at most 200 characters. Each id
+  is the repository id the page showed that neighbour with; the server takes an issue of another
+  repository under the key as a neighbour that is no longer there. The page names the id of every
+  neighbour it read, and of a new issue once the server answered it.
 - `{ _tag: "End", end }`: the `top` or `bottom` of the column's planned cards, which the server
   finds. A drop among the cards without a plan sends the bottom, and a drop at the top of the
   column with no planned card below it sends the top.
@@ -620,8 +623,9 @@ The server makes every check before it writes anything:
 3. Checks that the user's board is current. If the issue read names another repository id than
    the repository read, because another repository was renamed into the name between the two
    reads, if Forgejo has the card in another column than `fromColumn`, if `afterKey` or
-   `beforeKey` has no plan, is not in the destination column, or
-   names an issue the user cannot read, or if `beforeKey` sorts before `afterKey`, it answers
+   `beforeKey` has no plan, is not in the destination column,
+   names an issue the user cannot read, or names one of another repository than its id, or if
+   `beforeKey` sorts before `afterKey`, it answers
    409 with the code `board_changed` and changes nothing in Forgejo or in the plan. It answers
    the same when another plan has the rank of the neighbour the drop starts from, or `rank`
    itself, because no rank fits between equal ranks. Acting on the stale view could undo someone
@@ -1310,8 +1314,9 @@ in, as 1 to 128 pairs `{ sprint, listChanges }`: `sprint` is a planned or active
 the backlog and New, and `listChanges` the issue's count of list changes there, 0 for an issue
 without a plan. An issue without a plan is in the backlog at 0. `toSprint` is a planned or
 active sprint of the organization, or null for the backlog. `place` is
-`{ _tag: "Between", afterKey, beforeKey }`, the card keys of the issues shown directly above and
-below the drop in the target list, either of which may be null but not both, or
+`{ _tag: "Between", afterKey, beforeKey, afterRepoId?, beforeRepoId? }`, the card keys of the
+issues shown directly above and below the drop in the target list, either of which may be null but
+not both, each with the repository id the page showed it with, as for a move, or
 `{ _tag: "End", end }`, the `top` or `bottom` of the target list on the board's plan, which the
 server finds. A drop into an empty list sends the bottom. The server makes every check before it
 writes:
@@ -1341,8 +1346,9 @@ writes:
 4. Answers 409 with the code `plan_changed` and changes nothing when the issue is in none of the
    lists `from` names at the count it has there; 409 `sprint_closed` when `toSprint` is closed, and
    409 `sprint_not_found` when it is gone, before it reads a neighbour; and 409 `neighbour_moved`
-   when `afterKey` or `beforeKey` names an issue that is not in the target list or that the user
-   cannot read, or when `beforeKey` sorts before `afterKey`. A neighbour in the backlog is open; one
+   when `afterKey` or `beforeKey` names an issue that is not in the target list, that the user
+   cannot read, or of another repository than its id, or when `beforeKey` sorts before `afterKey`.
+   A neighbour in the backlog is open; one
    in a sprint is open or closed within the plan's window of the sprint's board, as the plan lists
    the sprint, so a drop beside a finished issue of a sprint places the issue there, and one beside
    an issue that closed earlier answers 409. An end of a sprint counts the same issues. A neighbour

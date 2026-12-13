@@ -353,8 +353,16 @@ export const parsePlace = <P extends MovePlace>(org: string, movedKey: string, p
         message: "afterKey and beforeKey must name two other cards",
       })
     }
-    return { _tag: "Between", afterKey, beforeKey } as const
+    return { ...place, afterKey, beforeKey }
   })
+
+/** The neighbours of a place at an end or a rank, which names none. */
+export const NO_NEIGHBOURS = {
+  afterKey: null,
+  beforeKey: null,
+  afterRepoId: undefined,
+  beforeRepoId: undefined,
+} as const
 
 /** An issue that a drop names as its neighbour, as the user reads it now. */
 export type ShownIssue = {
@@ -373,10 +381,11 @@ export const answersAs = (fullName: string, ref: RepoRef) =>
 
 /**
  * The issue a card key names, as the user reads it now, or undefined when the user cannot read
- * it, it is a pull request, or its repository answers under another name: none of those is a
- * card or plan item the user was shown.
+ * it, it is a pull request, its repository answers under another name, or it is of another
+ * repository than the one the drop showed it with (`repoId`), which took the name since: none of
+ * those is a card or plan item the user was shown.
  */
-export const readShownIssue = (token: AccessToken, key: string) =>
+export const readShownIssue = (token: AccessToken, key: string, repoId: number | undefined) =>
   Effect.gen(function* () {
     const named = cardIssue(key)
     if (named === undefined) return undefined
@@ -388,7 +397,8 @@ export const readShownIssue = (token: AccessToken, key: string) =>
     if (
       issue === undefined ||
       issue.pull_request != null ||
-      !answersAs(issue.repository.full_name, named.repo)
+      !answersAs(issue.repository.full_name, named.repo) ||
+      (repoId !== undefined && issue.repository.id !== repoId)
     ) {
       return undefined
     }

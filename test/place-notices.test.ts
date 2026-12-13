@@ -644,12 +644,12 @@ describe("placementOutcome", () => {
     expect(
       placementOutcome(
         { write: beside, error: refused },
-        { ...NO_WRITES, created: new Map([["new:1", "acme/api#9"]]) },
+        { ...NO_WRITES, created: new Map([["new:1", { key: "acme/api#9", repoId: 7 }]]) },
       ).retry?.placement,
     ).toEqual({
       key: "acme/api#2",
       toSprint: 2,
-      target: { _tag: "Between", afterKey: "acme/api#9", beforeKey: null },
+      target: { _tag: "Between", afterKey: "acme/api#9", afterRepoId: 7, beforeKey: null },
     })
   })
 })

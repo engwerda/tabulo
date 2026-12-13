@@ -24,6 +24,7 @@ import {
   NOTHING_AHEAD,
   type OrgWrite,
   refusal,
+  retryMove,
   seenFrom,
   sentCreate,
   sentMove,
@@ -329,11 +330,49 @@ describe("what a queued move or new issue sends", () => {
       target: { _tag: "Between", afterKey: created.key, beforeKey: "acme/api#1" },
     })
 
-    expect(sentMove(write, new Map([[created.key, "acme/api#7"]])).place).toEqual({
+    const saved = { key: "acme/api#7", repoId: testRepoId("api") }
+
+    expect(sentMove(write, new Map([[created.key, saved]])).place).toEqual({
       _tag: "Between",
       afterKey: "acme/api#7",
+      afterRepoId: testRepoId("api"),
       beforeKey: "acme/api#1",
     })
+  })
+
+  it("names the repository each issue it was dropped beside showed with, as Retry does", () => {
+    // The member saw api#1 of the repository api was before a rename, and api#2 of api's.
+    const renamedAway = { ...card(1, "todo", "a0"), repoId: testRepoId("api") + 1 }
+    const read = new Map(
+      [renamedAway, card(2, "todo", "a1")].map((data) => [data.key, { data, readAt: 1 }]),
+    )
+    const move = boardMove(loaded, {
+      key: "acme/api#4",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+    })
+    if (move === undefined) throw new Error("the board does not show api#4")
+    const write = madeMove(move, {
+      ahead: { ...NOTHING_AHEAD, read },
+      origin: "board",
+      madeAt: NOW,
+    })
+    const named = {
+      _tag: "Between",
+      afterKey: "acme/api#1",
+      afterRepoId: testRepoId("api") + 1,
+      beforeKey: "acme/api#2",
+      beforeRepoId: testRepoId("api"),
+    }
+
+    expect(sentMove(write, new Map()).place).toEqual(named)
+    const refused = new RequestFailed("The board changed", 409, "board_changed")
+    const retry = madeMove(retryMove(write, refused, new Map()), {
+      ahead: NOTHING_AHEAD,
+      origin: "retry",
+      madeAt: NOW,
+    })
+    expect(sentMove(retry, new Map()).place).toEqual(named)
   })
 })
 

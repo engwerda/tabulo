@@ -28,6 +28,7 @@ import {
 import { overlappingReads, project } from "../src/client/board/projection.ts"
 import {
   boardMove,
+  type Created,
   type CreateWrite,
   MoveSkipped,
   type MoveWrite,
@@ -999,7 +1000,7 @@ describe("a confirmed write", () => {
 
 describe("what a write sends", () => {
   it("comes from the write and the keys new issues got, and from no board or plan", () => {
-    expectTypeOf(sentMove).parameters.toEqualTypeOf<[MoveWrite, ReadonlyMap<string, string>]>()
+    expectTypeOf(sentMove).parameters.toEqualTypeOf<[MoveWrite, Created]>()
     expectTypeOf(sentCreate).parameters.toEqualTypeOf<[CreateWrite]>()
     expectTypeOf(sentPlacement).parameters.toEqualTypeOf<
       [PlaceWrite, Pick<OrgQueue, "created" | "answers" | "failed" | "endings">]

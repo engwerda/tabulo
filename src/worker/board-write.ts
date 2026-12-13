@@ -15,6 +15,7 @@ import {
   DONE,
   findBoard,
   labelIdentifier,
+  NO_NEIGHBOURS,
   type OpenedBoard,
   parseName,
   parsePlace,
@@ -425,17 +426,17 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       request.board,
       `Only members of ${org} can arrange its board`,
     )
-    const neighbour = (key: string | null) =>
-      key === null ? Effect.succeed(null) : readShownIssue(token, key)
-    const between = place._tag === "Between" ? place : { afterKey: null, beforeKey: null }
+    const neighbour = (key: string | null, repoId: number | undefined) =>
+      key === null ? Effect.succeed(null) : readShownIssue(token, key, repoId)
+    const between = place._tag === "Between" ? place : NO_NEIGHBOURS
     // The other reads' failures wait for the repository's identity, which decides the answer
     // first: a repository that took the name may not have the issue at all.
     const [repo, issueRead, afterRead, beforeRead] = yield* Effect.all(
       [
         forgejo.repo(token, repoRef),
         Effect.exit(forgejo.issue(token, repoRef, request.number)),
-        Effect.exit(neighbour(between.afterKey)),
-        Effect.exit(neighbour(between.beforeKey)),
+        Effect.exit(neighbour(between.afterKey, between.afterRepoId)),
+        Effect.exit(neighbour(between.beforeKey, between.beforeRepoId)),
       ],
       { concurrency: "unbounded" },
     )
