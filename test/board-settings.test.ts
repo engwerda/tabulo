@@ -457,6 +457,7 @@ describe("a board once the server answers a save of its settings", () => {
         plans: new Map(),
         saved: new Map([[answer.id, { data: answer, readAt: 2 }]]),
         known: new Map(),
+        owners: new Map(),
       },
       NO_WRITES,
     ).boards.get(read.board.id)

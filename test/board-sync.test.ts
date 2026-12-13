@@ -425,6 +425,7 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       plans: new Map(),
       saved: new Map(),
       known: new Map(),
+      owners: new Map(),
     },
     { ...NO_WRITES, pending: writes },
   )
@@ -1127,6 +1128,7 @@ describe("two reads on their way together that both list an issue", () => {
       plans: new Map(plans.map(([id, data]) => [id, { data, readAt: 2, landedAt: 3 }])),
       saved: new Map(),
       known: new Map(),
+      owners: new Map(),
     })
   const other = { ...SAVED, id: "other" }
   const blocked = { ...issue(1, "a1"), column: "Status/Blocked" }

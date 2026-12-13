@@ -25,9 +25,12 @@ const EMPTY = { items: [], sprints: [], unlisted: {} }
 
 type FakeForgejo = ReturnType<typeof createFakeForgejo>
 
+/** The Forgejo id of acme/docs, a repository no rename touches. */
+const DOCS = 13
+
 /**
- * A member of acme with the repositories api, holding `apiIssues`, and service, holding
- * `serviceIssues`, with Forgejo answering `intercept` first.
+ * A member of acme with the repositories api, holding `apiIssues`, service, holding
+ * `serviceIssues`, and docs, with Forgejo answering `intercept` first.
  */
 const setUp = async (setting: {
   readonly apiIssues: ReturnType<typeof boardIssue>[]
@@ -39,6 +42,7 @@ const setUp = async (setting: {
       acme([
         boardRepo("api", { id: API, issues: setting.apiIssues }),
         boardRepo("service", { id: SERVICE, issues: setting.serviceIssues }),
+        boardRepo("docs", { id: DOCS, issues: [boardIssue("docs", 3, { id: 3003 })] }),
       ]),
     ],
     intercept: (method, path) => {
@@ -54,6 +58,24 @@ const setUp = async (setting: {
     return (await response.json()) as A
   }
   const defaultRepos = defaultBoardRepos(call, "acme")
+  /** Saves the settings of the board `id`, at `version`, to read `repos` and hide `hidden`. */
+  const update = (
+    id: string,
+    version: number,
+    name: string,
+    repos: ReadonlyArray<string>,
+    hidden: ReadonlyArray<string>,
+  ) =>
+    ok<SavedBoardResult>("/api/boards/update", {
+      org: "acme",
+      board: id,
+      version,
+      name,
+      repos,
+      columns: [],
+      hidden,
+      dropUnreadable: false,
+    })
   /** A board named `name` that reads `repos` and hides `hidden`. */
   const board = async (name: string, repos: ReadonlyArray<string>, hidden: Array<string> = []) => {
     const { board: created } = await ok<SavedBoardResult>("/api/boards", {
@@ -62,16 +84,7 @@ const setUp = async (setting: {
       repos,
     })
     if (hidden.length === 0) return created.id
-    await ok("/api/boards/update", {
-      org: "acme",
-      board: created.id,
-      version: created.version,
-      name,
-      repos,
-      columns: [],
-      hidden,
-      dropUnreadable: false,
-    })
+    await update(created.id, created.version, name, repos, hidden)
     return created.id
   }
   const sprint = async (name: string) =>
@@ -111,7 +124,7 @@ const setUp = async (setting: {
   /** How many issues the default board's plan shows in `id`, listed or not; null when unknown. */
   const counted = (id: number) =>
     sprintIssues(planLists(client.views().plans.get("default") ?? EMPTY), id)
-  return { forgejo, cookie, client, defaultRepos, board, sprint, place, assign, counted }
+  return { forgejo, cookie, client, defaultRepos, update, board, sprint, place, assign, counted }
 }
 
 /** The keys and repository ids of `cards` of issue `number`. */
@@ -146,6 +159,91 @@ describe("a name another repository took, by a read that lists none of the issue
     expect(issuesNumbered(7, views.boards.get(todo)?.cards)).toEqual([])
     // A board held still while the member uses it keeps showing api's card, whose address by the
     // name now opens service's #7.
+    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    expect(taken("acme/api", API)).toBe(true)
+    expect(taken("acme/api", SERVICE)).toBe(false)
+  })
+
+  it("still shows it nowhere once no cached read reads the name", async () => {
+    const { forgejo, client, board, update } = await setUp({
+      apiIssues: [boardIssue("api", 1)],
+      serviceIssues: [boardIssue("service", 2, { id: 2002 })],
+    })
+    const first = await board("First", ["api"])
+    const second = await board("Second", ["api"])
+    await client.readBoard(first)
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "service", "api")
+    const read = await client.readBoard(second)
+    expect(issuesNumbered(2, client.views().boards.get(second)?.cards)).toEqual([
+      ["acme/api#2", SERVICE],
+    ])
+    expect(issuesNumbered(1, client.views().boards.get(first)?.cards)).toEqual([])
+
+    // Second reads docs from now on, and its read replaces the one that read api as service.
+    await update(second, read.board.version, "Second", ["docs"], [])
+    await client.readBoard(second)
+
+    const views = client.views()
+    expect(issuesNumbered(3, views.boards.get(second)?.cards)).toEqual([["acme/docs#3", DOCS]])
+    // First's read lists api's #1 under the name service took, whose #1 its address would open.
+    expect(issuesNumbered(1, views.boards.get(first)?.cards)).toEqual([])
+    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    expect(taken("acme/api", API)).toBe(true)
+    expect(taken("acme/api", SERVICE)).toBe(false)
+  })
+
+  it("keeps it nowhere once a read sent before that read lands after it", async () => {
+    const { forgejo, client, board } = await setUp({
+      apiIssues: [boardIssue("api", 1)],
+      serviceIssues: [boardIssue("service", 2, { id: 2002 })],
+    })
+    const first = await board("First", ["api"])
+    const second = await board("Second", ["api"])
+    // First's read takes api as api's, and lands only after Second's read.
+    await client.open({ kind: "board", board: first })
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "service", "api")
+    await client.readBoard(second)
+
+    await client.land({ kind: "board", board: first })
+
+    const views = client.views()
+    expect(issuesNumbered(1, views.boards.get(first)?.cards)).toEqual([])
+    expect(issuesNumbered(2, views.boards.get(first)?.cards)).toEqual([["acme/api#2", SERVICE]])
+    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    expect(taken("acme/api", API)).toBe(true)
+    expect(taken("acme/api", SERVICE)).toBe(false)
+  })
+})
+
+describe("a name another repository took, by an edit's answer", () => {
+  it("takes the name for the answered issue's repository, whatever read it goes on", async () => {
+    const { forgejo, client, board, assign } = await setUp({
+      apiIssues: [boardIssue("api", 1)],
+      serviceIssues: [boardIssue("service", 5, { id: 2005 })],
+    })
+    // Every shows every column; Doing hides Todo, where both repositories' issues are.
+    const every = await board("Every", ["service", "api"])
+    const doing = await board("Doing", ["service", "api"], ["todo"])
+    await client.readBoard(every)
+    await client.readBoard(doing)
+    expect(issuesNumbered(1, client.views().boards.get(every)?.cards)).toEqual([
+      ["acme/api#1", API],
+    ])
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "service", "api")
+    const card = await assign("api", SERVICE, 5, true)
+    expect(card).toMatchObject({ key: "acme/api#5", repoId: SERVICE })
+
+    // Every shows the answer in Todo; Doing, which read api as api's later, hides it.
+    storeBoardCard(client.queryClient, "acme", card)
+
+    const views = client.views()
+    expect(issuesNumbered(5, views.boards.get(every)?.cards)).toEqual([["acme/api#5", SERVICE]])
+    // api's #1 is under the name legacy now, which no read reads; its address by api opens
+    // service's issues.
+    expect(issuesNumbered(1, views.boards.get(every)?.cards)).toEqual([])
     const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
     expect(taken("acme/api", API)).toBe(true)
     expect(taken("acme/api", SERVICE)).toBe(false)

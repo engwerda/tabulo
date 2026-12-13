@@ -5,6 +5,7 @@ import { App } from "./App.tsx"
 import { RequestFailed, Unauthenticated } from "./api.ts"
 import {
   keepBoardReads,
+  keepNameOwners,
   keepNewestPlans,
   settleOverlappingReads,
   syncBoardsWithWrites,
@@ -38,8 +39,10 @@ const queryClient = new QueryClient({
 keepDataToSessionUser(queryClient)
 keepBoardReads(queryClient)
 keepReplacedReads(queryClient)
-// Before every other reader of the cache, which may read the newest plans as a read lands.
+// Before every other reader of the cache, which may read the newest plans and the names'
+// owners as a read lands.
 keepNewestPlans(queryClient)
+keepNameOwners(queryClient)
 syncBoardsWithWrites(queryClient)
 settleOverlappingReads(queryClient)
 

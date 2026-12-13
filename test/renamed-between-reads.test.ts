@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { orgReads } from "../src/client/board/board-sync.ts"
 import type { ShownCard } from "../src/client/board/board-view.ts"
-import { newestListings, overlappingReads } from "../src/client/board/projection.ts"
+import {
+  type NameOwners,
+  newestListings,
+  overlappingReads,
+  withNameClaims,
+} from "../src/client/board/projection.ts"
 import { planLists, sprintIssues } from "../src/client/plan/plan-view.ts"
 import type { SavedBoardResult, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -302,6 +307,16 @@ describe("newestListings", () => {
     data: { key, repo: key.slice("acme/".length, key.indexOf("#")), repoId, number: 7 },
     readAt,
   })
+  type Listing = ReturnType<typeof listing>
+  /** `listings` resolved by which repository each names under a name when its read was sent. */
+  const resolved = (listings: ReadonlyArray<Listing>) =>
+    newestListings(
+      listings,
+      listings.reduce<NameOwners>(
+        (owners, { data, readAt }) => withNameClaims(owners, [data], readAt),
+        new Map(),
+      ),
+    )
   // api's #7 under its first name, then under service, the name api took; then the first service's
   // #7, once it took its name back from api, renamed again.
   const first = listing("acme/api#7", API, 1)
@@ -312,11 +327,11 @@ describe("newestListings", () => {
     ["in the order they were sent", [first, renamed, replaced]],
     ["in another order", [replaced, first, renamed]],
   ])("keeps an issue under no key a newer listing of another took, %s", (_, listings) => {
-    expect(newestListings(listings).shown).toEqual(new Map([["acme/service#7", replaced]]))
+    expect(resolved(listings).shown).toEqual(new Map([["acme/service#7", replaced]]))
   })
 
   it("keeps an issue under the key of its newest listing", () => {
-    expect(newestListings([renamed, first]).shown).toEqual(new Map([["acme/service#7", renamed]]))
+    expect(resolved([renamed, first]).shown).toEqual(new Map([["acme/service#7", renamed]]))
   })
 
   // api's #7 under its name; then the first service's #7 under api, the name it took once api
@@ -330,7 +345,7 @@ describe("newestListings", () => {
   ])(
     "keeps an issue under no key a newer listing of another took, though that one has another key since, %s",
     (_, listings) => {
-      expect(newestListings(listings).shown).toEqual(new Map([["acme/service#7", back]]))
+      expect(resolved(listings).shown).toEqual(new Map([["acme/service#7", back]]))
     },
   )
 })

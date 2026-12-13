@@ -195,6 +195,7 @@ const queuedViews = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<Pla
       plans: new Map([...plans].map(([id, plan]) => [id, { data: plan, readAt: 1 }] as const)),
       saved: new Map(),
       known: new Map(),
+      owners: new Map(),
     },
     { ...NO_WRITES, pending: writes },
   )
@@ -792,6 +793,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         plans: new Map([["default", read]]),
         saved: new Map(),
         known: new Map(),
+        owners: new Map(),
       },
       { ...NO_WRITES, pending: [write] },
     )
@@ -849,6 +851,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         ]),
         saved: new Map(),
         known: new Map(),
+        owners: new Map(),
       },
       { ...NO_WRITES, pending: [drop] },
     )
@@ -909,6 +912,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         plans: new Map(),
         saved: new Map(),
         known: new Map(),
+        owners: new Map(),
       },
       { ...NO_WRITES, pending: [move] },
     )
@@ -1285,6 +1289,7 @@ describe("sprints on the Plan page", () => {
         plans: new Map([["default", { data: sprinted, readAt: 1 }]]),
         saved: new Map(),
         known: new Map(),
+        owners: new Map(),
       },
       {
         ...NO_WRITES,
@@ -1556,6 +1561,7 @@ describe("sprints on the Plan page", () => {
         plans: new Map([["default", { data: read, readAt: 1 }]]),
         saved: new Map(),
         known: new Map(),
+        owners: new Map(),
       },
       NO_WRITES,
     )

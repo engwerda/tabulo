@@ -24,13 +24,12 @@ import {
   withCardParams,
   withoutCardParams,
 } from "../src/client/board/board-view.ts"
-import { ownerIds, project } from "../src/client/board/projection.ts"
+import { ownerIds, withNameClaims } from "../src/client/board/projection.ts"
 import { madeMove, NOTHING_AHEAD, writtenCard } from "../src/client/board/writes.ts"
 import { panelMountKey } from "../src/client/issue/panel-issue.ts"
 import { nameTaken } from "../src/client/issue/preview.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
 import { testReadRepos, testRepoId } from "./fixtures.ts"
-import { NO_WRITES } from "./org-queue.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const REVIEW: BoardColumn = {
@@ -718,38 +717,26 @@ describe("the card the board's panel shows", () => {
     expect(panelCard([renamed], "api#2", undefined)).toEqual({ card: undefined, replaced: false })
   })
 
-  it("takes a held card's name as taken once a newer read read it as another repository's", () => {
-    // The member holds the board, which shows api#2; a newer read of another board reads api as
-    // `repoId`, whatever issues it lists of it.
-    const taken = (readRepos: Board["readRepos"], cards: ReadonlyArray<BoardCard> = []) => {
-      const other = { ...held, board: { ...held.board, id: "other" }, cards, readRepos }
-      const { owners } = project(
-        {
-          boards: new Map([
-            [held.board.id, { data: held, readAt: 1 }],
-            ["other", { data: other, readAt: 2 }],
-          ]),
-          plans: new Map(),
-          saved: new Map(),
-          known: new Map(),
-        },
-        NO_WRITES,
-      )
+  it("takes a held card's name as taken once a newer claim names another repository", () => {
+    // The member holds the board, which shows api#2, read at 1; the server said at `at` which
+    // repository has each of `named`, whatever issues a read lists of it.
+    const taken = (named: Board["readRepos"], at = 2) => {
+      const owners = withNameClaims(withNameClaims(new Map(), held.readRepos, 1), named, at)
       return nameTaken((repo) => ownerIds("acme", owners, repo))("ACME/api", testRepoId("api"))
     }
 
     expect(taken([{ repo: "API", repoId: 77 }])).toBe(true)
-    // An answer stored on the read since lists another repository's issue under the name.
-    expect(taken(testReadRepos(["api"]), [replacement])).toBe(true)
-    // api took the name core, and no read has read api since.
+    // A read sent before the board's, however late it landed, says nothing newer.
+    expect(taken([{ repo: "API", repoId: 77 }], 0)).toBe(false)
+    // api took the name core, and nothing said since which repository has api.
     expect(taken([{ repo: "core", repoId: testRepoId("api") }])).toBe(false)
     expect(taken(testReadRepos(["api"]))).toBe(false)
   })
 
   it("names the repository that has a name of the organization, whatever the case", () => {
     const owners = new Map([
-      ["api", 77],
-      ["web", 78],
+      ["api", { repoId: 77, at: 1 }],
+      ["web", { repoId: 78, at: 1 }],
     ])
 
     expect(ownerIds("acme", owners, "ACME/Api")).toEqual([77])
