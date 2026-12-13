@@ -1200,6 +1200,8 @@ export const Epics = Schema.Struct({
   org: Schema.String,
   /** When the Done window starts, as an ISO time: the answer lists the epics closed since. */
   closedSince: Schema.String,
+  /** How many days the Done window holds, which the page names, however old the answer. */
+  closedDays: Schema.Number,
   /** The default board's columns, hidden ones included. */
   columns: Schema.Array(BoardColumn),
   epics: Schema.Array(Epic),

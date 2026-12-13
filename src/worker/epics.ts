@@ -405,6 +405,7 @@ export const loadEpics = (
     return {
       org,
       closedSince: new Date(windowStart).toISOString(),
+      closedDays: settings.doneDays,
       columns: layout.columns,
       epics: epics.map(toEpic),
       failedRepos,

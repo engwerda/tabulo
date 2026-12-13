@@ -58,9 +58,6 @@ const issue = (repo: string, number: number, fields: Partial<EpicIssue> = {}): E
 
 const UNAVAILABLE = { _tag: "Unavailable" } as const
 
-/** When the page reads its answers: 14 days after the Done window `answer` names starts. */
-const NOW = Date.parse("2026-11-07T09:00:00.000Z")
-
 const epic = (id: number, total: number, done: number, fields: Partial<Epic> = {}): Epic => ({
   id,
   title: `Epic ${id}`,
@@ -76,6 +73,7 @@ const epic = (id: number, total: number, done: number, fields: Partial<Epic> = {
 const answer = (epics: ReadonlyArray<Epic>, fields: Partial<Epics> = {}): Epics => ({
   org: "acme",
   closedSince: "2026-10-24T09:00:00.000Z",
+  closedDays: 14,
   columns: [],
   epics,
   failedRepos: [],
@@ -261,23 +259,25 @@ describe("epic preview", () => {
   it("keeps an address it does not list while a repository failed to load", () => {
     const data = answer([], { failedRepos: [{ repo: "acme/web", message: "HTTP 500" }] })
 
-    expect(epicPreviewMiss(data, "acme/web#5", NOW)).toBeNull()
+    expect(epicPreviewMiss(data, "acme/web#5")).toBeNull()
   })
 
   it("closes an address it does not list saying which epics the page lists, as an issue of an epic closed before may be", () => {
-    expect(epicPreviewMiss(answer([]), "ACME/web#5", NOW)).toEqual({
+    expect(epicPreviewMiss(answer([]), "ACME/web#5")).toEqual({
       title: "ACME/web#5 is not among these epics",
       detail: "The page lists open epics and those closed in the last 14 days.",
     })
-    expect(
-      epicPreviewMiss(answer([], { incomplete: { children: 2 } }), "acme/web#5", NOW)?.detail,
-    ).toBe(
+    expect(epicPreviewMiss(answer([], { incomplete: { children: 2 } }), "acme/web#5")?.detail).toBe(
       "Tabulo could not read every issue of these epics, so it may be one of them. The page lists open epics and those closed in the last 14 days.",
     )
+    // The window is the Done window's length, however long ago the answer was read.
     expect(
-      epicPreviewMiss(answer([], { closedSince: "2026-11-06T09:00:00.000Z" }), "acme/web#5", NOW)
+      epicPreviewMiss(answer([], { closedSince: "2026-09-01T09:00:00.000Z" }), "acme/web#5")
         ?.detail,
-    ).toBe("The page lists open epics and those closed in the last day.")
+    ).toBe("The page lists open epics and those closed in the last 14 days.")
+    expect(epicPreviewMiss(answer([], { closedDays: 1 }), "acme/web#5")?.detail).toBe(
+      "The page lists open epics and those closed in the last day.",
+    )
   })
 
   it("belongs to the epic it is in, else the one it describes, among the epics shown", () => {

@@ -1420,9 +1420,10 @@ issue they cannot read.
   has no link. `findEpicPreview` looks the address up among every epic in the answer, whatever the
   filters show, by its repository's current name and its number. An address that the epics do not
   list once a read since the page opened has succeeded closes with a notice that says which epics
-  the page lists, the open ones and those closed since `closedSince`, and, when Tabulo could not
-  read every issue, that it may be one of them, unless a repository failed to load. A preview keeps showing its issue when a
-  refresh no longer lists it, until it closes. It reads and comments through the endpoints of the
+  the page lists, the open ones and those closed in the last `closedDays` days, however old the
+  answer, and, when Tabulo could not read every issue, that it may be one of them, unless a
+  repository failed to load. A preview keeps showing its issue when a refresh no longer lists it,
+  until it closes. It reads and comments through the endpoints of the
   dashboard's preview, and shows the issue's column, **Epic**, the epic it belongs to, the epic it
   describes, its estimate, assignees, and labels. The issue that describes an epic carries its own
   plan's estimate and epic, from the same batch and only when the user can read it, so its
@@ -1432,7 +1433,7 @@ issue they cannot read.
 
 | Endpoint | Result |
 |---|---|
-| `GET /api/epics?org=` | `{ org, closedSince, columns, epics, failedRepos, incomplete }`, with `closedSince` the Done window's start and `incomplete` as `{ children }`. |
+| `GET /api/epics?org=` | `{ org, closedSince, closedDays, columns, epics, failedRepos, incomplete }`, with `closedSince` the Done window's start, `closedDays` its length in days, and `incomplete` as `{ children }`. |
 | `GET /api/epics/open?org=` | `{ epics }`, the open epics as `{ id, title }` by title, case and accents aside, then by id, for pickers. |
 | `POST /api/epics` | Adds an open epic and answers with `{ epic }`. |
 | `POST /api/epics/update` | Renames, closes, or reopens an epic and answers with `{ epic }`. |

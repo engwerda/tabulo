@@ -159,13 +159,9 @@ export const incompleteNotice = ({ children }: Epics["incomplete"]) =>
         children === 1 ? "1 issue; it shows" : `${children} issues; they show`
       } as unavailable. Refresh to try again.`
 
-const DAY_MS = 24 * 60 * 60 * 1000
-
-/** Which closed epics the page lists, as a sentence, by the window `data` names, at `now`. */
-const listedEpics = (data: Epics, now: number) => {
-  const days = Math.max(1, Math.round((now - Date.parse(data.closedSince)) / DAY_MS))
-  return `The page lists open epics and those closed in the last ${days === 1 ? "day" : `${days} days`}.`
-}
+/** Which closed epics the page lists, as a sentence, by the Done window's length `data` names. */
+const listedEpics = ({ closedDays: days }: Epics) =>
+  `The page lists open epics and those closed in the last ${days === 1 ? "day" : `${days} days`}.`
 
 /** The epic an issue is in, and that epic as the page lists it, when it lists it. */
 export type PreviewEpic = {
@@ -237,14 +233,14 @@ export const findEpicPreview = (data: Epics, ref: string): EpicPreview | undefin
 }
 
 /**
- * The notice that closes a preview of `ref`, which these epics do not list, at `now`: which epics
- * the page lists, and that it may be an issue Tabulo could not read; null while a repository
- * failed to load, as the next read may list it. The answer cannot say whether the issue is in an
- * epic the page does not list, or whether the member can read it, so the notice says neither.
+ * The notice that closes a preview of `ref`, which these epics do not list: which epics the page
+ * lists, and that it may be an issue Tabulo could not read; null while a repository failed to
+ * load, as the next read may list it. The answer cannot say whether the issue is in an epic the
+ * page does not list, or whether the member can read it, so the notice says neither.
  */
-export const epicPreviewMiss = (data: Epics, ref: string, now: number): MissNotice | null => {
+export const epicPreviewMiss = (data: Epics, ref: string): MissNotice | null => {
   if (data.failedRepos.length > 0) return null
-  const lists = listedEpics(data, now)
+  const lists = listedEpics(data)
   return {
     title: `${ref} is not among these epics`,
     detail:
