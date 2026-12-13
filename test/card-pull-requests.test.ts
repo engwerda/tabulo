@@ -249,6 +249,26 @@ describe("GET /api/board/issue-pulls", () => {
     expect(body.complete).toBe(false)
   })
 
+  it("reads past a timeline page that Forgejo shortened by dropping an unreadable reference", async () => {
+    const unreadable = pull("hidden", 42, "open")
+    const late = pull("api", 2, "open")
+    const { body, forgejo } = await pullsOf(
+      cardOrgs(
+        [LABELLED, LABELLED, LABELLED, reference(unreadable), reference(late, "closes")],
+        [late],
+        { hidden: [unreadable] },
+      ),
+      { maxPageSize: 2 },
+    )
+
+    expect(summary(body)).toEqual(["acme/api#2 open closes"])
+    expect(body.complete).toBe(true)
+    expect(
+      forgejo.requests.filter(({ path }) => path === "/api/v1/repos/acme/api/issues/1/timeline"),
+      "pages 1 to 3, where page 2 is short, and the empty page 4",
+    ).toHaveLength(4)
+  })
+
   it.each([
     ["no number", 400, "/api/board/issue-pulls?org=acme&repo=api"],
     ["number zero", 400, "/api/board/issue-pulls?org=acme&repo=api&number=0"],
