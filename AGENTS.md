@@ -368,8 +368,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `panelCard` in `board-view.ts` keeps the panel on that issue. Saving marks, focus, and notices
   follow a card by `cardMountKey` (`writtenCard`, `aboutCard`).
 - `src/client/dashboard-preview.ts` owns the dashboard's side of the preview: `findPreview` finds
-  what `?item=` names in the loaded sections, of that repository id when the entry has one,
-  `notificationRef` decides which notifications open a preview, `notificationState` says
+  what `?item=` names in the loaded sections, of that repository id when the entry has one, and
+  its item and notification by that issue's repository id and number, `notificationRef` decides which notifications open a preview, `notificationState` says
   whether Mark read applies, and `homeSections` which section shows an item in full, by its
   repository's id and number. `findEpicPreview`,
   `epicPreviewMiss`, and `epicPreviewHome` in `src/client/epics/epics-view.ts` are the Epics

@@ -170,6 +170,24 @@ describe("findPreview", () => {
     expect(findPreview(data, "acme/web#9")?.notification).toBeNull()
   })
 
+  it("attaches the item and notification of the issue a section lists under its repository's other name", () => {
+    // The assigned section was read before web was renamed site, the notifications after.
+    const before = item("acme/web", 9)
+    const after = {
+      ...notification(56, "Issue", "acme/site", "https://forgejo.example/acme/site/issues/9"),
+      repoId: before.repoId,
+    }
+    const data = dashboard({ assigned: loaded([before]), notifications: loaded([after]) })
+
+    const fromItem = findPreview(data, "acme/web#9", before.repoId)
+    expect(fromItem?.item).toBe(before)
+    expect(fromItem?.notification).toBe(after)
+    const fromNotification = findPreview(data, "acme/site#9", before.repoId)
+    expect(fromNotification?.issue).toMatchObject({ key: "acme/site#9", repoId: before.repoId })
+    expect(fromNotification?.item).toBe(before)
+    expect(fromNotification?.notification).toBe(after)
+  })
+
   it("attaches the unread notification about the same issue", () => {
     const pull = item("acme/api", 42, { kind: "pull" })
     const other = notification(54, "Pull", "acme/api", "https://forgejo.example/acme/api/pulls/41")

@@ -76,28 +76,28 @@ export const notificationRef = (notification: NotificationItem) =>
 /**
  * The preview of `ref` from the loaded sections, matching without regard to case as Forgejo's
  * names do; undefined when no loaded section lists it. Sections read apart may list issues of two
- * repositories under one name, after another repository took the name, so a preview opened from a
- * row of the repository `repoId` shows that one, and its item and notification are of one
- * repository.
+ * repositories under one name, after another repository took the name, and one issue under two
+ * names, after its repository was renamed. So a preview opened from a row of the repository
+ * `repoId` shows that one, and its item and notification are those of the same repository id and
+ * number, whatever name each section lists it under.
  */
 export const findPreview = (data: Dashboard, ref: string, repoId?: number): Preview | undefined => {
   const wanted = ref.toLowerCase()
   const ofRepo = (candidate: number) => repoId === undefined || candidate === repoId
-  const item = ITEM_SECTIONS.flatMap((key) => {
+  const items = ITEM_SECTIONS.flatMap((key) => {
     const section = data[key]
     return section._tag === "Loaded" ? section.items : []
-  }).find((candidate) => itemRef(candidate).toLowerCase() === wanted && ofRepo(candidate.repoId))
-  const notifications = data.notifications._tag === "Loaded" ? data.notifications.items : []
-  const about =
-    notifications
-      .map(notificationTarget)
-      .find(
-        (target) =>
-          target?.ref.toLowerCase() === wanted &&
-          ofRepo(target.notification.repoId) &&
-          (item === undefined || target.notification.repoId === item.repoId),
-      ) ?? null
+  })
+  const targets = (data.notifications._tag === "Loaded" ? data.notifications.items : []).flatMap(
+    (notification) => notificationTarget(notification) ?? [],
+  )
+  const item = items.find(
+    (candidate) => itemRef(candidate).toLowerCase() === wanted && ofRepo(candidate.repoId),
+  )
   if (item !== undefined) {
+    const about = targets.find(
+      ({ notification, number }) => notification.repoId === item.repoId && number === item.number,
+    )
     return {
       ref: itemRef(item),
       issue: panelIssue(item.repo, item.repoId, item.number, {
@@ -110,17 +110,24 @@ export const findPreview = (data: Dashboard, ref: string, repoId?: number): Prev
       notification: about?.notification ?? null,
     }
   }
-  if (about === null) return undefined
+  const about = targets.find(
+    (target) => target.ref.toLowerCase() === wanted && ofRepo(target.notification.repoId),
+  )
+  if (about === undefined) return undefined
+  const { notification, number } = about
   return {
     ref: about.ref,
-    issue: panelIssue(about.notification.repo, about.notification.repoId, about.number, {
+    issue: panelIssue(notification.repo, notification.repoId, number, {
       kind: about.kind,
-      title: about.notification.title,
-      url: about.notification.url,
+      title: notification.title,
+      url: notification.url,
       closed: false,
     }),
-    item: null,
-    notification: about.notification,
+    item:
+      items.find(
+        (candidate) => candidate.repoId === notification.repoId && candidate.number === number,
+      ) ?? null,
+    notification,
   }
 }
 

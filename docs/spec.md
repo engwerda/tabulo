@@ -143,8 +143,9 @@ commit or a repository, or whose address has no issue or pull request number, li
 only. The address names the preview as `item=<owner>/<repo>#<number>`, percent-encoded, so Back
 closes it and a reload keeps it. The sections are read apart, so after another repository took a
 repository's name they may list issues of both under one name. The history entry a click adds keeps
-the Forgejo id of the row's repository, so the preview shows that row's issue, and offers Mark read
-only for a notification of that repository; a row of another repository under the same name, clicked
+the Forgejo id of the row's repository, so the preview shows that row's issue. Its item and Mark
+read are those of the same repository id and number, whatever name a section lists them under, as
+before and after a rename; a row of another repository under the same name, clicked
 while the preview is open, switches it to that row's issue. An address opened without that entry, in a new tab or
 from a link, previews the first issue the sections list under the name, and keeps that issue's
 repository while it stays open. An address that the dashboard does not list once a read since the
