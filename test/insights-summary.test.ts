@@ -6,9 +6,18 @@ import {
   labelStride,
   niceTicks,
 } from "../src/client/charts/scale.ts"
-import { formatWindowStart, insightsSummary, priorLabel } from "../src/client/insights/summary.ts"
+import {
+  attentionPage,
+  formatWindowStart,
+  insightsSummary,
+  priorLabel,
+} from "../src/client/insights/summary.ts"
+import type { ForgejoPage } from "../src/client/issue/preview.ts"
 import type { Insights } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
+
+/** Every page keeps its Forgejo address, as when nothing says another repository took its name. */
+const linked = (page: ForgejoPage) => page.url
 
 const insights: Insights = {
   org: "acme",
@@ -92,7 +101,7 @@ const insights: Insights = {
 
 describe("insightsSummary", () => {
   it("summarizes the headline numbers, attention, and health, riskiest first", () => {
-    expect(insightsSummary(insights, "Acme Corporation")).toBe(`# Acme Corporation insights
+    expect(insightsSummary(insights, "Acme Corporation", linked)).toBe(`# Acme Corporation insights
 
 2 repositories, last 30 days in whole weeks (Oct 5 to Nov 7, 2026, Europe/Amsterdam).
 
@@ -120,9 +129,45 @@ Not included, because they failed to load: old.
   })
 })
 
+describe("an attention item's Forgejo page", () => {
+  const idle = {
+    kind: "stale_issue",
+    repo: "web",
+    repoId: testRepoId("web"),
+    title: "Fix the login",
+    url: "https://forgejo.example/acme/web/issues/9",
+    detail: "#9, assigned to @ada",
+    ageDays: 21,
+  } as const
+
+  it("is of the organization's repository, by the number its address names, if any", () => {
+    expect(attentionPage("acme", idle)).toEqual({
+      owner: "acme",
+      repo: "web",
+      repoId: testRepoId("web"),
+      number: 9,
+      url: "https://forgejo.example/acme/web/issues/9",
+    })
+    expect(attentionPage("acme", insights.attention[0] ?? idle).number).toBeNull()
+  })
+
+  it("is linked in the summary only by the address it has", () => {
+    const summary = insightsSummary(
+      { ...insights, attention: [...insights.attention, idle] },
+      "acme",
+      (page) => (page.repo === "web" && page.number === 9 ? null : page.url),
+    )
+
+    expect(summary).toContain(
+      "- CI failing in api: [ci on main](https://forgejo.example/acme/api/actions/runs/9), The latest run failed (1d)",
+    )
+    expect(summary).toContain("- Idle issue in web: Fix the login, #9, assigned to @ada (21d)")
+  })
+})
+
 describe("insightsSummary for one person", () => {
   it("says whose issues and pull requests the numbers count, and that CI is left out", () => {
-    const lines = insightsSummary({ ...insights, user: "ada" }, "acme").split("\n")
+    const lines = insightsSummary({ ...insights, user: "ada" }, "acme", linked).split("\n")
 
     expect(lines.slice(2, 6)).toEqual([
       "2 repositories, last 30 days in whole weeks (Oct 5 to Nov 7, 2026, Europe/Amsterdam).",
@@ -130,7 +175,7 @@ describe("insightsSummary for one person", () => {
       "The numbers count the issues and pull requests that @ada opened or is assigned to, and leave CI out. Repository health covers everyone's work.",
       "",
     ])
-    expect(insightsSummary(insights, "acme")).not.toContain("@ada")
+    expect(insightsSummary(insights, "acme", linked)).not.toContain("@ada")
   })
 })
 
@@ -139,6 +184,7 @@ describe("insightsSummary across a new year", () => {
     const summary = insightsSummary(
       { ...insights, days: 365, window: { start: "2025-11-03", end: "2026-11-08" } },
       "acme",
+      linked,
     )
 
     expect(summary).toContain("(Nov 3, 2025 to Nov 8, 2026, Europe/Amsterdam)")
@@ -174,7 +220,7 @@ const lastWeek: Insights = {
 
 describe("insightsSummary in hours and days", () => {
   it("counts in whole hours since the first hour of the last 24", () => {
-    const summary = insightsSummary(lastDay, "acme")
+    const summary = insightsSummary(lastDay, "acme", linked)
 
     expect(summary).toContain(
       "2 repositories, last 24 hours in whole hours (Nov 6 to Nov 7, 2026, Europe/Amsterdam).",
@@ -183,7 +229,7 @@ describe("insightsSummary in hours and days", () => {
   })
 
   it("counts in whole days since the first of the last 7", () => {
-    const summary = insightsSummary(lastWeek, "acme")
+    const summary = insightsSummary(lastWeek, "acme", linked)
 
     expect(summary).toContain(
       "2 repositories, last 7 days in whole days (Oct 31 to Nov 7, 2026, Europe/Amsterdam).",
@@ -220,6 +266,7 @@ describe("insightsSummary with listings read in part", () => {
         ],
       },
       "acme",
+      linked,
     )
 
     expect(summary.trimEnd().split("\n").at(-1)).toBe(

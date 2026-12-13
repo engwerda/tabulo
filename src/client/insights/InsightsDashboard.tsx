@@ -297,7 +297,7 @@ const Attention = ({
     description={`${insights.attention.length} ${insights.attention.length === 1 ? "item" : "items"}: failing CI, overdue milestones, idle work`}
     className={className}
   >
-    <AttentionList items={insights.attention} boardHref={boardHref} />
+    <AttentionList org={insights.org} items={insights.attention} boardHref={boardHref} />
   </ChartCard>
 )
 
