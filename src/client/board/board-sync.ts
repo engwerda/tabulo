@@ -206,11 +206,20 @@ export const holdForDrag = (queryClient: QueryClient, org: string, queryKey: Que
 }
 
 /**
+ * Whether a drag holds the view `queryKey` still (`holdForDrag`), so a refresh the member asks for
+ * meanwhile reads nothing: the drag's end reads it then.
+ */
+export const dragHolds = (queryClient: QueryClient, queryKey: QueryKey) =>
+  heldByDrag(queryClient, hashKey(queryKey))
+
+/**
  * The Plan page's refresh (R): reads the board's plan and its history again, each one the page has
- * read already only while no write of the organization is pending, whose end reads them again.
+ * read already only while no write of the organization is pending, whose end reads them again, and
+ * none a drag holds still (`dragHolds`).
  */
 export const refreshPlanPage = (queryClient: QueryClient, org: string, board: string) => {
   for (const queryKey of [planQueryKey(org, board), historyQueryKey(org, board)]) {
+    if (dragHolds(queryClient, queryKey)) continue
     if (queryClient.getQueryData(queryKey) === undefined || !writingBoards(queryClient, org)) {
       void queryClient.refetchQueries({ queryKey, exact: true })
     }

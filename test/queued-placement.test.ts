@@ -2,8 +2,9 @@ import { env } from "cloudflare:workers"
 import { onlineManager } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed, Unauthenticated } from "../src/client/api.ts"
-import { holdForDrag } from "../src/client/board/board-sync.ts"
+import { dragHolds, holdForDrag, refreshPlanPage } from "../src/client/board/board-sync.ts"
 import {
+  boardQueryKey,
   columnCards,
   isAnswered,
   type ShownBoard,
@@ -3244,6 +3245,44 @@ describe("two reads of one view on their way together", () => {
       code: "board_not_found",
     })
     client.close(onX)
+  })
+
+  it("reads the plan a drag holds as the drag ends, though the member refreshed the page meanwhile", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.landAll()
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+
+    refreshPlanPage(client.queryClient, "acme", "default")
+
+    expect(client.reading()).not.toContainEqual(plan)
+    end()
+    await Promise.resolve()
+    expect(client.reading()).toContainEqual(plan)
+    await client.landAll()
+    expect(titleOf(client, 1)).toBe("Renamed")
+    client.close(plan)
+  })
+
+  it("tells the board's refresh that a drag holds the board, whose end reads it", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const board = { kind: "board", board: "default" } as const
+    const boardKey = boardQueryKey("acme", "default")
+    await client.open(board)
+    await client.land(board)
+    expect(dragHolds(client.queryClient, boardKey)).toBe(false)
+    const end = holdForDrag(client.queryClient, "acme", boardKey)
+
+    expect(dragHolds(client.queryClient, boardKey)).toBe(true)
+
+    end()
+    await Promise.resolve()
+    expect(client.reading()).toEqual([board])
+    await client.land(board)
+    client.close(board)
   })
 
   it("reads a view a drag owed a read at the end of a later write that stopped that read, though no page shows it by then", async () => {

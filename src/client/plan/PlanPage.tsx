@@ -204,6 +204,16 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const dismissOffline = useRef<(() => void) | null>(null)
   // What the end of the member's drag does (`holdForDrag`).
   const dragEnd = useRef<(() => void) | null>(null)
+  // A drag the page does not see end, as a keyboard drag the member leaves with the mouse, ends
+  // with the page or its board.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the board the drag held
+  useEffect(
+    () => () => {
+      dragEnd.current?.()
+      dragEnd.current = null
+    },
+    [org, boardId],
+  )
   const offlineNotice = (detail: string) => {
     dismissOffline.current?.()
     dismissOffline.current = toast({ tone: "info", title: "You are offline", detail })
