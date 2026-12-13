@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type UseQueryResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import DOMPurify from "dompurify"
 import {
   type KeyboardEvent,
@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import type { AddCommentRequest, CardPullRequest } from "../../shared/api.ts"
+import type { AddCommentRequest, CardPullRequest, CardPullRequests } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { addComment, fetchCardDetail, fetchCardPullRequests } from "../api.ts"
 import { boardWriteKey } from "../board/board-view.ts"
@@ -20,7 +20,12 @@ import { ExternalIcon, IssueClosedIcon, LinkIcon, XIcon } from "../ui/icons.tsx"
 import { buttonClass, Kbd } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
 import { copyIssueLink } from "./copy-link.ts"
-import { issueQueryKey, type PanelIssue, storeDetailComment } from "./panel-issue.ts"
+import {
+  issueQueryKey,
+  type PanelIssue,
+  readAsReplaced,
+  storeDetailComment,
+} from "./panel-issue.ts"
 
 /**
  * The board and the dashboard read the same issue under the same key; Forgejo ignores case. The
@@ -363,20 +368,20 @@ const pullRepo = (
 }
 
 /**
- * The pull requests that reference the issue: only when there is one, when the read failed, or
- * when Forgejo may list more. Nothing shows while loading, so an issue without pull requests
- * never flashes an empty section.
+ * The pull requests that reference the issue, as `pulls` read them: only when there is one, when
+ * the read failed, or when Forgejo may list more. Nothing shows while loading, so an issue without
+ * pull requests never flashes an empty section. `url` is the issue's Forgejo address, null when
+ * another repository took its name, and then no pull request links to Forgejo either.
  */
-/**
- * `url` is the issue's Forgejo address, null when another repository took its name, and then no
- * pull request links to Forgejo either.
- */
-const PullRequestList = ({ issue, url }: { issue: PanelIssue; url: string | null }) => {
-  const pulls = useQuery({
-    queryKey: issueQueryKey("issue-pulls", issue),
-    queryFn: () => fetchCardPullRequests(issue),
-    staleTime: 30_000,
-  })
+const PullRequestList = ({
+  issue,
+  pulls,
+  url,
+}: {
+  issue: PanelIssue
+  pulls: UseQueryResult<CardPullRequests>
+  url: string | null
+}) => {
   const data = pulls.data
   if (data === undefined && !pulls.isError) return null
   if (data !== undefined && data.pullRequests.length === 0 && data.complete) return null
@@ -506,7 +511,8 @@ type IssuePanelProps = {
   readonly onClose: () => void
   /**
    * Another repository now has the name `issue` was read under, so its Forgejo address opens that
-   * repository's issue: the panel links nothing to Forgejo and says why.
+   * repository's issue: the panel links nothing to Forgejo and says why, as it does once its own
+   * read answers so (`readAsReplaced`).
    */
   readonly nameTaken?: boolean
 }
@@ -529,7 +535,15 @@ export const IssuePanel = ({
   nameTaken = false,
 }: IssuePanelProps) => {
   const toast = useToast()
-  const url = nameTaken ? null : issue.url
+  // An issue's pull requests are read with it, so a refusal of either hides the links at once.
+  const pulls = useQuery({
+    queryKey: issueQueryKey("issue-pulls", issue),
+    queryFn: () => fetchCardPullRequests(issue),
+    staleTime: 30_000,
+    enabled: issue.kind === "issue",
+  })
+  const queryClient = useQueryClient()
+  const url = nameTaken || readAsReplaced(queryClient, issue) ? null : issue.url
   const detail = useQuery({
     queryKey: issueQueryKey("issue-detail", issue),
     queryFn: () => fetchCardDetail(issue),
@@ -651,7 +665,7 @@ export const IssuePanel = ({
                 </a>
               )
             ) : (
-              <PullRequestList issue={issue} url={url} />
+              <PullRequestList issue={issue} pulls={pulls} url={url} />
             )}
 
             {detail.data === undefined && detail.isError ? (

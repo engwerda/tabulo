@@ -1,5 +1,6 @@
 import type { Query, QueryClient } from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
+import { RequestFailed } from "../api.ts"
 
 /** What the issue panel needs to know about the issue or pull request it shows. */
 export type PanelIssue = {
@@ -39,8 +40,22 @@ export const panelIssue = (
  * The key of a panel's read of `issue`: its repository's id and name, so the server refuses another
  * repository's issue under the name, and its number.
  */
-export const issueQueryKey = (what: "issue-detail" | "issue-pulls", issue: PanelIssue) =>
+export const issueQueryKey = (what: "issue-detail" | "issue-pulls", issue: QueriedIssue) =>
   [what, issue.repoId, issue.owner.toLowerCase(), issue.repo.toLowerCase(), issue.number] as const
+
+/** What a panel's reads name of the issue (`issueQueryKey`). */
+type QueriedIssue = Pick<PanelIssue, "owner" | "repo" | "repoId" | "number">
+
+/**
+ * Whether a panel's last read of `issue`, of its detail or its pull requests, answered that another
+ * repository's issue now has its name (409 `issue_replaced`), as once its repository was renamed
+ * and another took the name. Its Forgejo address, by that name, then opens the other issue.
+ */
+export const readAsReplaced = (queryClient: QueryClient, issue: QueriedIssue) =>
+  (["issue-detail", "issue-pulls"] as const).some((what) => {
+    const error = queryClient.getQueryState(issueQueryKey(what, issue))?.error
+    return error instanceof RequestFailed && error.code === "issue_replaced"
+  })
 
 /**
  * Adds the comment the member made on `issue` to every cached detail of the issue, by its

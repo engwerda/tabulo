@@ -25,6 +25,7 @@ import {
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
+import { readAsReplaced } from "../issue/panel-issue.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
 import { PlanProperties } from "../plan/PlanProperties.tsx"
@@ -902,7 +903,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     } else if (selectedCard !== undefined && (key === "j" || key === "J")) step(1)
     else if (selectedCard !== undefined && (key === "k" || key === "K")) step(-1)
     else if (selectedCard !== undefined && (key === "o" || key === "O")) {
-      window.open(selectedCard.url, "_blank", "noreferrer")
+      // Not once the panel's read answered that another repository took the card's name.
+      const { repo, repoId, number } = selectedCard
+      if (!readAsReplaced(queryClient, { owner: org, repo, repoId, number })) {
+        window.open(selectedCard.url, "_blank", "noreferrer")
+      }
     } else if (
       selectedCard !== undefined &&
       (key === "a" || key === "A") &&

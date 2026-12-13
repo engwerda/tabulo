@@ -370,7 +370,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   place in the plan, Add to backlog, `PlanProperties`, read-only properties, and Open on board. All
   four share the `issue-detail` and `issue-pulls` queries (`issueQueryKey`), which name the issue's
   repository id (`IssueRef` in `src/client/api.ts`) so the server refuses another repository's issue
-  under the name, and the comment draft, kept by the issue's repository id and number
+  under the name, and once either refused so (`readAsReplaced`), the panel and `O` link nothing to
+  Forgejo; and the comment draft, kept by the issue's repository id and number
   (`commentDraftKey`). A saved comment shows on every detail read of the issue, whatever name it was
   read under, a read of one on its way going again after it (`storeDetailComment`), and empties every box of the issue that still shows its text
   (`clearSentDraft`, `onDraftSent`).

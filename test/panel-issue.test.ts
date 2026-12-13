@@ -1,6 +1,12 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
-import { issueQueryKey, panelIssue, storeDetailComment } from "../src/client/issue/panel-issue.ts"
+import { RequestFailed } from "../src/client/api.ts"
+import {
+  issueQueryKey,
+  panelIssue,
+  readAsReplaced,
+  storeDetailComment,
+} from "../src/client/issue/panel-issue.ts"
 import type { CardComment, CardDetail } from "../src/shared/api.ts"
 
 const issue = (fullName: string, repoId: number, number: number) =>
@@ -89,4 +95,43 @@ describe("a comment the member made, in the cached details", () => {
       expect(reads).toBe(2)
     },
   )
+})
+
+describe("readAsReplaced", () => {
+  const web = issue("acme/web", 12, 9)
+  const answer = (queryClient: QueryClient, what: "issue-detail" | "issue-pulls", error?: Error) =>
+    queryClient
+      .fetchQuery({
+        queryKey: issueQueryKey(what, web),
+        queryFn: () =>
+          error === undefined ? Promise.resolve(detail(web.key, [])) : Promise.reject(error),
+        retry: false,
+      })
+      .catch(() => undefined)
+  const replaced = () =>
+    new RequestFailed("Another repository's issue has this name", 409, "issue_replaced")
+
+  it.each(["issue-detail", "issue-pulls"] as const)(
+    "says another repository took the name once the %s read answers so",
+    async (what) => {
+      const queryClient = new QueryClient()
+      expect(readAsReplaced(queryClient, web)).toBe(false)
+
+      await answer(queryClient, what, replaced())
+
+      expect(readAsReplaced(queryClient, web)).toBe(true)
+      expect(readAsReplaced(queryClient, issue("acme/web", 13, 9))).toBe(false)
+    },
+  )
+
+  it("says nothing of another refusal, or once a read of the issue succeeds again", async () => {
+    const queryClient = new QueryClient()
+    await answer(queryClient, "issue-detail", new RequestFailed("Not found", 404, "not_found"))
+    expect(readAsReplaced(queryClient, web)).toBe(false)
+
+    await answer(queryClient, "issue-detail", replaced())
+    await answer(queryClient, "issue-detail")
+
+    expect(readAsReplaced(queryClient, web)).toBe(false)
+  })
 })

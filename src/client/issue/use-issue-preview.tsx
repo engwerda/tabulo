@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query"
 import { type MouseEvent, type ReactNode, Suspense, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "wouter"
 import { useHistoryState } from "wouter/use-browser-location"
@@ -5,7 +6,7 @@ import { isMac } from "../palette/keys.tsx"
 import { type ShortcutSection, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { isTypingTarget } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
-import type { PanelIssue } from "./panel-issue.ts"
+import { type PanelIssue, readAsReplaced } from "./panel-issue.ts"
 import {
   closeMove,
   focusAfterPreview,
@@ -163,6 +164,7 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   shortcuts: pageKeys = NO_SHORTCUTS,
 }: PreviewSource<P>) => {
   const toast = useToast()
+  const queryClient = useQueryClient()
   const [params, setParams] = useSearchParams()
   const ref = params.get(PREVIEW_PARAM)
   const setRef = (value: string | null, options: { replace: boolean; state?: unknown }) =>
@@ -255,7 +257,9 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
     )
     if (action === null) return
     if (action === "close") close()
-    else if (!taken) window.open(shown.issue.url, "_blank", "noreferrer")
+    else if (!taken && !readAsReplaced(queryClient, shown.issue)) {
+      window.open(shown.issue.url, "_blank", "noreferrer")
+    }
     event.preventDefault()
   }
   useEffect(() => {

@@ -172,7 +172,8 @@ on that issue when another repository takes the name, and a preview whose issue 
 longer lists keeps showing it. When the page lists another repository's issue under the name of
 the issue a preview shows, in any of its sections, that issue's Forgejo address may open the other
 one, so the preview links neither it nor its pull requests to Forgejo, `O` does nothing, and the
-preview says why. While a preview is open, `O` opens the issue in Forgejo and
+preview says why. Every issue panel, the board's included, does the same once its read of the
+issue's description or pull requests answers 409 `issue_replaced`. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.
 
 | Endpoint | Result |
