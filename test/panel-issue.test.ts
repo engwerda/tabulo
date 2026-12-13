@@ -308,6 +308,36 @@ describe("an issue's Forgejo address", () => {
     expect(forgejoUrl(queryClient, web)).toBeNull()
   })
 
+  it("stays the repository's through a comment stored on a read that answered another repository's issue", async () => {
+    const queryClient = sessionClient()
+    const tenth = issue("acme/web", 12, 10)
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-detail", web, () =>
+          Promise.reject(
+            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+    // The name moved back: a read of issue 10 under it answers the repository's issue.
+    await queryClient.fetchQuery({
+      ...panelQuery(queryClient, "issue-detail", tenth, () =>
+        Promise.resolve(detail(tenth.key, [])),
+      ),
+      staleTime: 0,
+    })
+    expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
+
+    // The member's comment on issue 9 goes on its detail, which still answers `Replaced`.
+    await storeDetailComment(queryClient, web, comment(4))
+
+    expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
+    expect(forgejoUrl(queryClient, tenth)).toBe("https://forgejo.example/acme/web/issues/10")
+    expect(forgejoUrl(queryClient, web)).toBeNull()
+  })
+
   it("is none while the page lists another repository's issue under the name, whatever the case", () => {
     const queryClient = sessionClient()
     const taken = takenAmong([

@@ -141,13 +141,15 @@ const takenNameKey = (fullName: string, repoId: number) => `${repoId}:${fullName
  * Keeps for the session each panel read's `Replaced` answer, also once the cache lets the read go,
  * until a read of it answers the issue; a refusal or a failure leaves it. Keeps too the name and
  * id of the repository each such read named, until a panel read of any issue under that name and
- * id answers it, which says the name is the repository's again; a comment stored on a read is no
- * read.
+ * id answers it, which says the name is the repository's again. An answer the cache is given
+ * rather than read (`manual`), as a comment stored on a read (`storeDetailComment`), which writes
+ * back a `Replaced` answer unchanged, is no read: it neither keeps nor clears either.
  */
 export const keepReplacedReads = (queryClient: QueryClient) => {
   replacedReads.set(queryClient, NOTHING_REPLACED)
   return queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return
+    if (event.action.manual === true) return
     const [what, repoId, owner, repo] = event.query.queryKey
     if (what !== "issue-detail" && what !== "issue-pulls") return
     const kept = replacedReadsOf(queryClient)
@@ -163,8 +165,7 @@ export const keepReplacedReads = (queryClient: QueryClient) => {
     }
     if (typeof repoId === "number" && typeof owner === "string" && typeof repo === "string") {
       const name = takenNameKey(`${owner}/${repo}`, repoId)
-      const answered = !replaced && event.action.manual !== true
-      if (replaced ? !names.has(name) : answered && names.has(name)) {
+      if (replaced ? !names.has(name) : names.has(name)) {
         const next = new Set(names)
         if (replaced) next.add(name)
         else next.delete(name)

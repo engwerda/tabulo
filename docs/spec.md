@@ -82,7 +82,9 @@ browser; a tab whose session changes to another user reloads.
   issue panel's read of any issue of the repository under that name answered 409 `issue_replaced`,
   since the server answers so when its read of the repository by that name answers another one:
   this holds for the session, for the issue read until a read answers it, and for the name until a
-  panel's read of any issue of the repository under it answers that issue. It knows so too while it
+  panel's read of any issue of the repository under it answers that issue. A comment saved on an
+  issue whose read answered so is no read: it neither tells the page the name was taken nor that
+  it is the repository's again. It knows so too while it
   lists another repository's issue, of any number, under the name: the board as read now, the dashboard's sections, the plan with other boards' sprints, the
   Epics page's issues, or the command palette's cards, work, and search results; the palette also
   while the organization's repository listing names another repository by it (`repoId`). It then

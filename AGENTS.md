@@ -407,7 +407,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   issue's, a pull request's, or another page's repository by name: the address, or null once a
   panel's read of any issue of the repository under that name answered `Replaced`, which
   `keepReplacedReads` keeps by the name and repository id until a panel read under them answers an
-  issue (`nameReplaced`), or a read of this issue did (`readAsReplaced`), or the page's `NameTaken`
+  issue (`nameReplaced`; an answer the cache is given, `manual`, as a stored comment's, neither
+  keeps nor clears it), or a read of this issue did (`readAsReplaced`), or the page's `NameTaken`
   lists another repository's issue under the name. Components ask through `useForgejoLinks(taken)` in
   `src/client/issue/use-forgejo-links.ts`, which subscribes to `replacedReadsOf`, so the page
   renders again when a panel answers and the function is a new one, which a memo follows. Every
