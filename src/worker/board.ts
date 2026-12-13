@@ -1,4 +1,4 @@
-import { Clock, Context, Effect } from "effect"
+import { Clock, Context, Effect, Exit } from "effect"
 import type {
   AddCommentRequest,
   AddCommentResult,
@@ -974,11 +974,17 @@ export const cardDetail = (token: AccessToken, query: CardQuery) =>
     const key = cardKey(query.repo.owner, query.repo.name, query.number)
     // Forgejo reads an issue by its repository's name, which another repository may have taken
     // since the member saw the issue. The issue is read after its comments, so its repository's id
-    // tells that both are of `repoId`, unless the name moved away and back between the two.
-    const comments = yield* forgejo.issueComments(token, query.repo, query.number)
-    const issue = yield* forgejo.issueBody(token, query.repo, query.number)
-    if (issue.repository.id !== query.repoId) return yield* new IssueReplaced({ issue: key })
-    const body = issue.body
+    // tells that both are of `repoId`, unless the name moved away and back between the two. When
+    // the issue read fails, as when the repository that took the name has no such issue, the
+    // repository's own read tells. The reads' failures wait for that answer.
+    const commentsRead = yield* Effect.exit(forgejo.issueComments(token, query.repo, query.number))
+    const issueRead = yield* Effect.exit(forgejo.issueBody(token, query.repo, query.number))
+    const repoId = Exit.isSuccess(issueRead)
+      ? issueRead.value.repository.id
+      : (yield* forgejo.repo(token, query.repo)).id
+    if (repoId !== query.repoId) return yield* new IssueReplaced({ issue: key })
+    const comments = yield* commentsRead
+    const body = (yield* issueRead).body
     const latest = comments.slice(-MAX_DETAIL_COMMENTS)
     const [bodyHtml, cardComments] = yield* Effect.all(
       [
@@ -1059,10 +1065,14 @@ export const cardPullRequests = (token: AccessToken, query: CardQuery, budget: P
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
     const key = cardKey(query.repo.owner, query.repo.name, query.number)
-    const references = yield* forgejo.referencingPulls(token, query.repo, query.number, budget)
+    // The timeline's failure, as when the repository that took the name has no such issue, waits
+    // for the repository's id.
+    const referencesRead = yield* Effect.exit(
+      forgejo.referencingPulls(token, query.repo, query.number, budget),
+    )
     const repo = yield* forgejo.repo(token, query.repo)
     if (repo.id !== query.repoId) return yield* new IssueReplaced({ issue: key })
-    return toCardPullRequests(key, references)
+    return toCardPullRequests(key, yield* referencesRead)
   })
 
 /**

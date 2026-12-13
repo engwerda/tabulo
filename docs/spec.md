@@ -675,7 +675,9 @@ repository the member saw the issue in, and answer 400 without it. Forgejo reads
 repository's name, so each reads the issue's id after the rest: `issue` reads the comments, then
 the issue, and `issue-pulls` reads the timeline, then the repository. Each answers 409 with the code
 `issue_replaced` when that read answers another repository id than `repoId`, since another
-repository took the name and the number names another issue. Only a name that moved away and back
+repository took the name and the number names another issue, which that repository may not have:
+when the issue read fails, `issue` reads the repository for its id, and a failed read answers only
+once the id is `repoId`. Only a name that moved away and back
 between the two reads goes unseen.
 
 `GET /api/board/issue` reads the issue's description and its comments and has Forgejo render
@@ -708,8 +710,8 @@ see. Each entry of `pullRequests` is `{ key, repo, number, title, url, state, re
 - Open pull requests come first, then drafts, merged, and closed ones, each by repository
   and number.
 
-Tabulo reads at most 20 timeline pages (1,000 events), so with one token refresh a request makes at
-most 42 Forgejo requests. `complete` is false when Tabulo stops at the 20th page before the
+Tabulo reads at most 20 timeline pages (1,000 events) and then the repository, so with one token
+refresh a request makes at most 44 Forgejo requests. `complete` is false when Tabulo stops at the 20th page before the
 timeline's end, so Forgejo may list more pull requests. Forgejo drops references the user cannot
 read after it cuts a page, so a page made only of such references comes back empty and ends the
 read early, and `complete` does not say so. The panel

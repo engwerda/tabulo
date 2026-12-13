@@ -2296,6 +2296,22 @@ describe("GET /api/board/issue", () => {
     }
   })
 
+  it("answers 409, not 404, when the repository that took the name has no such issue", async () => {
+    const { forgejo, call, cookie } = await boardSession({
+      orgs: [acme([boardRepo("web", { issues: [boardIssue("web", 9)] }), boardRepo("next")])],
+    })
+    const web = forgejo.repoId("acme", "web")
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+
+    const response = await call(`/api/board/issue?org=acme&repo=web&repoId=${web}&number=9`, {
+      headers: { cookie },
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+  })
+
   it("answers an empty description without asking Forgejo to render it", async () => {
     const { forgejo, call, cookie } = await boardSession()
 
@@ -2408,18 +2424,24 @@ describe("GET /api/board/issue", () => {
     ["no repository id", "/api/board/issue?org=acme&repo=api&number=1", 400],
     ["repository id zero", "/api/board/issue?org=acme&repo=api&repoId=0&number=1", 400],
     ["number zero", `/api/board/issue?org=acme&repo=api&repoId=${testRepoId("api")}&number=0`, 400],
-    ["a path in the repository", `/api/board/issue?org=acme&repo=..&repoId=1&number=1`, 400],
-    [
-      "an issue Forgejo does not have",
-      `/api/board/issue?org=acme&repo=api&repoId=${testRepoId("api")}&number=99`,
-      404,
-    ],
-  ])("answers %s with HTTP %i", async (_, path, status) => {
+    ["a path in the repository", "/api/board/issue?org=acme&repo=..&repoId=1&number=1", 400],
+  ])("answers %s with HTTP 400", async (_, path, status) => {
     const { call, cookie } = await boardSession()
 
     const response = await call(path, { headers: { cookie } })
 
     expect(response.status).toBe(status)
+  })
+
+  it("answers 404 for an issue Forgejo does not have", async () => {
+    const { forgejo, call, cookie } = await boardSession()
+
+    const response = await call(
+      `/api/board/issue?org=acme&repo=api&repoId=${forgejo.repoId("acme", "api")}&number=99`,
+      { headers: { cookie } },
+    )
+
+    expect(response.status).toBe(404)
   })
 })
 

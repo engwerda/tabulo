@@ -303,6 +303,17 @@ describe("GET /api/board/issue-pulls", () => {
     }
   })
 
+  it("answers 409, not 404, when the repository that took the name has no such issue", async () => {
+    const { forgejo, call, cookie } = await session({ orgs: cardOrgs([], []) })
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "web", "api")
+
+    const response = await call(PULLS, { headers: { cookie } })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+  })
+
   it.each([
     ["no number", 400, `/api/board/issue-pulls?org=acme&repo=api&repoId=${testRepoId("api")}`],
     ["no repository id", 400, "/api/board/issue-pulls?org=acme&repo=api&number=1"],
