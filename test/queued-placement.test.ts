@@ -3346,6 +3346,42 @@ describe("two reads of one view on their way together", () => {
     client.close(plan)
   })
 
+  it("sends a drop of a drag from the lists a saved sprint deletion whose answer leaves the issue out may have left it in, though the drag held the plan from its read", async () => {
+    let unreadable = false
+    const { post, cookies, forgejo } = await session({
+      intercept: (method, path) =>
+        unreadable && method === "GET" && path === "/api/v1/repos/acme/api/issues/1"
+          ? new Response(JSON.stringify({ message: "Not found" }), { status: 404 })
+          : undefined,
+    })
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    await post("/api/plan/place", sprintPlacement("api", 1, a.id))
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.landAll()
+    const key = "acme/api#1"
+    client.changeSprint("default", a.id, "SprintDelete")
+    // The member starts a drag while the deletion is on its way, which Forgejo saves without
+    // answering the issue, so its answer leaves the issue out; the drag holds the plan from the read
+    // after it.
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    unreadable = true
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    unreadable = false
+    await client.landAll()
+
+    // The drag ends, and the page makes its drop, which puts the issue in Sprint B.
+    end()
+    client.place("default", { key, toSprint: b.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+    expect(listOf(await client.fetchPlan("default"), key)).toBe(b.id)
+    await client.landAll()
+    expect(client.queryClient.getMutationCache().getAll()).toEqual([])
+    client.close(plan)
+  })
+
   it("reads a view a drag owed a read at the end of a later write that stopped that read, though no page shows it by then", async () => {
     const { forgejo, cookies } = await session()
     const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)

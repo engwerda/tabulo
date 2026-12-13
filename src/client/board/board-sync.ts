@@ -977,8 +977,10 @@ export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), orgQueue(queryClient, org))
 
 /**
- * The member's writes of `org` that ended and may have been saved (`mayHaveSaved`), in the order
- * made: card writes, and deletions and closes of sprints, each after the card writes made before it.
+ * The member's writes of `org` that ended and that a view a drag held may not show, in the order
+ * made: card writes that may have been saved (`mayHaveSaved`), and deletions and closes of sprints
+ * that may have been saved or were, whose answer may leave an issue out (`endedAs`), each after the
+ * card writes made before it.
  */
 const unconfirmedWrites = (queryClient: QueryClient, org: string) => {
   const writes: Array<OrgWrite> = []
@@ -987,11 +989,16 @@ const unconfirmedWrites = (queryClient: QueryClient, org: string) => {
   for (const { options, state } of queryClient
     .getMutationCache()
     .findAll({ mutationKey: boardWriteKey(org) })) {
-    const { variables: write, error } = state
-    if (state.status !== "error" || error === null || !mayHaveSaved(error)) continue
-    if (isOrgWrite(write)) writes.push(write)
+    const { variables: write, status, error } = state
+    const unsure = status === "error" && error !== null && mayHaveSaved(error)
+    if (unsure && isOrgWrite(write)) writes.push(write)
     const key = options.mutationKey
-    if (key !== undefined && hashKey(key) === sprints && endsSprint(write as SprintWrite)) {
+    if (
+      (unsure || status === "success") &&
+      key !== undefined &&
+      hashKey(key) === sprints &&
+      endsSprint(write as SprintWrite)
+    ) {
       changing.push({ _tag: "Sprint", write: write as SprintWrite, after: writes.length })
     }
   }
