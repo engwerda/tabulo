@@ -491,6 +491,8 @@ type Projecting = {
    * far leave them, which show nowhere.
    */
   readonly kept: ReadonlyMap<OrgWrite, Map<string, BoardCard>>
+  /** The issues each write was dropped beside whose repository the member lost access to since. */
+  readonly unreadable: ReadonlyMap<OrgWrite, ReadonlySet<string>>
   /** Each board's settings, as the saves so far leave them. */
   readonly settings: Map<string, Settings>
   readonly boards: Map<string, ShownBoard>
@@ -519,13 +521,15 @@ type Projecting = {
 
 /**
  * An issue `by` names as a neighbour: as `by` kept it (`keptNeighbours`), which is newer than any
- * read that lists it, or else as it shows, as the writes so far leave it.
+ * read that lists it, or else as it shows, as the writes so far leave it; none once the member can
+ * no longer read its repository (`unreadable`), whatever older read lists it.
  */
 const neighbourOf = (
-  { cards, kept }: Projecting,
+  { cards, kept, unreadable }: Projecting,
   by: OrgWrite,
   key: string,
-): ShownCard | undefined => kept.get(by)?.get(key) ?? cards.get(key)
+): ShownCard | undefined =>
+  unreadable.get(by)?.has(key) === true ? undefined : (kept.get(by)?.get(key) ?? cards.get(key))
 
 /**
  * The neighbour `key` of `by` with its rank, as the projection has it so far; undefined without
@@ -688,7 +692,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
  * `withCardPlan`), which `by.rank`, when given, ranked, and an earlier write or a read otherwise.
  */
 const placePlan = (
-  { plans, cards, kept, boards, lists, placedBy }: Projecting,
+  { plans, cards, boards, lists, placedBy }: Projecting,
   card: ShownCard,
   plan: CardPlan | null,
   by: Pick<PlacedBy, "rank">,
@@ -696,10 +700,6 @@ const placePlan = (
   placedBy.set(card.key, { ...placedBy.get(card.key), ...by })
   plans.set(card.key, plan)
   cards.set(card.key, { ...card, plan })
-  for (const each of kept.values()) {
-    const keptCard = each.get(card.key)
-    if (keptCard !== undefined) each.set(card.key, { ...keptCard, plan })
-  }
   for (const [id, list] of lists) lists.set(id, placedPlan(list, { key: card.key, plan }))
   for (const [id, board] of boards) boards.set(id, withCardPlan(board, card.key, plan))
 }
@@ -755,6 +755,12 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
     plan,
     givesRank(plans, item.key, beside) ? { rank: made } : {},
   )
+  // The issue moves in every write's copies too; an estimate or epic choice moves it nowhere, so it
+  // leaves each copy's list and rank as that copy has them.
+  for (const each of projecting.kept.values()) {
+    const keptCard = each.get(item.key)
+    if (keptCard !== undefined) each.set(item.key, { ...keptCard, plan })
+  }
 }
 
 /**
@@ -1024,6 +1030,18 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       return [by, new Map(shownBeside)] as const
     }),
   )
+  // Each drop's neighbours as it kept them, else as the newest read has them, whose repository the
+  // member can no longer read.
+  const unreadable = new Map(
+    queue.pending.flatMap((by) => {
+      if (by._tag !== "Move" && by._tag !== "Place") return []
+      const lost = by.beside.flatMap(({ data: { key } }) => {
+        const known = keptBy.get(by)?.get(key) ?? newest.get(key)
+        return known !== undefined && accessLost(reads, { ...known, by }) ? [key] : []
+      })
+      return lost.length === 0 ? [] : [[by as OrgWrite, new Set(lost)] as const]
+    }),
+  )
   const onTheirWay = new Set<OrgWrite | SprintWrite>([
     ...queue.pending,
     ...queue.changing.flatMap((change) => (change._tag === "Sprint" ? [change.write] : [])),
@@ -1035,6 +1053,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     plans,
     cards: new Map(shown),
     kept,
+    unreadable,
     settings,
     boards,
     lists,

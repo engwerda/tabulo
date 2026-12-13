@@ -1011,10 +1011,11 @@ holds that lists such an issue, as once a read under settings without its reposi
 newest copy the page had, the drop shows beside it as the page knew it, and the issue itself shows
 as those reads have it, or nowhere when none lists it. Each drop's copies place that drop alone,
 so one drop's copy never moves another, a close on its way rolls a copy over or not by whether that
-copy has the issue open, and the server's answer to any saved write of the member's of the issue
-with a later plan, a deletion or close of its sprint included, replaces a copy, so a drop does not show beside the issue
+copy has the issue open, an estimate or epic choice leaves a copy in its list, and the server's
+answer to any saved write of the member's of the issue with a later plan, a deletion or close of its sprint included, replaces a copy, so a drop does not show beside the issue
 as it was before that write. A newer read of the drop's board under the settings the page showed then that no longer names the
-issue's repository says the member can no longer read it, so the drop shows nowhere. These rules decide only
+issue's repository says the member can no longer read it, so the drop shows nowhere, whatever another
+board's read lists. These rules decide only
 what the page shows while a drop waits, never what a later placement of its issue names. Reads may
 reach the server and land in another order than they were made, so the page shows each issue's plan
 as the read of its highest revision has it, and an answer the page stores never replaces a plan with

@@ -3,6 +3,8 @@ import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { columnCards } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
+  itemEstimate,
+  madeEstimate,
   madeMove,
   madePlacement,
   madeSprint,
@@ -1008,6 +1010,116 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(sprintOf(views)).toEqual(["acme/api#3", "acme/api#1"])
     expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
   })
+
+  it("keeps a drop's own copy of an issue where a close rolled it over when an estimate of the issue follows", () => {
+    // Another board's older read has web#9 closed in Sprint 7; the drop kept it open from a later
+    // read. The close rolls the drop's copy into Sprint 8, and the estimate moves it nowhere.
+    const next: Sprint = { ...SPRINT, id: 8, name: "Sprint 8", startsOn: "2026-11-16" }
+    const closedWeb = { ...web(planned("a1", { sprint: 7 })), state: "closed" as const }
+    const listed = readOf(["api", "web"], [closedWeb], 1)
+    const other = {
+      ...listed,
+      data: { ...listed.data, board: { ...listed.data.board, id: "other" } },
+    }
+    const base = planOf([item(1, inSprint), item(3, planned("a4"))])
+    const read = {
+      data: { ...base, sprints: [{ ...SPRINT, state: "active" as const }, next] },
+      readAt: 3,
+    }
+    const estimate = madeEstimate(itemEstimate("acme", closedWeb, 5))
+    const drop = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(3, planned("a4")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#3",
+          toSprint: 8,
+          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+        },
+      },
+      {
+        ...NOTHING_AHEAD,
+        read: new Map([["acme/web#9", { data: web(planned("a1", { sprint: 7 })), readAt: 2 }]]),
+      },
+    )
+    const close: SprintClose = {
+      _tag: "SprintClose",
+      org: "acme",
+      board: "default",
+      sprint: 7,
+      version: 1,
+      rollover: 8,
+    }
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map([
+          ["other", other],
+          ["default", read],
+        ]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      {
+        ...NO_WRITES,
+        pending: [estimate, drop],
+        changing: [{ _tag: "Sprint", write: close, after: 0 }],
+      },
+    )
+
+    const into = planLists(views.plans.get("default") as Plan).planned[0]
+    expect(into?.sprint.id).toBe(8)
+    expect(keys(into?.items ?? [])).toEqual(["acme/api#3", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
+  })
+
+  for (const otherAt of [1, 3]) {
+    it(`shows nowhere a drop beside an issue of a repository the member can no longer read, though another board's ${otherAt === 1 ? "older read than the drop's copy" : "read newer than the drop's copy"} lists it`, () => {
+      const listed = readOf(["api", "web"], [web(planned("a1", { sprint: 7 }))], otherAt)
+      const other = {
+        ...listed,
+        data: { ...listed.data, board: { ...listed.data.board, id: "other" } },
+      }
+      const drop = madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: item(2, planned("a3")),
+          sprints: [],
+          from: [{ sprint: null, listChanges: 0 }],
+          placement: {
+            key: "acme/api#2",
+            toSprint: 7,
+            target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+          },
+        },
+        {
+          ...NOTHING_AHEAD,
+          read: new Map([["acme/web#9", { data: web(planned("a1", { sprint: 7 })), readAt: 2 }]]),
+          settings: new Map([["default", { version: 1, repos: ["api", "web"] }]]),
+        },
+      )
+      // The drop's board's newer read, under the settings the page showed, names api alone.
+      const lost = readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 4)
+      const views = project(
+        {
+          boards: new Map(),
+          plans: new Map([
+            ["other", other],
+            ["default", lost],
+          ]),
+          saved: new Map(),
+          known: new Map(),
+        },
+        { ...NO_WRITES, pending: [drop] },
+      )
+
+      expect(sprintOf(views)).toEqual(["acme/api#1"])
+    })
+  }
 
   it("resolves a board move beside the card as the move kept it", () => {
     const card = (number: number, rank: string, column: string): BoardCard => ({
