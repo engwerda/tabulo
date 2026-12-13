@@ -164,7 +164,9 @@ and checks. Tabulo reads no branch, review state, or checks.
 
 Opening a preview marks nothing read. When the notifications section lists an unread
 notification about the issue, the preview offers **Mark read**, which marks it read in Forgejo
-and drops it from the dashboard. While a preview is open, `O` opens the issue in Forgejo and
+and drops it from the dashboard. A preview a row opened keeps its issue by the row's repository id
+and number, so once a refresh lists the issue only under its repository's new name, the preview
+shows it and its notification under that name. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.
 
 | Endpoint | Result |

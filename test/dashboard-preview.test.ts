@@ -193,6 +193,38 @@ describe("findPreview", () => {
     expect(fromNotification?.notification).toBe(after)
   })
 
+  it("finds the issue the row opened under its repository's new name once a refresh lists it so", () => {
+    // The member opened web#9; a refresh after web was renamed site lists it as site#9 only.
+    const opened = item("acme/web", 9)
+    const renamed = { ...item("acme/site", 9), repoId: opened.repoId }
+    const unread = {
+      ...notification(57, "Issue", "acme/site", "https://forgejo.example/acme/site/issues/9"),
+      repoId: opened.repoId,
+    }
+
+    const fromItem = findPreview(
+      dashboard({ assigned: loaded([renamed]), notifications: loaded([unread]) }),
+      "acme/web#9",
+      opened.repoId,
+    )
+    expect(fromItem?.issue).toMatchObject({ key: "acme/site#9", repoId: opened.repoId })
+    expect(fromItem?.item).toBe(renamed)
+    expect(fromItem?.notification).toBe(unread)
+    const fromNotification = findPreview(
+      dashboard({ notifications: loaded([unread]) }),
+      "acme/web#9",
+      opened.repoId,
+    )
+    expect(fromNotification?.notification).toBe(unread)
+    // Another repository's #9, and a preview no row opened, find nothing under another name.
+    expect(
+      findPreview(dashboard({ notifications: loaded([unread]) }), "acme/web#9"),
+    ).toBeUndefined()
+    expect(
+      findPreview(dashboard({ notifications: loaded([unread]) }), "acme/web#9", opened.repoId + 1),
+    ).toBeUndefined()
+  })
+
   it("attaches the unread notification about the same issue", () => {
     const pull = item("acme/api", 42, { kind: "pull" })
     const other = notification(54, "Pull", "acme/api", "https://forgejo.example/acme/api/pulls/41")

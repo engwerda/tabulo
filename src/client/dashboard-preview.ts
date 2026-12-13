@@ -82,8 +82,9 @@ export const notificationRef = (notification: NotificationItem) =>
  * names do; undefined when no loaded section lists it. Sections read apart may list issues of two
  * repositories under one name, after another repository took the name, and one issue under two
  * names, after its repository was renamed. So a preview opened from a row of the repository
- * `repoId` shows that one, and its item and notification are those of the same repository id and
- * number, whatever name each section lists it under.
+ * `repoId` shows that one, under the name a section lists it by now when none lists it under
+ * `ref`'s, and its item and notification are those of the same repository id and number, whatever
+ * name each section lists it under.
  */
 export const findPreview = (data: Dashboard, ref: string, repoId?: number): Preview | undefined => {
   const wanted = ref.toLowerCase()
@@ -95,10 +96,7 @@ export const findPreview = (data: Dashboard, ref: string, repoId?: number): Prev
   const targets = (data.notifications._tag === "Loaded" ? data.notifications.items : []).flatMap(
     (notification) => notificationTarget(notification) ?? [],
   )
-  const item = items.find(
-    (candidate) => itemRef(candidate).toLowerCase() === wanted && ofRepo(candidate.repoId),
-  )
-  if (item !== undefined) {
+  const fromItem = (item: DashboardItem): Preview => {
     const about = targets.find(
       ({ notification, number }) => notification.repoId === item.repoId && number === item.number,
     )
@@ -114,15 +112,10 @@ export const findPreview = (data: Dashboard, ref: string, repoId?: number): Prev
       notification: about?.notification ?? null,
     }
   }
-  const about = targets.find(
-    (target) => target.ref.toLowerCase() === wanted && ofRepo(target.notification.repoId),
-  )
-  if (about === undefined) return undefined
-  const { notification, number } = about
-  return {
-    ref: about.ref,
+  const fromNotification = ({ notification, number, kind, ref }: NotificationTarget): Preview => ({
+    ref,
     issue: panelIssue(notification.repo, notification.repoId, number, {
-      kind: about.kind,
+      kind,
       title: notification.title,
       url: notification.url,
       closed: false,
@@ -132,7 +125,26 @@ export const findPreview = (data: Dashboard, ref: string, repoId?: number): Prev
         (candidate) => candidate.repoId === notification.repoId && candidate.number === number,
       ) ?? null,
     notification,
-  }
+  })
+  const item = items.find(
+    (candidate) => itemRef(candidate).toLowerCase() === wanted && ofRepo(candidate.repoId),
+  )
+  if (item !== undefined) return fromItem(item)
+  const about = targets.find(
+    (target) => target.ref.toLowerCase() === wanted && ofRepo(target.notification.repoId),
+  )
+  if (about !== undefined) return fromNotification(about)
+  // The issue the row opened under another name, as once its repository was renamed since.
+  if (repoId === undefined) return undefined
+  const number = Number(wanted.slice(wanted.lastIndexOf("#") + 1))
+  const renamed = items.find(
+    (candidate) => candidate.repoId === repoId && candidate.number === number,
+  )
+  if (renamed !== undefined) return fromItem(renamed)
+  const renamedAbout = targets.find(
+    (target) => target.notification.repoId === repoId && target.number === number,
+  )
+  return renamedAbout === undefined ? undefined : fromNotification(renamedAbout)
 }
 
 /**
