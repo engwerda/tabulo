@@ -571,7 +571,8 @@ const rankedIn = (plans: ReadonlyMap<string, CardPlan | null>, key: string | nul
 /**
  * Puts `card` on every board and plan as the server's answer to `write`, a move or new issue, will
  * (`withCard`, `withBoardCard`): in its column, at its rank, which `write` gave it when `ranks`,
- * and an earlier write or a read otherwise.
+ * and an earlier write or a read otherwise. A move keeps the issue in its list, so each drop's copy
+ * of it takes its column, state, and rank, and keeps its own sprint.
  */
 const placeCard = (
   { plans, cards, kept, boards, lists, placedBy }: Projecting,
@@ -583,7 +584,17 @@ const placeCard = (
   const rank = ranks ? write : before?.rank
   plans.set(card.key, card.plan)
   cards.set(card.key, card)
-  for (const each of kept.values()) each.delete(card.key)
+  for (const each of kept.values()) {
+    const copy = each.get(card.key)
+    if (copy === undefined || !sameIssue(copy, card)) continue
+    each.set(card.key, {
+      ...copy,
+      column: card.column,
+      state: card.state,
+      closedAt: card.closedAt,
+      plan: card.plan === null ? copy.plan : { ...card.plan, ...planList(copy.plan) },
+    })
+  }
   placedBy.set(card.key, {
     ...before,
     column: write,

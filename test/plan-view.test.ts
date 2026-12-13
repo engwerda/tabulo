@@ -1132,6 +1132,87 @@ describe("a drop beside an issue that no read lists any more", () => {
     })
   }
 
+  it("keeps a drop's own copy of an issue where a close rolled it over when a board move of the issue follows", () => {
+    // Another board's older read has web#9 closed in Sprint 7; the drop kept it open from a later
+    // read. The close rolls the drop's copy into Sprint 8, and the member's board move of web#9
+    // reopens it there, as the server keeps a moved issue in its list.
+    const next: Sprint = { ...SPRINT, id: 8, name: "Sprint 8", startsOn: "2026-11-16" }
+    const closedWeb = { ...web(planned("a1", { sprint: 7 })), state: "closed" as const }
+    const otherBoard: Board = {
+      org: "acme",
+      board: { ...backlog.board, id: "other", repos: ["web"] },
+      viewerCanArrange: true,
+      columns: backlog.columns,
+      allColumns: backlog.columns,
+      cards: [{ ...closedWeb, column: "done" }],
+      failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: null,
+      sprintSince: null,
+      sprintLimit: "2026-08-09T09:00:00.000Z",
+    }
+    const base = planOf([item(1, inSprint), item(3, planned("a4"))])
+    const read = {
+      data: { ...base, sprints: [{ ...SPRINT, state: "active" as const }, next] },
+      readAt: 3,
+    }
+    const move = madeMove(
+      {
+        org: "acme",
+        board: "other",
+        repo: "web",
+        number: 9,
+        fromColumn: "done",
+        cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
+      },
+      { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
+    )
+    const drop = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(3, planned("a4")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#3",
+          toSprint: 8,
+          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+        },
+      },
+      {
+        ...NOTHING_AHEAD,
+        read: new Map([["acme/web#9", { data: web(planned("a1", { sprint: 7 })), readAt: 2 }]]),
+      },
+    )
+    const close: SprintClose = {
+      _tag: "SprintClose",
+      org: "acme",
+      board: "default",
+      sprint: 7,
+      version: 1,
+      rollover: 8,
+    }
+    const views = project(
+      {
+        boards: new Map([["other", { data: otherBoard, readAt: 1 }]]),
+        plans: new Map([["default", read]]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      {
+        ...NO_WRITES,
+        pending: [move, drop],
+        changing: [{ _tag: "Sprint", write: close, after: 0 }],
+      },
+    )
+
+    const into = planLists(views.plans.get("default") as Plan).planned[0]
+    expect(into?.sprint.id).toBe(8)
+    expect(keys(into?.items ?? [])).toEqual(["acme/api#3", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
+  })
+
   for (const nextNew of [false, true]) {
     it(`gives a drop's copy of a New issue its first plan from an estimate, though another drop's newer copy has the issue in a sprint${nextNew ? ", and ranks the next New issue an estimate plans after it" : ""}`, () => {
       // The first drop saw web#9 in New, and put api#2 after web#9, which the estimate ranks in the
