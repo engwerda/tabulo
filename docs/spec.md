@@ -740,8 +740,10 @@ see. Each entry of `pullRequests` is `{ key, repo, repoId, number, title, url, s
   and number.
 
 Tabulo reads at most 20 timeline pages (1,000 events) and repositories by id, together, and the
-repository once, so with one token refresh a request makes at most 44 Forgejo requests. `complete` is false when Tabulo stops at the 20th page before the
-timeline's end, so Forgejo may list more pull requests. Forgejo drops references the user cannot
+repository once, so with one token refresh a request makes at most 44 Forgejo requests. `complete`
+is false when Tabulo stops at the 20th page before the timeline's end, or leaves out a pull request
+as above, so Forgejo may list more pull requests; the panel then says Tabulo could not read every
+pull request that references the issue. Forgejo drops references the user cannot
 read after it cuts a page, so a page made only of such references comes back empty and ends the
 read early, and `complete` does not say so. The panel
 shows the section between the card's properties and its description, and only when a pull request

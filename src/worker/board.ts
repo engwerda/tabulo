@@ -1098,16 +1098,11 @@ const sharingNames = (named: Iterable<readonly [string, number]>) => {
  * link has a query or fragment.
  */
 const namedAs = (pull: CardPullRequest, repo: ForgejoRepo): CardPullRequest | undefined => {
-  const url = URL.canParse(pull.url) ? new URL(pull.url) : undefined
+  // A link that ends in `?` or `#` has an empty query or fragment, which `URL` does not tell apart.
+  const url = URL.canParse(pull.url) && !/[?#]/.test(pull.url) ? new URL(pull.url) : undefined
   const tail = `/${pull.repo}/pulls/${pull.number}`.toLowerCase()
   const at = (url?.pathname.length ?? 0) - tail.length
-  if (
-    url === undefined ||
-    at < 0 ||
-    url.pathname.slice(at).toLowerCase() !== tail ||
-    url.search !== "" ||
-    url.hash !== ""
-  ) {
+  if (url === undefined || at < 0 || url.pathname.slice(at).toLowerCase() !== tail) {
     return undefined
   }
   url.pathname = `${url.pathname.slice(0, at)}/${repo.full_name}/pulls/${pull.number}`

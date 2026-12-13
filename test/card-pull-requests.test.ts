@@ -567,6 +567,8 @@ describe("GET /api/board/issue-pulls", () => {
   for (const link of [
     `${FORGEJO_URL}/acme/web/pulls/10`,
     `${FORGEJO_URL}/acme/api/pulls/3?next=/acme/web/pulls/9`,
+    `${FORGEJO_URL}/acme/web/pulls/9?`,
+    `${FORGEJO_URL}/acme/web/pulls/9#`,
   ]) {
     it(`leaves out a pull request whose link leads to another, as ${link}, and reads only the repositories besides the issue's own`, async () => {
       const elsewhere = { ...pull("web", 9, "open"), html_url: link }

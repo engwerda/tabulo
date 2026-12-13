@@ -432,7 +432,7 @@ const PullRequestList = ({ issue }: { issue: PanelIssue }) => {
           </ul>
           {!data.complete && (
             <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-              This issue's history is too long to read in full.{" "}
+              Tabulo could not read every pull request that references this issue.{" "}
               <a
                 href={issue.url}
                 target="_blank"
