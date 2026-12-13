@@ -294,9 +294,9 @@ the board.
     window. So the member's writes made
     before it count, those made after it do not, and so do issues of a repository that a settings
     save added or that the user could read only since. When a repository of the board fails to list,
-    or needs more than 100 pages, the server cannot tell where the end is: it changes nothing, and a
-    notice says so. Since a gateway may answer 503 after a save as well, a move's or placement's
-    notice says it could not be confirmed and offers no Retry; a new issue's offers Edit, which
+    or needs more than 100 pages, the server cannot tell where the end is: it changes nothing.
+    Since a gateway may answer 503 after a save as well, a move's or placement's notice says it
+    could not be confirmed and offers no Retry; a new issue's offers Edit, which
     takes the member back to its composer, as **Failures** says.
   - **Failures.** A drop beside an issue rests on the member's writes on their way that put that
     issue where the board showed it when the member made the drop: the last move or new issue that
@@ -329,11 +329,12 @@ the board.
     offers Retry only once the server refused it below 500. A move that failed any other way,
     offline or with an answer of 500 and above, Tabulo's own among them, as when a gateway lost the
     answer, may have been saved, and someone may have moved the card back since, which a Retry would
-    undo: its notice says the move could not be confirmed, such as "Could not confirm the move of
-    api#1. Upstream response lost. It may have been saved, so check the card before moving it
-    again.", and offers no Retry, whatever code the answer carries, since a gateway may answer any
-    status with any code; only `move_partly_applied` says instead that Forgejo applied the move in
-    part. Likewise only a 404 `board_not_found` lets the page drop a board's cached reads as gone.
+    undo: its notice says the move could not be confirmed, quoting no answer, such as "Could not
+    confirm the move of api#1. It may have been saved, so check the card before moving it again.",
+    and offers no Retry, whatever code the answer carries, since a gateway may answer any status
+    with any code and any text; only `move_partly_applied` says instead that Forgejo applied the
+    move in part. A later move of the card, not sent behind it, says the earlier move could not be
+    confirmed, quoting no answer either. Likewise only a 404 `board_not_found` lets the page drop a board's cached reads as gone.
     A later move of the card not sent behind an earlier one that was itself not sent, as one
     dropped beside an issue whose write failed, says neither was sent, and offers no Retry. Retry sends a failed move or placement again as the member made it, also when the board or plan no longer shows the issue, as after its repository failed
     to list, and the server decides. A move's Retry

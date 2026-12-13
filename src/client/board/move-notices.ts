@@ -132,8 +132,9 @@ export const moveFailedNotice = (
         `Its move to ${columnTitle(error.after.cardMove.toColumn)}`,
         `${partly ? "was only partly applied" : unconfirmed ? "could not be confirmed" : "failed"},`,
         `so its move to ${columnTitle(write.cardMove.toColumn)} was not sent.`,
-        sentence(reason.message),
-        ...(partly ? ["Check the card before moving it again."] : []),
+        // An answer that may follow a saved write is not quoted: a gateway can send any text.
+        ...(unconfirmed ? [] : [sentence(reason.message)]),
+        ...(partly || unconfirmed ? ["Check the card before moving it again."] : []),
       ].join(" "),
       key,
       ...(partly || unconfirmed ? {} : { action: retry }),
@@ -155,13 +156,14 @@ export const moveFailedNotice = (
     }
   }
   // Offline, or an answer of 500 and above, whatever its code, Tabulo's own among them, as when a
-  // gateway lost the answer: the move may have been saved. The boards were read again before the
-  // next write, unless that read failed too.
+  // gateway lost the answer: the move may have been saved. A gateway can send any text, so the
+  // notice quotes none. The boards were read again before the next write, unless that read failed
+  // too.
   if (failedRequestAs(error) === "unknown") {
     return {
       tone: "warning",
       title: { before: "Could not confirm the move of ", issue, after: "" },
-      detail: `${sentence(error.message)} It may have been saved, so check the card before moving it again.`,
+      detail: "It may have been saved, so check the card before moving it again.",
       key,
     }
   }

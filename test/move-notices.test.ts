@@ -122,7 +122,8 @@ describe("a move that may have been saved", () => {
     expect(moveFailedNotice(error, moveOf("todo", "Status/Review"), columnTitle, retry)).toEqual({
       tone: "warning",
       title: { before: "Could not confirm the move of ", issue, after: "" },
-      detail: `${error.message}. It may have been saved, so check the card before moving it again.`,
+      // A gateway can send any text, so the notice quotes none.
+      detail: "It may have been saved, so check the card before moving it again.",
       key: "card:web#68",
     })
   })
@@ -167,7 +168,7 @@ describe("a move that was not sent after an earlier move of its card", () => {
       tone: "error",
       title: { before: "Could not move ", issue, after: "" },
       detail:
-        "Its move to Review could not be confirmed, so its move to Done was not sent. Forgejo answered 500.",
+        "Its move to Review could not be confirmed, so its move to Done was not sent. Check the card before moving it again.",
       key: "card:web#68",
     })
   })
@@ -178,7 +179,8 @@ describe("a move that was not sent after an earlier move of its card", () => {
     expect(moveFailedNotice(lost, later, columnTitle, retry)).toEqual({
       tone: "error",
       title: { before: "Could not move ", issue, after: "" },
-      detail: `Its move to Review could not be confirmed, so its move to Done was not sent. ${boardReadFailed}.`,
+      detail:
+        "Its move to Review could not be confirmed, so its move to Done was not sent. Check the card before moving it again.",
       key: "card:web#68",
     })
   })
