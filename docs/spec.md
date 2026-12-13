@@ -1420,7 +1420,8 @@ issue they cannot read.
   closed or deleted epic, and nothing of where the issue is now. Choosing an epic for a New issue
   adds it to the bottom of the backlog. Board cards and plan rows show an issue's epic as a chip,
   its full title on hover and to screen readers, with its id, as the picker shows it, when another
-  epic the page knows of, on its cards or rows or in a picker it read, has that title.
+  epic the page knows of, on its cards or rows or in a picker whose read came no earlier than the
+  page's own, has that title, since an older read may hold a title from before a rename.
 - **Preview.** A plain click on an issue of an epic, or on the issue that describes an epic,
   opens a preview as on the dashboard, and the address names it as
   `item=<owner>/<repo>#<number>`, percent-encoded, so Back closes it and a reload keeps it. A click

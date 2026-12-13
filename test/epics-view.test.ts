@@ -14,6 +14,7 @@ import {
 } from "../src/client/epics/epic-writes.ts"
 import {
   boardCardHref,
+  chipTwins,
   completion,
   epicChipText,
   epicChoices,
@@ -753,6 +754,24 @@ describe("an epic picker's choices", () => {
       tooltip: "Epic: Other",
       label: "Epic: Other",
     })
+  })
+
+  it("tells chips apart by the open epics a picker read only while that read is no older than the page's", () => {
+    const onRows = [{ id: 1, title: "Twin" }]
+    // The picker read Twin #2 before someone renamed it; the page's own read shows only #1.
+    const picked = {
+      epics: [
+        { id: 1, title: "Twin" },
+        { id: 2, title: "Twin" },
+      ],
+      readAt: 1_000,
+    }
+
+    expect(chipTwins(onRows, picked, 1_000)).toEqual(new Set([1, 2]))
+    expect(chipTwins(onRows, picked, 1_001)).toEqual(new Set())
+    expect(chipTwins(onRows, undefined, 0)).toEqual(new Set())
+    // Twins on the page's own rows show whatever the picker read.
+    expect(chipTwins([...onRows, { id: 2, title: "twin" }], picked, 1_001)).toEqual(new Set([1, 2]))
   })
 
   it("takes titles that the server orders as one, case and accents aside, for one title", () => {

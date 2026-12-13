@@ -1330,7 +1330,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
             <NoMatches query={boardFilters.text.trim()} onClear={clearFilters} />
           ) : (
             <div ref={columnsArea.ref} {...columnsArea.handlers} className="min-h-0 flex-1">
-              <EpicTwinsProvider org={org} epics={cardEpics}>
+              <EpicTwinsProvider org={org} epics={cardEpics} readAt={board.dataUpdatedAt}>
                 <BoardColumns
                   board={data}
                   unloaded={unloaded}

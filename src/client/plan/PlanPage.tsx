@@ -545,7 +545,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
               New.
             </EmptyBoard>
           ) : (
-            <EpicTwinsProvider org={org} epics={rowEpics}>
+            <EpicTwinsProvider org={org} epics={rowEpics} readAt={plan.dataUpdatedAt}>
               <PlanSections
                 plan={data}
                 lists={lists}

@@ -9,15 +9,16 @@ import {
 } from "react"
 import type { OpenEpics } from "../../shared/api.ts"
 import { Glyph } from "../palette/icons.tsx"
-import { epicChipText, knownTwins, openEpicsQueryKey } from "./epics-view.ts"
+import { chipTwins, epicChipText, openEpicsQueryKey } from "./epics-view.ts"
 
 type ChipEpic = { readonly id: number; readonly title: string }
 
 const EpicTwins = createContext<ReadonlySet<number>>(new Set())
 
 /**
- * The open epics a picker last read, as the cache holds them. It reads nothing and adds no query to
- * the cache, since a query added while the page renders changes the cache the page's views read.
+ * The open epics a picker last read, as the cache holds them, and when that read's answer came. It
+ * reads nothing and adds no query to the cache, since a query added while the page renders changes
+ * the cache the page's views read.
  */
 const useCachedOpenEpics = (org: string) => {
   const queryClient = useQueryClient()
@@ -26,26 +27,38 @@ const useCachedOpenEpics = (org: string) => {
     [queryClient],
   )
   return useSyncExternalStore(subscribe, () =>
-    queryClient.getQueryData<OpenEpics>(openEpicsQueryKey(org)),
+    queryClient.getQueryState<OpenEpics>(openEpicsQueryKey(org)),
   )
 }
 
 /**
- * Tells the chips inside it which epics to show by id too (`knownTwins`): among `epics`, those on
- * the page's cards or rows, and the open epics the page read for a picker, which it does not read
- * for this.
+ * Tells the chips inside it which epics to show by id too (`chipTwins`): among `epics`, those on
+ * the page's cards or rows, which its read whose answer came at `readAt` shows, and the open epics
+ * the page read for a picker no earlier, which it does not read for this.
  */
 export const EpicTwinsProvider = ({
   org,
   epics,
+  readAt,
   children,
 }: {
   org: string
   epics: ReadonlyArray<ChipEpic | null | undefined>
+  readAt: number
   children: ReactNode
 }) => {
   const open = useCachedOpenEpics(org)
-  const twins = useMemo(() => knownTwins([...epics, ...(open?.epics ?? [])]), [epics, open])
+  const twins = useMemo(
+    () =>
+      chipTwins(
+        epics,
+        open?.data === undefined
+          ? undefined
+          : { epics: open.data.epics, readAt: open.dataUpdatedAt },
+        readAt,
+      ),
+    [epics, open, readAt],
+  )
   return <EpicTwins.Provider value={twins}>{children}</EpicTwins.Provider>
 }
 

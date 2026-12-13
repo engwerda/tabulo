@@ -304,6 +304,25 @@ export const knownTwins = (epics: Iterable<TitledEpic | null | undefined>): Read
   return sharedTitles([...byId.values()])
 }
 
+/** The open epics a picker read, and when that read's answer came (`dataUpdatedAt`). */
+export type PickedEpics = {
+  readonly epics: ReadonlyArray<TitledEpic>
+  readonly readAt: number
+}
+
+/**
+ * The ids of the epics whose chips a page tells apart by id (`knownTwins`): among those on its
+ * cards or rows, `shown`, and the open epics a picker read, `picked`, while that read's answer came
+ * no earlier than the page's own, at `readAt`. An older one may hold a title from before a rename,
+ * and neither read names a version to tell which title is newer.
+ */
+export const chipTwins = (
+  shown: ReadonlyArray<TitledEpic | null | undefined>,
+  picked: PickedEpics | undefined,
+  readAt: number,
+): ReadonlySet<number> =>
+  knownTwins([...shown, ...(picked !== undefined && picked.readAt >= readAt ? picked.epics : [])])
+
 /** What an epic's chip says on hover and to a screen reader: its title, and a twin's id too. */
 export const epicChipText = ({ id, title }: TitledEpic, twin: boolean) => ({
   tooltip: twin ? `Epic: ${title} (#${id})` : `Epic: ${title}`,
