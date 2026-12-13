@@ -1943,8 +1943,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * Checks a write the client did not send for a neighbour's sake: it was dropped beside an issue
    * whose own write, made before it, ended without being saved or was saved without its place, or
    * whose write to an end came after such a write (`end`), and it names that write. One of the
-   * issue itself came before a write of another issue made before the end. Which of those it may
-   * still send is judged by where a sent one lands (`expectWhereSeen`), not by a copy of the rule.
+   * issue itself came before a write of another issue made before the end. A clear of an estimate
+   * or epic moves no issue whether the server saves it or not, so it is never that write. Which of
+   * those it may still send is judged by where a sent one lands (`expectWhereSeen`), not by a copy
+   * of the rule.
    */
   const expectRefusedBeside = (write: OrgWrite, reason: NeighbourNotSaved, label: string) => {
     const { neighbour, end } = reason
@@ -1952,6 +1954,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     expect(ahead, `${label}: its neighbour's write`).toContain(neighbour)
     expect(besideOf(write), `${label}: its neighbour`).toContain(writtenKey(end ?? neighbour))
     expect(rejected.has(neighbour) || unplaced.has(neighbour), `${label}: not saved`).toBe(true)
+    const clears =
+      isFieldWrite(neighbour) &&
+      (neighbour._tag === "Points" ? neighbour.points : neighbour.epic) === null
+    expect(clears, `${label}: a clear decided its place`).toBe(false)
     if (end === undefined) return
     expect(ahead, `${label}: its neighbour's write to an end`).toContain(end)
     const beforeEnd = aheadOf.get(end) ?? []
