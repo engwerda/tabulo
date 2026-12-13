@@ -57,18 +57,28 @@ export const notificationRef = (notification: NotificationItem) =>
 
 /**
  * The preview of `ref` from the loaded sections, matching without regard to case as Forgejo's
- * names do; undefined when no loaded section lists it.
+ * names do; undefined when no loaded section lists it. Sections read apart may list issues of two
+ * repositories under one name, after another repository took the name, so a preview opened from a
+ * row of the repository `repoId` shows that one, and its item and notification are of one
+ * repository.
  */
-export const findPreview = (data: Dashboard, ref: string): Preview | undefined => {
+export const findPreview = (data: Dashboard, ref: string, repoId?: number): Preview | undefined => {
   const wanted = ref.toLowerCase()
+  const ofRepo = (candidate: number) => repoId === undefined || candidate === repoId
   const item = ITEM_SECTIONS.flatMap((key) => {
     const section = data[key]
     return section._tag === "Loaded" ? section.items : []
-  }).find((candidate) => itemRef(candidate).toLowerCase() === wanted)
+  }).find((candidate) => itemRef(candidate).toLowerCase() === wanted && ofRepo(candidate.repoId))
   const notifications = data.notifications._tag === "Loaded" ? data.notifications.items : []
   const about =
-    notifications.map(notificationTarget).find((target) => target?.ref.toLowerCase() === wanted) ??
-    null
+    notifications
+      .map(notificationTarget)
+      .find(
+        (target) =>
+          target?.ref.toLowerCase() === wanted &&
+          ofRepo(target.notification.repoId) &&
+          (item === undefined || target.notification.repoId === item.repoId),
+      ) ?? null
   if (item !== undefined) {
     return {
       ref: itemRef(item),

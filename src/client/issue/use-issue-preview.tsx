@@ -14,7 +14,9 @@ import {
   openedEntry,
   PREVIEW_PARAM,
   type PreviewOrigin,
+  previewedRepoId,
   previewKeyAction,
+  reopenedEntry,
   withPreviewParam,
 } from "./preview.ts"
 
@@ -56,12 +58,14 @@ export const opensPreview = (event: MouseEvent<HTMLAnchorElement>) =>
  * A row link's props. A plain primary click, or Enter, opens the preview of `ref`. The link keeps
  * Forgejo's address, so a click with a modifier key or the middle button still opens Forgejo in a
  * new tab. A row whose link opens only Forgejo passes null, so it keeps its place among the rows.
+ * `repoId`, the Forgejo id of the row's repository, goes with the preview it opens.
  */
-export const previewLink = (ref: string | null, onPreview: OpenPreview) =>
+export const previewLink = (ref: string | null, onPreview: OpenPreview, repoId?: number) =>
   ref === null
     ? { "data-preview-row": "" }
     : {
         "data-preview-row": ref,
+        ...(repoId === undefined ? {} : { "data-preview-repo-id": String(repoId) }),
         onClick: (event: MouseEvent<HTMLAnchorElement>) => {
           if (!opensPreview(event)) return
           event.preventDefault()
@@ -97,7 +101,11 @@ const originOf = (link: HTMLElement): PreviewOrigin | null => {
 /** What a page tells its preview. */
 export type PreviewSource<P extends { readonly issue: PanelIssue }> = {
   /** What `ref` names in the page's loaded data; undefined when nothing loaded lists it. */
-  readonly find: (ref: string) => P | undefined
+  /**
+   * The preview of `ref`, of the repository `repoId` when the row that opened it named one, as the
+   * page lists it.
+   */
+  readonly find: (ref: string, repoId: number | undefined) => P | undefined
   /** The page's last read succeeded and came after the page opened, so a miss is current. */
   readonly fresh: boolean
   /** The notice that closes a preview the page does not list; null keeps it in the address. */
@@ -130,7 +138,11 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
     setParams((current) => withPreviewParam(current, value), options)
 
   const held = useRef<P | null>(null)
-  const hold = holdPreview(held.current, ref === null ? undefined : find(ref), ref)
+  const hold = holdPreview(
+    held.current,
+    ref === null ? undefined : find(ref, previewedRepoId(window.history.state)),
+    ref,
+  )
   held.current = hold.held
   const shown = hold.shown
 
@@ -153,11 +165,13 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   const open: OpenPreview = (next, link) => {
     // A link in the panel itself switches the preview and keeps the row that opened the first.
     opener.current = originOf(link) ?? opener.current
+    const linked = Number(link.dataset.previewRepoId)
+    const repoId = Number.isInteger(linked) && linked > 0 ? linked : undefined
     setRef(
       next,
       ref === null
-        ? { replace: false, state: openedEntry(window.location.search) }
-        : { replace: true, state: window.history.state },
+        ? { replace: false, state: openedEntry(window.location.search, repoId) }
+        : { replace: true, state: reopenedEntry(window.history.state, repoId) },
     )
   }
   // Leaving the page with a preview open unmounts the panel after the next page has rendered, and

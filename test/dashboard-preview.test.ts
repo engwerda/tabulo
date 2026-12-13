@@ -134,6 +134,24 @@ describe("findPreview", () => {
     expect(findPreview(data, "acme/web#7")?.issue.title).toBe("Earlier")
   })
 
+  it("previews the issue of the row's repository when sections list another under its name", () => {
+    // The assigned section was read after another repository took web's name, the notifications
+    // before.
+    const replacement = item("acme/web", 9, { repoId: testRepoId("acme/web") + 1, title: "New" })
+    const first = notification(56, "Issue", "acme/web", "https://forgejo.example/acme/web/issues/9")
+    const data = dashboard({ assigned: loaded([replacement]), notifications: loaded([first]) })
+
+    const fromNotification = findPreview(data, "acme/web#9", first.repoId)
+    expect(fromNotification?.item).toBeNull()
+    expect(fromNotification?.notification).toBe(first)
+    expect(fromNotification?.issue.repoId).toBe(first.repoId)
+    const fromItem = findPreview(data, "acme/web#9", replacement.repoId)
+    expect(fromItem?.item).toBe(replacement)
+    expect(fromItem?.notification).toBeNull()
+    // A preview no row opened, as from a link, attaches no notification of another repository.
+    expect(findPreview(data, "acme/web#9")?.notification).toBeNull()
+  })
+
   it("attaches the unread notification about the same issue", () => {
     const pull = item("acme/api", 42, { kind: "pull" })
     const other = notification(54, "Pull", "acme/api", "https://forgejo.example/acme/api/pulls/41")

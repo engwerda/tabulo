@@ -6,7 +6,9 @@ import {
   holdPreview,
   issueRef,
   openedEntry,
+  previewedRepoId,
   previewKeyAction,
+  reopenedEntry,
   withPreviewParam,
 } from "../src/client/issue/preview.ts"
 import { testRepoId } from "./fixtures.ts"
@@ -38,9 +40,22 @@ describe("withPreviewParam", () => {
   })
 })
 
+describe("the repository of the row that opened a preview", () => {
+  it("is in the entry it opened, through a switch to another row, and closing still goes back", () => {
+    const entry = openedEntry("?repos=api", 7)
+    expect(previewedRepoId(entry)).toBe(7)
+
+    const switched = reopenedEntry(entry, 8)
+    expect(previewedRepoId(switched)).toBe(8)
+    expect(closeMove(switched, "?repos=api&item=acme%2Fweb%239")).toBe("back")
+    expect(previewedRepoId(reopenedEntry(entry, undefined))).toBeUndefined()
+    expect(previewedRepoId(null)).toBeUndefined()
+  })
+})
+
 describe("closeMove", () => {
   it("goes back to the entry before when this entry records the address it was opened from", () => {
-    const entry = openedEntry("?repos=api&q=search")
+    const entry = openedEntry("?repos=api&q=search", undefined)
 
     expect(closeMove(entry, "?repos=api&q=search&item=acme%2Fapi%2312")).toBe("back")
     // Another preview opened from the panel replaces the address and keeps the entry's record.
@@ -52,7 +67,7 @@ describe("closeMove", () => {
   })
 
   it("replaces the entry when the rest of the address changed since the preview opened", () => {
-    const entry = openedEntry("?repos=api")
+    const entry = openedEntry("?repos=api", undefined)
 
     expect(closeMove(entry, "?repos=web&item=acme%2Fapi%2312")).toBe("replace")
   })

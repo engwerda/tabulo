@@ -18,11 +18,35 @@ const withoutPreview = (search: string) =>
   withPreviewParam(new URLSearchParams(search), null).toString()
 
 /** The history state of an entry that opening a preview added: the address it was opened from. */
-export type PreviewEntry = { readonly previewOpenedFrom: string }
+export type PreviewEntry = {
+  readonly previewOpenedFrom: string
+  /**
+   * The Forgejo id of the repository of the row the member opened the preview from, so the page
+   * previews that issue when its sections list another repository's under the same name.
+   */
+  readonly previewRepoId?: number
+}
 
-export const openedEntry = (search: string): PreviewEntry => ({
+export const openedEntry = (search: string, repoId: number | undefined): PreviewEntry => ({
   previewOpenedFrom: withoutPreview(search),
+  ...(repoId === undefined ? {} : { previewRepoId: repoId }),
 })
+
+/** The history entry `state` with the repository of the row that opened the preview now. */
+export const reopenedEntry = (state: unknown, repoId: number | undefined): unknown => {
+  const { previewRepoId: _, ...rest } =
+    typeof state === "object" && state !== null ? (state as Partial<PreviewEntry>) : {}
+  return repoId === undefined ? rest : { ...rest, previewRepoId: repoId }
+}
+
+/** The repository of the row that opened the preview, as its history entry `state` records it. */
+export const previewedRepoId = (state: unknown): number | undefined =>
+  typeof state === "object" &&
+  state !== null &&
+  "previewRepoId" in state &&
+  typeof state.previewRepoId === "number"
+    ? state.previewRepoId
+    : undefined
 
 /**
  * How closing the preview leaves the address `search`. Opening a preview adds a history entry

@@ -354,14 +354,16 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   place in the plan, Add to backlog, `PlanProperties`, read-only properties, and Open on board. All
   four share the `issue-detail` and `issue-pulls` queries and the comment draft.
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=` names
-  on the dashboard, the Plan page, and the Epics page: the address, the history entry, the preview
-  it holds when a refresh no longer lists the issue, the notice for an address the page does not
-  list, `O` and `Escape`, and where focus returns. Its pure rules, `focusAfterPreview` among them,
+  on the dashboard, the Plan page, and the Epics page: the address, the history entry, which keeps
+  the repository id of the row that opened it (`previewedRepoId`), the preview it holds when a
+  refresh no longer lists the issue, the notice for an address the page does not list, `O` and
+  `Escape`, and where focus returns. Its pure rules, `focusAfterPreview` among them,
   are in `src/client/issue/preview.ts`. Rows open a preview through `previewLink`, inside elements
   marked with `previewSection`. The board keeps its own `?card=` history.
 - `src/client/dashboard-preview.ts` owns the dashboard's side of the preview: `findPreview` finds
-  what `?item=` names in the loaded sections, `notificationRef` decides which notifications open
-  a preview, and `notificationState` says whether Mark read applies. `findEpicPreview`,
+  what `?item=` names in the loaded sections, of that repository id when the entry has one,
+  `notificationRef` decides which notifications open a preview, and `notificationState` says
+  whether Mark read applies. `findEpicPreview`,
   `epicPreviewMiss`, and `epicPreviewHome` in `src/client/epics/epics-view.ts` are the Epics
   page's side. `epic-writes.ts` holds the epic record writes and a rename's rebase after a 409
   (`rebaseRename`), and `useEpicWrites` their mutation and dialogs.

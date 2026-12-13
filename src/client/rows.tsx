@@ -92,7 +92,7 @@ export const ItemRow = ({
     <span className={glyphClass}>{item.kind === "pull" ? <PullIcon /> : <IssueOpenIcon />}</span>
     <div className="min-w-0 flex-1">
       <a
-        {...previewLink(itemRef(item), onPreview)}
+        {...previewLink(itemRef(item), onPreview, item.repoId)}
         href={item.url}
         target="_blank"
         rel="noreferrer"
@@ -138,7 +138,7 @@ export const NotificationRow = ({
           <p className={titleClass}>{notification.title}</p>
         ) : (
           <a
-            {...previewLink(ref, onPreview)}
+            {...previewLink(ref, onPreview, notification.repoId)}
             href={notification.url}
             target="_blank"
             rel="noreferrer"

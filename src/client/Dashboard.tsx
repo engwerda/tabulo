@@ -212,7 +212,7 @@ export const DashboardView = () => {
   const firstName = viewer.name.split(/\s+/)[0] || viewer.login
   const homes = data === undefined ? null : homeSections(data)
   const preview = useIssuePreview({
-    find: (ref) => (data === undefined ? undefined : findPreview(data, ref)),
+    find: (ref, repoId) => (data === undefined ? undefined : findPreview(data, ref, repoId)),
     fresh: dashboard.isFetchedAfterMount && dashboard.isSuccess,
     // A section that failed this time may list it; the address keeps it until they load.
     missing: (ref) =>
