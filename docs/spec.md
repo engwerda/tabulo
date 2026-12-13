@@ -542,9 +542,12 @@ The server makes every check before it writes anything:
    two gives the new name. The message names the repository or the column. It answers 409 with
    the code `issue_replaced` when the repository read answers another id than `repoId`: the
    repository the member saw was renamed away and another took its name, so the number names
-   another issue, and also when the read of the column that finds an end answers another id for
-   that name. The server checks the repository's name and id before whether the issue is a
-   pull request or the repository is archived, as a placement does.
+   another issue, also when the issue read fails, since the other repository may not have the
+   issue. Forgejo writes an issue by its repository's name, so a move that changes the issue in
+   Forgejo reads the repository once more right before its first write and answers
+   `issue_replaced` when another repository took the name during the move's reads; only the moment
+   between that read and the write stays open. The server checks the repository's name and id
+   before whether the issue is a pull request or the repository is archived, as a placement does.
 3. Checks that the user's board is current. If the issue read names another repository id than
    the repository read, because another repository was renamed into the name between the two
    reads, if Forgejo has the card in another column than `fromColumn`, if `afterKey` or
@@ -626,7 +629,8 @@ The card edits `POST /api/board/assignees`, `labels`, `milestone`, and `comment`
 `{ org, repo, repoId, number }` and their own fields, where `repoId` is the Forgejo id of the
 repository the member saw the issue in. Each answers 400 to an invalid name, number, or field,
 409 with the code `issue_replaced` when the repository's read, or, except `comment`, the issue's
-answers another repository id than `repoId`, and, except `comment`, 400 to a pull request, and 403
+answers another repository id than `repoId`, also when the issue read fails after the repository's
+answered another id, and, except `comment`, 400 to a pull request, and 403
 if the repository is archived, before it writes. A rename that keeps the repository's id changes
 nothing: Forgejo redirects the old name to the repository. A Forgejo refusal answers with its status. An edit that finds the issue already as
 asked writes nothing. Forgejo ignores some writes without an error when the user may not make

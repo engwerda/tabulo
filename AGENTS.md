@@ -128,7 +128,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   shows as the user reads it now, in Done within the Done window and in a sprint within the plan's
   window; a failed or cut-short listing answers 503 `board_read_failed`. `moveCard` makes every
   check, the identity of the issue's repository and the neighbours' plans included, before its first
-  Forgejo write, reuses each neighbour's issue read for its column and repository id, stores the
+  Forgejo write, decides by that identity before any other read's failure, reads the repository
+  again right before that write, since Forgejo writes by name (`writesForgejo`), reuses each
+  neighbour's issue read for its column and repository id, stores the
   plan only after the Forgejo writes succeed, and answers where the card was (`was`), which Undo
   sends back. `createCard` finds its column's top, and checks that the sprint it names takes the
   repository (`sprintTakes`), before Forgejo creates the issue; a sprint gone, closed, or full gives

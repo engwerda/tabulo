@@ -137,9 +137,7 @@ export type PlannedList =
  * in a sprint, its open issues and those closed since the list's `closedSince`, as the board's plan
  * lists them. Null when the list has no planned issue. A repository of the board whose listing
  * fails or is cut short answers BoardReadFailed, since the end may be among its issues;
- * repositories the user cannot read do not count. `movedAs` names `moved` by its repository's name
- * on the board, which a move writes to Forgejo by: when this read finds another repository under
- * that name, it took the name since, and the write would change its issue (IssueReplaced).
+ * repositories the user cannot read do not count.
  */
 export const plannedEnd = (
   token: AccessToken,
@@ -148,7 +146,6 @@ export const plannedEnd = (
   list: PlannedList,
   end: "top" | "bottom",
   moved: PlanIssue | null,
-  movedAs?: { readonly repo: string; readonly key: string },
 ) =>
   Effect.gen(function* () {
     const movedKey = moved === null ? null : planKey(moved)
@@ -156,15 +153,6 @@ export const plannedEnd = (
       list._tag === "Column"
         ? yield* columnPlanned(token, org, opened, list.column)
         : yield* listPlanned(token, org, opened, list)
-    if (moved !== null && movedAs !== undefined) {
-      const index = opened.board.repos.findIndex(
-        (name) => name.toLowerCase() === movedAs.repo.toLowerCase(),
-      )
-      const read = results[index]
-      if (read?._tag === "Loaded" && read.repo.id !== moved.repoId) {
-        return yield* new IssueReplaced({ issue: movedAs.key })
-      }
-    }
     const failed = results.find((result) => result._tag === "Failed")
     if (failed !== undefined) {
       return yield* new BoardReadFailed({ repo: failed.name, message: failed.message })
@@ -370,24 +358,28 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     const neighbour = (key: string | null) =>
       key === null ? Effect.succeed(null) : readShownIssue(token, key)
     const between = place._tag === "Between" ? place : { afterKey: null, beforeKey: null }
-    const [repo, issue, after, before] = yield* Effect.all(
+    // The other reads' failures wait for the repository's identity, which decides the answer
+    // first: a repository that took the name may not have the issue at all.
+    const [repo, issueRead, afterRead, beforeRead] = yield* Effect.all(
       [
         forgejo.repo(token, repoRef),
-        forgejo.issue(token, repoRef, request.number),
-        neighbour(between.afterKey),
-        neighbour(between.beforeKey),
+        Effect.exit(forgejo.issue(token, repoRef, request.number)),
+        Effect.exit(neighbour(between.afterKey)),
+        Effect.exit(neighbour(between.beforeKey)),
       ],
       { concurrency: "unbounded" },
     )
     // A repository renamed or transferred since is no longer on the board under its name, whether
     // or not it is archived, as a placement answers: by the repository read, or by the issue read
     // when the rename came between the two.
-    if (!answersAs(repo.full_name, repoRef) || !answersAs(issue.repository.full_name, repoRef)) {
-      return yield* new OffBoard({ repo: request.repo })
-    }
+    if (!answersAs(repo.full_name, repoRef)) return yield* new OffBoard({ repo: request.repo })
     // A repository that took the name of the one the member acted on since holds another issue.
     // The issue read answering another repository than this read is a stale board (below).
     if (repo.id !== request.repoId) return yield* new IssueReplaced({ issue: movedKey })
+    const [issue, after, before] = [yield* issueRead, yield* afterRead, yield* beforeRead]
+    if (!answersAs(issue.repository.full_name, repoRef)) {
+      return yield* new OffBoard({ repo: request.repo })
+    }
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests are not on the board" })
     }
@@ -425,7 +417,6 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
             { _tag: "Column", column: target.key },
             place.end,
             named,
-            { repo: repoRef.name, key: movedKey },
           )
         : null
     const plans = yield* store.plansOf(
@@ -465,10 +456,16 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       }
     }
 
-    const moved =
-      layout.columnOf(issue) === target.key
-        ? issue
-        : yield* applyWrites(issue, columnWrites(token, layout, orgLabels, repoRef, issue, target))
+    // Forgejo writes an issue by its repository's name, so its repository is read once more right
+    // before the first write: another repository may have taken the name during the reads above.
+    // Only the moment between this read and the write stays open, since Forgejo writes by no id.
+    const writesForgejo = layout.columnOf(issue) !== target.key
+    if (writesForgejo && (yield* forgejo.repo(token, repoRef)).id !== request.repoId) {
+      return yield* new IssueReplaced({ issue: movedKey })
+    }
+    const moved = writesForgejo
+      ? yield* applyWrites(issue, columnWrites(token, layout, orgLabels, repoRef, issue, target))
+      : issue
     // Forgejo can leave a label in place without an error; a card answered in a column the
     // issue is not in would show there until the next board read.
     if (layout.columnOf(moved) !== target.key) {

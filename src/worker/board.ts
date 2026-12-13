@@ -734,11 +734,14 @@ export const refuseArchived = (repo: ForgejoRepo) =>
 const editableIssue = (token: AccessToken, repoRef: RepoRef, request: IssueRequest) =>
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
-    const [repo, issue] = yield* Effect.all(
-      [forgejo.repo(token, repoRef), forgejo.issue(token, repoRef, request.number)],
+    // The issue read's failure waits for the repository's identity, which decides the answer
+    // first: a repository that took the name may not have the issue at all.
+    const [repo, issueRead] = yield* Effect.all(
+      [forgejo.repo(token, repoRef), Effect.exit(forgejo.issue(token, repoRef, request.number))],
       { concurrency: "unbounded" },
     )
     yield* refuseReplaced(repo.id, request)
+    const issue = yield* issueRead
     yield* refuseReplaced(issue.repository.id, request)
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests are not on the board" })
