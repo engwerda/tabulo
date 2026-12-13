@@ -291,8 +291,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `projectField`, `projectSprint` (`ending`; a close finishes only an issue closed under a name
     its board reads, `movedTo`, and rolls every other over, one under no key among them, as the
     server does; a kept neighbour by its own copy, never by another repository's issue a read lists
-    under its key), a placement by `placedFrom` and `endsAs` (once
-    per run, `known`), `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
+    under its key), a placement by `placedFrom` and `endsAs` (once per run, `known`), of the issue
+    under the key it names alone, so none once a newer read lists it under its repository's new
+    name, `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`, a newer read as it has it,
     `Listings.asRead`, and none once a read or answer names the issue otherwise than the drop,
     `renamedFrom`, since the server takes a neighbour only under its repository's name), `placedBy` (`placedAt`: by

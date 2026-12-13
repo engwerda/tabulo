@@ -1271,7 +1271,10 @@ as a sprint write does, and so does an estimate: also each the client keeps a re
 issue, shown or not, since a plan the member opens next shows its kept read until its own lands.
 Those a page shows and those a write on its way was made on go first, the rest four at a time, and a
 board whose read answers that it is gone is not read again. The page shows a placement only while it
-has the issue in a list the placement names and no issue around the drop in another list. For that
+has the issue in a list the placement names and no issue around the drop in another list, and
+under the name the placement names it by: once a newer read lists the issue under the name its
+repository took since, on any board, the placement shows nowhere, as the server refuses it
+(`off_board`), and a drop beside the issue goes beside it as that read has it. For that
 it takes a placement of the member's still on its way as saved where the page shows it, and as one
 that may have been saved where it does not, since a read may already have it saved. The server
 checks only that those issues are in the drop's list, so the page finds them among every issue it

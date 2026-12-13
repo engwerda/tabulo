@@ -2163,6 +2163,71 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     )
   })
 
+  it.each([
+    ["keeps", false],
+    ["gets back its name while the placement is saved, and loses it again after", true],
+  ] as const)(
+    "is placed beside an issue as another board's plan shows it under its repository's new name, never where a placement on its way by the old name put it, when the repository %s",
+    async (_, back) => {
+      const { client, forgejo, order, boardOver } = await session([
+        repo(
+          "api",
+          API,
+          [1, 2, 3].map((n) => issue("api", n)),
+        ),
+        repo("web", WEB, [issue("web", 1)]),
+      ])
+      await order(["acme/api#1", "acme/api#2", "acme/web#1"])
+      expect(backlogOf(await client.readPlan("default"))).toEqual(["api#1", "api#2", "web#1"])
+      // Offline, on the Plan page, web#1 goes to the top of the backlog; then web is renamed
+      // legacy, and the plan of board B, which reads api and legacy, is read while the default
+      // board's plan stays cached.
+      client.place("default", { key: "acme/web#1", toSprint: null, target: TOP_END })
+      forgejo.renameRepo("acme", "web", "legacy")
+      const b = await boardOver("B", ["api", "legacy"])
+      await client.readPlan(b)
+      // The issue shows under its new name alone, where B's read has it: the server refuses a
+      // placement by a name its repository no longer has, so no write on its way put it there.
+      const views = client.views()
+      expect(backlogOf(views.plans.get("default"))).toEqual(["api#1", "api#2"])
+      expect(backlogOf(views.plans.get(b))).toEqual(["api#1", "api#2", "legacy#1"])
+      expect(views.placedBy.get("acme/legacy#1")).toBeUndefined()
+      // On B, the New api#3 goes between api#2 and legacy#1.
+      client.place(b, {
+        key: "acme/api#3",
+        toSprint: null,
+        target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/legacy#1" },
+      })
+      expect(backlogOf(client.views().plans.get(b))).toEqual([
+        "api#1",
+        "api#2",
+        "api#3",
+        "legacy#1",
+      ])
+
+      if (back) forgejo.renameRepo("acme", "legacy", "web")
+      const first = await client.step()
+      if (back) forgejo.renameRepo("acme", "web", "legacy")
+      const drop = await client.step()
+      if (back) {
+        // The first placement is saved by the name web had back, so the server finds legacy#1 above
+        // api#2 and refuses the drop, which it places nowhere.
+        expect(first).toMatchObject(fulfilled)
+        expect(drop).toMatchObject({ status: "rejected", reason: { code: "neighbour_moved" } })
+        expect(backlogOf(await client.fetchPlan(b))).toEqual(["legacy#1", "api#1", "api#2"])
+      } else {
+        expect(first).toMatchObject({ status: "rejected", reason: { code: "off_board" } })
+        expect(drop).toMatchObject(fulfilled)
+        expect(backlogOf(await client.fetchPlan(b))).toEqual([
+          "api#1",
+          "api#2",
+          "api#3",
+          "legacy#1",
+        ])
+      }
+    },
+  )
+
   it("is sent beside an issue at an end once a move made before that end is sure to be skipped", async () => {
     const { client, order } = await session([
       repo("api", API, [1, 2, 3, 5].map((n) => issue("api", n)).concat(issue("api", 4, REVIEW))),
