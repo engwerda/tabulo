@@ -1095,11 +1095,13 @@ const sharingNames = (named: Iterable<readonly [string, number]>) => {
 /**
  * `pull` under the name its repository has now, `repo`, or nothing when its link's path does not end
  * in its repository's name and number, as Forgejo's links do, wherever Forgejo is served, or the
- * link has a query or fragment.
+ * link is not an HTTP one or has a query or fragment.
  */
 const namedAs = (pull: CardPullRequest, repo: ForgejoRepo): CardPullRequest | undefined => {
   // A link that ends in `?` or `#` has an empty query or fragment, which `URL` does not tell apart.
-  const url = URL.canParse(pull.url) && !/[?#]/.test(pull.url) ? new URL(pull.url) : undefined
+  const parsed = URL.canParse(pull.url) && !/[?#]/.test(pull.url) ? new URL(pull.url) : undefined
+  // Only a hierarchical URL's path can be set; an opaque one, as `custom:acme/web`, keeps its own.
+  const url = parsed?.protocol === "https:" || parsed?.protocol === "http:" ? parsed : undefined
   const tail = `/${pull.repo}/pulls/${pull.number}`.toLowerCase()
   const at = (url?.pathname.length ?? 0) - tail.length
   if (url === undefined || at < 0 || url.pathname.slice(at).toLowerCase() !== tail) {
