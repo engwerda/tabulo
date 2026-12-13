@@ -702,6 +702,52 @@ describe("a move that Forgejo applied only in part", () => {
   })
 })
 
+describe("a move that Forgejo applied only in part, of an issue a read lists under its repository's new name", () => {
+  it("reads again a plan that lists the issue under that name, which no page shows", async () => {
+    const queryClient = new QueryClient()
+    syncBoardsWithWrites(queryClient)
+    const card = inColumn(issue(57, "a5"), "done")
+    const board = fullBoard([card])
+    queryClient.setQueryData(boardQueryKey("acme", "default"), board)
+    // api was renamed core since; the side board's plan, which no page shows, lists the issue so.
+    const renamed = { ...card, key: "acme/core#57", repo: "core" }
+    queryClient.setQueryData(planQueryKey("acme", "side"), planOf([renamed]))
+    const happened: Array<string> = []
+    const reads: BoardReads = {
+      board: (org, id) => {
+        happened.push(`read board ${org} ${id}`)
+        return Promise.resolve(board)
+      },
+      plan: (org, id) => {
+        happened.push(`read plan ${org} ${id}`)
+        return Promise.resolve(planOf([renamed]))
+      },
+    }
+
+    const move = new MutationObserver(
+      queryClient,
+      moveWrites(
+        queryClient,
+        "acme",
+        () =>
+          Promise.reject(
+            new RequestFailed("Forgejo applied part of the move", 502, "move_partly_applied"),
+          ),
+        reads,
+      ),
+    ).mutate(
+      moveOn(board, {
+        key: "acme/api#57",
+        toColumn: "Status/Blocked",
+        target: { _tag: "End", end: "top" },
+      }),
+    )
+    await expect(move).rejects.toThrow("Forgejo applied part of the move")
+
+    expect(happened).toContain("read plan acme side")
+  })
+})
+
 describe("a move made on top of an earlier move of the same card", () => {
   const cards = [issue(71, "a1"), issue(72, "a2")]
   const board = fullBoard(cards)

@@ -960,9 +960,15 @@ export const moveWrites = (
     try {
       return { ...(await sendTo(queryClient, write, () => send(request))), request }
     } catch (error) {
-      // Forgejo changed the issue under the name the move sent.
+      // Forgejo changed the issue under the name the move sent, which a read since may list under
+      // its repository's new name, or another repository's issue may hold.
       if (error instanceof RequestFailed && error.code === "move_partly_applied") {
-        await readBoardsAgain(queryClient, org, reads, (card) => card.key === write.cardMove.key)
+        await readBoardsAgain(
+          queryClient,
+          org,
+          reads,
+          (card) => card.key === write.cardMove.key || sameIssue(card, write),
+        )
       }
       throw error
     }

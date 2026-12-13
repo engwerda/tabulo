@@ -269,8 +269,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`changesChips`), or a saved deletion or close whose answer leaves out an issue a cache has in its
   sprint (`leftOut`), `readBoardsAgain` reads again before the next write, `READS_AT_ONCE` at a
   time, each cached board and plan a page shows, that a write on its way was made on, or that lists
-  an issue the write may have changed. A read that fails leaves its board or plan as it was. The
-  others read themselves when a page shows them.
+  an issue the write may have changed, under its name or by its identity. A read that fails leaves
+  its board or plan as it was. The others read themselves when a page shows them.
 - `src/client/board/move-notices.ts` words a saved or failed move;
   `card-notices.tsx` toasts it.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
