@@ -150,12 +150,10 @@ const NoEpics = ({
           on a board or the Plan page.
         </p>
         {member ? (
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" onClick={onAdd} className={buttonClass.primary}>
-              <PlusIcon className="size-3.5" />
-              New epic
-            </button>
-          </div>
+          <button type="button" onClick={onAdd} className={`${buttonClass.primary} mt-4`}>
+            <PlusIcon className="size-3.5" />
+            New epic
+          </button>
         ) : (
           <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
             Members of {orgName} add epics.
