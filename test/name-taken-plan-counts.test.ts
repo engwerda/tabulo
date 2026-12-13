@@ -85,7 +85,7 @@ const setUp = async (setting: {
   /** How many issues the plan of `board` shows in `id`, listed or not; null when it cannot say. */
   const counted = (board: string, id: number) =>
     sprintIssues(planLists(client.views().plans.get(board) ?? EMPTY), id)
-  return { forgejo, cookie, client, other, defaultRepos, sprint, place, start, counted }
+  return { forgejo, cookie, ok, client, other, defaultRepos, sprint, place, start, counted }
 }
 
 describe("a plan whose sprint holds an issue of a repository its board does not read", () => {
@@ -332,5 +332,70 @@ describe("a close on its way of a sprint whose closed issue's repository its boa
     expect(counted("default", rollover.id)).toBe(0)
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect((await client.fetchPlan("default")).unlisted[rollover.id]).toBe(0)
+  })
+})
+
+describe("a close on its way beside a drop that kept an issue no read lists under its key any more", () => {
+  it("rolls the kept issue over as it is, not as another repository's issue an older read lists under its key", async () => {
+    const { forgejo, ok, client, other, sprint, place, start } = await setUp({
+      other: "legacy",
+      apiIssues: [boardIssue("api", 7)],
+      otherIssues: [
+        boardIssue("legacy", 7, {
+          id: 2007,
+          state: "closed",
+          closed_at: "2026-11-06T08:00:00Z",
+          updated_at: "2026-11-06T08:00:00Z",
+        }),
+      ],
+      more: [boardRepo("web", { id: THIRD, issues: [boardIssue("web", 1)] })],
+      repos: ["api", "web"],
+      otherRepos: ["api"],
+    })
+    const active = await sprint("Sprint 1", "2026-11-02", "2026-11-13")
+    const rollover = await sprint("Sprint 2", "2026-11-16", "2026-11-27")
+    await place("api", API, 7, active.id)
+    await start(active)
+    await client.readPlan("default")
+    // The board Other reads legacy's closed issue #7 while legacy has the name api.
+    forgejo.renameRepo("acme", "api", "spare")
+    forgejo.renameRepo("acme", "legacy", "api")
+    await client.readBoard(other)
+    // api has its name back, and the default board lists its open issue #7 in Todo.
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "spare", "api")
+    const board = await client.readBoard("default")
+    client.changeSprint("default", active.id, { rollover: rollover.id })
+    // The close shows api's #7 in Sprint 2, and the member drops web#1 below it there.
+    client.place("default", {
+      key: "acme/web#1",
+      toSprint: rollover.id,
+      target: { _tag: "Between", afterKey: "acme/api#7", beforeKey: null },
+    })
+    const inRollover = () =>
+      planLists(client.views().plans.get("default") ?? EMPTY)
+        .planned.find((list) => list.sprint.id === rollover.id)
+        ?.items.map((item) => [item.key, item.repoId])
+    expect(inRollover()).toEqual([
+      ["acme/api#7", API],
+      ["acme/web#1", THIRD],
+    ])
+    // Someone hides Todo, so the board's next read lists neither issue, and api's #7 shows under no
+    // key: the plan's read lists it under acme/api#7, where Other's newer read lists legacy's #7.
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: board.board.version,
+      name: board.board.name,
+      repos: board.board.repos,
+      columns: board.board.columns,
+      hidden: ["todo"],
+      dropUnreadable: false,
+    })
+
+    await client.readBoard("default")
+
+    // The drop kept api's open #7, which the close rolls over: web#1 goes into Sprint 2 below it.
+    expect(inRollover()).toEqual([["acme/web#1", THIRD]])
   })
 })

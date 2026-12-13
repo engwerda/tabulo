@@ -1220,7 +1220,9 @@ keeps what the page knew of the issues it was dropped beside when the member mad
 server answered since to the writes that put them there. When that is newer than every read the page
 holds that lists such an issue, as once a read under settings without its repository replaced the
 newest copy the page had, the drop shows beside it as the page knew it, and the issue itself shows
-as those reads have it, or nowhere when none lists it. The page keeps one such copy of each issue,
+as those reads have it, or nowhere when none lists it. A close on its way moves that copy as it
+moves the issue, by the copy's own state and name, never by another repository's issue an older read
+lists under its key. The page keeps one such copy of each issue,
 not one per drop, so for one event a drop can show beside the copy another drop kept. A newer read
 of the drop's board under the settings the page showed then that no longer names the issue's
 repository says the member can no longer read it, so the drop shows nowhere. These rules decide only

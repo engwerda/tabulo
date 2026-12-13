@@ -945,27 +945,27 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
    * Where the write moves an issue of the sprint: a deletion, and a close without a rollover, to
    * the backlog. A close finishes, to the backlog, only an issue closed under a name the board
    * reads (`readsRepo`), as the server finishes only the closed issues of the repositories it reads
-   * under the board's names, and rolls every other over, closed or not. The issue is as the writes
-   * so far leave the card the pages show, so a move into or out of Done before the close counts,
-   * else as the newest read has it, else as a write kept it (`kept`).
+   * under the board's names, and rolls every other over, closed or not. An issue a write kept is as
+   * it kept it (`kept`), never as another repository's issue that an older read lists under its key.
+   * Any other is as the writes so far leave the card the pages show under its key, so a move into or
+   * out of Done before the close counts, else as the newest read has it.
    */
-  const movedTo = (key: string, kept: BoardCard | undefined) => {
-    const issue = cards.get(key) ?? projecting.identities.get(key) ?? kept
+  const movedTo = (issue: ShownCard | undefined) => {
     const finished = issue?.state === "closed" && readsRepo(plan, issue.repo)
     return rollover !== null && !finished ? rollover : null
   }
   for (const [key, card] of projecting.kept) {
     if (card.plan?.sprint === known.id) {
-      const to = movedTo(key, card)
+      const to = movedTo(card)
       projecting.kept.set(key, { ...card, plan: { ...card.plan, ...listMoved(card.plan, to) } })
     }
   }
   for (const [key, itemPlan] of plans) {
     if (itemPlan?.sprint !== known.id) continue
-    const moved = { ...itemPlan, ...listMoved(itemPlan, movedTo(key, undefined)) }
-    const issue = projecting.identities.get(key)
-    if (issue !== undefined) moves.set(identityOf(issue), planList(moved))
     const card = cards.get(key)
+    const issue = projecting.identities.get(key)
+    const moved = { ...itemPlan, ...listMoved(itemPlan, movedTo(card ?? issue)) }
+    if (issue !== undefined) moves.set(identityOf(issue), planList(moved))
     plans.set(key, moved)
     if (card === undefined) continue
     const returned = { ...card, plan: moved }
