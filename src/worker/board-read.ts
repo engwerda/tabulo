@@ -262,10 +262,9 @@ export const readBoardRepos = (
       { concurrency: REPO_CONCURRENCY },
     )
     // A rename between two repositories' reads can give both names the same repository, and
-    // neither name can then be trusted.
-    const readIds = reads.flatMap((read) =>
-      read._tag === "Loaded" || read._tag === "ListingFailed" ? [read.repo.id] : [],
-    )
+    // neither name can then be trusted. A second read keeps its repository's first, so the first
+    // reads hold every repository a name answered.
+    const readIds = firstReads.flatMap((read) => ("repo" in read ? [read.repo.id] : []))
     const shared = new Set(readIds.filter((id, index) => readIds.indexOf(id) !== index))
     return reads.map((read): RepoIssues => {
       if ((read._tag === "Loaded" || read._tag === "ListingFailed") && shared.has(read.repo.id)) {

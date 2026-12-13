@@ -497,6 +497,39 @@ describe("GET /api/board", () => {
         )
       expect(secondPages).toHaveLength(2)
     })
+
+    it("leaves out a changed repository and another name that its own read answered once renamed", async () => {
+      // big keeps the second of two reads at a time busy until api's first read has ended, so web
+      // is read after the renames and api only again after that.
+      const big = boardRepo("big", {
+        issues: Array.from({ length: 12 }, (_, index) => boardIssue("big", index + 1)),
+      })
+      const web = boardRepo("web", { issues: [boardIssue("web", 1)] })
+      let renames = () => {}
+      const { forgejo, changes, read, save } = await shiftingBoard({
+        others: [big, web],
+        intercept: (method, path) => {
+          if (method === "GET" && path === "/api/v1/repos/acme/web") renames()
+          return undefined
+        },
+      })
+      const board = await save(["api", "big", "web"])
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => {
+        setState(first)("closed")
+        renames = () => {
+          renames = () => {}
+          forgejo.renameRepo("acme", "web", "legacy")
+          forgejo.renameRepo("acme", "api", "web")
+        }
+      })
+
+      const answer = await read(board)
+
+      expect(answer.failedRepos).toEqual([])
+      expect(answer.cards.map((card) => card.key.split("#")[0])).toEqual(Array(12).fill("acme/big"))
+    })
   })
 
   it("answers 503 rather than build columns from part of the labels", async () => {
