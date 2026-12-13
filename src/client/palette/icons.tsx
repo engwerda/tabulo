@@ -43,10 +43,12 @@ const GLYPHS = {
       <path d="m6.5 12.5 3-3.5 2.5 2 4-5" />
     </>
   ),
+  // A stack of work, not a flag: the milestone glyph is a flag, and cards show both.
   epics: (
     <>
-      <path d="M4 16.5V3.5" />
-      <path d="M4 4h10l-2 3 2 3H4" />
+      <path d="M10 3 16.5 6.5 10 10 3.5 6.5Z" />
+      <path d="m3.5 10 6.5 3.5 6.5-3.5" />
+      <path d="m3.5 13.5 6.5 3.5 6.5-3.5" />
     </>
   ),
   repository: (
