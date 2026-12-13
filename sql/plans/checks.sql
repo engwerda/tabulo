@@ -2,6 +2,8 @@
 -- (statements/*.sql, read here unchanged). run-checks.sh feeds sqlite3 with
 -- `PRAGMA foreign_keys = ON;`, migrations/0004_boards.sql, schema.sql, then this file.
 --
+-- A code such as E2 names the invariant that the checks starting with it prove.
+--
 -- Each check runs a statement, then records whether the database is in the state the invariant
 -- requires. A statement that must fail on a constraint prints sqlite3's error just above its
 -- check line. A batch (the statements of one D1 batch) runs here between BEGIN and COMMIT.
