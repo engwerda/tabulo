@@ -369,8 +369,9 @@ Progress comes from each issue's Forgejo state and the board's column rules. Clo
 as Done, even when closed before the board's Done window. Epics appear while open or closed within
 `BOARD_DONE_DAYS`. An issue in a repository you cannot read counts in the total and shows as
 unavailable, with no name or number. Like the insights, one page load reads at most 800 pages from
-Forgejo and looks up at most 200 issues on their own, and the page says when it did not read
-every issue. The page refreshes every minute.
+Forgejo. It looks up at most 200 issues on their own per attempt; a load whose token Tabulo
+refreshes midway tries once more, from the pages left. The page says when it did not read every
+issue. The page refreshes every minute.
 
 ### Import epics from labels
 

@@ -737,23 +737,23 @@ opens and every minute while it stays open, except while a write of the organiza
 way, whose end reads them again, so an epic renamed meanwhile shows its new title in the picker as
 on the issue. It shows an epic's id after its title when another open epic has that title, case
 and accents aside, as the server orders titles; the Epics page shows a card's id alike when another
-listed epic has its title. The issue's epic, when the open epics leave it out, shows
-as chosen, as not among the open epics, and cannot be chosen. An epic puts a New issue at the
-bottom of the backlog, which the picker says, and the page then says "Added api#1 to the backlog",
-or, when someone placed it first, "Added api#1 to “Checkout”. It keeps its place in the plan." A
-choice the server refused says why, such as that someone closed the epic meanwhile, since a closed
-epic takes no issue. One whose answer was lost says that it could not be confirmed, quoting no
-answer, until a read of the plan shows the issue in that epic. No choice is sent again. Each row of a backlog issue
-with an estimate shows it at its end, in a slot that rows without one keep empty, so the assignees
-line up, and its link names the estimate. **Open on board** goes to the issue's card on the board
-while the board shows its repository and column. When a refresh no longer lists the issue, the
-preview says it is no longer in this plan, or, when its repository failed to load, that its place
-could not be refreshed and why, and offers neither Add to backlog, an estimate to change, nor Open
-on board. A non-member sees the same lists and estimates, without drag handles or any way to place
-or estimate an issue. The page shows a placement or an estimate at once, and the member's board
-moves and new issues on their way too, as every board shows them, so the plan and the boards show
-the issues they share in one order. A new issue on its way shows in the backlog marked Saving, and
-nothing opens or moves it until the server answers. It sends the organization's placements and
+listed epic has its title. The issue's epic, when the open epics leave it out, shows as chosen, as
+not among the open epics, and cannot be chosen. An epic puts a New issue at the bottom of the
+backlog, which the picker says, and the page then says "Added api#1 to the backlog", or, when
+someone placed it first, "Added api#1 to “Checkout”. It keeps its place in the plan." A choice the
+server refused says only why it was not saved, such as “The epic is closed, and a closed epic takes
+no issue.” One whose answer was lost says that it could not be confirmed, quoting no answer, until
+a read of the plan shows the issue in that epic. No choice is sent again. Each row of a backlog
+issue with an estimate shows it at its end, in a slot that rows without one keep empty, so the
+assignees line up, and its link names the estimate. **Open on board** goes to the issue's card on
+the board while the board shows its repository and column. When a refresh no longer lists the issue,
+the preview says it is no longer in this plan, or, when its repository failed to load, that its
+place could not be refreshed and why, and offers neither Add to backlog, an estimate to change, nor
+Open on board. A non-member sees the same lists and estimates, without drag handles or any way to
+place or estimate an issue. The page shows a placement or an estimate at once, and the member's
+board moves and new issues on their way too, as every board shows them, so the plan and the boards
+show the issues they share in one order. A new issue on its way shows in the backlog marked Saving,
+and nothing opens or moves it until the server answers. It sends the organization's placements and
 estimates one at a time with the board's moves and new issues, in the order the member made them,
 and names each one's neighbours from the plan of the board it was made on as the writes before it
 left it, so a placement can name an issue that an earlier one put in the backlog, and an issue's
@@ -1360,29 +1360,31 @@ issue they cannot read.
   without its repository or number; it counts in `total`, its estimate in `points.total`, and it
   is in no column.
 - **Reads.** The endpoint reads the organization's open epics and those closed within
-  `BOARD_DONE_DAYS`, their issues' plans, and the default board's columns from D1, then the
-  organization's labels and repositories. For the 20 repositories that hold the most of these
-  issues, it reads the open issues and the issues closed within `BOARD_DONE_DAYS`, as a board reads
-  them. A repository of the other issues that the organization's listing does not show, or whose
-  name names another repository by the time it is listed, is read by its id first, each once and at
-  most 200 of them, so an issue of a renamed or transferred repository still shows under its new
-  name when the user can read it. Then it reads each other issue of a repository the user can read
-  on its own, at most four at once and 200 per attempt, the issues that describe the shown epics
-  included, those of the epics changed last first. An issue of a repository the user cannot read
-  takes no read and is unavailable, and so is an issue of a repository whose issue listing Forgejo
-  denies (403 or 404 after the repository's own read answered, as for a team without the issues
-  unit), since Forgejo denies each of its issues alike; `failedRepos` does not name that one, since
-  the denial is the user's access. An issue whose read answers another repository is not shown under
-  that name. Labels, listings, repositories read by id, and issues read on their own share the
-  800-page budget, in that order, and so does a listing's read of an issue that its two listings
-  answer in different states in the same second. A refused token is refreshed once, and the read
-  starts again on the pages the budget has left. A read so makes at most 1,043 Forgejo requests:
-  twice the organization, its repository listing of at most 100 pages, and the 20 listed
-  repositories' own reads, plus the 800 pages and the refresh, besides the redirects Forgejo answers
-  for a renamed repository's old name. An issue that is not read, because the limits ran out or its
-  read failed, counts in `incomplete.children` and shows as unavailable. A repository whose listing
-  fails otherwise or is cut short is named in `failedRepos`, and its issues are read on their own.
-  The endpoint writes nothing.
+  `BOARD_DONE_DAYS`, their issues' plans, and the default board's columns from D1, while it reads
+  the organization, its labels, and its repositories from Forgejo; only the issue reads wait for
+  both. For the 20 repositories that hold the most of these issues, it reads the open issues and the
+  issues closed within `BOARD_DONE_DAYS`, as a board reads them. A repository of the other issues
+  that the organization's listing does not show, or whose name names another repository by the time
+  it is listed, is read by its id first, each once and at most 200 of them, so an issue of a renamed
+  or transferred repository still shows under its new name when the user can read it. Then it reads
+  each other issue of a repository the user can read on its own, at most four at once and 200 per
+  attempt, the issues that describe the shown epics included, those of the epics changed last first.
+  An issue of a repository the user cannot read takes no read and is unavailable, and so is an issue
+  of a repository whose issue listing Forgejo denies (403 or 404 after the repository's own read
+  answered, as for a team without the issues unit), since Forgejo denies each of its issues alike;
+  `failedRepos` does not name that one, since the denial is the user's access. An issue whose read
+  answers another repository is not shown under that name. Labels, listings, repositories read by
+  id, and issues read on their own share the 800-page budget, in that order, and so does a listing's
+  read of an issue that its two listings answer in different states in the same second. A refused
+  token is refreshed once, and the read starts again on the pages the budget has left, with another
+  200 issue reads, since the first attempt's answers are dropped. A read so makes at most 1,044
+  Forgejo requests: twice the organization, its repository listing of at most 100 pages, and the 20
+  listed repositories' own reads, plus the 800 pages, the token refresh, and the read of the current
+  user that follows it, besides the redirects Forgejo answers for a renamed repository's old name.
+  An issue that is not read, because the limits ran out or its read failed, counts in
+  `incomplete.children` and shows as unavailable. A repository whose listing fails otherwise or is
+  cut short is named in `failedRepos`, and its issues are read on their own. The endpoint writes
+  nothing.
 - **Display.** Each epic shows its title, state, progress segments and legend, completion
   percentage, points, and an expandable list of its issues in plan order. Search (`q`, which matches
   the title and the reference of the issue that describes the epic), state (`state`: `open` or
