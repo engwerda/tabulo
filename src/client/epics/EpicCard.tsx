@@ -328,7 +328,9 @@ export const EpicCard = ({
                 <IssueRef repo={shortRepo(org, link.repo)} number={link.number} />
               </a>
             ) : (
-              <span>an issue not available to you</span>
+              <span title="Not available to you, or Tabulo could not read it now">
+                an unavailable issue
+              </span>
             )}
           </p>
         )}

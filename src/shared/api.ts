@@ -1198,12 +1198,17 @@ export type Epic = typeof Epic.Type
 /** The organization's open epics and those closed within the Done window. */
 export const Epics = Schema.Struct({
   org: Schema.String,
+  /** When the Done window starts, as an ISO time: the answer lists the epics closed since. */
+  closedSince: Schema.String,
   /** The default board's columns, hidden ones included. */
   columns: Schema.Array(BoardColumn),
   epics: Schema.Array(Epic),
   /** The repositories whose issue listing failed or was cut short, as the user reads them. */
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
-  /** Issues Tabulo did not read, which show as unavailable. */
+  /**
+   * Issues Tabulo did not read, past its limits or because their read failed, which show as
+   * unavailable.
+   */
   incomplete: Schema.Struct({ children: Schema.Number }),
 })
 export type Epics = typeof Epics.Type

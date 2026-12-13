@@ -21,7 +21,9 @@ export const skippedSentence = ({
 }: ImportEpicsResult["skipped"]) => {
   const phrases = [
     pulls > 0 ? count(pulls, "pull request", "pull requests") : "",
-    unavailable > 0 ? `${count(unavailable, "issue", "issues")} not available to you` : "",
+    unavailable > 0
+      ? `${count(unavailable, "reference", "references")} to no issue you can read`
+      : "",
     unread > 0 ? `${count(unread, "issue", "issues")} Tabulo could not look up` : "",
     claimed > 0 ? `${count(claimed, "issue", "issues")} already in another epic` : "",
     full > 0 ? `${count(full, "issue", "issues")} past an epic's 200` : "",

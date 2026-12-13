@@ -1382,8 +1382,9 @@ issue they cannot read.
   issues show (`open`, their ids) live in the address. The default sort is most recently updated;
   progress and issue-count sorts run descending with update time and id as tie breakers. The summary
   covers the shown epics and marks open epics that have issues but none done as at risk. When
-  `incomplete` counts anything, the page says that Tabulo did not read every issue, and when a
-  repository failed it names it. The client refreshes every minute, except while a write of the
+  `incomplete` counts anything, the page says how many issues Tabulo could not read, without a
+  cause, since the count holds failed reads and those past the limits alike, and when a repository
+  failed it names it. The client refreshes every minute, except while a write of the
   organization is on its way.
 - **Writes.** A member adds an epic from New epic, and renames, closes, reopens, or deletes it
   from its menu; a deletion asks first and says that the issues stay. A rename or deletion names
@@ -1394,17 +1395,19 @@ issue they cannot read.
   version. These writes wait for the organization's writes before them, are never sent again, and
   after each the page, the plans, and the boards read again. In an issue's preview on the board and the Plan page, the **Epic** picker
   lists the open epics by title and None. A choice is a plan write that waits like a placement and
-  shows on the issue's cards and rows at once. Choosing an epic for a New issue adds it to the
-  bottom of the backlog. Board cards and plan rows show an issue's epic as a chip, its full title
-  on hover and to screen readers.
+  shows on the issue's cards and rows at once. A refused choice says why it was not saved, a
+  closed or deleted epic, and nothing of where the issue is now. Choosing an epic for a New issue
+  adds it to the bottom of the backlog. Board cards and plan rows show an issue's epic as a chip,
+  its full title on hover and to screen readers.
 - **Preview.** A plain click on an issue of an epic, or on the issue that describes an epic,
   opens a preview as on the dashboard, and the address names it as
   `item=<owner>/<repo>#<number>`, percent-encoded, so Back closes it and a reload keeps it. A click
   with a modifier key or the middle button opens Forgejo in a new tab, and an unavailable issue
   has no link. `findEpicPreview` looks the address up among every epic in the answer, whatever the
   filters show, by its repository's current name and its number. An address that the epics do not
-  list once a read since the page opened has succeeded closes with a notice that gives the
-  likeliest reason, unless a repository failed to load. A preview keeps showing its issue when a
+  list once a read since the page opened has succeeded closes with a notice that says which epics
+  the page lists, the open ones and those closed since `closedSince`, and, when Tabulo could not
+  read every issue, that it may be one of them, unless a repository failed to load. A preview keeps showing its issue when a
   refresh no longer lists it, until it closes. It reads and comments through the endpoints of the
   dashboard's preview, and shows the issue's column, **Epic**, the epic it belongs to, the epic it
   describes, its estimate, assignees, and labels. The issue that describes an epic carries its own
@@ -1415,7 +1418,7 @@ issue they cannot read.
 
 | Endpoint | Result |
 |---|---|
-| `GET /api/epics?org=` | `{ org, columns, epics, failedRepos, incomplete }`, with `incomplete` as `{ children }`. |
+| `GET /api/epics?org=` | `{ org, closedSince, columns, epics, failedRepos, incomplete }`, with `closedSince` the Done window's start and `incomplete` as `{ children }`. |
 | `GET /api/epics/open?org=` | `{ epics }`, the open epics as `{ id, title }` by title, case and accents aside, then by id, for pickers. |
 | `POST /api/epics` | Adds an open epic and answers with `{ epic }`. |
 | `POST /api/epics/update` | Renames, closes, or reopens an epic and answers with `{ epic }`. |

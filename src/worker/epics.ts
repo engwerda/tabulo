@@ -400,6 +400,7 @@ export const loadEpics = (
 
     return {
       org,
+      closedSince: new Date(windowStart).toISOString(),
       columns: layout.columns,
       epics: epics.map(toEpic),
       failedRepos,

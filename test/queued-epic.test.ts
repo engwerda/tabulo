@@ -13,6 +13,7 @@ import {
   seenEpic,
 } from "../src/client/epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../src/client/epics/epics-view.ts"
+import { epicFailedNotice } from "../src/client/plan/epic-notices.ts"
 import { planLists, type ShownPlan } from "../src/client/plan/plan-view.ts"
 import type { EpicResult, Epics, OpenEpics } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -245,6 +246,49 @@ describe("a refused epic choice", () => {
     expect(epicsOn(client.views()).plan["api#1"]).toBeNull()
   })
 
+  it("says why a choice was not saved, never where the issue is now, which the picker shows once read", async () => {
+    const { client, epic, post } = await session([])
+    const [first, second] = [epic(0), epic(1)]
+    // Another member puts the New issue in Search, then closes Checkout, before the member's
+    // choice of Checkout, made on the issue as New, reaches the server.
+    const placed = await post("/api/plan/epic", {
+      org: "acme",
+      repo: "api",
+      number: 1,
+      repoId: client
+        .views()
+        .plans.get("default")
+        ?.items.find(({ key }) => key === "acme/api#1")?.repoId,
+      epic: second.id,
+    })
+    expect(placed.status).toBe(200)
+    const closed = await post("/api/epics/update", {
+      org: "acme",
+      epic: first.id,
+      version: first.version,
+      title: first.title,
+      state: "closed",
+    })
+    expect(closed.status).toBe(200)
+    const write = client.chooseEpic("default", "acme/api#1", { id: first.id, title: first.title })
+
+    const [ended] = await client.settle()
+
+    expect(ended?.status).toBe("rejected")
+    const reason = (ended as PromiseRejectedResult).reason as Error
+    expect(epicFailedNotice(write, reason, "failed")).toEqual({
+      tone: "warning",
+      title: {
+        before: "Could not add ",
+        issue: { repo: "api", number: 1 },
+        after: " to “Checkout”",
+      },
+      detail: "The epic is closed, and a closed epic takes no issue.",
+    })
+    await client.readPlan("default")
+    expect(epicsOn(client.views()).plan["api#1"]).toBe("Search")
+  })
+
   it("names a deleted epic's refusal, and leaves a New issue New", async () => {
     const { client, epic, post } = await session([])
     const checkout = epic(0)
@@ -265,6 +309,9 @@ describe("a refused epic choice", () => {
     const [ended] = await client.settle()
     expect(ended).toMatchObject({ status: "rejected", reason: { code: "epic_not_found" } })
     expect(client.epicNotice(write)).toBe("failed")
+    expect(
+      epicFailedNotice(write, (ended as PromiseRejectedResult).reason as Error, "failed").detail,
+    ).toBe("The epic was deleted.")
     expect(listsOf(client.views().plans.get("default")).fresh).toContain("api#2")
   })
 })

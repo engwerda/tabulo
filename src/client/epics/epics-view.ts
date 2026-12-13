@@ -148,13 +148,24 @@ export const epicSummary = (epics: ReadonlyArray<Epic>) => {
 export const isAtRisk = (epic: Epic) =>
   epic.state === "open" && epic.progress.total > 0 && epic.progress.done === 0
 
-/** What Tabulo did not read, as a sentence; empty when it read every issue. */
+/**
+ * What Tabulo did not read, as sentences; empty when it read every issue. The answer counts
+ * issues past its limits and those whose read failed alike, so it names neither cause.
+ */
 export const incompleteNotice = ({ children }: Epics["incomplete"]) =>
   children === 0
     ? ""
-    : `Tabulo reached its limit of Forgejo requests and did not read ${
-        children === 1 ? "1 issue, which shows" : `${children} issues, which show`
-      } as unavailable. Refresh to read them again.`
+    : `Tabulo could not read ${
+        children === 1 ? "1 issue; it shows" : `${children} issues; they show`
+      } as unavailable. Refresh to try again.`
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Which closed epics the page lists, as a sentence, by the window `data` names, at `now`. */
+const listedEpics = (data: Epics, now: number) => {
+  const days = Math.max(1, Math.round((now - Date.parse(data.closedSince)) / DAY_MS))
+  return `The page lists open epics and those closed in the last ${days === 1 ? "day" : `${days} days`}.`
+}
 
 /** The epic an issue is in, and that epic as the page lists it, when it lists it. */
 export type PreviewEpic = {
@@ -226,17 +237,20 @@ export const findEpicPreview = (data: Epics, ref: string): EpicPreview | undefin
 }
 
 /**
- * The notice that closes a preview of `ref`, which these epics do not list, with its likeliest
- * reason; null while a repository failed to load, as the next read may list it.
+ * The notice that closes a preview of `ref`, which these epics do not list, at `now`: which epics
+ * the page lists, and that it may be an issue Tabulo could not read; null while a repository
+ * failed to load, as the next read may list it. The answer cannot say whether the issue is in an
+ * epic the page does not list, or whether the member can read it, so the notice says neither.
  */
-export const epicPreviewMiss = (data: Epics, ref: string): MissNotice | null => {
+export const epicPreviewMiss = (data: Epics, ref: string, now: number): MissNotice | null => {
   if (data.failedRepos.length > 0) return null
+  const lists = listedEpics(data, now)
   return {
     title: `${ref} is not among these epics`,
     detail:
       data.incomplete.children > 0
-        ? "Tabulo did not read every issue of these epics, so it may be one of them, or it is not available to you."
-        : `It is in no epic of ${data.org}, or not available to you.`,
+        ? `Tabulo could not read every issue of these epics, so it may be one of them. ${lists}`
+        : lists,
   }
 }
 

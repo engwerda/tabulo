@@ -58,9 +58,10 @@ export const epicSavedNotice = (
 
 /**
  * What the page says of `write`, an epic choice that ended with `error` as `outcome` tells: not
- * saved, with why the server refused it, or not confirmed, while the plan reads itself again. None
- * offers Retry: the server refuses a refused one again, and one that may have been saved would undo
- * another member's choice since.
+ * saved, with why the server refused it, or not confirmed, while the plan reads itself again. A
+ * refusal says nothing of where the issue is now, which someone may have changed since the member
+ * saw it; the picker shows it. None offers Retry: the server refuses a refused one again, and one
+ * that may have been saved would undo another member's choice since.
  */
 export const epicFailedNotice = (
   write: EpicWrite,
@@ -76,20 +77,21 @@ export const epicFailedNotice = (
     }
   }
   const code = error instanceof RequestFailed ? error.code : undefined
+  // The server refuses a choice of an epic with `plan_changed` only when the epic is closed
+  // (`plan-epic-refusal.sql`).
   const why =
     code === "epic_not_found"
-      ? "Someone deleted the epic meanwhile."
+      ? "The epic was deleted."
       : code === "plan_changed"
-        ? "Someone closed the epic meanwhile, and a closed epic takes no issue."
+        ? "The epic is closed, and a closed epic takes no issue."
         : sentence(error.message)
-  const stays = write.fromNew ? "It stays New." : "It keeps the epic it had."
   return {
     tone: "warning",
     title:
       write.epic === null
         ? { before: "Could not take ", issue, after: " out of its epic" }
         : { before: "Could not add ", issue, after: ` to “${write.epic.title}”` },
-    detail: `${why} ${stays}`,
+    detail: why,
   }
 }
 

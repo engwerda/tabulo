@@ -169,6 +169,8 @@ describe("GET /api/epics?org=", () => {
 
     const { data } = await readEpics()
 
+    // The Done window, 14 days back from 15 days after the clock's start.
+    expect(data.closedSince).toBe("2026-11-08T09:00:00.000Z")
     expect(data.columns.map(({ key }) => key)).toEqual([
       "Status/Backlog",
       inProgress.name,
