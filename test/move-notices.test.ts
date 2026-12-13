@@ -114,6 +114,10 @@ describe("a move that may have been saved", () => {
     // The Worker's own message for this code, as test/board-ends.test.ts pins it.
     ["a repository failed to list", refused("board_read_failed", boardReadFailed, 503)],
     [
+      "a gateway answered that Forgejo applied it in part, and that nothing changed",
+      refused("move_partly_applied", "Nothing changed. Try again.", 502),
+    ],
+    [
       "a gateway answered with a refusal's code",
       refused("board_changed", "The board changed before the move could be saved", 502),
     ],
@@ -185,30 +189,18 @@ describe("a move that was not sent after an earlier move of its card", () => {
     })
   })
 
-  it("offers no Retry after Forgejo applied the earlier move in part", () => {
+  it("says the earlier move could not be confirmed, quoting no answer, when it may have been applied in part", () => {
+    // A gateway can send this code, with any text, after the move was saved whole.
     const partly = new MoveSkipped(
       earlier,
-      refused("move_partly_applied", "Forgejo applied part of the move", 502),
+      refused("move_partly_applied", "Nothing changed. Try again.", 502),
     )
 
     expect(moveFailedNotice(partly, later, columnTitle, retry)).toEqual({
       tone: "error",
       title: { before: "Could not move ", issue, after: "" },
       detail:
-        "Its move to Review was only partly applied, so its move to Done was not sent. Forgejo applied part of the move. Check the card before moving it again.",
-      key: "card:web#68",
-    })
-    expect(
-      moveFailedNotice(
-        refused("move_partly_applied", "Forgejo applied part of the move", 502),
-        earlier,
-        columnTitle,
-        retry,
-      ),
-    ).toEqual({
-      tone: "error",
-      title: "The move was only partly applied",
-      detail: "Forgejo applied part of the move. Check the card before moving it again.",
+        "Its move to Review could not be confirmed, so its move to Done was not sent. Check the card before moving it again.",
       key: "card:web#68",
     })
   })

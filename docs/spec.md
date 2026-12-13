@@ -318,10 +318,10 @@ the board.
     that others may see the card elsewhere in the column. A move the member makes on the board while
     an earlier move of the same card is on its way starts where the earlier move puts the card; when
     the earlier move is not saved, the later one is not sent, and one notice says why and offers
-    Retry of the later move, unless Forgejo applied the earlier move in part or it could not be
-    confirmed. When Forgejo applied a move only in part, or a move may have been saved (below), the
-    board reads again every board and plan that a page shows, that a write on its way was made on,
-    or that the client keeps a read of that lists the card, before it sends the next write. A move
+    Retry of the later move, unless the earlier move could not be confirmed. When a move may have
+    been saved (below), as when Forgejo applied it in part, the board reads again every board and
+    plan that a page shows, that a write on its way was made on, or that the client keeps a read of
+    that lists the card, before it sends the next write. A move
     placed beside a card that moved since the board read it, by someone else or after the member's
     own earlier write failed, changes nothing: a notice says the board changed before it was saved,
     and the board reads itself again.
@@ -332,9 +332,9 @@ the board.
     undo: its notice says the move could not be confirmed, quoting no answer, such as "Could not
     confirm the move of api#1. It may have been saved, so check the card before moving it again.",
     and offers no Retry, whatever code the answer carries, since a gateway may answer any status
-    with any code and any text; only `move_partly_applied` says instead that Forgejo applied the
-    move in part. A later move of the card, not sent behind it, says the earlier move could not be
-    confirmed, quoting no answer either. Likewise only a 404 `board_not_found` lets the page drop a board's cached reads as gone.
+    with any code and any text, `move_partly_applied` among them. A later move of the card, not
+    sent behind it, says the earlier move could not be confirmed, quoting no answer either.
+    Likewise only a 404 `board_not_found` lets the page drop a board's cached reads as gone.
     A later move of the card not sent behind an earlier one that was itself not sent, as one
     dropped beside an issue whose write failed, says neither was sent, and offers no Retry. Retry sends a failed move or placement again as the member made it, also when the board or plan no longer shows the issue, as after its repository failed
     to list, and the server decides. A move's Retry
