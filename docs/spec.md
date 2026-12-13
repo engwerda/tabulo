@@ -1254,9 +1254,10 @@ writes:
    when Forgejo answers the repository under another full name, because it was renamed or
    transferred, as the board leaves it out until a member saves the new name. The name counts in
    the read of the repository and in the read of the issue, as for a move.
-3. Answers 409 with the code `issue_replaced` and changes nothing when the issue read names another
-   repository id than `repoId`: the repository the member saw was renamed away and another took its
-   name, so `repo#number` now names that one's issue. The notice says so, that nothing changed, and
+3. Answers 409 with the code `issue_replaced` and changes nothing when the repository read answers
+   another id than `repoId`: the repository the member saw was renamed away and another took its
+   name, so `repo#number` now names that one's issue. It answers so before the issue read's failure,
+   since that repository may not have the issue. The notice says so, that nothing changed, and
    that the plan reads itself again ("acme/web#9 is now another issue: its repository was renamed
    or replaced meanwhile. Nothing changed. Refreshing the plan…"), and offers no Retry. Then
    answers 409 with the code `issue_closed` and changes nothing when the issue is closed, as after

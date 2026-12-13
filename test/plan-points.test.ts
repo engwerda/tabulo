@@ -330,6 +330,27 @@ describe("an estimate of a renamed repository's issue", () => {
     expect(await storedRows()).toEqual(before)
   })
 
+  it("answers 409 issue_replaced, not 404, when the repository that took the name has no such issue", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next"))
+    const { post, forgejo } = await session({ orgs: [org] })
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const before = await storedRows()
+
+    const response = await post("/api/plan/points", {
+      org: "acme",
+      repo: "web",
+      number: 9,
+      repoId: PLAN_REPO_IDS.web,
+      points: 3,
+    })
+
+    expect(response.status).toBe(409)
+    expect(((await response.json()) as { code: string }).code).toBe("issue_replaced")
+    expect(await storedRows()).toEqual(before)
+  })
+
   it("answers 404 when another repository takes the name between its reads, and writes nothing", async () => {
     const { post, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues/9")
     const before = await storedRows()

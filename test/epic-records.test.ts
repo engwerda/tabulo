@@ -1066,6 +1066,21 @@ describe("POST /api/plan/epic", () => {
     expect(await everyRow()).toEqual(before)
   })
 
+  it("answers 409 issue_replaced, not 404, when the repository that took the name has no such issue", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next"))
+    const { post, forgejo } = await epics([org])
+    const epic = await addEpic(post)
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const before = await everyRow()
+
+    const response = await post("/api/plan/epic", { ...pointsOf("web", 9), epic: epic.id })
+
+    expect(await errorOf(response)).toMatchObject({ status: 409, code: "issue_replaced" })
+    expect(await everyRow()).toEqual(before)
+  })
+
   it("answers 409 off_board when the repository is renamed between its reads, and writes nothing", async () => {
     const { post, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues/9", [
       ["web", "site"],

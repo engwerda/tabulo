@@ -474,6 +474,21 @@ describe("POST /api/plan/place of an issue whose repository's name another repos
     })
     expect(await storedRows()).toEqual(before)
   })
+
+  it("answers 409 issue_replaced, not 404, when the repository that took the name has no such issue", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next"))
+    const { post, forgejo } = await session({ orgs: [org] })
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const before = await storedRows()
+
+    const response = await post("/api/plan/place", sprintPlacement("web", 9, null))
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(await storedRows()).toEqual(before)
+  })
 })
 
 describe("POST /api/plan/place into a sprint", () => {
