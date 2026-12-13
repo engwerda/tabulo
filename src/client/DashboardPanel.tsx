@@ -5,6 +5,7 @@ import { markNotificationRead, RequestFailed } from "./api.ts"
 import { notificationState, type Preview } from "./dashboard-preview.ts"
 import { absoluteTime, relativeTime } from "./format.ts"
 import { IssuePanel, Property } from "./issue/IssuePanel.tsx"
+import type { NameTaken } from "./issue/preview.ts"
 import { IssueRef } from "./ui/IssueRef.tsx"
 import { CheckIcon } from "./ui/icons.tsx"
 import { LabelList } from "./ui/LabelChip.tsx"
@@ -23,8 +24,8 @@ type DashboardPanelProps = {
   readonly onCommented: () => void
   readonly restoreFocus: () => void
   readonly onClose: () => void
-  /** Another repository took the name the issue was read under (`PreviewControls`). */
-  readonly nameTaken: boolean
+  /** Whether another repository took a repository's name the dashboard lists (`PreviewControls`). */
+  readonly nameTaken: NameTaken
 }
 
 /**

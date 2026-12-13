@@ -11,8 +11,10 @@ import {
   closeMove,
   focusAfterPreview,
   type HeldPreview,
+  issueNameTaken,
   issueRef,
   type MissNotice,
+  type NameTaken,
   nameTaken,
   openedEntry,
   PREVIEW_PARAM,
@@ -31,13 +33,14 @@ export type OpenPreview = (ref: string, link: HTMLAnchorElement) => void
 
 /**
  * What a page's panel gets to open another preview, close this one, and give focus back, and
- * whether another repository took the name of the issue it shows (`previewNow`).
+ * whether another repository took a repository's name the page lists (`nameTaken`), as of the
+ * issue it shows or of a pull request that references it.
  */
 export type PreviewControls = {
   readonly open: OpenPreview
   readonly close: () => void
   readonly restoreFocus: () => void
-  readonly nameTaken: boolean
+  readonly nameTaken: NameTaken
 }
 
 /** The keys a page handles while a preview is open. */
@@ -177,7 +180,7 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   const hold = previewNow(previewedRepoId(entry), held.current, ref, find)
   held.current = hold.held
   const shown = hold.shown
-  const taken = shown !== undefined && nameTaken(shown.issue, listed)
+  const taken = nameTaken(listed)
 
   const opener = useRef<PreviewOrigin | null>(null)
   // A preview restored by a reload or reached through history takes its issue's row as its opener
@@ -257,7 +260,7 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
     )
     if (action === null) return
     if (action === "close") close()
-    else if (!taken && !readAsReplaced(queryClient, shown.issue)) {
+    else if (!issueNameTaken(shown.issue, taken) && !readAsReplaced(queryClient, shown.issue)) {
       window.open(shown.issue.url, "_blank", "noreferrer")
     }
     event.preventDefault()

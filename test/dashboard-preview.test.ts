@@ -10,7 +10,12 @@ import {
   type Preview,
   withoutNotification,
 } from "../src/client/dashboard-preview.ts"
-import { type HeldPreview, nameTaken, previewNow } from "../src/client/issue/preview.ts"
+import {
+  type HeldPreview,
+  issueNameTaken,
+  nameTaken,
+  previewNow,
+} from "../src/client/issue/preview.ts"
 import type { Dashboard, DashboardItem, NotificationItem, Section } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
 
@@ -246,7 +251,10 @@ describe("findPreview", () => {
         held = now.held
         const taken =
           now.shown !== undefined &&
-          nameTaken(now.shown.issue, (wanted) => listedRepoIds(data, wanted))
+          issueNameTaken(
+            now.shown.issue,
+            nameTaken((wanted) => listedRepoIds(data, wanted)),
+          )
         return { ...now, nameTaken: taken }
       })
     }
@@ -313,6 +321,20 @@ describe("findPreview", () => {
 
       expect(previews.map((now) => now.shown?.issue.repoId)).toEqual([web.repoId, web.repoId])
       expect(previews.map((now) => now.nameTaken)).toEqual([false, true])
+    })
+
+    it("says another repository took the name of a pull request's repository that it lists", () => {
+      // The preview is of web#9; a pull request of api references it, and api's name changed hands.
+      const api = item("acme/api", 3, { kind: "pull" })
+      const taker = { ...item("acme/api", 4), repoId: api.repoId + 1 }
+      const taken = nameTaken((repo) =>
+        listedRepoIds(dashboard({ assigned: loaded([web, taker]) }), repo),
+      )
+
+      expect(taken("acme/api", api.repoId)).toBe(true)
+      expect(taken("ACME/API", taker.repoId)).toBe(false)
+      expect(taken("acme/web", web.repoId)).toBe(false)
+      expect(taken("acme/docs", 77)).toBe(false)
     })
 
     it("says nothing was taken of an issue it keeps under its own name or finds under a new one", () => {

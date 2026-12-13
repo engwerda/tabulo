@@ -122,14 +122,23 @@ export const previewNow = <P extends { readonly issue: PanelIssue }>(
   return holdPreview(held, ref === null ? undefined : find(ref, repoId), ref, repoId)
 }
 
+/** Whether another repository took a repository's name: `repo`, its `owner/name`, and its id. */
+export type NameTaken = (repo: string, repoId: number) => boolean
+
 /**
- * Whether the page knows that another repository took the name `issue` was read under: it lists
- * another repository's issue, of any number, under that repository name. `listed` answers the
- * repository ids of what the page lists of a repository, by its `owner/name`. The issue's Forgejo
- * address, by that name, may then open the other repository's page.
+ * Whether the page knows that another repository took the name `repo` from the repository `repoId`:
+ * it lists another repository's issue, of any number, under that name. `listed` answers the
+ * repository ids of what the page lists of a repository, by its `owner/name`. A Forgejo address by
+ * that name, of an issue's or of a pull request's, may then open the other repository's page.
  */
-export const nameTaken = (issue: PanelIssue, listed: (repo: string) => ReadonlyArray<number>) =>
-  listed(`${issue.owner}/${issue.repo}`).some((repoId) => repoId !== issue.repoId)
+export const nameTaken =
+  (listed: (repo: string) => ReadonlyArray<number>): NameTaken =>
+  (repo, repoId) =>
+    listed(repo).some((listedId) => listedId !== repoId)
+
+/** Whether another repository took the name the issue was read under (`NameTaken`). */
+export const issueNameTaken = (issue: PanelIssue, taken: NameTaken) =>
+  taken(`${issue.owner}/${issue.repo}`, issue.repoId)
 
 /** The notice that closes a preview the page does not list. */
 export type MissNotice = { readonly title: string; readonly detail: string }

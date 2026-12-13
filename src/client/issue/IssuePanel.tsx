@@ -29,6 +29,7 @@ import {
   type Replaced,
   storeDetailComment,
 } from "./panel-issue.ts"
+import { issueNameTaken, type NameTaken } from "./preview.ts"
 
 /**
  * The board and the dashboard read the same issue under the same key; Forgejo ignores case. The
@@ -373,6 +374,9 @@ const PULL_STATES: Record<
   },
 }
 
+/** A page that tells no repository's name taken, as the board's. */
+const NOTHING_TAKEN: NameTaken = () => false
+
 /**
  * `#12` in the issue's repository, by its id, whatever its name now; `repo#12` elsewhere under its
  * owner; or `owner/repo#12`.
@@ -391,16 +395,19 @@ const pullRepo = (
  * The pull requests that reference the issue, as `pulls` read them: only when there is one, when
  * the read failed, or when Forgejo may list more. Nothing shows while loading, so an issue without
  * pull requests never flashes an empty section. `url` is the issue's Forgejo address, null when
- * another repository took its name, and then no pull request links to Forgejo either.
+ * another repository took its name, and then no pull request links to Forgejo either; nor does one
+ * whose own repository's name another took (`nameTaken`).
  */
 const PullRequestList = ({
   issue,
   pulls,
   url,
+  nameTaken,
 }: {
   issue: PanelIssue
   pulls: UseQueryResult<CardPullRequests | Replaced>
   url: string | null
+  nameTaken: NameTaken
 }) => {
   // A `Replaced` answer lists nothing; the panel says why it links nothing to Forgejo.
   if (isReplaced(pulls.data)) return null
@@ -460,8 +467,8 @@ const PullRequestList = ({
               )
               return (
                 <li key={`${pull.repoId}:${pull.key}`}>
-                  {/* A pull request of the issue's repository is addressed by the name another took. */}
-                  {url === null ? (
+                  {/* Its address is by its repository's name, which another may have taken. */}
+                  {url === null || nameTaken(pull.repo, pull.repoId) ? (
                     <div className="-mx-1.5 flex items-center gap-2 px-1.5 py-1 pointer-coarse:min-h-11">
                       {row}
                     </div>
@@ -532,11 +539,13 @@ type IssuePanelProps = {
   readonly restoreFocus: () => void
   readonly onClose: () => void
   /**
-   * Another repository now has the name `issue` was read under, so its Forgejo address opens that
-   * repository's issue: the panel links nothing to Forgejo and says why, as it does once its own
-   * read answers so (`readAsReplaced`).
+   * Whether another repository now has a repository's name, by what the page lists. One that has
+   * the name `issue` was read under makes its Forgejo address open that repository's issue: the
+   * panel links nothing to Forgejo and says why, as it does once its own read answers so
+   * (`readAsReplaced`). One that has a referencing pull request's repository's name leaves that
+   * pull request unlinked.
    */
-  readonly nameTaken?: boolean
+  readonly nameTaken?: NameTaken
 }
 
 /**
@@ -554,7 +563,7 @@ export const IssuePanel = ({
   onCommented,
   restoreFocus,
   onClose,
-  nameTaken = false,
+  nameTaken = NOTHING_TAKEN,
 }: IssuePanelProps) => {
   const toast = useToast()
   // An issue's pull requests are read with it, so either answering `Replaced` hides the links.
@@ -572,7 +581,7 @@ export const IssuePanel = ({
   // The read that answered that another repository's issue has the name, which Retry reads again.
   const replacedBy = [detail, pulls].find((read) => isReplaced(read.data))
   const replaced = replacedBy?.data
-  const url = nameTaken || replacedBy !== undefined ? null : issue.url
+  const url = issueNameTaken(issue, nameTaken) || replacedBy !== undefined ? null : issue.url
   // The text's links into the repository by that name open the other repository's pages.
   const unlinked = url === null ? (href: string) => linksIntoRepo(href, issue) : undefined
   // The description and comments as the last read answered them, while it answered the issue.
@@ -693,7 +702,7 @@ export const IssuePanel = ({
                 </a>
               )
             ) : (
-              <PullRequestList issue={issue} pulls={pulls} url={url} />
+              <PullRequestList issue={issue} pulls={pulls} url={url} nameTaken={nameTaken} />
             )}
 
             {replacedBy !== undefined && isReplaced(replaced) ? (
