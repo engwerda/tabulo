@@ -11,7 +11,7 @@ import {
   timeoutManager,
 } from "@tanstack/react-query"
 import { Schema } from "effect"
-import { failedRequestAs, RequestFailed, sentRead } from "../src/client/api.ts"
+import { failedRequestAs, RequestFailed, sentRead, sentWrite } from "../src/client/api.ts"
 import {
   type BoardDraft,
   columnSave,
@@ -520,7 +520,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     endTurnHook = null
     end?.()
   }
-  const sending =
+  /** What a write's request to `path` answers, ending as `ending` says. */
+  const answerTo =
     <A>(path: string, schema: Schema.Decoder<A>) =>
     async (body: unknown): Promise<A> => {
       runEndTurnHook()
@@ -558,6 +559,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       }
       return Schema.decodeUnknownSync(schema)(json)
     }
+  // A write's answer, dated by when it came, as the page's are (`sentWrite`).
+  const sending =
+    <A extends object>(path: string, schema: Schema.Decoder<A>) =>
+    (body: unknown): Promise<A> =>
+      sentWrite(() => answerTo(path, schema)(body))
   const enqueue = <W extends QueuedWrite, R>(
     options: { readonly mutationFn: (write: W) => Promise<R> } & object,
     write: W,
@@ -604,7 +610,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const reads = { board: fetchBoard, plan: fetchPlan }
   const moves = {
     ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), reads),
-    onSuccess: ({ card }: MoveCardResult) => storeBoardCard(queryClient, org, card),
+    onSuccess: (answer: MoveCardResult) => storeBoardCard(queryClient, org, answer),
     onError: (error: Error, write: MoveWrite) =>
       moveRetries.set(write, retryMove(write, error, orgQueue(queryClient, org).created)),
   }
@@ -656,7 +662,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       {
         create: async (request) => (await sending("/api/epics", EpicResult)(request)).epic,
         update: async (request) => (await sending("/api/epics/update", EpicResult)(request)).epic,
-        delete: sending("/api/epics/delete", Schema.Unknown),
+        delete: answerTo("/api/epics/delete", Schema.Unknown),
       },
       reads,
     ),
@@ -665,7 +671,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
-    onSuccess: ({ card }: CreateCardResult) => storeBoardCard(queryClient, org, card),
+    onSuccess: (answer: CreateCardResult) => storeBoardCard(queryClient, org, answer),
   }
   const saveRequest = sending("/api/boards/update", SavedBoardResult)
   const settings = {
@@ -727,7 +733,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   /** The ids of the sprints of `board` the member's adds were saved as (`settles`). */
   const addedSprints = (board: string): ReadonlySet<number> => savedAdds.get(board) ?? new Set()
-  const deleteRequest = sending("/api/boards/delete", Schema.Unknown)
+  const deleteRequest = answerTo("/api/boards/delete", Schema.Unknown)
   const deletes = {
     ...boardDeletes(queryClient, org, async (request: DeleteBoardRequest) => {
       await deleteRequest(request)

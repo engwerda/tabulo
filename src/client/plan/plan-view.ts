@@ -5,6 +5,7 @@ import {
   type CloseSprintResult,
   type IdentityKey,
   identityKey,
+  laterPlan,
   listMoved,
   MAX_POINTS,
   MAX_SPRINT_HISTORY,
@@ -639,9 +640,10 @@ export const withLeftCounted = <P extends ShownPlan>(
 /**
  * `plan`, a cached plan with an answer stored, with the issues of `before`, its items before, that
  * it lists under no name now (`sameIssue`) kept among those taken off it (`CachedPlan.takenOff`),
- * each with its own plan (`planOf`), in place of what it kept of them before; and without one it
- * lists again. So an issue an answer takes off counts once in its sprint, however often it leaves
- * and comes back, by its plan now (`withUnlistedOff`). `plan` itself when it keeps none.
+ * each with the later of the plan it had and its own plan now (`planOf`, `laterPlan`), in place of
+ * what it kept of them before, so an answer older than one stored before lowers none; and without
+ * one it lists again. So an issue an answer takes off counts once in its sprint, however often it
+ * leaves and comes back, by its plan now (`withUnlistedOff`). `plan` itself when it keeps none.
  */
 export const withTakenOff = (
   plan: CachedPlan,
@@ -658,7 +660,10 @@ export const withTakenOff = (
     const { takenOff: _, ...listing } = plan
     return listing
   }
-  const takenOff = [...earlier, ...left].map((issue) => ({ ...issue, plan: planOf(issue) }))
+  const takenOff = [...earlier, ...left].map((issue) => {
+    const now = planOf(issue)
+    return laterPlan(issue.plan, now) ? issue : { ...issue, plan: now }
+  })
   return { ...plan, takenOff }
 }
 

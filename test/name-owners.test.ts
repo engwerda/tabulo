@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
+import { sentWrite } from "../src/client/api.ts"
 import { storeBoardCard, storeSprintEnded } from "../src/client/board/board-sync.ts"
 import { ownerIds } from "../src/client/board/projection.ts"
 import { nameTaken } from "../src/client/issue/preview.ts"
@@ -52,6 +53,8 @@ const setUp = async (setting: {
         boardRepo("service", { id: SERVICE, issues: setting.serviceIssues }),
         boardRepo("docs", { id: DOCS, issues: [boardIssue("docs", 3, { id: 3003 })] }),
       ]),
+      // An organization a repository of acme may be transferred to.
+      { ...acme([]), name: "globex", full_name: "Globex" },
     ],
     intercept: async (method, path) => {
       await setting.intercept?.(forgejo, method, path)
@@ -123,18 +126,23 @@ const setUp = async (setting: {
       toSprint,
       place: { _tag: "End", end: "bottom" },
     })
-  /** Assigns or unassigns the member to the issue `repo#number` of the repository `repoId`. */
-  const assign = async (repo: string, repoId: number, number: number, assigned: boolean) => {
-    const answer = await ok("/api/board/assignees", {
-      org: "acme",
-      repo,
-      repoId,
-      number,
-      login: "ada",
-      assigned,
-    })
-    return Schema.decodeUnknownSync(CardUpdateResult)(answer).card
-  }
+  /**
+   * Assigns or unassigns the member to the issue `repo#number` of the repository `repoId`, and
+   * answers as the page's card edit does, dated by when the answer came (`sentWrite`).
+   */
+  const assign = (repo: string, repoId: number, number: number, assigned: boolean) =>
+    sentWrite(async () =>
+      Schema.decodeUnknownSync(CardUpdateResult)(
+        await ok("/api/board/assignees", {
+          org: "acme",
+          repo,
+          repoId,
+          number,
+          login: "ada",
+          assigned,
+        }),
+      ),
+    )
   const client = orgClient(call, cookie)
   /** How many issues the default board's plan shows in `id`, listed or not; null when unknown. */
   const counted = (id: number) =>
@@ -262,11 +270,11 @@ describe("a name another repository took, by an edit's answer", () => {
     ])
     forgejo.renameRepo("acme", "api", "legacy")
     forgejo.renameRepo("acme", "service", "api")
-    const card = await assign("api", SERVICE, 5, true)
-    expect(card).toMatchObject({ key: "acme/api#5", repoId: SERVICE })
+    const answer = await assign("api", SERVICE, 5, true)
+    expect(answer.card).toMatchObject({ key: "acme/api#5", repoId: SERVICE })
 
     // Every shows the answer in Todo; Doing, which read api as api's later, hides it.
-    storeBoardCard(client.queryClient, "acme", card)
+    storeBoardCard(client.queryClient, "acme", answer)
 
     const views = client.views()
     expect(issuesNumbered(5, views.boards.get(every)?.cards)).toEqual([["acme/api#5", SERVICE]])
@@ -347,11 +355,11 @@ describe("a plan that counted a repository's sprint issue without naming it", ()
     // service takes the name web as the next edit writes, and its answer takes the issue off the
     // default plan's read, which no read since has replaced.
     renaming = true
-    const card = await assign("api", SERVICE, 5, false)
+    const answer = await assign("api", SERVICE, 5, false)
     expect(renaming).toBe(false)
-    expect(card).toMatchObject({ key: "acme/web#5", repoId: SERVICE })
+    expect(answer.card).toMatchObject({ key: "acme/web#5", repoId: SERVICE })
 
-    storeBoardCard(client.queryClient, "acme", card)
+    storeBoardCard(client.queryClient, "acme", answer)
 
     expect(issuesNumbered(5, client.views().plans.get("default")?.items)).toEqual([])
     // The read counted the issue among those it leaves out, without naming it.
@@ -406,15 +414,55 @@ describe("a repository a newer read read under another name", () => {
     ])
     forgejo.renameRepo("acme", "service", "legacy")
     forgejo.renameRepo("acme", "api", "service")
-    const card = await assign("service", API, 8, true)
-    expect(card).toMatchObject({ key: "acme/service#8", repoId: API })
+    const answer = await assign("service", API, 8, true)
+    expect(answer.card).toMatchObject({ key: "acme/service#8", repoId: API })
 
-    storeBoardCard(client.queryClient, "acme", card)
+    storeBoardCard(client.queryClient, "acme", answer)
 
     // First reads api, a name its repository had before; its next read lists none of its issues.
     const views = client.views()
     expect(issuesNumbered(8, views.boards.get(first)?.cards)).toEqual([])
     expect(issuesNumbered(7, views.boards.get(first)?.cards)).toEqual([])
+  })
+})
+
+describe("a repository an edit's answer names under another organization", () => {
+  it("shows none of its issues under its old name until a newer read lists them there", async () => {
+    const { forgejo, client, board, assign } = await setUp({
+      apiIssues: [boardIssue("api", 1), boardIssue("api", 2)],
+      serviceIssues: [boardIssue("service", 2, { id: 2002 })],
+    })
+    const every = await board("Every", ["api"])
+    await client.readBoard(every)
+    await client.readPlan(every)
+    expect(issuesNumbered(2, client.views().boards.get(every)?.cards)).toEqual([
+      ["acme/api#2", API],
+    ])
+    forgejo.transferRepo("acme", "api", "globex")
+    const answer = await assign("api", API, 1, true)
+    expect(answer.card).toMatchObject({ key: "globex/api#1", repoId: API })
+
+    storeBoardCard(client.queryClient, "acme", answer)
+
+    // api has no name in acme now, so Every's reads list its #2 under a name it no longer has.
+    let views = client.views()
+    expect(issuesNumbered(2, views.boards.get(every)?.cards)).toEqual([])
+    expect(issuesNumbered(2, views.plans.get(every)?.items)).toEqual([])
+    expect(issuesNumbered(1, views.boards.get(every)?.cards)).toEqual([])
+    // The answer gives globex's name to no repository of acme.
+    expect(ownerIds("acme", views.owners, "acme/api")).toEqual([API])
+    // service takes the name api, which no read has read since.
+    forgejo.renameRepo("acme", "service", "api")
+    expect(issuesNumbered(2, client.views().boards.get(every)?.cards)).toEqual([])
+
+    // api comes back to acme, and service gives the name up, which a newer read of Every reads.
+    forgejo.renameRepo("acme", "api", "service")
+    forgejo.transferRepo("globex", "api", "acme")
+    await client.readBoard(every)
+
+    views = client.views()
+    expect(issuesNumbered(2, views.boards.get(every)?.cards)).toEqual([["acme/api#2", API]])
+    expect(issuesNumbered(2, views.plans.get(every)?.items)).toEqual([["acme/api#2", API]])
   })
 })
 
@@ -487,6 +535,86 @@ describe("a sprint deletion whose answer names two repositories under one name",
       ["acme/api#7", API, null],
       ["acme/service#7", SERVICE, null],
     ])
+  })
+})
+
+describe("a write's answer and a read sent after it came", () => {
+  it("takes the name as of the read, though the answer is stored after it", async () => {
+    const { forgejo, client, board, assign } = await setUp({
+      apiIssues: [boardIssue("api", 1)],
+      serviceIssues: [boardIssue("service", 5, { id: 2005 })],
+    })
+    const every = await board("Every", ["api"])
+    await client.readBoard(every)
+    const answer = await assign("api", API, 1, true)
+    expect(answer.card).toMatchObject({ key: "acme/api#1", repoId: API })
+    // Then service takes the name api, which a read of Every, sent after the answer came, reads.
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "service", "api")
+    await client.readBoard(every)
+
+    storeBoardCard(client.queryClient, "acme", answer)
+
+    const views = client.views()
+    expect(issuesNumbered(5, views.boards.get(every)?.cards)).toEqual([["acme/api#5", SERVICE]])
+    expect(issuesNumbered(1, views.boards.get(every)?.cards)).toEqual([])
+    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    expect(taken("acme/api", SERVICE)).toBe(false)
+    expect(taken("acme/api", API)).toBe(true)
+  })
+})
+
+describe("a sprint deletion whose answer leaves out an issue a cache has in the sprint", () => {
+  it("takes the name as the reads it makes once its answer came read it", async () => {
+    const { forgejo, call, cookie, defaultRepos, sprint, place, post } = await setUp({
+      apiIssues: [boardIssue("api", 1), boardIssue("api", 2)],
+      serviceIssues: [boardIssue("service", 5, { id: 2005 })],
+    })
+    await defaultRepos(cookie, ["api"])
+    const planned = await sprint("Sprint 1")
+    await place("api", API, 1, planned.id)
+    await place("api", API, 2, planned.id)
+    let renaming = false
+    const client = orgClient(call, cookie, "acme", {
+      // Once the server answered the deletion, service takes the name api.
+      answered: () => {
+        if (!renaming) return
+        renaming = false
+        forgejo.renameRepo("acme", "api", "legacy")
+        forgejo.renameRepo("acme", "service", "api")
+      },
+    })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Someone else returns api's #2 to the backlog, which the deletion's answer then leaves out.
+    const returned = await post("/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number: 2,
+      repoId: API,
+      from: [stay(planned.id, 1)],
+      toSprint: null,
+      place: { _tag: "End", end: "bottom" },
+    })
+    expect(returned.status).toBe(200)
+    renaming = true
+    client.changeSprint("default", planned.id, "SprintDelete")
+
+    const deleted = await client.step()
+
+    expect(renaming).toBe(false)
+    expect(deleted).toMatchObject({
+      status: "fulfilled",
+      value: { returned: [expect.objectContaining({ key: "acme/api#1", repoId: API })] },
+    })
+    // The board and plan, read again once the answer came, read api as service's.
+    const views = client.views()
+    expect(issuesNumbered(5, views.boards.get("default")?.cards)).toEqual([["acme/api#5", SERVICE]])
+    expect(issuesNumbered(5, views.plans.get("default")?.items)).toEqual([["acme/api#5", SERVICE]])
+    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    expect(taken("acme/api", SERVICE)).toBe(false)
+    expect(taken("acme/api", API)).toBe(true)
   })
 })
 

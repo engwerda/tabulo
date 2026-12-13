@@ -9,7 +9,6 @@ import {
   listMoved,
   type MovePlace,
   planList,
-  type ReadRepo,
   type SavedBoard,
   type Sprint,
   sameIssue,
@@ -160,22 +159,38 @@ export const shownIssue = (views: OrgViews, key: string): ShownCard | undefined 
 export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${number}`
 
 /**
- * The server's word that the repository `repoId` had the name `name`, lowercased (`NameOwners`),
- * and when it said so (`at`), on the clock that dates reads (`ReadTimes`): when the read that said
- * it was sent, or when the answer to the write that said it came.
+ * A repository's name in the organization as a read or an answer said it, as its cards' `repo` has
+ * it: `repo` null for none, as an answer that named the repository under another organization's
+ * name, as after a transfer (`learnAnsweredNames`), said.
  */
-export type NameClaim = { readonly name: string; readonly repoId: number; readonly at: number }
+export type RepoName = { readonly repo: string | null; readonly repoId: number }
+
+/**
+ * The server's word that the repository `repoId` had the name `name` in the organization,
+ * lowercased, or none (`name` null) as it was another organization's (`RepoName`), and when it said
+ * so (`at`), on the clock that dates reads (`ReadTimes`): when the read that said it was sent, or
+ * when the answer to the write that said it came (`NameOwners`).
+ */
+export type RepoClaim = {
+  readonly name: string | null
+  readonly repoId: number
+  readonly at: number
+}
+
+/** The server's word that the repository `repoId` had the name `name` (`RepoClaim`). */
+export type NameClaim = RepoClaim & { readonly name: string }
 
 /**
  * Which repository has each name of the organization, lowercased, and which name each repository
- * has: the newest claim of each name (`byName`) and of each repository (`byRepo`)
- * (`withNameClaims`). A repository has a name only while both say so (`hasName`): a claim of a
- * newer name of the repository takes the older one from it, whatever repository the server said
- * nothing of since has the older one now.
+ * has, or that it has none: the newest claim of each name (`byName`) and of each repository
+ * (`byRepo`) (`withNameClaims`). A repository has a name only while both say so (`hasName`): a
+ * claim of a newer name of the repository, or that it has none, takes the older one from it,
+ * whatever repository the server said nothing of since has the older one now. A claim that a
+ * repository has no name gives no name to any repository.
  */
 export type NameOwners = {
   readonly byName: ReadonlyMap<string, NameClaim>
-  readonly byRepo: ReadonlyMap<number, NameClaim>
+  readonly byRepo: ReadonlyMap<number, RepoClaim>
 }
 
 /** No claim of any name. */
@@ -198,7 +213,7 @@ export const ownerIds = (org: string, owners: NameOwners, repo: string): Readonl
 /**
  * Whether the repository `repoId` has the name `repo` by the newest claims (`NameOwners`): no
  * claim since the one that gave it the name gave the name to another repository, nor the
- * repository another name. A name or repository the server said nothing of this session agrees;
+ * repository another name or none. A name or repository the server said nothing of this session agrees;
  * a new issue on its way, of no repository id yet, has a name no repository has.
  */
 export const hasName = (owners: NameOwners, repo: string, repoId: number | null) => {
@@ -211,7 +226,7 @@ export const hasName = (owners: NameOwners, repo: string, repoId: number | null)
 }
 
 /** Whether `claim` replaces `known`, the claim kept of its name or of its repository. */
-const replaces = (known: NameClaim | undefined, claim: NameClaim) =>
+const replaces = (known: RepoClaim | undefined, claim: RepoClaim) =>
   known === undefined ||
   known.at < claim.at ||
   (known.at === claim.at && (known.repoId !== claim.repoId || known.name !== claim.name))
@@ -219,27 +234,29 @@ const replaces = (known: NameClaim | undefined, claim: NameClaim) =>
 /**
  * Of `named`, the repositories' names and ids one answer or read said at once, those it says
  * something of: none that it names under a name it names another repository under too, nor of a
- * repository it names under two names. The server read those at different times, as a rename
- * between its reads of two repositories or of one gave a name to another repository, so the answer
- * does not tell which of them is the newer.
+ * repository it names under two names, none among them (`RepoName`). The server read those at
+ * different times, as a rename between its reads of two repositories or of one gave a name to
+ * another repository, so the answer does not tell which of them is the newer.
  */
-const unambiguousClaims = (named: Iterable<ReadRepo>): ReadonlyArray<ReadRepo> => {
+const unambiguousClaims = (named: Iterable<RepoName>): ReadonlyArray<RepoName> => {
   const claims = [...named]
   const ids = new Map<string, Set<number>>()
-  const names = new Map<number, Set<string>>()
+  const names = new Map<number, Set<string | null>>()
   for (const { repo, repoId } of claims) {
-    const name = repo.toLowerCase()
-    ids.set(name, (ids.get(name) ?? new Set()).add(repoId))
+    const name = repo?.toLowerCase() ?? null
+    if (name !== null) ids.set(name, (ids.get(name) ?? new Set()).add(repoId))
     names.set(repoId, (names.get(repoId) ?? new Set()).add(name))
   }
   return claims.filter(
-    ({ repo, repoId }) => ids.get(repo.toLowerCase())?.size === 1 && names.get(repoId)?.size === 1,
+    ({ repo, repoId }) =>
+      (repo === null || ids.get(repo.toLowerCase())?.size === 1) && names.get(repoId)?.size === 1,
   )
 }
 
 /**
  * `owners` with each of `named`, a repository's name and id the server answered, said `at`, in
- * place of the claim of its name and of the claim of its repository that is older (`NameClaim`);
+ * place of the claim of its name and of the claim of its repository that is older (`RepoClaim`);
+ * of a repository it names in no name of the organization (`RepoName`), only of the repository's;
  * `owners` itself when none is. A claim keeps its name and repository until a newer one, whatever
  * reads the cache holds since: a read sent later says what the server had later, though a read
  * sent before another's answer came may still reach the server after it, so this is the page's best
@@ -249,16 +266,17 @@ const unambiguousClaims = (named: Iterable<ReadRepo>): ReadonlyArray<ReadRepo> =
  */
 export const withNameClaims = (
   owners: NameOwners,
-  named: Iterable<ReadRepo>,
+  named: Iterable<RepoName>,
   at: number,
 ): NameOwners => {
   let byName: Map<string, NameClaim> | undefined
-  let byRepo: Map<number, NameClaim> | undefined
+  let byRepo: Map<number, RepoClaim> | undefined
   for (const { repo, repoId } of unambiguousClaims(named)) {
-    const claim = { name: repo.toLowerCase(), repoId, at }
-    if (replaces((byName ?? owners.byName).get(claim.name), claim)) {
+    const name = repo?.toLowerCase() ?? null
+    const claim = { name, repoId, at }
+    if (name !== null && replaces((byName ?? owners.byName).get(name), claim)) {
       byName ??= new Map(owners.byName)
-      byName.set(claim.name, claim)
+      byName.set(name, { name, repoId, at })
     }
     if (replaces((byRepo ?? owners.byRepo).get(repoId), claim)) {
       byRepo ??= new Map(owners.byRepo)

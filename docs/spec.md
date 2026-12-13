@@ -325,12 +325,17 @@ the board.
     does when another repository took the name of one between its reads of the two: the word
     before it stands until a read or answer says which. The page keeps
     the newest word of each name, and of each repository's name, for the session, a read's as of
-    when it was sent and an answer's as of when it came, whichever read the answer goes on, also
+    when it was sent and an answer's as of when it came, not when the page stores it, so a read
+    sent after it came, as the reads the page makes when a deletion's answer leaves out an issue
+    of the sprint, is newer, whichever read the answer goes on, also
     once no read it keeps says so, as once a board's settings no longer read the name: only a newer
     word changes it, never a read sent before it, however late it lands. An issue shows under a
     name only while both words agree: once the server said its repository has a newer name, by a
     read or an answer, it shows under no older one, also once no read the page keeps lists it
-    under the newer, as once another repository took that one too.
+    under the newer, as once another repository took that one too. An answer that names an issue
+    under another organization, as after a transfer, says its repository has no name in this one:
+    none of its issues shows under a name it had here until a read or answer newer than that one
+    names it here again, and it says nothing of which repository has the name it left.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read
@@ -879,7 +884,8 @@ full name in the issue Forgejo answered the write with: its key, `repo`, and `ur
 repository Forgejo wrote, also after a rename or transfer that kept its id in the moment before
 the write. The page puts a card answered under another organization, as after a transfer, on
 none of that organization's boards and plans, as a board read leaves out a repository that
-answers under another full name, and a card under a new name only on the boards that read it.
+answers under another full name, nor any other issue of its repository under the name it had there
+(**Newest reads**), and a card under a new name only on the boards that read it.
 Either way it takes the issue, by its repository id and number, off every board and plan that
 lists it under the name it had before, so no board shows it twice, and one that reads only that
 name shows it no more, as its next read would, also while that read fails. A plan that then lists
@@ -889,7 +895,11 @@ does a plan that listed another repository's issue under the card's name, which 
 each issue counts by its own newest plan, never by the plan of the issue that took its name. It
 counts once however often answers take it off and put it back, none while the plan lists it again
 under any name, as once its repository took its old name back, and in the sprint its plan has now,
-also the one a deletion or close of its sprint on its way moves it to.
+also the one a deletion or close of its sprint on its way moves it to. The card's plan is the
+plan of the organization the request named, where the server read it, also when the card is
+answered under another organization: the page keeps it as the issue's newest plan there
+(**Newest reads**), and a plan that listed the issue keeps counting it by the latest plan it was
+answered, never by an answer that came later with an older one.
 
 - `assignees` takes `{ login, assigned }`. Forgejo has no endpoint that adds a single
   assignee, so Tabulo reads the assignees and writes the whole list with the login added or
