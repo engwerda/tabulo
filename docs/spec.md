@@ -1,25 +1,27 @@
 # Tabulo specification
 
-Tabulo is a planning companion for [Forgejo](https://forgejo.org). It gives a team a personal
-dashboard, a kanban board, and an epics view on top of Forgejo issues and pull requests.
-Forgejo stays the source of truth for the work, and Tabulo stores only the plan and the views
-that Forgejo has no place for.
+Tabulo is a lightweight project management tool for [Forgejo](https://forgejo.org). It gives a
+team a personal dashboard, boards, a backlog with sprints, and epics on top of Forgejo issues
+and pull requests. Forgejo keeps the issues; Tabulo keeps only the plan, which Forgejo has no
+place for.
 
 ## Users
 
 - **Developers** want one page that lists their assignments, review requests, mentions, and
   unread notifications across every repository they can access.
-- **Leads and product owners** want a board across repositories and a view of epic progress.
+- **Leads and product owners** want a board across repositories, a ranked backlog, sprints,
+  and the progress of epics.
 - **Forgejo administrators** want a tool that needs no Forgejo plugins, no admin rights, and no
   shared service account.
 
 ## Principles
 
 1. **Forgejo owns the work, Tabulo owns the plan.** An issue's title, description, state, status
-   column, assignees, labels, milestone, and comments live in Forgejo, which decides them. Epics
-   are Forgejo labels and issue references. Sprints, the backlog order, and estimates live in
-   Tabulo's database. Removing Tabulo loses the plan, which orders the board's cards too, and
-   boards.
+   column, assignees, labels, milestone, and comments live in Forgejo, and Tabulo never
+   copies them into its database. Epics, sprints, the backlog order, and estimates live in
+   Tabulo's database. An epic's title and a sprint's name are written in Tabulo and belong to
+   the organization: everyone who can see the organization reads them, as they read a board's
+   name. Removing Tabulo loses the plan, which orders the board's cards too, and boards.
 2. **Act as the signed-in user.** Every Forgejo API call uses that user's OAuth token. Forgejo
    permissions apply unchanged, and the issue history attributes each change to the person who
    made it.
@@ -37,11 +39,11 @@ that Forgejo has no place for.
 | Board | 2, 4, 5 | Shared boards per organization, each with its own repositories, column order, and hidden columns. Columns come from exclusive scoped labels. A card drag changes the issue's status label or closes or reopens it. While the board has an active sprint, it shows that sprint. |
 | Plan | 5 | A board's new issues, its ranked backlog, and its sprints. |
 | Insights | 2 | Throughput, backlog, merge time, CI health, needs attention, and repository health for chosen repositories. |
-| Epics | 3 | Each epic with its child issues and progress. |
+| Epics | 3, 5 | The organization's epics, each with its issues and progress. |
 
-The board, plan, insights, and epics are views of one organization. Insights and epics share its
-chosen repositories, which the address holds in `?repos=a,b`. A board stores its own
-repositories, so everyone who opens it sees the same board. The browser remembers each
+The board, plan, insights, and epics are views of one organization. Insights share its chosen
+repositories, which the address holds in `?repos=a,b`. A board stores its own repositories, so
+everyone who opens it or its plan sees the same issues. The browser remembers each
 organization's chosen repositories, its last board, and the last organization, so switching
 views keeps them. An organization opened for the first time, with at most 20 repositories that
 are not archived, starts with all of them chosen; clearing the choice is remembered too.
@@ -54,11 +56,6 @@ browser; a tab whose session changes to another user reloads.
 - **Columns.** An open issue belongs to the column of its exclusive status label. The default
   scope is `Status/`, so `Status/In Progress` maps to the "In Progress" column. An open issue
   without a status label is in "Todo". An issue closed within the last 14 days is in "Done".
-- **Epics.** An epic is an issue with the configured epic label (default `Type/Epic`). Its
-  children are the issues its description lists, one per list item (`- #12`, `1. repo#12 Title`,
-  `- [ ] owner/repo#12`, or an issue URL), and the issues whose own description names it as their
-  parent (`Part of #12`, `Parent: #12`, or a `Parent` heading followed by `#12`). Forgejo
-  dependencies are not epic links, because teams already use them for ordering.
 - **Order.** Forgejo has no rank field, so Tabulo keeps one order of the organization's planned
   issues. The board's columns, the backlog, and each sprint show their issues in that order:
   planned issues by rank, then issues without a plan, most recently created first. The order
@@ -84,6 +81,8 @@ browser; a tab whose session changes to another user reloads.
   otherwise.
 - **Sprints.** A sprint belongs to one board. A board has at most one active sprint. An issue
   is done when Forgejo has it closed.
+- **Epics.** An epic is a Tabulo record of one organization: a title, open or closed, and its
+  issues. An issue belongs to at most one epic. Epics do not nest.
 
 ## Architecture
 
@@ -448,7 +447,6 @@ the board.
 | `GET /api/board/issue?org=&repo=&number=` | The card's description and latest 20 comments as HTML, `{ key, bodyHtml, comments, commentCount }`. |
 | `GET /api/board/issue-pulls?org=&repo=&number=` | The pull requests that reference the card's issue, `{ key, pullRequests, complete }`. |
 | `GET /api/board/issue-options?org=&repo=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. |
-| `GET /api/epics?org=&repos=a,b` | Epic cards, children, progress, board columns, `failedRepos`, and `incomplete`. At most 20 repositories. |
 
 A board in an answer is `{ id, name, repos, unreadableRepos, columns, hidden, version }`.
 `repos` holds only the repositories the user can read, and `unreadableRepos` counts the others
@@ -669,15 +667,15 @@ see. Each entry of `pullRequests` is `{ key, repo, number, title, url, state, re
 - Open pull requests come first, then drafts, merged, and closed ones, each by repository
   and number.
 
-Tabulo reads at most 20 timeline pages (1,000 events), as for an epic, so with one token
-refresh a request makes at most 42 Forgejo requests. `complete` is false when Tabulo stops at
-the 20th page before the timeline's end, so Forgejo may list more pull requests. As for an epic,
-Forgejo drops references the user cannot read after it cuts a page, so a page made only of such
-references comes back empty and ends the read early, and `complete` does not say so. The panel
-shows the section between the card's properties and its description, and only when a pull
-request references the issue, when the read fails, or when `complete` is false; while the read
-is in flight it shows nothing. It writes the reference as `#12` in the card's repository,
-`repo#12` in another repository of the organization, and `owner/repo#12` beyond it.
+Tabulo reads at most 20 timeline pages (1,000 events), as the epic importer does, so with one token
+refresh a request makes at most 42 Forgejo requests. `complete` is false when Tabulo stops at the
+20th page before the timeline's end, so Forgejo may list more pull requests. As for an epic's
+timeline, Forgejo drops references the user cannot read after it cuts a page, so a page made only of
+such references comes back empty and ends the read early, and `complete` does not say so. The panel
+shows the section between the card's properties and its description, and only when a pull request
+references the issue, when the read fails, or when `complete` is false; while the read is in flight
+it shows nothing. It writes the reference as `#12` in the card's repository, `repo#12` in another
+repository of the organization, and `owner/repo#12` beyond it.
 
 ### Plan
 
@@ -732,7 +730,15 @@ says that they were not saved, or, when the answer was lost, that the estimate c
 confirmed until a read of the plan shows the issue with those points, and then names them as saved;
 it says so also once the member left the page and came back to the preview, and another issue's
 preview says nothing of it, also one whose repository took the estimated issue's name since: the
-page keeps the news by the issue's repository id and number. Each row of a backlog issue
+page keeps the news by the issue's repository id and number. Beneath **Points**, **Epic** shows the
+issue's epic, and a member picks another there, or None, which takes the issue out of its epic. The
+picker lists the organization's open epics by title, which a search field narrows; an epic closed
+since the issue joined it shows as chosen and cannot be chosen. An epic puts a New issue at the
+bottom of the backlog, which the picker says, and the page then says "Added api#1 to the backlog",
+or, when someone placed it first, "Added api#1 to “Checkout”. It keeps its place in the plan." A
+choice the server refused says why, such as that someone closed the epic meanwhile, since a closed
+epic takes no issue. One whose answer was lost says that it could not be confirmed until a read of
+the plan shows the issue in that epic. No choice is sent again. Each row of a backlog issue
 with an estimate shows it at its end, in a slot that rows without one keep empty, so the assignees
 line up, and its link names the estimate. **Open on board** goes to the issue's card on the board
 while the board shows its repository and column. When a refresh no longer lists the issue, the
@@ -1329,10 +1335,156 @@ streak that has no contribution yet today still counts until the day ends.
 
 ### Epics
 
-An epic is an issue bearing the full `EPIC_LABEL` name. The Epics view shares the
-organization's chosen repositories with insights. Its columns are the default board's, in that
-board's order, hidden ones included, so progress counts every child. It shows open epics and
-epics closed within `BOARD_DONE_DAYS`; pull requests cannot themselves be epics.
+An epic is a Tabulo record of one organization: a title of 1 to 255 characters, with no space at
+either end, no NUL character, and no lone surrogate, open or closed, and its issues. An issue
+belongs to at most one epic, an epic holds at most 200 issues, and an organization has at most 100
+open epics. An epic is not an issue, so epics do not nest. An epic imported from a labeled issue
+names that issue, which describes it; only the import sets this link. That issue is not one of its
+issues unless it is added, and an issue describes at most one epic. An epic's title belongs to the
+organization: everyone who can see the organization reads it, also when it was copied from an
+issue they cannot read.
+
+- **Membership.** Only members of the organization add epics, change them, or change their
+  issues. Adding an issue to an epic moves it out of any other. A closed epic takes no issues.
+  Closing an epic changes none of its issues. Deleting an epic removes it from its issues and
+  keeps their other plans.
+- **Progress.** An epic's issues are in the column `boardLayout` gives them with the default
+  board's columns, hidden ones included, and every closed issue is Done. Progress reports
+  `total`, `done`, `byColumn`, and `points` as `{ total, done }`: the sum of the estimates of all
+  its issues, and of those Done. An issue the user cannot read is `{ _tag: "Unavailable" }`,
+  without its repository or number; it counts in `total`, its estimate in `points.total`, and it
+  is in no column.
+- **Reads.** The endpoint reads the organization's open epics and those closed within
+  `BOARD_DONE_DAYS`, their issues' plans, and the default board's columns from D1, then the
+  organization's labels and repositories. For the 20 repositories that hold the most of these
+  issues, it reads the open issues and the issues closed within `BOARD_DONE_DAYS`, as a board
+  reads them. It reads every other issue on its own, at most four at once and 200 per request,
+  the issues that describe the shown epics included, those of the epics changed last first. A
+  repository that the organization's listing does not show, or whose name names another
+  repository by the time it is listed, is read by its id first, which takes one of the 200, so an
+  issue of a renamed or transferred repository still shows under its new name when the user can
+  read it. An issue whose read answers another repository is not shown under that name. The
+  reads share the 800-page budget, labels first. An issue that is not read, because the limits
+  ran out or its read failed, counts in `incomplete.children` and shows as unavailable. A
+  repository whose listing fails or is cut short is named in `failedRepos`. The endpoint writes
+  nothing.
+- **Display.** Each epic shows its title, state, progress segments and legend, completion
+  percentage, points, and an expandable list of its issues in plan order. Search (`q`, which matches
+  the title and the reference of the issue that describes the epic), state (`state`: `open` or
+  `closed`, all without it), sort (`sort`: `updated`, `progress`, `issues`), and the epics whose
+  issues show (`open`, their ids) live in the address. The default sort is most recently updated;
+  progress and issue-count sorts run descending with update time and id as tie breakers. The summary
+  covers the shown epics and marks open epics that have issues but none done as at risk. When
+  `incomplete` counts anything, the page says that Tabulo did not read every issue, and when a
+  repository failed it names it. The client refreshes every minute, except while a write of the
+  organization is on its way.
+- **Writes.** A member adds an epic from New epic, and renames, closes, reopens, or deletes it
+  from its menu; a deletion asks first and says that the issues stay. These writes wait for the
+  organization's writes before them, are never sent again, and after each the page, the plans, and
+  the boards read again. In an issue's preview on the board and the Plan page, the **Epic** picker
+  lists the open epics by title and None. A choice is a plan write that waits like a placement and
+  shows on the issue's cards and rows at once. Choosing an epic for a New issue adds it to the
+  bottom of the backlog. Board cards and plan rows show an issue's epic as a chip, its full title
+  on hover and to screen readers.
+- **Preview.** A plain click on an issue of an epic, or on the issue that describes an epic,
+  opens a preview as on the dashboard, and the address names it as
+  `item=<owner>/<repo>#<number>`, percent-encoded, so Back closes it and a reload keeps it. A click
+  with a modifier key or the middle button opens Forgejo in a new tab, and an unavailable issue
+  has no link. `findEpicPreview` looks the address up among every epic in the answer, whatever the
+  filters show, by its repository's current name and its number. An address that the epics do not
+  list once a read since the page opened has succeeded closes with a notice that gives the
+  likeliest reason, unless a repository failed to load. A preview keeps showing its issue when a
+  refresh no longer lists it, until it closes. It reads and comments through the endpoints of the
+  dashboard's preview, and shows the issue's column, **Epic**, the epic it belongs to, the epic it
+  describes, its estimate, assignees, and labels. When the organization's last board, as this tab
+  loaded it, shows an open issue of the organization, **Open on board** goes to its card there.
+  While it is open, `O` opens the issue in Forgejo and `Escape` closes the preview.
+
+| Endpoint | Result |
+|---|---|
+| `GET /api/epics?org=` | `{ org, columns, epics, failedRepos, incomplete }`, with `incomplete` as `{ children }`. |
+| `GET /api/epics/open?org=` | `{ epics }`, the open epics as `{ id, title }` by title, case and accents aside, then by id, for pickers. |
+| `POST /api/epics` | Adds an open epic and answers with `{ epic }`. |
+| `POST /api/epics/update` | Renames, closes, or reopens an epic and answers with `{ epic }`. |
+| `POST /api/epics/delete` | Deletes an epic and answers with `{}`. |
+| `POST /api/epics/import` | Imports parsed epics (below). |
+| `POST /api/plan/epic` | Adds an issue to an epic, or removes it with `epic: null`, and answers with `{ key, repoId, number, plan }`. |
+
+An epic in `GET /api/epics` is `{ id, title, state, version, updatedAt, issue, progress, issues }`.
+`issue` is null, `{ _tag: "Issue", key, repo, repoId, number, title, url, state, column, labels,
+assignees }`, or `{ _tag: "Unavailable" }`. An issue is `{ _tag: "Unavailable" }` or the same
+`Issue` with its `points` and `rank`. The epic writes answer `{ epic }` as `{ id, title, state,
+version }`. `POST /api/epics` takes `{ org, title }`. `POST /api/epics/update` takes `{ org, epic,
+version, title, state }` and keeps the link. `POST /api/epics/delete` takes `{ org, epic, version
+}`. `POST /api/plan/epic` takes `{ org, repo, number, repoId, epic }`, where `repoId` is the Forgejo
+id of the repository the member saw the issue in (409 with the code `issue_replaced` when another
+repository has its name now); removing the epic of an issue without a plan changes nothing and
+answers `plan: null`. The server answers 400 to an invalid title, 403 to a non-member, 404 with the
+code `epic_not_found` for an epic the organization does not have, and 409 with the code
+`plan_changed` to a stale version and to adding an issue to a closed epic. It answers 400 to a 101st
+open epic, to reopening one when 100 are open, and to a 201st issue of an epic.
+
+### Importing parsed epics
+
+Before epics were records, an epic was an issue with the `EPIC_LABEL` label, and Tabulo found
+its children in descriptions and timelines. `POST /api/epics/import` takes
+`{ org, repos, dryRun }`, 1 to 20 repository names, and runs that detector once as the user, a
+member, over those repositories. The rules below say what the detector finds. The Epics page
+offers it as Import from labels, which shows the dry run before it imports.
+
+- With `dryRun: true` it writes nothing and answers `{ preview, unread }`: each epic it would
+  add as `{ title, private }`, where `private` says that the epic's issue is in a private
+  repository, and how many children it would skip unread. The import copies each title into
+  Tabulo, where everyone who can see the organization reads it, so the page shows the preview
+  and says so before the member imports.
+- A requested repository that does not exist, that the user cannot read, or that moved to
+  another organization answers 400 `repos_unavailable`, naming it as the member sent it: a
+  retry cannot change that, and a moved repository's short references would name issues of the
+  wrong organization. Every answer of a requested repository must name the organization: the
+  repository, each page of its listings, and its read after the detector (below). The 400 comes
+  before any 503 of the same import, by the answers the import holds: a listing whose later page
+  fails drops its earlier pages, so a move that only they showed answers 503, and the next run
+  400. Nothing is written.
+- Each epic it finds, open or closed within `BOARD_DONE_DAYS`, becomes an epic with the issue's
+  title, state, and closing time, describing that issue. An epic that already describes the
+  issue is kept, so the import can run again, for example over other repositories.
+- An epic takes the issue's title as the epic title rule takes it. Otherwise the title loses
+  its NUL characters, has each lone surrogate replaced by U+FFFD, is trimmed, and keeps its
+  first 255 characters, trimmed again; a title left empty becomes the issue's
+  `owner/repo#number`. The dry run shows the title the import stores.
+- Each child issue joins the epic. A child that several epics list joins the open one that was
+  updated last, and only that one. A child that already has an epic keeps it, and a child a
+  member removed from an imported epic joins it again when the import runs again. A child in
+  another organization's repository, whether the epic names it there, its repository moved
+  there, or it names the epic from there, joins the importing organization's plan by its
+  repository's id; the importing organization's boards do not show it. Pull requests leave
+  their epics, and children the user cannot read are skipped as unavailable. A new plan goes to
+  the end of the backlog.
+- The detector looks up at most 200 children that no listing or timeline holds, such as issues
+  closed before `BOARD_DONE_DAYS`. The import looks up the rest itself, from the pages left of
+  the request's 800, and skips the children no page is left for as unread. A reference no issue
+  can have, such as `#12345678901`, is unavailable. The import spends no lookup or page on it,
+  though among the detector's 200 the detector still looks it up once.
+- It names each epic and child by the repository Forgejo answered it with, so a child named by
+  its repository's old name joins the issue it names now. Every repository path it reads by,
+  ignoring case, must name one repository in all its answers: each requested repository's
+  listings, each epic's timeline and its referrers, and each child it looks up. A timeline does
+  not say which repository answered it, so the import reads each epic's repository once more
+  after the detector, outside the 800 pages, as each repository's own read is. When a path
+  names two repositories, a name passed to another repository while the import read, and it
+  writes nothing and answers 503 `import_incomplete`. A name that leaves its repository and
+  returns to it between two of those reads looks to the import like a name that never moved,
+  since Forgejo reads a timeline only by name. The import then takes the other repository's
+  timeline for the epic's. It answers 503 `import_incomplete` too when a read fails, or a
+  listing or timeline is cut short.
+- It writes nothing when the new open epics would pass 100, and adds children to an epic, in
+  the order above, only until it holds 200.
+- The answer is `{ epics, issues, skipped }`: the epics and issues it added, and the children it
+  skipped as `{ pulls, unavailable, unread, claimed, full }`. `claimed` counts children another
+  epic holds, and `full` children that hold no epic because the epic they join holds 200. A
+  child counts once for each epic that lists it and does not hold it.
+
+The detector reads an epic's children as follows.
 
 - **Children.** An epic's children are its listed children in body order, then its linked
   children from oldest to newest, with the key breaking ties. An issue that is both keeps its
@@ -1389,19 +1541,14 @@ epics closed within `BOARD_DONE_DAYS`; pull requests cannot themselves be epics.
   an issue URL, never for `repo#12`, so a linked child is found only when it names the epic one
   of those ways: `#12` from the epic's own repository, `owner/repo#12` or the URL from any.
   `Related to`, `Depends on`, `Blocked by`, `Follow-up to`, `Split from`, `Closes`, and
-  `parent issue #12` name no parent. The endpoint finds candidates in the epic's Forgejo
+  `parent issue #12` name no parent. The detector finds candidates in the epic's Forgejo
   timeline. Each `issue_ref` event carries the issue whose description references the epic, as
   it is when Tabulo reads it. That issue is a linked child when `parseEpicParents` of its current
   description names the epic, so a reference later edited away does not count. Pull requests,
   comments, and commits that reference the epic never make linked children. List a pull request
   in the epic's description to include it. Forgejo leaves out references from repositories the
   user cannot read.
-- **Progress.** Checkbox state is ignored. The child's real issue state and labels determine
-  its column through `boardLayout`, including repository status labels matching an organization
-  column. Every closed child is Done, however old. Pull request children are marked as pull
-  requests. Progress reports `total`, `done`, and `byColumn` keyed by the board's column keys.
-  Unavailable references stay in `total` but do not enter any column or count as Done.
-- **Reads.** The endpoint reads organization labels, each repository's metadata, its open issues,
+- **Reads.** The detector reads organization labels, each repository's metadata, its open issues,
   its closed issues updated since the Done window, and each epic's timeline. Epic bodies and
   timeline issues use their own Forgejo schemas; the board's decoder and payload are unchanged. On
   the timeline, Forgejo's `X-Total-Count` counts only that page, and Forgejo drops
@@ -1411,13 +1558,12 @@ epics closed within `BOARD_DONE_DAYS`; pull requests cannot themselves be epics.
   empty too, so 50 such references in a row can end that timeline's read early, and Tabulo does
   not report it. Listed and timeline issues resolve children where possible, so a linked child
   never needs a lookup. Missing listed children, including older closed issues and pull requests,
-  are read individually with at most four concurrent requests and 200 unique lookups per endpoint
-  call. Duplicate references across epics share that lookup. A 403, 404, or lookup beyond that cap
-  or the page budget becomes `{ _tag: "Unavailable", ref }`. A timeline that fails for any reason
-  but an authentication failure leaves that epic's timeline unread, because the timeline is read
-  for every epic on every refresh. Other child failures fail the request. Failed repositories
-  enter `failedRepos`; an authentication failure still ends the request. This endpoint writes no
-  Forgejo data or plans.
+  are read individually with at most four concurrent requests and 200 unique lookups per
+  request. Duplicate references across epics share that lookup. A 403 or 404 makes a child
+  unavailable, and the import looks up those beyond that cap (above). A timeline that fails for any
+  reason but an authentication failure leaves that epic's timeline unread, and a failed repository
+  its listing; either way the import answers 503 `import_incomplete`. Other child failures fail the
+  request, and an authentication failure ends it. The import writes no Forgejo data.
 - **Page budget.** The organization labels, repository listings, epic timelines, and child lookups
   of one request share the 800-page budget that Insights uses, in that order. As on Insights, a
   retry after a token refresh reads only the pages the first attempt left, and it reads the labels
@@ -1430,42 +1576,12 @@ epics closed within `BOARD_DONE_DAYS`; pull requests cannot themselves be epics.
   200, so the lookups keep the pages they had before timelines were read. The timelines take one
   page each from the rest as they read it, until their empty page, their 20th page (1,000 events),
   or until no pages are left. The set-aside pages then go back, and each child lookup takes one
-  page when it starts. A listing that runs out of pages is named in `incomplete.listings`, and
-  epics in its unread part are missing. An epic whose timeline Tabulo did not read to its empty
-  page, because the pages ran out, it reached 20 pages, or the timeline failed, is named in
-  `incomplete.backlinks`; children that name it as their parent may be missing.
-  `incomplete.children` counts the listed child references that were not looked up. With at most
-  20 repositories read on each of two attempts and one token refresh, a request makes at most 842
-  Forgejo requests.
-- **Display.** Each epic exposes its issue details and board column, progress segments and
-  legend, completion percentage, and an expandable child list. The response is
-  `{ org, repos, columns, epics, failedRepos, incomplete }`, with `incomplete` as
-  `{ listings, children, backlinks }`; children are tagged `Issue` or `Unavailable`. When
-  `incomplete` names anything, the page says what Tabulo did not read, and an empty page does
-  not claim that there are no epics. The card of an epic named in `incomplete.backlinks` says
-  that some children may be missing and does not claim the epic has none.
-  Search (`q`), epic state (`state`), assignee (`assignee`), and sort (`sort`, values `updated`,
-  `progress`, `children`) live in the URL. The default sort is most recently updated; progress
-  and child-count sorts run descending with update time and key as tie breakers. The summary
-  covers all selected epics, counts child completions across those epics, and marks open epics
-  that have children but none completed as at risk. The client refreshes every minute.
-- **Preview.** A plain click on an epic's title or on a child opens a preview over the page, for
-  issues and pull requests, open or closed, in any organization. A click with a modifier key or
-  the middle button still opens Forgejo in a new tab, and an unavailable child has no link. The
-  address names the preview as `item=<owner>/<repo>#<number>`, percent-encoded, so Back closes it
-  and a reload keeps it. `findEpicPreview` looks it up among every epic in the response, whatever
-  the filters show. An epic wins over a child with the same reference, and a child matches by
-  its repository's current full name and its number, not by the reference the epic wrote. An
-  address that the epics do not list once a read since the page opened has succeeded closes with
-  a notice that gives the likeliest reason, unless a repository failed to load. A preview keeps
-  showing its issue when a refresh no longer lists it, until it closes. It reads and comments
-  through the endpoints of the dashboard's preview. An epic shows its column, progress,
-  assignees, every label, milestone, and update time; a child shows its column and assignees.
-  **Part of** lists the other epics that list the item, and a click there switches the preview
-  to that epic. When the organization's last board, as this tab loaded it, shows an open issue of
-  the organization, **Open on board** goes to its card there. The preview changes no column,
-  assignee, label, or milestone. While it is open, `O` opens the issue in Forgejo and `Escape`
-  closes the preview.
+  page when it starts. A listing that runs out of pages, and an epic whose timeline Tabulo did not
+  read to its empty page, because the pages ran out, it reached 20 pages, or the timeline failed,
+  make the import answer 503 `import_incomplete`. The import looks up the listed child references
+  the detector did not (above). With at most 20 repositories read on each of two attempts and one
+  token refresh, the detector makes at most 842 Forgejo requests; the import's membership check
+  and its reads after the detector come on top.
 
 ### Search
 
@@ -1520,6 +1636,7 @@ the Epics page, the list also shows the preview's keys.
 3. **Epics and live updates.** Epics view, Forgejo webhooks, Docker image.
 4. **Boards.** Shared boards per organization, each with its own repositories, column order,
    and hidden columns.
+5. **Plans.** Backlog, sprints, estimates, and epics as records.
 
 ## Non-goals
 
@@ -1527,3 +1644,5 @@ the Epics page, the list also shows the preview's keys.
   for editing it, the title, and older comments.
 - Supporting forges other than Forgejo and Gitea-compatible APIs.
 - Storing issue content as a second source of truth.
+- Custom fields, workflow rules, nested epics, estimation poker, time tracking, and roadmap
+  timelines.
