@@ -230,7 +230,7 @@ const CommentBox = ({
       toast({ tone: "error", title: "Could not add the comment", detail: error.message }),
   })
   // Where the unsent text is kept, so closing the panel or stepping to another card keeps it.
-  const draftKey = commentDraftKey(issue.repoId, issue.key)
+  const draftKey = commentDraftKey(issue)
   const [body, setBodyState] = useState(() => drafts.read(draftKey))
   const setBody = (next: string) => {
     setBodyState(next)

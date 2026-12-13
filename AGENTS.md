@@ -357,7 +357,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   place in the plan, Add to backlog, `PlanProperties`, read-only properties, and Open on board. All
   four share the `issue-detail` and `issue-pulls` queries, which name the issue's repository id
   (`IssueRef` in `src/client/api.ts`) so the server refuses another repository's issue under the
-  name, and the comment draft.
+  name, and the comment draft, kept by the issue's repository id and number (`commentDraftKey`).
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=` names
   on the dashboard, the Plan page, and the Epics page: the address, the history entry, which keeps
   the repository id of the row that opened it (`previewedRepoId`), the preview it holds when a

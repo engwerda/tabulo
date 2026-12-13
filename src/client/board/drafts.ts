@@ -1,3 +1,4 @@
+import type { IssueIdentity } from "../../shared/api.ts"
 import { browserStorage } from "../stored-data.ts"
 
 const session = browserStorage("sessionStorage")
@@ -23,10 +24,9 @@ export const columnDraftKey = (org: string, column: string) =>
   `tabulo.board.draft.${org.toLowerCase()}.${column}`
 
 /**
- * The draft of a comment on an issue, by its repository's id as well, so an issue of another
- * repository that took the name starts empty. Drafts kept by card key alone, under
- * `tabulo.board.comment.`, could be of an organization whose name looks like an id and a dot, so
- * these keep a prefix of their own.
+ * The draft of a comment on an issue, by its repository's id and number, so it follows a rename of
+ * the repository and an issue of another repository that took the name starts empty. Drafts kept
+ * by card key, under `tabulo.board.comment.`, keep a prefix of their own.
  */
-export const commentDraftKey = (repoId: number, cardKey: string) =>
-  `tabulo.board.comment-v2.${repoId}.${cardKey.toLowerCase()}`
+export const commentDraftKey = ({ repoId, number }: IssueIdentity) =>
+  `tabulo.board.comment-v2.${repoId}#${number}`
