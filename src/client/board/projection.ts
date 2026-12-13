@@ -192,7 +192,8 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
  * the name a read newer still lists another repository's issue under, gives the copy as it has it,
  * which an answer to a write the drop rests on changes only when its plan is later than that read's
  * (`sighted`), whatever plan the session learnt since, which the copy takes only then (`planOf`),
- * and one that lists only another repository's issue under the name does not. A drop beside a new issue
+ * and never its name (`sightedAs`), and one that lists only another repository's issue under the
+ * name does not. A drop beside a new issue
  * on its way finds the saved issue so too, under the key the server answered.
  */
 const keptNeighbours = (
@@ -223,7 +224,11 @@ const keptNeighbours = (
       }
     }
     const answered = (known: KeptCard, answer: SavedAnswer): BoardCard =>
-      "card" in answer ? answer.card : { ...known.data, plan: answer.plan }
+      "card" in answer
+        ? known.sighted === true
+          ? sightedAs(answer.card, known.data)
+          : answer.card
+        : { ...known.data, plan: answer.plan }
     for (const rest of by.rests) {
       const answer = answers.get(rest)
       const issue = answer === undefined ? undefined : answeredIssue(rest, answer)
@@ -258,7 +263,9 @@ const keptNeighbours = (
                 ...sighting,
                 by,
                 sighted: true,
-                ...(laterPlan(answer.card.plan, sighting.data.plan) ? { data: answer.card } : {}),
+                ...(laterPlan(answer.card.plan, sighting.data.plan)
+                  ? { data: sightedAs(answer.card, sighting.data) }
+                  : {}),
               },
         )
       }
@@ -291,6 +298,18 @@ const keptNeighbours = (
   }
   return keptBy
 }
+
+/**
+ * `card`, an answer's facts of an issue, under the name `sighting`, a read since the drop, lists it
+ * under: a read may list the issue after a rename the answer predates, and a read since lists it or
+ * another repository's issue under that name (`keptGone`).
+ */
+const sightedAs = (card: BoardCard, sighting: BoardCard): BoardCard => ({
+  ...card,
+  key: sighting.key,
+  repo: sighting.repo,
+  url: sighting.url,
+})
 
 /** Of every write's copies (`keptNeighbours`), the newest of each issue; the first of a tie. */
 const newestKept = (keptBy: ReadonlyMap<OrgWrite, ReadonlyMap<string, KeptCard>>) => {
