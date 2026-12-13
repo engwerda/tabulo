@@ -268,8 +268,8 @@ export const EpicsPage = ({ org }: { org: string }) => {
     : undefined
   const dialog = writes.dialog
   const closeDialog = () => writes.setDialog(null)
-  // After someone changed the epic first, a rename's dialog takes the epic as the page's next
-  // read shows it, once.
+  // After the epic changed since the page read it, a rename's dialog takes the epic as the page's
+  // next read that lists it shows it, once.
   const { setDialog } = writes
   useEffect(() => {
     const rebased = rebaseRename(dialog, epics.data?.epics)

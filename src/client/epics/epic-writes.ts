@@ -154,30 +154,33 @@ const done = (write: EpicRecordWrite) => {
   }
 }
 
+/** What the page says when a write finds the epic at another version than the member saw. */
+const CHANGED = "The epic changed since the page last read it"
+
 /**
  * What the page does once `write` failed with `error`: a notice, and for an add or a rename the
  * member may make again, the dialog with what the member typed, and why. A write is never sent
- * again: one that may have been saved says it could not be confirmed, and the reads that follow
- * every write show whether it was.
+ * again: one that may have been saved says it could not be confirmed, quoting no answer, which a
+ * gateway may have written, and the reads that follow every write show whether it was. A refusal
+ * names nobody: the member's own write whose answer was lost may have changed the epic.
  */
 export const epicFailedOutcome = (write: EpicRecordWrite, error: Error) => {
   const unknown = failedRequestAs(error) === "unknown"
   const code = error instanceof RequestFailed ? error.code : undefined
-  const message = error.message.replace(/\.?$/, ".")
   const why = unknown
-    ? `${message} Tabulo reads the epics again to show whether it was saved.`
+    ? "Tabulo reads the epics again to show whether it was saved."
     : code === "plan_changed"
-      ? "Someone changed the epic first. Tabulo reads it again; look at it, then try again."
+      ? `${CHANGED}. Tabulo reads it again; look at it, then try again.`
       : code === "epic_not_found"
-        ? "Someone deleted the epic first."
-        : message
+        ? "The epic was deleted."
+        : error.message.replace(/\.?$/, ".")
   const notice = {
     tone: "warning" as const,
     title: unknown ? `Could not confirm that ${done(write)}` : `Could not ${tried(write)}`,
     detail: why,
   }
-  // The member may make it again: the dialog keeps the title, and says why it failed. After
-  // someone else's change it waits for the page's read to show what they made of the epic.
+  // The member may make it again: the dialog keeps the title, and says why it failed. After a
+  // change since the page's read, it waits for the page's read to show what the epic is now.
   const again: EpicDialogState | undefined =
     !unknown && code !== "epic_not_found" && write._tag !== "EpicDelete"
       ? write._tag === "EpicCreate"
@@ -197,29 +200,32 @@ export const epicFailedOutcome = (write: EpicRecordWrite, error: Error) => {
 }
 
 /**
- * What a rename's dialog makes of the page's newest read, `epics`, after someone changed the epic
- * first: once the read shows the epic at a later version than the member saw, the dialog takes it
- * as the member now sees it, once, and names its title, so a rename sent again is the member's
- * choice against that version; once the read lists no such epic, it is gone. Any other dialog
- * keeps the epic as the member saw it when they opened it.
+ * What a rename's dialog makes of the page's newest read, `epics`, after the epic changed since
+ * the page read it: once the read shows the epic at a later version than the member saw, the
+ * dialog takes it as the member now sees it, once, and names its title, so a rename sent again is
+ * the member's choice against that version. A read that lists no such epic tells nothing of why,
+ * since it lists closed epics for a while only, so the dialog waits for one that lists it. Any
+ * other dialog keeps the epic as the member saw it when they opened it.
  */
 export const rebaseRename = (
   dialog: EpicDialogState | null,
   epics: ReadonlyArray<EpicSeen> | undefined,
 ): EpicDialogState | null => {
-  if (dialog?._tag !== "Rename" || dialog.conflict?._tag !== "Reading" || epics === undefined) {
-    return dialog
-  }
+  const waiting = dialog?._tag === "Rename" ? dialog.conflict?._tag : undefined
+  if (dialog?._tag !== "Rename" || epics === undefined) return dialog
+  if (waiting !== "Reading" && waiting !== "Unlisted") return dialog
   const now = epics.find(({ id }) => id === dialog.seen.id)
-  if (now === undefined) return { ...dialog, conflict: { _tag: "Gone" } }
+  if (now === undefined) {
+    return waiting === "Unlisted" ? dialog : { ...dialog, conflict: { _tag: "Unlisted" } }
+  }
   if (now.version <= dialog.seen.version) return dialog
   return { ...dialog, seen: seenEpic(now), conflict: { _tag: "Changed", was: dialog.seen.title } }
 }
 
 /**
  * What a rename's dialog says above the title, and whether it sends: why the member's last save
- * failed, or, after someone changed the epic first, that the page reads it again, then what they
- * made of it.
+ * failed, or, after the epic changed since the page read it, that the page reads it again, then
+ * what it is now.
  */
 export const renameNotice = (
   dialog: Extract<EpicDialogState, { _tag: "Rename" }>,
@@ -228,28 +234,34 @@ export const renameNotice = (
     case undefined:
       return { message: dialog.error, sends: true }
     case "Reading":
-      return { message: "Someone changed the epic first. Tabulo reads it again…", sends: false }
-    case "Gone":
-      return { message: "Someone deleted the epic, so it cannot be renamed.", sends: false }
+      return { message: `${CHANGED}. Tabulo reads it again…`, sends: false }
+    case "Unlisted":
+      return {
+        message: `${CHANGED}, and the page lists it no longer: it may be deleted, or closed longer ago than the page lists closed epics. Rename waits until the page lists it again.`,
+        sends: false,
+      }
     case "Changed": {
       const { title, state } = dialog.seen
       const now = `“${title}”${state === "closed" ? ", closed" : ""}`
       return {
-        message: `Someone changed the epic first: it is now ${now}. Rename gives it your title in place of that.`,
+        message: `${CHANGED}: it is now ${now}. Rename gives it your title in place of that.`,
         sends: true,
       }
     }
   }
 }
 
-/** Someone else's change of an epic the member's rename found first, as the page knows it. */
+/** A change of the epic since the page read it, which the member's rename found, as the page knows it. */
 export type RenameConflict =
   /** The page reads the epic again. */
   | { readonly _tag: "Reading" }
-  /** The read shows what they made of it, which the dialog's epic now is; `was` is the old title. */
+  /** The read shows what the epic is now, which the dialog's epic now is; `was` is the old title. */
   | { readonly _tag: "Changed"; readonly was: string }
-  /** The read lists the epic no longer. */
-  | { readonly _tag: "Gone" }
+  /**
+   * The read lists the epic no longer: deleted, or closed before the days the page lists closed
+   * epics, which it cannot tell apart. The dialog waits for a read that lists it.
+   */
+  | { readonly _tag: "Unlisted" }
 
 /**
  * The dialog the Epics page shows: an add or rename with its draft, or a deletion to confirm. A

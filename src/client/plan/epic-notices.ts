@@ -58,10 +58,11 @@ export const epicSavedNotice = (
 
 /**
  * What the page says of `write`, an epic choice that ended with `error` as `outcome` tells: not
- * saved, with why the server refused it, or not confirmed, while the plan reads itself again. A
- * refusal says nothing of where the issue is now, which someone may have changed since the member
- * saw it; the picker shows it. None offers Retry: the server refuses a refused one again, and one
- * that may have been saved would undo another member's choice since.
+ * saved, with why the server refused it, or not confirmed, while the plan reads itself again,
+ * quoting no answer, which a gateway may have written. A refusal says nothing of where the issue
+ * is now, which someone may have changed since the member saw it; the picker shows it. None offers
+ * Retry: the server refuses a refused one again, and one that may have been saved would undo
+ * another member's choice since.
  */
 export const epicFailedNotice = (
   write: EpicWrite,
@@ -73,7 +74,7 @@ export const epicFailedNotice = (
     return {
       tone: "warning",
       title: { before: "Could not confirm the epic of ", issue, after: "" },
-      detail: `${sentence(error.message)} Refreshing the plan…`,
+      detail: "Tabulo reads the plan again to show whether it was saved.",
     }
   }
   const code = error instanceof RequestFailed ? error.code : undefined

@@ -50,7 +50,8 @@ const session = async (
   const forgejo = createFakeForgejo({
     orgs: [acme([boardRepo("api", { issues: [1, 2, 3, 4].map((n) => boardIssue("api", n)) })])],
   })
-  const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+  const time = createFakeClock()
+  const worker = tabulo(forgejo.fetch, { clock: time.clock })
   const call = through(worker)
   const cookie = await signIn(worker, forgejo)
   await defaultBoardRepos(call, "acme")(cookie, ["api"])
@@ -83,7 +84,7 @@ const session = async (
     if (added === undefined) throw new Error(`no epic ${index}`)
     return added
   }
-  return { client, epic, post }
+  return { client, epic, post, time }
 }
 
 const short = (key: string) => key.replace("acme/", "")
@@ -649,6 +650,96 @@ describe("the Epics page's writes of an epic", () => {
     expect(await client.step()).toMatchObject({
       status: "fulfilled",
       value: { title: "Draft", version: 3 },
+    })
+  })
+
+  const DAY = 24 * 60 * 60 * 1000
+
+  it.each([
+    [
+      "its close passes out of the days the page lists",
+      { closedBefore: true, deleted: false, state: "closed", version: 3 },
+    ],
+    ["someone deletes it", { closedBefore: false, deleted: true, state: null, version: null }],
+  ] as const)(
+    "keeps a rename's draft and sends nothing while the page lists its epic no longer, as when %s",
+    async (_, { closedBefore, deleted, state, version }) => {
+      const { client, checkout, shown, post, time } = await onPage()
+      const update = (at: number, title: string, epicState: "open" | "closed") =>
+        post("/api/epics/update", {
+          org: "acme",
+          epic: checkout.id,
+          version: at,
+          title,
+          state: epicState,
+        })
+      if (closedBefore) {
+        expect((await update(1, "Checkout", "closed")).status).toBe(200)
+        time.advance(14 * DAY - 10_000)
+        await client.readEpics()
+      }
+      const seen = seenEpic(shown(checkout.id))
+      const opened: EpicDialogState = { _tag: "Rename", seen, draft: "Draft" }
+      // Someone else renames it, and it stays as it was otherwise.
+      expect((await update(seen.version, "Other member", seen.state)).status).toBe(200)
+      time.advance(11_000)
+      const write = epicUpdate("acme", opened.seen, { title: opened.draft })
+      client.writeEpic(write)
+      const refused = await client.step()
+      expect(refused).toMatchObject({ status: "rejected", reason: { status: 409 } })
+      if (deleted) {
+        const gone = await post("/api/epics/delete", {
+          org: "acme",
+          epic: checkout.id,
+          version: seen.version + 1,
+        })
+        expect(gone.status).toBe(200)
+      }
+
+      const { again } = epicFailedOutcome(write, (refused as PromiseRejectedResult).reason)
+      const read = await client.readEpics()
+      expect(read.epics.map(({ id }) => id)).not.toContain(checkout.id)
+      const dialog = rebaseRename(again ?? null, read.epics)
+      if (dialog?._tag !== "Rename") throw new Error("the dialog closed")
+
+      // The read cannot tell a deletion from an older close, so the dialog claims neither.
+      expect(dialog.draft).toBe("Draft")
+      expect(renameNotice(dialog)).toEqual({
+        message:
+          "The epic changed since the page last read it, and the page lists it no longer: it may be deleted, or closed longer ago than the page lists closed epics. Rename waits until the page lists it again.",
+        sends: false,
+      })
+      const row = await env.DB.prepare("SELECT title, state, version FROM epics WHERE id = ?")
+        .bind(checkout.id)
+        .first()
+      expect(row).toEqual(deleted ? null : { title: "Other member", state, version })
+    },
+  )
+
+  it("names nobody when a write right after one whose answer a gateway lost finds the epic changed", async () => {
+    const { client, checkout, shown } = await onPage()
+    const rename = epicUpdate("acme", seenEpic(shown(checkout.id)), { title: "Payments" })
+    client.writeEpic(rename)
+    const lost = await client.lose()
+    expect(lost).toMatchObject({ status: "rejected" })
+    expect(client.lostAnswers.at(-1)?.status).toBe(200)
+    expect(epicFailedOutcome(rename, (lost as PromiseRejectedResult).reason).notice).toEqual({
+      tone: "warning",
+      title: "Could not confirm that “Checkout” was renamed",
+      detail: "Tabulo reads the epics again to show whether it was saved.",
+    })
+
+    // Until the page reads again, it shows the version the member's own rename replaced.
+    const close = epicUpdate("acme", seenEpic(shown(checkout.id)), { state: "closed" })
+    client.writeEpic(close)
+    const refused = await client.step()
+
+    expect(refused).toMatchObject({ status: "rejected", reason: { code: "plan_changed" } })
+    expect(epicFailedOutcome(close, (refused as PromiseRejectedResult).reason).notice).toEqual({
+      tone: "warning",
+      title: "Could not close “Checkout”",
+      detail:
+        "The epic changed since the page last read it. Tabulo reads it again; look at it, then try again.",
     })
   })
 })

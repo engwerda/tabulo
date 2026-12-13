@@ -739,8 +739,8 @@ as chosen, as not among the open epics, and cannot be chosen. An epic puts a New
 bottom of the backlog, which the picker says, and the page then says "Added api#1 to the backlog",
 or, when someone placed it first, "Added api#1 to “Checkout”. It keeps its place in the plan." A
 choice the server refused says why, such as that someone closed the epic meanwhile, since a closed
-epic takes no issue. One whose answer was lost says that it could not be confirmed until a read of
-the plan shows the issue in that epic. No choice is sent again. Each row of a backlog issue
+epic takes no issue. One whose answer was lost says that it could not be confirmed, quoting no
+answer, until a read of the plan shows the issue in that epic. No choice is sent again. Each row of a backlog issue
 with an estimate shows it at its end, in a slot that rows without one keep empty, so the assignees
 line up, and its link names the estimate. **Open on board** goes to the issue's card on the board
 while the board shows its repository and column. When a refresh no longer lists the issue, the
@@ -1393,9 +1393,14 @@ issue they cannot read.
   from its menu; a deletion asks first and says that the issues stay. A rename or deletion names
   the version of the epic as its dialog opened with it, whatever the page reads meanwhile, and the
   page shows each answer at once, so a write made right after names the version the server has.
-  When someone changed the epic first, the rename's dialog keeps the title the member typed and,
-  once the page has read the epic again, says what it is now; Rename then sends against that
-  version. These writes wait for the organization's writes before them, are never sent again, and
+  When the epic changed since the page read it, the rename's dialog keeps the title the member
+  typed and, once the page has read the epic again, says what it is now; Rename then sends against
+  that version. A notice names nobody, since the member's own write whose answer was lost may have
+  changed the epic. A read that lists the epic no longer cannot tell a deletion from a close older
+  than the days the page lists, so the dialog says it may be either and sends nothing until a read
+  lists the epic again; only a refusal `epic_not_found` says the epic was deleted. A write whose
+  answer may follow a save says it could not be confirmed and quotes no answer, which a gateway
+  may have written. These writes wait for the organization's writes before them, are never sent again, and
   after each the page, the plans, and the boards read again. In an issue's preview on the board and the Plan page, the **Epic** picker
   lists the open epics by title and None. A choice is a plan write that waits like a placement and
   shows on the issue's cards and rows at once. A refused choice says why it was not saved, a

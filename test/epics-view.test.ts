@@ -30,6 +30,7 @@ import {
 } from "../src/client/epics/epics-view.ts"
 import { importFailure, importResultText, previewText } from "../src/client/epics/import-view.ts"
 import { issueRef } from "../src/client/issue/preview.ts"
+import { epicFailedNotice } from "../src/client/plan/epic-notices.ts"
 import type { Epic, EpicIssue, EpicLink, Epics } from "../src/shared/api.ts"
 
 const read = (repo: string, number: number, fields: Partial<EpicLink> = {}) =>
@@ -359,10 +360,13 @@ describe("epic record writes", () => {
     expect(epicTitleError(" Ship search ")).toBeUndefined()
   })
 
-  it("keeps the draft when someone changed the epic first, and reads it again", () => {
+  it("keeps the draft when the epic changed since the page read it, and reads it again", () => {
     const outcome = epicFailedOutcome(rename, new RequestFailed("Conflict", 409, "plan_changed"))
     expect(outcome.notice.title).toBe("Could not rename “Search”")
-    expect(outcome.notice.detail).toContain("Someone changed the epic first.")
+    // The member's own write whose answer was lost may have changed it, so it names nobody.
+    expect(outcome.notice.detail).toBe(
+      "The epic changed since the page last read it. Tabulo reads it again; look at it, then try again.",
+    )
     expect(outcome.again).toEqual({
       _tag: "Rename",
       seen: { id: 4, version: 2, title: "Search", state: "open" },
@@ -401,11 +405,11 @@ describe("epic record writes", () => {
     expect(renameNotice(opened)).toEqual({ message: undefined, sends: true })
   })
 
-  it("names someone else's change a rename found first once a read shows it, and sends against it", () => {
+  it("names the change a rename found once a read shows it, and sends against it", () => {
     const refused = epicFailedOutcome(rename, new RequestFailed("Conflict", 409, "plan_changed"))
       .again as Extract<EpicDialogState, { _tag: "Rename" }>
     expect(renameNotice(refused)).toEqual({
-      message: "Someone changed the epic first. Tabulo reads it again…",
+      message: "The epic changed since the page last read it. Tabulo reads it again…",
       sends: false,
     })
 
@@ -421,7 +425,7 @@ describe("epic record writes", () => {
     })
     expect(renameNotice(rebased)).toEqual({
       message:
-        "Someone changed the epic first: it is now “Other member”, closed. Rename gives it your title in place of that.",
+        "The epic changed since the page last read it: it is now “Other member”, closed. Rename gives it your title in place of that.",
       sends: true,
     })
     // Once taken, a later read changes nothing: the member saves against what the dialog named.
@@ -431,13 +435,31 @@ describe("epic record writes", () => {
       title: "Search v2",
       state: "closed",
     })
+  })
 
-    const gone = rebaseRename(refused, [])
-    expect(gone).toMatchObject({ conflict: { _tag: "Gone" } })
-    expect(renameNotice(gone as Extract<EpicDialogState, { _tag: "Rename" }>)).toEqual({
-      message: "Someone deleted the epic, so it cannot be renamed.",
+  it("waits while the page's read lists the epic no longer, which does not tell a deletion from an older close", () => {
+    const refused = epicFailedOutcome(rename, new RequestFailed("Conflict", 409, "plan_changed"))
+      .again as Extract<EpicDialogState, { _tag: "Rename" }>
+    const unlisted = rebaseRename(refused, []) as Extract<EpicDialogState, { _tag: "Rename" }>
+
+    expect(unlisted).toMatchObject({ draft: "Search v2", conflict: { _tag: "Unlisted" } })
+    expect(renameNotice(unlisted)).toEqual({
+      message:
+        "The epic changed since the page last read it, and the page lists it no longer: it may be deleted, or closed longer ago than the page lists closed epics. Rename waits until the page lists it again.",
       sends: false,
     })
+    // Another read without it changes nothing, so the page renders it once.
+    expect(rebaseRename(unlisted, [epic(5, 0, 0, { version: 9 })])).toBe(unlisted)
+    // A read that lists it again names what it is now, and the member may send against it.
+    const back = rebaseRename(unlisted, [
+      epic(4, 0, 0, { title: "Other member", state: "open", version: 4 }),
+    ]) as Extract<EpicDialogState, { _tag: "Rename" }>
+    expect(back).toMatchObject({
+      seen: { id: 4, version: 4, title: "Other member", state: "open" },
+      draft: "Search v2",
+      conflict: { _tag: "Changed", was: "Search" },
+    })
+    expect(renameNotice(back).sends).toBe(true)
   })
 
   it("says the limit, and offers the dialog again, when the organization has 100 open epics", () => {
@@ -454,6 +476,38 @@ describe("epic record writes", () => {
     expect(outcome.again).toEqual({ _tag: "Add", draft: "One more", error: limit })
   })
 
+  it("never quotes the answer of a write that may have been saved, which a gateway may have written", () => {
+    const gateway = new RequestFailed("The change was not saved", 503, "upstream_failed")
+    for (const write of [rename, { ...rename, title: "Search", state: "closed" } as const]) {
+      const { notice } = epicFailedOutcome(write, gateway)
+      expect(notice.title).toMatch(/^Could not confirm that “Search” was/)
+      expect(notice.detail).toBe("Tabulo reads the epics again to show whether it was saved.")
+    }
+    const choice = {
+      _tag: "Epic",
+      org: "acme",
+      key: "acme/api#1",
+      repo: "api",
+      repoId: 1,
+      number: 1,
+      fromNew: true,
+      epic: { id: 4, title: "Search" },
+    } as const
+    expect(epicFailedNotice(choice, gateway, "unknown")).toEqual({
+      tone: "warning",
+      title: {
+        before: "Could not confirm the epic of ",
+        issue: { repo: "api", number: 1 },
+        after: "",
+      },
+      detail: "Tabulo reads the plan again to show whether it was saved.",
+    })
+    // A refusal below 500 is the server's own, and says why.
+    expect(
+      epicFailedNotice(choice, new RequestFailed("No such issue", 404, undefined), "failed").detail,
+    ).toBe("No such issue.")
+  })
+
   it("never offers a write that may have been saved again", () => {
     const close = { ...rename, title: "Search", state: "closed" } as const
     const outcome = epicFailedOutcome(close, new RequestFailed("Bad gateway", 502, undefined))
@@ -464,9 +518,9 @@ describe("epic record writes", () => {
     expect(lost.again).toBeUndefined()
   })
 
-  it("offers nothing again once someone deleted the epic first", () => {
+  it("offers nothing again once the server answers that the epic was deleted", () => {
     const outcome = epicFailedOutcome(rename, new RequestFailed("Gone", 404, "epic_not_found"))
-    expect(outcome.notice.detail).toBe("Someone deleted the epic first.")
+    expect(outcome.notice.detail).toBe("The epic was deleted.")
     expect(outcome.again).toBeUndefined()
   })
 })
