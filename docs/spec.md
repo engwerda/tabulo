@@ -549,8 +549,8 @@ The server makes every check before it writes anything:
    two gives the new name. The message names the repository or the column. It answers 409 with
    the code `issue_replaced` when the repository read answers another id than `repoId`: the
    repository the member saw was renamed away and another took its name, so the number names
-   another issue, also when the issue read fails, since the other repository may not have the
-   issue. Forgejo writes an issue by its repository's name, so a move reads the repository again
+   another issue, also when the issue read, a neighbour's read, or the organization's labels fail,
+   since the other repository may not have the issue. Forgejo writes an issue by its repository's name, so a move reads the repository again
    right before each of its Forgejo writes and, when it writes nothing in Forgejo because the card
    stays in its column, before it stores the plan. It checks that each answer and read back of the
    issue is of `repoId`. When another repository took the name during the move, it answers
@@ -559,7 +559,8 @@ The server makes every check before it writes anything:
    Forgejo request a move makes beyond its reads of the board, the issue, and its neighbours. The
    server checks the repository's name and id, and the name and repository id the issue read
    answers (`board_changed` for an issue of another repository than the one read, as in 3), before
-   whether the issue is a pull request or the repository is archived, as a placement does.
+   a neighbour's read or the organization's labels fail, and before whether the issue is a pull
+   request or the repository is archived, as a placement does.
 3. Checks that the user's board is current. If the issue read names another repository id than
    the repository read, because another repository was renamed into the name between the two
    reads, if Forgejo has the card in another column than `fromColumn`, if `afterKey` or
@@ -1260,8 +1261,8 @@ writes:
    the read of the repository and in the read of the issue, as for a move.
 3. Answers 409 with the code `issue_replaced` and changes nothing when the repository read answers
    another id than `repoId`: the repository the member saw was renamed away and another took its
-   name, so `repo#number` now names that one's issue. It answers so before the issue read's failure,
-   since that repository may not have the issue. The notice says so, that nothing changed, and
+   name, so `repo#number` now names that one's issue. It answers so before the issue read's failure
+   and the organization's labels' failure, since that repository may not have the issue. The notice says so, that nothing changed, and
    that the plan reads itself again ("acme/web#9 is now another issue: its repository was renamed
    or replaced meanwhile. Nothing changed. Refreshing the plan…"), and offers no Retry. Then
    answers 409 with the code `issue_closed` and changes nothing when the issue is closed, as after

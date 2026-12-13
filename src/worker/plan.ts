@@ -188,7 +188,7 @@ const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number, rep
  * The issue a placement names, read as the user, and the board whose plan it was made on. Refuses
  * an unknown board and a non-member (`openBoardToWrite`) before any other read, then what
  * `readPlanIssue` refuses, a renamed repository as one the board no longer shows (`OffBoard`),
- * then a repository the board does not read.
+ * then the failure of the organization's labels, then a repository the board does not read.
  */
 const planTarget = (
   token: AccessToken,
@@ -202,7 +202,7 @@ const planTarget = (
 ) =>
   Effect.gen(function* () {
     const repoRef = yield* parseRepoRef(request)
-    const opened = yield* openBoardToWrite(
+    const laidOut = yield* openBoardToWrite(
       token,
       repoRef.owner,
       request.board,
@@ -211,6 +211,7 @@ const planTarget = (
     const target = yield* readPlanIssue(token, repoRef, request.number, request.repoId).pipe(
       Effect.catchTag("RepoRenamed", ({ repo }) => Effect.fail(new OffBoard({ repo }))),
     )
+    const opened = yield* laidOut
     yield* boardTakes(opened, repoRef.name)
     return { ...target, opened }
   })

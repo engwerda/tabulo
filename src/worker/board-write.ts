@@ -13,9 +13,9 @@ import {
   type BoardLayout,
   cardKey,
   DONE,
+  findBoard,
   labelIdentifier,
   type OpenedBoard,
-  openBoard,
   parseName,
   parsePlace,
   planIssueOf,
@@ -66,13 +66,14 @@ const toSprintId = Schema.decodeUnknownSync(SprintIdNumber)
 /**
  * The board a write names, opened as `openBoard` opens every view of it. An unknown board answers
  * BoardNotFound, and a viewer who is not a member of the organization BoardWriteForbidden with
- * `message`.
+ * `message`. The answer is the board laid out, which fails as the organization's labels failed: a
+ * write that names an issue's repository by id yields it only once it decided by that identity.
  */
 export const openBoardToWrite = (token: AccessToken, org: string, id: string, message: string) =>
   Effect.gen(function* () {
-    const opened = yield* openBoard(token, { org, board: parseBoardId(id) })
-    if (!opened.viewerCanArrange) return yield* new BoardWriteForbidden({ message })
-    return opened
+    const found = yield* findBoard(token, { org, board: parseBoardId(id) })
+    if (!found.viewerCanArrange) return yield* new BoardWriteForbidden({ message })
+    return found.laidOut
   })
 
 /**
@@ -399,13 +400,12 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     const place = yield* parsePlace(org, movedKey, request.place)
 
     const forgejo = yield* ForgejoClient
-    const opened = yield* openBoardToWrite(
+    const laidOut = yield* openBoardToWrite(
       token,
       org,
       request.board,
       `Only members of ${org} can arrange its board`,
     )
-    const { layout, orgLabels } = opened
     const neighbour = (key: string | null) =>
       key === null ? Effect.succeed(null) : readShownIssue(token, key)
     const between = place._tag === "Between" ? place : { afterKey: null, beforeKey: null }
@@ -426,13 +426,16 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     if (!answersAs(repo.full_name, repoRef)) return yield* new OffBoard({ repo: request.repo })
     // A repository that took the name of the one the member acted on since holds another issue.
     if (repo.id !== request.repoId) return yield* new IssueReplaced({ issue: movedKey })
-    const [issue, after, before] = [yield* issueRead, yield* afterRead, yield* beforeRead]
+    const issue = yield* issueRead
     if (!answersAs(issue.repository.full_name, repoRef)) {
       return yield* new OffBoard({ repo: request.repo })
     }
     // An issue of another repository than the one read means another repository was renamed into
     // the name between the two reads: the board the member saw is stale, whatever that issue is.
     if (issue.repository.id !== repo.id) return yield* new BoardChanged()
+    const opened = yield* laidOut
+    const { layout, orgLabels } = opened
+    const [after, before] = [yield* afterRead, yield* beforeRead]
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests are not on the board" })
     }
@@ -579,7 +582,7 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     const org = yield* parseName("org", request.org)
     const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
     const forgejo = yield* ForgejoClient
-    const opened = yield* openBoardToWrite(
+    const opened = yield* yield* openBoardToWrite(
       token,
       org,
       request.board,

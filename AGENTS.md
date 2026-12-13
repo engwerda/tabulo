@@ -120,9 +120,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   every issue it would show (`goneIssues`).
 - The writes that change the one order live in `src/worker/board-write.ts`. A move, new issue, or
   placement names the board it was made on, and sends an end of a list as an end. `openBoardToWrite`
-  opens that board (404 `board_not_found`, 403 for a non-member) and `boardTakes` refuses a
-  repository it does not read (409 `off_board`), which each write also answers for a repository
-  renamed since, by its own read or the issue's (`answersAs`), or a column it hides (409
+  opens that board (404 `board_not_found`, 403 for a non-member) and answers it laid out, which a
+  move or placement yields once it decided by the issue's identity (`findBoard`). `boardTakes`
+  refuses a repository it does not read (409 `off_board`), which each write also answers for a
+  repository renamed since, by its own read or the issue's (`answersAs`), or a column it hides (409
   `column_hidden`). A new issue Forgejo creates under the new name gets no plan. `plannedEnd` alone
   finds an end: the first or last planned issue of a column, the backlog, or a sprint the board
   shows as the user reads it now, in Done within the Done window and in a sprint within the plan's

@@ -2998,6 +2998,81 @@ describe("a write to an issue whose repository's name another repository took si
     expect(writes(forgejo)).toEqual([])
   })
 
+  it("refuses a move whose issue read answers another repository's issue though a neighbour fails to load", async () => {
+    // The repository read answers web; the issue read, after another repository took the name,
+    // answers that repository's #9, and the neighbour's read fails.
+    let forged: (() => Response) | undefined
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+          boardRepo("api", { issues: [boardIssue("api", 3)] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+        ]),
+      ],
+      intercept: (method, path) => {
+        if (method !== "GET" || forged === undefined) return undefined
+        if (path === "/api/v1/repos/acme/web/issues/9") return forged()
+        if (path === "/api/v1/repos/acme/api/issues/3") {
+          return Response.json({ message: "Internal Server Error" }, { status: 500 })
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    const replacement = forgejo.issue("acme", "next", 9)
+    if (replacement === undefined) throw new Error("next has no #9")
+    forged = () =>
+      Response.json({
+        ...replacement,
+        repository: { ...replacement.repository, name: "web", full_name: "acme/web" },
+      })
+
+    const response = await move({
+      repo: "web",
+      repoId: id,
+      number: 9,
+      toColumn: "done",
+      afterKey: "acme/api#3",
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "board_changed" })
+    expect(writes(forgejo)).toEqual([])
+  })
+
+  it("refuses a move of another repository's issue though the organization's labels fail to load", async () => {
+    let swapped = false
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+        ]),
+      ],
+      intercept: (method, path) =>
+        swapped && method === "GET" && path === "/api/v1/orgs/acme/labels"
+          ? Response.json({ message: "Not Found" }, { status: 404 })
+          : undefined,
+    })
+    const id = actedOn("web")
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    swapped = true
+
+    const response = await move({
+      repo: "web",
+      repoId: id,
+      number: 9,
+      fromColumn: "todo",
+      toColumn: "done",
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(writes(forgejo)).toEqual([])
+  })
+
   it("refuses a card edit of another repository's issue though the organization's labels fail to load", async () => {
     let swapped = false
     const { forgejo, post, actedOn } = await boardSession({

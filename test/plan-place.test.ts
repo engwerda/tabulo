@@ -489,6 +489,29 @@ describe("POST /api/plan/place of an issue whose repository's name another repos
     expect(await response.json()).toMatchObject({ code: "issue_replaced" })
     expect(await storedRows()).toEqual(before)
   })
+
+  it("answers 409 issue_replaced though the organization's labels fail to load", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
+    let swapped = false
+    const { post, forgejo } = await session({
+      orgs: [org],
+      intercept: (method, path) =>
+        swapped && method === "GET" && path === "/api/v1/orgs/acme/labels"
+          ? Response.json({ message: "Not Found" }, { status: 404 })
+          : undefined,
+    })
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    swapped = true
+    const before = await storedRows()
+
+    const response = await post("/api/plan/place", sprintPlacement("web", 9, null))
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(await storedRows()).toEqual(before)
+  })
 })
 
 describe("POST /api/plan/place into a sprint", () => {
