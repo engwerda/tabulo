@@ -395,16 +395,22 @@ export const storeBoardCard = (queryClient: QueryClient, org: string, card: Boar
 }
 
 /**
- * Counts a comment the member added to the issue `key` on every cached plan and board of the
- * organization, which all show the issue as its newest read has it.
+ * Counts a comment the member added to `issue` on every cached plan and board of the
+ * organization, which all show the issue as its newest read has it, and on no card of its key that
+ * is another repository's issue (`sameIssue`).
  */
-export const storeComment = (queryClient: QueryClient, org: string, key: string) => {
-  const counted = (card: BoardCard) => ({ ...card, comments: card.comments + 1 })
+export const storeComment = (
+  queryClient: QueryClient,
+  org: string,
+  issue: IssueIdentity & { readonly key: string },
+) => {
+  const counted = (card: BoardCard) =>
+    sameIssue(card, issue) ? { ...card, comments: card.comments + 1 } : card
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    replaceItem(plan, key, counted),
+    replaceItem(plan, issue.key, counted),
   )
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
-    replaceCard(board, key, counted),
+    replaceCard(board, issue.key, counted),
   )
 }
 

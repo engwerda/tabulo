@@ -1392,7 +1392,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
               onMoveTo={(column) => moveToTop(selectedCard, column)}
               onToggleAssigned={() => toggleAssigned(selectedCard)}
               onUpdate={(change) => update.mutate(change)}
-              onCommented={(key) => storeComment(queryClient, org, key)}
+              onCommented={(issue) => storeComment(queryClient, org, issue)}
               updating={update.isPending}
               onClose={closePanel}
             />

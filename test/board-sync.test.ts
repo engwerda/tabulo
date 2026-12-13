@@ -535,13 +535,28 @@ describe("a confirmed card move or new issue", () => {
     queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards), { updatedAt: 1 })
     queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards), { updatedAt: 2 })
 
-    storeComment(queryClient, "acme", "acme/api#1")
+    storeComment(queryClient, "acme", cards[0] as BoardCard)
 
     const shown = project(orgReads(queryClient, "acme"), NO_WRITES)
     const comments = (items: ReadonlyArray<ShownCard> | undefined) =>
       items?.map((card) => `${card.number}: ${card.comments}`)
     expect(comments(shown.boards.get("default")?.cards)).toEqual(["1: 1", "2: 0"])
     expect(comments(shown.plans.get("default")?.items)).toEqual(["1: 1", "2: 0"])
+  })
+
+  it("counts a comment on no card of its key that another repository's issue holds", () => {
+    const queryClient = new QueryClient()
+    const commented = issue(1, "a1")
+    // A read of the side board shows, under api#1, the issue of a repository that took api's name.
+    const replaced = { ...commented, repoId: commented.repoId + 1 }
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf([commented]))
+    queryClient.setQueryData(boardQueryKey("acme", "side"), boardOf([replaced]))
+
+    storeComment(queryClient, "acme", commented)
+
+    const count = (board: string) =>
+      queryClient.getQueryData<Board>(boardQueryKey("acme", board))?.cards[0]?.comments
+    expect([count("default"), count("side")]).toEqual([1, 0])
   })
 })
 

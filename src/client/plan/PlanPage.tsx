@@ -313,7 +313,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           choosingEpic={queued.some(
             (write) => write._tag === "Epic" && sameIssue(write, previewed.item),
           )}
-          onCommented={(key) => storeComment(queryClient, org, key)}
+          onCommented={(issue) => storeComment(queryClient, org, issue)}
           {...controls}
         />
       ),

@@ -195,7 +195,7 @@ const CommentBox = ({
   issue: PanelIssue
   /** False until the comments have loaded, so a new one cannot land before the ones it follows. */
   ready: boolean
-  onCommented: () => void
+  onCommented: (issue: PanelIssue) => void
 }) => {
   const queryClient = useQueryClient()
   const toast = useToast()
@@ -224,7 +224,7 @@ const CommentBox = ({
               commentCount: current.commentCount + 1,
             },
       )
-      onCommented()
+      onCommented(issue)
     },
     onError: (error) =>
       toast({ tone: "error", title: "Could not add the comment", detail: error.message }),
@@ -463,10 +463,11 @@ type IssuePanelProps = {
   /** The rows of the property list, built from `Property`. */
   readonly properties: ReactNode
   /**
-   * Runs after a comment is added, which can be after the panel stepped to another issue or
-   * closed, so it acts on the issue it was given then, not on what the panel shows now.
+   * Runs after a comment is added to `issue`, which can be after the panel stepped to another issue
+   * or closed, or another repository's issue took its key: it acts on that issue, by its identity,
+   * not on what the panel shows now.
    */
-  readonly onCommented: () => void
+  readonly onCommented: (issue: PanelIssue) => void
   /** Where focus goes when the panel closes while focus is inside it. */
   readonly restoreFocus: () => void
   readonly onClose: () => void

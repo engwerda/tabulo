@@ -5,6 +5,7 @@ import { Avatar } from "../Avatar.tsx"
 import { fetchIssueOptions, setAssignee, setLabel, setMilestone } from "../api.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
 import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
+import type { PanelIssue } from "../issue/panel-issue.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ChevronDownIcon, LockIcon, UserMinusIcon, UserPlusIcon } from "../ui/icons.tsx"
 import { LabelChip, LabelList } from "../ui/LabelChip.tsx"
@@ -174,8 +175,8 @@ type CardPanelProps = {
   readonly onToggleAssigned: () => void
   /** Runs a change to the card's labels, milestone, or assignees and shows its result. */
   readonly onUpdate: (change: CardUpdate) => void
-  /** The key of the card the viewer commented on, which may no longer be the one shown. */
-  readonly onCommented: (key: string) => void
+  /** The issue the viewer commented on, which may no longer be the one shown. */
+  readonly onCommented: (issue: PanelIssue) => void
   readonly updating: boolean
   readonly onClose: () => void
 }
@@ -566,7 +567,7 @@ export const CardPanel = ({
           </Property>
         </>
       }
-      onCommented={() => onCommented(card.key)}
+      onCommented={onCommented}
       restoreFocus={() => focusCardOrBoard(card.key, card.column)}
       onClose={onClose}
     />
