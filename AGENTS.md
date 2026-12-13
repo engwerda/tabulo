@@ -116,14 +116,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   planned or active sprint (`BoardHasSprints`, 409 `board_has_sprints`); `deleteBoard` then deletes
   its closed sprints.
 - `loadEpics` in `src/worker/epics.ts` reads epics and plans in one batch (`shownEpics`), then lists
-  the `MAX_LISTED_REPOS` repositories holding most issues and reads each other issue alone by
-  repository id (`MAX_LOOKUPS`, from the pool). An unreadable issue is `Unavailable`, naming
+  the `MAX_LISTED_REPOS` repositories holding most issues, reads each other repository by id
+  (`MAX_REPO_LOOKUPS`), then each other issue of a readable one alone (`MAX_LOOKUPS`), all from the
+  pool. An unreadable issue is `Unavailable`, naming
   nothing; an unread one counts in `incomplete.children`.
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
-  `readBoardRepos` in `src/worker/board-read.ts` a board's per-repository reads, so every reader
-  of a board treats renamed, unreadable, and failed repositories alike. A listing cut
-  short by the page budget fails its repository, since the client takes a read to list every
-  issue it would show (`goneIssues`).
+  `readBoardRepos` in `src/worker/board-read.ts` a board's per-repository reads, so every reader of
+  a board treats renamed, unreadable, and failed repositories alike. A listing cut short by the page
+  budget, its tie rereads included, fails its repository, since the client takes a read to list
+  every issue it would show (`goneIssues`).
 - The writes that change the one order live in `src/worker/board-write.ts`. A move, new issue, or
   placement names the board it was made on, and sends an end of a list as an end. `openBoardToWrite`
   opens that board (404 `board_not_found`, 403 for a non-member) and `boardTakes` refuses a
@@ -181,13 +182,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   write keeps only the member's intent, its board, and the writes ahead of it (`ahead`, `rests`,
   which `writesAhead` in `board-sync.ts` reads from the projection's `placedBy`); a placement names
   its lists (`from`, `InList`), and an estimate or epic choice (`FieldWrite`, `fromNew`) no board or
-  neighbour. The `sent*` functions (`sentMove`, `sentEpic`) build each request from the write and
-  the numbers new issues got, never from a cache, board, or plan. `refusal` alone decides a write
-  not sent (`MoveSkipped`, `NeighbourNotSaved`). A move names where it goes from (`MoveOrigin`,
-  `seenFrom`); Undo and Retry build only from their notice (`undoMove` of `was`, `IssueMove`,
-  `IssuePlacement`, `retryMove`); a new issue goes again only from its composer (`sendingFrom`,
-  `draftAfterCreate`). Sprint and epic record writes wait as settings saves do (`sprintSaving`,
-  `epicSaving`) and are never sent again (`sprintFailedNotice`).
+  neighbour. `sentMove`, `sentCreate`, `sentPlacement`, `sentEstimate`, and `sentEpic` build each
+  request from the write and the numbers new issues got, never from a cache, board, or plan.
+  `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`). A move names where
+  it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove`
+  of `was`, `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only from its
+  composer (`sendingFrom`, `draftAfterCreate`). Sprint and epic record writes wait as settings saves
+  do (`sprintSaving`, `epicSaving`) and are never sent again (`sprintFailedNotice`).
 - `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
   turn comes, by how the member's writes before it ended (`before`, `endedAs`, `Ended`,
   `namedLists`, `MAX_FROM_LISTS`); its doc comment gives the rules. `orgQueue` keeps each ended
@@ -241,12 +242,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   plans, histories, and epics are among those reads. While `writingBoards` is true, a refresh of a
   loaded board or plan does nothing, and the settings dialog's 409 reload reads past the cache.
 - The caches hold only what the server answered, each store run in `onSuccess` before the next write
-  starts: `storeBoardCard`, `storePlan`, `storeComment`, `storeSprint`, `storeSprintEnded`, and
-  `storeSavedBoard`, which keeps a save's answer apart from the board's read (`savedBoardQueryKey`),
-  so the read keeps the settings it was listed under. No store lowers a plan's revision
-  (`laterPlan`), puts a plan on another issue's card (`sameIssue`), or touches a board or plan that
-  answered 404. Moves, new issues, placements, and estimates restart the reads in flight. A read
-  is dated by when it was sent and when its answer came (`ReadTimes`, `sentRead` in
+  starts: `storeBoardCard`, `storePlan`, `storeComment`, `storeSprint`, `storeSprintEnded`,
+  `storeEpic`, and `storeSavedBoard`, which keeps a save's answer apart from the board's read
+  (`savedBoardQueryKey`), so the read keeps the settings it was listed under. No store lowers a
+  plan's revision (`laterPlan`), puts a plan on another issue's card (`sameIssue`), or touches a
+  board or plan that answered 404. Moves, new issues, placements, and estimates restart the reads in
+  flight. A read is dated by when it was sent and when its answer came (`ReadTimes`, `sentRead` in
   `src/client/api.ts`, read back by `orgReads`), which order only Forgejo's facts, `goneIssues`, and
   lost sprint ends (`sprintEndNow`); `keepBoardReads` and `editCached` keep those dates. A read
   leaves an issue out only when it was sent after the listing read's answer came; two reads on their
@@ -275,24 +276,23 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `src/client/board/move-notices.ts` words a saved or failed move;
   `card-notices.tsx` toasts it.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
-  the titles typed, by board and column (`composerTitles`), taking once a title kept by
-  organization and column before drafts named their board (`columnDraftKey`), the notices of new
+  the titles typed, by board and column (`composerTitles`, `columnDraftKey`), the notices of new
   issues that failed (`createFailedNotice`, `keepCreateFailure`), and Edit, which reopens a failed
-  new issue's composer, on its board and column, with its title and repository (`askComposer`,
-  `editOnBoard`), or says why it cannot (`afterCreateFailure`). The composer then asks for a
-  repository when the board no longer takes that one, whatever another composer remembers.
-  `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
-  column, the chosen and remembered repository, and the create mutation.
+  new issue's composer, on its board and column, with its title and repository (`ComposerRequest`,
+  `askComposer`, `takeComposerRequest`, `editOnBoard`), or says why it cannot
+  (`afterCreateFailure`). The composer then asks for a repository when the board no longer takes
+  that one, whatever another composer remembers. `useComposer` in
+  `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open column, the chosen
+  and remembered repository, and the create mutation.
 - `src/client/board/page-parts.tsx` holds what the board and Plan page share around them: notices,
   empty and missing states, the options menu, `useNow`, and `useOnline`. `BoardSwitcher` takes the
   view its links open, so switching boards stays on the page.
 - `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. Writes build from the
   projection (`orgViews`), not a held board, but a move's `fromColumn` from the shown board, so the
   server refuses a move made on a stale layout.
-- `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, because the
-  cards' context must wrap every column. Each kind's drag handling is its entry in a
-  `Record<DragKind, DragBehaviour>`. While a card
-  is held, the columns are not drop targets. Each column's sorting strategy opens the gap at
+- `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, which must
+  wrap every column, each kind's handling an entry of `Record<DragKind, DragBehaviour>`. While a
+  card is held, the columns are not drop targets. Each column's sorting strategy opens the gap at
   `landingSlot`, not at the pointer. The dividers are sortable items that collisions and keyboard
   moves skip. A new issue on its way is a card that nothing opens or drags.
 - `src/client/plan/plan-view.ts` owns the Plan page's pure logic.
@@ -331,11 +331,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   The Sprint picker's end comes from the plan now (`pickerEnd`). `usePlanWrites` in
   `src/client/plan/use-plan-writes.tsx` makes them for the Plan page and the board's card panel.
 - `src/client/plan/PlanProperties.tsx` is an issue preview's sprint, estimate, and epic
-  (`EpicPicker`); `EpicChip` an epic on cards and rows. `PlanSection.tsx`
-  is a list's frame and drop target, `SprintSection.tsx` a sprint's header, menu, progress, and
-  empty state, the New sprint button, and the sprints a plan with no issues to list still shows
-  (`BoardSprints`), `SprintDialog.tsx` and `CloseSprintDialog.tsx` the sprint dialogs, and
-  `SprintHistory.tsx` the History section.
+  (`EpicPicker`, whose list `epicChoices` decides); `EpicChip` an epic on cards and rows.
+  `PlanSection.tsx` is a list's frame and drop target, `SprintSection.tsx` a sprint's header, menu,
+  progress, and empty state, the New sprint button, and the sprints a plan with no issues to list
+  still shows (`BoardSprints`), `SprintDialog.tsx` and `CloseSprintDialog.tsx` the sprint dialogs,
+  and `SprintHistory.tsx` the History section.
 - `useSprintWrites` in `src/client/plan/use-sprint-writes.tsx` holds the rest of the sprint writes
   for `PlanPage`: the mutation, its notices, the dialogs, focus once a write shows, the fields of
   an add that failed, which the board's next add dialog starts from, and the notices of writes whose
@@ -357,15 +357,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   it holds when a refresh no longer lists the issue, the notice for an address the page does not
   list, `O` and `Escape`, and where focus returns. Its pure rules, `focusAfterPreview` among them,
   are in `src/client/issue/preview.ts`. Rows open a preview through `previewLink`, inside elements
-  marked with `previewSection`. A page gives the hook its finder, whether its read is current, its
-  miss notice, its default section, its panel, and its keys. The board keeps its own `?card=`
-  history.
+  marked with `previewSection`. The board keeps its own `?card=` history.
 - `src/client/dashboard-preview.ts` owns the dashboard's side of the preview: `findPreview` finds
   what `?item=` names in the loaded sections, `notificationRef` decides which notifications open
   a preview, and `notificationState` says whether Mark read applies. `findEpicPreview`,
   `epicPreviewMiss`, and `epicPreviewHome` in `src/client/epics/epics-view.ts` are the Epics
-  page's side. `epic-writes.ts` holds the epic record writes,
-  `useEpicWrites` their mutation and dialogs, and `import-view.ts` the import dialog's words.
+  page's side. `epic-writes.ts` holds the epic record writes and
+  a rename's rebase after a 409 (`rebaseRename`), `useEpicWrites` their mutation and dialogs, and
+  `import-view.ts` the import dialog's words and failures (`importFailure`).
   `PanelIssue` and `panelIssue` live in `src/client/issue/panel-issue.ts`, so the worker tsconfig,
   which includes the client's pure modules for tests, compiles them without React.
 - `src/client/scope/` owns the org-level views' organization scope: `ORG_VIEWS` in
