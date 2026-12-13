@@ -1383,7 +1383,8 @@ issue they cannot read.
   `closed`, all without it), sort (`sort`: `updated`, `progress`, `issues`), and the epics whose
   issues show (`open`, their ids) live in the address. The default sort is most recently updated;
   progress and issue-count sorts run descending with update time and id as tie breakers. The summary
-  covers the shown epics and marks open epics that have issues but none done as at risk. When
+  covers the shown epics, those the search and state leave, and says "Epics shown" while either is
+  set; it marks open epics that have issues but none done as at risk. When
   `incomplete` counts anything, the page says how many issues Tabulo could not read, without a
   cause, since the count holds failed reads and those past the limits alike, and when a repository
   failed it names it. The client refreshes every minute, except while a write of the

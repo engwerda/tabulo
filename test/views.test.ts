@@ -4,6 +4,7 @@ import {
   boardViewHref,
   canonicalBoardHref,
   ORG_VIEWS,
+  orgDisplayName,
   orgViewHref,
 } from "../src/client/scope/views.ts"
 
@@ -96,5 +97,17 @@ describe("orgViewHref", () => {
     expect(orgViewHref("board")).toBe("/board")
     expect(orgViewHref("plan")).toBe("/plan")
     expect(orgViewHref("insights")).toBe("/insights")
+  })
+})
+
+describe("an organization's name", () => {
+  it("shows its full name, and the name in its address while the full name is unknown or empty", () => {
+    const orgs = [
+      { name: "acme", fullName: "Acme Corporation", avatarUrl: "" },
+      { name: "globex", fullName: "", avatarUrl: "" },
+    ]
+    expect(orgDisplayName(orgs, "ACME")).toBe("Acme Corporation")
+    expect(orgDisplayName(orgs, "globex")).toBe("globex")
+    expect(orgDisplayName(undefined, "acme")).toBe("acme")
   })
 })

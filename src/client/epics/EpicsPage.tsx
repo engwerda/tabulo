@@ -9,6 +9,7 @@ import { useIssuePreview } from "../issue/use-issue-preview.tsx"
 import { Glyph } from "../palette/icons.tsx"
 import { ORGS } from "../scope/OrgPicker.tsx"
 import { ScopeBar } from "../scope/ScopeBar.tsx"
+import { orgDisplayName } from "../scope/views.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { PlusIcon, SortIcon, XIcon } from "../ui/icons.tsx"
 import { PageTitle } from "../ui/PageTitle.tsx"
@@ -126,12 +127,12 @@ const ChoiceMenu = <T extends string>({
 
 /** What an epic is, and how a member starts one or brings in the ones labeled in Forgejo. */
 const NoEpics = ({
-  org,
+  orgName,
   member,
   onAdd,
   onImport,
 }: {
-  org: string
+  orgName: string
   member: boolean
   onAdd: () => void
   onImport: () => void
@@ -143,7 +144,7 @@ const NoEpics = ({
       </span>
       <div className="min-w-0 flex-1">
         <h2 id="no-epics" className="text-sm font-semibold">
-          No epics in {org} yet
+          No epics in {orgName} yet
         </h2>
         <p className="mt-1 text-sm text-pretty text-zinc-600 dark:text-zinc-400">
           An epic gathers the issues of a large piece of work, from any repository of the
@@ -165,7 +166,7 @@ const NoEpics = ({
           </div>
         ) : (
           <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-            Members of {org} add epics.
+            Members of {orgName} add epics.
           </p>
         )}
       </div>
@@ -199,6 +200,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
   const openEpics = readOpenEpics(params)
   const orgs = useQuery({ queryKey: ORGS, queryFn: fetchOrgs })
   const member = orgs.data?.some((each) => each.name.toLowerCase() === org.toLowerCase()) ?? false
+  const orgName = orgDisplayName(orgs.data, org)
   const writes = useEpicWrites(org)
   const epics = useQuery({
     queryKey: epicsQueryKey(org),
@@ -248,7 +250,8 @@ export const EpicsPage = ({ org }: { org: string }) => {
       { replace: true },
     )
   const filtered = filters.text !== "" || filters.state !== ""
-  const summary = epicSummary(all)
+  // The summary covers the epics the filters show, as the cards do.
+  const summary = epicSummary(shown)
   const notice = epics.data === undefined ? "" : incompleteNotice(epics.data.incomplete)
   const sort = SORTS.find(({ value }) => value === filters.sort) ?? UPDATED
   const add = () => writes.setDialog({ _tag: "Add", draft: "" })
@@ -332,16 +335,18 @@ export const EpicsPage = ({ org }: { org: string }) => {
             <LoadingEpics />
           )
         ) : all.length === 0 ? (
-          <NoEpics org={org} member={member} onAdd={add} onImport={startImport} />
+          <NoEpics orgName={orgName} member={member} onAdd={add} onImport={startImport} />
         ) : (
           <>
             <dl
-              aria-label={`Summary of the epics of ${org}`}
+              aria-label={
+                filtered ? "Summary of the epics shown" : `Summary of the epics of ${orgName}`
+              }
               className={`${cardClass} grid grid-cols-3 divide-x divide-zinc-100 dark:divide-zinc-800`}
             >
               <Stat
-                label="Epics"
-                value={all.length}
+                label={filtered ? "Epics shown" : "Epics"}
+                value={shown.length}
                 detail={`${summary.total} ${summary.total === 1 ? "issue" : "issues"}`}
               />
               <Stat
@@ -448,7 +453,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
       {preview.panel}
       {dialog?._tag === "Add" && (
         <EpicDialog
-          org={org}
+          orgName={orgName}
           renaming={undefined}
           draft={dialog.draft}
           message={dialog.error}
@@ -459,7 +464,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
       )}
       {dialog?._tag === "Rename" && (
         <EpicDialog
-          org={org}
+          orgName={orgName}
           renaming={dialog.seen.title}
           draft={dialog.draft}
           {...renameNotice(dialog)}
@@ -475,7 +480,9 @@ export const EpicsPage = ({ org }: { org: string }) => {
           onClose={closeDialog}
         />
       )}
-      {dialog?._tag === "Import" && <ImportEpicsDialog org={org} onClose={closeDialog} />}
+      {dialog?._tag === "Import" && (
+        <ImportEpicsDialog org={org} orgName={orgName} onClose={closeDialog} />
+      )}
     </main>
   )
 }

@@ -6,7 +6,7 @@ import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ORGS, OrgSwitcher } from "./OrgPicker.tsx"
 import { RepoPicker } from "./RepoPicker.tsx"
 import type { RepoSelection } from "./use-repo-selection.ts"
-import { type OrgViewId, orgView } from "./views.ts"
+import { type OrgViewId, orgDisplayName, orgView } from "./views.ts"
 
 type ScopeBarProps = {
   readonly org: string
@@ -31,8 +31,7 @@ export const ScopeBar = ({ org, view, repoSelection, children }: ScopeBarProps) 
     enabled: repoSelection !== undefined,
   })
   const [pickerOpen, setPickerOpen] = useState(false)
-  const details = orgs.data?.find((candidate) => candidate.name.toLowerCase() === org.toLowerCase())
-  const displayName = details?.fullName || org
+  const displayName = orgDisplayName(orgs.data, org)
 
   return (
     <div className="flex flex-col gap-3 pt-4 pb-3">

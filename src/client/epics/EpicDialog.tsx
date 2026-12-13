@@ -11,7 +11,7 @@ import { epicTitleError } from "./epic-writes.ts"
  * says why; while it cannot send, its save says so and does nothing.
  */
 export const EpicDialog = ({
-  org,
+  orgName,
   renaming,
   draft,
   message,
@@ -19,7 +19,8 @@ export const EpicDialog = ({
   onSave,
   onClose,
 }: {
-  readonly org: string
+  /** The organization's name as the page shows it. */
+  readonly orgName: string
   /** The epic's title as the member sees it, when the dialog renames it. */
   readonly renaming: string | undefined
   readonly draft: string
@@ -68,7 +69,7 @@ export const EpicDialog = ({
             <h2 id={`${id}-title`} className="text-[0.9375rem] font-semibold tracking-tight">
               {renaming === undefined ? "New epic" : "Rename epic"}
             </h2>
-            <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{org}</p>
+            <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{orgName}</p>
           </div>
           <button
             type="button"
@@ -109,7 +110,8 @@ export const EpicDialog = ({
             id={`${id}-hint`}
             className={`text-xs ${shown === undefined ? "text-zinc-500 dark:text-zinc-400" : "text-red-600 dark:text-red-400"}`}
           >
-            {shown ?? `Everyone who can see ${org} reads it. At most ${MAX_EPIC_TITLE} characters.`}
+            {shown ??
+              `Everyone who can see ${orgName} reads it. At most ${MAX_EPIC_TITLE} characters.`}
           </p>
         </div>
         <div className="flex justify-end gap-2 border-t border-zinc-100 px-5 py-3 dark:border-zinc-800">

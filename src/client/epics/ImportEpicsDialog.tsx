@@ -36,9 +36,12 @@ const importMutationKey = (org: string) => [...boardWriteKey(org), "import"] as 
  */
 export const ImportEpicsDialog = ({
   org,
+  orgName,
   onClose,
 }: {
   readonly org: string
+  /** The organization's name as the page shows it. */
+  readonly orgName: string
   readonly onClose: () => void
 }) => {
   const id = useId()
@@ -100,7 +103,7 @@ export const ImportEpicsDialog = ({
           <h2 id={`${id}-title`} className="text-[0.9375rem] font-semibold tracking-tight">
             Import from labels
           </h2>
-          <p className={`truncate text-xs ${muted}`}>{org}</p>
+          <p className={`truncate text-xs ${muted}`}>{orgName}</p>
         </div>
         <button
           type="button"
