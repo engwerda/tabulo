@@ -25,7 +25,7 @@ import {
   requireVisibleMember,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
-import { describeForgejoError, type ForgejoUnauthorized } from "./errors.ts"
+import { describeForgejoError } from "./errors.ts"
 import { type AccessToken, ForgejoClient, type PageBudget, type RepoRef } from "./forgejo/client.ts"
 import type { ForgejoRepo, ForgejoRepoIssue } from "./forgejo/schemas.ts"
 import {
@@ -105,11 +105,13 @@ export const listOpenEpics = (token: AccessToken, query: { readonly org: string 
 
 /** How many repositories the read lists, those that hold the most of the epics' issues first. */
 const MAX_LISTED_REPOS = 20
-/**
- * How many Forgejo reads the issues outside the listings take at most, a repository read by its
- * id counting as one, besides the page budget.
- */
+/** How many issues outside the listings the read reads on their own at most, from the pool. */
 const MAX_LOOKUPS = 200
+/**
+ * How many repositories the organization's listing does not name the read reads by their id at
+ * most, each once, from the pool. Past them, their issues are unread.
+ */
+const MAX_REPO_LOOKUPS = 200
 const LOOKUP_CONCURRENCY = 4
 
 /** What the read learned of an issue. */
@@ -150,8 +152,9 @@ const refOf = (repo: ForgejoRepo): RepoRef => {
  * issue. Of the 20 repositories that hold the most of the issues it lists the open issues and
  * those closed within the Done window, as a board does (`readBoardRepos`), and reads every other
  * issue alone, by the name its repository has now, a repository the organization's listing does
- * not show by its id first. Labels, listings, and the reads alone take their pages from `pool`, in
- * that order. An issue never shows under a name whose read answers another repository.
+ * not show by its id first. Labels, listings, repositories read by id, and the issues read alone
+ * take their pages from `pool`, in that order, which a retry after a refreshed token reads on from.
+ * An issue never shows under a name whose read answers another repository.
  */
 export const loadEpics = (
   token: AccessToken,
@@ -243,26 +246,23 @@ export const loadEpics = (
       return place._tag === "Listed" ? place.issues.get(issue.number) : undefined
     }
 
-    // The reads alone, in the order the issues want them, as far as the limits reach.
-    const byId: Array<number> = []
-    const alone: Array<PlanIssue> = []
-    let left = Math.min(MAX_LOOKUPS, pool.remaining)
-    for (const issue of wanted.values()) {
-      const place = placeOf(issue.repoId)
-      if (place._tag === "Unreadable" || listedIssue(issue) !== undefined) continue
-      const findRepo = place._tag === "Unknown" && !byId.includes(issue.repoId)
-      const cost = findRepo ? 2 : 1
-      if (cost > left) continue
-      if (findRepo) byId.push(issue.repoId)
-      alone.push(issue)
-      left -= cost
-    }
     const fromPool = <A, E, R>(read: Effect.Effect<A, E, R>) =>
       Effect.suspend(() => {
         pool.remaining -= 1
         return read
       })
-
+    // The issues outside the listings, in the order the issues want them.
+    const unlisted = [...wanted.values()].filter(
+      (issue) => placeOf(issue.repoId)._tag !== "Unreadable" && listedIssue(issue) === undefined,
+    )
+    // Each repository of theirs the organization's listing does not name is read by its id once,
+    // from the pool, before any issue takes a read: an issue of a repository the user cannot read
+    // takes none.
+    const byId = [
+      ...new Set(
+        unlisted.flatMap(({ repoId }) => (placeOf(repoId)._tag === "Unknown" ? [repoId] : [])),
+      ),
+    ].slice(0, Math.min(MAX_REPO_LOOKUPS, pool.remaining))
     const found = yield* Effect.forEach(
       byId,
       (id) =>
@@ -285,34 +285,37 @@ export const loadEpics = (
     )
     for (const [id, place] of found) places.set(id, place)
 
+    // The issues of the repositories the user reads take the reads alone, in that order, as far
+    // as the limits reach.
+    const alone = unlisted
+      .flatMap((issue) => {
+        const place = placeOf(issue.repoId)
+        return place._tag === "Named" || place._tag === "Listed" ? [{ issue, ref: place.ref }] : []
+      })
+      .slice(0, Math.min(MAX_LOOKUPS, pool.remaining))
     const readAlone = new Map(
       yield* Effect.forEach(
         alone,
-        (issue) => {
-          const place = placeOf(issue.repoId)
-          const outcome: Effect.Effect<IssueOutcome, ForgejoUnauthorized> =
-            place._tag === "Named" || place._tag === "Listed"
-              ? fromPool(forgejo.issue(token, place.ref, issue.number)).pipe(
-                  Effect.map((read): IssueOutcome => {
-                    // A rename since the repository's read gives its name to another repository.
-                    if (read.repository.id !== issue.repoId) return UNREAD
-                    return read.pull_request == null ? { _tag: "Read", issue: read } : UNAVAILABLE
-                  }),
-                  Effect.catchTag(["ForgejoForbidden", "ForgejoNotFound"], () =>
-                    Effect.succeed(UNAVAILABLE),
-                  ),
-                  Effect.catchTag(
-                    ["ForgejoRequestFailed", "ForgejoUnreachable", "ForgejoDecodeFailed"],
-                    (failure) =>
-                      Effect.sync(() => {
-                        console.warn(`Epic issue ${describeForgejoError(failure)}`)
-                        return UNREAD
-                      }),
-                  ),
-                )
-              : Effect.succeed(place._tag === "Unreadable" ? UNAVAILABLE : UNREAD)
-          return Effect.map(outcome, (read) => [planKey(issue), read] as const)
-        },
+        ({ issue, ref }) =>
+          fromPool(forgejo.issue(token, ref, issue.number)).pipe(
+            Effect.map((read): IssueOutcome => {
+              // A rename since the repository's read gives its name to another repository.
+              if (read.repository.id !== issue.repoId) return UNREAD
+              return read.pull_request == null ? { _tag: "Read", issue: read } : UNAVAILABLE
+            }),
+            Effect.catchTag(["ForgejoForbidden", "ForgejoNotFound"], () =>
+              Effect.succeed(UNAVAILABLE),
+            ),
+            Effect.catchTag(
+              ["ForgejoRequestFailed", "ForgejoUnreachable", "ForgejoDecodeFailed"],
+              (failure) =>
+                Effect.sync(() => {
+                  console.warn(`Epic issue ${describeForgejoError(failure)}`)
+                  return UNREAD
+                }),
+            ),
+            Effect.map((read) => [planKey(issue), read] as const),
+          ),
         { concurrency: LOOKUP_CONCURRENCY },
       ),
     )

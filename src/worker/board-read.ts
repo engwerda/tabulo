@@ -43,17 +43,20 @@ const NO_ISSUES: Listing<ForgejoRepoIssue> = { items: [], complete: true }
 
 const TOO_MANY_OPEN = "Too many open issues for Tabulo to read in one request"
 const TOO_MANY_CLOSED = "Too many recently closed issues for Tabulo to read in one request"
+const NO_PAGES_LEFT = "Tabulo had no Forgejo requests left to read this repository's issues"
 
 /**
  * Each issue of the two listings once: one that closes or reopens between them is in both, and
  * the representation Forgejo updated last is the newer. Forgejo keeps the update time to the
  * second, so two representations of one second in different states name no newer one: `reread`
- * reads such an issue once more, and its answer decides.
+ * reads such an issue once more, and its answer decides. Each reread takes a page of `pool` when
+ * given; undefined when it has too few left, as for a listing cut short.
  */
 const eachOnce = <E>(
   issues: ReadonlyArray<ForgejoRepoIssue>,
   reread: (number: number) => Effect.Effect<ForgejoRepoIssue, E>,
-) => {
+  pool: PageBudget | undefined,
+): Effect.Effect<ReadonlyArray<ForgejoRepoIssue> | undefined, E> => {
   const byNumber = new Map<number, ForgejoRepoIssue>()
   const tied = new Set<number>()
   for (const issue of issues) {
@@ -65,6 +68,10 @@ const eachOnce = <E>(
       byNumber.set(issue.number, issue)
       tied.delete(issue.number)
     }
+  }
+  if (pool !== undefined) {
+    if (pool.remaining < tied.size) return Effect.succeed(undefined)
+    pool.remaining -= tied.size
   }
   return Effect.forEach(tied, reread, { concurrency: 1 }).pipe(
     Effect.map((fresh) => {
@@ -82,7 +89,8 @@ const isIssueOf = (repo: ForgejoRepo, issue: ForgejoRepoIssue) =>
  * Reads each repository of a board as the user, in the order given. `closedSince` null reads
  * only open issues. `listed` is the organization's repository listing when the caller has read it
  * already; otherwise it is read only when a repository's own read leaves its access unknown. The
- * listings' pages come from `pool` when given, besides the 100 each may take.
+ * listings' pages come from `pool` when given, besides the 100 each may take, and so does each
+ * read of an issue whose two listings disagree in the same second (`eachOnce`).
  */
 export const readBoardRepos = (
   token: AccessToken,
@@ -140,13 +148,20 @@ export const readBoardRepos = (
               })
             }
             // A read of an issue that fails fails the listing, as a listing that fails does.
-            return eachOnce(issues, (number) => forgejo.issue(token, ref, number)).pipe(
-              Effect.map(
-                (each): RepoRead =>
-                  each.some((issue) => !isIssueOf(forgejoRepo, issue))
-                    ? { _tag: "Unreadable" }
-                    : { _tag: "Loaded", repo: forgejoRepo, issues: each },
-              ),
+            return eachOnce(issues, (number) => forgejo.issue(token, ref, number), pool).pipe(
+              Effect.map((each): RepoRead => {
+                if (each === undefined) {
+                  return {
+                    _tag: "ListingFailed",
+                    repo: forgejoRepo,
+                    message: NO_PAGES_LEFT,
+                    cutShort: true,
+                  }
+                }
+                return each.some((issue) => !isIssueOf(forgejoRepo, issue))
+                  ? { _tag: "Unreadable" }
+                  : { _tag: "Loaded", repo: forgejoRepo, issues: each }
+              }),
               Effect.catchTag(FORGEJO_READ_ERRORS, (failure) =>
                 Effect.sync((): RepoRead => {
                   console.warn(`Board repository ${org}/${name} failed`, failure)

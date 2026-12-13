@@ -359,6 +359,58 @@ describe("GET /api/epics?org=", () => {
     expect(data.epics.flatMap((epic) => epic.progress.total)).toEqual([1, 200])
   })
 
+  it("reads 200 issues of a repository it finds by its id, which takes a page of the pool, not a read of an issue", async () => {
+    const numbers = Array.from({ length: 201 }, (_, i) => 100 + i)
+    const elsewhere: FakeOrg = {
+      ...globex(),
+      repos: [
+        boardRepo("remote", {
+          id: 72,
+          issues: numbers.map((number) => boardIssue("remote", number)),
+        }),
+      ],
+    }
+    const { forgejo, addEpic, readEpics } = await setup({ orgs: [planOrg(), elsewhere] })
+    await fillEpic(72, (await addEpic("First")).id, numbers.slice(0, 200))
+    await fillEpic(72, (await addEpic("Second")).id, numbers.slice(200))
+    forgejo.requests.length = 0
+
+    const { data } = await readEpics()
+
+    expect(forgejo.requests.filter(({ path }) => path === "/api/v1/repositories/72")).toHaveLength(
+      1,
+    )
+    expect(issueReads(forgejo)).toHaveLength(200)
+    expect(data.incomplete).toEqual({ children: 1 })
+  })
+
+  it.each([199, 200])(
+    "reads a readable issue before %i issues of a repository the user cannot read, on every read",
+    async (hidden) => {
+      const org = planOrg()
+      org.repos[0]?.issues.push(closedLongAgo("api", 7))
+      const numbers = Array.from({ length: hidden }, (_, i) => 100 + i)
+      org.repos[2]?.issues.push(...numbers.map((number) => boardIssue("secret", number)))
+      const { forgejo, addEpic, readEpics, cookies } = await setup({ orgs: [org, globex()] })
+      await fillEpic(PLAN_REPO_IDS.api ?? 0, (await addEpic("Visible")).id, [7])
+      await fillEpic(PLAN_REPO_IDS.secret ?? 0, (await addEpic("Restricted")).id, numbers)
+
+      for (const _ of [1, 2]) {
+        forgejo.requests.length = 0
+        const { data, text } = await readEpics(cookies.grace)
+
+        expect(issueKeys(epicTitled(data, "Visible"))).toEqual(["acme/api#7"])
+        expect(epicTitled(data, "Visible").progress.done).toBe(1)
+        expect(issueKeys(epicTitled(data, "Restricted"))).toEqual(numbers.map(() => "Unavailable"))
+        expect(data.incomplete).toEqual({ children: 0 })
+        expect(issueReads(forgejo).map(({ path }) => path)).toEqual([
+          "/api/v1/repos/acme/api/issues/7",
+        ])
+        expect(text).not.toMatch(/secret|"number":1\d\d/i)
+      }
+    },
+  )
+
   it("names a repository whose listing fails, and reads its issues on their own", async () => {
     const org = planOrg()
     const web = org.repos.find(({ name }) => name === "web")
