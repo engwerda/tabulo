@@ -3,6 +3,7 @@ import { orgReads } from "../src/client/board/board-sync.ts"
 import type { ShownCard } from "../src/client/board/board-view.ts"
 import {
   type NameOwners,
+  NO_NAME_CLAIMS,
   newestListings,
   overlappingReads,
   withNameClaims,
@@ -314,7 +315,7 @@ describe("newestListings", () => {
       listings,
       listings.reduce<NameOwners>(
         (owners, { data, readAt }) => withNameClaims(owners, [data], readAt),
-        new Map(),
+        NO_NAME_CLAIMS,
       ),
     )
   // api's #7 under its first name, then under service, the name api took; then the first service's
@@ -332,6 +333,19 @@ describe("newestListings", () => {
 
   it("keeps an issue under the key of its newest listing", () => {
     expect(resolved([renamed, first]).shown).toEqual(new Map([["acme/service#7", renamed]]))
+  })
+
+  it("keeps an issue under no older name once no listing has the newer one its repository took", () => {
+    // The listing under service, which the newer listing of the other repository replaced, claimed
+    // service for api once.
+    const owners = [first, renamed, replaced].reduce<NameOwners>(
+      (claimed, { data, readAt }) => withNameClaims(claimed, [data], readAt),
+      NO_NAME_CLAIMS,
+    )
+
+    expect(newestListings([first, replaced], owners).shown).toEqual(
+      new Map([["acme/service#7", replaced]]),
+    )
   })
 
   // api's #7 under its name; then the first service's #7 under api, the name it took once api

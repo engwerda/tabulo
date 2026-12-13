@@ -132,56 +132,91 @@ export const shownIssue = (views: OrgViews, key: string): ShownCard | undefined 
 export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${number}`
 
 /**
- * The server's word that the repository `repoId` had a name (`NameOwners`), and when it said so
- * (`at`), on the clock that dates reads (`ReadTimes`): when the read that said it was sent, or when
- * the answer to the write that said it came.
+ * The server's word that the repository `repoId` had the name `name`, lowercased (`NameOwners`),
+ * and when it said so (`at`), on the clock that dates reads (`ReadTimes`): when the read that said
+ * it was sent, or when the answer to the write that said it came.
  */
-export type NameClaim = { readonly repoId: number; readonly at: number }
+export type NameClaim = { readonly name: string; readonly repoId: number; readonly at: number }
 
 /**
- * Which repository has each name of the organization, lowercased: the newest claim of the name
- * (`withNameClaims`).
+ * Which repository has each name of the organization, lowercased, and which name each repository
+ * has: the newest claim of each name (`byName`) and of each repository (`byRepo`)
+ * (`withNameClaims`). A repository has a name only while both say so (`hasName`): a claim of a
+ * newer name of the repository takes the older one from it, whatever repository the server said
+ * nothing of since has the older one now.
  */
-export type NameOwners = ReadonlyMap<string, NameClaim>
+export type NameOwners = {
+  readonly byName: ReadonlyMap<string, NameClaim>
+  readonly byRepo: ReadonlyMap<number, NameClaim>
+}
+
+/** No claim of any name. */
+export const NO_NAME_CLAIMS: NameOwners = { byName: new Map(), byRepo: new Map() }
 
 /**
  * The id of the repository that has the name `repo`, an `owner/name` of the organization `org`
- * in any case (`NameOwners`); none for a name the server said nothing of this session. With
- * `nameTaken`, whether another repository took the name an issue shows under, whose Forgejo address
- * by that name would open that repository's page, as on a board held still that shows a card a
- * newer read or answer displaced.
+ * in any case, by the newest claim of the name (`NameOwners.byName`); none for a name the server
+ * said nothing of this session. With `nameTaken`, whether another repository took the name an issue
+ * shows under, whose Forgejo address by that name would open that repository's page, as on a board
+ * held still that shows a card a newer read or answer displaced.
  */
 export const ownerIds = (org: string, owners: NameOwners, repo: string): ReadonlyArray<number> => {
   const owner = `${orgKey(org)}/`
   const name = repo.toLowerCase()
-  const claim = name.startsWith(owner) ? owners.get(name.slice(owner.length)) : undefined
+  const claim = name.startsWith(owner) ? owners.byName.get(name.slice(owner.length)) : undefined
   return claim === undefined ? [] : [claim.repoId]
 }
 
 /**
+ * Whether the repository `repoId` has the name `repo` by the newest claims (`NameOwners`): no
+ * claim since the one that gave it the name gave the name to another repository, nor the
+ * repository another name. A name or repository the server said nothing of this session agrees;
+ * a new issue on its way, of no repository id yet, has a name no repository has.
+ */
+export const hasName = (owners: NameOwners, repo: string, repoId: number | null) => {
+  const name = repo.toLowerCase()
+  const owner = owners.byName.get(name)
+  const named = repoId === null ? undefined : owners.byRepo.get(repoId)
+  return (
+    (owner === undefined || owner.repoId === repoId) && (named === undefined || named.name === name)
+  )
+}
+
+/** Whether `claim` replaces `known`, the claim kept of its name or of its repository. */
+const replaces = (known: NameClaim | undefined, claim: NameClaim) =>
+  known === undefined ||
+  known.at < claim.at ||
+  (known.at === claim.at && (known.repoId !== claim.repoId || known.name !== claim.name))
+
+/**
  * `owners` with each of `named`, a repository's name and id the server answered, said `at`, in
- * place of the claim of its name when that is older (`NameClaim`); `owners` itself when none is. A
- * claim keeps its name until a newer one, whatever reads the cache holds since: a read sent later
- * says what the server had later, though a read sent before another's answer came may still reach
- * the server after it, so this is the page's best guess, as it is of Forgejo's facts
- * (`goneIssues`). Of claims said at once, the last.
+ * place of the claim of its name and of the claim of its repository that is older (`NameClaim`);
+ * `owners` itself when none is. A claim keeps its name and repository until a newer one, whatever
+ * reads the cache holds since: a read sent later says what the server had later, though a read
+ * sent before another's answer came may still reach the server after it, so this is the page's best
+ * guess, as it is of Forgejo's facts (`goneIssues`). Of claims said at once, the last.
  */
 export const withNameClaims = (
   owners: NameOwners,
   named: Iterable<ReadRepo>,
   at: number,
 ): NameOwners => {
-  let claimed: Map<string, NameClaim> | undefined
+  let byName: Map<string, NameClaim> | undefined
+  let byRepo: Map<number, NameClaim> | undefined
   for (const { repo, repoId } of named) {
-    const name = repo.toLowerCase()
-    const known = (claimed ?? owners).get(name)
-    if (known !== undefined && (known.at > at || (known.at === at && known.repoId === repoId))) {
-      continue
+    const claim = { name: repo.toLowerCase(), repoId, at }
+    if (replaces((byName ?? owners.byName).get(claim.name), claim)) {
+      byName ??= new Map(owners.byName)
+      byName.set(claim.name, claim)
     }
-    claimed ??= new Map(owners)
-    claimed.set(name, { repoId, at })
+    if (replaces((byRepo ?? owners.byRepo).get(repoId), claim)) {
+      byRepo ??= new Map(owners.byRepo)
+      byRepo.set(repoId, claim)
+    }
   }
-  return claimed ?? owners
+  return byName === undefined && byRepo === undefined
+    ? owners
+    : { byName: byName ?? owners.byName, byRepo: byRepo ?? owners.byRepo }
 }
 
 /**
@@ -249,11 +284,13 @@ export const newestPlans = (reads: OrgReads): ReadonlyMap<string, CardPlan | nul
 /**
  * `listings` resolved: each issue's newest listing by its identity, whatever key it has
  * (`byIssue`); each key's newest listing, whichever issue it lists (`byKey`); and, by key, each
- * issue's newest listing under a name its repository has (`owners`), which are the issues the views
- * show (`shown`). An issue whose newest listing is under a name another repository has shows under
- * no key: the server said since that the name is the other repository's, whatever issues it listed
- * of it, since a repository took the name of another renamed away, and no read lists the issue
- * under the name its repository has now. A tie keeps the listing met first.
+ * issue's newest listing under a name its repository has (`hasName`), which are the issues the
+ * views show (`shown`). An issue whose newest listing is under a name another repository has, or
+ * under a name its repository had before a newer one, shows under no key: the server said since
+ * that the name is the other repository's, whatever issues it listed of it, since a repository took
+ * the name of another renamed away, or that its repository has another name, also once no read
+ * the cache holds lists it under that one, and no read lists the issue under the name its
+ * repository has now. A tie keeps the listing met first.
  */
 export const newestListings = <
   L extends {
@@ -277,8 +314,7 @@ export const newestListings = <
   const shown = new Map<string, L>()
   for (const listing of byIssue.values()) {
     const { repo, repoId, key } = listing.data
-    const owner = owners.get(repo.toLowerCase())
-    if (owner === undefined || owner.repoId === repoId) shown.set(key, listing)
+    if (hasName(owners, repo, repoId)) shown.set(key, listing)
   }
   return { byIssue, byKey, shown }
 }

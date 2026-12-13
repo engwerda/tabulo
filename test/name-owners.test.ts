@@ -331,3 +331,60 @@ describe("a plan that counted a repository's sprint issue without naming it", ()
     expect(counted(planned.id)).toBe(1)
   })
 })
+
+describe("a repository a newer read read under another name", () => {
+  it("shows its issue under no older name once the read of the newer one lists another repository", async () => {
+    const { forgejo, client, board } = await setUp({
+      apiIssues: [boardIssue("api", 7)],
+      serviceIssues: [boardIssue("service", 8, { id: 2008 })],
+    })
+    const first = await board("First", ["api"])
+    const second = await board("Second", ["service"])
+    await client.readBoard(first)
+    // api takes the name service, which Second reads.
+    forgejo.renameRepo("acme", "service", "legacy")
+    forgejo.renameRepo("acme", "api", "service")
+    await client.readBoard(second)
+    expect(issuesNumbered(7, client.views().boards.get(second)?.cards)).toEqual([
+      ["acme/service#7", API],
+    ])
+    expect(issuesNumbered(7, client.views().boards.get(first)?.cards)).toEqual([])
+    // api takes the name core, and the first service takes its name back.
+    forgejo.renameRepo("acme", "service", "core")
+    forgejo.renameRepo("acme", "legacy", "service")
+
+    // Second's read, which replaces the only one that lists api's #7 under service, lists none.
+    await client.readBoard(second)
+
+    const views = client.views()
+    expect(issuesNumbered(8, views.boards.get(second)?.cards)).toEqual([
+      ["acme/service#8", SERVICE],
+    ])
+    // First's read lists api's #7 under the name api had before it took service.
+    expect(issuesNumbered(7, views.boards.get(first)?.cards)).toEqual([])
+    expect(issuesNumbered(7, views.boards.get(second)?.cards)).toEqual([])
+  })
+
+  it("shows its other issues under no older name once an edit's answer names one under a newer", async () => {
+    const { forgejo, client, board, assign } = await setUp({
+      apiIssues: [boardIssue("api", 7), boardIssue("api", 8)],
+      serviceIssues: [],
+    })
+    const first = await board("First", ["api"])
+    await client.readBoard(first)
+    expect(issuesNumbered(7, client.views().boards.get(first)?.cards)).toEqual([
+      ["acme/api#7", API],
+    ])
+    forgejo.renameRepo("acme", "service", "legacy")
+    forgejo.renameRepo("acme", "api", "service")
+    const card = await assign("service", API, 8, true)
+    expect(card).toMatchObject({ key: "acme/service#8", repoId: API })
+
+    storeBoardCard(client.queryClient, "acme", card)
+
+    // First reads api, a name its repository had before; its next read lists none of its issues.
+    const views = client.views()
+    expect(issuesNumbered(8, views.boards.get(first)?.cards)).toEqual([])
+    expect(issuesNumbered(7, views.boards.get(first)?.cards)).toEqual([])
+  })
+})

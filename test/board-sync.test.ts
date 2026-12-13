@@ -26,7 +26,7 @@ import {
   type ShownBoard,
   type ShownCard,
 } from "../src/client/board/board-view.ts"
-import { overlappingReads, project } from "../src/client/board/projection.ts"
+import { NO_NAME_CLAIMS, overlappingReads, project } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type Created,
@@ -425,7 +425,7 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       plans: new Map(),
       saved: new Map(),
       known: new Map(),
-      owners: new Map(),
+      owners: NO_NAME_CLAIMS,
     },
     { ...NO_WRITES, pending: writes },
   )
@@ -1128,7 +1128,7 @@ describe("two reads on their way together that both list an issue", () => {
       plans: new Map(plans.map(([id, data]) => [id, { data, readAt: 2, landedAt: 3 }])),
       saved: new Map(),
       known: new Map(),
-      owners: new Map(),
+      owners: NO_NAME_CLAIMS,
     })
   const other = { ...SAVED, id: "other" }
   const blocked = { ...issue(1, "a1"), column: "Status/Blocked" }

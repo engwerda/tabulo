@@ -24,7 +24,7 @@ import {
   withCardParams,
   withoutCardParams,
 } from "../src/client/board/board-view.ts"
-import { ownerIds, withNameClaims } from "../src/client/board/projection.ts"
+import { NO_NAME_CLAIMS, ownerIds, withNameClaims } from "../src/client/board/projection.ts"
 import { madeMove, NOTHING_AHEAD, writtenCard } from "../src/client/board/writes.ts"
 import { panelMountKey } from "../src/client/issue/panel-issue.ts"
 import { nameTaken } from "../src/client/issue/preview.ts"
@@ -721,7 +721,7 @@ describe("the card the board's panel shows", () => {
     // The member holds the board, which shows api#2, read at 1; the server said at `at` which
     // repository has each of `named`, whatever issues a read lists of it.
     const taken = (named: Board["readRepos"], at = 2) => {
-      const owners = withNameClaims(withNameClaims(new Map(), held.readRepos, 1), named, at)
+      const owners = withNameClaims(withNameClaims(NO_NAME_CLAIMS, held.readRepos, 1), named, at)
       return nameTaken((repo) => ownerIds("acme", owners, repo))("ACME/api", testRepoId("api"))
     }
 
@@ -734,10 +734,14 @@ describe("the card the board's panel shows", () => {
   })
 
   it("names the repository that has a name of the organization, whatever the case", () => {
-    const owners = new Map([
-      ["api", { repoId: 77, at: 1 }],
-      ["web", { repoId: 78, at: 1 }],
-    ])
+    const owners = withNameClaims(
+      NO_NAME_CLAIMS,
+      [
+        { repo: "api", repoId: 77 },
+        { repo: "web", repoId: 78 },
+      ],
+      1,
+    )
 
     expect(ownerIds("acme", owners, "ACME/Api")).toEqual([77])
     expect(ownerIds("Acme", owners, "acme/web")).toEqual([78])

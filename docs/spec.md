@@ -320,10 +320,13 @@ the board.
     that listed it still counts it in its sprint by its own newest plan, not by the plan of an issue
     of the repository that took its name. A read says which repository it read under each name
     (`readRepos`), and a write's answer says so of the name of each issue it names. The page keeps
-    the newest word of each name for the session, a read's as of when it was sent and an answer's
-    as of when it came, whichever read the answer goes on, also once no read it keeps says so, as
-    once a board's settings no longer read the name: only a newer word changes it, never a read
-    sent before it, however late it lands.
+    the newest word of each name, and of each repository's name, for the session, a read's as of
+    when it was sent and an answer's as of when it came, whichever read the answer goes on, also
+    once no read it keeps says so, as once a board's settings no longer read the name: only a newer
+    word changes it, never a read sent before it, however late it lands. An issue shows under a
+    name only while both words agree: once the server said its repository has a newer name, by a
+    read or an answer, it shows under no older one, also once no read the page keeps lists it
+    under the newer, as once another repository took that one too.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read
