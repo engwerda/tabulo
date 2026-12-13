@@ -367,7 +367,8 @@ const pullRepo = (
  * when Forgejo may list more. Nothing shows while loading, so an issue without pull requests
  * never flashes an empty section.
  */
-const PullRequestList = ({ issue }: { issue: PanelIssue }) => {
+/** `url` is the issue's Forgejo address, null when another repository took its name. */
+const PullRequestList = ({ issue, url }: { issue: PanelIssue; url: string | null }) => {
   const pulls = useQuery({
     queryKey: issueQueryKey("issue-pulls", issue),
     queryFn: () => fetchCardPullRequests(issue),
@@ -437,16 +438,21 @@ const PullRequestList = ({ issue }: { issue: PanelIssue }) => {
           </ul>
           {!data.complete && (
             <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-              Tabulo could not read every pull request that references this issue.{" "}
-              <a
-                href={issue.url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-indigo-700 hover:underline dark:text-indigo-300"
-              >
-                Forgejo may list more
-                <ExternalIcon className="size-3.5" />
-              </a>
+              Tabulo could not read every pull request that references this issue.
+              {url !== null && (
+                <>
+                  {" "}
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-indigo-700 hover:underline dark:text-indigo-300"
+                  >
+                    Forgejo may list more
+                    <ExternalIcon className="size-3.5" />
+                  </a>
+                </>
+              )}
             </p>
           )}
         </>
@@ -481,6 +487,11 @@ type IssuePanelProps = {
   /** Where focus goes when the panel closes while focus is inside it. */
   readonly restoreFocus: () => void
   readonly onClose: () => void
+  /**
+   * Another repository now has the name `issue` was read under, so its Forgejo address opens that
+   * repository's issue: the panel links nothing to Forgejo and says why.
+   */
+  readonly nameTaken?: boolean
 }
 
 /**
@@ -498,8 +509,10 @@ export const IssuePanel = ({
   onCommented,
   restoreFocus,
   onClose,
+  nameTaken = false,
 }: IssuePanelProps) => {
   const toast = useToast()
+  const url = nameTaken ? null : issue.url
   const detail = useQuery({
     queryKey: issueQueryKey("issue-detail", issue),
     queryFn: () => fetchCardDetail(issue),
@@ -558,25 +571,29 @@ export const IssuePanel = ({
           </span>
           <span className="ml-auto flex items-center gap-0.5">
             {headerControls}
-            <button
-              type="button"
-              onClick={() => copyIssueLink(toast, issue.url, issue.kind)}
-              aria-label={issue.kind === "pull" ? "Copy pull request link" : "Copy issue link"}
-              title={issue.kind === "pull" ? "Copy pull request link" : "Copy issue link"}
-              className={buttonClass.icon}
-            >
-              <LinkIcon />
-            </button>
-            <a
-              href={issue.url}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Open in Forgejo"
-              title="Open in Forgejo (O)"
-              className={buttonClass.icon}
-            >
-              <ExternalIcon />
-            </a>
+            {url !== null && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => copyIssueLink(toast, url, issue.kind)}
+                  aria-label={issue.kind === "pull" ? "Copy pull request link" : "Copy issue link"}
+                  title={issue.kind === "pull" ? "Copy pull request link" : "Copy issue link"}
+                  className={buttonClass.icon}
+                >
+                  <LinkIcon />
+                </button>
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Open in Forgejo"
+                  title="Open in Forgejo (O)"
+                  className={buttonClass.icon}
+                >
+                  <ExternalIcon />
+                </a>
+              </>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -597,24 +614,27 @@ export const IssuePanel = ({
             >
               {issue.title}
             </h2>
+            {url === null && (
+              <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+                Another repository now has the name {issue.owner}/{issue.repo}, so Tabulo cannot
+                link to this {issue.kind === "pull" ? "pull request" : "issue"} in Forgejo.
+              </p>
+            )}
 
             <dl className="mt-6 grid grid-cols-[6.5rem_1fr] items-start gap-x-3 gap-y-2.5 pointer-coarse:gap-y-1">
               {properties}
             </dl>
 
             {issue.kind === "pull" ? (
-              <a
-                href={issue.url}
-                target="_blank"
-                rel="noreferrer"
-                className={`mt-6 ${forgejoLink}`}
-              >
-                Files, review comments, and checks
-                <ExternalIcon className="size-3.5" />
-                <span className="sr-only"> (opens in Forgejo)</span>
-              </a>
+              url !== null && (
+                <a href={url} target="_blank" rel="noreferrer" className={`mt-6 ${forgejoLink}`}>
+                  Files, review comments, and checks
+                  <ExternalIcon className="size-3.5" />
+                  <span className="sr-only"> (opens in Forgejo)</span>
+                </a>
+              )
             ) : (
-              <PullRequestList issue={issue} />
+              <PullRequestList issue={issue} url={url} />
             )}
 
             {detail.data === undefined && detail.isError ? (
@@ -680,10 +700,11 @@ export const IssuePanel = ({
                       </span>
                     )}
                   </h3>
-                  {detail.data !== undefined &&
+                  {url !== null &&
+                    detail.data !== undefined &&
                     detail.data.commentCount > detail.data.comments.length && (
                       <a
-                        href={issue.url}
+                        href={url}
                         target="_blank"
                         rel="noreferrer"
                         className="mt-3 flex items-center gap-1.5 text-xs font-medium text-indigo-700 hover:underline dark:text-indigo-300"

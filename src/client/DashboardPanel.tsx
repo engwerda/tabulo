@@ -23,6 +23,8 @@ type DashboardPanelProps = {
   readonly onCommented: () => void
   readonly restoreFocus: () => void
   readonly onClose: () => void
+  /** Another repository took the name the issue was read under (`PreviewControls`). */
+  readonly nameTaken: boolean
 }
 
 /**
@@ -36,6 +38,7 @@ export const DashboardPanel = ({
   onCommented,
   restoreFocus,
   onClose,
+  nameTaken,
 }: DashboardPanelProps) => {
   const toast = useToast()
   const markButton = useRef<HTMLButtonElement>(null)
@@ -126,6 +129,7 @@ export const DashboardPanel = ({
       onCommented={onCommented}
       restoreFocus={restoreFocus}
       onClose={onClose}
+      nameTaken={nameTaken}
     />
   )
 }

@@ -57,6 +57,7 @@ export const EpicPanel = ({
   board,
   close,
   restoreFocus,
+  nameTaken,
 }: EpicPanelProps) => {
   const { issue, read, epic, points, describes } = preview
   const repo = shortRepo(org, `${issue.owner}/${issue.repo}`)
@@ -127,6 +128,7 @@ export const EpicPanel = ({
       onCommented={() => {}}
       restoreFocus={restoreFocus}
       onClose={close}
+      nameTaken={nameTaken}
     />
   )
 }

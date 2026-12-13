@@ -211,7 +211,7 @@ export const DashboardView = () => {
           },
     // Mark read takes rows from the notifications section.
     homeSection: () => SECTIONS.notifications.id,
-    render: (shown, { close, restoreFocus }) => (
+    render: (shown, { close, restoreFocus, nameTaken }) => (
       <DashboardPanel
         key={`${shown.issue.repoId}:${shown.issue.key}`}
         preview={shown}
@@ -226,6 +226,7 @@ export const DashboardView = () => {
         onCommented={() => void queryClient.invalidateQueries({ queryKey: DASHBOARD })}
         restoreFocus={restoreFocus}
         onClose={close}
+        nameTaken={nameTaken}
       />
     ),
   })

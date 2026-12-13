@@ -110,7 +110,9 @@ export const holdPreview = <P extends { readonly issue: PanelIssue }>(
 /**
  * What the preview of `ref` shows now, and what to hold for the next render: what `find` finds of
  * the repository the preview names (`previewRepoId`), or what it held (`holdPreview`). `entry` is
- * the repository its history entry names.
+ * the repository its history entry names. `nameTaken` says that the page lists another
+ * repository's issue under the reference of the issue it held, so that issue's Forgejo address,
+ * by that name, now opens the other one.
  */
 export const previewNow = <P extends { readonly issue: PanelIssue }>(
   entry: number | undefined,
@@ -119,7 +121,15 @@ export const previewNow = <P extends { readonly issue: PanelIssue }>(
   find: (ref: string, repoId: number | undefined) => P | undefined,
 ) => {
   const repoId = previewRepoId(entry, held, ref)
-  return holdPreview(held, ref === null ? undefined : find(ref, repoId), ref, repoId)
+  const found = ref === null ? undefined : find(ref, repoId)
+  const now = holdPreview(held, found, ref, repoId)
+  // The preview's own issue under that reference would have been found, so one listed there is
+  // another repository's.
+  const nameTaken =
+    found === undefined &&
+    now.shown !== undefined &&
+    find(issueRef(now.shown.issue), undefined) !== undefined
+  return { ...now, nameTaken }
 }
 
 /** The notice that closes a preview the page does not list. */

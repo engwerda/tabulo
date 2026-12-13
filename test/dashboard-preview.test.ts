@@ -228,17 +228,25 @@ describe("findPreview", () => {
   })
 
   describe("as the page shows it over successive reads", () => {
-    /** What the page shows of the preview of `ref` for each read, as `useIssuePreview` does. */
-    const shownOver = (ref: string, entry: number | undefined, reads: ReadonlyArray<Dashboard>) => {
+    /** The preview of `ref` the page shows for each read, as `useIssuePreview` does. */
+    const previewsOver = (
+      ref: string,
+      entry: number | undefined,
+      reads: ReadonlyArray<Dashboard>,
+    ) => {
       let held: HeldPreview<Preview> | null = null
       return reads.map((data) => {
         const now = previewNow(entry, held, ref, (wanted, repoId) =>
           findPreview(data, wanted, repoId),
         )
         held = now.held
-        return now.shown && [now.shown.issue.key, now.shown.issue.repoId]
+        return now
       })
     }
+    const shownOver = (ref: string, entry: number | undefined, reads: ReadonlyArray<Dashboard>) =>
+      previewsOver(ref, entry, reads).map(
+        (now) => now.shown && [now.shown.issue.key, now.shown.issue.repoId],
+      )
     const web = item("acme/web", 9)
     const renamed = { ...item("acme/site", 9), repoId: web.repoId }
     const replacement = { ...item("acme/web", 9, { title: "New" }), repoId: web.repoId + 1 }
@@ -271,6 +279,32 @@ describe("findPreview", () => {
         ["acme/site#9", web.repoId],
         ["acme/site#9", web.repoId],
       ])
+    })
+
+    it("says another repository took the name of an issue it keeps, whose link opens that one", () => {
+      const previews = previewsOver("acme/web#9", undefined, [
+        dashboard({ assigned: loaded([web]) }),
+        dashboard({ assigned: loaded([replacement]) }),
+      ])
+
+      expect(
+        previews.map((now) => now.shown && [now.shown.issue.key, now.shown.issue.repoId]),
+      ).toEqual([
+        ["acme/web#9", web.repoId],
+        ["acme/web#9", web.repoId],
+      ])
+      expect(previews.map((now) => now.nameTaken)).toEqual([false, true])
+    })
+
+    it("says nothing was taken of an issue it keeps under its own name or finds under a new one", () => {
+      expect(
+        previewsOver("acme/web#9", web.repoId, [
+          dashboard({ assigned: loaded([web]) }),
+          dashboard({ assigned: loaded([]) }),
+          dashboard({ assigned: loaded([renamed, replacement]) }),
+          dashboard({ assigned: loaded([replacement]) }),
+        ]).map((now) => now.nameTaken),
+      ).toEqual([false, false, false, false])
     })
   })
 
