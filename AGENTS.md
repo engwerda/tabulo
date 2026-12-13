@@ -256,7 +256,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   starts: `storeBoardCard`, `storePlan`, `storeComment`, `storeSprint`, `storeSprintEnded`,
   `storeEpic`, and `storeSavedBoard`, which keeps a save's answer apart from the board's read
   (`savedBoardQueryKey`), so the read keeps the settings it was listed under. `storeBoardCard`
-  stores no card answered under another organization (`cardOfOrg`), as after a transfer. No store lowers a
+  stores no card answered under another organization (`cardOfOrg`), as after a transfer, and takes
+  the answered issue off every read that lists it under another key (`withoutOtherNames`), the name
+  its repository had before a rename or transfer, so no read shows it twice. No store lowers a
   plan's revision (`laterPlan`), puts a plan or comment on another issue's card (`sameIssue`), or
   touches a board or plan that answered 404. Moves, new issues, placements, and estimates restart the reads in
   flight. A read is dated by when it was sent and when its answer came (`ReadTimes`, `sentRead` in

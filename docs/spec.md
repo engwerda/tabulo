@@ -759,6 +759,9 @@ repository Forgejo wrote, also after a rename or transfer that kept its id in th
 the write. The page puts a card answered under another organization, as after a transfer, on
 none of that organization's boards and plans, as a board read leaves out a repository that
 answers under another full name, and a card under a new name only on the boards that read it.
+Either way it takes the issue, by its repository id and number, off every board and plan that
+lists it under the name it had before, so no board shows it twice, and one that reads only that
+name shows it no more, as its next read would, also while that read fails.
 
 - `assignees` takes `{ login, assigned }`. Forgejo has no endpoint that adds a single
   assignee, so Tabulo reads the assignees and writes the whole list with the login added or

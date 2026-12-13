@@ -53,6 +53,7 @@ import {
 import type {
   Board,
   BoardCard,
+  CardPlan,
   CreateCardRequest,
   MoveCardRequest,
   MoveCardResult,
@@ -532,22 +533,49 @@ describe("a confirmed card move or new issue", () => {
 
   it("puts a card answered under the organization its repository went to on none of its boards or plans", () => {
     const queryClient = new QueryClient()
-    const held = issue(1, "a1")
+    const [held, other] = [issue(1, "a1"), issue(2, "a2")]
     // An assignee edit Forgejo followed to api, transferred to globex as it wrote, answers the
-    // issue there; the boards and plans read api of acme.
+    // issue there; the boards and plans read api of acme, which no longer names it.
     const moved = {
       ...held,
       key: "globex/api#1",
       url: "https://forgejo.example/globex/api/issues/1",
       assignees: [{ login: "ada", avatarUrl: "" }],
     }
-    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf([held]))
-    queryClient.setQueryData(planQueryKey("acme", "default"), planOf([held]))
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf([held, other]))
+    queryClient.setQueryData(planQueryKey("acme", "default"), planOf([held, other]))
 
     storeBoardCard(queryClient, "acme", moved)
 
-    expect(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards).toEqual([held])
-    expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.items).toEqual([held])
+    expect(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards).toEqual([
+      other,
+    ])
+    expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.items).toEqual([other])
+  })
+
+  it("keeps the later plan a read has of the issue under the name its repository had", () => {
+    const queryClient = new QueryClient()
+    const held = issue(1, "a1")
+    const later = { ...(held.plan as CardPlan), rank: "a2", revision: 3 }
+    // An edit's answer, under the name api took as it wrote, with an older plan than the read's.
+    const renamed = { ...held, key: "acme/service#1", repo: "service" }
+    const both = { ...SAVED, repos: ["api", "service"] }
+    queryClient.setQueryData(boardQueryKey("acme", "default"), {
+      ...boardOf([{ ...held, plan: later }]),
+      board: both,
+    })
+    queryClient.setQueryData(planQueryKey("acme", "default"), {
+      ...planOf([{ ...held, plan: later }]),
+      board: both,
+    })
+
+    storeBoardCard(queryClient, "acme", renamed)
+
+    const stored = { ...renamed, plan: later }
+    expect(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards).toEqual([
+      stored,
+    ])
+    expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.items).toEqual([stored])
   })
 
   it("counts a comment on every cached board and plan, which show the newest read of an issue", () => {

@@ -580,30 +580,47 @@ const editEveryCached = <A>(
  * lists. A read that has a later plan of the issue than the answer (`laterPlan`) was made after
  * it, and keeps its plan. A move on its way shows on them by the same rules (`project`). A card
  * answered under another organization (`cardOfOrg`), whose repository was transferred there, goes
- * on none of them, as a board read leaves a transferred repository out.
+ * on none of them, as a board read leaves a transferred repository out. Either way the issue
+ * leaves every read that lists it under another name (`withoutOtherNames`), which a rename or
+ * transfer that the answer follows took from it, so no read shows it twice, and one that reads only
+ * that name shows it no longer, as its next read would.
  */
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
-  if (!cardOfOrg(org, card)) return
-  learnPlans(queryClient, org, [card])
-  /** The answer as a read that lists `cards` takes it. */
+  const ours = cardOfOrg(org, card)
+  if (ours) learnPlans(queryClient, org, [card])
+  /** The answer as a read that lists `cards` takes it, under whichever name it lists the issue. */
   const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {
-    const cached = cards.find((each) => each.key === card.key)
-    return cached !== undefined && sameIssue(cached, card) && laterPlan(cached.plan, card.plan)
+    const cached = cards.find((each) => sameIssue(each, card))
+    return cached !== undefined && laterPlan(cached.plan, card.plan)
       ? { ...card, plan: cached.plan }
       : card
   }
-  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    withBoardCard(plan, keepingLaterPlan(plan.items)),
-  )
+  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
+    const items = withoutOtherNames(plan.items, card)
+    const listed = items === plan.items ? plan : { ...plan, items }
+    return ours ? withBoardCard(listed, keepingLaterPlan(plan.items)) : listed
+  })
   const newest = newestBoardSettings(orgReads(queryClient, org))
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
-    const kept = keepingLaterPlan(read.cards)
-    const shown = showsCard(read, kept) || showsCard(newest(read), kept)
-    const cards = withAnswers(read.cards, new Map([[kept.key, kept]]), () => shown)
+    let cards = withoutOtherNames(read.cards, card)
+    if (ours) {
+      const kept = keepingLaterPlan(read.cards)
+      const shown = showsCard(read, kept) || showsCard(newest(read), kept)
+      cards = withAnswers(cards, new Map([[kept.key, kept]]), () => shown)
+    }
     return cards === read.cards ? read : { ...read, cards }
   })
   readAgainInFlight(queryClient, org)
 }
+
+/**
+ * `cards` without the issue `card` (`sameIssue`) under any other key than `card`'s, the name its
+ * repository had before a rename or transfer; `cards` itself when they have none.
+ */
+const withoutOtherNames = (cards: ReadonlyArray<BoardCard>, card: BoardCard) =>
+  cards.some((each) => each.key !== card.key && sameIssue(each, card))
+    ? cards.filter((each) => each.key === card.key || !sameIssue(each, card))
+    : cards
 
 /**
  * Counts a comment the member added to `issue` on every cached plan and board of the
