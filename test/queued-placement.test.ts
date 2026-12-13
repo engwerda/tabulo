@@ -1844,10 +1844,10 @@ describe("a placement made after the member's deletion of its sprint", () => {
 
 describe("a drop beside an issue whose placement on its way was not saved, or whose answer was lost", () => {
   for (const how of ["lose", "fail", "failAtGateway"] as const) {
-    // A placement at an end of an empty sprint keeps the issue's rank, so the drop rests on no
-    // write and goes: the server takes it when the first placement was saved, and refuses it when
-    // the issue it was dropped beside is still in the backlog.
-    it(`is sent between two issues placed into an empty sprint after the first one's ${how}`, async () => {
+    // The second placement goes to the end of the sprint, which the first decides: the server
+    // finds it when the second comes, so after the first one's failure api#3 may not be directly
+    // below api#1, and the drop is not sent.
+    it(`is not sent between two issues placed into an empty sprint after the first one's ${how}`, async () => {
       const { client, sprint } = await setUp()
       const into = (number: number) =>
         client.place("default", {
@@ -1855,8 +1855,8 @@ describe("a drop beside an issue whose placement on its way was not saved, or wh
           toSprint: sprint.id,
           target: { _tag: "End", end: "bottom" },
         })
-      into(1)
-      into(3)
+      const first = into(1)
+      const second = into(3)
       const drop = client.place("default", {
         key: "acme/api#2",
         toSprint: sprint.id,
@@ -1865,12 +1865,18 @@ describe("a drop beside an issue whose placement on its way was not saved, or wh
 
       expect(await client[how]()).toMatchObject({ status: "rejected" })
       expect(await client.step()).toMatchObject({ status: "fulfilled" })
-      if (how === "lose") {
-        expect(await client.step()).toMatchObject({ status: "fulfilled" })
-      } else {
-        await refusedOnce(client, "neighbour_moved")
-        expect(client.retry(drop)).toBeNull()
-      }
+      const sent = client.sent.length
+      const settled = await client.step()
+      expect(settled).toMatchObject({
+        status: "rejected",
+        reason: { neighbour: first, outcome: "unconfirmed", end: second },
+      })
+      expect(settled.status === "rejected" && settled.reason).toBeInstanceOf(NeighbourNotSaved)
+      expect(client.sent).toHaveLength(sent)
+      expect(client.notice(drop)?.detail).toBe(
+        "It was placed next to api#3, whose place at the end of its list depended on the move of api#1, which could not be confirmed.",
+      )
+      expect(client.retry(drop)).toBeNull()
       await showsServer(client)
     })
 

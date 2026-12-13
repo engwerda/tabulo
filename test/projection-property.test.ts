@@ -1941,15 +1941,21 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
 
   /**
    * Checks a write the client did not send for a neighbour's sake: it was dropped beside an issue
-   * whose own write, made before it, ended without being saved or was saved without its place,
-   * and it names that write. Which of those it may still send is judged by where a sent one lands
+   * whose own write, made before it, ended without being saved or was saved without its place, or
+   * whose write to an end came after such a write of another issue (`end`), and it names that
+   * write. Which of those it may still send is judged by where a sent one lands
    * (`expectWhereSeen`), not by a copy of the rule.
    */
   const expectRefusedBeside = (write: OrgWrite, reason: NeighbourNotSaved, label: string) => {
-    const { neighbour } = reason
-    expect(aheadOf.get(write) ?? [], `${label}: its neighbour's write`).toContain(neighbour)
-    expect(besideOf(write), `${label}: its neighbour`).toContain(writtenKey(neighbour))
+    const { neighbour, end } = reason
+    const ahead = aheadOf.get(write) ?? []
+    expect(ahead, `${label}: its neighbour's write`).toContain(neighbour)
+    expect(besideOf(write), `${label}: its neighbour`).toContain(writtenKey(end ?? neighbour))
     expect(rejected.has(neighbour) || unplaced.has(neighbour), `${label}: not saved`).toBe(true)
+    if (end === undefined) return
+    expect(ahead, `${label}: its neighbour's write to an end`).toContain(end)
+    expect(aheadOf.get(end) ?? [], `${label}: made before the end`).toContain(neighbour)
+    expect(writtenKey(neighbour), `${label}: of another issue`).not.toBe(writtenKey(end))
   }
 
   /**

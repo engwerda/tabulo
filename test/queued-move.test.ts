@@ -933,6 +933,138 @@ describe("a write dropped beside an issue whose write kept the rank an earlier w
   })
 })
 
+describe("a write dropped beside an issue that a write on its way put at an end of a list", () => {
+  const backlog = (...numbers: ReadonlyArray<number>) => numbers.map((n) => `api#${n}`)
+
+  it("is not sent once the move that put a planned card at that end failed", async () => {
+    const { client, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6, 7].map((n) => issue("api", n)),
+      ),
+    ])
+    await order(backlog(1, 2, 3, 4, 5, 6).map((key) => `acme/${key}`))
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the board, api#5 goes to the empty Review, which keeps its rank, and api#2 to the
+    // bottom of Review, directly below it; then, on the Plan page, the New api#7 goes between api#2
+    // and api#6.
+    const first = client.move("default", toTop("acme/api#5", REVIEW))
+    const toEnd = client.move("default", {
+      key: "acme/api#2",
+      toColumn: REVIEW,
+      target: { _tag: "End", end: "bottom" },
+    })
+    client.place("default", {
+      key: "acme/api#7",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#6" },
+    })
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(backlog(1, 3, 4, 5, 2, 7, 6))
+
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    // Review is empty on the server, so api#2 keeps its rank, and api#7 would land above api#3.
+    expect(await client.step()).toMatchObject(fulfilled)
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: first, outcome: "unconfirmed", end: toEnd },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#2, whose place at the end of its column depended on the move of api#5, which could not be confirmed.",
+    )
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/move"])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(backlog(1, 2, 3, 4, 5, 6))
+  })
+
+  it("is not sent once the move that took a planned card from that end failed", async () => {
+    const { client, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 6, 7].map((n) => issue("api", n)).concat(issue("api", 5, REVIEW)),
+      ),
+    ])
+    await order(backlog(5, 1, 2, 3, 4, 6).map((key) => `acme/${key}`))
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the board, the planned api#5 leaves Review for the top of Todo; then api#2 goes to
+    // the Review the board shows empty, which keeps its rank; then, on the Plan page, the New api#7
+    // goes between api#2 and api#3.
+    const first = client.move("default", toTop("acme/api#5", "todo"))
+    const toEnd = client.move("default", toTop("acme/api#2", REVIEW))
+    client.place("default", {
+      key: "acme/api#7",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
+    })
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(backlog(5, 1, 2, 7, 3, 4, 6))
+
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    // api#5 is still in Review on the server, so the move ranks api#2 directly above it, and api#7
+    // would land above api#5 and api#1.
+    expect(await client.step()).toMatchObject(fulfilled)
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: first, outcome: "failed", end: toEnd },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#2, whose place at the end of its column depended on the move of api#5, which could not be saved.",
+    )
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/move"])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(backlog(2, 5, 1, 3, 4, 6))
+  })
+
+  it("is not sent beside a new issue once the move that took the top card from its column failed", async () => {
+    const { client, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 5, 7]
+          .map((n) => issue("api", n))
+          .concat([4, 6].map((n) => issue("api", n, REVIEW))),
+      ),
+    ])
+    await order(backlog(1, 2, 3, 4, 5, 6).map((key) => `acme/${key}`))
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the board, api#4 leaves the top of Review for the bottom of Todo; then a new issue
+    // goes to the top of Review, directly above api#6; then, on the Plan page, the New api#7 goes
+    // between them.
+    const first = client.move("default", {
+      key: "acme/api#4",
+      toColumn: "todo",
+      target: { _tag: "End", end: "bottom" },
+    })
+    const created = client.create("default", { repo: "api", title: "Fresh", column: REVIEW })
+    client.place("default", {
+      key: "acme/api#7",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: created.key, beforeKey: "acme/api#6" },
+    })
+    const shown = backlogOf(client.views().plans.get("default"))
+    expect(shown.filter((key) => key.startsWith("api#"))).toEqual(backlog(1, 2, 3, 5, 4, 7, 6))
+    expect(shown.indexOf("api#7") - 1).toBe(shown.indexOf(created.key.replace("acme/", "")))
+
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    // api#4 is still at the top of Review on the server, so the new issue goes directly above it,
+    // and api#7 would land above api#4 and api#5.
+    expect(await client.step()).toMatchObject(fulfilled)
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: first, outcome: "failed", end: created },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to the new issue “Fresh”, whose place at the end of its column depended on the move of api#4, which could not be saved.",
+    )
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/issues"])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(backlog(1, 2, 3, 8, 4, 5, 6))
+  })
+})
+
 describe("Undo of a move", () => {
   const setUp = async () => {
     const all = await session([

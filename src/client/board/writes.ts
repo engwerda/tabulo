@@ -197,6 +197,54 @@ const restsOn = (
   return ahead.writes.filter((write) => placers.has(write))
 }
 
+/**
+ * A write on its way that put an issue a drop names at an end of a list, which the server finds
+ * when that write comes, and the writes on their way before it that may have decided where that
+ * end was, in the order made.
+ */
+export type AtEnd = { readonly write: OrgWrite; readonly after: ReadonlyArray<OrgWrite> }
+
+/** Whether `write` goes to an end of a list: a move or placement to an end, or a new issue. */
+const toEnd = (write: OrgWrite) =>
+  write._tag === "Create" ||
+  (write._tag === "Move" && write.cardMove.target._tag === "End") ||
+  (write._tag === "Place" && write.placement.target._tag === "End")
+
+/**
+ * The last write among `ahead` that put an issue a drop names (`target`) where the page showed it,
+ * the later of its `PlacedBy` writes, when that one went to an end of a list (`toEnd`), with every
+ * write made before it that may have decided where that end was. The server finds that end when
+ * the write comes, so when one of those is not saved, it may find another and put the issue
+ * elsewhere in the order than the page showed it. It finds the end among the other issues of the
+ * list, so the issue's own writes decide none, and neither does an estimate or epic choice of an
+ * issue that had a plan, which moves no issue. A write that ranked the issue beside a neighbour
+ * after its last write to an end decides its place alone.
+ */
+const atEndOf = (ahead: Ahead, target: MovePlace | BacklogPlace): AtEnd | undefined => {
+  if (target._tag !== "Between") return undefined
+  const last = Math.max(
+    ...[target.afterKey, target.beforeKey].flatMap((key) => {
+      const by = key === null ? undefined : ahead.placedBy.get(key)
+      const at = Math.max(
+        ...[by?.column, by?.rank].map((write) =>
+          write === undefined ? -1 : ahead.writes.indexOf(write),
+        ),
+      )
+      const write = ahead.writes[at]
+      return write !== undefined && toEnd(write) ? [at] : []
+    }),
+  )
+  const write = ahead.writes[last]
+  if (write === undefined) return undefined
+  const after = ahead.writes
+    .slice(0, last)
+    .filter(
+      (earlier) =>
+        writtenKey(earlier) !== writtenKey(write) && (!isFieldWrite(earlier) || earlier.fromNew),
+    )
+  return after.length === 0 ? undefined : { write, after }
+}
+
 /** `key`, or the key the new issue it names got once the server answered. */
 const savedKey = (key: string | null, created: ReadonlyMap<string, string>) =>
   key === null ? key : (created.get(key) ?? key)
@@ -261,6 +309,12 @@ export type MoveWrite = {
    * place the board showed them (`PlacedBy`), in the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
+  /**
+   * The latest write of `rests` that was the last to put a card it was dropped beside where the
+   * board showed it and went to an end of a list, and the writes before it that may have decided
+   * where that end was (`atEndOf`).
+   */
+  readonly atEnd: AtEnd | undefined
   /** The cards it was dropped beside, as the newest read of each had them then (`besideAs`). */
   readonly beside: ReadonlyArray<SeenCard>
   /** The settings of its board as the page showed them then (`SeenSettings`). */
@@ -330,6 +384,7 @@ export const madeMove = (
   origin: made.origin,
   ahead: made.ahead.writes,
   rests: restsOn(made.ahead, move.cardMove.target, ["column", "rank"]),
+  atEnd: atEndOf(made.ahead, move.cardMove.target),
   beside: besideAs(made.ahead, move.cardMove.target),
   seenOn: seenSettings(made.ahead, move.board),
 })
@@ -500,6 +555,12 @@ export type PlaceWrite = {
    * in the order made.
    */
   readonly rests: ReadonlyArray<OrgWrite>
+  /**
+   * The latest write of `rests` that was the last to put an issue it was dropped beside where the
+   * page showed it and went to an end of a list, and the writes before it that may have decided
+   * where that end was (`atEndOf`). None for a Retry.
+   */
+  readonly atEnd: AtEnd | undefined
   /** The issues it was dropped beside, as the newest read of each had them then (`besideAs`). */
   readonly beside: ReadonlyArray<SeenCard>
   /** The settings of its board as the page showed them then (`SeenSettings`). */
@@ -634,6 +695,7 @@ export const madePlacement = (
     before,
     // A Retry sends the request that failed again, which the member made before these writes.
     rests: origin === "retry" ? [] : restsOn(ahead, placement.placement.target, ["column", "rank"]),
+    atEnd: origin === "retry" ? undefined : atEndOf(ahead, placement.placement.target),
     beside: besideAs(ahead, placement.placement.target),
     seenOn: seenSettings(ahead, placement.board),
     earlier: last,
@@ -1002,14 +1064,17 @@ export const writtenKey = (write: OrgWrite) =>
       ? write.placement.key
       : write.key
 
+/** The issue `write` writes, as a notice names it. */
+const noticeIssue = (write: OrgWrite) =>
+  write._tag === "Create"
+    ? `the new issue “${write.title}”`
+    : write._tag === "Place"
+      ? `${write.shown.repo}#${write.shown.number}`
+      : `${write.repo}#${write.number}`
+
 /** What a notice says about a write that was not sent because its neighbour's was not saved. */
-export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
-  const issue =
-    neighbour._tag === "Create"
-      ? `the new issue “${neighbour.title}”`
-      : neighbour._tag === "Place"
-        ? `${neighbour.shown.repo}#${neighbour.shown.number}`
-        : `${neighbour.repo}#${neighbour.number}`
+export const notSavedBeside = ({ neighbour, outcome, end }: NeighbourNotSaved) => {
+  const issue = noticeIssue(neighbour)
   const what =
     neighbour._tag === "Points"
       ? "estimate"
@@ -1018,6 +1083,16 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
         : neighbour._tag === "Create"
           ? "creation"
           : "move"
+  if (end !== undefined) {
+    const ended =
+      outcome === "unconfirmed"
+        ? "could not be confirmed"
+        : outcome === "failed"
+          ? "could not be saved"
+          : "was saved without its place in the column"
+    const list = end._tag === "Place" ? "list" : "column"
+    return `It was placed next to ${noticeIssue(end)}, whose place at the end of its ${list} depended on the ${what} of ${issue}, which ${ended}.`
+  }
   if (outcome === "unconfirmed") {
     return `It was placed next to ${issue}, whose ${what} could not be confirmed.`
   }
@@ -1043,14 +1118,17 @@ export const mayHaveSaved = (error: Error) =>
  * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
  * made before it ended. A move made on the board is not sent after an earlier move of its card
  * failed, since the board showed the card where that move put it (`MoveSkipped`), naming one that
- * may have been saved before one the server refused; Undo and Retry rest on no earlier move. A move or placement dropped beside an issue is not sent when a write
- * that put the issue where the page showed it as the member made the drop (`rests`) failed or was
- * saved without its place, since the issue may not be there (`NeighbourNotSaved`): the last move
- * or new issue that put it in its column, and the last write that ranked it there, on a board and a
- * plan alike. When an earlier write of the issue failed before the drop, the page
- * showed the issue where the writes after it put it, so the drop rests on those. A write to an end,
- * a new issue, an estimate, and an epic choice name no neighbour, so they always go. The projection leaves out what
- * this refuses, so a refused write shows where it stays as soon as the write it rests on ends.
+ * may have been saved before one the server refused; Undo and Retry rest on no earlier move. A
+ * move or placement dropped beside an issue is not sent when a write that put the issue where the
+ * page showed it as the member made the drop (`rests`) failed or was saved without its place,
+ * since the issue may not be there (`NeighbourNotSaved`): the last move or new issue that put it
+ * in its column, and the last write that ranked it there, on a board and a plan alike. When the
+ * later of those went to an end of a list, the drop also rests on the writes made before that one
+ * (`atEnd`), since the server finds that end when the write comes. When an earlier write of the
+ * issue failed before the drop, the page showed the issue where the writes after it put it, so
+ * the drop rests on those. A write to an end, a new issue, an estimate, and an epic choice name no
+ * neighbour, so they always go. The projection leaves out what this refuses, so a refused write
+ * shows where it stays as soon as the write it rests on ends.
  */
 export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
   if (write._tag === "Create" || isFieldWrite(write)) return undefined
@@ -1064,35 +1142,42 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
     const skipped = failures.find((each) => mayHaveSaved(each.reason)) ?? failures[0]
     if (skipped !== undefined) return skipped
   }
-  const neighbour = write.rests.findLast(
-    (earlier) => failed.has(earlier) || unplaced.includes(earlier),
-  )
-  if (neighbour === undefined) return undefined
-  const reason = failed.get(neighbour)
-  return new NeighbourNotSaved(
-    neighbour,
-    reason === undefined ? "unplaced" : mayHaveSaved(reason) ? "unconfirmed" : "failed",
-  )
+  const notSaved = (earlier: OrgWrite) => failed.has(earlier) || unplaced.includes(earlier)
+  const outcome = (earlier: OrgWrite) => {
+    const reason = failed.get(earlier)
+    return reason === undefined ? "unplaced" : mayHaveSaved(reason) ? "unconfirmed" : "failed"
+  }
+  const neighbour = write.rests.findLast(notSaved)
+  if (neighbour !== undefined) return new NeighbourNotSaved(neighbour, outcome(neighbour))
+  const decided = write.atEnd?.after.findLast(notSaved)
+  if (write.atEnd === undefined || decided === undefined) return undefined
+  return new NeighbourNotSaved(decided, outcome(decided), write.atEnd.write)
 }
 
 /**
  * A move or placement that was not sent because it was dropped beside an issue whose own write,
- * made before it, was not saved or could not be confirmed, so the page may have shown that issue
- * where it is not.
+ * made before it, was not saved or could not be confirmed, or whose write to an end of a list came
+ * after such a write, so the page may have shown that issue where it is not.
  */
 export class NeighbourNotSaved extends Error {
-  /** The neighbour's write that failed, could not be confirmed, or was saved without its place. */
+  /**
+   * The write that failed, could not be confirmed, or was saved without its place: the
+   * neighbour's own, or with `end` one made before the neighbour's write to an end.
+   */
   readonly neighbour: OrgWrite
   /**
-   * Whether the neighbour's write failed, may have been saved though its answer was lost
-   * (`mayHaveSaved`), or was saved without its place in the order.
+   * Whether that write failed, may have been saved though its answer was lost (`mayHaveSaved`), or
+   * was saved without its place in the order.
    */
   readonly outcome: "failed" | "unconfirmed" | "unplaced"
+  /** The neighbour's write to an end of a list, whose end `neighbour` may have decided (`atEnd`). */
+  readonly end: OrgWrite | undefined
 
-  constructor(neighbour: OrgWrite, outcome: "failed" | "unconfirmed" | "unplaced") {
+  constructor(neighbour: OrgWrite, outcome: "failed" | "unconfirmed" | "unplaced", end?: OrgWrite) {
     super("It was dropped beside an issue whose write failed or could not be confirmed")
     this.neighbour = neighbour
     this.outcome = outcome
+    this.end = end
   }
 }
 
