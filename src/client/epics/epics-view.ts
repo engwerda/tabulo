@@ -240,19 +240,28 @@ export const findEpicPreview = (data: Epics, ref: string): EpicPreview | undefin
 
 /**
  * The notice that closes a preview of `ref`, which these epics do not list: which epics the page
- * lists, and that it may be an issue Tabulo could not read; null while a repository failed to
- * load, as the next read may list it. The answer cannot say whether the issue is in an epic the
- * page does not list, or whether the member can read it, so the notice says neither.
+ * lists, and that it may be an issue Tabulo could not read or one an epic holds that is not
+ * available to the member, when there are such, in which case it says only that the page cannot
+ * show it; null while a repository failed to load, as the next read may list it. The answer cannot
+ * say whether the issue is in an epic the page does not list, or whether the member can read it,
+ * so the notice says neither.
  */
 export const epicPreviewMiss = (data: Epics, ref: string): MissNotice | null => {
   if (data.failedRepos.length > 0) return null
+  const unread = data.incomplete.children > 0
+  const unavailable = data.epics.some(
+    (epic) =>
+      epic.issue?._tag === "Unavailable" ||
+      epic.issues.some((issue) => issue._tag === "Unavailable"),
+  )
   const lists = listedEpics(data)
+  if (!unread && !unavailable) return { title: `${ref} is not among these epics`, detail: lists }
+  const unseen = unread
+    ? `Tabulo could not read every issue of these epics${unavailable ? ", and some are not available to you" : ""}`
+    : "Some issues of these epics are not available to you"
   return {
-    title: `${ref} is not among these epics`,
-    detail:
-      data.incomplete.children > 0
-        ? `Tabulo could not read every issue of these epics, so it may be one of them. ${lists}`
-        : lists,
+    title: `This page cannot show ${ref}`,
+    detail: `${unseen}, so it may be one of them. ${lists}`,
   }
 }
 

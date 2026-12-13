@@ -1426,10 +1426,11 @@ issue they cannot read.
   filters show, by its repository's current name and its number. An address that the epics do not
   list once a read since the page opened has succeeded closes with a notice that says which epics
   the page lists, the open ones and those closed in the last `closedDays` days, however old the
-  answer, and, when Tabulo could not read every issue, that it may be one of them, unless a
-  repository failed to load. A preview keeps showing its issue when a refresh no longer lists it,
-  until it closes. It reads and comments through the endpoints of the
-  dashboard's preview, and shows the issue's column, **Epic**, the epic it belongs to, the epic it
+  answer, unless a repository failed to load. When Tabulo could not read every issue, or an epic
+  holds one not available to the member, the notice says it may be one of them, and its title says
+  only that the page cannot show it. A preview keeps showing its issue when a refresh no longer
+  lists it, until it closes. It reads and comments through the endpoints of the dashboard's
+  preview, and shows the issue's column, **Epic**, the epic it belongs to, the epic it
   describes, its estimate, assignees, and labels. The issue that describes an epic carries its own
   plan's estimate and epic, from the same batch and only when the user can read it, so its
   preview names that epic even when the page does not list it. When the organization's last board, as this tab

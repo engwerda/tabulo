@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers"
 import { Schema } from "effect"
 import { generateNKeysBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
+import { epicPreviewMiss, findEpicPreview } from "../src/client/epics/epics-view.ts"
 import { type EpicResult, Epics } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeForgejoFixtures, type FakeOrg } from "./fake-forgejo.ts"
@@ -444,6 +445,35 @@ describe("GET /api/epics?org=", () => {
       expect(text).not.toMatch(/secret|"number":1\d\d|Acquisition/i)
     }
   })
+
+  it.each([
+    ["Forgejo denies its issue listing", { hiddenFrom: [], issuesHiddenFrom: ["grace"] }],
+    ["the user cannot see the repository", { hiddenFrom: ["grace"] }],
+  ] as const)(
+    "closes a preview of an issue a listed epic holds as unavailable saying it may be one of them, as when %s",
+    async (_, access) => {
+      const org = planOrg()
+      const secret = org.repos[2]
+      if (secret === undefined) throw new Error("no secret")
+      Object.assign(secret, access)
+      secret.issues.push(boardIssue("secret", 5))
+      const { addEpic, readEpics, cookies } = await setup({ orgs: [org, globex()] })
+      await fillEpic(PLAN_REPO_IDS.secret ?? 0, (await addEpic("Restricted")).id, [5])
+
+      const { data } = await readEpics(cookies.grace)
+
+      expect(issueKeys(epicTitled(data, "Restricted"))).toEqual(["Unavailable"])
+      expect(data.failedRepos).toEqual([])
+      expect(data.incomplete).toEqual({ children: 0 })
+      expect(findEpicPreview(data, "acme/secret#5")).toBeUndefined()
+      // The answer cannot say whether the issue is that unavailable one, so the notice says neither.
+      expect(epicPreviewMiss(data, "acme/secret#5")).toEqual({
+        title: "This page cannot show acme/secret#5",
+        detail:
+          "Some issues of these epics are not available to you, so it may be one of them. The page lists open epics and those closed in the last 14 days.",
+      })
+    },
+  )
 
   it("names a repository whose listing fails, and reads its issues on their own", async () => {
     const org = planOrg()

@@ -269,9 +269,11 @@ describe("epic preview", () => {
       title: "ACME/web#5 is not among these epics",
       detail: "The page lists open epics and those closed in the last 14 days.",
     })
-    expect(epicPreviewMiss(answer([], { incomplete: { children: 2 } }), "acme/web#5")?.detail).toBe(
-      "Tabulo could not read every issue of these epics, so it may be one of them. The page lists open epics and those closed in the last 14 days.",
-    )
+    expect(epicPreviewMiss(answer([], { incomplete: { children: 2 } }), "acme/web#5")).toEqual({
+      title: "This page cannot show acme/web#5",
+      detail:
+        "Tabulo could not read every issue of these epics, so it may be one of them. The page lists open epics and those closed in the last 14 days.",
+    })
     // The window is the Done window's length, however long ago the answer was read.
     expect(
       epicPreviewMiss(answer([], { closedSince: "2026-09-01T09:00:00.000Z" }), "acme/web#5")
@@ -279,6 +281,33 @@ describe("epic preview", () => {
     ).toBe("The page lists open epics and those closed in the last 14 days.")
     expect(epicPreviewMiss(answer([], { closedDays: 1 }), "acme/web#5")?.detail).toBe(
       "The page lists open epics and those closed in the last day.",
+    )
+  })
+
+  it("never says an address is not among the epics while one holds an issue the member cannot read", () => {
+    const hidden = (issues: ReadonlyArray<EpicIssue>, link: EpicLink | null = null) =>
+      answer([epic(1, issues.length, 0), epic(2, issues.length, 0, { issues, issue: link })])
+    const unavailable =
+      "Some issues of these epics are not available to you, so it may be one of them. The page lists open epics and those closed in the last 14 days."
+
+    for (const data of [
+      hidden([issue("acme/api", 1), UNAVAILABLE]),
+      hidden([issue("acme/api", 1)], UNAVAILABLE),
+    ]) {
+      expect(epicPreviewMiss(data, "acme/secret#5")).toEqual({
+        title: "This page cannot show acme/secret#5",
+        detail: unavailable,
+      })
+    }
+    expect(
+      epicPreviewMiss({ ...hidden([UNAVAILABLE]), incomplete: { children: 1 } }, "acme/secret#5")
+        ?.detail,
+    ).toBe(
+      "Tabulo could not read every issue of these epics, and some are not available to you, so it may be one of them. The page lists open epics and those closed in the last 14 days.",
+    )
+    // Every issue read, and none unavailable: the epics the page lists do not hold it.
+    expect(epicPreviewMiss(hidden([issue("acme/api", 1)]), "acme/secret#5")?.title).toBe(
+      "acme/secret#5 is not among these epics",
     )
   })
 
