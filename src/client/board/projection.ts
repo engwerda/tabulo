@@ -174,7 +174,8 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
  * (`movedBy`). The server reads a neighbour itself, wherever its
  * repository is, so the drop still finds its place beside them. They show on no board or plan, and
  * each write's copies place that write alone: a copy from a read older than another write's own
- * knowledge of the issue never moves that write.
+ * knowledge of the issue never moves that write. A copy stays under the key the drop names, and an
+ * answer, which names the issue as it is now, updates it by the issue's identity.
  */
 const keptNeighbours = (
   { pending, answers, endings }: OrgQueue,
@@ -189,32 +190,33 @@ const keptNeighbours = (
       const known = kept.get(key) ?? newest.get(key)
       if (known === undefined || known.readAt < seen.readAt) kept.set(key, { ...seen, by })
     }
+    const answered = (known: KeptCard, answer: SavedAnswer): BoardCard =>
+      "card" in answer ? answer.card : { ...known.data, plan: answer.plan }
     for (const rest of by.rests) {
       const answer = answers.get(rest)
-      if (answer === undefined) continue
+      const issue = answer === undefined ? undefined : answeredIssue(rest, answer)
+      if (answer === undefined || issue === undefined) continue
+      const copies = [...kept].filter(([, known]) => sameIssue(known.data, issue))
+      for (const [at, known] of copies) kept.set(at, { ...known, data: answered(known, answer) })
       const key = "card" in answer ? answer.card.key : answer.key
-      const known = kept.get(key)
-      if (known === undefined && newest.has(key)) continue
-      if ("card" in answer) {
-        kept.set(key, { data: answer.card, readAt: known?.readAt ?? 0, by })
-      } else if (known !== undefined) {
-        kept.set(key, { ...known, data: { ...known.data, plan: answer.plan } })
+      if (copies.length === 0 && "card" in answer && !kept.has(key) && !newest.has(key)) {
+        kept.set(key, { data: answer.card, readAt: 0, by })
       }
     }
     for (const [write, answer] of answers) {
-      const key = "card" in answer ? answer.card.key : answer.key
-      const known = kept.get(key)
-      if (known === undefined || !answeredLater(write, answer, known.data)) continue
-      const data = "card" in answer ? answer.card : { ...known.data, plan: answer.plan }
-      kept.set(key, { ...known, data })
+      for (const [at, known] of kept) {
+        if (answeredLater(write, answer, known.data)) {
+          kept.set(at, { ...known, data: answered(known, answer) })
+        }
+      }
     }
     for (const ended of endings.values()) {
       if (ended instanceof Error) continue
       for (const moved of movedBy(ended)) {
-        const known = kept.get(moved.key)
-        if (known === undefined || !sameIssue(moved, known.data)) continue
-        if (!laterPlan(moved.plan, known.data.plan)) continue
-        kept.set(moved.key, { ...known, data: { ...known.data, plan: moved.plan } })
+        for (const [at, known] of kept) {
+          if (!sameIssue(moved, known.data) || !laterPlan(moved.plan, known.data.plan)) continue
+          kept.set(at, { ...known, data: { ...known.data, plan: moved.plan } })
+        }
       }
     }
     if (kept.size > 0) keptBy.set(by, kept)
@@ -241,17 +243,20 @@ const newestKept = (keptBy: ReadonlyMap<OrgWrite, ReadonlyMap<string, KeptCard>>
  * dropped beside it.
  */
 const answeredLater = (write: OrgWrite, answer: SavedAnswer, card: BoardCard) => {
-  const issue: IssueIdentity | undefined =
-    "card" in answer
-      ? answer.card
-      : write._tag === "Place"
-        ? write.shown
-        : isFieldWrite(write)
-          ? write
-          : undefined
+  const issue = answeredIssue(write, answer)
   const plan = "card" in answer ? answer.card.plan : answer.plan
   return issue !== undefined && sameIssue(issue, card) && laterPlan(plan, card.plan)
 }
+
+/** The issue `answer`, the server's answer to the saved `write`, is of. */
+const answeredIssue = (write: OrgWrite, answer: SavedAnswer): IssueIdentity | undefined =>
+  "card" in answer
+    ? answer.card
+    : write._tag === "Place"
+      ? write.shown
+      : isFieldWrite(write)
+        ? write
+        : undefined
 
 /** An issue a move or placement kept (`keptNeighbours`), and the write that kept it (`by`). */
 type KeptCard = SeenCard & { readonly by: MoveWrite | PlaceWrite }
@@ -585,15 +590,16 @@ const placeCard = (
   plans.set(card.key, card.plan)
   cards.set(card.key, card)
   for (const each of kept.values()) {
-    const copy = each.get(card.key)
-    if (copy === undefined || !sameIssue(copy, card)) continue
-    each.set(card.key, {
-      ...copy,
-      column: card.column,
-      state: card.state,
-      closedAt: card.closedAt,
-      plan: card.plan === null ? copy.plan : { ...card.plan, ...planList(copy.plan) },
-    })
+    for (const [at, copy] of each) {
+      if (!sameIssue(copy, card)) continue
+      each.set(at, {
+        ...copy,
+        column: card.column,
+        state: card.state,
+        closedAt: card.closedAt,
+        plan: card.plan === null ? copy.plan : { ...card.plan, ...planList(copy.plan) },
+      })
+    }
   }
   placedBy.set(card.key, {
     ...before,
@@ -775,9 +781,9 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   // under its key; an estimate or epic choice moves it nowhere, so it leaves each copy's list and
   // rank as that copy has them.
   for (const each of projecting.kept.values()) {
-    const keptCard = each.get(item.key)
-    if (keptCard !== undefined && sameIssue(keptCard, item))
-      each.set(item.key, { ...keptCard, plan })
+    for (const [at, keptCard] of each) {
+      if (sameIssue(keptCard, item)) each.set(at, { ...keptCard, plan })
+    }
   }
 }
 
@@ -827,9 +833,10 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
   if (first === undefined) return
   // A copy with a plan stays in its list at its rank.
   for (const each of projecting.kept.values()) {
-    const keptCard = each.get(write.key)
-    if (keptCard?.plan === null && sameIssue(keptCard, write)) {
-      each.set(write.key, { ...keptCard, plan: first })
+    for (const [at, keptCard] of each) {
+      if (keptCard.plan === null && sameIssue(keptCard, write)) {
+        each.set(at, { ...keptCard, plan: first })
+      }
     }
   }
 }

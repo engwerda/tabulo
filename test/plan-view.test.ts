@@ -956,60 +956,67 @@ describe("a drop beside an issue that no read lists any more", () => {
     }
   })
 
-  it("shows a drop beside an issue as the member's saved close of its sprint answered it", () => {
-    // The member closed Sprint 7 into Sprint 8 and dropped api#3 between web#9 and api#1 there
-    // while the close was on its way. The close is saved and answered both rolled over; no read
-    // lists web#9, which the drop kept in Sprint 7.
-    const next: Sprint = { ...SPRINT, id: 8, name: "Sprint 8", startsOn: "2026-11-16" }
-    const rolled = (rank: string) => planned(rank, { sprint: 8, listChanges: 2, revision: 2 })
-    const base = planOf([item(1, rolled("a2")), item(3, planned("a4"))])
-    const read = { data: { ...base, sprints: [next] }, readAt: 3 }
-    const keptWeb = web(planned("a1", { sprint: 7 }))
-    const drop = madePlacement(
-      {
+  for (const renamed of [false, true]) {
+    it(`shows a drop beside an issue as the member's saved close of its sprint answered it${renamed ? ", under the name its repository took since" : ""}`, () => {
+      // The member closed Sprint 7 into Sprint 8 and dropped api#3 between web#9 and api#1 there
+      // while the close was on its way. The close is saved and answered both rolled over; no read
+      // lists web#9, which the drop kept in Sprint 7.
+      const next: Sprint = { ...SPRINT, id: 8, name: "Sprint 8", startsOn: "2026-11-16" }
+      const rolled = (rank: string) => planned(rank, { sprint: 8, listChanges: 2, revision: 2 })
+      const base = planOf([item(1, rolled("a2")), item(3, planned("a4"))])
+      const read = { data: { ...base, sprints: [next] }, readAt: 3 }
+      const keptWeb = web(planned("a1", { sprint: 7 }))
+      const drop = madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: item(3, planned("a4")),
+          sprints: [],
+          from: [{ sprint: null, listChanges: 0 }],
+          placement: {
+            key: "acme/api#3",
+            toSprint: 8,
+            target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+          },
+        },
+        { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: keptWeb, readAt: 2 }]]) },
+      )
+      const close: SprintClose = {
+        _tag: "SprintClose",
         org: "acme",
         board: "default",
-        shown: item(3, planned("a4")),
-        sprints: [],
-        from: [{ sprint: null, listChanges: 0 }],
-        placement: {
-          key: "acme/api#3",
-          toSprint: 8,
-          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+        sprint: 7,
+        version: 1,
+        rollover: 8,
+      }
+      const closed = {
+        sprint: { ...SPRINT, state: "closed" as const, version: 2 },
+        rolledOver: 2,
+        kept: 0,
+        moved: [
+          {
+            key: renamed ? "acme/site#9" : "acme/web#9",
+            repoId: keptWeb.repoId,
+            number: 9,
+            plan: rolled("a1"),
+          },
+          { key: "acme/api#1", repoId: testRepoId("api"), number: 1, plan: rolled("a2") },
+        ],
+      }
+      const views = project(
+        {
+          boards: new Map(),
+          plans: new Map([["default", read]]),
+          saved: new Map(),
+          known: new Map(),
         },
-      },
-      { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: keptWeb, readAt: 2 }]]) },
-    )
-    const close: SprintClose = {
-      _tag: "SprintClose",
-      org: "acme",
-      board: "default",
-      sprint: 7,
-      version: 1,
-      rollover: 8,
-    }
-    const closed = {
-      sprint: { ...SPRINT, state: "closed" as const, version: 2 },
-      rolledOver: 2,
-      kept: 0,
-      moved: [
-        { key: "acme/web#9", repoId: keptWeb.repoId, number: 9, plan: rolled("a1") },
-        { key: "acme/api#1", repoId: testRepoId("api"), number: 1, plan: rolled("a2") },
-      ],
-    }
-    const views = project(
-      {
-        boards: new Map(),
-        plans: new Map([["default", read]]),
-        saved: new Map(),
-        known: new Map(),
-      },
-      { ...NO_WRITES, pending: [drop], endings: new Map([[close, closed]]) },
-    )
+        { ...NO_WRITES, pending: [drop], endings: new Map([[close, closed]]) },
+      )
 
-    expect(sprintOf(views)).toEqual(["acme/api#3", "acme/api#1"])
-    expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
-  })
+      expect(sprintOf(views)).toEqual(["acme/api#3", "acme/api#1"])
+      expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
+    })
+  }
 
   it("keeps a drop's own copy of an issue where a close rolled it over when an estimate of the issue follows", () => {
     // Another board's older read has web#9 closed in Sprint 7; the drop kept it open from a later
@@ -1274,6 +1281,62 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#1"])
     expect(views.placedBy.get("acme/api#2")?.rank).toBe(kept)
   })
+
+  for (const renamed of [false, true]) {
+    it(`shows a drop beside an issue as the member's saved placement of it answered${renamed ? ", under the name its repository took since" : ""}`, () => {
+      // The member placed web#9 from Sprint 7 into Sprint 8, which is saved, and dropped api#3
+      // between web#9 and api#1 there; the drop kept web#9 in Sprint 7, and no read lists it.
+      const next: Sprint = { ...SPRINT, id: 8, name: "Sprint 8", startsOn: "2026-11-16" }
+      const keptWeb = web(planned("a1", { sprint: 7 }))
+      const base = planOf([item(1, planned("a2", { sprint: 8 })), item(3, planned("a4"))])
+      const read = { data: { ...base, sprints: [SPRINT, next] }, readAt: 3 }
+      const placed = madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: keptWeb,
+          sprints: [],
+          from: [{ sprint: 7, listChanges: 1 }],
+          placement: { key: "acme/web#9", toSprint: 8, target: { _tag: "End", end: "top" } },
+        },
+        NOTHING_AHEAD,
+      )
+      const drop = madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: item(3, planned("a4")),
+          sprints: [],
+          from: [{ sprint: null, listChanges: 0 }],
+          placement: {
+            key: "acme/api#3",
+            toSprint: 8,
+            target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+          },
+        },
+        { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: keptWeb, readAt: 2 }]]) },
+      )
+      const answer = {
+        key: renamed ? "acme/site#9" : "acme/web#9",
+        plan: planned("a1", { sprint: 8, listChanges: 2, revision: 2 }),
+      }
+      const views = project(
+        {
+          boards: new Map(),
+          plans: new Map([["default", read]]),
+          saved: new Map(),
+          known: new Map(),
+        },
+        { ...NO_WRITES, pending: [drop], answers: new Map([[placed, answer]]) },
+      )
+
+      const into = planLists(views.plans.get("default") as Plan).planned.find(
+        (list) => list.sprint.id === 8,
+      )
+      expect(keys(into?.items ?? [])).toEqual(["acme/api#3", "acme/api#1"])
+      expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
+    })
+  }
 
   for (const nextNew of [false, true]) {
     it(`gives a drop's copy of a New issue its first plan from an estimate, though another drop's newer copy has the issue in a sprint${nextNew ? ", and ranks the next New issue an estimate plans after it" : ""}`, () => {
