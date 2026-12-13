@@ -164,18 +164,21 @@ export const newestCards = (reads: OrgReads) => {
 type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef }
 
 /**
- * The issues the moves and placements on their way were dropped beside (`beside`) as the member
- * saw them, where that is newer than every read that lists them now, as once a read under settings
+ * The issues each move and placement on its way was dropped beside (`beside`) as the member saw
+ * them, where that is newer than every read that lists them now, as once a read under settings
  * without their repository replaced the newest one that did: each as the newest read had it when
  * the member made the drop, with the server's answers to the writes the drop rests on that were
  * saved since, which that read lost too, and to every other saved write of the issue whose plan is
  * later than the copy's (`answeredLater`). The server reads a neighbour itself, wherever its
- * repository is, so the drop still finds its place beside them. They show on no board or plan.
+ * repository is, so the drop still finds its place beside them. They show on no board or plan, and
+ * each write's copies place that write alone: a copy from a read older than another write's own
+ * knowledge of the issue never moves that write.
  */
 const keptNeighbours = ({ pending, answers }: OrgQueue, newest: ReadonlyMap<string, SeenCard>) => {
-  const kept = new Map<string, KeptCard>()
+  const keptBy = new Map<OrgWrite, Map<string, KeptCard>>()
   for (const by of pending) {
     if (by._tag !== "Move" && by._tag !== "Place") continue
+    const kept = new Map<string, KeptCard>()
     for (const seen of by.beside) {
       const { key } = seen.data
       const known = kept.get(key) ?? newest.get(key)
@@ -188,20 +191,33 @@ const keptNeighbours = ({ pending, answers }: OrgQueue, newest: ReadonlyMap<stri
       const known = kept.get(key)
       if (known === undefined && newest.has(key)) continue
       if ("card" in answer) {
-        kept.set(key, { data: answer.card, readAt: known?.readAt ?? 0, by: known?.by ?? by })
+        kept.set(key, { data: answer.card, readAt: known?.readAt ?? 0, by })
       } else if (known !== undefined) {
         kept.set(key, { ...known, data: { ...known.data, plan: answer.plan } })
       }
     }
+    for (const [write, answer] of answers) {
+      const key = "card" in answer ? answer.card.key : answer.key
+      const known = kept.get(key)
+      if (known === undefined || !answeredLater(write, answer, known.data)) continue
+      const data = "card" in answer ? answer.card : { ...known.data, plan: answer.plan }
+      kept.set(key, { ...known, data })
+    }
+    if (kept.size > 0) keptBy.set(by, kept)
   }
-  for (const [write, answer] of answers) {
-    const key = "card" in answer ? answer.card.key : answer.key
-    const known = kept.get(key)
-    if (known === undefined || !answeredLater(write, answer, known.data)) continue
-    const data = "card" in answer ? answer.card : { ...known.data, plan: answer.plan }
-    kept.set(key, { ...known, data })
+  return keptBy
+}
+
+/** Of every write's copies (`keptNeighbours`), the newest of each issue; the first of a tie. */
+const newestKept = (keptBy: ReadonlyMap<OrgWrite, ReadonlyMap<string, KeptCard>>) => {
+  const newest = new Map<string, KeptCard>()
+  for (const kept of keptBy.values()) {
+    for (const [key, card] of kept) {
+      const known = newest.get(key)
+      if (known === undefined || known.readAt < card.readAt) newest.set(key, card)
+    }
   }
-  return kept
+  return newest
 }
 
 /**
@@ -457,10 +473,10 @@ type Projecting = {
   /** Every issue that shows, as the writes so far leave it. */
   readonly cards: Map<string, ShownCard>
   /**
-   * The issues the writes were dropped beside as the writes kept them (`keptNeighbours`), as the
-   * writes so far leave them, which show nowhere.
+   * The issues each write was dropped beside as it kept them (`keptNeighbours`), as the writes so
+   * far leave them, which show nowhere.
    */
-  readonly kept: Map<string, BoardCard>
+  readonly kept: ReadonlyMap<OrgWrite, Map<string, BoardCard>>
   /** Each board's settings, as the saves so far leave them. */
   readonly settings: Map<string, Settings>
   readonly boards: Map<string, ShownBoard>
@@ -488,16 +504,22 @@ type Projecting = {
 }
 
 /**
- * An issue a write names as a neighbour: as the write kept it (`keptNeighbours`), which is newer
- * than any read that lists it, or else as it shows, as the writes so far leave it.
+ * An issue `by` names as a neighbour: as `by` kept it (`keptNeighbours`), which is newer than any
+ * read that lists it, or else as it shows, as the writes so far leave it.
  */
-const neighbourOf = ({ cards, kept }: Projecting, key: string): ShownCard | undefined =>
-  kept.get(key) ?? cards.get(key)
+const neighbourOf = (
+  { cards, kept }: Projecting,
+  by: OrgWrite,
+  key: string,
+): ShownCard | undefined => kept.get(by)?.get(key) ?? cards.get(key)
 
-/** The neighbour `key` with its rank, as the projection has it so far; undefined without one. */
-const neighbourRanked = (projecting: Projecting, key: string | null) => {
+/**
+ * The neighbour `key` of `by` with its rank, as the projection has it so far; undefined without
+ * one.
+ */
+const neighbourRanked = (projecting: Projecting, by: OrgWrite, key: string | null) => {
   if (key === null) return null
-  const plan = neighbourOf(projecting, key)?.plan
+  const plan = neighbourOf(projecting, by, key)?.plan
   return plan == null ? undefined : { key, rank: plan.rank }
 }
 
@@ -538,7 +560,7 @@ const placeCard = (
   const rank = ranks ? write : before?.rank
   plans.set(card.key, card.plan)
   cards.set(card.key, card)
-  kept.delete(card.key)
+  for (const each of kept.values()) each.delete(card.key)
   placedBy.set(card.key, {
     ...before,
     column: write,
@@ -574,7 +596,9 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) =
   if (madeOn === undefined || card === undefined || !readsRepo(madeOn, card.repo)) return
   if (!showsColumn(madeOn, write.cardMove.toColumn)) return
   if (write.origin !== "board" && write.fromColumn !== card.column) return
-  const place = moveNeighbours(madeOn.cards, write.cardMove, (key) => neighbourOf(projecting, key))
+  const place = moveNeighbours(madeOn.cards, write.cardMove, (key) =>
+    neighbourOf(projecting, made, key),
+  )
   const rank = place === undefined ? undefined : projectedRank(plans, card.key, place)
   if (place === undefined || rank === undefined) return
   const fields = { ...card, plan: plans.get(card.key) ?? null }
@@ -658,8 +682,10 @@ const placePlan = (
   placedBy.set(card.key, { ...placedBy.get(card.key), ...by })
   plans.set(card.key, plan)
   cards.set(card.key, { ...card, plan })
-  const keptCard = kept.get(card.key)
-  if (keptCard !== undefined) kept.set(card.key, { ...keptCard, plan })
+  for (const each of kept.values()) {
+    const keptCard = each.get(card.key)
+    if (keptCard !== undefined) each.set(card.key, { ...keptCard, plan })
+  }
   for (const [id, list] of lists) lists.set(id, placedPlan(list, { key: card.key, plan }))
   for (const [id, board] of boards) boards.set(id, withCardPlan(board, card.key, plan))
 }
@@ -684,7 +710,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   const place =
     madeOn === undefined
       ? undefined
-      : resolvePlace(madeOn, write.placement, (key) => neighbourOf(projecting, key))
+      : resolvePlace(madeOn, write.placement, (key) => neighbourOf(projecting, made, key))
   // The issue the member placed, which the key may no longer name, as once another repository took
   // the name of its own: the server refuses that placement (`issue_replaced`).
   const item = madeOn?.items.find(
@@ -694,8 +720,8 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   const from = planList(item.plan)
   const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
   if (!named.some((list) => sameList(list, from))) return
-  const after = neighbourRanked(projecting, place.afterKey)
-  const before = neighbourRanked(projecting, place.beforeKey)
+  const after = neighbourRanked(projecting, made, place.afterKey)
+  const before = neighbourRanked(projecting, made, place.beforeKey)
   if (after === undefined || before === undefined) return
   const beside = { after, before, at: null }
   const rank = projectedRank(plans, item.key, beside)
@@ -855,10 +881,12 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
     (cards.get(key) ?? projecting.identities.get(key) ?? kept)?.state !== "closed"
       ? rollover
       : null
-  for (const [key, card] of projecting.kept) {
-    if (card.plan?.sprint === known.id) {
-      const to = movedTo(key, card)
-      projecting.kept.set(key, { ...card, plan: { ...card.plan, ...listMoved(card.plan, to) } })
+  for (const kept of projecting.kept.values()) {
+    for (const [key, card] of kept) {
+      if (card.plan?.sprint === known.id) {
+        const to = movedTo(key, card)
+        kept.set(key, { ...card, plan: { ...card.plan, ...listMoved(card.plan, to) } })
+      }
     }
   }
   for (const [key, itemPlan] of plans) {
@@ -953,9 +981,9 @@ const withUnlistedOff = (
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newest = newestCards(reads)
-  const keptRead = keptNeighbours(queue, newest)
+  const keptBy = keptNeighbours(queue, newest)
+  const keptRead = newestKept(keptBy)
   const { gone } = goneIssues(reads, newest)
-  const keptGone = goneIssues(reads, keptRead).gone
   const shown = new Map(
     [...newest].flatMap(([key, { data }]) => (gone.has(key) ? [] : [[key, data] as const])),
   )
@@ -978,9 +1006,13 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     ),
   )
   const kept = new Map(
-    [...keptRead].flatMap(([key, card]) =>
-      keptGone.has(key) || accessLost(reads, card) ? [] : [[key, card.data] as const],
-    ),
+    [...keptBy].map(([by, own]) => {
+      const keptGone = goneIssues(reads, own).gone
+      const shownBeside = [...own].flatMap(([key, card]) =>
+        keptGone.has(key) || accessLost(reads, card) ? [] : [[key, card.data] as const],
+      )
+      return [by, new Map(shownBeside)] as const
+    }),
   )
   const onTheirWay = new Set<OrgWrite | SprintWrite>([
     ...queue.pending,

@@ -1248,13 +1248,14 @@ describe("a drop beside an issue of a repository a settings save took off the bo
     expect(listOf(await client.fetchPlan(board.id), "acme/api#3")).toBe(a.id)
   })
 
-  it("shows nowhere a drop beside an issue whose placement it does not rest on, sends it as made, and saves nothing else", async () => {
+  it("shows a drop beside an issue whose placement it does not rest on as that placement's answer left the issue, sends it as made, and saves nothing else", async () => {
     const { client, board, a, b, placeAs, takeWebOff, sprintA } = await delivery([1, 2, 3], [9])
     await placeAs("web", 9, null)
     await placeAs("api", 3, null)
     await client.readPlan(board.id)
     // A placement at an end of an empty sprint keeps its issue's rank, so the drop beside it rests
-    // on no write, and keeps web#9 as the read had it: in the backlog.
+    // on no write, and keeps web#9 as the read had it: in the backlog. The placement's answer, of a
+    // later plan, then puts web#9 in the sprint (`answeredLater`).
     client.place(board.id, {
       key: "acme/web#9",
       toSprint: a.id,
@@ -1270,7 +1271,7 @@ describe("a drop beside an issue of a repository a settings save took off the bo
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     await takeWebOff()
     expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
-    expect(listOf(client.views().plans.get(board.id), "acme/api#3")).toBeNull()
+    expect(listOf(client.views().plans.get(board.id), "acme/api#3")).toBe(a.id)
     const rows = await planRows()
 
     expect(await client.step()).toMatchObject({ status: "fulfilled" })

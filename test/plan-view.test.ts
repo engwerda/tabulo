@@ -831,6 +831,62 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(shown?.plan).toEqual(planned("a0"))
   })
 
+  it("places a drop by its own copy of an issue, never by an older copy another drop kept", () => {
+    // Another board's plan, read first, lists web#9 in the sprint. The first drop kept web#9 from a
+    // read sent later that had it in the backlog, as before the member's own saved write of it.
+    const listed = readOf(["api", "web"], [web(planned("a1", { sprint: 7 }))], 1)
+    const other = {
+      ...listed,
+      data: { ...listed.data, board: { ...listed.data.board, id: "other" } },
+    }
+    const stale = new Map([["acme/web#9", { data: web(planned("a0")), readAt: 2 }]])
+    const place = (key: string, toSprint: number | null, beforeKey: string | null) =>
+      ({ key, toSprint, target: { _tag: "Between", afterKey: "acme/web#9", beforeKey } }) as const
+    const first = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: place("acme/api#2", null, null),
+      },
+      { ...NOTHING_AHEAD, read: stale },
+    )
+    const second = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(3, planned("a4")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: place("acme/api#3", 7, "acme/api#1"),
+      },
+      {
+        ...NOTHING_AHEAD,
+        read: new Map([["acme/web#9", { data: web(planned("a1", { sprint: 7 })), readAt: 1 }]]),
+      },
+    )
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map([
+          ["other", other],
+          [
+            "default",
+            readOf(["api"], [item(1, inSprint), item(2, planned("a3")), item(3, planned("a4"))], 3),
+          ],
+        ]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      { ...NO_WRITES, pending: [first, second] },
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/api#3", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#3")?.rank).toBe(second)
+  })
+
   it("resolves a board move beside the card as the move kept it", () => {
     const card = (number: number, rank: string, column: string): BoardCard => ({
       ...item(number, planned(rank)),

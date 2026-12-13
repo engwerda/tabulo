@@ -1009,10 +1009,10 @@ keeps what the page knew of the issues it was dropped beside when the member mad
 server answered since to the writes that put them there. When that is newer than every read the page
 holds that lists such an issue, as once a read under settings without its repository replaced the
 newest copy the page had, the drop shows beside it as the page knew it, and the issue itself shows
-as those reads have it, or nowhere when none lists it. The page keeps one such copy of each issue
-for every drop, the newest, and the server's answer to any saved write of the member's of the issue
-with a later plan replaces it, so no drop shows beside the issue as it was before that write. A
-newer read of the drop's board under the settings the page showed then that no longer names the
+as those reads have it, or nowhere when none lists it. Each drop's copies place that drop alone,
+so one drop's copy never moves another, and the server's answer to any saved write of the
+member's of the issue with a later plan replaces a copy, so a drop does not show beside the issue
+as it was before that write. A newer read of the drop's board under the settings the page showed then that no longer names the
 issue's repository says the member can no longer read it, so the drop shows nowhere. These rules decide only
 what the page shows while a drop waits, never what a later placement of its issue names. Reads may
 reach the server and land in another order than they were made, so the page shows each issue's plan
