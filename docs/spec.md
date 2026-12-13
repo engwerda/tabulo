@@ -737,8 +737,8 @@ opens and every minute while it stays open. While a write of the organization is
 reads nothing, also when it opens then, with nothing read before or with the epics it read last
 time, and offers no retry of a failed read; the write's end reads them, so an epic renamed
 meanwhile shows its new title in the picker as on the issue. It shows an epic's id after its
-title when another open epic has that title,
-case and accents aside, as the server orders titles; the Epics page shows a card's id alike when
+title when another open epic has that title, case and accents aside, as the server orders titles;
+the Epics page shows a card's id alike when
 another listed epic has its title. The issue's epic, when the open epics leave it out, shows as
 chosen, as not among the open epics, and cannot be chosen. An epic puts a New issue at the bottom of
 the backlog, which the picker says, and the page then says "Added api#1 to the backlog", or, when
@@ -1405,7 +1405,8 @@ issue they cannot read.
   page shows each answer at once, so a write made right after names the version the server has.
   When the server refuses the version a rename named (409), the rename's dialog opens again with
   the title the member typed, whether the refusal comes before the dialog's close or after it,
-  and, once the page has read the epic again, says what it is now; Rename then sends against that
+  unless another dialog is open then, and, once the page has read the epic again, says what it is
+  now; Rename then sends against that
   version. When that read fails, the dialog says so and offers to read again, keeping
   the title. A refusal of the version says only that the change was made on an older version of
   the epic: not who changed it, since the member's own write whose answer was lost may have, nor
@@ -1436,8 +1437,8 @@ issue they cannot read.
   address, which may name an issue shown under its repository's new name. When Tabulo could not
   read every issue, the notice says it may be one of them; otherwise, when an epic holds one not
   available to the member, it says so, and that it may be one of them. A preview keeps showing its
-  issue when a refresh no longer
-  lists it, until it closes. It reads and comments through the endpoints of the dashboard's
+  issue when a refresh no longer lists it, until it closes. It reads and comments through the
+  endpoints of the dashboard's
   preview, and shows the issue's column, **Epic**, the epic it belongs to, the epic it
   describes, its estimate, assignees, and labels. The issue that describes an epic carries its own
   plan's estimate and epic, from the same batch and only when the user can read it, so its
