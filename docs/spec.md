@@ -174,8 +174,9 @@ the issue a preview shows, in any of its sections, that issue's Forgejo address 
 one, so the preview links neither it nor its pull requests to Forgejo, `O` does nothing, and the
 preview says why. Every issue panel, the board's included, does the same once its read of the
 issue's description or pull requests answers 409 `issue_replaced`, and shows that answer in place
-of the description and comments, until a later read answers the issue: a read on its way or a
-comment saved meanwhile changes nothing. While a preview is open, `O` opens the issue in Forgejo and
+of the description, the comments, and the comment box, with Retry for that read, until a later
+read answers the issue: a read on its way or a comment saved meanwhile changes nothing. Another
+status that names `issue_replaced`, as a gateway may answer, is a failed read. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.
 
 | Endpoint | Result |

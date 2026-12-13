@@ -148,14 +148,19 @@ describe("a panel's read that another repository's issue now has the name", () =
     expect(readAsReplaced(queryClient, web)).toBe(false)
   })
 
-  it("is no other refusal", async () => {
+  it.each([
+    ["another refusal", new RequestFailed("Not found", 404, "not_found")],
+    ["a gateway's answer that says so", new RequestFailed("Bad gateway", 502, "issue_replaced")],
+  ])("is not %s, which leaves the issue's answer as it was", async (_, error) => {
     const queryClient = new QueryClient()
+    queryClient.setQueryData(issueQueryKey("issue-detail", web), detail(web.key, [comment(1)]))
 
-    await read(queryClient, "issue-detail", () =>
-      Promise.reject(new RequestFailed("Not found", 404, "not_found")),
-    )
+    await read(queryClient, "issue-detail", () => Promise.reject(error))
 
     expect(readAsReplaced(queryClient, web)).toBe(false)
+    expect(queryClient.getQueryData(issueQueryKey("issue-detail", web))).toEqual(
+      detail(web.key, [comment(1)]),
+    )
     expect(queryClient.getQueryState(issueQueryKey("issue-detail", web))?.status).toBe("error")
   })
 

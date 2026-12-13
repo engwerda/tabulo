@@ -551,8 +551,10 @@ export const IssuePanel = ({
     queryFn: () => panelRead(() => fetchCardDetail(issue)),
     staleTime: 30_000,
   })
-  const replaced = isReplaced(detail.data) ? detail.data : undefined
-  const url = nameTaken || replaced !== undefined || isReplaced(pulls.data) ? null : issue.url
+  // The read that answered that another repository's issue has the name, which Retry reads again.
+  const replacedBy = [detail, pulls].find((read) => isReplaced(read.data))
+  const replaced = replacedBy?.data
+  const url = nameTaken || replacedBy !== undefined ? null : issue.url
   // The description and comments as the last read answered them, while it answered the issue.
   const answer = isReplaced(detail.data) ? undefined : detail.data
   const heading = useRef<HTMLHeadingElement>(null)
@@ -674,12 +676,12 @@ export const IssuePanel = ({
               <PullRequestList issue={issue} pulls={pulls} url={url} />
             )}
 
-            {replaced !== undefined ? (
+            {replacedBy !== undefined && isReplaced(replaced) ? (
               <ErrorNotice
                 bare
                 title="Could not load the description and comments"
-                onRetry={() => void detail.refetch()}
-                retrying={detail.isFetching}
+                onRetry={() => void replacedBy.refetch()}
+                retrying={replacedBy.isFetching}
                 className="mt-8"
               >
                 {replaced.message}

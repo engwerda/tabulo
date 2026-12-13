@@ -57,12 +57,16 @@ export type Replaced = { readonly _tag: "Replaced"; readonly message: string }
 export const isReplaced = (answer: unknown): answer is Replaced =>
   typeof answer === "object" && answer !== null && "_tag" in answer && answer._tag === "Replaced"
 
-/** A panel's read of the issue (`issueQueryKey`), which answers `Replaced` for 409 `issue_replaced`. */
+/**
+ * A panel's read of the issue (`issueQueryKey`), which answers `Replaced` for 409 `issue_replaced`
+ * only: a gateway may answer another status with any body.
+ */
 export const panelRead = async <A>(read: () => Promise<A>): Promise<A | Replaced> => {
   try {
     return await read()
   } catch (error) {
-    if (!(error instanceof RequestFailed) || error.code !== "issue_replaced") throw error
+    if (!(error instanceof RequestFailed) || error.status !== 409) throw error
+    if (error.code !== "issue_replaced") throw error
     return { _tag: "Replaced", message: error.message }
   }
 }
