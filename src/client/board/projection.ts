@@ -182,8 +182,10 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
  * each write's copies place that write alone: a copy from a read older than another write's own
  * knowledge of the issue never moves that write. A copy stays under the key the drop names, and an
  * answer, which names the issue as it is now, updates it by the issue's identity. A read is newer
- * by the issue's identity too: one that lists it under the name its repository took since gives the
- * copy as it has it, and one that lists only another repository's issue under the name does not.
+ * by the issue's identity too: one that lists it under the name its repository took since, or under
+ * the name a read newer still lists another repository's issue under, gives the copy as it has it,
+ * which an answer to a write the drop rests on changes only when its plan is later (`sighted`), and
+ * one that lists only another repository's issue under the name does not.
  */
 const keptNeighbours = (
   { pending, answers, endings }: OrgQueue,
@@ -198,11 +200,18 @@ const keptNeighbours = (
       const { key } = seen.data
       const sighting = sighted.get(identityOf(seen.data))
       const known = kept.get(key) ?? sighting
+      const listed = newest.get(key)
       if (known === undefined || known.readAt < seen.readAt) kept.set(key, { ...seen, by })
-      else if (sighting !== undefined && sighting.data.key !== key && !kept.has(key)) {
-        // A newer read lists the issue under the name its repository took since; the drop finds
-        // it there, as that read has it, which is gone once a read sent after it came leaves it out.
-        kept.set(key, { data: sighting.data, readAt: sighting.landedAt, by })
+      else if (
+        sighting !== undefined &&
+        !kept.has(key) &&
+        (sighting.data.key !== key ||
+          (listed !== undefined && !sameIssue(listed.data, sighting.data)))
+      ) {
+        // A newer read lists the issue under the name its repository took since, or a read newer
+        // still lists another repository's issue under its name; the drop finds the issue as the
+        // newer read has it, which is gone once a read sent after it came leaves it out.
+        kept.set(key, { data: sighting.data, readAt: sighting.landedAt, by, sighted: true })
       }
     }
     const answered = (known: KeptCard, answer: SavedAnswer): BoardCard =>
@@ -214,9 +223,13 @@ const keptNeighbours = (
       const copies = [...kept].filter(([, known]) => sameIssue(known.data, issue))
       const plan = "card" in answer ? answer.card.plan : answer.plan
       for (const [at, known] of copies) {
-        // A copy from a newer read than the answer stays as that read has it.
-        if (!laterPlan(known.data.plan, plan))
-          kept.set(at, { ...known, data: answered(known, answer) })
+        // A copy a read since the drop gives stays as that read has it unless the answer's plan is
+        // later; the drop's own copy takes the answer unless its plan is later.
+        const takes =
+          known.sighted === true
+            ? laterPlan(plan, known.data.plan)
+            : !laterPlan(known.data.plan, plan)
+        if (takes) kept.set(at, { ...known, data: answered(known, answer) })
       }
       const key = "card" in answer ? answer.card.key : answer.key
       if (copies.length === 0 && "card" in answer && !kept.has(key) && !newest.has(key)) {
@@ -279,7 +292,14 @@ const answeredIssue = (write: OrgWrite, answer: SavedAnswer): IssueIdentity | un
         : undefined
 
 /** An issue a move or placement kept (`keptNeighbours`), and the write that kept it (`by`). */
-type KeptCard = SeenCard & { readonly by: MoveWrite | PlaceWrite }
+type KeptCard = SeenCard & {
+  readonly by: MoveWrite | PlaceWrite
+  /**
+   * Whether a read since the drop gives the copy, whose Forgejo facts an answer of the same plan
+   * revision to a write the drop rests on does not replace.
+   */
+  readonly sighted?: true
+}
 
 /**
  * Whether the member lost read access to the repository of the issue `kept` since its write kept

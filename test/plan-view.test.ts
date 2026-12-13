@@ -853,6 +853,35 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
+  it("shows it nowhere once a newer read lists another repository's issue under the name the drop kept, though a read before it lists the issue there", () => {
+    // Another board's plan, read since the drop, lists web#9 still in the sprint; the drop's board's
+    // plan, read later still, lists another repository's issue under the name.
+    const listed = readOf(["api", "web"], [web(planned("a1", { sprint: 7 }))], 2)
+    const other = {
+      ...listed,
+      data: { ...listed.data, board: { ...listed.data.board, id: "other" } },
+    }
+    const taken = { ...web(planned("a1", { sprint: 7 })), repoId: testRepoId("site") }
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map([
+          ["other", other],
+          [
+            "default",
+            readOf(["api", "web"], [taken, item(1, inSprint), item(2, planned("a3"))], 3),
+          ],
+        ]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      { ...NO_WRITES, pending: [drop] },
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/web#9", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
   const siteOf = (plan: CardPlan | null) => ({
     ...web(plan),
     key: "acme/site#9",
@@ -916,6 +945,74 @@ describe("a drop beside an issue that no read lists any more", () => {
     )
 
     expect(sprintOf(views)).toEqual(["acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
+  it("takes the issue as a newer read lists it under its repository's new name over the answer of the same revision to the write the drop rests on", () => {
+    // The drop rests on the member's move of web#9, saved open in the backlog at revision 2. web was
+    // renamed site since, and someone closed the issue, which a newer board lists at revision 2.
+    const keptWeb = web(planned("a5"))
+    const move = madeMove(
+      {
+        org: "acme",
+        board: "other",
+        repo: "web",
+        number: 9,
+        fromColumn: "todo",
+        cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
+      },
+      { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
+    )
+    const resting = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#2",
+          toSprint: null,
+          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#4" },
+        },
+      },
+      {
+        ...NOTHING_AHEAD,
+        writes: [move],
+        placedBy: new Map([["acme/web#9", { rank: move }]]),
+        read: new Map([["acme/web#9", { data: keptWeb, readAt: 1 }]]),
+      },
+    )
+    const answer = { card: { ...keptWeb, plan: planned("a5", { revision: 2 }) } }
+    const closed = {
+      ...siteOf(planned("a5", { revision: 2 })),
+      state: "closed" as const,
+      closedAt: "2026-11-10T09:00:00Z",
+    }
+    const board: Board = {
+      org: "acme",
+      board: { ...backlog.board, id: "other", repos: ["site"] },
+      viewerCanArrange: true,
+      columns: backlog.columns,
+      allColumns: backlog.columns,
+      cards: [closed],
+      failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: null,
+      sprintSince: null,
+      sprintLimit: "2026-08-09T09:00:00.000Z",
+    }
+    const views = project(
+      {
+        boards: new Map([["other", { data: board, readAt: 2 }]]),
+        plans: new Map([
+          ["default", readOf(["api", "web"], [item(2, planned("a3")), item(4, planned("a7"))], 1)],
+        ]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      { ...NO_WRITES, pending: [resting], answers: new Map([[move, answer]]) },
+    )
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
