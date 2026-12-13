@@ -558,6 +558,23 @@ describe("a confirmed card move or new issue", () => {
       queryClient.getQueryData<Board>(boardQueryKey("acme", board))?.cards[0]?.comments
     expect([count("default"), count("side")]).toEqual([1, 0])
   })
+
+  it("counts a comment on the issue as a read lists it under its repository's new name", () => {
+    const queryClient = new QueryClient()
+    // The member commented on api#1 from a preview held since api was renamed core, which a read
+    // of the side board and its plan list it under.
+    const commented = issue(1, "a1")
+    const renamed = { ...commented, key: "acme/core#1", repo: "core" }
+    queryClient.setQueryData(boardQueryKey("acme", "side"), boardOf([renamed]))
+    queryClient.setQueryData(planQueryKey("acme", "side"), planOf([renamed]))
+
+    storeComment(queryClient, "acme", commented)
+
+    expect(queryClient.getQueryData<Board>(boardQueryKey("acme", "side"))?.cards[0]?.comments).toBe(
+      1,
+    )
+    expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "side"))?.items[0]?.comments).toBe(1)
+  })
 })
 
 const DONE = { _tag: "Done", key: "done", title: "Done" } as const

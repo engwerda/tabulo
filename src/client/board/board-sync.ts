@@ -62,7 +62,6 @@ import {
   placeMutationKey,
   placeScope,
   planQueryKey,
-  replaceItem,
   sprintMutationKey,
   withBoardCard,
   withBoardCards,
@@ -74,7 +73,6 @@ import {
   everyBoardQueryKey,
   moveMutationKey,
   orgKey,
-  replaceCard,
   savedBoardQueryKey,
   settingsMutationKey,
   showsCard,
@@ -396,22 +394,25 @@ export const storeBoardCard = (queryClient: QueryClient, org: string, card: Boar
 
 /**
  * Counts a comment the member added to `issue` on every cached plan and board of the
- * organization, which all show the issue as its newest read has it, and on no card of its key that
- * is another repository's issue (`sameIssue`).
+ * organization, which all show the issue as its newest read has it: on each card of the issue
+ * (`sameIssue`), whatever name a read lists it under, and on no other repository's issue under its
+ * name.
  */
-export const storeComment = (
-  queryClient: QueryClient,
-  org: string,
-  issue: IssueIdentity & { readonly key: string },
-) => {
-  const counted = (card: BoardCard) =>
-    sameIssue(card, issue) ? { ...card, comments: card.comments + 1 } : card
-  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    replaceItem(plan, issue.key, counted),
-  )
-  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
-    replaceCard(board, issue.key, counted),
-  )
+export const storeComment = (queryClient: QueryClient, org: string, issue: IssueIdentity) => {
+  const counted = (cards: ReadonlyArray<BoardCard>) =>
+    cards.some((card) => sameIssue(card, issue))
+      ? cards.map((card) =>
+          sameIssue(card, issue) ? { ...card, comments: card.comments + 1 } : card,
+        )
+      : cards
+  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
+    const items = counted(plan.items)
+    return items === plan.items ? plan : { ...plan, items }
+  })
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => {
+    const cards = counted(board.cards)
+    return cards === board.cards ? board : { ...board, cards }
+  })
 }
 
 /**
