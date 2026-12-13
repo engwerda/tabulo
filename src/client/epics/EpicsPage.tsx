@@ -34,6 +34,7 @@ import {
   incompleteNotice,
   readEpicFilters,
   readOpenEpics,
+  sharedTitles,
   visibleEpics,
   withEpicOpen,
 } from "./epics-view.ts"
@@ -208,6 +209,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
   })
   const all = epics.data?.epics ?? []
   const shown = visibleEpics(all, params)
+  const twins = sharedTitles(all)
   const preview = useIssuePreview({
     find: (ref) => (epics.data === undefined ? undefined : findEpicPreview(epics.data, ref)),
     fresh: epics.isFetchedAfterMount && epics.isSuccess,
@@ -418,6 +420,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
                     key={epic.id}
                     org={org}
                     epic={epic}
+                    twin={twins.has(epic.id)}
                     columns={epics.data.columns}
                     expanded={openEpics.has(String(epic.id))}
                     onExpandedChange={(open) => setEpicOpen(epic.id, open)}

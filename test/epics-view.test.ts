@@ -13,6 +13,7 @@ import {
 import {
   boardCardHref,
   completion,
+  epicChoices,
   epicPreviewHome,
   epicPreviewMiss,
   epicSection,
@@ -23,6 +24,7 @@ import {
   newestBoard,
   readEpicFilters,
   readOpenEpics,
+  sharedTitles,
   visibleEpics,
   withEpicOpen,
 } from "../src/client/epics/epics-view.ts"
@@ -571,5 +573,39 @@ describe("import from labels", () => {
       detail: "Tabulo imported nothing",
       unconfirmed: false,
     })
+  })
+})
+
+describe("an epic picker's choices", () => {
+  const listed = [
+    { id: 3, title: "Search" },
+    { id: 5, title: "Search" },
+    { id: 8, title: "Billing" },
+  ]
+
+  it("tells open epics of one title apart by their ids", () => {
+    expect(epicChoices(listed, null, "")).toEqual({
+      unlisted: null,
+      shown: [
+        { id: 3, title: "Search", twin: true },
+        { id: 5, title: "Search", twin: true },
+        { id: 8, title: "Billing", twin: false },
+      ],
+    })
+    expect(epicChoices(listed, null, "bill").shown).toEqual([
+      { id: 8, title: "Billing", twin: false },
+    ])
+    expect(sharedTitles([...listed, { id: 9, title: "Billing" }])).toEqual(new Set([3, 5, 8, 9]))
+  })
+
+  it("says of the issue's epic only that the open epics leave it out", () => {
+    expect(epicChoices(listed, { id: 9, title: "Old" }, "sea")).toEqual({
+      unlisted: { id: 9, title: "Old", said: "Not among the open epics" },
+      shown: [
+        { id: 3, title: "Search", twin: true },
+        { id: 5, title: "Search", twin: true },
+      ],
+    })
+    expect(epicChoices(listed, { id: 8, title: "Billing" }, "").unlisted).toBeNull()
   })
 })

@@ -234,6 +234,7 @@ const EpicMenu = ({
 export const EpicCard = ({
   org,
   epic,
+  twin,
   columns,
   expanded,
   onExpandedChange,
@@ -243,6 +244,8 @@ export const EpicCard = ({
 }: {
   org: string
   epic: Epic
+  /** Another listed epic has its title, so the card shows its id too, as the epic picker does. */
+  twin: boolean
   columns: ReadonlyArray<BoardColumn>
   /** Whether the issues show; the page keeps it, so Back brings it back. */
   expanded: boolean
@@ -307,6 +310,13 @@ export const EpicCard = ({
             className="min-w-0 text-base/6 font-semibold tracking-tight wrap-anywhere"
           >
             {epic.title}
+            {twin && (
+              <span className="ml-1.5 font-normal text-zinc-500 tabular-nums dark:text-zinc-400">
+                <span className="sr-only">, epic </span>
+                <span aria-hidden="true">#</span>
+                {epic.id}
+              </span>
+            )}
           </h3>
           <div className="flex shrink-0 items-center gap-1.5">
             {isAtRisk(epic) && <AtRiskChip />}

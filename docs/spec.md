@@ -732,8 +732,10 @@ it says so also once the member left the page and came back to the preview, and 
 preview says nothing of it, also one whose repository took the estimated issue's name since: the
 page keeps the news by the issue's repository id and number. Beneath **Points**, **Epic** shows the
 issue's epic, and a member picks another there, or None, which takes the issue out of its epic. The
-picker lists the organization's open epics by title, which a search field narrows; an epic closed
-since the issue joined it shows as chosen and cannot be chosen. An epic puts a New issue at the
+picker lists the organization's open epics by title, which a search field narrows, with an epic's
+id after its title when another open epic has that title; the Epics page shows a card's id alike
+when another listed epic has its title. The issue's epic, when the open epics leave it out, shows
+as chosen, as not among the open epics, and cannot be chosen. An epic puts a New issue at the
 bottom of the backlog, which the picker says, and the page then says "Added api#1 to the backlog",
 or, when someone placed it first, "Added api#1 to “Checkout”. It keeps its place in the plan." A
 choice the server refused says why, such as that someone closed the epic meanwhile, since a closed

@@ -264,3 +264,36 @@ export const epicPreviewHome = (preview: EpicPreview, shown: ReadonlyArray<Epic>
   )
   return home === undefined ? null : epicSection(home)
 }
+
+type TitledEpic = { readonly id: number; readonly title: string }
+
+/** The ids of the epics whose title another of them has too, which the pages show by id as well. */
+export const sharedTitles = (epics: ReadonlyArray<TitledEpic>): ReadonlySet<number> => {
+  const counts = new Map<string, number>()
+  for (const { title } of epics) counts.set(title, (counts.get(title) ?? 0) + 1)
+  return new Set(epics.flatMap(({ id, title }) => ((counts.get(title) ?? 0) > 1 ? [id] : [])))
+}
+
+/**
+ * What an epic picker lists: the open epics whose title has the search, each marked `twin` when
+ * another open epic has its title, and the issue's own epic when the open epics leave it out,
+ * which the picker shows as its value only. The page knows only that the open epics leave it out,
+ * not why, so it says that.
+ */
+export const epicChoices = (
+  listed: ReadonlyArray<TitledEpic>,
+  epic: TitledEpic | null,
+  search: string,
+) => {
+  const text = search.trim().toLowerCase()
+  const twins = sharedTitles(listed)
+  return {
+    unlisted:
+      epic === null || listed.some(({ id }) => id === epic.id)
+        ? null
+        : { ...epic, said: "Not among the open epics" },
+    shown: listed
+      .filter(({ title }) => title.toLowerCase().includes(text))
+      .map((each) => ({ ...each, twin: twins.has(each.id) })),
+  }
+}

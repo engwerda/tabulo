@@ -5,7 +5,7 @@ import { MAX_POINTS, type PlanItem, type Sprint } from "../../shared/api.ts"
 import { fetchOpenEpics } from "../api.ts"
 import type { IssueSprint } from "../board/card-plan.ts"
 import type { ChosenEpic } from "../board/writes.ts"
-import { openEpicsQueryKey } from "../epics/epics-view.ts"
+import { epicChoices, openEpicsQueryKey } from "../epics/epics-view.ts"
 import { Property } from "../issue/IssuePanel.tsx"
 import { orgViewHref } from "../scope/views.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
@@ -510,12 +510,9 @@ const EpicChoices = ({
   close: () => void
 }) => {
   const epics = useQuery(openEpicsQuery(org))
-  const text = search.trim().toLowerCase()
+  const text = search.trim()
   const listed = epics.data?.epics ?? []
-  const shown = listed.filter((each) => each.title.toLowerCase().includes(text))
-  // A closed epic takes no issue, so the issue's own, once closed, shows only as its value.
-  const closed =
-    epic !== null && epics.data !== undefined && !listed.some(({ id }) => id === epic.id)
+  const { unlisted, shown } = epicChoices(listed, epic, search)
   if (epics.isError && epics.data === undefined) {
     return (
       <ErrorNotice
@@ -559,11 +556,11 @@ const EpicChoices = ({
             ))}
           </div>
         )}
-        {closed && text === "" && (
+        {unlisted !== null && epics.data !== undefined && text === "" && (
           <MenuOption selected disabled onSelect={close}>
             <span className="flex min-w-0 flex-col">
-              <span className="truncate">{epic.title}</span>
-              <span className={`text-xs ${muted}`}>Closed, so it takes no other issue</span>
+              <span className="truncate">{unlisted.title}</span>
+              <span className={`text-xs ${muted}`}>{unlisted.said}</span>
             </span>
           </MenuOption>
         )}
@@ -576,6 +573,13 @@ const EpicChoices = ({
             <span title={choice.title} className="min-w-0 flex-1 truncate">
               {choice.title}
             </span>
+            {choice.twin && (
+              <span className={`shrink-0 text-xs tabular-nums ${muted}`}>
+                <span className="sr-only">, epic </span>
+                <span aria-hidden="true">#</span>
+                {choice.id}
+              </span>
+            )}
           </MenuOption>
         ))}
       </div>
