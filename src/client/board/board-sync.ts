@@ -26,7 +26,6 @@ import type {
   PlaceIssueRequest,
   Plan,
   PlanResult,
-  ReadRepo,
   SavedBoard,
   SetEpicRequest,
   SetPointsRequest,
@@ -100,6 +99,7 @@ import {
   project,
   type Read,
   type ReadRef,
+  type RepoName,
   withNameClaims,
 } from "./projection.ts"
 import {
@@ -425,7 +425,7 @@ const nameOwners = new WeakMap<QueryClient, Map<string, NameOwners>>()
 const learnNames = (
   queryClient: QueryClient,
   org: string,
-  named: Iterable<ReadRepo>,
+  named: Iterable<RepoName>,
   at: number,
 ) => {
   const orgs = nameOwners.get(queryClient)
@@ -439,9 +439,10 @@ const learnNames = (
 /**
  * Keeps the name of the repository of each issue `answer`, a write's answer, names (`answered`,
  * each by its `owner/name#number` and its repository's id), said when the answer came
- * (`answeredAt`), whatever was read since (`keepNameOwners`); none of another organization
- * (`cardOfOrg`), as after a transfer. An answer no request dated, as one a test stores itself,
- * came as it is stored.
+ * (`answeredAt`), whatever was read since (`keepNameOwners`). A repository it names under another
+ * organization (`cardOfOrg`), as after a transfer, has no name of `org` since, which takes every
+ * name from it and gives that organization's name to none of `org`'s (`RepoName`). An answer no
+ * request dated, as one a test stores itself, came as it is stored.
  */
 const learnAnsweredNames = (
   queryClient: QueryClient,
@@ -449,11 +450,10 @@ const learnAnsweredNames = (
   answer: object,
   answered: Iterable<{ readonly key: string; readonly repoId: number }>,
 ) => {
-  const named = [...answered].flatMap(({ key, repoId }) =>
-    cardOfOrg(org, { key })
-      ? [{ repo: key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")), repoId }]
-      : [],
-  )
+  const named = [...answered].map(({ key, repoId }) => ({
+    repo: cardOfOrg(org, { key }) ? key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")) : null,
+    repoId,
+  }))
   if (named.length > 0) learnNames(queryClient, org, named, answeredAt(answer) ?? readClock())
 }
 
@@ -476,12 +476,15 @@ const knownOwners = (queryClient: QueryClient, org: string): NameOwners =>
  * read the answer goes on: the server read the name while it answered, so a board read sent before
  * the answer came, which the write stops if it is still on its way (`syncBoardsWithWrites`), says
  * nothing newer, and only one sent after it does, as the reads a write makes once its answer came
- * and before it is stored (`readBoardsAgain`). A claim keeps its name and its repository until a newer one: neither a read that
- * replaces the one that claimed it, nor one that no longer reads the name, nor a board that is
- * gone, gives the name back to a repository an older read listed under it, or a repository back a
- * name an older read listed it under, nor does a read sent before the claim, however late it
- * lands. Only the server's answers feed it. It lives as long as `queryClient`,
- * whose cache nothing clears; answers what stops it.
+ * and before it is stored (`readBoardsAgain`). An answer that names an issue under another
+ * organization, as after a transfer, claims its repository has no name of this one, and gives no
+ * name to any repository (`learnAnsweredNames`); a board or plan read never names one so, as the
+ * server takes a transferred repository's old name as unreadable. A claim keeps its name and its
+ * repository until a newer one: neither a read that replaces the one that claimed it, nor one that
+ * no longer reads the name, nor a board that is gone, gives the name back to a repository an older
+ * read listed under it, or a repository back a name an older read listed it under, nor does a read
+ * sent before the claim, however late it lands. Only the server's answers feed it. It lives as
+ * long as `queryClient`, whose cache nothing clears; answers what stops it.
  */
 export const keepNameOwners = (queryClient: QueryClient) => {
   if (!nameOwners.has(queryClient)) nameOwners.set(queryClient, new Map())

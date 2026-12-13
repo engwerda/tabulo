@@ -332,7 +332,10 @@ the board.
     word changes it, never a read sent before it, however late it lands. An issue shows under a
     name only while both words agree: once the server said its repository has a newer name, by a
     read or an answer, it shows under no older one, also once no read the page keeps lists it
-    under the newer, as once another repository took that one too.
+    under the newer, as once another repository took that one too. An answer that names an issue
+    under another organization, as after a transfer, says its repository has no name in this one:
+    none of its issues shows under a name it had here until a read or answer newer than that one
+    names it here again, and it says nothing of which repository has the name it left.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read
@@ -826,7 +829,8 @@ full name in the issue Forgejo answered the write with: its key, `repo`, and `ur
 repository Forgejo wrote, also after a rename or transfer that kept its id in the moment before
 the write. The page puts a card answered under another organization, as after a transfer, on
 none of that organization's boards and plans, as a board read leaves out a repository that
-answers under another full name, and a card under a new name only on the boards that read it.
+answers under another full name, nor any other issue of its repository under the name it had there
+(**Newest reads**), and a card under a new name only on the boards that read it.
 Either way it takes the issue, by its repository id and number, off every board and plan that
 lists it under the name it had before, so no board shows it twice, and one that reads only that
 name shows it no more, as its next read would, also while that read fails. A plan that then lists

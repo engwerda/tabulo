@@ -325,16 +325,20 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   it.
 - `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session
   which repository has each name of an organization and which name each repository has: the
-  newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, and
-  `NameOwners` in `projection.ts`). A listing shows under its name only while both agree
+  newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, `RepoClaim`,
+  and `NameOwners` in `projection.ts`). A listing shows under its name only while both agree
   (`hasName`), so a repository's newer name takes the older one from it, also once no read the
-  cache holds lists it under the newer. Each board and plan read claims its
-  `readRepos`, dated by when it was sent (`readTimesOf`); each write answer claims the name of each
-  issue it names, by its key and `repoId` (`storeBoardCard`, `storePlan`, `storeSprintEnded`,
-  through `learnAnsweredNames`), dated by when the answer came (`sentWrite` in `src/client/api.ts`,
-  `answeredAt`, which the test client's writes use too), never when it is stored, so a read sent
-  after it came, as `readBoardsAgain` makes before a sprint deletion's answer is stored, is newer,
-  whichever read the answer goes on. Each store takes the server's answer, `storeBoardCard` a
+  cache holds lists it under the newer. An answer that names an issue under another organization,
+  as after a transfer, claims its repository has no name of this one (`RepoName` of `repo` null,
+  `learnAnsweredNames`), which takes every name from it until a newer read or answer names it here
+  again, and gives the name to no repository; a board or plan read never names a repository so,
+  since the server takes a transferred repository's old name as unreadable (`readBoardRepos`).
+  Each board and plan read claims its `readRepos`, dated by when it was sent (`readTimesOf`); each
+  write answer claims the name of each issue it names, by its key and `repoId` (`storeBoardCard`,
+  `storePlan`, `storeSprintEnded`, through `learnAnsweredNames`), dated by when the answer came
+  (`sentWrite` in `src/client/api.ts`, `answeredAt`, which the test client's writes use too),
+  never when it is stored, so a read sent after it came, as `readBoardsAgain` makes before a
+  sprint deletion's answer is stored, is newer, whichever read the answer goes on. Each store takes the server's answer, `storeBoardCard` a
   move's, new issue's, or edit's with its `card`; an answer no request dated is dated as stored.
   A read or answer that names two repositories under one name, or one repository under two names,
   claims neither (`unambiguousClaims`), so a sprint deletion's answer that read

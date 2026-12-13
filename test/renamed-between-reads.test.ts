@@ -407,6 +407,34 @@ describe("withNameClaims", () => {
     expect([...shown(claimed)]).toEqual(["acme/api#7", "acme/service#8"])
   })
 
+  it("takes every name from a repository an answer names in another organization, and gives none", () => {
+    const left = withNameClaims(owners, [{ repo: null, repoId: API }], 2)
+
+    expect([...shown(left)]).toEqual(["acme/service#8"])
+    expect(left.byName).toBe(owners.byName)
+    // An older claim of its name gives the name back to it no more; a newer one does.
+    expect([...shown(withNameClaims(left, [{ repo: "api", repoId: API }], 1))]).toEqual([
+      "acme/service#8",
+    ])
+    expect([...shown(withNameClaims(left, [{ repo: "api", repoId: API }], 3))]).toEqual([
+      "acme/api#7",
+      "acme/service#8",
+    ])
+  })
+
+  it("claims nothing of a repository one answer names in the organization and outside it", () => {
+    const claimed = withNameClaims(
+      owners,
+      [
+        { repo: "api", repoId: API },
+        { repo: null, repoId: API },
+      ],
+      2,
+    )
+
+    expect(claimed).toBe(owners)
+  })
+
   it("still claims what the same answer names of another repository alone", () => {
     const claimed = withNameClaims(
       owners,

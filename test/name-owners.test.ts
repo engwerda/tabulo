@@ -53,6 +53,8 @@ const setUp = async (setting: {
         boardRepo("service", { id: SERVICE, issues: setting.serviceIssues }),
         boardRepo("docs", { id: DOCS, issues: [boardIssue("docs", 3, { id: 3003 })] }),
       ]),
+      // An organization a repository of acme may be transferred to.
+      { ...acme([]), name: "globex", full_name: "Globex" },
     ],
     intercept: async (method, path) => {
       await setting.intercept?.(forgejo, method, path)
@@ -421,6 +423,46 @@ describe("a repository a newer read read under another name", () => {
     const views = client.views()
     expect(issuesNumbered(8, views.boards.get(first)?.cards)).toEqual([])
     expect(issuesNumbered(7, views.boards.get(first)?.cards)).toEqual([])
+  })
+})
+
+describe("a repository an edit's answer names under another organization", () => {
+  it("shows none of its issues under its old name until a newer read lists them there", async () => {
+    const { forgejo, client, board, assign } = await setUp({
+      apiIssues: [boardIssue("api", 1), boardIssue("api", 2)],
+      serviceIssues: [boardIssue("service", 2, { id: 2002 })],
+    })
+    const every = await board("Every", ["api"])
+    await client.readBoard(every)
+    await client.readPlan(every)
+    expect(issuesNumbered(2, client.views().boards.get(every)?.cards)).toEqual([
+      ["acme/api#2", API],
+    ])
+    forgejo.transferRepo("acme", "api", "globex")
+    const answer = await assign("api", API, 1, true)
+    expect(answer.card).toMatchObject({ key: "globex/api#1", repoId: API })
+
+    storeBoardCard(client.queryClient, "acme", answer)
+
+    // api has no name in acme now, so Every's reads list its #2 under a name it no longer has.
+    let views = client.views()
+    expect(issuesNumbered(2, views.boards.get(every)?.cards)).toEqual([])
+    expect(issuesNumbered(2, views.plans.get(every)?.items)).toEqual([])
+    expect(issuesNumbered(1, views.boards.get(every)?.cards)).toEqual([])
+    // The answer gives globex's name to no repository of acme.
+    expect(ownerIds("acme", views.owners, "acme/api")).toEqual([API])
+    // service takes the name api, which no read has read since.
+    forgejo.renameRepo("acme", "service", "api")
+    expect(issuesNumbered(2, client.views().boards.get(every)?.cards)).toEqual([])
+
+    // api comes back to acme, and service gives the name up, which a newer read of Every reads.
+    forgejo.renameRepo("acme", "api", "service")
+    forgejo.transferRepo("globex", "api", "acme")
+    await client.readBoard(every)
+
+    views = client.views()
+    expect(issuesNumbered(2, views.boards.get(every)?.cards)).toEqual([["acme/api#2", API]])
+    expect(issuesNumbered(2, views.plans.get(every)?.items)).toEqual([["acme/api#2", API]])
   })
 })
 
