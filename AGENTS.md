@@ -304,7 +304,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     them leave it, or that clear their field (`fieldMovesNone`), and `listedIn`: the lists each
     write that shows had its issue in, just before and after it, on each board whose settings read
     its repository (`listedOn`, of the issue `writtenShown` finds under the write's key or by its
-    identity).
+    identity): its column, and of a closed issue no backlog and its sprint only from the board's
+    plan's `closedSince` on (`listedSince`).
   - `Projecting.plans` keeps each issue's plan so far by `rankRef` (`PlannedAs`, with the key it
     last showed under), so a write under one name plans the issue that a later write under another,
     after a rename, ranks around and keeps (`projectedRank`, `projectField`).

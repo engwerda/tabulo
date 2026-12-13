@@ -86,7 +86,8 @@ const session = async (
 ) => {
   const forgejo = createFakeForgejo({ orgs: [acme(repos)], intercept })
   const d1 = refusingD1(env.DB)
-  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock, vars: { DB: d1.db } })
+  const clock = createFakeClock()
+  const call = tabulo(forgejo.fetch, { clock: clock.clock, vars: { DB: d1.db } })
   const cookie = await signIn(call, forgejo)
   await defaultBoardRepos(call, "acme")(cookie, [...repos.map((each) => each.name)])
   const ok = async (path: string, body: unknown) => {
@@ -151,6 +152,7 @@ const session = async (
       .run()
   return {
     forgejo,
+    clock,
     call,
     cookie,
     ok,
@@ -1222,6 +1224,97 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   const addSprint = async (ok: (path: string, body: unknown) => Promise<unknown>) =>
     ((await ok("/api/sprints", { org: "acme", board: "default", ...FIELDS })) as { sprint: Sprint })
       .sprint
+
+  it("is sent beside an issue at the top of the backlog once a reorder within Done made before that end failed", async () => {
+    const { client, seed } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4].map((n) => issue("api", n)).concat([5, 6].map((n) => issue("api", n, "done"))),
+      ),
+    ])
+    for (const n of [1, 2, 3, 4, 5, 6]) await seed(API, n, `a${n}`)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the board, the closed api#6, planned in no sprint, goes to the top of Done; then,
+    // on the Plan page, api#3 goes to the top of the backlog, and api#4 directly below it.
+    client.move("default", toTop("acme/api#6", "done"))
+    client.place("default", { key: "acme/api#3", toSprint: null, target: TOP_END })
+    client.place("default", {
+      key: "acme/api#4",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#1" },
+    })
+    const seen = ["api#3", "api#4", "api#1", "api#2"]
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(seen)
+
+    // The backlog holds only open issues, so the server finds its top among them, wherever the
+    // reorder left api#6.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(seen)
+  })
+
+  it("is sent beside an issue at the bottom of a sprint once a reorder within Done failed of an issue the sprint closed before its plan's window", async () => {
+    const { client, ok, order, forgejo, clock } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+    ])
+    await order(backlog(3, 4, 5).map((key) => `acme/${key}`))
+    const sprint = await addSprint(ok)
+    for (const number of [1, 2, 6]) {
+      await ok("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint: sprint.id,
+        place: BOTTOM_END,
+      })
+    }
+    // Someone closed api#6, the sprint's last, ten days ago; the board shows it in Done. Ten days
+    // later, the plan's window starts after it, so the plan lists the sprint without it.
+    const closed = forgejo.issue("acme", "api", 6)
+    if (closed === undefined) throw new Error("acme/api#6 is not in the fake")
+    Object.assign(closed, {
+      state: "closed",
+      closed_at: "2026-10-28T09:00:00Z",
+      updated_at: "2026-10-28T09:00:00Z",
+    })
+    expect(column(await client.readBoard("default"), "done")).toEqual(["api#6"])
+    clock.advance(10 * 24 * 60 * 60 * 1000)
+    const sprintOf = (plan: ShownPlan | undefined) =>
+      plan === undefined
+        ? []
+        : (planLists(plan)
+            .planned.find((each) => each.sprint.id === sprint.id)
+            ?.items.map((item) => short(item.key)) ?? [])
+    expect(sprintOf(await client.readPlan("default"))).toEqual(["api#1", "api#2"])
+    // Offline, on the board, api#6 goes to the top of Done; then, on the Plan page, api#5 goes to
+    // the bottom of the sprint, and api#4 directly above it.
+    client.move("default", toTop("acme/api#6", "done"))
+    client.place("default", { key: "acme/api#5", toSprint: sprint.id, target: BOTTOM_END })
+    client.place("default", {
+      key: "acme/api#4",
+      toSprint: sprint.id,
+      target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#5" },
+    })
+    const seen = ["api#1", "api#2", "api#4", "api#5"]
+    expect(sprintOf(client.views().plans.get("default"))).toEqual(seen)
+
+    // The server finds the sprint's bottom among its open issues and those closed within the plan's
+    // window, wherever the reorder left api#6.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(sprintOf(await client.fetchPlan("default"))).toEqual(seen)
+  })
 
   it("is sent beside an issue at the end of its column once a reorder in another column failed", async () => {
     const { client, order } = await session([

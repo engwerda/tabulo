@@ -17,6 +17,7 @@ import {
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { optimisticRank, type RankedKey, rankOrder } from "../../shared/card-order.ts"
+import { listedSince } from "../../shared/closed-window.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -129,7 +130,8 @@ export type OrgViews = {
   /**
    * The lists each write on its way that shows had its issue in just before or just after it, by
    * `listOn`: its column and its plan's sprint or backlog on every board whose settings read its
-   * repository, whether or not a read of the board lists it (`listedOn`). A write that the views
+   * repository, whether or not a read of the board lists it, the backlog only while it is open and
+   * a sprint while it is open or closed within the plan's window (`listedOn`). A write that the views
    * show nowhere, or whose issue they show nowhere, has none, as its issue may be in any list.
    */
   readonly listedIn: ReadonlyMap<OrgWrite, ReadonlySet<string>>
@@ -1484,17 +1486,22 @@ const writtenShown = ({ cards }: Projecting, write: OrgWrite) => {
  * The lists `card` is in as the projection has it so far, by `listOn`: its column and its plan's
  * sprint or backlog on every board whose settings read its repository, whether or not a read of
  * the board lists it, as the server finds an end among every issue of the board's repositories.
+ * The backlog holds only open issues, and a sprint also those closed since its plan's window
+ * starts (`listedSince`, `ShownPlan.closedSince`), as the server finds an end of either; a closed
+ * issue of a sprint on a board whose plan the views do not hold may be in it.
  */
-const listedOn = ({ settings }: Projecting, card: ShownCard) => {
+const listedOn = ({ settings, lists }: Projecting, card: ShownCard) => {
   const repo = card.repo.toLowerCase()
-  return [...settings].flatMap(([board, { saved }]) =>
-    saved.repos.some((each) => each.toLowerCase() === repo)
-      ? [
-          listOn(board, { column: card.column }),
-          listOn(board, { sprint: card.plan?.sprint ?? null }),
-        ]
-      : [],
-  )
+  const sprint = card.plan?.sprint ?? null
+  return [...settings].flatMap(([board, { saved }]) => {
+    if (!saved.repos.some((each) => each.toLowerCase() === repo)) return []
+    const since = lists.get(board)?.closedSince
+    const planned =
+      card.state !== "closed" ||
+      (sprint !== null && (since === undefined || listedSince(card, since)))
+    const column = listOn(board, { column: card.column })
+    return planned ? [column, listOn(board, { sprint })] : [column]
+  })
 }
 
 /**

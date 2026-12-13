@@ -409,7 +409,10 @@ the board.
     each such end is the rank every later one kept: one the page showed, just before or just after the write, in that
     column, or in that sprint or the backlog of the plan, of the board the write to an end was made
     on, as an issue of a repository the board's settings read, planned or New, whether or not a read
-    of the board lists it. Ranks are shared by every list, so a placement or an estimate of an issue
+    of the board lists it. The backlog holds only open issues, and a sprint also those closed since
+    the plan's window starts, as the server finds an end of either, so a closed issue in no sprint
+    is in no list of the plan, and one of a sprint is in it when the board's plan the page holds
+    lists issues closed when it was, or the page holds none. Ranks are shared by every list, so a placement or an estimate of an issue
     in that column counts as well, and an estimate that gives a New issue its first plan puts it among
     the planned issues of its column and of the backlog. So does every earlier write of an issue one
     of those writes is of, since had that one failed, the issue would be elsewhere, and a later write
