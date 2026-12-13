@@ -118,8 +118,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `loadEpics` in `src/worker/epics.ts` reads epics and plans in one batch (`shownEpics`), then lists
   the `MAX_LISTED_REPOS` repositories holding most issues, reads each other repository by id
   (`MAX_REPO_LOOKUPS`), then each other issue of a readable one alone (`MAX_LOOKUPS`), all from the
-  pool. An unreadable issue is `Unavailable`, naming
-  nothing; an unread one counts in `incomplete.children`.
+  pool. An unreadable issue, a denied listing's included, is `Unavailable`, naming nothing; an
+  unread one counts in `incomplete.children`.
 - `openBoard` in `src/worker/board.ts` makes the reads every view of a board starts with, and
   `readBoardRepos` in `src/worker/board-read.ts` a board's per-repository reads, so every reader of
   a board treats renamed, unreadable, and failed repositories alike. A listing cut short by the page
@@ -331,7 +331,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   The Sprint picker's end comes from the plan now (`pickerEnd`). `usePlanWrites` in
   `src/client/plan/use-plan-writes.tsx` makes them for the Plan page and the board's card panel.
 - `src/client/plan/PlanProperties.tsx` is an issue preview's sprint, estimate, and epic
-  (`EpicPicker`, whose list `epicChoices` decides); `EpicChip` an epic on cards and rows.
+  (`EpicPicker`, whose list `epicChoices` decides and `openEpicsRead` refreshes); `EpicChip` an
+  epic on cards and rows.
   `PlanSection.tsx` is a list's frame and drop target, `SprintSection.tsx` a sprint's header, menu,
   progress, and empty state, the New sprint button, and the sprints a plan with no issues to list
   still shows (`BoardSprints`), `SprintDialog.tsx` and `CloseSprintDialog.tsx` the sprint dialogs,
