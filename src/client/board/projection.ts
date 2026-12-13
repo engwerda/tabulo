@@ -987,25 +987,28 @@ const givesRank = (
   !rankedBy.has(rankRef(issue))
 
 /**
- * Records that `write` put `card` where it shows, under its key (`placedBy`): `by`, the other
- * parts it decided, and the rank, `write`'s when it `ranks`, and otherwise that of the write that
- * gave the issue the rank it keeps, by its identity (`rankedBy`), under whatever name that write
- * showed it, or whether it showed it at all.
+ * Records that `write` put `card` where it shows, under its key (`placedBy`): its column, when `by`
+ * names it, and the rank, `write`'s when it `ranks`, and otherwise that of the write that gave the
+ * issue the rank it keeps, by its identity (`rankedBy`), under whatever name that write showed it,
+ * or whether it showed it at all. A write that ranks starts `kept` again; one that `keeps` the
+ * rank at an end joins it.
  */
 const placedAt = (
   { placedBy, rankedBy }: Projecting,
   card: ShownCard,
   write: OrgWrite,
   ranks: boolean,
-  by: Pick<PlacedBy, "column" | "kept">,
+  by: { readonly column?: OrgWrite; readonly keeps?: boolean },
 ) => {
   const ref = rankRef(card)
   if (ranks) rankedBy.set(ref, write)
   const rank = rankedBy.get(ref)
-  const { column, kept } = { ...placedBy.get(card.key), ...by }
+  const known = placedBy.get(card.key)
+  const column = by.column ?? known?.column
+  const kept = ranks ? [] : [...(known?.kept ?? []), ...(by.keeps === true ? [write] : [])]
   placedBy.set(card.key, {
     ...(column === undefined ? {} : { column }),
-    ...(kept === undefined ? {} : { kept }),
+    ...(kept.length === 0 ? {} : { kept }),
     ...(rank == null ? {} : { rank }),
   })
 }
@@ -1043,7 +1046,7 @@ const placeCard = (projecting: Projecting, card: ShownCard, write: OrgWrite, ran
       })
     }
   }
-  placedAt(projecting, card, write, ranks, { column: write })
+  placedAt(projecting, card, write, ranks, { column: write, keeps: !ranks })
   for (const [id, board] of boards) boards.set(id, withCard(board, card))
   for (const [id, plan] of lists) lists.set(id, withBoardCard(plan, card))
 }
@@ -1155,7 +1158,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): boolean => {
 /**
  * Puts the plan of `card` on every plan and board as the server's answer to `write` will
  * (`placedPlan`, `withCardPlan`), which `write` ranked when it `ranks`, and an earlier write or a
- * read otherwise (`placedAt`), and `by.kept`, when given, left at that rank.
+ * read otherwise (`placedAt`), which `write` kept at an end of a list when `keeps`.
  */
 const placePlan = (
   projecting: Projecting,
@@ -1163,10 +1166,10 @@ const placePlan = (
   plan: CardPlan | null,
   write: OrgWrite,
   ranks: boolean,
-  by: Pick<PlacedBy, "kept">,
+  keeps: boolean,
 ) => {
   const { plans, cards, boards, lists } = projecting
-  placedAt(projecting, card, write, ranks, by)
+  placedAt(projecting, card, write, ranks, { keeps })
   plans.set(rankRef(card), { key: card.key, plan })
   cards.set(card.key, { ...card, plan })
   for (const [id, list] of lists) lists.set(id, placedPlan(list, { key: card.key, plan }))
@@ -1221,7 +1224,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   }
   projecting.showing.set(made, { _tag: "saved", list: to })
   const ranks = givesRank(projecting, item, beside)
-  placePlan(projecting, cards.get(item.key) ?? item, plan, made, ranks, ranks ? {} : { kept: made })
+  placePlan(projecting, cards.get(item.key) ?? item, plan, made, ranks, !ranks)
   // The issue moves in every write's copies too, but not another repository's issue a copy has
   // under its key; an estimate or epic choice moves it nowhere, so it leaves each copy's list and
   // rank as that copy has them.
@@ -1296,7 +1299,7 @@ const projectField = (projecting: Projecting, write: FieldWrite): boolean => {
   if (rank !== undefined) {
     const fields = withField(plan, rank)
     if (card !== undefined) {
-      placePlan(projecting, card, fields, write, givesRank(projecting, write, NOWHERE), {})
+      placePlan(projecting, card, fields, write, givesRank(projecting, write, NOWHERE), false)
     } else {
       // It shows nowhere still; later writes rank around its plan.
       plans.set(ref, { key: write.key, plan: fields })

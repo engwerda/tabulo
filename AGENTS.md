@@ -205,8 +205,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   sent (`MoveSkipped`, `NeighbourNotSaved`), but for a Retry beside a new issue whose creation
   failed, which fails unsent as its request is built, since a request names every neighbour's
   repository id (`namedBetween`, `NeighbourUnknown`): a drop rests on its neighbours' writes
-  (`rests`), and, for each neighbour whose last one went to an end of a list, a placement that kept
-  its rank (`kept`) among them, on the writes before it that may have decided that end (`atEnd`,
+  (`rests`), and, for each neighbour's write that ranked it and each move or placement since that
+  kept that rank (`PlacedBy.kept`) that went to an end of a list, on the writes before it that may
+  have decided that end (`atEnd`,
   `atEndOf`, `decidedEnd`): each whose issue the projection showed in that list just before or
   after it (`OrgViews.listedIn`, `listOn`, `endList`), each earlier write of the issue of one of
   those, and, for each of those to an end, the writes that may have decided its own list's end in
@@ -295,7 +296,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`, a newer read as it has it,
     `Listings.asRead`, and none once a read or answer names the issue otherwise than the drop,
     `renamedFrom`, since the server takes a neighbour only under its repository's name), `placedBy` (`placedAt`: by
-    the key the write shows the issue under, its column and `kept` when a placement keeps the rank,
+    the key the write shows the issue under, its column, every move and placement since the last write that ranked it that kept the rank
+    (`kept`),
     and its rank as `rankedBy` has it), `movesNone`: the writes it leaves out as not sent
     (`refusal`), and the estimates and epic choices of an issue with a plan as the writes before
     them leave it, or that clear their field (`fieldMovesNone`), and `listedIn`: the lists each

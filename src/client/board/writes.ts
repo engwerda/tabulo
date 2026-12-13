@@ -118,9 +118,10 @@ export type SeenCard = {
  * and an estimate that gave the issue its plan. A write gives a rank when the server ranks the
  * issue by it: beside a neighbour, at the rank an Undo names, or after every plan for an issue
  * without one. One to an end of a list where no other issue is planned keeps the issue's rank, so
- * the write before it that gave that rank stays the one that ranked it, and the last placement that
- * kept it so is `kept`: the server keeps the rank only when it finds that end empty as well, which
- * the writes before it decide. The rank goes by the issue's identity (`Projecting.rankedBy`), so a
+ * the write before it that gave that rank stays the one that ranked it, and every move or placement
+ * since that kept it so is in `kept`, in the order made: the server keeps the rank only when it
+ * finds each of those ends empty as well, which the writes before each decide, and otherwise ranks
+ * the issue at that end, which every later one that kept its rank keeps. The rank goes by the issue's identity (`Projecting.rankedBy`), so a
  * write that ranks nothing leaves it to the one that did under another name, or that gave the issue
  * its first plan where no page could show it. A plan lists only open issues, and the move that took
  * the issue out of a closed column, which put it on the plans, set its column too. None when a read
@@ -129,7 +130,7 @@ export type SeenCard = {
 export type PlacedBy = {
   readonly column?: OrgWrite
   readonly rank?: OrgWrite
-  readonly kept?: OrgWrite
+  readonly kept?: ReadonlyArray<OrgWrite>
 }
 
 /**
@@ -204,19 +205,16 @@ const besideAs = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray
 
 /**
  * The writes among `ahead` that put the issues a drop names (`target`) where the page showed them,
- * in the order made: what of each the drop rests on, `parts`. An end names no issue, since the
- * server finds it when the write comes, and neither does a rank.
+ * in the order made: the last that set each one's column and the last that ranked it. An end names
+ * no issue, since the server finds it when the write comes, and neither does a rank.
  */
-const restsOn = (
-  ahead: Ahead,
-  target: MovePlace | BacklogPlace,
-  parts: ReadonlyArray<keyof PlacedBy>,
-): ReadonlyArray<OrgWrite> => {
+const restsOn = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<OrgWrite> => {
   if (target._tag !== "Between") return []
   const placers = new Set(
-    [target.afterKey, target.beforeKey].flatMap((key) =>
-      key === null ? [] : parts.map((part) => ahead.placedBy.get(key)?.[part]),
-    ),
+    [target.afterKey, target.beforeKey].flatMap((key) => {
+      const by = key === null ? undefined : ahead.placedBy.get(key)
+      return [by?.column, by?.rank]
+    }),
   )
   return ahead.writes.filter((write) => placers.has(write))
 }
@@ -332,27 +330,25 @@ const decidedEnd = (
 }
 
 /**
- * For each issue a drop names (`target`), the last write among `ahead` that put it where the page
- * showed it, the latest of its `PlacedBy` writes, when that one went to an end of a list (`toEnd`),
- * with the writes made before it that may have decided where that end was (`decidedEnd`). The
- * server finds that end when the write comes, so when one of those is not saved, it may find
- * another and put the issue elsewhere in the order than the page showed it. A write that ranked
- * the issue beside a neighbour after its last write to an end decides its place alone.
+ * For each issue a drop names (`target`), the writes among `ahead` that decided its rank where the
+ * page showed it and went to an end of a list (`toEnd`): the one that ranked it, and each one since
+ * that kept that rank (`PlacedBy`), each with the writes made before it that may have decided where
+ * its end was (`decidedEnd`). The server finds each end when its write comes, so when one of those
+ * is not saved, it may find another and put the issue elsewhere in the order than the page showed
+ * it, which every later write that kept its rank keeps. A write that ranked the issue beside a
+ * neighbour after its last write to an end decides its place alone.
  */
 const atEndOf = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<AtEnd> =>
   target._tag !== "Between"
     ? []
     : [target.afterKey, target.beforeKey].flatMap((key) => {
         const by = key === null ? undefined : ahead.placedBy.get(key)
-        const at = Math.max(
-          ...[by?.column, by?.rank, by?.kept].map((write) =>
-            write === undefined ? -1 : ahead.writes.indexOf(write),
-          ),
-        )
-        const write = ahead.writes[at]
-        if (write === undefined || !toEnd(write)) return []
-        const after = decidedEnd(ahead.writes.slice(0, at), write, ahead)
-        return after.length === 0 ? [] : [{ write, after }]
+        return [by?.rank, ...(by?.kept ?? [])].flatMap((write) => {
+          const at = write === undefined ? -1 : ahead.writes.indexOf(write)
+          if (write === undefined || at === -1 || !toEnd(write)) return []
+          const after = decidedEnd(ahead.writes.slice(0, at), write, ahead)
+          return after.length === 0 ? [] : [{ write, after }]
+        })
       })
 
 /**
@@ -572,8 +568,7 @@ export const madeMove = (
   origin: made.origin,
   ahead: made.ahead.writes,
   // Undo and Retry send their notice's request again, which the server decides.
-  rests:
-    made.origin === "board" ? restsOn(made.ahead, move.cardMove.target, ["column", "rank"]) : [],
+  rests: made.origin === "board" ? restsOn(made.ahead, move.cardMove.target) : [],
   atEnd: made.origin === "board" ? atEndOf(made.ahead, move.cardMove.target) : [],
   beside: besideAs(made.ahead, move.cardMove.target),
   seenOn: seenSettings(made.ahead, move.board),
@@ -903,7 +898,7 @@ export const madePlacement = (
     from: read === undefined || before.length === 0 ? placement.from : [planList(read.data.plan)],
     before,
     // A Retry sends the request that failed again, which the member made before these writes.
-    rests: origin === "retry" ? [] : restsOn(ahead, placement.placement.target, ["column", "rank"]),
+    rests: origin === "retry" ? [] : restsOn(ahead, placement.placement.target),
     atEnd: origin === "retry" ? [] : atEndOf(ahead, placement.placement.target),
     beside: besideAs(ahead, placement.placement.target),
     seenOn: seenSettings(ahead, placement.board),

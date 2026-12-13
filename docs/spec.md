@@ -402,10 +402,11 @@ the board.
     server otherwise keeps the issue's rank, as long as it finds no other issue at that end either.
     The server finds that end among the list's other planned issues when the write comes, so where it
     puts the issue depends on the writes made before it:
-    when the latest of the issue's two writes above, or of a later placement of it that kept its
-    rank, went to an end, as a move or placement to an end or a new issue does, the drop also rests
-    on each of the member's writes on their way then that they made before that one whose issue may
-    be in that list when it comes: one the page showed, just before or just after the write, in that
+    when the write that gave the issue its rank, or any later move or placement of it that kept
+    that rank, went to an end, as a move or placement to an end or a new issue does, the drop also
+    rests, for each of those, on each of the member's writes on their way then that they made before
+    that one whose issue may be in that list when it comes, since where the server put the issue at
+    each such end is the rank every later one kept: one the page showed, just before or just after the write, in that
     column, or in that sprint or the backlog of the plan, of the board the write to an end was made
     on, as an issue of a repository the board's settings read, planned or New, whether or not a read
     of the board lists it. Ranks are shared by every list, so a placement or an estimate of an issue
@@ -1039,9 +1040,10 @@ their way that put the issue at its place when the member made the drop, as on t
 board move or new issue that put it in its column, and the last placement, board move, new issue, or
 estimate of it while New that gave it a rank, since one to an end where no other issue is planned
 keeps the rank it had, as long as the server finds no other issue at that end either. When the
-later of those, or a later placement of the issue that kept its rank, went to an end of a list, it
-also rests on the member's writes on their way made before that one that may have decided that end,
-as on the board, since the server finds that end when that write comes. When the server does not
+write that gave the issue its rank, or any later board move or placement of it that kept that rank,
+went to an end of a list, it also rests on the member's writes on their way made before each such
+one that may have decided its end, as on the board, since the server finds that end when that write
+comes, and every later write that kept the rank keeps where it put the issue. When the server does not
 save one of those writes, or saves such a move without its place, the drop is not sent, and the
 page says the issue did not move, naming the issue it was placed next to. A drop beside an issue that is in another
 list than the drop's, as after the member's placement of that issue there or deletion of its sprint
