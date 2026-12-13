@@ -9,8 +9,8 @@
 -- no interactive transactions. Guards may read another store's table; only the owner writes it.
 
 -- An epic of one organization. `issue_repo_id` and `issue_number` name the issue that describes
--- the epic, if any; the importer sets them to the parsed epic's issue. That issue is not one of
--- the epic's issues unless an issue_plans row says so.
+-- the epic, if any: the import of labeled epics set them, and no statement writes them now. That
+-- issue is not one of the epic's issues unless an issue_plans row says so.
 CREATE TABLE epics (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   org TEXT NOT NULL,
@@ -31,7 +31,7 @@ CREATE TABLE epics (
 -- The Epics page reads open epics and epics closed since the Done window started.
 CREATE INDEX epics_by_state ON epics (org, state, closed_at);
 
--- An issue describes at most one epic of an organization, so the importer can rerun.
+-- An issue describes at most one epic of an organization.
 CREATE UNIQUE INDEX epics_by_issue ON epics (org, issue_repo_id, issue_number)
   WHERE issue_repo_id IS NOT NULL;
 

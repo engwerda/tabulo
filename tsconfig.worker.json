@@ -32,7 +32,6 @@
     "src/client/insights/people.ts",
     "src/client/epics/epic-writes.ts",
     "src/client/epics/epics-view.ts",
-    "src/client/epics/import-view.ts",
     "src/client/issue/panel-issue.ts",
     "src/client/issue/preview.ts",
     "src/client/palette/fuzzy.ts",

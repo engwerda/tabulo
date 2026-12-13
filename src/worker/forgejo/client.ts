@@ -13,7 +13,6 @@ import {
   type ForgejoActionRun,
   ForgejoActionRunPage,
   ForgejoComment,
-  ForgejoEpicIssue,
   ForgejoHeatmapEntry,
   ForgejoInsightIssue,
   ForgejoInsightRepo,
@@ -64,8 +63,8 @@ export type PageBudget = { remaining: number }
 
 // Workers allow 1,000 subrequests per request. Listing pages share this budget, which leaves
 // room for the reads besides them: on each of at most two attempts, each of at most 20
-// repositories reads itself (and, for Insights, its languages, and for the epic import, itself
-// once more), and the session may refresh its token and reread the user once.
+// repositories reads itself (and, for Insights, its languages), and the session may refresh its
+// token and reread the user once.
 export const PAGE_BUDGET = 800
 
 /**
@@ -173,32 +172,15 @@ export class ForgejoClient extends Context.Service<
       listing: IssueListing,
       budget?: PageBudget,
     ) => Effect.Effect<Listing<ForgejoRepoIssue>, ForgejoError>
-    readonly repoEpicIssues: (
-      token: AccessToken,
-      repo: RepoRef,
-      listing: IssueListing,
-      budget: PageBudget,
-    ) => Effect.Effect<Listing<ForgejoEpicIssue>, ForgejoError>
     readonly issue: (
       token: AccessToken,
       repo: RepoRef,
       number: number,
     ) => Effect.Effect<ForgejoRepoIssue, ForgejoError>
     /**
-     * The issues whose description references the issue, oldest reference first, each as it is
-     * now, as far as `budget` and 20 timeline pages reach. Read from the issue's timeline: pull
-     * requests, comments, and commits that reference it are left out, and Forgejo leaves out
-     * issues the user cannot read.
-     */
-    readonly referencingIssues: (
-      token: AccessToken,
-      repo: RepoRef,
-      number: number,
-      budget: PageBudget,
-    ) => Effect.Effect<Listing<ForgejoReferringIssue>, ForgejoError>
-    /**
      * The pull requests whose title or description references the issue, oldest reference
-     * first, from the same timeline pages as `referencingIssues`. A pull request can appear
+     * first, each as it is now, as far as `budget` and 20 timeline pages reach. Read from the
+     * issue's timeline, which leaves out what the user cannot read. A pull request can appear
      * once per reference Forgejo recorded.
      */
     readonly referencingPulls: (
@@ -379,7 +361,7 @@ const knownTotal = <A>(page: {
 
 const PAGE_SIZE = 50
 const MAX_PAGES = 100
-// One long timeline must not spend the pages that other epics and child lookups need.
+// One long timeline must not spend the whole page budget.
 const TIMELINE_PAGES = 20
 
 /**
@@ -546,27 +528,6 @@ export const makeForgejoClient = (
     ).pipe(Effect.map(({ items }) => items.slice(0, max)))
   }
 
-  const listRepoIssues = <A>(
-    token: AccessToken,
-    repo: RepoRef,
-    issues: IssueListing,
-    item: Schema.Decoder<A>,
-    budget: PageBudget,
-    maxPages?: number,
-  ) =>
-    listing(
-      token,
-      `${repoPath(repo)}/issues`,
-      issues.state === "open"
-        ? { type: "issues", state: "open" }
-        : { type: "issues", state: "closed", since: issues.updatedSince },
-      item,
-      budget,
-      undefined,
-      PAGE_SIZE,
-      maxPages,
-    )
-
   /** The issue's timeline events, oldest first, as far as `budget` and TIMELINE_PAGES reach. */
   const timeline = (token: AccessToken, repo: RepoRef, number: number, budget: PageBudget) =>
     paginate(
@@ -689,21 +650,21 @@ export const makeForgejoClient = (
     repoById: (token, id) =>
       api(token, `/repositories/${id}`, {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
     repoIssues: (token, repo, issues, budget = { remaining: MAX_PAGES }) =>
-      listRepoIssues(token, repo, issues, ForgejoRepoIssue, budget, MAX_PAGES),
-    repoEpicIssues: (token, repo, issues, budget) =>
-      listRepoIssues(token, repo, issues, ForgejoEpicIssue, budget),
+      listing(
+        token,
+        `${repoPath(repo)}/issues`,
+        issues.state === "open"
+          ? { type: "issues", state: "open" }
+          : { type: "issues", state: "closed", since: issues.updatedSince },
+        ForgejoRepoIssue,
+        budget,
+        undefined,
+        PAGE_SIZE,
+        MAX_PAGES,
+      ),
     issue: (token, repo, number) =>
       api(token, `${repoPath(repo)}/issues/${number}`, {}, ForgejoRepoIssue).pipe(
         Effect.map(({ body }) => body),
-      ),
-    referencingIssues: (token, repo, number, budget) =>
-      timeline(token, repo, number, budget).pipe(
-        Effect.map(({ items, complete }) => ({
-          items: items.flatMap((event) =>
-            event.type === "issue_ref" && event.ref_issue != null ? [event.ref_issue] : [],
-          ),
-          complete,
-        })),
       ),
     referencingPulls: (token, repo, number, budget) =>
       timeline(token, repo, number, budget).pipe(

@@ -12,6 +12,7 @@ user. [docs/spec.md](docs/spec.md) is the contract.
 | Apply formatting | `npm run format` |
 | Type check (regenerates `worker-configuration.d.ts` first) | `npm run typecheck` |
 | Tests (vitest in workerd, real D1 with migrations) | `npm test` |
+| Plan SQL checks (sqlite3) | `npm run check:sql` |
 | Production build | `npm run build` |
 | Local D1 migrations | `npm run db:migrate:local` |
 | Read-only check against a real Forgejo | `FORGEJO_URL=… FORGEJO_TOKEN=… npm run check:forgejo` |
@@ -42,15 +43,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   new issues, and placements, which name their board; card edits and issue options pass `UNORDERED`,
   and epics the default board's order, hiding nothing. A board orders its cards by the plan:
   `readBoardCards` reads their plans and the active sprint in one batch (`boardPlans`), writing
-  nothing, and `moveCard` and `createCard` place plans through `PlanStore`. `card_ranks` stays
-  unused until #29 drops it, since migrations run before the Worker deploys.
-- `parseEpicChildren` and `parseEpicParents` in `src/worker/epic-links.ts` own the epic link
-  grammar; `referenceOf` alone parses a reference. `src/worker/parsed-epics.ts` parses labeled
-  epics for `importEpics` in `src/worker/epic-import.ts`, which imports them:
-  membership first, each epic and child named by its answer's repository id, every path naming one
-  id and each requested repository's answer its organization (`keepingAnswers`), nothing written
-  after an incomplete or contradictory read, titles by `EpicTitle` (`importedTitle`), and one
-  batch whose statements decide limits and counts.
+  nothing, and `moveCard` and `createCard` place plans through `PlanStore`.
 - `BoardStore` in `src/worker/board-store.ts` owns the `boards` table. Its writes compare and
   swap on the version the writer read, and its insert enforces the board limit. Board CRUD lives
   in `src/worker/boards.ts`, which checks membership and repository access and does every Forgejo
@@ -65,19 +58,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   deletes a plan row, so no count restarts. It also adds `issue_plans.revision`: every statement
   that writes a plan adds one, `epic-rename.sql` to each plan of a renamed epic, a new plan starts
   at 1, and an issue without one is at 0; `checks.sql` fails a statement that does not
-  (`revision_faults`). `docs/planning/sql/schema.sql` is the schema after both migrations. Each
-  invariant is a constraint or one conditional statement; `docs/planning/sql/checks.sql` exercises
+  (`revision_faults`). `sql/plans/schema.sql` is the schema after both migrations. Each
+  invariant is a constraint or one conditional statement; `sql/plans/checks.sql` exercises
   them, and `test/plan-schema.test.ts` proves the constraints on D1. The fake Forgejo keeps a
   repository's id across `renameRepo` and `transferRepo`, and serves
   `GET /api/v1/repositories/{id}`.
 - `PlanStore` in `src/worker/plan-store.ts` owns the plan tables; nothing else writes them. Its
   `PLAN_SQL` is the single copy of their SQL in code, keyed by the statement's file in
-  `docs/planning/sql/statements/`. A plan and its epic's title come from one statement.
+  `sql/plans/statements/`. A plan and its epic's title come from one statement.
   `test/plan-sql.test.ts` fails when a constant differs from its file outside comments, and
   `test/plan-queries.test.ts` fails when D1 runs one by reading all of a stored table or index, or
   every plan of an organization, except the foreign key check of `issue_plans` when a statement adds
   or deletes a sprint or an epic (`WRITES_A_PARENT`). Change a statement's file and its constant
-  together, and run `docs/planning/sql/run-checks.sh`.
+  together, and run `npm run check:sql`.
 - Plan reads and writes live in `src/worker/plan.ts`. Every Forgejo read comes before the one D1
   write.
   - `readPlanIssue` alone reads the issue a plan write names: as the user, by its
@@ -363,9 +356,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   what `?item=` names in the loaded sections, `notificationRef` decides which notifications open
   a preview, and `notificationState` says whether Mark read applies. `findEpicPreview`,
   `epicPreviewMiss`, and `epicPreviewHome` in `src/client/epics/epics-view.ts` are the Epics
-  page's side. `epic-writes.ts` holds the epic record writes and
-  a rename's rebase after a 409 (`rebaseRename`), `useEpicWrites` their mutation and dialogs, and
-  `import-view.ts` the import dialog's words and failures (`importFailure`).
+  page's side. `epic-writes.ts` holds the epic record writes and a rename's rebase after a 409
+  (`rebaseRename`), and `useEpicWrites` their mutation and dialogs.
   `PanelIssue` and `panelIssue` live in `src/client/issue/panel-issue.ts`, so the worker tsconfig,
   which includes the client's pure modules for tests, compiles them without React.
 - `src/client/scope/` owns the org-level views' organization scope: `ORG_VIEWS` in

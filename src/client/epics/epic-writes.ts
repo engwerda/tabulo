@@ -330,4 +330,3 @@ export type EpicDialogState =
       /** How many issues the epic held, those not available to the member included. */
       readonly issues: number
     }
-  | { readonly _tag: "Import" }

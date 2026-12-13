@@ -25,8 +25,8 @@ place for.
 2. **Act as the signed-in user.** Every Forgejo API call uses that user's OAuth token. Forgejo
    permissions apply unchanged, and the issue history attributes each change to the person who
    made it.
-3. **Instance specifics are configuration.** The Forgejo URL, column labels, and epic marker are
-   settings. The code contains no organization names.
+3. **Instance specifics are configuration.** The Forgejo URL and the column labels are settings.
+   The code contains no organization names.
 4. **The organization owns its labels.** Tabulo never creates, renames, or deletes a label. A
    board picks its columns from the status labels the organization already has, so the people
    who manage the organization in Forgejo decide how many labels there are.
@@ -37,7 +37,7 @@ place for.
 |---|---|---|
 | My dashboard | 1 | My contribution calendar, review requests, open issues and pull requests assigned to me, mentions, items I created, and unread notifications. |
 | Board | 2, 4, 5 | Shared boards per organization, each with its own repositories, column order, and hidden columns. Columns come from exclusive scoped labels. A card drag changes the issue's status label or closes or reopens it. While the board has an active sprint, it shows that sprint. |
-| Plan | 5 | A board's new issues, its ranked backlog, and its sprints. |
+| Plan | 5 | A board's new issues, its ranked backlog, and its sprints, with estimates. |
 | Insights | 2 | Throughput, backlog, merge time, CI health, needs attention, and repository health for chosen repositories. |
 | Epics | 3, 5 | The organization's epics, each with its issues and progress. |
 
@@ -94,7 +94,10 @@ browser; a tab whose session changes to another user reloads.
   most a code. The client takes a refusal below 500 as a plan placement, estimate, or sprint write
   that was not saved, and any other failure, offline or an answer of 500 and above whatever its
   code, Tabulo's own among them, as no word on whether it was saved, since a gateway may answer
-  any status and body after the server saved the write.
+  any status and body after the server saved the write. A request to an `/api/` path that Tabulo
+  does not answer, or with a method it does not answer there, such as one a page loaded before a
+  deploy still makes, answers 404 with the message
+  "Tabulo does not answer this request; if this page was open across an update, reload it".
 - D1 (SQLite) stores sessions, boards, and plans, and caches later. D1 is strongly
   consistent, so a refreshed token is never read stale. A Docker build with a SQLite file can
   replace D1 later through the same storage service.
@@ -344,7 +347,8 @@ the board.
     those are.
 - **Sprint.** While the board has an active sprint, it shows only that sprint's issues, unless
   the address has `sprint=all`. Above the columns, the board names the sprint, its days, and its
-  days left, with a bar of its issues on the board done, by points when they have estimates and by
+  days left, with a bar of its issues on the board done, by points when they have estimates, with
+  how many have none, such as "3 of 8 points done on this board, 2 issues not estimated", and by
   count otherwise, and a switch between "Sprint" and "All issues", which adds an address entry, so
   Back goes back to the other; Clear keeps the choice. While a repository's read failed or was cut
   short, in the board's read or a newer read of its plan, a column the board shows has not
@@ -566,7 +570,7 @@ The server makes every check before it writes anything:
    issue in another column stores no plan.
 6. Stores the moved card's rank by the plan's **Order** rule, directly after `afterKey` or the
    bottom card and before the next larger rank in the organization, or directly before
-   `beforeKey` or the top card, and keeps its sprint and estimate. A rank puts the card where
+   `beforeKey` or the top card, and keeps its sprint, estimate, and epic. A rank puts the card where
    that rank sorts among the other plans. An end of a column without planned cards keeps a
    planned card's rank and ranks a card without a plan after every other plan. Cards the user
    cannot see keep their places. If D1 fails or refuses the placement here, after the Forgejo
@@ -667,11 +671,11 @@ see. Each entry of `pullRequests` is `{ key, repo, number, title, url, state, re
 - Open pull requests come first, then drafts, merged, and closed ones, each by repository
   and number.
 
-Tabulo reads at most 20 timeline pages (1,000 events), as the epic importer does, so with one token
-refresh a request makes at most 42 Forgejo requests. `complete` is false when Tabulo stops at the
-20th page before the timeline's end, so Forgejo may list more pull requests. As for an epic's
-timeline, Forgejo drops references the user cannot read after it cuts a page, so a page made only of
-such references comes back empty and ends the read early, and `complete` does not say so. The panel
+Tabulo reads at most 20 timeline pages (1,000 events), so with one token refresh a request makes at
+most 42 Forgejo requests. `complete` is false when Tabulo stops at the 20th page before the
+timeline's end, so Forgejo may list more pull requests. Forgejo drops references the user cannot
+read after it cuts a page, so a page made only of such references comes back empty and ends the
+read early, and `complete` does not say so. The panel
 shows the section between the card's properties and its description, and only when a pull request
 references the issue, when the read fails, or when `complete` is false; while the read is in flight
 it shows nothing. It writes the reference as `#12` in the card's repository, `repo#12` in another
@@ -852,7 +856,8 @@ A sprint's header names it, says whether it is active or planned, and gives its 
 – 24, with the years only when they are not all this year's, and its days left, such as 13 days
 left, Starts in 14 days, Last day, or Ended 2 days ago, counted from the browser's date. A planned
 sprint's header adds its points, and an active sprint with issues shows its progress below the
-header: its listed issues done and in all, and their points. A closed issue in a sprint shows as
+header: its listed issues done and in all, and their points, with how many issues have no estimate,
+such as 2 issues not estimated, while some have points. A closed issue in a sprint shows as
 done and keeps its place: it neither drags nor moves from its menu, and a drop beside it counts it
 as a neighbour. A member adds a sprint with New sprint in the backlog's header, which a board with
 20 planned or active sprints no longer offers, saying why. Whatever else the page shows, it shows
@@ -1024,7 +1029,8 @@ read listed no closed sprint, the error says History was empty when it last load
 gives no advice on closing a sprint until a read answers.
 
 - **New.** An open issue without a plan is New, most recently created first. Placing it in the
-  backlog, in a sprint, or on a board, estimating it, or creating it on a board, gives it a plan.
+  backlog, in a sprint, or on a board, estimating it, adding it to an epic, or creating it on a
+  board, gives it a plan.
   Nothing returns an issue to New.
 - **Order.** Every plan has a rank. Ranks are compared by code unit, then by card key. One
   order spans the organization's backlog, sprints, and board columns, and each list and column
@@ -1033,8 +1039,8 @@ gives no advice on closing a sprint until a read answers.
   larger rank in the organization, so issues the user cannot see keep their places. With no
   issue above, it ranks directly before the issue below and after the next smaller rank. A rank
   ends in a suffix that encodes the issue's repository id and number, and no other issue's
-  suffix ends it, so two issues placed into one gap at once get different ranks. An estimate
-  gives an issue without a plan a rank after every other.
+  suffix ends it, so two issues placed into one gap at once get different ranks. An estimate or
+  an epic gives an issue without a plan a rank after every other.
 - **Sprints.** A sprint has a name of 1 to 60 characters, a first and a last day as
   `YYYY-MM-DD` with the last not before the first, and a state: planned, active, or closed. A
   board has at most 20 planned or active sprints and at most one active sprint. A sprint holds
@@ -1053,7 +1059,8 @@ gives no advice on closing a sprint until a read answers.
 - **Closing.** Closing the active sprint moves every issue it did not finish to a planned sprint of
   the same board or to the backlog, as the closer chooses, stores the sprint's totals
   (**History**), and returns the finished issues to the backlog, so no plan names a closed sprint.
-  Each moved issue keeps its rank. A finished issue is Done because Forgejo has it closed. Tabulo
+  Every issue of the sprint keeps its rank, finished or moved. A finished issue is Done because
+  Forgejo has it closed. Tabulo
   reads the open issues of the board's repositories as the closer, as the board does, and then
   reads each issue of the sprint that the listing does not hold, as the closer, by its repository's
   name: a listing's pages shift when someone closes an issue meanwhile, so it can leave out an open
@@ -1066,7 +1073,8 @@ gives no advice on closing a sprint until a read answers.
   board deletes it. The Plan page shows the board's latest closed sprints with these totals, so a
   team sees its velocity.
 - **Estimates.** An estimate is a whole number of points from 0 to 100, or none. A sprint's
-  progress counts its listed issues and their points, done and in all.
+  progress counts its listed issues and their points, done and in all, and, while some have points,
+  the listed issues without an estimate.
 - **Who plans.** Anyone who can see the organization in Forgejo can read its plans. Only its
   members, as `/user/orgs` lists them for the user's token, can change them. A plan write reads
   the issue as the user first, so a user plans only issues they can read.
@@ -1238,8 +1246,8 @@ writes:
    issue of the target list, leaving out the placed issue, and answers 503 with the code
    `board_read_failed` when a repository's listing fails or needs more than 100 pages.
 7. Stores the plan with the rank the **Order** rule gives and `toSprint` as its sprint, keeping
-   its estimate, and adds one to its count of list changes when `toSprint` is another list than
-   the issue's; a new plan in a sprint starts at one, and one in the backlog at 0. An end of an
+   its estimate and epic, and adds one to its count of list changes when `toSprint` is another list
+   than the issue's; a new plan in a sprint starts at one, and one in the backlog at 0. An end of an
    empty list keeps a planned issue's rank, or ranks one without a plan after every other. Setting
    an issue's points or moving its card on a board keeps its sprint.
 
@@ -1345,11 +1353,11 @@ streak that has no contribution yet today still counts until the day ends.
 An epic is a Tabulo record of one organization: a title of 1 to 255 characters, with no space at
 either end, no NUL character, and no lone surrogate, open or closed, and its issues. An issue
 belongs to at most one epic, an epic holds at most 200 issues, and an organization has at most 100
-open epics. An epic is not an issue, so epics do not nest. An epic imported from a labeled issue
-names that issue, which describes it; only the import sets this link. That issue is not one of its
-issues unless it is added, and an issue describes at most one epic. An epic's title belongs to the
-organization: everyone who can see the organization reads it, also when it was copied from an
-issue they cannot read.
+open epics. An epic is not an issue, so epics do not nest. An epic that Tabulo imported from a
+labeled issue names that issue, which describes it, and no write sets or changes this link. That
+issue is not one of its issues unless it is added, and an issue describes at most one epic. An
+epic's title belongs to the organization: everyone who can see the organization reads it, also when
+it was copied from an issue they cannot read.
 
 - **Membership.** Only members of the organization add epics, change them, or change their
   issues. Adding an issue to an epic moves it out of any other. A closed epic takes no issues.
@@ -1453,7 +1461,6 @@ issue they cannot read.
 | `POST /api/epics` | Adds an open epic and answers with `{ epic }`. |
 | `POST /api/epics/update` | Renames, closes, or reopens an epic and answers with `{ epic }`. |
 | `POST /api/epics/delete` | Deletes an epic and answers with `{}`. |
-| `POST /api/epics/import` | Imports parsed epics (below). |
 | `POST /api/plan/epic` | Adds an issue to an epic, or removes it with `epic: null`, and answers with `{ key, repoId, number, plan }`. |
 
 An epic in `GET /api/epics` is `{ id, title, state, version, updatedAt, issue, progress, issues }`.
@@ -1465,179 +1472,12 @@ version, title, state }` and keeps the link. `POST /api/epics/delete` takes `{ o
 }`. `POST /api/plan/epic` takes `{ org, repo, number, repoId, epic }`, where `repoId` is the Forgejo
 id of the repository the member saw the issue in (409 with the code `issue_replaced` when another
 repository has its name now); removing the epic of an issue without a plan changes nothing and
-answers `plan: null`. The server answers 400 to an invalid title, 403 to a non-member, 404 with the
+answers `plan: null`. Adding an issue without a plan to an epic gives it a plan in the backlog,
+ranked after every other plan of the organization; a planned issue keeps its rank, sprint, and
+estimate. The server answers 400 to an invalid title, 403 to a non-member, 404 with the
 code `epic_not_found` for an epic the organization does not have, and 409 with the code
 `plan_changed` to a stale version and to adding an issue to a closed epic. It answers 400 to a 101st
 open epic, to reopening one when 100 are open, and to a 201st issue of an epic.
-
-### Importing parsed epics
-
-Before epics were records, an epic was an issue with the `EPIC_LABEL` label, and Tabulo found
-its children in descriptions and timelines. `POST /api/epics/import` takes
-`{ org, repos, dryRun }`, 1 to 20 repository names, and runs that detector once as the user, a
-member, over those repositories. The rules below say what the detector finds. The Epics page
-offers it as Import from labels, over the organization's repositories the member can read, archived
-ones among them. It shows the dry run before it imports, and offers the import when the dry run
-finds no new title too, since the import adds back children removed from the epics it imported.
-Every dry run, one with no new title included, says that the import reads the repositories again
-when it runs and copies the title of each new epic it adds, those of private repositories
-included, where everyone who can see the organization can read them, and that an epic it imported
-before keeps its title. An
-import whose failure `failedRequestAs` does not take as not saved, a 503 `import_incomplete`
-among them, may follow a save: the dialog says Tabulo could not confirm it, quotes no answer, and
-offers Check again, which runs the dry run, in place of the import. The Epics page reads itself
-again once the import ends.
-
-- With `dryRun: true` it writes nothing and answers `{ preview, unread }`: each epic it would
-  add as `{ title, private }`, where `private` says that the epic's issue is in a private
-  repository, and how many children it would skip unread. The import copies each title into
-  Tabulo, where everyone who can see the organization reads it, so the page shows the preview
-  and says so before the member imports.
-- A requested repository that does not exist, that the user cannot read, or that moved to
-  another organization answers 400 `repos_unavailable`, naming it as the member sent it: a
-  retry cannot change that, and a moved repository's short references would name issues of the
-  wrong organization. Every answer of a requested repository must name the organization: the
-  repository, each page of its listings, and its read after the detector (below). The 400 comes
-  before any 503 of the same import, by the answers the import holds: a listing whose later page
-  fails drops its earlier pages, so a move that only they showed answers 503, and the next run
-  400. Nothing is written.
-- Each epic it finds, open or closed within `BOARD_DONE_DAYS`, becomes an epic with the issue's
-  title, state, and closing time, describing that issue. An epic that already describes the
-  issue is kept, so the import can run again, for example over other repositories.
-- An epic takes the issue's title as the epic title rule takes it. Otherwise the title loses
-  its NUL characters, has each lone surrogate replaced by U+FFFD, is trimmed, and keeps its
-  first 255 characters, trimmed again; a title left empty becomes the issue's
-  `owner/repo#number`. The dry run shows the title the import stores.
-- Each child issue joins the epic. A child that several epics list joins the open one that was
-  updated last, and only that one. A child that already has an epic keeps it, and a child a
-  member removed from an imported epic joins it again when the import runs again. A child in
-  another organization's repository, whether the epic names it there, its repository moved
-  there, or it names the epic from there, joins the importing organization's plan by its
-  repository's id; the importing organization's boards do not show it. Pull requests leave
-  their epics, and children the user cannot read are skipped as unavailable. A new plan goes to
-  the end of the backlog.
-- The detector looks up at most 200 children that no listing or timeline holds, such as issues
-  closed before `BOARD_DONE_DAYS`. The import looks up the rest itself, from the pages left of
-  the request's 800, and skips the children no page is left for as unread. A reference no issue
-  can have, such as `#12345678901`, is unavailable. The import spends no lookup or page on it,
-  though among the detector's 200 the detector still looks it up once.
-- It names each epic and child by the repository Forgejo answered it with, so a child named by
-  its repository's old name joins the issue it names now. Every repository path it reads by,
-  ignoring case, must name one repository in all its answers: each requested repository's
-  listings, each epic's timeline and its referrers, and each child it looks up. A timeline does
-  not say which repository answered it, so the import reads each epic's repository once more
-  after the detector, outside the 800 pages, as each repository's own read is. When a path
-  names two repositories, a name passed to another repository while the import read, and it
-  writes nothing and answers 503 `import_incomplete`. A name that leaves its repository and
-  returns to it between two of those reads looks to the import like a name that never moved,
-  since Forgejo reads a timeline only by name. The import then takes the other repository's
-  timeline for the epic's. It answers 503 `import_incomplete` too when a read fails, or a
-  listing or timeline is cut short.
-- It writes nothing when the new open epics would pass 100, and adds children to an epic, in
-  the order above, only until it holds 200.
-- The answer is `{ epics, issues, skipped }`: the epics and issues it added, and the children it
-  skipped as `{ pulls, unavailable, unread, claimed, full }`. `claimed` counts children another
-  epic holds, and `full` children that hold no epic because the epic they join holds 200. A
-  child counts once for each epic that lists it and does not hold it.
-
-The detector reads an epic's children as follows.
-
-- **Children.** An epic's children are its listed children in body order, then its linked
-  children from oldest to newest, with the key breaking ties. An issue that is both keeps its
-  listed place. Each issue counts once, and an epic has at most 200 children. Listed children
-  fill the cap first.
-- **Listed children.** `parseEpicChildren` in `src/worker/epic-links.ts` parses the body as
-  CommonMark with the reference parser, as Forgejo renders it, to find its list items: bullet
-  (`-`, `*`, `+`) and ordered (`1.`, `1)`) items at any nesting depth, in block quotes too. Code
-  blocks, HTML blocks, and HTML comments hold no list items, so they add no children. An item
-  lists a child when the source text of its first line, after the list marker and an optional
-  checkbox, starts with a reference. A checkbox is `[ ]`, `[x]`, or `[X]` and a space or tab,
-  read from the source as Forgejo's task list extension reads it. An escaped (`\[ ]`) or
-  emphasized (`**[ ]**`) checkbox is plain text, so its item lists nothing, and a link definition
-  named `x` does not change `[x]`. Every list counts, whatever heading it is under, except that
-  the issue a `Parent` heading or a `Parent:` line names is the epic's own parent, not its child,
-  so a sub-epic that lists its parent does not count it; that issue is left out before the cap.
-  `part of` does not count there, because an epic's own description uses it for other things.
-  Write related or blocking issues as sentences, not as list items that start with the
-  reference.
-- **References.** The first word after the list marker and checkbox, in the same source text,
-  is `#12`, `repo#12`, `owner/repo#12`, or an issue or pull request URL on `FORGEJO_URL`, bare or
-  as an autolink. It may be wrapped in `(`, `<`, `[`, `*`, or `_` and followed by punctuation,
-  so `#12: Login`, `(#12)`, `**#12**`, and `<https://…/issues/12>` count. When that text starts
-  with an inline link `[text](destination)`, as CommonMark reads it, the first word of its text
-  is tried first and the destination URL second, so `[#12](…)` and
-  `[Fix login](https://…/issues/12)` count. The destination must be an absolute `http` or
-  `https` URL, and a reference-style link counts only by its text. A word in a code span or
-  after an inline HTML comment is not a reference. Only the first reference of an item counts.
-  A bare number refers to the epic's repository, a repo-only reference to its organization. The
-  parser preserves body order, deduplicates case-insensitively, and caps each epic at 200
-  children. Forgejo dependencies do not create epic links.
-- **Linked children.** `parseEpicParents` in `src/worker/epic-links.ts` returns the issues that
-  an issue's description names as its parent. It parses the description as CommonMark and reads
-  the inline text of paragraphs and headings outside block quotes. Code spans, code blocks, HTML,
-  and block quotes name no parent. Case is ignored. A description names a parent in three ways.
-  - `part of`, with an optional colon, and a reference, where `part` opens a line, follows a word
-    that ends in `.`, `!`, `?`, or `:`, or follows the word `is`. `(part of #12)` and
-    `**Part of:** #12` count. `Part of #1813, which delivers #1083.` names only #1813.
-    `not part of #12`, `no longer part of #12`, `counterpart of #12`, and `part of a whole` name
-    none.
-  - A line that starts with `Parent:` or `Epic:` and a reference. Emphasis does not matter, so
-    `**Parent:** #12` counts.
-  - A heading whose whole text is `Parent`, with an optional colon, followed by a paragraph that
-    starts with a reference, or by a list whose first item does. HTML blocks between them, such
-    as a template's comment, are skipped, and so is the item's checkbox, read from the source as
-    a listed child's is. An `Epic` heading does not count, because an epic's own description
-    lists its children under one.
-
-  A reference is a word as in **References**, or a link, which counts by the first word of its
-  text and then by an absolute `http` or `https` destination on `FORGEJO_URL`. An opening `(`,
-  `<`, `[`, `*`, or `_` that CommonMark parses apart from a link, as in `(<https://…/issues/12>)`,
-  is skipped. A bare number refers to the describing issue's own repository, a repo-only
-  reference to its organization. Forgejo records a reference only for `#12`, `owner/repo#12`, or
-  an issue URL, never for `repo#12`, so a linked child is found only when it names the epic one
-  of those ways: `#12` from the epic's own repository, `owner/repo#12` or the URL from any.
-  `Related to`, `Depends on`, `Blocked by`, `Follow-up to`, `Split from`, `Closes`, and
-  `parent issue #12` name no parent. The detector finds candidates in the epic's Forgejo
-  timeline. Each `issue_ref` event carries the issue whose description references the epic, as
-  it is when Tabulo reads it. That issue is a linked child when `parseEpicParents` of its current
-  description names the epic, so a reference later edited away does not count. Pull requests,
-  comments, and commits that reference the epic never make linked children. List a pull request
-  in the epic's description to include it. Forgejo leaves out references from repositories the
-  user cannot read.
-- **Reads.** The detector reads organization labels, each repository's metadata, its open issues,
-  its closed issues updated since the Done window, and each epic's timeline. Epic bodies and
-  timeline issues use their own Forgejo schemas; the board's decoder and payload are unchanged. On
-  the timeline, Forgejo's `X-Total-Count` counts only that page, and Forgejo drops
-  cross-repository references the user cannot read after it cuts the page. So Tabulo ignores the
-  header and reads a timeline, 50 events a page, at most four timelines at a time, until a page
-  comes back empty. A page whose 50 events are all references the user cannot read comes back
-  empty too, so 50 such references in a row can end that timeline's read early, and Tabulo does
-  not report it. Listed and timeline issues resolve children where possible, so a linked child
-  never needs a lookup. Missing listed children, including older closed issues and pull requests,
-  are read individually with at most four concurrent requests and 200 unique lookups per
-  request. Duplicate references across epics share that lookup. A 403 or 404 makes a child
-  unavailable, and the import looks up those beyond that cap (above). A timeline that fails for any
-  reason but an authentication failure leaves that epic's timeline unread, and a failed repository
-  its listing; either way the import answers 503 `import_incomplete`. Other child failures fail the
-  request, and an authentication failure ends it. The import writes no Forgejo data.
-- **Page budget.** The organization labels, repository listings, epic timelines, and child lookups
-  of one request share the 800-page budget that Insights uses, in that order. As on Insights, a
-  retry after a token refresh reads only the pages the first attempt left, and it reads the labels
-  again first. The columns depend on every label, so when the labels do not fit in the pages left,
-  the request fails with HTTP 503 and
-  `{ error: "Too many Forgejo pages for one request; choose fewer repositories", code:
-  "page_budget_exhausted" }`. A repository
-  takes an equal share of the pages left when it starts and gives back what it does not use. Then
-  one page is set aside for each listed child reference that the listings did not resolve, up to
-  200, so the lookups keep the pages they had before timelines were read. The timelines take one
-  page each from the rest as they read it, until their empty page, their 20th page (1,000 events),
-  or until no pages are left. The set-aside pages then go back, and each child lookup takes one
-  page when it starts. A listing that runs out of pages, and an epic whose timeline Tabulo did not
-  read to its empty page, because the pages ran out, it reached 20 pages, or the timeline failed,
-  make the import answer 503 `import_incomplete`. The import looks up the listed child references
-  the detector did not (above). With at most 20 repositories read on each of two attempts and one
-  token refresh, the detector makes at most 842 Forgejo requests; the import's membership check
-  and its reads after the detector come on top.
 
 ### Search
 
@@ -1683,7 +1523,6 @@ the Epics page, the list also shows the preview's keys.
 | `BOARD_STATUS_SCOPE` | var | Prefix of the status labels, ending in `/`. Default `Status/`. |
 | `BOARD_COLUMNS` | var | Optional column order of a default board that no member has changed: full status label names and the reserved words `Todo` and `Done`, comma-separated. Unlisted status labels come before Done in name order. A missing Todo goes first and a missing Done goes last. |
 | `BOARD_DONE_DAYS` | var | Days a closed issue stays in Done, 1 to 365. Default 14. |
-| `EPIC_LABEL` | var | Full label name that marks an epic. Default `Type/Epic`. |
 
 ## Milestones
 

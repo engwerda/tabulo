@@ -7,3 +7,4 @@ dist/
 wrangler.deploy.jsonc
 worker-configuration.d.ts
 *.tsbuildinfo
+sql/plans/*.tmp

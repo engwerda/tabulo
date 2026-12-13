@@ -6,16 +6,7 @@ import { epicPreviewMiss, findEpicPreview } from "../src/client/epics/epics-view
 import { type EpicResult, Epics } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeForgejoFixtures, type FakeOrg } from "./fake-forgejo.ts"
-import {
-  acme,
-  boardIssue,
-  boardRepo,
-  epicLabel,
-  grace,
-  inProgress,
-  outsider,
-  review,
-} from "./fixtures.ts"
+import { acme, boardIssue, boardRepo, grace, inProgress, outsider, review } from "./fixtures.ts"
 import { postJson, signIn, tabulo } from "./harness.ts"
 import { clearPlanTables, PLAN_REPO_IDS, planOrg } from "./plan-session.ts"
 
@@ -120,6 +111,27 @@ const fillEpic = (repoId: number, epic: number, numbers: ReadonlyArray<number>) 
       ).bind(repoId, numbers[index], rank, epic),
     ),
   )
+
+/**
+ * An open epic that describes acme's `repo#number`, as the import of labeled epics added them,
+ * straight in D1: no route adds an epic that describes an issue.
+ */
+const importedEpic = async (
+  title: string,
+  repo: string,
+  number: number,
+  time: ReturnType<typeof createFakeClock>,
+) => {
+  const row = await env.DB.prepare(
+    `INSERT INTO epics (org, title, state, issue_repo_id, issue_number, version, updated_at,
+       updated_by)
+     VALUES ('acme', ?1, 'open', ?2, ?3, 1, ?4, 'ada') RETURNING id`,
+  )
+    .bind(title, PLAN_REPO_IDS[repo], number, time.clock.currentTimeMillisUnsafe())
+    .first<{ readonly id: number }>()
+  if (row === null) throw new Error(`no epic ${title}`)
+  return row.id
+}
 
 /** An issue of `repo` closed 60 days before the fake clock's start, outside every listing. */
 const closedLongAgo = (repo: string, number: number) =>
@@ -595,21 +607,9 @@ describe("GET /api/epics?org=", () => {
   })
 
   it("shows an imported epic's title, and its issue as unavailable to a user who cannot read it", async () => {
-    const org = planOrg()
-    const secret = org.repos.find(({ name }) => name === "secret")
-    const epicIssue = secret?.issues[0]
-    if (epicIssue !== undefined) {
-      epicIssue.labels = [epicLabel]
-      epicIssue.body = "- acme/api#1"
-    }
-    const { post, cookies, estimate, readEpics } = await setup({ orgs: [org, globex()] })
+    const { time, cookies, addTo, estimate, readEpics } = await setup()
     await estimate("secret", 4, 13)
-    const imported = await post("/api/epics/import", {
-      org: "acme",
-      repos: ["secret"],
-      dryRun: false,
-    })
-    expect(imported.status).toBe(200)
+    await addTo(await importedEpic("Acquisition plans", "secret", 4, time), "api", 1)
 
     const { data, text } = await readEpics(cookies.grace)
 
@@ -630,16 +630,7 @@ describe("GET /api/epics?org=", () => {
   })
 
   it("answers the estimate and epic of the issue that describes an epic, after its epic leaves the list", async () => {
-    const org = planOrg()
-    const web = org.repos.find(({ name }) => name === "web")
-    const describing = web?.issues[0]
-    if (describing !== undefined) {
-      describing.labels = [epicLabel]
-      describing.body = "- acme/api#1"
-    }
-    const { time, post, addEpic, addTo, estimate, readEpics } = await setup({
-      orgs: [org, globex()],
-    })
+    const { time, post, addEpic, addTo, estimate, readEpics } = await setup()
     const old = await addEpic("Old")
     await addTo(old.id, "web", 9)
     await estimate("web", 9, 8)
@@ -652,8 +643,7 @@ describe("GET /api/epics?org=", () => {
     })
     expect(closed.status).toBe(200)
     time.advance(16 * DAY)
-    const imported = await post("/api/epics/import", { org: "acme", repos: ["web"], dryRun: false })
-    expect(imported.status).toBe(200)
+    await addTo(await importedEpic("Dark mode toggle", "web", 9, time), "api", 1)
 
     const { data } = await readEpics()
 

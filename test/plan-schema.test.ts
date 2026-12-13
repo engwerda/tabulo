@@ -2,8 +2,8 @@ import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 
 // The constraints of migrations/0005_plans.sql and 0006_list_changes.sql on D1 itself.
-// docs/planning/sql/checks.sql proves them in sqlite3; the statements below are the ones it expects
-// to fail.
+// sql/plans/checks.sql proves them in sqlite3; the statements below are the ones it expects to
+// fail.
 
 const snapshot = async () =>
   Promise.all(

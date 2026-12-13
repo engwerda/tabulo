@@ -904,6 +904,46 @@ describe("the board's sprint bar", () => {
     expect(barOf(client)).toMatchObject({ complete: true, empty: true })
   })
 
+  it("counts points once a card has some, and says how many cards have no estimate, on the board or among the cards that loaded", async () => {
+    const { post, forgejo, call, cookies } = await session()
+    const planned = await addSprint(post, { startsOn: "2026-11-02", endsOn: "2026-11-15" })
+    await placeIn(post, "api", 1, planned.id)
+    await placeIn(post, "api", 2, planned.id)
+    await placeIn(post, "web", 9, planned.id)
+    await start(post, planned)
+    const estimate = async (repo: string, number: number, points: number) => {
+      const body = { org: "acme", repo, number, repoId: PLAN_REPO_IDS[repo], points }
+      expect((await post("/api/plan/points", body)).status).toBe(200)
+    }
+    const client = orgClient(call, cookies.ada)
+    // No card has points, so the bar counts issues and leaves none out.
+    await client.readBoard("default")
+    expect(barOf(client)).toMatchObject({ share: 0, progress: "0 of 3 issues done on this board" })
+
+    await estimate("api", 1, 3)
+    await estimate("web", 9, 5)
+    closeAt(forgejo, "api", 1, "2026-11-06T10:00:00Z")
+    await client.readBoard("default")
+    expect(barOf(client)).toEqual({
+      share: 3 / 8,
+      progress: "3 of 8 points done on this board, 1 issue not estimated",
+      complete: true,
+      empty: false,
+    })
+
+    forgejo.repo("acme", "web").failIssueListing = true
+    await client.readBoard("default")
+    expect(barOf(client)).toMatchObject({
+      share: 1,
+      progress: "3 of 3 points done among the cards that loaded, 1 issue not estimated",
+    })
+
+    forgejo.repo("acme", "web").failIssueListing = false
+    await estimate("api", 2, 2)
+    await client.readBoard("default")
+    expect(barOf(client)).toMatchObject({ progress: "3 of 10 points done on this board" })
+  })
+
   it("counts the sprint's cards that loaded while a repository failed, and says so", async () => {
     const { post, forgejo, call, cookies } = await session()
     const planned = await addSprint(post, { startsOn: "2026-11-02", endsOn: "2026-11-15" })

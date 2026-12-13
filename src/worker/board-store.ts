@@ -72,7 +72,7 @@ export class BoardStore extends Context.Service<
 >()("tabulo/BoardStore") {}
 
 /**
- * docs/planning/sql/statements/board-delete.sql, which test/plan-sql.test.ts holds this copy to:
+ * sql/plans/statements/board-delete.sql, which test/plan-sql.test.ts holds this copy to:
  * the board is deleted only at the version its writer read and while no planned or active sprint
  * belongs to it. Guards may read another store's table; only PlanStore writes sprints.
  */

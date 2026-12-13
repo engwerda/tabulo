@@ -40,7 +40,6 @@ import {
   visibleEpics,
   withEpicOpen,
 } from "./epics-view.ts"
-import { ImportEpicsDialog } from "./ImportEpicsDialog.tsx"
 import { useEpicWrites } from "./use-epic-writes.tsx"
 
 // The panel and its HTML sanitizer load when a preview first opens, not with the page.
@@ -126,17 +125,15 @@ const ChoiceMenu = <T extends string>({
   </Popover>
 )
 
-/** What an epic is, and how a member starts one or brings in the ones labeled in Forgejo. */
+/** What an epic is, and how a member starts one. */
 const NoEpics = ({
   orgName,
   member,
   onAdd,
-  onImport,
 }: {
   orgName: string
   member: boolean
   onAdd: () => void
-  onImport: () => void
 }) => (
   <section aria-labelledby="no-epics" className={`${cardClass} max-w-2xl p-4 sm:p-5`}>
     <div className="flex items-start gap-3.5">
@@ -152,19 +149,11 @@ const NoEpics = ({
           organization, and shows how far along they are. Add an issue to an epic from its preview
           on a board or the Plan page.
         </p>
-        <p className="mt-2 text-sm text-pretty text-zinc-600 dark:text-zinc-400">
-          Epics you track as labeled issues in Forgejo come in with Import from labels.
-        </p>
         {member ? (
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" onClick={onAdd} className={buttonClass.primary}>
-              <PlusIcon className="size-3.5" />
-              New epic
-            </button>
-            <button type="button" onClick={onImport} className={buttonClass.secondary}>
-              Import from labels
-            </button>
-          </div>
+          <button type="button" onClick={onAdd} className={`${buttonClass.primary} mt-4`}>
+            <PlusIcon className="size-3.5" />
+            New epic
+          </button>
         ) : (
           <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
             Members of {orgName} add epics.
@@ -255,7 +244,6 @@ export const EpicsPage = ({ org }: { org: string }) => {
   const notice = epics.data === undefined ? "" : incompleteNotice(epics.data.incomplete)
   const sort = SORTS.find(({ value }) => value === filters.sort) ?? UPDATED
   const add = () => writes.setDialog({ _tag: "Add", draft: "" })
-  const startImport = () => writes.setDialog({ _tag: "Import" })
   // A rename or deletion keeps the epic as the member saw it when they opened its dialog.
   const actions = member
     ? {
@@ -291,15 +279,10 @@ export const EpicsPage = ({ org }: { org: string }) => {
           actions={
             member &&
             all.length > 0 && (
-              <>
-                <button type="button" onClick={startImport} className={buttonClass.secondary}>
-                  Import from labels
-                </button>
-                <button type="button" onClick={add} className={buttonClass.primary}>
-                  <PlusIcon className="size-3.5" />
-                  New epic
-                </button>
-              </>
+              <button type="button" onClick={add} className={buttonClass.primary}>
+                <PlusIcon className="size-3.5" />
+                New epic
+              </button>
             )
           }
         />
@@ -340,7 +323,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
             <LoadingEpics />
           )
         ) : all.length === 0 ? (
-          <NoEpics orgName={orgName} member={member} onAdd={add} onImport={startImport} />
+          <NoEpics orgName={orgName} member={member} onAdd={add} />
         ) : (
           <>
             <dl
@@ -494,9 +477,6 @@ export const EpicsPage = ({ org }: { org: string }) => {
           }}
           onClose={closeDialog}
         />
-      )}
-      {dialog?._tag === "Import" && (
-        <ImportEpicsDialog org={org} orgName={orgName} onClose={() => closeDialog()} />
       )}
     </main>
   )

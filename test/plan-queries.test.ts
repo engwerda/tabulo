@@ -13,7 +13,7 @@ import {
 } from "../src/worker/plan-store.ts"
 
 // Every plan read seeks a key or an index and reads only rows for the issues it is given, so D1's
-// rows read stay bounded by what is on screen (docs/planning/design.md, section 3.6).
+// rows read stay bounded by what is on screen.
 
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM issue_plans").run()
@@ -96,7 +96,6 @@ const WRITES_A_PARENT = new Set([
   "board-delete-sprints",
   "epic-create",
   "epic-delete-2",
-  "epic-import-1",
 ])
 
 /**

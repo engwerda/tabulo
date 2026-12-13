@@ -303,6 +303,27 @@ describe("POST /api/epics", () => {
   })
 })
 
+describe("POST /api/epics/import", () => {
+  it("answers 404, reads nothing of Forgejo, and adds nothing", async () => {
+    const { forgejo, post } = await epics()
+    forgejo.requests.length = 0
+
+    const response = await post("/api/epics/import", {
+      org: "acme",
+      repos: ["api", "web"],
+      dryRun: false,
+    })
+
+    expect(response.status).toBe(404)
+    expect(await response.json()).toEqual({
+      error:
+        "Tabulo does not answer this request; if this page was open across an update, reload it",
+    })
+    expect(forgejo.requests).toEqual([])
+    expect(await everyRow()).toEqual([[], [], []])
+  })
+})
+
 describe("an epic's title", () => {
   // Cutting the string splits its last character, which leaves a lone surrogate.
   const splitPair = `${"A".repeat(254)}🚀`.slice(0, 255)

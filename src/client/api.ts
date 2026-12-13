@@ -22,9 +22,6 @@ import {
   type DeleteEpicRequest,
   EpicResult,
   Epics,
-  ImportEpicsPreview,
-  type ImportEpicsRequest,
-  ImportEpicsResult,
   type InsightDays,
   Insights,
   Instance,
@@ -96,8 +93,6 @@ const decodeSavedBoardResult = Schema.decodeUnknownPromise(SavedBoardResult)
 const decodeEpics = Schema.decodeUnknownPromise(Epics)
 const decodeOpenEpics = Schema.decodeUnknownPromise(OpenEpics)
 const decodeEpicResult = Schema.decodeUnknownPromise(EpicResult)
-const decodeImportPreview = Schema.decodeUnknownPromise(ImportEpicsPreview)
-const decodeImportResult = Schema.decodeUnknownPromise(ImportEpicsResult)
 const decodeMoveCardResult = Schema.decodeUnknownPromise(MoveCardResult)
 const decodeCreateCardResult = Schema.decodeUnknownPromise(CreateCardResult)
 const decodeCardUpdateResult = Schema.decodeUnknownPromise(CardUpdateResult)
@@ -319,18 +314,6 @@ export const deleteEpic = async (request: DeleteEpicRequest): Promise<void> => {
 /** Adds an issue to an epic, or takes it out of its epic with `epic: null`. */
 export const setEpic = async (request: SetEpicRequest): Promise<PlanResult> =>
   decodePlanResult(await postJson("/api/plan/epic", request))
-
-/** What a dry run of an import would add, without writing. */
-export const previewEpicImport = async (
-  request: Omit<ImportEpicsRequest, "dryRun">,
-): Promise<ImportEpicsPreview> =>
-  decodeImportPreview(await postJson("/api/epics/import", { ...request, dryRun: true }))
-
-/** Imports the parsed epics of the repositories the request names. */
-export const importEpics = async (
-  request: Omit<ImportEpicsRequest, "dryRun">,
-): Promise<ImportEpicsResult> =>
-  decodeImportResult(await postJson("/api/epics/import", { ...request, dryRun: false }))
 
 const decodeSearchResults = Schema.decodeUnknownPromise(SearchResults)
 const decodeInstance = Schema.decodeUnknownPromise(Instance)

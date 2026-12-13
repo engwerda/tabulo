@@ -33,7 +33,6 @@ import {
   visibleEpics,
   withEpicOpen,
 } from "../src/client/epics/epics-view.ts"
-import { importFailure, importResultText, previewText } from "../src/client/epics/import-view.ts"
 import { issueRef } from "../src/client/issue/preview.ts"
 import { epicFailedNotice } from "../src/client/plan/epic-notices.ts"
 import type { Epic, EpicIssue, EpicLink, Epics } from "../src/shared/api.ts"
@@ -599,123 +598,8 @@ describe("epic record writes", () => {
     expect(ending([saved, failed, closed])).toBe(again)
     // A dialog the member dismissed closes, and a failed write leaves another open dialog as it is.
     expect(ending([{ _tag: "Closed", saved: false }])).toBeNull()
-    expect(nextDialog({ _tag: "Import" }, failed)).toEqual({ _tag: "Import" })
-  })
-})
-
-describe("import from labels", () => {
-  const COPIES =
-    "The import reads these repositories again when it runs and copies the title of each new epic it adds, those of private repositories included, where everyone who can see the organization can read them. An epic it imported before keeps its title."
-
-  it("lists what the dry run would import, marks private titles, and says what it skips unread", () => {
-    expect(
-      previewText({
-        preview: [
-          { title: "Search", private: false },
-          { title: "Payroll", private: true },
-        ],
-        unread: 3,
-      }),
-    ).toMatchObject({
-      title: "2 epics to import",
-      privacyNote: `The title marked private comes from a private repository. ${COPIES}`,
-      unreadNote:
-        "Tabulo has no Forgejo requests left to look up 3 children, so the import skips them unread. Import fewer repositories at a time to read them.",
-    })
-    expect(
-      previewText({
-        preview: [
-          { title: "Payroll", private: true },
-          { title: "Billing", private: true },
-        ],
-        unread: 1,
-      }),
-    ).toMatchObject({
-      title: "2 epics to import",
-      privacyNote: `The 2 titles marked private come from private repositories. ${COPIES}`,
-      unreadNote:
-        "Tabulo has no Forgejo requests left to look up 1 child, so the import skips it unread. Import fewer repositories at a time to read it.",
-    })
-  })
-
-  it("offers the import with no new titles, which adds back children removed since", () => {
-    const text = previewText({ preview: [], unread: 0 })
-    expect(text).toMatchObject({ title: "No new epic titles", action: "Import" })
-    expect(text.about).toBe(
-      "Tabulo found no epic in these repositories that it has not imported. Importing again adds back children removed from imported epics, and adds children listed since.",
-    )
-    expect(
-      previewText({ preview: [{ title: "Search", private: false }], unread: 0 }),
-    ).toMatchObject({
-      title: "1 epic to import",
-      action: "Import 1 epic",
-      about: "The import adds these epics, with their children.",
-    })
-  })
-
-  it("says on every dry run that the import copies the title of each new epic it adds, private ones too", () => {
-    // A title labeled after the check, in a private repository, is copied all the same; one
-    // imported before stays.
-    for (const preview of [
-      { preview: [], unread: 0 },
-      { preview: [{ title: "Search", private: false }], unread: 0 },
-    ]) {
-      expect(previewText(preview).privacyNote).toBe(COPIES)
-    }
-  })
-
-  it("words the result for people, and says what a rerun added and skipped", () => {
-    const skipped = { pulls: 2, unavailable: 1, unread: 0, claimed: 3, full: 0 }
-    expect(importResultText({ epics: 3, issues: 41, skipped })).toEqual({
-      title: "Added 3 epics and 41 issues.",
-      detail:
-        "Skipped 2 pull requests, 1 reference to no issue you can read, and 3 issues already in another epic.",
-    })
-    expect(
-      importResultText({
-        epics: 0,
-        issues: 0,
-        skipped: { pulls: 0, unavailable: 0, unread: 0, claimed: 0, full: 0 },
-      }),
-    ).toEqual({
-      title: "Nothing added",
-      detail: "The import found no new epic and no child to add.",
-    })
-    expect(importResultText({ epics: 0, issues: 0, skipped })).toEqual({
-      title: "Nothing added",
-      detail:
-        "Skipped 2 pull requests, 1 reference to no issue you can read, and 3 issues already in another epic.",
-    })
-    expect(
-      importResultText({
-        epics: 0,
-        issues: 1,
-        skipped: { pulls: 0, unavailable: 0, unread: 0, claimed: 0, full: 0 },
-      }),
-    ).toEqual({ title: "Added 1 issue.", detail: "" })
-  })
-
-  it("takes a failed check as a failure, and an import whose answer may follow a save as unknown", () => {
-    const unconfirmed = {
-      title: "Could not confirm the import",
-      detail:
-        "Tabulo could not tell whether the import was saved. The Epics page reads itself again; look there, then check these repositories again before you import.",
-      unconfirmed: true,
-    }
-    const incomplete = new RequestFailed("Tabulo imported nothing", 503, "import_incomplete")
-    expect(importFailure("import", incomplete)).toEqual(unconfirmed)
-    expect(importFailure("import", new RequestFailed("Bad gateway", 502, undefined))).toEqual(
-      unconfirmed,
-    )
-    expect(importFailure("import", new TypeError("Failed to fetch"))).toEqual(unconfirmed)
-    expect(
-      importFailure("import", new RequestFailed("web is gone", 400, "repos_unavailable")),
-    ).toEqual({ title: "Nothing was imported", detail: "web is gone", unconfirmed: false })
-    expect(importFailure("check", incomplete)).toEqual({
-      title: "Could not check these repositories",
-      detail: "Tabulo imported nothing",
-      unconfirmed: false,
-    })
+    const adding: EpicDialogState = { _tag: "Add", draft: "Billing" }
+    expect(nextDialog(adding, failed)).toBe(adding)
   })
 })
 

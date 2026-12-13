@@ -13,8 +13,11 @@ the same license.
    npm run lint
    npm run typecheck
    npm test
+   npm run check:sql
    npm run build
    ```
+
+   `npm run check:sql` needs the `sqlite3` command-line shell.
 
 ## Conventions
 
