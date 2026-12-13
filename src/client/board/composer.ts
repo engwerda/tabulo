@@ -2,7 +2,7 @@ import type { CreateCardResult, Sprint } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
-import type { ShownBoard } from "./board-view.ts"
+import type { CreatableRepo, ShownBoard } from "./board-view.ts"
 import { columnDraftKey, drafts, titleDraftKey } from "./drafts.ts"
 import type { CreateWrite } from "./writes.ts"
 
@@ -112,9 +112,18 @@ export const discardTitle = (at: ComposerAt) => {
 
 /**
  * What a failed new issue's Edit asks its board for: the composer it was made in, with the
- * repository it went to, which the draft keeps whatever the member chose in another composer.
+ * repository it went to by name and id, which the draft keeps whatever the member chose in another
+ * composer.
  */
-export type ComposerRequest = ComposerAt & { readonly repo: string }
+export type ComposerRequest = ComposerAt & { readonly repo: CreatableRepo }
+
+/** The composer a failed new issue's Edit asks for in `org`: where `write` was made, and its repository. */
+export const composerOf = (org: string, write: CreateWrite): ComposerRequest => ({
+  org,
+  board: write.board,
+  column: write.column,
+  repo: { name: write.repo, repoId: write.repoId },
+})
 
 const requestsChanged = signal()
 let request: ComposerRequest | null = null
@@ -167,12 +176,13 @@ export const takeComposerRequest = (
 
 /**
  * What an Edit does on the page that shows the board it asked for, as the page shows `board`: it
- * opens the composer of the new issue's column with the repository the new issue went to, which
- * the composer asks the member to replace once the board no longer takes it (`composerRepo`); or
- * it says why it cannot open there.
+ * opens the composer of the new issue's column with the repository the new issue went to, by name
+ * and id, which the composer asks the member to replace once the board no longer takes it or the
+ * listing has another repository under its name (`composerRepo`); or it says why it cannot open
+ * there.
  */
 export type EditOnBoard =
-  | { readonly _tag: "Open"; readonly column: string; readonly repo: string }
+  | { readonly _tag: "Open"; readonly column: string; readonly repo: CreatableRepo }
   | { readonly _tag: "ColumnHidden"; readonly title: string }
   | { readonly _tag: "TakesNoIssues" }
   | { readonly _tag: "FilteredOut"; readonly title: string }
@@ -194,12 +204,29 @@ const local = browserStorage("localStorage")
 const repoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase()}`
 
 /**
- * The repository the member last sent a new issue to or chose in a composer of `org`, which the
- * composers offer first. Remembering it is a convenience: storage can be missing or refuse writes.
+ * The repository the member last chose in a composer of `org`, by name and id, which the composers
+ * offer first while the listing has the two together (`composerRepo`). Remembering it is a
+ * convenience: storage can be missing or refuse writes, and a name kept without its id, as before
+ * the id was kept, is no repository remembered.
  */
 export const rememberedComposerRepo = {
-  read: (org: string) => local.read(repoKey(org)),
-  write: (org: string, repo: string) => local.write(repoKey(org), repo),
+  read: (org: string): CreatableRepo | null => {
+    try {
+      const kept: unknown = JSON.parse(local.read(repoKey(org)) ?? "null")
+      return typeof kept === "object" &&
+        kept !== null &&
+        "name" in kept &&
+        typeof kept.name === "string" &&
+        "repoId" in kept &&
+        typeof kept.repoId === "number"
+        ? { name: kept.name, repoId: kept.repoId }
+        : null
+    } catch {
+      return null
+    }
+  },
+  write: (org: string, { name, repoId }: CreatableRepo) =>
+    local.write(repoKey(org), JSON.stringify({ name, repoId })),
 }
 
 /**

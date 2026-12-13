@@ -173,8 +173,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   go to the top, and Undo of a card without a plan to the bottom. `creatableRepos` decides the
   repositories the composer offers, each with the id the organization's listing names it by, which
   a new issue sends (`CreateWrite.repoId`); `composerRepo` decides where a new
-  issue goes: the repository the member chose on the page while the board takes it, and none once it
-  leaves, so the composer asks. `withCards` alone places cards on a board, for answers, projected
+  issue goes, by name and id together (`CreatableRepo`): the repository the member chose on the page
+  or the composer showed when it opened, while the board takes it, and none once it leaves or the
+  listing names it under another id or its id under another name, so the composer asks; a
+  remembered one alike. A new issue sends the id the composer holds, never one looked up by name.
+  `withCards` alone places cards on a board, for answers, projected
   writes, and an issue's newest read alike: in its column on a board that shows the column and reads
   its repository (`showsCard`), and off any other. `heldBoard` and `nextHold` keep the layout and
   active sprint still while the member uses the board (`VisibleOn`: each board by its own sprint),
@@ -333,12 +336,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
   the titles typed, by board and column (`composerTitles`, `columnDraftKey`), the notices of new
   issues that failed (`createFailedNotice`, `keepCreateFailure`), and Edit, which reopens a failed
-  new issue's composer, on its board and column, with its title and repository (`ComposerRequest`,
-  `askComposer`, `takeComposerRequest`, `editOnBoard`), or says why it cannot
-  (`afterCreateFailure`). The composer then asks for a repository when the board no longer takes
-  that one, whatever another composer remembers. `useComposer` in
-  `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open column, the chosen
-  and remembered repository, and the create mutation.
+  new issue's composer, on its board and column, with its title and repository by name and id
+  (`ComposerRequest`, `composerOf`, `askComposer`, `takeComposerRequest`, `editOnBoard`), or says why
+  it cannot (`afterCreateFailure`). The composer then asks for a repository when the board no longer
+  takes that one, or another has its name, whatever another composer remembers. The remembered
+  repository keeps its name and id (`rememberedComposerRepo`); a name kept without an id is none.
+  `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
+  column, the chosen, opened, and remembered repository, and the create mutation.
 - `src/client/board/page-parts.tsx` holds what the board and Plan page share around them: notices,
   empty and missing states, the options menu, `useNow`, and `useOnline`. `BoardSwitcher` takes the
   view its links open, so switching boards stays on the page.

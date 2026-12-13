@@ -128,6 +128,7 @@ import {
   Epics,
   MoveCardResult,
   OpenEpics,
+  OrgRepo,
   Plan,
   PlanResult,
   type SavedBoard,
@@ -292,6 +293,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     queryClient.setQueryData(epicsQueryKey(org), read, { updatedAt: clock++ })
     return read
   }
+  /** The organization's repository listing, which the board's composer offers repositories by. */
+  const readRepos = () => get(`/api/orgs/${encodeURIComponent(org)}/repos`, Schema.Array(OrgRepo))
   const readHistory = async (board: string) => {
     const read = await fetchHistory(org, board)
     queryClient.setQueryData(historyQueryKey(org, board), read, { updatedAt: clock++ })
@@ -1067,6 +1070,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     readPlan,
     readHistory,
     readEpics,
+    readRepos,
     fetchBoard: (board: string) => fetchBoard(org, board),
     fetchPlan: (board: string) => fetchPlan(org, board),
     open,

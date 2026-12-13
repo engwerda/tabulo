@@ -5,6 +5,7 @@ import {
   type AfterCreateFailure,
   afterCreateFailure,
   askComposer,
+  composerOf,
   composerTitles,
   createdAsMade,
   createdDetail,
@@ -13,11 +14,13 @@ import {
   dismissCreateFailure,
   editOnBoard,
   keepCreateFailure,
+  rememberedComposerRepo,
   type SprintsNow,
   showingBoard,
   takeComposerRequest,
 } from "../src/client/board/composer.ts"
 import { madeCreate } from "../src/client/board/writes.ts"
+import type { KeyValueStorage } from "../src/client/stored-data.ts"
 import type { Board, BoardColumn, OrgRepo } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
 
@@ -59,6 +62,24 @@ const boardShowing = (
   sprintLimit: "2026-08-09T09:00:00.000Z",
 })
 
+const API = { name: "api", repoId: testRepoId("api") }
+const WEB = { name: "web", repoId: testRepoId("web") }
+
+/** A page's storage that keeps `items`. */
+const storageOf = (items: Map<string, string>): KeyValueStorage => ({
+  get length() {
+    return items.size
+  },
+  key: (index: number) => [...items.keys()][index] ?? null,
+  getItem: (key: string) => items.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    items.set(key, value)
+  },
+  removeItem: (key: string) => {
+    items.delete(key)
+  },
+})
+
 const failedCreate = madeCreate(
   { org: "acme", board: "k3x9q2m7" },
   { repo: "web", repoId: testRepoId("web"), title: "Fix the login", column: "Status/Blocked" },
@@ -97,21 +118,8 @@ describe("a title typed before drafts named their board", () => {
     // Round 18: a tab open across the deploy kept the title under the organization and column, and
     // the composer showed none.
     const items = new Map([["tabulo.board.draft.acme.Status/Blocked", "Fix the login"]])
-    const storage = {
-      get length() {
-        return items.size
-      },
-      key: (index: number) => [...items.keys()][index] ?? null,
-      getItem: (key: string) => items.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        items.set(key, value)
-      },
-      removeItem: (key: string) => {
-        items.delete(key)
-      },
-    }
-    const global = globalThis as { sessionStorage?: typeof storage }
-    global.sessionStorage = storage
+    const global = globalThis as { sessionStorage?: KeyValueStorage }
+    global.sessionStorage = storageOf(items)
     try {
       const at = { org: "Acme", board: "q8w2e4r6", column: "Status/Blocked" }
 
@@ -124,6 +132,28 @@ describe("a title typed before drafts named their board", () => {
       })
     } finally {
       delete global.sessionStorage
+    }
+  })
+})
+
+describe("the repository the composers remember", () => {
+  it("is kept by its name and id, and a name kept without its id is none", () => {
+    const items = new Map<string, string>()
+    const global = globalThis as { localStorage?: KeyValueStorage }
+    global.localStorage = storageOf(items)
+    try {
+      expect(rememberedComposerRepo.read("acme")).toBeNull()
+      rememberedComposerRepo.write("Acme", WEB)
+      expect(rememberedComposerRepo.read("acme")).toEqual(WEB)
+
+      // Kept before the id was: the composer offers its first repository rather than one that may
+      // have taken the name since.
+      items.set("tabulo.board.new-issue-repo.acme", "web")
+      expect(rememberedComposerRepo.read("acme")).toBeNull()
+      items.set("tabulo.board.new-issue-repo.acme", JSON.stringify({ name: "web" }))
+      expect(rememberedComposerRepo.read("acme")).toBeNull()
+    } finally {
+      delete global.localStorage
     }
   })
 })
@@ -146,7 +176,7 @@ describe("Discard of a title", () => {
 
 describe("an Edit that asks for a composer", () => {
   it("opens it where a page shows the board, and otherwise waits for the board to show", () => {
-    const at = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: "web" }
+    const at = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: WEB }
 
     // On the Plan page or another board: the member goes to the board, which takes the request.
     expect(askComposer(at)).toBe(false)
@@ -166,7 +196,8 @@ describe("an Edit that asks for a composer", () => {
   it("restores the draft with the repository its new issue went to, or asks for one once it left", () => {
     // Round 17: the draft took the repository remembered from another board's composer, or the
     // only one left on the board, and Add created the issue where the member never sent it.
-    const asked = { org: "acme", board: "k3x9q2m7", column: "todo", repo: "web" }
+    const asked = composerOf("acme", { ...failedCreate, column: "todo" })
+    expect(asked).toEqual({ org: "acme", board: "k3x9q2m7", column: "todo", repo: WEB })
     const page = (repos: ReadonlyArray<string>) => ({
       board: boardShowing([TODO, BLOCKED, DONE], repos),
       canCreate: true,
@@ -174,13 +205,13 @@ describe("an Edit that asks for a composer", () => {
     })
 
     const opened = editOnBoard(asked, page(["api", "web"]))
-    expect(opened).toEqual({ _tag: "Open", column: "todo", repo: "web" })
+    expect(opened).toEqual({ _tag: "Open", column: "todo", repo: WEB })
     // The member chose api in another board's composer since, which the composers remember.
-    expect(composerRepo(["api", "web"], asked.repo, "api")).toBe("web")
+    expect(composerRepo([API, WEB], asked.repo, API)).toEqual(WEB)
 
     // A settings save took web off the board: the composer asks, and Add waits for a choice.
     expect(editOnBoard(asked, page(["api"]))).toEqual(opened)
-    expect(composerRepo(["api"], asked.repo, "web")).toBeUndefined()
+    expect(composerRepo([API], asked.repo, WEB)).toBeUndefined()
   })
 
   it("offers the board's repositories with the id the organization's listing names each by, and none it cannot name", () => {
@@ -213,7 +244,7 @@ describe("an Edit that asks for a composer", () => {
   })
 
   it("says why it cannot open the composer on the board as the page shows it", () => {
-    const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: "web" }
+    const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: WEB }
     const page = { board: boardShowing([TODO, BLOCKED, DONE]), canCreate: true, filteredOut: false }
 
     expect(editOnBoard(asked, { ...page, board: boardShowing([TODO, DONE]) })).toEqual({

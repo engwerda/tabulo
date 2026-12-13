@@ -843,18 +843,26 @@ export const creatableRepos = (
 }
 
 /**
- * The repository a new issue goes to, among `creatable`: the one the member chose on the page,
- * with the composer's select or by sending a new issue there, while the board takes it; with no
- * choice made, the one remembered from before, or else the first. Undefined once the chosen one
- * left the board, so the composer asks for one rather than pick another.
+ * The repository a new issue goes to, among `creatable`, by its name and id together: `held`, the
+ * one the member chose on the page or the composer showed them, while the board takes it; with
+ * none held, the one remembered from before, or else the first. Undefined once the held one left
+ * the board, or `creatable` names it under another id or its id under another name, as after a
+ * rename and another repository took the name, so the composer asks for one rather than pick
+ * another; so too for a remembered one.
  */
 export const composerRepo = (
-  creatable: ReadonlyArray<string>,
-  chosen: string | null,
-  remembered: string | null,
-): string | undefined => {
-  if (chosen !== null) return creatable.includes(chosen) ? chosen : undefined
-  return remembered !== null && creatable.includes(remembered) ? remembered : creatable[0]
+  creatable: ReadonlyArray<CreatableRepo>,
+  held: CreatableRepo | null,
+  remembered: CreatableRepo | null,
+): CreatableRepo | undefined => {
+  const offered = (repo: CreatableRepo) =>
+    creatable.find((each) => each.name === repo.name && each.repoId === repo.repoId)
+  if (held !== null) return offered(held)
+  if (remembered === null) return creatable[0]
+  const renamed = creatable.some(
+    (each) => each.name === remembered.name || each.repoId === remembered.repoId,
+  )
+  return offered(remembered) ?? (renamed ? undefined : creatable[0])
 }
 
 /**

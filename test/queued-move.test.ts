@@ -8,12 +8,15 @@ import {
   type CardMove,
   cardName,
   columnCards,
+  composerRepo,
+  creatableRepos,
   NO_HOLD,
   nextHold,
   panelCards,
   type ShownBoard,
   unloadedColumns,
 } from "../src/client/board/board-view.ts"
+import { composerOf, editOnBoard } from "../src/client/board/composer.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
 import {
   draftAfterCreate,
@@ -2863,5 +2866,48 @@ describe("a new issue made before another repository took its repository's name"
     ])
     expect(forgejo.repo("acme", "api").issues).toEqual([])
     expect(forgejo.repo("acme", "legacy").issues.map((each) => each.number)).toEqual([3])
+  })
+})
+
+describe("a new issue composed before another repository took its repository's name", () => {
+  it("asks for a repository again rather than send the one that took the name", async () => {
+    // Round 20: the composer held api by its name, so once the repository 14 took the name, Add
+    // sent 14's id, which both checks of the server took, and Forgejo created the issue there.
+    const { client, forgejo } = await session([
+      repo("api", API, [issue("api", 3)]),
+      repo("next", DOCS, []),
+    ])
+    const creatable = async () =>
+      creatableRepos(await client.readBoard("default"), await client.readRepos())
+    // The member chooses api and makes a new issue, which fails: api was renamed legacy, and the
+    // repository 14 took the name. Its Edit reopens the composer with api.
+    const chosen = (await creatable()).find((each) => each.name === "api") ?? null
+    expect(chosen).toEqual({ name: "api", repoId: API })
+    const write = client.create("default", {
+      repo: "api",
+      repoId: API,
+      title: "Made",
+      column: "todo",
+    })
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "next", "api")
+    expect(await client.step()).toMatchObject({ reason: { status: 409, code: "repo_replaced" } })
+    const asked = composerOf("acme", write)
+    expect(asked.repo).toEqual(chosen)
+
+    // The board and the listing read again name api under 14.
+    const now = await creatable()
+    expect(now).toEqual([{ name: "api", repoId: DOCS }])
+    const board = client.views().boards.get("default")
+    if (board === undefined) throw new Error("the page shows no default board")
+    const edit = editOnBoard(asked, { board, canCreate: true, filteredOut: false })
+    expect(edit).toEqual({ _tag: "Open", column: "todo", repo: chosen })
+
+    // The composer asks, whether the member chose api, it remembers api, or Edit reopened it.
+    expect(composerRepo(now, chosen, null)).toBeUndefined()
+    expect(composerRepo(now, null, chosen)).toBeUndefined()
+    expect(composerRepo(now, edit._tag === "Open" ? edit.repo : null, null)).toBeUndefined()
+    // With nothing held, it offers the repository that has the name now, by its own id.
+    expect(composerRepo(now, null, null)).toEqual({ name: "api", repoId: DOCS })
   })
 })
