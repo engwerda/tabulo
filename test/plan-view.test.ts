@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { columnCards } from "../src/client/board/board-view.ts"
-import { project } from "../src/client/board/projection.ts"
+import { identityOf, project } from "../src/client/board/projection.ts"
 import {
   itemEstimate,
   madeCreate,
@@ -1065,6 +1065,84 @@ describe("a drop beside an issue that no read lists any more", () => {
       { ...NO_WRITES, pending: [resting], answers: new Map([[move, answer]]) },
     )
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
+  it("takes the answer to the write the drop rests on over a newer read under the repository's new name, when the answer's plan is later than that read's, though the session already knows that plan", () => {
+    // The drop rests on the member's move of web#9, which reopened it in the backlog at revision 2,
+    // as the session knows. web was renamed site, and a board read before the move was saved lists
+    // the issue closed at revision 1.
+    const keptWeb = web(planned("a5"))
+    const move = madeMove(
+      {
+        org: "acme",
+        board: "other",
+        repo: "web",
+        number: 9,
+        fromColumn: "done",
+        cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
+      },
+      { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
+    )
+    const resting = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#2",
+          toSprint: null,
+          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#4" },
+        },
+      },
+      {
+        ...NOTHING_AHEAD,
+        writes: [move],
+        placedBy: new Map([["acme/web#9", { rank: move }]]),
+        read: new Map([["acme/web#9", { data: keptWeb, readAt: 1 }]]),
+      },
+    )
+    const reopened = planned("a5", { revision: 2 })
+    const closed = {
+      ...siteOf(planned("a5")),
+      state: "closed" as const,
+      closedAt: "2026-11-10T09:00:00Z",
+    }
+    const board: Board = {
+      org: "acme",
+      board: { ...backlog.board, id: "other", repos: ["site"] },
+      viewerCanArrange: true,
+      columns: backlog.columns,
+      allColumns: backlog.columns,
+      cards: [closed],
+      failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: null,
+      sprintSince: null,
+      sprintLimit: "2026-08-09T09:00:00.000Z",
+    }
+    const views = project(
+      {
+        boards: new Map([["other", { data: board, readAt: 2 }]]),
+        plans: new Map([
+          ["default", readOf(["api", "web"], [item(2, planned("a3")), item(4, planned("a7"))], 1)],
+        ]),
+        saved: new Map(),
+        known: new Map([[identityOf(keptWeb), reopened]]),
+      },
+      {
+        ...NO_WRITES,
+        pending: [resting],
+        answers: new Map([[move, { card: { ...keptWeb, plan: reopened } }]]),
+      },
+    )
+
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(resting)
+    expect(keys(planLists(views.plans.get("default") as Plan).backlog)).toEqual([
+      "acme/api#2",
+      "acme/api#4",
+    ])
   })
 
   it("takes a new issue the drop rests on as a read since lists it under its repository's new name", () => {

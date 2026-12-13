@@ -131,13 +131,21 @@ export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${nu
  * in. Plans are compared by the issue's identity, never by its key, which names another issue once
  * a repository takes the name of one renamed away.
  */
-export const newestCards = (reads: OrgReads) => newestBy(reads, (card) => card.key)
+export const newestCards = (reads: OrgReads) => {
+  const { newest, planOf } = newestReads(reads, (card) => card.key)
+  for (const [key, seen] of newest) {
+    const plan = planOf(seen.data)
+    if (plan !== seen.data.plan) newest.set(key, { ...seen, data: { ...seen.data, plan } })
+  }
+  return newest
+}
 
 /**
- * Each issue as the newest read that lists it has it, as `newestCards`, by `keyOf`: by its key, or
- * by its identity (`identityOf`), whatever name each read lists it under.
+ * Each issue as the newest read that lists it has it, plan and all, by `keyOf`: by its key, or by
+ * its identity (`identityOf`), whatever name each read lists it under; and the plan `newestCards`
+ * gives an issue (`planOf`).
  */
-const newestBy = (reads: OrgReads, keyOf: (card: BoardCard) => string) => {
+const newestReads = (reads: OrgReads, keyOf: (card: BoardCard) => string) => {
   const newest = new Map<string, NewestCard>()
   const plans = new Map<string, CardPlan | null>()
   const take = (cards: ReadonlyArray<BoardCard>, from: ReadRef, read: Read<unknown>) => {
@@ -155,14 +163,12 @@ const newestBy = (reads: OrgReads, keyOf: (card: BoardCard) => string) => {
   }
   for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
   for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
-  for (const [key, seen] of newest) {
-    const id = identityOf(seen.data)
-    const read = plans.get(id) ?? null
-    const known = reads.known.get(id) ?? null
-    const plan = laterPlan(known, read) ? known : read
-    if (plan !== seen.data.plan) newest.set(key, { ...seen, data: { ...seen.data, plan } })
+  const planOf = (issue: IssueIdentity) => {
+    const read = plans.get(identityOf(issue)) ?? null
+    const known = reads.known.get(identityOf(issue)) ?? null
+    return laterPlan(known, read) ? known : read
   }
-  return newest
+  return { newest, planOf }
 }
 
 /**
@@ -184,14 +190,15 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
  * answer, which names the issue as it is now, updates it by the issue's identity. A read is newer
  * by the issue's identity too: one that lists it under the name its repository took since, or under
  * the name a read newer still lists another repository's issue under, gives the copy as it has it,
- * which an answer to a write the drop rests on changes only when its plan is later (`sighted`), and
- * one that lists only another repository's issue under the name does not. A drop beside a new issue
+ * which an answer to a write the drop rests on changes only when its plan is later than that read's
+ * (`sighted`), whatever plan the session learnt since, which the copy takes only then (`planOf`),
+ * and one that lists only another repository's issue under the name does not. A drop beside a new issue
  * on its way finds the saved issue so too, under the key the server answered.
  */
 const keptNeighbours = (
   { pending, answers, endings }: OrgQueue,
   newest: ReadonlyMap<string, NewestCard>,
-  sighted: ReadonlyMap<string, NewestCard>,
+  { newest: sighted, planOf }: ReturnType<typeof newestReads>,
 ) => {
   const keptBy = new Map<OrgWrite, Map<string, KeptCard>>()
   for (const by of pending) {
@@ -270,6 +277,14 @@ const keptNeighbours = (
           if (!sameIssue(moved, known.data) || !laterPlan(moved.plan, known.data.plan)) continue
           kept.set(at, { ...known, data: { ...known.data, plan: moved.plan } })
         }
+      }
+    }
+    // A read since the drop gives its copy as that read has it, plan and all, for the answers to
+    // decide by; only then does it take the newest plan any read or answer has.
+    for (const [at, known] of kept) {
+      const plan = planOf(known.data)
+      if (known.sighted === true && laterPlan(plan, known.data.plan)) {
+        kept.set(at, { ...known, data: { ...known.data, plan } })
       }
     }
     if (kept.size > 0) keptBy.set(by, kept)
@@ -1146,7 +1161,7 @@ const withUnlistedOff = (
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newest = newestCards(reads)
-  const keptBy = keptNeighbours(queue, newest, newestBy(reads, identityOf))
+  const keptBy = keptNeighbours(queue, newest, newestReads(reads, identityOf))
   const keptRead = newestKept(keptBy)
   const { gone } = goneIssues(reads, newest)
   const shown = new Map(
