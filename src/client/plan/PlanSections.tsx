@@ -471,7 +471,7 @@ export const PlanSections = ({
         last={index === count - 1}
         sprints={rowSprints}
         selected={selectedKey === item.key}
-        saving={saving.has(item.key)}
+        saving={saving.has(cardMountKey(item))}
         landed={landed === item.key}
         tabbable={stop === item.key}
         actions={actions}

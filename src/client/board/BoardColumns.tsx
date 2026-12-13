@@ -880,7 +880,7 @@ export const BoardColumns = ({
                           selected={selectedKey === card.key}
                           actions={actions}
                           hrefBase={hrefBase}
-                          saving={saving.has(card.key)}
+                          saving={saving.has(cardMountKey(card))}
                         />
                       )
                     })}

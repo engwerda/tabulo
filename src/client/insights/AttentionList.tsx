@@ -1,7 +1,6 @@
 import { useState } from "react"
 import { Link } from "wouter"
 import type { AttentionItem, AttentionKind } from "../../shared/api.ts"
-import type { CardLink } from "../board/board-view.ts"
 import { ShowAll } from "../charts/ShowAll.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { ExternalIcon } from "../ui/icons.tsx"
@@ -116,7 +115,7 @@ export type BoardHref = (issue: {
   readonly repo: string
   readonly repoId: number
   readonly number: number
-}) => CardLink | null
+}) => string | null
 
 const rowClass =
   "flex min-w-0 flex-1 items-start gap-3 rounded-lg px-2 py-2 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-indigo-500 dark:hover:bg-zinc-800/60"
@@ -157,7 +156,7 @@ const Row = ({
     // Like an epic's child: the Forgejo link waits for hover or focus, so only rows that go to
     // Forgejo show a ↗ at rest.
     <div className="group/row flex items-start">
-      <Link href={onBoard.href} state={onBoard.state} className={rowClass}>
+      <Link href={onBoard} className={rowClass}>
         <KindIcon kind={item.kind} />
         <ItemText item={item} />
         <Age days={item.ageDays} />

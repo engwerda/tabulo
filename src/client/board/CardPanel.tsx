@@ -14,6 +14,7 @@ import { SearchField } from "../ui/SearchField.tsx"
 import { ColumnDot, LabelName, RepoIssueRef } from "./BoardCardView.tsx"
 import type { CardsHidden } from "./BoardColumnView.tsx"
 import type { CardUpdate } from "./BoardPage.tsx"
+import { cardMountKey, type ShownCard } from "./board-view.ts"
 
 type Choice = {
   readonly value: string
@@ -182,13 +183,15 @@ type CardPanelProps = {
 }
 
 /**
- * Focuses the link of the card `key` on the board, or, once the board no longer shows the card, as
- * one the member moved out of the sprint the board shows, the sprint switch, or else the heading
- * of the card's `column`.
+ * Focuses the link of `card` on the board, never another repository's issue under its key, or, once
+ * the board no longer shows the card, as one the member moved out of the sprint the board shows, the
+ * sprint switch, or else the heading of the card's `column`.
  */
-export const focusCardOrBoard = (key: string, column: string) =>
+export const focusCardOrBoard = (card: Pick<ShownCard, "key" | "repoId">, column: string) =>
   (
-    document.querySelector<HTMLElement>(`[data-card-key="${CSS.escape(key)}"] a[data-card-link]`) ??
+    document.querySelector<HTMLElement>(
+      `[data-card-mount="${CSS.escape(cardMountKey(card))}"] a[data-card-link]`,
+    ) ??
     document.querySelector<HTMLElement>('[data-board-sprint] button[aria-pressed="true"]') ??
     document.querySelector<HTMLElement>(`h2[data-column-key="${CSS.escape(column)}"]`)
   )?.focus()
@@ -569,7 +572,7 @@ export const CardPanel = ({
         </>
       }
       onCommented={onCommented}
-      restoreFocus={() => focusCardOrBoard(card.key, card.column)}
+      restoreFocus={() => focusCardOrBoard(card, card.column)}
       onClose={onClose}
     />
   )

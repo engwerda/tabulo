@@ -8,7 +8,7 @@ import { IssueRef } from "../ui/IssueRef.tsx"
 import { LabelList } from "../ui/LabelChip.tsx"
 import { ColumnChip } from "./EpicCard.tsx"
 import {
-  boardCardLink,
+  boardCardHref,
   completion,
   type EpicPreview,
   type LinkedBoard,
@@ -60,7 +60,7 @@ export const EpicPanel = ({
 }: EpicPanelProps) => {
   const { issue, read, epic, points, describes } = preview
   const repo = shortRepo(org, `${issue.owner}/${issue.repo}`)
-  const onBoard = boardCardLink(org, board, read)
+  const onBoard = boardCardHref(org, board, read)
   return (
     <IssuePanel
       issue={issue}
@@ -75,8 +75,7 @@ export const EpicPanel = ({
               <ColumnChip column={read.column} columns={columns} />
               {onBoard !== null && (
                 <Link
-                  href={onBoard.href}
-                  state={onBoard.state}
+                  href={onBoard}
                   className="rounded-sm text-xs font-medium text-indigo-700 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center dark:text-indigo-300"
                 >
                   Open on board

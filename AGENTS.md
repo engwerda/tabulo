@@ -363,9 +363,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   refresh no longer lists the issue, the notice for an address the page does not list, `O` and
   `Escape`, and where focus returns, to a row of the issue's repository (`rowPreviews`). Its pure
   rules, `focusAfterPreview` among them, are in `src/client/issue/preview.ts`. Rows open a preview through `previewLink`, inside elements
-  marked with `previewSection`. The board keeps its own `?card=` history, whose entry records the
-  card's repository (`panelEntry`), as does every link to a card from another page or the palette
-  (`CardLink`, `boardCardLink`); `panelCard` in `board-view.ts` keeps the panel on that issue.
+  marked with `previewSection`. The board's `?card=` address names the card's repository too
+  (`cardRepo=`, `withCardParams`, `cardRepoId`), as every link to a card does (`boardCardHref`);
+  `panelCard` in `board-view.ts` keeps the panel on that issue. Saving marks, focus, and notices
+  follow a card by `cardMountKey` (`writtenCard`, `aboutCard`).
 - `src/client/dashboard-preview.ts` owns the dashboard's side of the preview: `findPreview` finds
   what `?item=` names in the loaded sections, of that repository id when the entry has one,
   `notificationRef` decides which notifications open a preview, `notificationState` says

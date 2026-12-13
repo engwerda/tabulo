@@ -5,7 +5,7 @@ import {
   type EpicLink,
   type Epics,
 } from "../../shared/api.ts"
-import { type CardLink, everyBoardQueryKey, panelEntry } from "../board/board-view.ts"
+import { everyBoardQueryKey, withCardParams } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
 import { boardViewHref } from "../scope/views.ts"
@@ -46,11 +46,11 @@ export const newestBoard = (reads: ReadonlyArray<BoardRead>): LinkedBoard | unde
   )?.data
 
 /**
- * The link that opens an open issue of the organization in `board`'s side panel, on that issue
- * (`CardLink`), when that board shows the issue's repository. A closed issue may have left the Done
- * column, so it has none. Without one the item links to Forgejo.
+ * The address that opens an open issue of the organization in `board`'s side panel, on that
+ * repository's issue (`withCardParams`), when that board shows the issue's repository. A closed
+ * issue may have left the Done column, so it has none. Without one the item links to Forgejo.
  */
-export const boardCardLink = (
+export const boardCardHref = (
   org: string,
   board: LinkedBoard | undefined,
   issue: {
@@ -59,19 +59,11 @@ export const boardCardLink = (
     readonly number: number
     readonly state: "open" | "closed"
   },
-): CardLink | null => {
+): string | null => {
   const repo = shortRepo(org, issue.repo)
   if (issue.state !== "open" || repo.includes("/")) return null
   if (!board?.repos.some((shown) => shown.toLowerCase() === repo.toLowerCase())) return null
-  return {
-    href: boardViewHref(
-      "board",
-      org,
-      board.id,
-      new URLSearchParams({ card: `${repo}#${issue.number}` }),
-    ),
-    state: panelEntry(issue.repoId),
-  }
+  return boardViewHref("board", org, board.id, withCardParams(undefined, { ...issue, repo }))
 }
 
 export const completion = ({ total, done }: Pick<Epic["progress"], "total" | "done">) =>

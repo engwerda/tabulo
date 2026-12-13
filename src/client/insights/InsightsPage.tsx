@@ -11,7 +11,7 @@ import {
 import { browserTimeZone, fetchInsights, fetchOrgs } from "../api.ts"
 import { useLastBoard } from "../board/use-last-board.ts"
 import { formatSpan } from "../charts/scale.ts"
-import { boardCardLink } from "../epics/epics-view.ts"
+import { boardCardHref } from "../epics/epics-view.ts"
 import { relativeTime } from "../format.ts"
 import { ChooseRepos } from "../scope/ChooseRepos.tsx"
 import { ORGS } from "../scope/OrgPicker.tsx"
@@ -306,7 +306,7 @@ export const InsightsPage = ({ org }: { org: string }) => {
                 )}
                 <InsightsDashboard
                   insights={data}
-                  boardHref={(issue) => boardCardLink(org, lastBoard, { ...issue, state: "open" })}
+                  boardHref={(issue) => boardCardHref(org, lastBoard, { ...issue, state: "open" })}
                   onChoosePerson={setPerson}
                 />
               </>

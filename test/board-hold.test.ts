@@ -6,6 +6,8 @@ import {
   type BoardFilters,
   type BoardHold,
   type BoardSeen,
+  cardMountKey,
+  cardRepoId,
   heldBoard,
   landHold,
   layoutChanges,
@@ -15,13 +17,14 @@ import {
   nextHold,
   nextSeen,
   panelCard,
-  panelEntry,
-  panelEntryRepoId,
   type ShownBoard,
   shownSprint,
   shownThrough,
   type VisibleOn,
+  withCardParams,
+  withoutCardParams,
 } from "../src/client/board/board-view.ts"
+import { madeMove, NOTHING_AHEAD, writtenCard } from "../src/client/board/writes.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
 
@@ -695,9 +698,38 @@ describe("the card the board's panel shows", () => {
     expect(panelCard(held.cards, "api#9", undefined)).toEqual({ card: undefined, replaced: false })
   })
 
-  it("reads the repository from the history entry a click on a card adds", () => {
-    expect(panelEntryRepoId(panelEntry(7))).toBe(7)
-    expect(panelEntryRepoId(null)).toBeUndefined()
-    expect(panelEntryRepoId({ cardRepoId: "7" })).toBeUndefined()
+  it("names the card's repository in the address, which a new tab, Back, and Forward keep", () => {
+    const opened = withCardParams(
+      new URLSearchParams("label=Kind%2FBug"),
+      held.cards[1] as BoardCard,
+    )
+    expect([...opened]).toEqual([
+      ["label", "Kind/Bug"],
+      ["card", "api#2"],
+      ["cardRepo", String(testRepoId("api"))],
+    ])
+    expect(cardRepoId(opened)).toBe(testRepoId("api"))
+    expect([...withoutCardParams(opened)]).toEqual([["label", "Kind/Bug"]])
+    // An address shared without it, or naming no repository id, names none.
+    for (const address of ["card=api%232", "card=api%232&cardRepo=api", "cardRepo=-3"]) {
+      expect(cardRepoId(new URLSearchParams(address))).toBeUndefined()
+    }
+  })
+
+  it("marks as saving only the card of the repository a write on its way is of", () => {
+    const write = madeMove(
+      {
+        org: "acme",
+        board: "k3x9q2m7",
+        repo: "api",
+        repoId: testRepoId("api"),
+        number: 2,
+        fromColumn: "todo",
+        cardMove: { key: "acme/api#2", toColumn: "done", target: { _tag: "End", end: "top" } },
+      },
+      { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
+    )
+    expect(writtenCard(write)).toBe(cardMountKey(held.cards[1] as BoardCard))
+    expect(writtenCard(write)).not.toBe(cardMountKey(replacement))
   })
 })

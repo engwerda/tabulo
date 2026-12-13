@@ -29,7 +29,13 @@ import {
   resolvePlace,
   type ShownPlan,
 } from "../plan/plan-view.ts"
-import { type CardMove, isAnswered, NEW_ISSUE_PREFIX, type ShownBoard } from "./board-view.ts"
+import {
+  type CardMove,
+  cardMountKey,
+  isAnswered,
+  NEW_ISSUE_PREFIX,
+  type ShownBoard,
+} from "./board-view.ts"
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 
 // A write on its way, from when the member makes it to what it sends when its turn comes: card
@@ -1000,6 +1006,17 @@ export const writtenKey = (write: OrgWrite) =>
     : write._tag === "Place"
       ? write.placement.key
       : write.key
+
+/**
+ * The card `write` is of, as `cardMountKey` names it: by its repository's id, so another
+ * repository's issue under its key is not, and a new issue on its way by its own key.
+ */
+export const writtenCard = (write: OrgWrite) =>
+  cardMountKey({
+    key: writtenKey(write),
+    repoId:
+      write._tag === "Create" ? null : write._tag === "Place" ? write.shown.repoId : write.repoId,
+  })
 
 /** What a notice says about a write that was not sent because its neighbour's was not saved. */
 export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {

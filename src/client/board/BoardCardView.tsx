@@ -32,7 +32,7 @@ import {
 import { LabelList } from "../ui/LabelChip.tsx"
 import { Popover, touchTarget } from "../ui/primitives.tsx"
 import { useRepoColor } from "../ui/repo-palette.tsx"
-import type { ShownCard } from "./board-view.ts"
+import { cardMountKey, type ShownCard, withCardParams } from "./board-view.ts"
 
 /**
  * What a card can do besides being dragged. Cards are memoized, so the board passes one object
@@ -545,7 +545,7 @@ export const SortableCard = memo(function SortableCard({
     ] as const
   }, [listeners, attributes, setActivatorNodeRef])
   const assigned = card.assignees.some((assignee) => assignee.login === viewer)
-  const href = `?${hrefBase}${hrefBase === "" ? "" : "&"}card=${encodeURIComponent(`${card.repo}#${card.number}`)}`
+  const href = `?${withCardParams(new URLSearchParams(hrefBase), card)}`
   const openFromCard = (event: MouseEvent<HTMLLIElement>) => {
     if ((event.target as HTMLElement).closest(OWN_CLICK) !== null) return
     if (event.metaKey || event.ctrlKey) window.open(href, "_blank", "noopener")
@@ -556,6 +556,7 @@ export const SortableCard = memo(function SortableCard({
     <li
       ref={sortable.setNodeRef}
       data-card-key={card.key}
+      data-card-mount={cardMountKey(card)}
       style={{
         transform: CSS.Translate.toString(sortable.transform),
         transition: sortable.transition,
@@ -604,6 +605,7 @@ export const NewIssueCard = memo(function NewIssueCard({
     <li
       ref={sortable.setNodeRef}
       data-card-key={card.key}
+      data-card-mount={cardMountKey(card)}
       aria-busy="true"
       style={{
         transform: CSS.Translate.toString(sortable.transform),

@@ -23,7 +23,7 @@ import {
   useOnline,
 } from "../board/page-parts.tsx"
 import { useOrgViews } from "../board/use-org-views.ts"
-import { pickerEnd, writtenKey } from "../board/writes.ts"
+import { pickerEnd, writtenCard } from "../board/writes.ts"
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
@@ -212,8 +212,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     }
   }, [online])
 
-  // Issues whose placement or move the server has not confirmed yet, for example while offline.
-  const saving = new Set(queued.map(writtenKey))
+  // Issues whose placement or move the server has not confirmed yet, for example while offline, by
+  // `cardMountKey`.
+  const saving = new Set(queued.map(writtenCard))
 
   const { news, shownPlan, startPlace, estimateItem, chooseEpic } = usePlanWrites(org, boardId, {
     offlineNotice,

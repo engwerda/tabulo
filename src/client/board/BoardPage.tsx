@@ -1,6 +1,6 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
-import { type SetSearchParams, useLocation, useSearchParams } from "wouter"
+import { useLocation, useSearchParams } from "wouter"
 import {
   type BoardCard,
   type CardUpdateResult,
@@ -75,9 +75,12 @@ import {
   ALL_ISSUES,
   boardQueryKey,
   boardWriteKey,
+  CARD_PARAM,
+  CARD_REPO_PARAM,
   type CardMove,
   cardMountKey,
   cardRef,
+  cardRepoId,
   FILTER_PARAMS,
   isAnswered,
   isFiltered,
@@ -85,8 +88,6 @@ import {
   matchesFilters,
   panelCard,
   panelCards,
-  panelEntry,
-  panelEntryRepoId,
   readFilters,
   type ShownBoard,
   type ShownCard,
@@ -94,7 +95,9 @@ import {
   settingsMutationKey,
   shownSprint,
   unloadedColumns,
+  withCardParams,
   withFilter,
+  withoutCardParams,
   withoutFilters,
 } from "./board-view.ts"
 import { CardPanel, focusCardOrBoard } from "./CardPanel.tsx"
@@ -127,7 +130,7 @@ import {
   retryMove,
   seenFrom,
   undoMove,
-  writtenKey,
+  writtenCard,
 } from "./writes.ts"
 
 const REFRESH_MS = 60_000
@@ -152,7 +155,6 @@ export type CardUpdate = {
   /** Reverses the change, and says what that did ("Removed Kind/Bug from api#3"). */
   readonly undo?: { readonly run: () => Promise<CardUpdateResult>; readonly done: string }
 }
-const CARD_PARAM = "card"
 
 const COLUMN_ORDER_TOAST = "columns"
 
@@ -230,7 +232,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const viewer = useViewer()
   const now = useNow()
   const [, navigate] = useLocation()
-  const [params, setAddress] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const filters = readFilters(params)
   // The search box updates at once; the board catches up without blocking the next keystroke.
   const searchText = useDeferredValue(filters.text)
@@ -354,16 +356,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     navigate(boardViewHref("board", org, DEFAULT_BOARD_ID), { replace: true })
   }, [boardMissing, org, boardId, loadedBefore, toast, navigate])
 
-  /** Opens the panel of `card`, or closes it for null, recording the card's repository. */
+  /** Opens the panel of `card`, naming its repository, or closes it for null. */
   const setCardParam = (card: ShownCard | null, replace: boolean) =>
-    setAddress(
-      (current) => {
-        const next = new URLSearchParams(current)
-        if (card === null) next.delete(CARD_PARAM)
-        else next.set(CARD_PARAM, cardRef(card))
-        return next
-      },
-      card?.repoId == null ? { replace } : { replace, state: panelEntry(card.repoId) },
+    setParams(
+      (current) => (card === null ? withoutCardParams(current) : withCardParams(current, card)),
+      { replace },
     )
 
   const columnTitle = (key: string) =>
@@ -395,8 +392,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const planWrites = usePlanWrites(org, boardId, { offlineNotice, landed: () => {} })
   const today = localDay(now)
 
-  // Cards whose move or placement the server has not confirmed yet.
-  const saving = new Set(queued.map(writtenKey))
+  // Cards whose move or placement the server has not confirmed yet, by `cardMountKey`.
+  const saving = new Set(queued.map(writtenCard))
 
   /** This board as it shows before any hold: as the server has it, with the writes on their way. */
   const boardNow = () => orgViews(queryClient, org).boards.get(boardId)
@@ -687,26 +684,25 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // board is judged by the read its cards came from.
   const unloaded = unloadedColumns(data, shownRead)
 
-  // The open card stays the issue it opened on: the repository its history entry records, which an
-  // address opened without one records once it shows the card.
-  const panelRepoId = panelEntryRepoId(window.history.state)
+  // The open card stays the issue of the repository the address names, which an address that names
+  // none gets once it shows the card.
+  const panelRepoId = cardRepoId(params)
   const { card: selectedCard, replaced: selectedReplaced } =
     selectedRef === null || data === undefined
       ? { card: undefined, replaced: false }
       : panelCard(data.cards, selectedRef, panelRepoId)
-  /**
-   * Changes the address but for the card it names, so the new history entry records the open card's
-   * repository too, and Back and Forward reopen that issue.
-   */
-  const setParams: SetSearchParams = (next, options) => {
-    const repoId = panelRepoId ?? selectedCard?.repoId
-    setAddress(next, repoId === undefined ? options : { ...options, state: panelEntry(repoId) })
-  }
   const shownRepoId = selectedCard?.repoId
   useEffect(() => {
-    if (shownRepoId === undefined || panelEntryRepoId(window.history.state) !== undefined) return
-    window.history.replaceState({ ...window.history.state, ...panelEntry(shownRepoId) }, "")
-  }, [shownRepoId])
+    if (shownRepoId === undefined || panelRepoId !== undefined) return
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.set(CARD_REPO_PARAM, String(shownRepoId))
+        return next
+      },
+      { replace: true },
+    )
+  }, [shownRepoId, panelRepoId, setParams])
   const selectedColumn =
     selectedCard === undefined || data === undefined
       ? []
@@ -776,11 +772,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // palette, counts as opened here; one in the address on load, or reached with Back or Forward,
   // does not, since the entry before it may not be this board.
   const pushedFrom = useRef<string | null>(null)
-  const boardAddress = () => {
-    const next = new URLSearchParams(window.location.search)
-    next.delete(CARD_PARAM)
-    return next.toString()
-  }
+  const boardAddress = () =>
+    withoutCardParams(new URLSearchParams(window.location.search)).toString()
   const shownRef = useRef(selectedRef)
   // The address Back or Forward last went to. Captured, so it is known before the router's own
   // listener re-renders the board and runs the effect below.
@@ -808,7 +801,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       setCardParam(null, true)
     }
     pushedFrom.current = null
-    if (selectedCard !== undefined) focusCardOrBoard(selectedCard.key, selectedCard.column)
+    if (selectedCard !== undefined) focusCardOrBoard(selectedCard, selectedCard.column)
   }
 
   // A card in the address that the board does not have, such as a closed issue's old link.
@@ -906,8 +899,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // A card's link keeps the board's filters, but not the search text, so typing does not re-render
   // every card.
   const hrefBase = (() => {
-    const next = new URLSearchParams(params)
-    next.delete(CARD_PARAM)
+    const next = withoutCardParams(params)
     next.delete(FILTER_PARAMS.text)
     return next.toString()
   })()

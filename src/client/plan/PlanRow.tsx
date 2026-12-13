@@ -12,7 +12,7 @@ import {
 import type { BoardColumn } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
-import type { ShownCard } from "../board/board-view.ts"
+import { cardMountKey, type ShownCard } from "../board/board-view.ts"
 import { type ChipLink, EpicChip } from "../epics/EpicChip.tsx"
 import { absoluteTime, shortAge } from "../format.ts"
 import { type OpenPreview, opensPreview, previewLink } from "../issue/use-issue-preview.tsx"
@@ -72,15 +72,17 @@ export const focusRow = (key: string) => rowLink(key)?.focus({ preventScroll: tr
 
 /**
  * An issue that a refresh moves to the other list remounts, closing its menu; keyboard focus on
- * its row or in its menu follows it to its row there.
+ * its row or in its menu follows it to its row there, by `cardMountKey`, so never to another
+ * repository's issue that took its key.
  */
 export const PLAN_ROWS: FocusedItems = {
   keyOf: (focused) =>
-    focused.closest("[data-plan-key]")?.getAttribute("data-plan-key") ??
+    focused.closest("[data-plan-mount]")?.getAttribute("data-plan-mount") ??
     // A row's menu renders outside the row.
     focused.closest("[data-plan-menu]")?.getAttribute("data-plan-menu") ??
     null,
-  linkOf: rowLink,
+  linkOf: (mount) =>
+    document.querySelector<HTMLElement>(`[data-plan-mount="${CSS.escape(mount)}"] ${ROW_LINK}`),
 }
 
 /** The row link at `index` of the list beside `list`, or its last one, when that is shorter. */
@@ -177,7 +179,7 @@ const RowMenu = ({
       }
     >
       {(close) => (
-        <div role="menu" aria-label={`Actions for ${name}`} data-plan-menu={item.key}>
+        <div role="menu" aria-label={`Actions for ${name}`} data-plan-menu={cardMountKey(item)}>
           <button
             type="button"
             role="menuitem"
@@ -662,6 +664,7 @@ export const SortableRow = memo(function SortableRow({
     <li
       ref={sortable.setNodeRef}
       data-plan-key={item.key}
+      data-plan-mount={cardMountKey(item)}
       style={{
         transform: DndCSS.Translate.toString(sortable.transform),
         transition: sortable.transition,
@@ -714,6 +717,7 @@ export const NewIssueRow = memo(function NewIssueRow({
     <li
       ref={sortable.setNodeRef}
       data-plan-key={item.key}
+      data-plan-mount={cardMountKey(item)}
       aria-busy="true"
       style={{
         transform: DndCSS.Translate.toString(sortable.transform),

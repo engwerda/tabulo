@@ -12,10 +12,10 @@ import {
   fetchSearch,
   isNotFound,
 } from "../api.ts"
-import { boardListQueryKey, boardQueryKey, type CardLink, panelEntry } from "../board/board-view.ts"
+import { boardListQueryKey, boardQueryKey, withCardParams } from "../board/board-view.ts"
 import { useLastBoard } from "../board/use-last-board.ts"
 import { DASHBOARD } from "../Dashboard.tsx"
-import { boardCardLink } from "../epics/epics-view.ts"
+import { boardCardHref } from "../epics/epics-view.ts"
 import { ORGS } from "../scope/OrgPicker.tsx"
 import { rememberedScope, useLastScope } from "../scope/remembered.ts"
 import {
@@ -77,7 +77,7 @@ const VIEW_SHORTCUTS: Record<OrgViewId, ShortcutId> = {
 
 const openExternal = (url: string) => window.open(url, "_blank", "noopener,noreferrer")
 
-type IssueBoardLink = (item: DashboardItem) => CardLink | null
+type IssueBoardHref = (item: DashboardItem) => string | null
 
 /**
  * What makes a row the same issue whichever group lists it, and names its command: its repository's
@@ -106,7 +106,7 @@ const issueNames = (fullName: string, repoId: number, number: number) => {
 const issueItem = (
   item: DashboardItem,
   id: string,
-  issueBoardLink: IssueBoardLink,
+  issueBoardHref: IssueBoardHref,
   extra: { readonly keywords?: string; readonly hint?: string; readonly remember: boolean },
 ): PaletteItem => {
   const base = {
@@ -118,13 +118,13 @@ const issueItem = (
     kind: { type: item.kind, state: item.state },
     ...extra,
   }
-  const link = issueBoardLink(item)
-  if (link === null) return { ...base, external: true, run: () => openExternal(item.url) }
+  const href = issueBoardHref(item)
+  if (href === null) return { ...base, external: true, run: () => openExternal(item.url) }
   return {
     ...base,
     enterLabel: "Open on the board",
     alternate: { label: "Open in Forgejo", run: () => openExternal(item.url) },
-    run: ({ navigate }) => navigate(link.href, { state: link.state }),
+    run: ({ navigate }) => navigate(href),
   }
 }
 
@@ -188,30 +188,29 @@ export const usePaletteGroups = (query: string, active: boolean) => {
   const boardData = boardId === undefined || isNotFound(board.error) ? undefined : board.data
   const pageSearch = params.toString()
   // A card of the board on screen opens in its side panel and keeps the board's filters.
-  const cardLink = useMemo(() => {
+  const cardHref = useMemo(() => {
     if (viewOrg === undefined || boardId === undefined || boardData === undefined) return undefined
-    return (card: BoardCard): CardLink => {
-      const next = new URLSearchParams(pageSearch)
-      next.set("card", `${card.repo}#${card.number}`)
-      return {
-        href: boardViewHref("board", viewOrg, boardId, next),
-        state: panelEntry(card.repoId),
-      }
-    }
+    return (card: BoardCard) =>
+      boardViewHref(
+        "board",
+        viewOrg,
+        boardId,
+        withCardParams(new URLSearchParams(pageSearch), card),
+      )
   }, [viewOrg, boardId, boardData, pageSearch])
   const lastBoard = useLastBoard(viewOrg ?? "")
-  const issueBoardLink = useMemo((): IssueBoardLink => {
+  const issueBoardHref = useMemo((): IssueBoardHref => {
     if (viewOrg === undefined || lastBoard === undefined) return () => null
-    if (boardData === undefined || cardLink === undefined) {
-      return (item) => boardCardLink(viewOrg, lastBoard, item)
+    if (boardData === undefined || cardHref === undefined) {
+      return (item) => boardCardHref(viewOrg, lastBoard, item)
     }
     // The board on screen also knows which issues are its cards, each by its repository's id.
     const cards = new Map(boardData.cards.map((card) => [issueKey(card), card]))
     return (item) => {
       const card = cards.get(issueKey(item))
-      return card === undefined ? null : cardLink(card)
+      return card === undefined ? null : cardHref(card)
     }
-  }, [viewOrg, lastBoard, boardData, cardLink])
+  }, [viewOrg, lastBoard, boardData, cardHref])
 
   const text = query.trim()
   const debounced = useDebounced(text)
@@ -321,11 +320,11 @@ export const usePaletteGroups = (query: string, active: boolean) => {
     // The board's own cards, matched with no request; an issue that is also your work or a
     // search result shows once, as its card.
     const cards: ReadonlyArray<PaletteItem> =
-      boardData === undefined || cardLink === undefined
+      boardData === undefined || cardHref === undefined
         ? []
         : boardData.cards.map((card) => {
             const column = boardData.columns.find(({ key }) => key === card.column)
-            const link = cardLink(card)
+            const href = cardHref(card)
             return {
               id: `card:${issueKey(card)}`,
               title: card.title,
@@ -337,7 +336,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
               enterLabel: "Open on the board",
               alternate: { label: "Open in Forgejo", run: () => openExternal(card.url) },
               remember: true,
-              run: ({ navigate }) => navigate(link.href, { state: link.state }),
+              run: ({ navigate }) => navigate(href),
             }
           })
 
@@ -350,7 +349,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
         if (seen.has(issueKey(item))) continue
         seen.add(issueKey(item))
         work.push(
-          issueItem(item, `work:${issueKey(item)}`, issueBoardLink, {
+          issueItem(item, `work:${issueKey(item)}`, issueBoardHref, {
             keywords: label,
             hint: label,
             remember: true,
@@ -408,7 +407,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
     ]
 
     const issues: ReadonlyArray<PaletteItem> = (searchItems ?? []).map((item) =>
-      issueItem(item, `issue:${issueKey(item)}`, issueBoardLink, { remember: false }),
+      issueItem(item, `issue:${issueKey(item)}`, issueBoardHref, { remember: false }),
     )
 
     return [
@@ -463,9 +462,9 @@ export const usePaletteGroups = (query: string, active: boolean) => {
     dashboardData,
     searchItems,
     currentTheme,
-    issueBoardLink,
+    issueBoardHref,
     boardData,
-    cardLink,
+    cardHref,
     pageGroups,
   ])
 

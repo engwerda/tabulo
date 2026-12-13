@@ -222,8 +222,8 @@ export const isAnswered = (card: ShownCard): card is BoardCard => card.repoId !=
  * issue that a read puts under the same key mounts afresh, closing a menu or picker opened on the
  * first, whose choices would otherwise act on the second.
  */
-export const cardMountKey = (card: ShownCard) =>
-  isAnswered(card) ? `${card.repoId}:${card.key}` : card.key
+export const cardMountKey = (card: Pick<ShownCard, "key" | "repoId">) =>
+  card.repoId === null ? card.key : `${card.repoId}:${card.key}`
 
 /**
  * The card a drag picked up: its key, and its repository's id as the board showed the card at the
@@ -254,23 +254,42 @@ export const cardName = (card: Pick<ShownCard, "key" | "repo" | "number" | "titl
 /** `repo#number`, which names a card in the board's address (`?card=`). */
 export const cardRef = (card: Pick<ShownCard, "repo" | "number">) => `${card.repo}#${card.number}`
 
-/** The history entry a click on a card adds: the repository id of the card it opened. */
-export const panelEntry = (repoId: number) => ({ cardRepoId: repoId })
+/** The board's address parameter that opens a card's details, by `cardRef`. */
+export const CARD_PARAM = "card"
+/**
+ * The address parameter that names the Forgejo id of the open card's repository, which keeps the
+ * details on that issue whichever issue the board lists under its name.
+ */
+export const CARD_REPO_PARAM = "cardRepo"
 
 /**
- * A link that opens a card's details on a board (`card=`), and the history entry that keeps them on
- * the issue of the repository it names, whichever issue the board lists under its name by then.
+ * `params` opening the details of `card`, on its repository's issue; a new issue on its way, which
+ * has no repository id yet, by its name alone.
  */
-export type CardLink = { readonly href: string; readonly state: ReturnType<typeof panelEntry> }
+export const withCardParams = (
+  params: URLSearchParams | undefined,
+  card: Pick<ShownCard, "repo" | "repoId" | "number">,
+) => {
+  const next = new URLSearchParams(params)
+  next.set(CARD_PARAM, cardRef(card))
+  if (card.repoId === null) next.delete(CARD_REPO_PARAM)
+  else next.set(CARD_REPO_PARAM, String(card.repoId))
+  return next
+}
 
-/** The repository id of the card the panel was opened on, as its history entry `state` has it. */
-export const panelEntryRepoId = (state: unknown): number | undefined =>
-  typeof state === "object" &&
-  state !== null &&
-  "cardRepoId" in state &&
-  typeof state.cardRepoId === "number"
-    ? state.cardRepoId
-    : undefined
+/** `params` with no card's details open. */
+export const withoutCardParams = (params: URLSearchParams) => {
+  const next = new URLSearchParams(params)
+  next.delete(CARD_PARAM)
+  next.delete(CARD_REPO_PARAM)
+  return next
+}
+
+/** The repository id the address names for the open card (`CARD_REPO_PARAM`), if it names one. */
+export const cardRepoId = (params: URLSearchParams): number | undefined => {
+  const id = Number(params.get(CARD_REPO_PARAM) ?? "")
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined
+}
 
 /**
  * The card the panel of `ref` (`cardRef`) shows: the board's card of the repository `repoId` when

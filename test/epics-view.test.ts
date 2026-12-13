@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
-import { type CardLink, panelEntryRepoId } from "../src/client/board/board-view.ts"
 import {
   type DialogEvent,
   type EpicDialogState,
@@ -14,7 +13,7 @@ import {
   seenEpic,
 } from "../src/client/epics/epic-writes.ts"
 import {
-  boardCardLink,
+  boardCardHref,
   chipTwins,
   completion,
   epicChipText,
@@ -364,15 +363,11 @@ describe("epic preview", () => {
   })
 })
 
-describe("boardCardLink", () => {
-  const card = (link: CardLink | null) => {
-    if (link === null) return null
-    const url = new URL(link.href, "https://tabulo.example")
-    return {
-      path: url.pathname,
-      query: [...url.searchParams],
-      repoId: panelEntryRepoId(link.state),
-    }
+describe("boardCardHref", () => {
+  const card = (href: string | null) => {
+    if (href === null) return null
+    const url = new URL(href, "https://tabulo.example")
+    return { path: url.pathname, query: [...url.searchParams] }
   }
 
   const design = { id: "k3x9q2m7", repos: ["Web", "docs"] }
@@ -381,20 +376,32 @@ describe("boardCardLink", () => {
   it("opens an open issue in the panel of a board that shows its repository, on that repository's issue", () => {
     expect(
       card(
-        boardCardLink("Acme", design, { repo: "acme/Web", repoId: 7, number: 12, state: "open" }),
+        boardCardHref("Acme", design, { repo: "acme/Web", repoId: 7, number: 12, state: "open" }),
       ),
-    ).toEqual({ path: "/board/Acme/k3x9q2m7", query: [["card", "Web#12"]], repoId: 7 })
+    ).toEqual({
+      path: "/board/Acme/k3x9q2m7",
+      query: [
+        ["card", "Web#12"],
+        ["cardRepo", "7"],
+      ],
+    })
     expect(
-      card(boardCardLink("acme", everything, { repo: "API", repoId: 3, number: 3, state: "open" })),
-    ).toEqual({ path: "/board/acme", query: [["card", "API#3"]], repoId: 3 })
+      card(boardCardHref("acme", everything, { repo: "API", repoId: 3, number: 3, state: "open" })),
+    ).toEqual({
+      path: "/board/acme",
+      query: [
+        ["card", "API#3"],
+        ["cardRepo", "3"],
+      ],
+    })
   })
 
   it("has no board address for what no board shows", () => {
     const open = { repo: "acme/web", repoId: 7, number: 12, state: "open" } as const
-    expect(boardCardLink("acme", design, { ...open, repo: "acme/api" })).toBeNull()
-    expect(boardCardLink("acme", undefined, open)).toBeNull()
-    expect(boardCardLink("acme", everything, { ...open, repo: "globex/web" })).toBeNull()
-    expect(boardCardLink("acme", everything, { ...open, state: "closed" })).toBeNull()
+    expect(boardCardHref("acme", design, { ...open, repo: "acme/api" })).toBeNull()
+    expect(boardCardHref("acme", undefined, open)).toBeNull()
+    expect(boardCardHref("acme", everything, { ...open, repo: "globex/web" })).toBeNull()
+    expect(boardCardHref("acme", everything, { ...open, state: "closed" })).toBeNull()
   })
 })
 
