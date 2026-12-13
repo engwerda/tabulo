@@ -35,14 +35,23 @@ describe("Worker response headers", () => {
 })
 
 describe("a path the Worker does not answer", () => {
-  it("answers one under /api/ with JSON that says to reload the page, and any other as before", async () => {
+  it("answers one under /api/ with JSON that says reloading may help, and any other as before", async () => {
     const call = tabulo(unreachableForgejo)
+
+    // A request with the wrong method gets the same answer, which blames no old page.
+    const wrongMethod = await call("/api/sprints/close")
+    expect(wrongMethod.status).toBe(404)
+    expect(await wrongMethod.json()).toEqual({
+      error:
+        "Tabulo does not answer this request; if this page was open across an update, reload it",
+    })
 
     const api = await call("/api/epics/import")
     expect(api.status).toBe(404)
     expect(api.headers.get("content-type")).toMatch(/^application\/json/)
     expect(await api.json()).toEqual({
-      error: "This page is older than Tabulo; reload it to get the newest version",
+      error:
+        "Tabulo does not answer this request; if this page was open across an update, reload it",
     })
 
     const other = await call("/auth/nothing")

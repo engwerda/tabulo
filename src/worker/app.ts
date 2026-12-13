@@ -665,11 +665,15 @@ export const createApp = (dependencies: Dependencies) => {
   })
   app.post("/api/notifications/read", jsonWrite(MarkNotificationReadRequest, markNotificationRead))
 
-  // A page loaded before a deploy may still ask for a request this Tabulo no longer answers.
+  // A wrong method or path, or a page loaded before a deploy asking for a request Tabulo no longer
+  // answers: the server cannot tell which, so the message names both.
   app.notFound((c) =>
     c.req.path.startsWith("/api/")
       ? c.json(
-          { error: "This page is older than Tabulo; reload it to get the newest version" },
+          {
+            error:
+              "Tabulo does not answer this request; if this page was open across an update, reload it",
+          },
           404,
         )
       : c.text("404 Not Found", 404),
