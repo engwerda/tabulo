@@ -176,11 +176,15 @@ keep their order and show first in their columns; every other card follows, newe
 members drag it into place. Board tabs left open across the deploy cannot read the board until
 they are reloaded.
 
-Epics are Tabulo records. Earlier versions found epics in Forgejo issues with an epic label, and
-the last version that offers **Import from labels** on the Epics page turns those into records.
-This version no longer reads epic labels. If your deployment has not run that import, update to
-that version first and have a member of each organization import its labeled epics there, as its
-README says; otherwise Tabulo loses those epics. The labels and issues in Forgejo stay as they are.
+Epics are Tabulo records. Earlier versions found epics in Forgejo issues with an epic label. The
+last version that offers **Import from labels** on the Epics page, which turns those into records,
+is the commit that merges pull request #52, `3ede9ce`; the repository has no release tags. This
+version no longer reads epic labels. If your deployment has not run that import, update to that
+commit first (`git checkout 3ede9ce`, then the steps above from `npm ci`), have a member of each
+organization import its labeled epics there, as its README says, and then come back with
+`git checkout main` and the steps above; otherwise Tabulo loses those epics. The labels and issues
+in Forgejo stay as they are. An `EPIC_LABEL` left in `wrangler.deploy.jsonc` or `.dev.vars` does
+nothing, and you can remove it.
 
 After you change `wrangler.deploy.jsonc`, run `npm run deploy` to apply it. Always deploy with
 `npm run deploy`, which builds first. `npx wrangler deploy` on its own deploys the last build.
