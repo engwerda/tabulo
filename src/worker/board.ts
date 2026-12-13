@@ -1087,19 +1087,24 @@ export const issueOptions = (token: AccessToken, query: RepoQuery) =>
     const { repo } = query
     const settings = yield* BoardConfig
     const forgejo = yield* ForgejoClient
-    const [orgLabels, repoLabels, milestones, assignees] = yield* Effect.all(
-      [
-        readOrgLabels(token, repo.owner),
-        forgejo.repoLabels(token, repo),
-        forgejo.openMilestones(token, repo),
-        forgejo.repoAssignees(token, repo),
-      ],
-      { concurrency: "unbounded" },
+    // The reads' failures wait for the repository's id: the repository that took the name may
+    // refuse one of them.
+    const reads = yield* Effect.exit(
+      Effect.all(
+        [
+          readOrgLabels(token, repo.owner),
+          forgejo.repoLabels(token, repo),
+          forgejo.openMilestones(token, repo),
+          forgejo.repoAssignees(token, repo),
+        ],
+        { concurrency: "unbounded" },
+      ),
     )
     const now = yield* forgejo.repo(token, repo)
     if (now.id !== query.repoId) {
       return yield* new RepoReplaced({ repo: `${repo.owner}/${repo.name}` })
     }
+    const [orgLabels, repoLabels, milestones, assignees] = yield* reads
     const layout = boardLayout(settings.statusScope, orgLabels, UNORDERED)
     return {
       labels: [...orgLabels, ...repoLabels]

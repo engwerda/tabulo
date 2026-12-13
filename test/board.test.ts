@@ -2540,6 +2540,29 @@ describe("GET /api/board/issue-options", () => {
     }
   })
 
+  it("answers 409, not the 404 of an options read, when another repository took the name", async () => {
+    let swapped = false
+    const { forgejo, call, cookie } = await boardSession({
+      orgs: [acme([boardRepo("web"), boardRepo("next")])],
+      // The repository that took the name lets the user read no assignees.
+      intercept: (method, path) =>
+        swapped && method === "GET" && path === "/api/v1/repos/acme/web/assignees"
+          ? Response.json({ message: "Not Found" }, { status: 404 })
+          : undefined,
+    })
+    const web = forgejo.repoId("acme", "web")
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    swapped = true
+
+    const response = await call(`/api/board/issue-options?org=acme&repo=web&repoId=${web}`, {
+      headers: { cookie },
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "repo_replaced" })
+  })
+
   it.each([
     ["no repository", "/api/board/issue-options?org=acme&repoId=1", 400],
     ["a path for a repository", "/api/board/issue-options?org=acme&repo=..&repoId=1", 400],
