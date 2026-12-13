@@ -379,15 +379,17 @@ full name in `EPIC_LABEL`) was an epic, and its description and the descriptions
 listed its children. **Import from labels**, on the Epics page, turns those into Tabulo epics.
 Choose up to 20 repositories. Tabulo first shows the epics it would add, marks those from private
 repositories, whose titles everyone who can see the organization will then read, and says how many
-children it could not read. Import adds them and says what it added and skipped.
+children it could not read. Import adds them and says what it added and skipped. Archived
+repositories can be imported too.
 
 - Each labeled issue, open or closed within `BOARD_DONE_DAYS`, becomes an epic with its title.
   Importing again keeps the epics it added before and adds new ones, so you can import other
   repositories later.
 - Pull request children leave their epics: an epic holds only issues.
 - A child that already has an epic keeps it. A child a member removed from an imported epic joins
-  it again when you import again.
-- When Forgejo answers in part, the import adds nothing and asks you to try again.
+  it again when you import again, so Import stays offered when Tabulo finds no new epic.
+- When Forgejo answers in part, the import adds nothing. When Tabulo cannot tell whether an import
+  was saved, it says so and asks you to check the repositories again before you import.
 
 The import reads epics as earlier versions did. In an epic's description, it takes the children
 one per list item, with or without a checkbox:

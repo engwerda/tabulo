@@ -292,15 +292,19 @@ describe("POST /api/epics/import", () => {
     expect(await everyRow()).toEqual(before)
   })
 
-  it("adds a child again that a member took out of the imported epic", async () => {
+  it("adds a child again that a member took out of the imported epic, and no second epic", async () => {
     const { importEpics, join } = await importing()
     await imported(await importEpics())
     expect((await join("web", 2, WEB, null)).status).toBe(200)
+    const epics = await epicRows()
 
+    const dryRun = await importEpics({ dryRun: true })
     const again = await imported(await importEpics())
 
+    expect(await dryRun.json()).toEqual({ preview: [], unread: 0 })
     expect(again).toEqual({ epics: 0, issues: 1, skipped: NONE_SKIPPED })
     expect(await planOf(`${WEB}#2`)).toMatchObject({ epic: "Checkout", revision: 3 })
+    expect(await epicRows()).toEqual(epics)
   })
 
   it("answers with dryRun the epics an import would add now, and writes nothing", async () => {

@@ -1446,7 +1446,13 @@ Before epics were records, an epic was an issue with the `EPIC_LABEL` label, and
 its children in descriptions and timelines. `POST /api/epics/import` takes
 `{ org, repos, dryRun }`, 1 to 20 repository names, and runs that detector once as the user, a
 member, over those repositories. The rules below say what the detector finds. The Epics page
-offers it as Import from labels, which shows the dry run before it imports.
+offers it as Import from labels, over the organization's repositories the member can read, archived
+ones among them. It shows the dry run before it imports, and offers the import when the dry run
+finds no new title too, since the import adds back children removed from the epics it imported. An
+import whose failure `failedRequestAs` does not take as not saved, a 503 `import_incomplete`
+among them, may follow a save: the dialog says Tabulo could not confirm it, quotes no answer, and
+offers Check again, which runs the dry run, in place of the import. The Epics page reads itself
+again once the import ends.
 
 - With `dryRun: true` it writes nothing and answers `{ preview, unread }`: each epic it would
   add as `{ title, private }`, where `private` says that the epic's issue is in a private

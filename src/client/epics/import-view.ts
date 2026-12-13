@@ -1,7 +1,8 @@
 import type { ImportEpicsPreview, ImportEpicsResult } from "../../shared/api.ts"
+import { failedRequestAs } from "../api.ts"
 
-// What the "Import from labels" dialog says: the dry run's epics, and the import's result, worded
-// for people. #29 deletes it with the importer.
+// What the "Import from labels" dialog says: the dry run's epics, the import's result, and a
+// failure, worded for people. #29 deletes it with the importer.
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -34,24 +35,32 @@ export const skippedSentence = ({
 /** What the import's result says: what it added, then what it skipped. */
 export const importResultText = (result: ImportEpicsResult) => {
   const skipped = skippedSentence(result.skipped)
-  if (result.epics === 0 && result.issues === 0) {
+  const added = [
+    result.epics > 0 ? count(result.epics, "epic", "epics") : "",
+    result.issues > 0 ? count(result.issues, "issue", "issues") : "",
+  ].filter((phrase) => phrase !== "")
+  if (added.length === 0) {
     return {
-      title: "Nothing new to add",
-      detail: `Every epic and issue of these repositories is in Tabulo already.${skipped === "" ? "" : ` ${skipped}`}`,
+      title: "Nothing added",
+      detail: skipped === "" ? "The import found no new epic and no child to add." : skipped,
     }
   }
-  return {
-    title: `Added ${count(result.epics, "epic", "epics")} and ${count(result.issues, "issue", "issues")}.`,
-    detail: skipped,
-  }
+  return { title: `Added ${listed(added)}.`, detail: skipped }
 }
 
-/** What the dry run says above its list of titles. */
+/**
+ * What the dry run says above its list of titles, and the import it offers. It offers the import
+ * with no new titles too, since the import also adds children to the epics it imported before.
+ */
 export const previewText = (preview: ImportEpicsPreview) => {
   const epics = preview.preview.length
   const privateTitles = preview.preview.filter((epic) => epic.private).length
   return {
-    title: epics === 0 ? "Nothing new to import" : `${count(epics, "epic", "epics")} to import`,
+    title: epics === 0 ? "No new epic titles" : `${count(epics, "epic", "epics")} to import`,
+    about:
+      epics === 0
+        ? "Tabulo found no epic in these repositories that it has not imported. Importing again adds back children removed from imported epics, and adds children listed since."
+        : "The import reads these repositories again when it runs, and adds the epics and children it finds then.",
     privateNote:
       privateTitles === 0
         ? ""
@@ -62,5 +71,32 @@ export const previewText = (preview: ImportEpicsPreview) => {
       preview.unread === 0
         ? ""
         : `Tabulo has no Forgejo requests left to look up ${count(preview.unread, "child", "children")}, so the import skips ${preview.unread === 1 ? "it" : "them"} unread. Import fewer repositories at a time to read ${preview.unread === 1 ? "it" : "them"}.`,
+    action: epics === 0 ? "Import" : `Import ${count(epics, "epic", "epics")}`,
+  }
+}
+
+/**
+ * What a failed check or import says. A check writes nothing, so it fails plainly. An import fails
+ * plainly only when `failedRequestAs` takes its answer as not saved; any other answer, a 503
+ * `import_incomplete` among them, may follow a saved import, since a gateway can answer anything
+ * after a save. That one quotes no answer, and the dialog offers no import until the member checks
+ * the repositories again (`unconfirmed`).
+ */
+export const importFailure = (step: "check" | "import", error: Error) => {
+  if (step === "check") {
+    return {
+      title: "Could not check these repositories",
+      detail: error.message,
+      unconfirmed: false,
+    }
+  }
+  if (failedRequestAs(error) === "notSaved") {
+    return { title: "Nothing was imported", detail: error.message, unconfirmed: false }
+  }
+  return {
+    title: "Could not confirm the import",
+    detail:
+      "Tabulo could not tell whether the import was saved. The Epics page reads itself again; look there, then check these repositories again before you import.",
+    unconfirmed: true,
   }
 }

@@ -26,7 +26,7 @@ import {
   visibleEpics,
   withEpicOpen,
 } from "../src/client/epics/epics-view.ts"
-import { importResultText, previewText } from "../src/client/epics/import-view.ts"
+import { importFailure, importResultText, previewText } from "../src/client/epics/import-view.ts"
 import { issueRef } from "../src/client/issue/preview.ts"
 import type { Epic, EpicIssue, EpicLink, Epics } from "../src/shared/api.ts"
 
@@ -479,7 +479,7 @@ describe("import from labels", () => {
         ],
         unread: 3,
       }),
-    ).toEqual({
+    ).toMatchObject({
       title: "2 epics to import",
       privateNote:
         "The title marked private comes from a private repository. Once imported, it is readable to everyone who can see the organization.",
@@ -494,21 +494,32 @@ describe("import from labels", () => {
         ],
         unread: 1,
       }),
-    ).toEqual({
+    ).toMatchObject({
       title: "2 epics to import",
       privateNote:
         "The 2 titles marked private come from private repositories. Once imported, they are readable to everyone who can see the organization.",
       unreadNote:
         "Tabulo has no Forgejo requests left to look up 1 child, so the import skips it unread. Import fewer repositories at a time to read it.",
     })
-    expect(previewText({ preview: [], unread: 0 })).toEqual({
-      title: "Nothing new to import",
-      privateNote: "",
-      unreadNote: "",
+  })
+
+  it("offers the import with no new titles, which adds back children removed since", () => {
+    const text = previewText({ preview: [], unread: 0 })
+    expect(text).toMatchObject({ title: "No new epic titles", action: "Import" })
+    expect(text.about).toBe(
+      "Tabulo found no epic in these repositories that it has not imported. Importing again adds back children removed from imported epics, and adds children listed since.",
+    )
+    expect(
+      previewText({ preview: [{ title: "Search", private: false }], unread: 0 }),
+    ).toMatchObject({
+      title: "1 epic to import",
+      action: "Import 1 epic",
+      about:
+        "The import reads these repositories again when it runs, and adds the epics and children it finds then.",
     })
   })
 
-  it("words the result for people, and says a rerun added nothing new", () => {
+  it("words the result for people, and says what a rerun added and skipped", () => {
     const skipped = { pulls: 2, unavailable: 1, unread: 0, claimed: 3, full: 0 }
     expect(importResultText({ epics: 3, issues: 41, skipped })).toEqual({
       title: "Added 3 epics and 41 issues.",
@@ -522,8 +533,43 @@ describe("import from labels", () => {
         skipped: { pulls: 0, unavailable: 0, unread: 0, claimed: 0, full: 0 },
       }),
     ).toEqual({
-      title: "Nothing new to add",
-      detail: "Every epic and issue of these repositories is in Tabulo already.",
+      title: "Nothing added",
+      detail: "The import found no new epic and no child to add.",
+    })
+    expect(importResultText({ epics: 0, issues: 0, skipped })).toEqual({
+      title: "Nothing added",
+      detail:
+        "Skipped 2 pull requests, 1 reference to no issue you can read, and 3 issues already in another epic.",
+    })
+    expect(
+      importResultText({
+        epics: 0,
+        issues: 1,
+        skipped: { pulls: 0, unavailable: 0, unread: 0, claimed: 0, full: 0 },
+      }),
+    ).toEqual({ title: "Added 1 issue.", detail: "" })
+  })
+
+  it("takes a failed check as a failure, and an import whose answer may follow a save as unknown", () => {
+    const unconfirmed = {
+      title: "Could not confirm the import",
+      detail:
+        "Tabulo could not tell whether the import was saved. The Epics page reads itself again; look there, then check these repositories again before you import.",
+      unconfirmed: true,
+    }
+    const incomplete = new RequestFailed("Tabulo imported nothing", 503, "import_incomplete")
+    expect(importFailure("import", incomplete)).toEqual(unconfirmed)
+    expect(importFailure("import", new RequestFailed("Bad gateway", 502, undefined))).toEqual(
+      unconfirmed,
+    )
+    expect(importFailure("import", new TypeError("Failed to fetch"))).toEqual(unconfirmed)
+    expect(
+      importFailure("import", new RequestFailed("web is gone", 400, "repos_unavailable")),
+    ).toEqual({ title: "Nothing was imported", detail: "web is gone", unconfirmed: false })
+    expect(importFailure("check", incomplete)).toEqual({
+      title: "Could not check these repositories",
+      detail: "Tabulo imported nothing",
+      unconfirmed: false,
     })
   })
 })

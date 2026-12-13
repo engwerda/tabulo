@@ -1,13 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { useId, useRef, useState } from "react"
 import { type ImportEpicsPreview, type ImportEpicsResult, MAX_REPOS } from "../../shared/api.ts"
-import {
-  failedRequestAs,
-  fetchOrgRepos,
-  importEpics,
-  previewEpicImport,
-  RequestFailed,
-} from "../api.ts"
+import { fetchOrgRepos, importEpics, previewEpicImport } from "../api.ts"
 import { boardWriteKey } from "../board/board-view.ts"
 import { placeScope } from "../plan/plan-view.ts"
 import { dialogClass, useModal } from "../plan/SprintDialog.tsx"
@@ -15,7 +9,7 @@ import { RepoChecklist } from "../scope/RepoPicker.tsx"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { LockIcon, RefreshIcon, XIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
-import { importResultText, previewText } from "./import-view.ts"
+import { importFailure, importResultText, previewText } from "./import-view.ts"
 
 const muted = "text-zinc-500 dark:text-zinc-400"
 
@@ -32,11 +26,13 @@ type Stage =
 const importMutationKey = (org: string) => [...boardWriteKey(org), "import"] as const
 
 /**
- * Imports the epics the parser finds in labeled issues of at most 20 repositories: a dry run
- * first, whose titles the dialog lists, marking those from private repositories, which become
- * readable to everyone who can see the organization, then the import. No title shows before the
- * dry run answers. The import goes in the organization's one queue, so the Epics page, the plans,
- * and the boards read themselves again once it ends. Running it again adds nothing new.
+ * Imports the epics the parser finds in labeled issues of at most 20 repositories, archived ones
+ * among them: a dry run first, whose titles the dialog lists, marking those from private
+ * repositories, which become readable to everyone who can see the organization, then the import.
+ * No title shows before the dry run answers. The dialog offers the import with no new titles too,
+ * since it adds back children removed from imported epics. The import goes in the organization's
+ * one queue, so the Epics page, the plans, and the boards read themselves again once it ends. When
+ * its answer may follow a save, the dialog offers Check again in its place (`importFailure`).
  */
 export const ImportEpicsDialog = ({
   org,
@@ -48,6 +44,7 @@ export const ImportEpicsDialog = ({
   const id = useId()
   const search = useRef<HTMLInputElement>(null)
   const done = useRef<HTMLButtonElement>(null)
+  const checkAgain = useRef<HTMLButtonElement>(null)
   const { dialog, close } = useModal(() => search.current)
   const repos = useQuery({ queryKey: ["org-repos", org], queryFn: () => fetchOrgRepos(org) })
   const [chosen, setChosen] = useState<ReadonlyArray<string>>([])
@@ -66,17 +63,21 @@ export const ImportEpicsDialog = ({
       setStage({ _tag: "Done", result })
       requestAnimationFrame(() => done.current?.focus())
     },
+    onError: (error) => {
+      if (importFailure("import", error).unconfirmed) {
+        requestAnimationFrame(() => checkAgain.current?.focus())
+      }
+    },
   })
 
   const working = preview.isPending || run.isPending
-  const failure = stage._tag === "Choose" ? preview.error : run.error
-  // An import that may have been saved can run again: it adds nothing twice. Tabulo's own 503
-  // says that it imported nothing.
-  const unconfirmed =
-    failure !== null &&
-    run.isError &&
-    failedRequestAs(failure) === "unknown" &&
-    !(failure instanceof RequestFailed && failure.code === "import_incomplete")
+  const failure =
+    run.error !== null
+      ? importFailure("import", run.error)
+      : preview.error !== null
+        ? importFailure("check", preview.error)
+        : null
+  const unconfirmed = failure?.unconfirmed === true
 
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is on the backdrop
@@ -115,20 +116,8 @@ export const ImportEpicsDialog = ({
 
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-4">
         {failure !== null && (
-          <ErrorNotice
-            tone="warning"
-            title={
-              unconfirmed
-                ? "Could not confirm the import"
-                : stage._tag === "Choose"
-                  ? "Could not check these repositories"
-                  : "Nothing was imported"
-            }
-            className="mb-4"
-          >
-            {unconfirmed
-              ? `${failure.message.replace(/\.?$/, ".")} The Epics page reads itself again to show what was added. Importing again adds nothing twice.`
-              : failure.message}
+          <ErrorNotice tone="warning" title={failure.title} className="mb-4">
+            {failure.detail}
           </ErrorNotice>
         )}
 
@@ -157,7 +146,7 @@ export const ImportEpicsDialog = ({
                 </div>
               ) : (
                 <RepoChecklist
-                  repos={repos.data.filter((repo) => !repo.archived)}
+                  repos={repos.data}
                   selected={chosen}
                   onChange={setChosen}
                   legend="Repositories to import from"
@@ -178,7 +167,7 @@ export const ImportEpicsDialog = ({
           </>
         )}
 
-        {stage._tag === "Preview" && <PreviewList preview={stage.preview} />}
+        {stage._tag === "Preview" && !unconfirmed && <PreviewList preview={stage.preview} />}
 
         {stage._tag === "Done" && <ImportResult result={stage.result} />}
       </div>
@@ -203,20 +192,38 @@ export const ImportEpicsDialog = ({
             </button>
           </>
         )}
-        {stage._tag === "Preview" && (
-          <>
-            <button
-              type="button"
-              disabled={run.isPending}
-              onClick={() => {
-                run.reset()
-                setStage({ _tag: "Choose" })
-              }}
-              className={buttonClass.secondary}
-            >
-              Back
-            </button>
-            {stage.preview.preview.length > 0 || stage.preview.unread > 0 ? (
+        {stage._tag === "Preview" &&
+          (unconfirmed ? (
+            <>
+              <button type="button" onClick={close} className={buttonClass.secondary}>
+                Close
+              </button>
+              <button
+                ref={checkAgain}
+                type="button"
+                onClick={() => {
+                  run.reset()
+                  setStage({ _tag: "Choose" })
+                  preview.mutate(stage.repos)
+                }}
+                className={buttonClass.primary}
+              >
+                Check again
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={run.isPending}
+                onClick={() => {
+                  run.reset()
+                  setStage({ _tag: "Choose" })
+                }}
+                className={buttonClass.secondary}
+              >
+                Back
+              </button>
               <button
                 type="button"
                 aria-disabled={run.isPending || undefined}
@@ -230,15 +237,10 @@ export const ImportEpicsDialog = ({
                   ? "Importing…"
                   : run.isError
                     ? "Try again"
-                    : `Import ${stage.preview.preview.length === 1 ? "1 epic" : `${stage.preview.preview.length} epics`}`}
+                    : previewText(stage.preview).action}
               </button>
-            ) : (
-              <button type="button" onClick={close} className={buttonClass.primary}>
-                Done
-              </button>
-            )}
-          </>
-        )}
+            </>
+          ))}
         {stage._tag === "Done" && (
           <button ref={done} type="button" onClick={close} className={buttonClass.primary}>
             Done
@@ -254,11 +256,7 @@ const PreviewList = ({ preview }: { preview: ImportEpicsPreview }) => {
   return (
     <section aria-label="What the import adds">
       <h3 className="text-sm font-semibold">{text.title}</h3>
-      {preview.preview.length === 0 && (
-        <p className={`mt-1 text-sm ${muted}`}>
-          Every epic of these repositories is in Tabulo already, or none is labeled as one.
-        </p>
-      )}
+      <p className={`mt-1 text-sm text-pretty ${muted}`}>{text.about}</p>
       {preview.preview.length > 0 && (
         <ul className="mt-2 divide-y divide-zinc-100 rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
           {preview.preview.map((epic, index) => (
