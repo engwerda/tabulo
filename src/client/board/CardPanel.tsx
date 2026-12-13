@@ -6,6 +6,7 @@ import { fetchIssueOptions, setAssignee, setLabel, setMilestone } from "../api.t
 import { absoluteTime, relativeTime } from "../format.ts"
 import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
 import type { PanelIssue } from "../issue/panel-issue.ts"
+import type { NameTaken } from "../issue/preview.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ChevronDownIcon, LockIcon, UserMinusIcon, UserPlusIcon } from "../ui/icons.tsx"
 import { LabelChip, LabelList } from "../ui/LabelChip.tsx"
@@ -157,6 +158,12 @@ const Picker = ({
 type CardPanelProps = {
   readonly org: string
   readonly card: BoardCard
+  /**
+   * Whether the board as read now lists another repository's issue under a name, as while the
+   * member holds the board and a read lists the card under its repository's new name: its links
+   * by the held name would open the other one.
+   */
+  readonly nameTaken: NameTaken
   readonly columns: ReadonlyArray<BoardColumn>
   readonly viewer: string
   readonly movable: boolean
@@ -200,6 +207,7 @@ export const focusCardOrBoard = (card: Pick<ShownCard, "key" | "repoId">, column
 export const CardPanel = ({
   org,
   card,
+  nameTaken,
   columns,
   viewer,
   movable,
@@ -292,6 +300,7 @@ export const CardPanel = ({
         closed,
       }}
       name={name}
+      nameTaken={nameTaken}
       reference={<RepoIssueRef repo={card.repo} number={card.number} />}
       placement="beside"
       canComment={editable}

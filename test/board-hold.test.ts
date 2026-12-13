@@ -6,6 +6,7 @@ import {
   type BoardFilters,
   type BoardHold,
   type BoardSeen,
+  boardRepoIds,
   cardMountKey,
   cardRepoId,
   heldBoard,
@@ -26,6 +27,7 @@ import {
 } from "../src/client/board/board-view.ts"
 import { madeMove, NOTHING_AHEAD, writtenCard } from "../src/client/board/writes.ts"
 import { panelMountKey } from "../src/client/issue/panel-issue.ts"
+import { nameTaken } from "../src/client/issue/preview.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
 
@@ -712,6 +714,19 @@ describe("the card the board's panel shows", () => {
     expect(panelMountKey(replacement)).not.toBe(panelMountKey(first))
     // An address without the repository's id knows no issue by it.
     expect(panelCard([renamed], "api#2", undefined)).toEqual({ card: undefined, replaced: false })
+  })
+
+  it("takes a held card's name as taken once the board as read now lists another repository under it", () => {
+    // The member holds the board, which shows api#2; a read lists the issue as core#2 after api
+    // was renamed core, and another repository's #2 under api's name.
+    const renamed = { ...card(2, "todo", "a1"), key: "acme/core#2", repo: "core" }
+    const taken = (cards: ReadonlyArray<BoardCard>) =>
+      nameTaken((repo) => boardRepoIds("acme", { cards }, repo))("ACME/api", testRepoId("api"))
+
+    expect(taken([renamed, replacement])).toBe(true)
+    expect(taken([renamed])).toBe(false)
+    expect(taken([card(2, "todo", "a1")])).toBe(false)
+    expect(nameTaken((repo) => boardRepoIds("acme", undefined, repo))("acme/api", 1)).toBe(false)
   })
 
   it("names the card's repository in the address, which a new tab, Back, and Forward keep", () => {

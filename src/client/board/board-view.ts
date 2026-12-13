@@ -218,6 +218,23 @@ export type ShownBoard = Omit<Board, "cards"> & { readonly cards: ReadonlyArray<
 export const isAnswered = (card: ShownCard): card is BoardCard => card.repoId !== null
 
 /**
+ * The repository ids of the cards `board`, of the organization `org`, lists of the repository
+ * `repo`, an `owner/name`, whatever the case: with `nameTaken`, whether the board as read now lists
+ * another repository's issue under the name a held card shows, whose Forgejo address that name
+ * would open.
+ */
+export const boardRepoIds = (
+  org: string,
+  board: Pick<ShownBoard, "cards"> | undefined,
+  repo: string,
+) =>
+  (board?.cards ?? []).flatMap((card) =>
+    isAnswered(card) && `${org}/${card.repo}`.toLowerCase() === repo.toLowerCase()
+      ? [card.repoId]
+      : [],
+  )
+
+/**
  * The React key of a card: its repository's id with its key, so another repository's
  * issue that a read puts under the same key mounts afresh, closing a menu or picker opened on the
  * first, whose choices would otherwise act on the second.

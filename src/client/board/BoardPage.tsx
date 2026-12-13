@@ -26,6 +26,7 @@ import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { panelMountKey, readAsReplaced } from "../issue/panel-issue.ts"
+import { nameTaken } from "../issue/preview.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
 import { PlanProperties } from "../plan/PlanProperties.tsx"
@@ -79,6 +80,7 @@ import {
 import {
   ALL_ISSUES,
   boardQueryKey,
+  boardRepoIds,
   boardWriteKey,
   CARD_PARAM,
   CARD_REPO_PARAM,
@@ -712,6 +714,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       ? undefined
       : panelCard(data.cards, selectedRef, panelRepoId).card
   const shownRepoId = selectedCard?.repoId
+  // A held board may show the open card under a name the board as read now lists another
+  // repository's issue under: its Forgejo address by that name would open the other one.
+  const taken = nameTaken((repo) => boardRepoIds(org, live, repo))
   // When the address came to name its card, by the clock reads are dated by: only a board read
   // sent since says the board does not have the issue, so a link to an issue the cached board does
   // not list as that issue waits for the board's next read.
@@ -902,9 +907,13 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     } else if (selectedCard !== undefined && (key === "j" || key === "J")) step(1)
     else if (selectedCard !== undefined && (key === "k" || key === "K")) step(-1)
     else if (selectedCard !== undefined && (key === "o" || key === "O")) {
-      // Not once the panel's read answered that another repository took the card's name.
+      // Not once the panel's read answered, or the board as read now lists, that another
+      // repository took the card's name.
       const { repo, repoId, number } = selectedCard
-      if (!readAsReplaced(queryClient, { owner: org, repo, repoId, number })) {
+      if (
+        !taken(`${org}/${repo}`, repoId) &&
+        !readAsReplaced(queryClient, { owner: org, repo, repoId, number })
+      ) {
         window.open(selectedCard.url, "_blank", "noreferrer")
       }
     } else if (
@@ -1446,6 +1455,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
               key={panelMountKey(selectedCard)}
               org={data.org}
               card={selectedCard}
+              nameTaken={taken}
               columns={data.columns}
               viewer={viewer.login}
               movable={data.viewerCanArrange && selectedCard.readOnlyReason === null}
