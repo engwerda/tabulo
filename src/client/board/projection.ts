@@ -76,7 +76,8 @@ export type ReadRef = { readonly kind: "board" | "plan"; readonly board: string 
  * Two reads on their way together that disagree about the issue `key` (`goneIssues`): the newest
  * read that lists it, by when it was sent, whose facts the views show (`newest`), and another that
  * leaves it out although it would show it as that one has it, or lists it with other facts of
- * Forgejo's (`other`). Either may have reached the server last.
+ * Forgejo's, under another name among them, or lists another repository's issue under `key`
+ * (`other`). Either may have reached the server last.
  */
 export type Overlap = {
   readonly key: string
@@ -314,7 +315,10 @@ const sameFacts = (a: BoardCard, b: BoardCard, columns: boolean) =>
  * that were on their way together may have reached the server in either order, so when one leaves
  * out an issue the other lists, or both list it and say otherwise of what Forgejo decides
  * (`sameFacts`), the issue shows as the newest read that lists it has it, and the two overlap
- * (`overlaps`) until the views of both are read again (`settleOverlappingReads`).
+ * (`overlaps`) until the views of both are read again (`settleOverlappingReads`). A read lists an
+ * issue by its identity, whatever name it lists it under, so two reads on either side of a rename
+ * of its repository disagree about its name, though neither reads the other's; and one that lists
+ * another repository's issue under the key disagrees about which issue has the name.
  */
 const goneIssues = (
   reads: OrgReads,
@@ -329,15 +333,20 @@ const goneIssues = (
     shows: (data: A, card: BoardCard) => boolean,
   ) => {
     const listed = new Map(cards.map((card) => [card.key, card]))
+    const byIssue = new Map(cards.map((card) => [identityOf(card), card]))
     for (const [key, card] of newest) {
-      const own = listed.get(key)
+      const atKey = listed.get(key)
+      const own = byIssue.get(identityOf(card.data))
       const { from } = card
-      if (own !== undefined) {
+      if (atKey !== undefined || own !== undefined) {
         // The newest read that lists it was sent before this one's answer came.
         if (from === undefined || sameRead(from, other) || card.readAt > landedAt) continue
-        if (!sameFacts(own, card.data, from.board === other.board)) {
-          overlaps.push({ key, other, newest: from })
-        }
+        // Under another name, or another issue under its key, it differs whatever else it says.
+        const same =
+          own !== undefined &&
+          own === atKey &&
+          sameFacts(own, card.data, from.board === other.board)
+        if (!same) overlaps.push({ key, other, newest: from })
         continue
       }
       if (!shows(data, card.data)) continue

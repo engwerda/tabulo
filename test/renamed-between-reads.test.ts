@@ -7,7 +7,7 @@ import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
 import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
-import { orgClient } from "./org-client.ts"
+import { deferred, orgClient } from "./org-client.ts"
 import { clearPlanTables, stay } from "./plan-session.ts"
 
 // What the pages show of an issue that one board's read lists under its repository's old name and
@@ -23,9 +23,10 @@ const SERVICE = 12
  * A member of acme whose default board reads api, with issue #7 in its sprint, whose board Both
  * reads api and service, with issue #8 in its sprint, and whose board Service reads service. The
  * client reads the default board and Both, each with its plan; then service takes another name and
- * api takes service's, and `readService` reads Service and its plan.
+ * api takes service's (`renameApi`), unless not `renamed`, and `readService` reads Service and its
+ * plan.
  */
-const setUp = async () => {
+const setUp = async (renamed = true) => {
   const forgejo = createFakeForgejo({
     orgs: [
       acme([
@@ -73,8 +74,11 @@ const setUp = async () => {
     await client.readBoard(id)
     await client.readPlan(id)
   }
-  forgejo.renameRepo("acme", "service", "legacy")
-  forgejo.renameRepo("acme", "api", "service")
+  const renameApi = () => {
+    forgejo.renameRepo("acme", "service", "legacy")
+    forgejo.renameRepo("acme", "api", "service")
+  }
+  if (renamed) renameApi()
   const readService = async () => {
     await client.readBoard(service)
     await client.readPlan(service)
@@ -93,7 +97,19 @@ const setUp = async () => {
       }),
     )
   }
-  return { forgejo, client, both, service, sprints, readService, counted, legacyTakes }
+  return {
+    forgejo,
+    call,
+    cookie,
+    client,
+    both,
+    service,
+    sprints,
+    renameApi,
+    readService,
+    counted,
+    legacyTakes,
+  }
 }
 
 const EMPTY = { items: [], sprints: [], unlisted: {} }
@@ -171,6 +187,50 @@ describe("an issue whose newest read lists it under a name another repository to
       ["acme/api#7", SERVICE, null],
     ])
     expect(counted("default", sprints.own)).toBe(1)
+  })
+})
+
+describe("two reads of boards on either side of a rename of the issue's repository", () => {
+  it.each([
+    ["with another title", "Renamed with its repository"],
+    ["with the same title", undefined],
+  ])("overlap, though neither board reads the other's name, %s", async (_, title) => {
+    const { forgejo, call, cookie, service, renameApi } = await setUp(false)
+    const answered = { default: deferred(), service: deferred() }
+    const release = deferred()
+    let holding = true
+    const client = orgClient(async (path, init) => {
+      const held = holding && path === "/api/board?org=acme&board=default"
+      if (held) holding = false
+      const response = await call(path, init)
+      if (held) answered.default.resolve()
+      if (held) await release.promise
+      if (path === `/api/board?org=acme&board=${service}`) answered.service.resolve()
+      return response
+    }, cookie)
+    const defaultBoard = { kind: "board", board: "default" } as const
+    const serviceBoard = { kind: "board", board: service } as const
+    // The default board's read lists api#7, and its answer waits on its way back.
+    const defaultOpened = client.open(defaultBoard)
+    await answered.default.promise
+    // Then api takes the name service, and the Service board's read lists api#7 under it.
+    renameApi()
+    if (title !== undefined) Object.assign(forgejo.issue("acme", "service", 7) ?? {}, { title })
+    const serviceOpened = client.open(serviceBoard)
+    await answered.service.promise
+    release.resolve()
+    await Promise.all([defaultOpened, serviceOpened])
+    await client.land(serviceBoard)
+    await client.land(defaultBoard)
+
+    // Either may have reached the worker last: the page reads both again, one after the other.
+    expect(client.reading()).toEqual([defaultBoard])
+    await client.land(defaultBoard)
+    expect(client.reading()).toEqual([serviceBoard])
+    await client.landAll()
+    expect(client.reading()).toEqual([])
+    client.close(defaultBoard)
+    client.close(serviceBoard)
   })
 })
 

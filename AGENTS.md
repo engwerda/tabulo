@@ -232,7 +232,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   from it but where the page showed the issue (`seenFrom`, `from`).
   - Settings: `newestSettings`, `projectSave`, `unloadedColumns`, `withUnlistedOff`.
   - Issues: `withCards`, `withBoardCards`, and `newestCards` by `laterPlan`, matched by `sameIssue`
-    and never by key, as a write's issue is (`PlaceWrite.shown`), and `goneIssues`. `newestCards`
+    and never by key, as a write's issue is (`PlaceWrite.shown`), and `goneIssues`, which compares
+    two reads' Forgejo facts of an issue by its identity, its name among them, and still by key for
+    another repository's issue under it (`Overlap`). `newestCards`
     keeps each issue under the one key the newest read that lists it has, by its identity, unless a
     newer read lists another issue under that key, which leaves it under none (`newestListings`:
     each issue's newest listing first, then the newest of those that share a key), and

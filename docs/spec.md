@@ -314,11 +314,14 @@ the board.
     once, the leaving one's first and then the other's, so it settles on reads that overlap neither.
     It reads both again the same way when both list an issue and differ in what Forgejo says of it:
     whether it is open, its title, labels, assignees, milestone, or comments, or, between a board
-    and its own plan, its column. Two reads of one view on their way together keep only the one
-    that lands last, which may be the one that reached the server first: when it says otherwise
-    than the one before it of anything but the window it was read for, the page reads that view
-    again, once. It reads none while a write of the member's waits, whose end
-    reads every board and plan again, and then such a view that no page shows any more too. A drag
+    and its own plan, its column. Two reads list the same issue by its repository id and number,
+    whatever name each lists it under, so two on either side of a rename of its repository differ
+    in its name, though neither reads the other's; and one that lists another repository's issue
+    under the issue's name differs in which issue has it. Two reads of one view on their way
+    together keep only the one that lands last, which may be the one that reached the server
+    first: when it says otherwise than the one before it of anything but the window it was read
+    for, the page reads that view again, once. It reads none while a write of the member's waits,
+    whose end reads every board and plan again, and then such a view that no page shows any more too. A drag
     holds its page's view still: it stops the view's reads on their way, and the page reads it no
     more until the drag ends, not even as a write ends or the member refreshes the page, so none
     lands mid-drag; a drag ends at the latest as its page closes, switches boards, or stops showing

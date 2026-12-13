@@ -1146,6 +1146,37 @@ describe("two reads on their way together that both list an issue", () => {
     ).toEqual([])
   })
 
+  it("overlap when they list it under other names, its repository renamed between them", () => {
+    // Neither board reads the other's name: api's, and service's, which api took.
+    const renamed = { ...issue(1, "a1"), key: "acme/service#1", repo: "service" }
+    const service = { ...SAVED, id: "service", repos: ["service"] }
+    expect(
+      overlapping(
+        [["default", boardOf([issue(1, "a1")])]],
+        [["service", { ...planOf([renamed]), board: service }]],
+      ),
+    ).toEqual([
+      {
+        key: "acme/service#1",
+        other: { kind: "board", board: "default" },
+        newest: { kind: "plan", board: "service" },
+      },
+    ])
+  })
+
+  it("overlap when one lists another repository's issue under the name", () => {
+    const other = { ...issue(1, "a1"), repoId: testRepoId("api") + 100, title: "Another" }
+    expect(
+      overlapping([["default", boardOf([issue(1, "a1")])]], [["default", planOf([other])]]),
+    ).toEqual([
+      {
+        key: "acme/api#1",
+        other: { kind: "board", board: "default" },
+        newest: { kind: "plan", board: "default" },
+      },
+    ])
+  })
+
   it("do not overlap when they say the same", () => {
     expect(
       overlapping(
