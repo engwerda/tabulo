@@ -3448,6 +3448,39 @@ describe("two reads of one view on their way together", () => {
     })
   }
 
+  for (const how of ["stopped", "removed"] as const) {
+    it(`${how === "stopped" ? "reads again the view a drag's end owed a read, once that read is stopped with none in its place" : "owes no read to a view the cache no longer holds"}`, async () => {
+      const { forgejo, cookies } = await session()
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      const planKey = planQueryKey("acme", "default")
+      await client.open(plan)
+      await client.land(plan)
+      client.estimate("default", "acme/api#1", 3)
+      const end = holdForDrag(client.queryClient, "acme", planKey)
+      await client.lose()
+      end()
+      await Promise.resolve()
+      expect(client.reading()).toEqual([plan])
+
+      // A store stops the read, as one of a view no page shows, or the page leaves and the cache
+      // lets the view go.
+      if (how === "stopped") await client.queryClient.cancelQueries({ queryKey: planKey })
+      else {
+        client.close(plan)
+        client.queryClient.removeQueries({ queryKey: planKey, exact: true })
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(client.reading()).toEqual(how === "stopped" ? [plan] : [])
+      await client.landAll()
+      expect(client.queryClient.getMutationCache().getAll()).toEqual([])
+      if (how === "stopped") client.close(plan)
+    })
+  }
+
   it("reads the view again once, though that read says the same as the earlier read", async () => {
     const { forgejo, cookies } = await session()
     const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)

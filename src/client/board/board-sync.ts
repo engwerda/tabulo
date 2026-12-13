@@ -154,8 +154,10 @@ const owedReads = new WeakMap<QueryClient, Map<string, OwedRead>>()
 /**
  * Reads the view `owed` names through its query, also when no page shows it or every page that
  * keeps it has it disabled, which `refetchQueries` skips; a read on its way serves, and so does one
- * that replaces it, as the member's refresh, waiting offline or not. The view owes nothing once the read lands or fails, or
- * the cache no longer holds it. A write that starts stops the read, and its end reads the view.
+ * that replaces it, as the member's refresh, waiting offline or not. A read stopped with none in
+ * its place is sent again, unless a drag holds the view, whose end reads it. The view owes nothing
+ * once the read lands or fails, or the cache no longer holds it. A write that starts stops the
+ * read, and its end reads the view.
  */
 const readOwed = async (queryClient: QueryClient, hash: string, owed: OwedRead) => {
   const org = String(owed.queryKey[1])
@@ -173,12 +175,12 @@ const readOwed = async (queryClient: QueryClient, hash: string, owed: OwedRead) 
       (!isAnswer(now.data) || readTimesOf(now.data)?.sentAt === sentAt)
     const owing = owedReads.get(queryClient)
     if (owing?.get(hash) !== owed || writingBoards(queryClient, org)) return
-    if (!stopped) {
+    if (!stopped || queryClient.getQueryCache().get(hash) !== query) {
       owing.delete(hash)
       letGoOfEnded(queryClient, org)
       return
     }
-    if (now?.fetchStatus === "idle") return
+    if (now?.fetchStatus === "idle" && heldByDrag(queryClient, hash)) return
   }
 }
 

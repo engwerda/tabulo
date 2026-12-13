@@ -273,7 +273,8 @@ the board.
     again meanwhile, the page reads it as the drag ends, or at the end of the write its drop makes,
     whether or not a page shows it by then, and again at the end of each later write that stops
     that read, until it or a read that replaced it, as the member's refresh, lands or fails, though
-    it waits offline. Until then the page keeps the member's writes that ended, and a write made
+    it waits offline; one stopped otherwise goes again, and a view the cache let go owes none. Until
+    then the page keeps the member's writes that ended, and a write made
     meanwhile rests on one that may have been saved, and on a sprint's deletion or close whose
     answer may leave its issue out, as on one still on its way, so a drop names every list that
     write may have left its issue in. So once every
