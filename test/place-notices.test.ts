@@ -1246,6 +1246,7 @@ const readOf = (items: ReadonlyArray<PlanItem>, board = "default"): Plan => ({
   unlisted: {},
   otherSprints: [],
   failedRepos: [],
+  repoIds: [testRepoId("api")],
   closedSince: "2026-10-24T09:00:00.000Z",
 })
 

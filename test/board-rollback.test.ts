@@ -696,6 +696,7 @@ describe("a card the server answers, or a move on its way places", () => {
       unlisted: {},
       otherSprints: [],
       failedRepos: failed.failedRepos,
+      repoIds: [testRepoId("api")],
       closedSince: "2026-10-24T09:00:00.000Z",
     }
     expect(withBoardCard(plan, web)).toBe(plan)
@@ -720,6 +721,7 @@ describe("two reads that disagree on a card's plan", () => {
       unlisted: {},
       otherSprints: [],
       failedRepos: [],
+      repoIds: [testRepoId("api")],
       closedSince: "2026-10-24T09:00:00.000Z",
     }
     const reads = (board: Board, boardReadAt: number) => ({
@@ -763,6 +765,7 @@ describe("two reads that disagree on a card's plan", () => {
       unlisted: {},
       otherSprints: [],
       failedRepos: [],
+      repoIds: [testRepoId("api")],
       closedSince: "2026-10-24T09:00:00.000Z",
     }
     const reads = {

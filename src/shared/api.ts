@@ -762,6 +762,14 @@ export const Plan = Schema.Struct({
   unlisted: Schema.Record(Schema.String, Schema.Number),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
   /**
+   * The Forgejo ids of the repositories whose issues the read listed: each of `board.repos` it read
+   * under its name, never one of `failedRepos`, whose issues it listed none of. `unlisted` counts
+   * every sprint issue of any other repository, and of these repositories only those closed before
+   * `closedSince`, so a page tells by them which issues the read counted, whatever name a
+   * repository has since.
+   */
+  repoIds: Schema.Array(Schema.Number),
+  /**
    * When the read's window of closed sprint issues starts, as an ISO time: the earlier of the Done
    * window's start and the active sprint's first day, and at most 90 days back.
    */

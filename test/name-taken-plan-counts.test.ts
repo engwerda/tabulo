@@ -187,6 +187,39 @@ describe("a plan whose sprint holds an issue of a repository its board does not 
     )
     expect(counted("default", planned.id)).toBeNull()
   })
+
+  it("cannot count the sprint once an answer stores that repository's issue under a name the read listed no issue of", async () => {
+    const { forgejo, cookie, client, other, defaultRepos, sprint, place, counted } = await setUp({
+      other: "legacy",
+      apiIssues: [],
+      otherIssues: [boardIssue("legacy", 5)],
+      repos: ["api", "legacy"],
+      otherRepos: ["api"],
+    })
+    const planned = await sprint("Sprint 1", "2026-11-02", "2026-11-13")
+    await place("legacy", OTHER, 5, planned.id)
+    await defaultRepos(cookie, ["api"])
+    expect((await client.readPlan("default")).items).toEqual([])
+    expect(counted("default", planned.id)).toBe(1)
+    forgejo.renameRepo("acme", "api", "core")
+    forgejo.renameRepo("acme", "legacy", "api")
+    await client.readBoard(other)
+    client.move(other, {
+      key: "acme/api#5",
+      toColumn: "Status/In Progress",
+      target: { _tag: "End", end: "top" },
+    })
+
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+    // The answer goes on the default plan's read, which lists only it under api, though the read
+    // read api's issues of another repository and counted legacy's issue among those it left out.
+    const read = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+    expect(read?.items.map((item) => [item.key, item.repoId])).toEqual([["acme/api#5", OTHER]])
+    expect(counted("default", planned.id)).toBeNull()
+    await client.readPlan("default")
+    expect(counted("default", planned.id)).toBe(1)
+  })
 })
 
 /** Closes the fake's first issue of `repo` on 6 November. */

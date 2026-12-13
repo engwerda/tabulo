@@ -16,7 +16,6 @@ import {
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { optimisticRank, rankOrder } from "../../shared/card-order.ts"
-import { repoIdsByName } from "../issue/repo-ids.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -983,16 +982,16 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
 /**
  * `view`, a plan as it shows, with each sprint's `unlisted` as the server will count it, which
  * counts every issue of the sprint that is no item. Where the board's newest settings, as a save on
- * its way or newer settings have them, read other repositories than its own `read`, or a name the
- * read reads may name another repository now (`nameReplaced`): the read counted the issues of a
- * repository the board reads anew without naming them, so the page cannot tell which of them it
- * lists now, and a sprint it counted any issue of leaves `unlisted` until a read under these
- * settings counts them, while one it counted none of still has none. Each issue the read lists
- * that the view lists under no name counts in its sprint (`withLeftCounted`), as its own plan has
- * it (`planOf`), when the board no longer reads its repository, or when it is under another key
- * than the read's or none (`renamed`): a newer read lists it under its repository's new name, or
- * another repository's issue under the key. So does each issue an answer took off the read
- * (`CachedPlan.takenOff`), which the read's counts do not count, once, and none the view lists
+ * its way or newer settings have them, read other repositories than its own `read`, or the view
+ * lists an issue of a repository whose issues the read did not list (`nameReplaced`): the read
+ * counted the issues of a repository the board reads anew without naming them, so the page cannot
+ * tell which of them it lists now, and a sprint it counted any issue of leaves `unlisted` until a
+ * read under these settings counts them, while one it counted none of still has none. Each issue
+ * the read lists that the view lists under no name counts in its sprint (`withLeftCounted`), as its
+ * own plan has it (`planOf`), when the board no longer reads its repository, or when it is under
+ * another key than the read's or none (`renamed`): a newer read lists it under its repository's new
+ * name, or another repository's issue under the key. So does each issue an answer took off the
+ * read (`CachedPlan.takenOff`), which the read's counts do not count, once, and none the view lists
  * again, as once its repository took its old name back.
  */
 const withUnlistedOff = (
@@ -1021,28 +1020,15 @@ const withUnlistedOff = (
 }
 
 /**
- * Whether a name `read` reads may name another repository than the one whose issues the read
- * counted, as far as the issues' repository ids tell (`repoIdsByName`), since a plan names its
- * board's repositories by name only: the read, with the answers stored on it and the issues they
- * took off it (`CachedPlan.takenOff`), lists issues of two repositories under one name; or `view`
- * lists, under a name the read reads, an issue with a plan that the read lists under no name, of a
- * repository the read lists no issue of under that name, as once another repository took it. That
- * issue may be one the read counted in its sprint without naming it. An issue without a plan never
- * had one, so the read counted it in no sprint.
+ * Whether `view` lists an issue with a plan of a repository whose issues `read` did not list
+ * (`Plan.repoIds`), as once that repository took a name the read reads, or an answer stored on the
+ * read put its issue there: the read counted that issue in its sprint without naming it. An issue
+ * without a plan never had one, so the read counted it in no sprint.
  */
-const nameReplaced = (view: ShownPlan, read: CachedPlan) => {
-  const listed = [...read.items, ...(read.takenOff ?? [])]
-  const ids = repoIdsByName(listed)
-  if ([...ids.values()].some((each) => each.length > 1)) return true
-  return view.items.some(
-    (item) =>
-      isAnswered(item) &&
-      item.plan !== null &&
-      readsRepo(read, item.repo) &&
-      !(ids.get(item.repo.toLowerCase())?.includes(item.repoId) ?? false) &&
-      !listed.some((each) => sameIssue(each, item)),
+const nameReplaced = (view: ShownPlan, read: CachedPlan) =>
+  view.items.some(
+    (item) => isAnswered(item) && item.plan !== null && !read.repoIds.includes(item.repoId),
   )
-}
 
 /**
  * Every cached board and plan of the organization as it shows: `reads` with `queue`'s writes on
