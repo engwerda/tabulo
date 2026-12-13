@@ -362,10 +362,10 @@ export const settleOverlappingReads = (queryClient: QueryClient) => {
         // since this settling began, which the next one looks at.
         const data = query.state.data
         if (isAnswer(data) && readTimesOf(data)?.sentAt !== sentAt) continue
-        await queryClient.refetchQueries(
-          { queryKey, exact: true, type: "all" },
-          { cancelRefetch: false },
-        )
+        // Read through the query, which `refetchQueries` skips when every page that keeps it has
+        // it disabled; offline, the read waits for the connection, and settling goes on.
+        const read = query.fetch(undefined, { cancelRefetch: false }).catch(() => undefined)
+        if (query.state.fetchStatus !== "paused") await read
       }
     } finally {
       settling.delete(org)

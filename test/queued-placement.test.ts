@@ -3009,32 +3009,40 @@ describe("two reads of one view on their way together", () => {
     expect(titleOf(client, 1)).toBe(title)
     client.close(plan)
   })
-  it("reads the view again once the write on its way ends, though no page shows it by then", async () => {
-    const { forgejo, cookies } = await session()
-    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
-    await client.open(plan)
-    await client.land(plan)
-    // An estimate waits its turn while the page reads the plan again.
-    client.estimate("default", "acme/api#1", 3)
-    await client.refresh(plan)
-    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
-    await client.readPlan("default")
-    await client.land(plan)
-    expect(client.reading()).toEqual([])
-    client.close(plan)
+  for (const kept of [false, true]) {
+    it(`reads the view again once the write on its way ends, though ${kept ? "the page that keeps it reads it no more" : "no page shows it by then"}`, async () => {
+      const { forgejo, cookies } = await session()
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      const observer = await client.open(plan)
+      await client.land(plan)
+      // An estimate waits its turn while the page reads the plan again.
+      client.estimate("default", "acme/api#1", 3)
+      await client.refresh(plan)
+      Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+      await client.readPlan("default")
+      await client.land(plan)
+      expect(client.reading()).toEqual([])
+      // A board keeps its plan's query, disabled, once its card panel closes.
+      if (kept) observer.setOptions({ ...observer.options, enabled: false })
+      else client.close(plan)
 
-    await client.step()
+      await client.step()
 
-    expect(client.reading()).toEqual([plan])
-    // Another estimate stops that read; its end reads the view again.
-    client.estimate("default", "acme/api#1", 5)
-    expect(client.reading()).toEqual([])
-    await client.step()
+      expect(client.reading()).toEqual([plan])
+      // Another estimate stops that read; its end reads the view again.
+      client.estimate("default", "acme/api#1", 5)
+      expect(client.reading()).toEqual([])
+      await client.step()
 
-    expect(client.reading()).toEqual([plan])
-    await client.land(plan)
-    expect(titleOf(client, 1)).toBe("Renamed")
-  })
+      expect(client.reading()).toEqual([plan])
+      await client.land(plan)
+      expect(titleOf(client, 1)).toBe("Renamed")
+      client.close(plan)
+    })
+  }
 
   it("reads a view a page shows once when the write on its way ends", async () => {
     const { forgejo, cookies } = await session()
