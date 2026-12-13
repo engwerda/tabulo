@@ -769,7 +769,9 @@ none of that organization's boards and plans, as a board read leaves out a repos
 answers under another full name, and a card under a new name only on the boards that read it.
 Either way it takes the issue, by its repository id and number, off every board and plan that
 lists it under the name it had before, so no board shows it twice, and one that reads only that
-name shows it no more, as its next read would, also while that read fails.
+name shows it no more, as its next read would, also while that read fails. A plan that then lists
+the issue nowhere, while it is in one of the board's sprints, counts it among that sprint's issues
+the plan leaves out (`unlisted`), as the server does, until the plan's next read counts them.
 
 - `assignees` takes `{ login, assigned }`. Forgejo has no endpoint that adds a single
   assignee, so Tabulo reads the assignees and writes the whole list with the login added or

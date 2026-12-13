@@ -583,7 +583,8 @@ const editEveryCached = <A>(
  * on none of them, as a board read leaves a transferred repository out. Either way the issue
  * leaves every read that lists it under another name (`withoutOtherNames`), which a rename or
  * transfer that the answer follows took from it, so no read shows it twice, and one that reads only
- * that name shows it no longer, as its next read would.
+ * that name shows it no longer, as its next read would; a plan that then lists it nowhere counts it
+ * in its sprint among those it leaves out (`withLeftCounted`).
  */
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
   const ours = cardOfOrg(org, card)
@@ -598,7 +599,8 @@ export const storeBoardCard = (queryClient: QueryClient, org: string, card: Boar
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
     const items = withoutOtherNames(plan.items, card)
     const listed = items === plan.items ? plan : { ...plan, items }
-    return ours ? withBoardCard(listed, keepingLaterPlan(plan.items)) : listed
+    const kept = keepingLaterPlan(plan.items)
+    return withLeftCounted(plan, ours ? withBoardCard(listed, kept) : listed, kept)
   })
   const newest = newestBoardSettings(orgReads(queryClient, org))
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
@@ -621,6 +623,20 @@ const withoutOtherNames = (cards: ReadonlyArray<BoardCard>, card: BoardCard) =>
   cards.some((each) => each.key !== card.key && sameIssue(each, card))
     ? cards.filter((each) => each.key === card.key || !sameIssue(each, card))
     : cards
+
+/**
+ * `after`, the cached plan `before` with an answer about `issue` stored, with the issue counted
+ * among those its sprint holds that the plan leaves out (`unlisted`) when it left the plan's items,
+ * under every name, while its plan still has it in a sprint the plan counts: the server counts
+ * every issue of a sprint that is no item. A read of the plan answers its own counts.
+ */
+const withLeftCounted = (before: Plan, after: Plan, issue: BoardCard): Plan => {
+  const sprint = issue.plan?.sprint
+  if (sprint == null || !Object.hasOwn(after.unlisted, sprint)) return after
+  const lists = (plan: Plan) => plan.items.some((each) => sameIssue(each, issue))
+  if (!lists(before) || lists(after)) return after
+  return { ...after, unlisted: { ...after.unlisted, [sprint]: (after.unlisted[sprint] ?? 0) + 1 } }
+}
 
 /**
  * Counts a comment the member added to `issue` on every cached plan and board of the

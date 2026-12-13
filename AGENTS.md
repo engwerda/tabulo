@@ -261,7 +261,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`savedBoardQueryKey`), so the read keeps the settings it was listed under. `storeBoardCard`
   stores no card answered under another organization (`cardOfOrg`), as after a transfer, and takes
   the answered issue off every read that lists it under another key (`withoutOtherNames`), the name
-  its repository had before a rename or transfer, so no read shows it twice. The projection's own
+  its repository had before a rename or transfer, so no read shows it twice, and a plan that then
+  lists it nowhere counts it in its sprint's `unlisted` (`withLeftCounted`). The projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it
   goes on keep their dates, and the palette reads a board's cache without the projection. No store lowers a
   plan's revision (`laterPlan`), puts a plan or comment on another issue's card (`sameIssue`), or

@@ -556,7 +556,8 @@ describe("a confirmed card move or new issue", () => {
   it("keeps the later plan a read has of the issue under the name its repository had", () => {
     const queryClient = new QueryClient()
     const held = issue(1, "a1")
-    const later = { ...(held.plan as CardPlan), rank: "a2", revision: 3 }
+    // The read has the issue in sprint 5 of the board, whose other issues it lists all.
+    const later = { ...(held.plan as CardPlan), rank: "a2", sprint: 5, revision: 3 }
     // An edit's answer, under the name api took as it wrote, with an older plan than the read's.
     const renamed = { ...held, key: "acme/service#1", repo: "service" }
     const both = { ...SAVED, repos: ["api", "service"] }
@@ -567,6 +568,7 @@ describe("a confirmed card move or new issue", () => {
     queryClient.setQueryData(planQueryKey("acme", "default"), {
       ...planOf([{ ...held, plan: later }]),
       board: both,
+      unlisted: { 5: 0 },
     })
 
     storeBoardCard(queryClient, "acme", renamed)
@@ -575,7 +577,10 @@ describe("a confirmed card move or new issue", () => {
     expect(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards).toEqual([
       stored,
     ])
-    expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.items).toEqual([stored])
+    const plan = queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+    expect(plan?.items).toEqual([stored])
+    // The plan lists the issue under its new name, so it counts no issue of the sprint it leaves out.
+    expect(plan?.unlisted).toEqual({ 5: 0 })
   })
 
   it("counts a comment on every cached board and plan, which show the newest read of an issue", () => {
