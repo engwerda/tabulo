@@ -30,7 +30,7 @@ import { madeMove, NOTHING_AHEAD, writtenCard } from "../src/client/board/writes
 import { panelMountKey } from "../src/client/issue/panel-issue.ts"
 import { nameTaken } from "../src/client/issue/preview.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
-import { testRepoId } from "./fixtures.ts"
+import { testReadRepos, testRepoId } from "./fixtures.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
 const REVIEW: BoardColumn = {
@@ -92,6 +92,7 @@ const held: Board = {
     card(4, "done", "a0"),
   ],
   failedRepos: [],
+  readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
   sprint: null,
   sprintSince: null,

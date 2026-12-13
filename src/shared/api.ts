@@ -277,6 +277,14 @@ export const Sprint = Schema.Struct({
 })
 export type Sprint = typeof Sprint.Type
 
+/**
+ * A repository whose issues a read listed: the name the read read it under, as its cards' `repo`
+ * has it, and its Forgejo id. A page tells by them which repository had each name when it read it,
+ * whatever issues the read shows of it.
+ */
+export const ReadRepo = Schema.Struct({ repo: Schema.String, repoId: Schema.Number })
+export type ReadRepo = typeof ReadRepo.Type
+
 export const Board = Schema.Struct({
   org: Schema.String,
   board: SavedBoard,
@@ -292,6 +300,11 @@ export const Board = Schema.Struct({
   /** The cards of the shown columns. */
   cards: Schema.Array(BoardCard),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
+  /**
+   * The repositories whose issues the read listed: each of `board.repos` it read under its name,
+   * never one of `failedRepos`, whatever columns `cards` shows.
+   */
+  readRepos: Schema.Array(ReadRepo),
   /** When the Done window of the read starts, as an ISO time: Done lists issues closed since. */
   closedSince: Schema.String,
   /** The board's active sprint, read with the cards' plans; null when it has none. */
@@ -762,13 +775,12 @@ export const Plan = Schema.Struct({
   unlisted: Schema.Record(Schema.String, Schema.Number),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
   /**
-   * The Forgejo ids of the repositories whose issues the read listed: each of `board.repos` it read
-   * under its name, never one of `failedRepos`, whose issues it listed none of. `unlisted` counts
-   * every sprint issue of any other repository, and of these repositories only those closed before
-   * `closedSince`, so a page tells by them which issues the read counted, whatever name a
-   * repository has since.
+   * The repositories whose issues the read listed: each of `board.repos` it read under its name,
+   * never one of `failedRepos`, whose issues it listed none of. `unlisted` counts every sprint issue
+   * of any other repository, and of these repositories only those closed before `closedSince`, so a
+   * page tells by their ids which issues the read counted, whatever name a repository has since.
    */
-  repoIds: Schema.Array(Schema.Number),
+  readRepos: Schema.Array(ReadRepo),
   /**
    * When the read's window of closed sprint issues starts, as an ISO time: the earlier of the Done
    * window's start and the active sprint's first day, and at most 90 days back.

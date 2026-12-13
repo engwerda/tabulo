@@ -22,7 +22,7 @@ import {
 import { madeCreate } from "../src/client/board/writes.ts"
 import type { KeyValueStorage } from "../src/client/stored-data.ts"
 import type { Board, BoardColumn, OrgRepo } from "../src/shared/api.ts"
-import { testRepoId } from "./fixtures.ts"
+import { testReadRepos, testRepoId } from "./fixtures.ts"
 
 /** A board with no active sprint, on a page that shows the sprint's issues once it has one. */
 const NO_SPRINT: SprintsNow = { active: null, all: false, sprints: [] }
@@ -56,6 +56,7 @@ const boardShowing = (
   allColumns: [TODO, BLOCKED, DONE],
   cards: [],
   failedRepos: [],
+  readRepos: testReadRepos(repos),
   closedSince: "2026-10-24T09:00:00.000Z",
   sprint: null,
   sprintSince: null,

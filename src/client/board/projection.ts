@@ -1021,13 +1021,16 @@ const withUnlistedOff = (
 
 /**
  * Whether `view` lists an issue with a plan of a repository whose issues `read` did not list
- * (`Plan.repoIds`), as once that repository took a name the read reads, or an answer stored on the
- * read put its issue there: the read counted that issue in its sprint without naming it. An issue
- * without a plan never had one, so the read counted it in no sprint.
+ * (`Plan.readRepos`), as once that repository took a name the read reads, or an answer stored on
+ * the read put its issue there: the read counted that issue in its sprint without naming it. An
+ * issue without a plan never had one, so the read counted it in no sprint.
  */
 const nameReplaced = (view: ShownPlan, read: CachedPlan) =>
   view.items.some(
-    (item) => isAnswered(item) && item.plan !== null && !read.repoIds.includes(item.repoId),
+    (item) =>
+      isAnswered(item) &&
+      item.plan !== null &&
+      !read.readRepos.some((each) => each.repoId === item.repoId),
   )
 
 /**

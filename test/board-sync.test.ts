@@ -61,7 +61,7 @@ import type {
   Plan,
   PlanItem,
 } from "../src/shared/api.ts"
-import { testRepoId } from "./fixtures.ts"
+import { testReadRepos, testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const deferred = <A>() => {
@@ -273,6 +273,7 @@ const boardOf = (cards: ReadonlyArray<BoardCard>): Board => ({
   allColumns: [TODO, BLOCKED],
   cards,
   failedRepos: [],
+  readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
   sprint: null,
   sprintSince: null,
@@ -289,7 +290,7 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   unlisted: {},
   otherSprints: [],
   failedRepos: [],
-  repoIds: [testRepoId("api")],
+  readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
 })
 

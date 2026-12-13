@@ -94,9 +94,9 @@ describe("GET /api/plan", () => {
     ])
     // The unchanged default board lists the organization's repositories by name.
     expect(answer.board.repos).toEqual(["api", "broken", "secret", "web"])
-    // It names by id only the repositories whose issues it listed.
-    expect(answer.repoIds).toEqual(
-      ["api", "secret", "web"].map((name) => forgejo.repoId("acme", name)),
+    // It names only the repositories whose issues it listed, by name and id.
+    expect(answer.readRepos).toEqual(
+      ["api", "secret", "web"].map((repo) => ({ repo, repoId: forgejo.repoId("acme", repo) })),
     )
     expect(answer.items.map((item) => item.key)).toEqual([
       "acme/api#1",

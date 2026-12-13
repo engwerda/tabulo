@@ -37,6 +37,7 @@ type BoardBody = {
   columns: Array<{ key: string }>
   cards: Array<Card>
   failedRepos: Array<unknown>
+  readRepos: Array<unknown>
 }
 
 beforeEach(async () => {
@@ -759,6 +760,8 @@ describe("GET /api/board", () => {
       { repo: "docs", message: "Forgejo had a problem (HTTP 500); try again in a moment" },
     ])
     expect(board.cards.map((card) => card.key)).toEqual(["acme/web#9"])
+    // It names by name and id only the repositories whose issues it listed.
+    expect(board.readRepos).toEqual([{ repo: "web", repoId: forgejo.repoId("acme", "web") }])
   })
 
   it.each([

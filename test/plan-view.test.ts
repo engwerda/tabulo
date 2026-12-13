@@ -99,7 +99,7 @@ import {
   type PlanItem,
   type Sprint,
 } from "../src/shared/api.ts"
-import { testRepoId } from "./fixtures.ts"
+import { testReadRepos, testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 /** No sprint taken by another add of the member's (`settledAsRead`). */
@@ -158,7 +158,7 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   unlisted: {},
   otherSprints: [],
   failedRepos: [],
-  repoIds: [testRepoId("api")],
+  readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
 })
 
@@ -873,6 +873,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards,
       failedRepos: [],
+      readRepos: testReadRepos(repos),
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -1562,6 +1563,7 @@ describe("sprints on the Plan page", () => {
       allColumns: read.columns,
       cards: read.items.filter((each) => each.number !== 7 && each.number !== 4),
       failedRepos: [],
+      readRepos: read.readRepos,
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,

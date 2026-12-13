@@ -35,7 +35,7 @@ import {
   type Sprint,
   type SprintDeleted,
 } from "../src/shared/api.ts"
-import { testRepoId } from "./fixtures.ts"
+import { testReadRepos, testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 import { stay } from "./plan-session.ts"
 
@@ -1246,7 +1246,7 @@ const readOf = (items: ReadonlyArray<PlanItem>, board = "default"): Plan => ({
   unlisted: {},
   otherSprints: [],
   failedRepos: [],
-  repoIds: [testRepoId("api")],
+  readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
 })
 

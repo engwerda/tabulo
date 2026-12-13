@@ -34,7 +34,7 @@ import {
 } from "../src/client/board/writes.ts"
 import { withBoardCard } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, BoardColumn, Plan } from "../src/shared/api.ts"
-import { testRepoId } from "./fixtures.ts"
+import { testReadRepos, testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
@@ -98,6 +98,7 @@ const loaded: Board = {
     card(4, "done", "a3"),
   ],
   failedRepos: [],
+  readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
   sprint: null,
   sprintSince: null,
@@ -696,7 +697,7 @@ describe("a card the server answers, or a move on its way places", () => {
       unlisted: {},
       otherSprints: [],
       failedRepos: failed.failedRepos,
-      repoIds: [testRepoId("api")],
+      readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
     }
     expect(withBoardCard(plan, web)).toBe(plan)
@@ -721,7 +722,7 @@ describe("two reads that disagree on a card's plan", () => {
       unlisted: {},
       otherSprints: [],
       failedRepos: [],
-      repoIds: [testRepoId("api")],
+      readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
     }
     const reads = (board: Board, boardReadAt: number) => ({
@@ -765,7 +766,7 @@ describe("two reads that disagree on a card's plan", () => {
       unlisted: {},
       otherSprints: [],
       failedRepos: [],
-      repoIds: [testRepoId("api")],
+      readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
     }
     const reads = {

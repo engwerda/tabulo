@@ -258,8 +258,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     counting it in a plan's sprint that no longer lists it by its own newest plan, also when it is
     under no key (`renamedIn`, `newestPlans`, `withUnlistedOff`, `withLeftCounted`), and each
     issue a stored answer took off a plan (`CachedPlan.takenOff`) the same way. A plan read answers
-    the ids of the repositories whose issues it listed (`Plan.repoIds`, from `loadPlan`'s loaded
-    reads, never a failed one's), so `nameReplaced` drops the nonzero counts, as a save that adds a
+    the repositories whose issues it listed, by name and id (`Plan.readRepos`, from `loadPlan`'s
+    loaded reads, never a failed one's), so `nameReplaced` drops the nonzero counts, as a save that adds a
     repository does, once the view lists a planned issue of any other repository, which the read
     counted unnamed, as once that repository took a name the board reads. The server
     answers every card with its `repoId`; only a new issue on its way, which the client shows before

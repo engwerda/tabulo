@@ -666,7 +666,8 @@ export const readBoardRecord = (token: AccessToken, org: string, id: BoardId) =>
 
 /**
  * What an answer says about the board's repositories: the ones the user can read by name, how
- * many they cannot, and the ones that failed.
+ * many they cannot, the ones that failed, and the ones whose issues it listed, each by its name and
+ * Forgejo id (`readRepos`).
  */
 export const boardRepos = (board: BoardRecord, results: ReadonlyArray<RepoIssues>) => ({
   board: toSavedBoard(
@@ -678,6 +679,9 @@ export const boardRepos = (board: BoardRecord, results: ReadonlyArray<RepoIssues
   ),
   failedRepos: results.flatMap((result) =>
     result._tag === "Failed" ? [{ repo: result.name, message: result.message }] : [],
+  ),
+  readRepos: results.flatMap((result) =>
+    result._tag === "Loaded" ? [{ repo: result.repo.name, repoId: result.repo.id }] : [],
   ),
 })
 
@@ -761,7 +765,7 @@ export const loadBoard = (
     const opened = yield* openBoard(token, query)
     const { board, layout, viewerCanArrange } = opened
     const { results, cards, window } = yield* readBoardCards(token, query.org, opened)
-    const { board: saved, failedRepos } = boardRepos(board, results)
+    const { board: saved, failedRepos, readRepos } = boardRepos(board, results)
     return {
       org: query.org,
       board: saved,
@@ -770,6 +774,7 @@ export const loadBoard = (
       allColumns: layout.columns,
       cards: cards.map(({ card }) => card).sort(compareCardOrder),
       failedRepos,
+      readRepos,
       ...window,
     } satisfies Board
   })

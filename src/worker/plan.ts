@@ -133,7 +133,6 @@ export const loadPlan = (
         .filter((sprint) => sprint.board !== board.id && itemSprints.has(sprint.id))
         .sort((a, b) => a.id - b.id),
       unlisted,
-      repoIds: results.flatMap((result) => (result._tag === "Loaded" ? [result.repo.id] : [])),
       closedSince: new Date(windowStart).toISOString(),
     } satisfies Plan
   })

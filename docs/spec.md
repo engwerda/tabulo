@@ -553,7 +553,7 @@ the board.
 | `POST /api/boards` | Adds a board and answers with `{ board }`. |
 | `POST /api/boards/update` | Changes a board and answers with `{ board }`. |
 | `POST /api/boards/delete` | Deletes a board and answers with `{}`. |
-| `GET /api/board?org=&board=` | The board, `columns` (the shown columns), `allColumns` (every column in the board's order), cards, `viewerCanArrange`, `failedRepos`, `closedSince` (the start of the Done window, as an ISO time), `sprint` (the board's active sprint, or null), `sprintSince` (since when Done shows the sprint's closed issues, as an ISO time, or null without a sprint), and `sprintLimit` (how far back a read lists a sprint's closed issues at most: 90 days before it, as an ISO time). `board` is a board id and defaults to `default`. |
+| `GET /api/board?org=&board=` | The board, `columns` (the shown columns), `allColumns` (every column in the board's order), cards, `viewerCanArrange`, `failedRepos`, `readRepos` (the repositories whose issues the read listed, `[{ repo, repoId }]`: each of the board's repositories it read under that name, with its Forgejo id, whatever columns it shows, never one in `failedRepos`), `closedSince` (the start of the Done window, as an ISO time), `sprint` (the board's active sprint, or null), `sprintSince` (since when Done shows the sprint's closed issues, as an ISO time, or null without a sprint), and `sprintLimit` (how far back a read lists a sprint's closed issues at most: 90 days before it, as an ISO time). `board` is a board id and defaults to `default`. |
 | `POST /api/board/move` | Moves one card and answers with `{ card, orderSaved, was }`. |
 | `POST /api/board/issues` | Creates an issue in a column and answers with `{ card, orderSaved, planSaved, sprintState, activeSprint }`. |
 | `POST /api/board/assignees` | Adds or removes one assignee and answers with `{ card }`. |
@@ -1127,7 +1127,7 @@ another board's read lists, and the others once the plan reads itself again. The
 repository's issues without naming them, so until that read a sprint it counted any issues of shows
 no count of those it leaves out, and its deletion's confirmation says its issues go back to the
 backlog without a number. The same holds once the plan lists an issue with a plan of a repository
-whose issues the plan's read did not list (`repoIds`), as once that repository took a name the
+whose issues the plan's read did not list (`readRepos`), as once that repository took a name the
 board reads and a newer read or an answer lists its issue under it. A sprint write goes in turn with the organization's other writes. When the
 server refuses one, as after someone deleted or changed the sprint, or started another sprint of the
 board, or changed the sprint a close's issues were to roll over to, a notice says what happened and
@@ -1306,7 +1306,7 @@ gives no advice on closing a sprint until a read answers.
 
 | Endpoint | Result |
 |---|---|
-| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `otherSprints`, `unlisted`, `failedRepos`, `repoIds`, and `closedSince`. |
+| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `otherSprints`, `unlisted`, `failedRepos`, `readRepos`, and `closedSince`. |
 | `POST /api/sprints` | Adds a planned sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/update` | Renames or redates a sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/start` | Starts a planned sprint and answers with `{ sprint }`. |
@@ -1342,10 +1342,10 @@ issues of each of the board's planned or active sprints that `items` leaves out:
 `closedSince`, in a repository the board does not list or that failed to load, or in one the user
 cannot read. It names none of them, and counts by identity the sprint's issues that are no item, so
 an issue placed into the sprint while the plan is read is an item or counted, never both.
-`repoIds` holds the Forgejo ids of the repositories whose issues the read listed: each of
-`board.repos` it read under its name, never one in `failedRepos`. So `unlisted` counts every sprint
-issue of any other repository, and of these repositories only those closed before `closedSince`,
-whatever name a repository has since.
+`readRepos` holds the repositories whose issues the read listed, as `{ repo, repoId }`: each of
+`board.repos` it read under that name, with its Forgejo id, never one in `failedRepos`. So
+`unlisted` counts every sprint issue of any other repository, and of these repositories only those
+closed before `closedSince`, whatever name a repository has since.
 
 `GET /api/plan` answers 404 when Forgejo does not show the organization to the user, and 404
 with the code `board_not_found` when the organization has no such board. It reads the board's
