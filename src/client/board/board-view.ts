@@ -914,7 +914,8 @@ export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: Visible
     const now = liveCards.get(card.key)
     return now?.repoId === card.repoId ? now : undefined
   }
-  const heldKeys = new Set(held.cards.map((card) => card.key))
+  // By repository too, so another repository's issue under a held key waits as a new card does.
+  const heldKeys = new Set(held.cards.map(cardMountKey))
   const sameSprint = held.sprint?.id === live.sprint?.id
   // Cards the filters hide in both boards cannot move anything on screen, so they never wait.
   const sameLayout =
@@ -926,7 +927,7 @@ export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: Visible
       if (now === undefined) return !seen(card)
       return seen(card) === shows(now) && (!seen(card) || samePlacement(card, now))
     }) &&
-    live.cards.every((card) => heldKeys.has(card.key) || !shows(card))
+    live.cards.every((card) => heldKeys.has(cardMountKey(card)) || !shows(card))
   if (sameLayout) return live
   // The failures of the read the held cards came from, of the repositories the board still reads.
   const repos = new Set(live.board.repos.map((repo) => repo.toLowerCase()))
@@ -964,7 +965,8 @@ type LayoutChanges = {
 
 /**
  * What changed among the cards that the board's filters (`visibleOn`) show in each board, each
- * judged by its own active sprint.
+ * judged by its own active sprint. Another repository's issue under a card's key removes the card
+ * and adds itself.
  */
 export const layoutChanges = (
   before: ShownBoard,
@@ -972,7 +974,11 @@ export const layoutChanges = (
   visibleOn: VisibleOn,
 ): LayoutChanges => {
   const columns = (board: ShownBoard) =>
-    new Map(board.cards.filter(visibleOn(board)).map((card) => [card.key, card.column] as const))
+    new Map(
+      board.cards
+        .filter(visibleOn(board))
+        .map((card) => [cardMountKey(card), card.column] as const),
+    )
   const columnBefore = columns(before)
   const columnAfter = columns(after)
   const keysOnly = (a: Map<string, string>, b: Map<string, string>) =>

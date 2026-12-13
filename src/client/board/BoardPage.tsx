@@ -1,6 +1,6 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
-import { useLocation, useSearchParams } from "wouter"
+import { type SetSearchParams, useLocation, useSearchParams } from "wouter"
 import {
   type BoardCard,
   type CardUpdateResult,
@@ -230,7 +230,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const viewer = useViewer()
   const now = useNow()
   const [, navigate] = useLocation()
-  const [params, setParams] = useSearchParams()
+  const [params, setAddress] = useSearchParams()
   const filters = readFilters(params)
   // The search box updates at once; the board catches up without blocking the next keystroke.
   const searchText = useDeferredValue(filters.text)
@@ -358,7 +358,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   /** Opens the panel of `card`, or closes it for null, recording the card's repository. */
   const setCardParam = (card: ShownCard | null, replace: boolean) =>
-    setParams(
+    setAddress(
       (current) => {
         const next = new URLSearchParams(current)
         if (card === null) next.delete(CARD_PARAM)
@@ -700,6 +700,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     selectedRef === null || data === undefined
       ? { card: undefined, replaced: false }
       : panelCard(data.cards, selectedRef, panelRepoId)
+  /**
+   * Changes the address but for the card it names, so the new history entry records the open card's
+   * repository too, and Back and Forward reopen that issue.
+   */
+  const setParams: SetSearchParams = (next, options) => {
+    const repoId = panelRepoId ?? selectedCard?.repoId
+    setAddress(next, repoId === undefined ? options : { ...options, state: panelEntry(repoId) })
+  }
   if (selectedRef === null) shownPanel.current = null
   else if (selectedCard !== undefined) {
     shownPanel.current = { ref: selectedRef.toLowerCase(), repoId: selectedCard.repoId }

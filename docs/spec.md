@@ -419,7 +419,8 @@ the board.
   dropped while the column order waits does not move, and a notice says to try again. Either
   way, what waits lands. When a layout change lands that the user did not make, Refresh's
   included, screen readers hear one line such as "Board updated: 2 added, 1 moved", counting
-  the cards the filters show, each board by its own active sprint, though not for the board's
+  the cards the filters show, each board by its own active sprint, and another repository's issue
+  in a card's place under its name as one removed and one added, though not for the board's
   first successful read after it opens,
   even when a hold delays it. Keyboard focus on a card that changed column follows the card.
 - **Who arranges.** Only members of the organization may move, reorder, or add cards, and add,
@@ -440,8 +441,9 @@ the board.
   `milestone` (a title or `@none`). `assignee` and `label` can repeat; a card matches any of
   their values. `sprint=all` shows every issue of a board with an active sprint (**Sprint**).
   `card=<repo>#<number>` opens that card's details. The history entry a click on a card adds
-  keeps the Forgejo id of its repository, and an address opened without one keeps the repository
-  of the card it first showed, so the details stay on that issue. When the board then lists the
+  keeps the Forgejo id of its repository, as does each entry a filter change adds or replaces while
+  the details show, and an address opened without one keeps the repository of the card it first
+  showed, so the details stay on that issue, after Back and Forward too. When the board then lists the
   name only as another repository's issue, as after a rename, the details close with a notice
   ("web#9 is now another issue"). Logins cannot contain `@`; a milestone titled `@none` cannot be
   chosen by name.

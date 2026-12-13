@@ -295,6 +295,15 @@ describe("heldBoard with the board's filters", () => {
     expect(heldBoard(mine, shownMove, assignedToMe)).not.toBe(shownMove)
   })
 
+  it("keeps out another repository's issue the filters show under a key the held board hides", () => {
+    // Card 2 is not assigned to ada; another repository's #2 under api's name since is.
+    const live = change(mine, 2, { repoId: 99, title: "Replacement", assignees: ADA })
+    const shown = heldBoard(mine, live, assignedToMe)
+    expect(shown).not.toBe(live)
+    expect(find(shown, 2)).toBe(find(mine, 2))
+    expect(shown.cards.filter(assignedToMe(shown)).map((each) => each.number)).toEqual([1])
+  })
+
   it("is the held board itself when it holds that board again", () => {
     const live = toReview(change(mine, 1, { assignees: [] }), 2)
     const shown = heldBoard(mine, live, assignedToMe)
@@ -394,6 +403,13 @@ describe("layoutChanges when a layout change lands", () => {
     const after = change(change(held, 1, { title: "Renamed" }), 2, { column: "Status/Review" })
     expect(layoutChanges(held, after, search)).toEqual({ added: 0, removed: 1, moved: 1 })
     expect(layoutChanges(after, held, search)).toEqual({ added: 1, removed: 0, moved: 1 })
+  })
+
+  it("counts another repository's issue in a card's place as one removed and one added", () => {
+    const sameColumn = change(held, 2, { repoId: 99, title: "Replacement" })
+    expect(layoutChanges(held, sameColumn, anyCard)).toEqual({ added: 1, removed: 1, moved: 0 })
+    const otherColumn = change(sameColumn, 2, { column: "Status/Review" })
+    expect(layoutChanges(held, otherColumn, anyCard)).toEqual({ added: 1, removed: 1, moved: 0 })
   })
 
   it("leaves out the kinds of change that did not happen", () => {
