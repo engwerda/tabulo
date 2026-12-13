@@ -43,11 +43,6 @@ export type CardActions = {
   readonly moveTo: (card: ShownCard, column: string) => void
   readonly toggleAssigned: (card: ShownCard) => void
   readonly copyLink: (card: ShownCard) => void
-  /**
-   * Whether the card's Forgejo address opens its issue: not once the page knows another repository
-   * took the name the card shows, as a held board may show it.
-   */
-  readonly linked: (card: ShownCard) => boolean
 }
 
 /** An issue's reference after its repository's color mark. */
@@ -73,6 +68,7 @@ const CardMenu = ({
   columns,
   movable,
   assigned,
+  linked,
   actions,
   open,
   onOpenChange,
@@ -82,6 +78,8 @@ const CardMenu = ({
   columns: ReadonlyArray<BoardColumn>
   movable: boolean
   assigned: boolean
+  /** Whether the card's Forgejo address opens its issue (`SortableCardProps.linked`). */
+  linked: boolean
   actions: CardActions
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -139,7 +137,7 @@ const CardMenu = ({
             {assigned ? "Unassign me" : "Assign to me"}
           </button>
         )}
-        {actions.linked(card) && (
+        {linked && (
           <>
             <button
               type="button"
@@ -159,11 +157,7 @@ const CardMenu = ({
               target="_blank"
               rel="noreferrer"
               className={menuItemClass}
-              onClick={(event) => {
-                close()
-                // The page may have learned meanwhile that another repository took the name.
-                if (!actions.linked(card)) event.preventDefault()
-              }}
+              onClick={close}
             >
               <ExternalIcon className="size-4 text-zinc-400" />
               Open in Forgejo
@@ -393,6 +387,11 @@ type SortableCardProps = {
   readonly tabbable: boolean
   /** Forgejo has not confirmed this card's move yet. */
   readonly saving: boolean
+  /**
+   * Whether the card's Forgejo address opens its issue: not once the page knows another repository
+   * took the name the card shows, as a held board may show it. A prop, so an open menu follows it.
+   */
+  readonly linked: boolean
 }
 
 type CardContentsProps = {
@@ -406,6 +405,7 @@ type CardContentsProps = {
   readonly dragging: boolean
   readonly tabbable: boolean
   readonly saving: boolean
+  readonly linked: boolean
   /** dnd-kit's keyboard activation, which the card's link carries. */
   readonly keyboard: {
     readonly ref: (element: HTMLElement | null) => void
@@ -432,6 +432,7 @@ const CardContents = memo(function CardContents({
   dragging,
   tabbable,
   saving,
+  linked,
   keyboard,
 }: CardContentsProps) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -516,6 +517,7 @@ const CardContents = memo(function CardContents({
             columns={columns}
             movable={movable}
             assigned={assigned}
+            linked={linked}
             actions={actions}
             open={menuOpen}
             onOpenChange={setMenuOpen}
@@ -541,6 +543,7 @@ export const SortableCard = memo(function SortableCard({
   hrefBase,
   tabbable,
   saving,
+  linked,
 }: SortableCardProps) {
   const movable = viewerCanArrange && card.readOnlyReason === null
   const sortable = useSortable({ id: card.key, disabled: !movable })
@@ -595,6 +598,7 @@ export const SortableCard = memo(function SortableCard({
         dragging={sortable.isDragging}
         tabbable={tabbable}
         saving={saving}
+        linked={linked}
         keyboard={keyboard}
       />
     </li>

@@ -498,8 +498,8 @@ the board.
   repository, which every link to a card names, keeps them on that issue, in a new tab and after
   Back and Forward too, and once a read lists it under its repository's new name. While the board
   holds still and a read lists another repository's issue under the name a card shows, its
-  details link nothing to Forgejo, its menu offers neither Copy issue link nor Open in Forgejo, and
-  `O` does nothing, as in a dashboard preview. An address without `cardRepo` gets the id of the card it first shows. When a board read sent since the
+  details link nothing to Forgejo, its menu, an open one included, offers neither Copy issue link
+  nor Open in Forgejo, and `O` does nothing, as in a dashboard preview. An address without `cardRepo` gets the id of the card it first shows. When a board read sent since the
   address named the card lists the name only as another repository's issue, as after a rename,
   and no write of the member's is on its way, the details close with a notice ("web#9 is now
   another issue"); a cached board that does not list the issue reads itself again before it says

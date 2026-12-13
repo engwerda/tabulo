@@ -293,6 +293,8 @@ type BoardColumnsProps = {
   readonly onCompose: (column: string) => void
   readonly canCreate: boolean
   readonly actions: CardActions
+  /** Whether a card's Forgejo address opens its issue (`SortableCardProps.linked`). */
+  readonly linked: (card: ShownCard) => boolean
   readonly hrefBase: string
   /** Keys of cards whose move Forgejo has not confirmed yet. */
   readonly saving: ReadonlySet<string>
@@ -324,6 +326,7 @@ export const BoardColumns = ({
   onCompose,
   canCreate,
   actions,
+  linked,
   hrefBase,
   saving,
   panelOpen,
@@ -915,6 +918,7 @@ export const BoardColumns = ({
                           actions={actions}
                           hrefBase={hrefBase}
                           saving={saving.has(cardMountKey(card))}
+                          linked={linked(card)}
                         />
                       )
                     })}

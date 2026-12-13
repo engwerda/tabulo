@@ -1,5 +1,13 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import { useLocation, useSearchParams } from "wouter"
 import {
   type BoardCard,
@@ -25,7 +33,7 @@ import {
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
-import { panelMountKey, readAsReplaced } from "../issue/panel-issue.ts"
+import { panelMountKey, readAsReplaced, replacedReadsOf } from "../issue/panel-issue.ts"
 import { nameTaken } from "../issue/preview.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
@@ -716,7 +724,13 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // repository's issue under: its Forgejo address by that name would open the other one.
   const taken = nameTaken((repo) => boardRepoIds(org, live, repo))
   // Whether a card's Forgejo address opens its issue: not once the panel's read answered, or the
-  // board as read now lists, that another repository took the card's name.
+  // board as read now lists, that another repository took the card's name. The page follows the
+  // panels' answers, so a card's open menu does too.
+  const subscribeToReads = useCallback(
+    (listener: () => void) => queryClient.getQueryCache().subscribe(listener),
+    [queryClient],
+  )
+  useSyncExternalStore(subscribeToReads, () => replacedReadsOf(queryClient))
   const linked = (card: ShownCard) =>
     isAnswered(card) &&
     !taken(`${org}/${card.repo}`, card.repoId) &&
@@ -944,7 +958,6 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     moveTo: moveToTop,
     toggleAssigned,
     copyLink,
-    linked,
   }
   const actions = useMemo<CardActions>(
     () => ({
@@ -952,7 +965,6 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       moveTo: (card, column) => latestActions.current?.moveTo(card, column),
       toggleAssigned: (card) => latestActions.current?.toggleAssigned(card),
       copyLink: (card) => latestActions.current?.copyLink(card),
-      linked: (card) => latestActions.current?.linked(card) ?? false,
     }),
     [],
   )
@@ -1435,6 +1447,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                   canCreate={canCreate}
                   composer={composerView}
                   actions={actions}
+                  linked={linked}
                   hrefBase={hrefBase}
                   onMove={(cardMove, picked) => startMove(cardMove, picked)}
                   onStayed={(picked) => {
