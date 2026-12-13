@@ -2,6 +2,7 @@ import { useId, useState } from "react"
 import type { BoardColumn, Epic, EpicIssue } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { absoluteTime, relativeTime } from "../format.ts"
+import { type ForgejoPage, forgejoPage } from "../issue/preview.ts"
 import { type OpenPreview, previewLink, previewSection } from "../issue/use-issue-preview.tsx"
 import { menuItemClass } from "../plan/PlanRow.tsx"
 import { pointsLabel } from "../plan/plan-view.ts"
@@ -11,6 +12,8 @@ import { cardClass, Popover, touchTarget } from "../ui/primitives.tsx"
 import { completion, epicSection, isAtRisk, type ReadEpicIssue, shortRepo } from "./epics-view.ts"
 
 const muted = "text-zinc-500 dark:text-zinc-400"
+
+type ForgejoLink = (page: ForgejoPage) => string | null
 
 const chipClass =
   "inline-flex max-w-full items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-1.5 py-px text-2xs font-medium text-zinc-700 dark:border-zinc-700/80 dark:bg-zinc-800/60 dark:text-zinc-300"
@@ -88,11 +91,13 @@ const IssueRow = ({
   issue,
   columns,
   onPreview,
+  forgejoLink,
 }: {
   org: string
   issue: EpicIssue
   columns: ReadonlyArray<BoardColumn>
   onPreview: OpenPreview
+  forgejoLink: ForgejoLink
 }) => {
   if (issue._tag === "Unavailable") {
     return (
@@ -117,7 +122,7 @@ const IssueRow = ({
       <div className="min-w-0 flex-1">
         <a
           {...previewLink(issue.key, onPreview, issue.repoId)}
-          href={issue.url}
+          href={forgejoLink(forgejoPage(issue.repo, issue)) ?? ""}
           target="_blank"
           rel="noreferrer"
           className="block rounded-sm text-sm font-medium wrap-anywhere text-zinc-900 before:absolute before:inset-0 hover:text-indigo-700 dark:text-zinc-100 dark:hover:text-indigo-300"
@@ -239,6 +244,7 @@ export const EpicCard = ({
   expanded,
   onExpandedChange,
   onPreview,
+  forgejoLink,
   actions,
   saving,
 }: {
@@ -251,6 +257,8 @@ export const EpicCard = ({
   expanded: boolean
   onExpandedChange: (expanded: boolean) => void
   onPreview: OpenPreview
+  /** The Forgejo address of an issue the page lists (`forgejoUrl`). */
+  forgejoLink: ForgejoLink
   /** What a member does with the epic; undefined for a viewer who is not one. */
   actions: EpicActions | undefined
   /** A write of the epic is on its way. */
@@ -330,7 +338,7 @@ export const EpicCard = ({
             {link._tag === "Issue" ? (
               <a
                 {...previewLink(link.key, onPreview, link.repoId)}
-                href={link.url}
+                href={forgejoLink(forgejoPage(link.repo, link)) ?? ""}
                 target="_blank"
                 rel="noreferrer"
                 className="min-w-0 truncate rounded-sm font-medium text-zinc-700 hover:text-indigo-700 hover:underline dark:text-zinc-300 dark:hover:text-indigo-300"
@@ -445,6 +453,7 @@ export const EpicCard = ({
                 issue={issue}
                 columns={columns}
                 onPreview={onPreview}
+                forgejoLink={forgejoLink}
               />
             ))}
           </ul>

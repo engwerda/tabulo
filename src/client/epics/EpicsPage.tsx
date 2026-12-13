@@ -423,6 +423,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
                     expanded={openEpics.has(String(epic.id))}
                     onExpandedChange={(open) => setEpicOpen(epic.id, open)}
                     onPreview={preview.open}
+                    forgejoLink={preview.forgejoLink}
                     actions={actions}
                     saving={writes.saving(epic)}
                   />
