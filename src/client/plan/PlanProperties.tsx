@@ -524,7 +524,7 @@ const EpicChoices = ({
       <ErrorNotice
         bare
         title="Could not load the epics"
-        onRetry={() => void epics.refetch()}
+        onRetry={settled ? () => void epics.refetch() : undefined}
         retrying={epics.isFetching}
         className="p-1.5 [&>button]:ml-11"
       >
