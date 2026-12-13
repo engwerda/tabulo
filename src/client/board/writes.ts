@@ -1061,7 +1061,7 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
  * where it is not.
  */
 export class NeighbourNotSaved extends Error {
-  /** The neighbour's write that was not saved. */
+  /** The neighbour's write that failed, could not be confirmed, or was saved without its place. */
   readonly neighbour: OrgWrite
   /**
    * Whether the neighbour's write failed, may have been saved though its answer was lost
@@ -1070,7 +1070,7 @@ export class NeighbourNotSaved extends Error {
   readonly outcome: "failed" | "unconfirmed" | "unplaced"
 
   constructor(neighbour: OrgWrite, outcome: "failed" | "unconfirmed" | "unplaced") {
-    super("A neighbour's move was not saved")
+    super("It was dropped beside an issue whose write failed or could not be confirmed")
     this.neighbour = neighbour
     this.outcome = outcome
   }
@@ -1082,13 +1082,13 @@ export class NeighbourNotSaved extends Error {
  * failed first.
  */
 export class MoveSkipped extends Error {
-  /** The earlier move that failed. */
+  /** The earlier move that failed or could not be confirmed. */
   readonly after: MoveWrite
-  /** Why the server did not save it. */
+  /** How it failed: a refusal, a failure that leaves it unconfirmed, or why it was not sent. */
   readonly reason: Error
 
   constructor(after: MoveWrite, reason: Error) {
-    super("An earlier move of the card was not saved")
+    super("An earlier move of the card failed or could not be confirmed")
     this.after = reason instanceof MoveSkipped ? reason.after : after
     this.reason = reason instanceof MoveSkipped ? reason.reason : reason
   }

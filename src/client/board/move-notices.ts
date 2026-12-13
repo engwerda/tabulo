@@ -133,7 +133,7 @@ export const moveFailedNotice = (
         `${partly ? "was only partly applied" : unconfirmed ? "could not be confirmed" : "failed"},`,
         `so its move to ${columnTitle(write.cardMove.toColumn)} was not sent.`,
         sentence(reason.message),
-        ...(partly ? ["The board shows the issue as it is now."] : []),
+        ...(partly ? ["Check the card before moving it again."] : []),
       ].join(" "),
       key,
       ...(partly || unconfirmed ? {} : { action: retry }),
@@ -144,13 +144,13 @@ export const moveFailedNotice = (
   if (error instanceof NeighbourNotSaved) {
     return { tone: "warning", title: didNotMove, detail: notSavedBeside(error), key }
   }
-  // The move changed Forgejo in part. The boards were read again before the next write, so they
-  // show the issue as it is now.
+  // The move changed Forgejo in part. The boards were read again before the next write, unless
+  // that read failed too.
   if (refusedWith(error, "move_partly_applied")) {
     return {
       tone: "error",
       title: "The move was only partly applied",
-      detail: `${sentence(error.message)} The board shows the issue as it is now.`,
+      detail: `${sentence(error.message)} Check the card before moving it again.`,
       key,
     }
   }

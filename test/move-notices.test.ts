@@ -181,7 +181,7 @@ describe("a move that was not sent after an earlier move of its card", () => {
       tone: "error",
       title: { before: "Could not move ", issue, after: "" },
       detail:
-        "Its move to Review was only partly applied, so its move to Done was not sent. Forgejo applied part of the move. The board shows the issue as it is now.",
+        "Its move to Review was only partly applied, so its move to Done was not sent. Forgejo applied part of the move. Check the card before moving it again.",
       key: "card:web#68",
     })
     expect(
