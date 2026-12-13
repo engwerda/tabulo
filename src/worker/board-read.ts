@@ -121,11 +121,15 @@ export const readBoardRepos = (
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
 
-    const readRepo = (name: string): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
+    /** Reads a repository's own read, unless `known` is it already, and its two listings. */
+    const readRepo = (
+      name: string,
+      known?: ForgejoRepo,
+    ): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
       const ref = { owner: org, name }
       return Effect.all(
         [
-          forgejo.repo(token, ref),
+          known === undefined ? forgejo.repo(token, ref) : Effect.succeed(known),
           forgejo.repoIssues(token, ref, { state: "open" }, pool),
           closedSince === null
             ? Effect.succeed(NO_ISSUES)
@@ -222,15 +226,18 @@ export const readBoardRepos = (
       )
     }
 
-    // A repository whose issues changed while it was read is read again once, after the others,
-    // so its second read cannot take the requests theirs need; it fails if they change again.
-    const firstReads = yield* Effect.forEach(repos, readRepo, { concurrency: REPO_CONCURRENCY })
+    // The listings of a repository whose issues changed while they were read are read again once,
+    // after the other repositories, so the second read cannot take the requests theirs need, and
+    // fail on their own if they change again or cannot be read.
+    const firstReads = yield* Effect.forEach(repos, (name) => readRepo(name), {
+      concurrency: REPO_CONCURRENCY,
+    })
     const reads = yield* Effect.forEach(
       firstReads,
       (read, index) =>
         read._tag !== "Changed"
           ? Effect.succeed(read)
-          : readRepo(repos[index] ?? read.repo.name).pipe(
+          : readRepo(repos[index] ?? read.repo.name, read.repo).pipe(
               Effect.map(
                 (again): Exclude<RepoRead, { readonly _tag: "Changed" }> =>
                   again._tag === "Changed"

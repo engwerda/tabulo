@@ -408,14 +408,49 @@ describe("GET /api/board", () => {
 
       expect(board.failedRepos).toEqual([])
       expect(board.cards.filter((card) => card.key.startsWith("acme/web#"))).toHaveLength(9)
-      const paths = forgejo.requests.slice(asked).map(({ path }) => path)
-      const apiReads = paths.flatMap((path, index) =>
-        path === "/api/v1/repos/acme/api" ? [index] : [],
+      const requests = forgejo.requests.slice(asked)
+      const openListings = requests.flatMap(({ path, query }, index) =>
+        path === "/api/v1/repos/acme/api/issues" &&
+        query.get("state") === "open" &&
+        query.get("page") === "1"
+          ? [index]
+          : [],
       )
-      expect(apiReads).toHaveLength(2)
-      expect(paths.findLastIndex((path) => path.startsWith("/api/v1/repos/acme/web"))).toBeLessThan(
-        apiReads[1] ?? -1,
+      expect(openListings).toHaveLength(2)
+      expect(
+        requests.findLastIndex(({ path }) => path.startsWith("/api/v1/repos/acme/web")),
+      ).toBeLessThan(openListings[1] ?? -1)
+      // The second read takes the repository's own read from the first.
+      expect(requests.filter(({ path }) => path === "/api/v1/repos/acme/api")).toHaveLength(1)
+    })
+
+    it("fails only the changed repository when its second read fails", async () => {
+      const web = boardRepo("web", { issues: [boardIssue("web", 1)] })
+      const { forgejo, changes, read } = await shiftingBoard({ others: [web] })
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(
+        () => setState(first)("closed"),
+        // The second read's second page fails.
+        () => {
+          forgejo.repo("acme", "api").failIssueListing = true
+        },
       )
+      const asked = forgejo.requests.length
+
+      const board = await read()
+
+      expect(board.failedRepos).toEqual([expect.objectContaining({ repo: "api" })])
+      expect(board.cards.map((card) => card.key)).toEqual(["acme/web#1"])
+      const secondPages = forgejo.requests
+        .slice(asked)
+        .filter(
+          ({ path, query }) =>
+            path === "/api/v1/repos/acme/api/issues" &&
+            query.get("state") === "open" &&
+            query.get("page") === "2",
+        )
+      expect(secondPages).toHaveLength(2)
     })
   })
 
