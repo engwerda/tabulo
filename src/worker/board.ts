@@ -1067,18 +1067,70 @@ const toCardPullRequests = (key: string, references: Listing<PullReference>): Ca
       reference: action === "closes" ? "closes" : "mentions",
     })
   }
+  return { key, pullRequests: inPullOrder([...byPull.values()]), complete: references.complete }
+}
+
+const inPullOrder = (pulls: ReadonlyArray<CardPullRequest>) =>
+  [...pulls].sort(
+    (a, b) =>
+      PULL_STATE_ORDER[a.state] - PULL_STATE_ORDER[b.state] ||
+      byName(a.repo, b.repo) ||
+      a.number - b.number ||
+      a.repoId - b.repoId,
+  )
+
+/** `pull` under the name its repository has now, `repo`. */
+const namedAs = (pull: CardPullRequest, repo: ForgejoRepo): CardPullRequest => {
+  if (repo.full_name === pull.repo) return pull
+  const [owner = "", name = ""] = repo.full_name.split("/")
+  const path = `/${pull.repo.toLowerCase()}/`
+  const at = pull.url.toLowerCase().indexOf(path)
   return {
-    key,
-    pullRequests: [...byPull.values()].sort(
-      (a, b) =>
-        PULL_STATE_ORDER[a.state] - PULL_STATE_ORDER[b.state] ||
-        byName(a.repo, b.repo) ||
-        a.number - b.number ||
-        a.repoId - b.repoId,
-    ),
-    complete: references.complete,
+    ...pull,
+    key: cardKey(owner, name, pull.number),
+    repo: repo.full_name,
+    url:
+      at < 0
+        ? pull.url
+        : `${pull.url.slice(0, at)}/${repo.full_name}/${pull.url.slice(at + path.length)}`,
   }
 }
+
+/**
+ * The pull requests, each under its repository's name now where two repositories answered under
+ * one name, as when one took the other's name between the timeline's pages: Tabulo reads each of
+ * them by its id, so no link leads to the other's pull request. One whose repository that read
+ * does not answer leaves the list, which then says Forgejo may list more.
+ */
+const withNamesNow = (token: AccessToken, answer: CardPullRequests) =>
+  Effect.gen(function* () {
+    const ids = new Map<string, Set<number>>()
+    for (const pull of answer.pullRequests) {
+      const name = pull.repo.toLowerCase()
+      ids.set(name, (ids.get(name) ?? new Set<number>()).add(pull.repoId))
+    }
+    const shared = [...ids.values()].filter((each) => each.size > 1).flatMap((each) => [...each])
+    if (shared.length === 0) return answer
+    const forgejo = yield* ForgejoClient
+    const repos = new Map(
+      yield* Effect.forEach(
+        shared,
+        (id) =>
+          Effect.exit(forgejo.repoById(token, id)).pipe(Effect.map((read) => [id, read] as const)),
+        { concurrency: "unbounded" },
+      ),
+    )
+    const pullRequests = answer.pullRequests.flatMap((pull) => {
+      const read = repos.get(pull.repoId)
+      if (read === undefined) return [pull]
+      return Exit.isSuccess(read) ? [namedAs(pull, read.value)] : []
+    })
+    return {
+      ...answer,
+      pullRequests: inPullOrder(pullRequests),
+      complete: answer.complete && pullRequests.length === answer.pullRequests.length,
+    }
+  })
 
 /**
  * The pull requests that reference the issue, as the user who owns `token` can read them. Forgejo
@@ -1096,7 +1148,7 @@ export const cardPullRequests = (token: AccessToken, query: CardQuery, budget: P
     )
     const repo = yield* forgejo.repo(token, query.repo)
     if (repo.id !== query.repoId) return yield* new IssueReplaced({ issue: key })
-    return toCardPullRequests(key, yield* referencesRead)
+    return yield* withNamesNow(token, toCardPullRequests(key, yield* referencesRead))
   })
 
 /**

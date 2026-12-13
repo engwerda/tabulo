@@ -343,11 +343,16 @@ const PULL_STATES: Record<
   },
 }
 
-/** `#12` in the issue's repository, `repo#12` elsewhere under its owner, or `owner/repo#12`. */
-const pullRepo = (issue: PanelIssue, repo: string) => {
-  const name = repo.toLowerCase()
-  if (name === `${issue.owner}/${issue.repo}`.toLowerCase()) return ""
-  return name.startsWith(`${issue.owner.toLowerCase()}/`)
+/**
+ * `#12` in the issue's repository, by its id, whatever its name now; `repo#12` elsewhere under its
+ * owner; or `owner/repo#12`.
+ */
+const pullRepo = (
+  issue: PanelIssue,
+  { repo, repoId }: Pick<CardPullRequest, "repo" | "repoId">,
+) => {
+  if (repoId === issue.repoId) return ""
+  return repo.toLowerCase().startsWith(`${issue.owner.toLowerCase()}/`)
     ? repo.slice(issue.owner.length + 1)
     : repo
 }
@@ -402,7 +407,7 @@ const PullRequestList = ({ issue }: { issue: PanelIssue }) => {
                     {PULL_STATES[pull.state].word}
                   </span>
                   <IssueRef
-                    repo={pullRepo(issue, pull.repo)}
+                    repo={pullRepo(issue, pull)}
                     number={pull.number}
                     className="max-w-1/2 text-xs text-zinc-500 dark:text-zinc-400"
                   />

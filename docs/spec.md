@@ -726,7 +726,10 @@ see. Each entry of `pullRequests` is `{ key, repo, repoId, number, title, url, s
 - A reference that a later edit removed is neutered in Forgejo and does not count. A pull
   request that references the issue more than once has one entry, `closes` if any of its
   references closes. Entries are told apart by `repoId` and number, so the pull requests of two
-  repositories that held one name while the timeline was read keep one entry each.
+  repositories that held one name while the timeline was read keep one entry each. Tabulo then
+  reads each of those repositories by its id and names its pull requests, key and link, as the
+  repository is named now; one whose repository that read does not answer leaves the list, and
+  `complete` is false.
 - Open pull requests come first, then drafts, merged, and closed ones, each by repository
   and number.
 

@@ -277,45 +277,83 @@ describe("GET /api/board/issue-pulls", () => {
     ).toHaveLength(4)
   })
 
-  it("lists apart two pull requests of one name and number from two repositories", async () => {
-    // web is renamed site, and next takes its name, between the timeline's first and second page;
-    // both pages reference web#9.
-    const first = pull("web", 9, "merged")
-    const taken = pull("next", 9, "open")
-    const orgs = cardOrgs(
-      [reference(first, "closes"), ...Array.from({ length: 49 }, () => LABELLED), reference(first)],
-      [],
-      { web: [first] },
-    )
-    orgs[0]?.repos.push(boardRepo("next", { id: testRepoId("next"), issues: [taken] }))
-    let pages = 0
-    const { forgejo, call, cookie } = await session({
-      orgs,
-      intercept: (method, path) => {
-        if (method === "GET" && path === "/api/v1/repos/acme/api/issues/1/timeline") {
-          pages += 1
-          if (pages === 2) {
-            forgejo.renameRepo("acme", "web", "site")
-            forgejo.renameRepo("acme", "next", "web")
+  for (const hidden of [false, true]) {
+    it(`lists apart two pull requests of one name and number from two repositories${hidden ? ", without one whose repository the member can no longer read" : ""}`, async () => {
+      // web is renamed site, and next takes its name, between the timeline's first and second page;
+      // both pages reference web#9. site may then be hidden from the member.
+      const first = pull("web", 9, "merged")
+      const taken = pull("next", 9, "open")
+      const orgs = cardOrgs(
+        [
+          reference(first, "closes"),
+          ...Array.from({ length: 49 }, () => LABELLED),
+          reference(first),
+        ],
+        [],
+        { web: [first] },
+      )
+      orgs[0]?.repos.push(boardRepo("next", { id: testRepoId("next"), issues: [taken] }))
+      let pages = 0
+      const { forgejo, call, cookie } = await session({
+        orgs,
+        intercept: (method, path) => {
+          if (method === "GET" && path === "/api/v1/repos/acme/api/issues/1/timeline") {
+            pages += 1
+            if (pages === 2) {
+              forgejo.renameRepo("acme", "web", "site")
+              forgejo.renameRepo("acme", "next", "web")
+              if (hidden) forgejo.repo("acme", "site").hiddenFrom = ["ada"]
+            }
           }
-        }
-        return undefined
-      },
+          return undefined
+        },
+      })
+
+      const response = await call(PULLS, { headers: { cookie } })
+
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as {
+        complete: boolean
+        pullRequests: Array<{
+          key: string
+          repoId: number
+          url: string
+          state: PullState
+          reference: string
+        }>
+      }
+      // Each under its repository's name now, which leads to that repository's own pull request.
+      expect(
+        body.pullRequests.map(({ key, repoId, url, state, reference }) => [
+          key,
+          repoId,
+          url,
+          state,
+          reference,
+        ]),
+      ).toEqual([
+        [
+          "acme/web#9",
+          testRepoId("next"),
+          "https://forgejo.example/acme/web/pulls/9",
+          "open",
+          "mentions",
+        ],
+        ...(hidden
+          ? []
+          : [
+              [
+                "acme/site#9",
+                testRepoId("web"),
+                "https://forgejo.example/acme/site/pulls/9",
+                "merged",
+                "closes",
+              ],
+            ]),
+      ])
+      expect(body.complete).toBe(!hidden)
     })
-
-    const response = await call(PULLS, { headers: { cookie } })
-
-    expect(response.status).toBe(200)
-    const body = (await response.json()) as {
-      pullRequests: Array<{ key: string; repoId: number; state: PullState; reference: string }>
-    }
-    expect(
-      body.pullRequests.map(({ key, repoId, state, reference }) => [key, repoId, state, reference]),
-    ).toEqual([
-      ["acme/web#9", testRepoId("next"), "open", "mentions"],
-      ["acme/web#9", testRepoId("web"), "merged", "closes"],
-    ])
-  })
+  }
 
   it("refuses to answer the pull requests of a repository that took the name of the one the member saw", async () => {
     // Before the request, or while the server reads the timeline, api is renamed away and web,
