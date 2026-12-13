@@ -54,6 +54,7 @@ import {
   type PlacedBy,
   type PlaceWrite,
   refusal,
+  type SavedAnswer,
   type SeenCard,
   type SprintEnd,
   type SprintWrite,
@@ -167,10 +168,9 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
  * saw them, where that is newer than every read that lists them now, as once a read under settings
  * without their repository replaced the newest one that did: each as the newest read had it when
  * the member made the drop, with the server's answers to the writes the drop rests on that were
- * saved since, which that read lost too. The server reads a neighbour itself, wherever its
+ * saved since, which that read lost too, and to every other saved write of the issue whose plan is
+ * later than the copy's (`answeredLater`). The server reads a neighbour itself, wherever its
  * repository is, so the drop still finds its place beside them. They show on no board or plan.
- * The map is one for every write on its way, by issue, so a stale copy one write kept can misplace
- * the picture of another write beside the same issue for one event.
  */
 const keptNeighbours = ({ pending, answers }: OrgQueue, newest: ReadonlyMap<string, SeenCard>) => {
   const kept = new Map<string, KeptCard>()
@@ -194,7 +194,33 @@ const keptNeighbours = ({ pending, answers }: OrgQueue, newest: ReadonlyMap<stri
       }
     }
   }
+  for (const [write, answer] of answers) {
+    const key = "card" in answer ? answer.card.key : answer.key
+    const known = kept.get(key)
+    if (known === undefined || !answeredLater(write, answer, known.data)) continue
+    const data = "card" in answer ? answer.card : { ...known.data, plan: answer.plan }
+    kept.set(key, { ...known, data })
+  }
   return kept
+}
+
+/**
+ * Whether `answer`, the server's answer to the saved `write`, is of the issue `card` and later than
+ * it, by its plan's revision: a copy a write kept from a read that predates the member's own saved
+ * write of the issue would put it where it was before that write, and so misplace every write
+ * dropped beside it.
+ */
+const answeredLater = (write: OrgWrite, answer: SavedAnswer, card: BoardCard) => {
+  const issue: IssueIdentity | undefined =
+    "card" in answer
+      ? answer.card
+      : write._tag === "Place"
+        ? write.shown
+        : isFieldWrite(write)
+          ? write
+          : undefined
+  const plan = "card" in answer ? answer.card.plan : answer.plan
+  return issue !== undefined && sameIssue(issue, card) && laterPlan(plan, card.plan)
 }
 
 /** An issue a move or placement kept (`keptNeighbours`), and the write that kept it (`by`). */

@@ -470,6 +470,9 @@ const SEEDS = [
   525736168,
   // A board deleted while the run held a read of its plan, which the deletion's wait landed.
   1804824524,
+  // A drop beside an issue whose copy another write on its way kept from a read that predates the
+  // member's own saved move of it.
+  1300110242,
 ]
 /**
  * Seeds whose member also estimates issues, which they draw for with rolls of their own, so the
@@ -597,6 +600,9 @@ const SPRINT_SEEDS = [
   // unread change put elsewhere, and a move on another board, made after it, of an issue into the
   // backlog by ranks, so the page showed that issue above it where the server has it below.
   477620897,
+  // A move dropped beside an issue that another write on its way kept as a read had it before the
+  // member's own saved move of it took it to Done.
+  528661538,
 ]
 
 /**
