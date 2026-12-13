@@ -1015,7 +1015,8 @@ copy has the issue open, an estimate or epic choice leaves a copy in its list or
 without a plan the issue's first one, in the backlog, whatever another drop's copy says, though no
 read lists the issue, and the server's
 answer to any saved write of the member's of the issue with a later plan, a deletion or close of its sprint included, replaces a copy, so a drop does not show beside the issue
-as it was before that write. A read of the drop's board newer than the drop's own sight of the issue, under the settings the page showed then, that no longer names the
+as it was before that write. A write's projected rank falls among every plan the page knows, each
+drop's copies' included. A read of the drop's board newer than the drop's own sight of the issue, under the settings the page showed then, that no longer names the
 issue's repository says the member can no longer read it, so the drop shows nowhere, whatever another
 board's read lists. These rules decide only
 what the page shows while a drop waits, never what a later placement of its issue names. Reads may

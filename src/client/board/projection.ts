@@ -466,21 +466,25 @@ const without = (cards: ReadonlyArray<BoardCard>, gone: ReadonlySet<string>) =>
 
 /**
  * The rank the server gives `key` once a write names `place` for it, worked out as
- * `placementRank` does among every plan the client knows, `plans`. Undefined when the server
+ * `placementRank` does among every plan the client knows: the plans so far, and each drop's own
+ * copies (`kept`), which a write may have planned apart from them. Undefined when the server
  * answers 409 instead, as when a neighbour or the named rank shares its rank with another plan.
  */
 const projectedRank = (
-  plans: ReadonlyMap<string, CardPlan | null>,
+  { plans, kept }: Pick<Projecting, "plans" | "kept">,
   key: string,
   place: MovePlacement,
   current: string | null = plans.get(key)?.rank ?? null,
 ) => {
-  const others = rankOrder(
-    [...plans].flatMap(([other, plan]) =>
-      plan === null || other === key ? [] : [{ key: other, rank: plan.rank }],
-    ),
-  )
-  return optimisticRank(others, { ...place, current })
+  const known = new Map<string, { readonly key: string; readonly rank: string }>()
+  const add = (other: string, plan: CardPlan | null) => {
+    if (plan !== null && other !== key) {
+      known.set(JSON.stringify([other, plan.rank]), { key: other, rank: plan.rank })
+    }
+  }
+  for (const [other, plan] of plans) add(other, plan)
+  for (const each of kept.values()) for (const [other, copy] of each) add(other, copy.plan)
+  return optimisticRank(rankOrder([...known.values()]), { ...place, current })
 }
 
 type Projecting = {
@@ -618,7 +622,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) =
   const place = moveNeighbours(madeOn.cards, write.cardMove, (key) =>
     neighbourOf(projecting, made, key),
   )
-  const rank = place === undefined ? undefined : projectedRank(plans, card.key, place)
+  const rank = place === undefined ? undefined : projectedRank(projecting, card.key, place)
   if (place === undefined || rank === undefined) return
   const fields = { ...card, plan: plans.get(card.key) ?? null }
   const moved = movedCard(fields, write.cardMove.toColumn, rank, write.madeAt)
@@ -656,7 +660,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
   const rank =
     before === undefined
       ? undefined
-      : projectedRank(projecting.plans, write.key, { after: null, before, at: null })
+      : projectedRank(projecting, write.key, { after: null, before, at: null })
   if (rank === undefined) return
   const card: NewIssueCard = {
     key: write.key,
@@ -739,7 +743,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   const before = neighbourRanked(projecting, made, place.beforeKey)
   if (after === undefined || before === undefined) return
   const beside = { after, before, at: null }
-  const rank = projectedRank(plans, item.key, beside)
+  const rank = projectedRank(projecting, item.key, beside)
   if (rank === undefined) return
   const to = listMoved(from, write.placement.toSprint)
   const plan = {
@@ -779,7 +783,7 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
   const plan = plans.get(write.key) ?? null
   const value = write._tag === "Points" ? write.points : write.epic
   if (plan === null && value === null) return
-  const rank = projectedRank(plans, write.key, NOWHERE)
+  const rank = projectedRank(projecting, write.key, NOWHERE)
   if (rank === undefined) return
   const withField = (on: CardPlan | null, at: string): CardPlan => ({
     rank: at,
@@ -791,7 +795,7 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
   const fields = withField(plan, rank)
   // A copy without a plan gets the issue's first one, whatever another copy says: in the backlog,
   // after every plan the client knows.
-  const firstRank = plan === null ? rank : projectedRank(plans, write.key, NOWHERE, null)
+  const firstRank = plan === null ? rank : projectedRank(projecting, write.key, NOWHERE, null)
   const first = value === null || firstRank === undefined ? undefined : withField(null, firstRank)
   const card = cards.get(write.key)
   if (card !== undefined) {

@@ -1132,70 +1132,79 @@ describe("a drop beside an issue that no read lists any more", () => {
     })
   }
 
-  it("gives a drop's copy of a New issue its first plan from an estimate, though another drop's newer copy has the issue in a sprint", () => {
-    // The first drop saw web#9 in New, and put api#2 between api#1 and web#9, which the estimate
-    // ranks in the backlog. The second drop saw web#9 in Sprint 7 since. No read lists web#9.
-    const estimate = madeEstimate(itemEstimate("acme", web(null), 5))
-    const first = madePlacement(
-      {
-        org: "acme",
-        board: "default",
-        shown: item(2, inSprint),
-        sprints: [],
-        from: [{ sprint: 7, listChanges: 1 }],
-        placement: {
-          key: "acme/api#2",
-          toSprint: null,
-          target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+  for (const nextNew of [false, true]) {
+    it(`gives a drop's copy of a New issue its first plan from an estimate, though another drop's newer copy has the issue in a sprint${nextNew ? ", and ranks the next New issue an estimate plans after it" : ""}`, () => {
+      // The first drop saw web#9 in New, and put api#2 after web#9, which the estimate ranks in the
+      // backlog: before api#5, which the next estimate ranks there, or else after api#1. The second
+      // drop saw web#9 in Sprint 7 since. No read lists web#9.
+      const estimate = madeEstimate(itemEstimate("acme", web(null), 5))
+      const next = madeEstimate(itemEstimate("acme", item(5, null), 3))
+      const first = madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: item(2, inSprint),
+          sprints: [],
+          from: [{ sprint: 7, listChanges: 1 }],
+          placement: {
+            key: "acme/api#2",
+            toSprint: null,
+            target: nextNew
+              ? { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#5" }
+              : { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+          },
         },
-      },
-      { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: web(null), readAt: 2 }]]) },
-    )
-    const second = madePlacement(
-      {
-        org: "acme",
-        board: "default",
-        shown: item(3, planned("a4")),
-        sprints: [],
-        from: [{ sprint: null, listChanges: 0 }],
-        placement: {
-          key: "acme/api#3",
-          toSprint: 7,
-          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#4" },
+        { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: web(null), readAt: 2 }]]) },
+      )
+      const second = madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: item(3, planned("a4")),
+          sprints: [],
+          from: [{ sprint: null, listChanges: 0 }],
+          placement: {
+            key: "acme/api#3",
+            toSprint: 7,
+            target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#4" },
+          },
         },
-      },
-      {
-        ...NOTHING_AHEAD,
-        read: new Map([["acme/web#9", { data: web(planned("a5", { sprint: 7 })), readAt: 3 }]]),
-      },
-    )
-    const read = readOf(
-      ["api"],
-      [
-        item(1, planned("a1")),
-        item(2, inSprint),
-        item(3, planned("a4")),
-        item(4, planned("a6", { sprint: 7 })),
-      ],
-      4,
-    )
-    const views = project(
-      {
-        boards: new Map(),
-        plans: new Map([["default", read]]),
-        saved: new Map(),
-        known: new Map(),
-      },
-      { ...NO_WRITES, pending: [estimate, first, second] },
-    )
+        {
+          ...NOTHING_AHEAD,
+          read: new Map([["acme/web#9", { data: web(planned("a5", { sprint: 7 })), readAt: 3 }]]),
+        },
+      )
+      const read = readOf(
+        ["api"],
+        [
+          item(1, planned("a1")),
+          item(2, inSprint),
+          item(3, planned("a4")),
+          item(4, planned("a6", { sprint: 7 })),
+          item(5, null),
+        ],
+        4,
+      )
+      const views = project(
+        {
+          boards: new Map(),
+          plans: new Map([["default", read]]),
+          saved: new Map(),
+          known: new Map(),
+        },
+        {
+          ...NO_WRITES,
+          pending: nextNew ? [estimate, next, first, second] : [estimate, first, second],
+        },
+      )
 
-    expect(keys(planLists(views.plans.get("default") as Plan).backlog)).toEqual([
-      "acme/api#1",
-      "acme/api#2",
-    ])
-    expect(sprintOf(views)).toEqual(["acme/api#3", "acme/api#4"])
-    expect(views.placedBy.get("acme/api#2")?.rank).toBe(first)
-  })
+      expect(keys(planLists(views.plans.get("default") as Plan).backlog)).toEqual(
+        nextNew ? ["acme/api#1", "acme/api#2", "acme/api#5"] : ["acme/api#1", "acme/api#2"],
+      )
+      expect(sprintOf(views)).toEqual(["acme/api#3", "acme/api#4"])
+      expect(views.placedBy.get("acme/api#2")?.rank).toBe(first)
+    })
+  }
 
   for (const otherAt of [1, 3, 5]) {
     it(`shows nowhere a drop beside an issue of a repository the member can no longer read, though another board's ${otherAt === 1 ? "older read than the drop's copy" : otherAt === 3 ? "read newer than the drop's copy" : "read newer than the drop's board's that left it out"} lists it`, () => {
