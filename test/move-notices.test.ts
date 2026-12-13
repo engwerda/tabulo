@@ -104,14 +104,15 @@ describe("a move the server refused", () => {
   })
 })
 
+const boardReadFailed =
+  "Tabulo could not read web to find the end of the list. Forgejo had a problem (HTTP 500); try again in a moment"
+
 describe("a move that may have been saved", () => {
   it.each([
     ["a gateway lost the answer", new RequestFailed("Upstream response lost", 502, undefined)],
     ["Tabulo answered with its own code", refused("forgejo", "Forgejo answered 500", 502)],
-    [
-      "a repository failed to list",
-      refused("board_read_failed", "Forgejo did not list every repository of the board", 503),
-    ],
+    // The Worker's own message for this code, as test/board-ends.test.ts pins it.
+    ["a repository failed to list", refused("board_read_failed", boardReadFailed, 503)],
     [
       "a gateway answered with a refusal's code",
       refused("board_changed", "The board changed before the move could be saved", 502),
@@ -171,6 +172,17 @@ describe("a move that was not sent after an earlier move of its card", () => {
     })
   })
 
+  it("says the earlier move could not be confirmed when a repository failed to list", () => {
+    const lost = new MoveSkipped(earlier, refused("board_read_failed", boardReadFailed, 503))
+
+    expect(moveFailedNotice(lost, later, columnTitle, retry)).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: "" },
+      detail: `Its move to Review could not be confirmed, so its move to Done was not sent. ${boardReadFailed}.`,
+      key: "card:web#68",
+    })
+  })
+
   it("offers no Retry after Forgejo applied the earlier move in part", () => {
     const partly = new MoveSkipped(
       earlier,
@@ -190,8 +202,13 @@ describe("a move that was not sent after an earlier move of its card", () => {
         earlier,
         columnTitle,
         retry,
-      ).action,
-    ).toBeUndefined()
+      ),
+    ).toEqual({
+      tone: "error",
+      title: "The move was only partly applied",
+      detail: "Forgejo applied part of the move. Check the card before moving it again.",
+      key: "card:web#68",
+    })
   })
 
   it("says neither was sent, without Retry, when the earlier one was dropped beside an issue whose write failed", () => {
