@@ -267,7 +267,7 @@ the board.
     again, once. It reads none while a write of the member's waits, whose end
     reads every board and plan again, and then such a view that no page shows any more too. A drag
     holds its page's view still: it stops the view's reads on their way, and the page reads it no
-    more until the drag ends, so none lands mid-drag; when it stopped one, or the view was to be read
+    more until the drag ends, not even as a write ends, so none lands mid-drag; when it stopped one, or the view was to be read
     again meanwhile, the page reads it as the drag ends, or at the end of the write its drop makes. So once every
     read has landed and no write waits, the page
     shows each board and plan as the server has it.
