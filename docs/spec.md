@@ -272,9 +272,10 @@ the board.
     the cards or rows it drags, as under a filter that matches none. When it stopped one, or the view was to be read
     again meanwhile, the page reads it as the drag ends, or at the end of the write its drop makes,
     whether or not a page shows it by then, and again at the end of each later write that stops
-    that read, until it lands or fails. Until then the page keeps the member's writes that ended,
-    and a write made meanwhile rests on one that may have been saved as on one still on its way, so
-    a drop names every list that write may have left its issue in. So once every
+    that read, until it lands or fails. Until
+    then the page keeps the member's writes that ended, and a write made meanwhile rests on one that
+    may have been saved, a sprint's deletion or close among them, as on one still on its way, so a
+    drop names every list that write may have left its issue in. So once every
     read has landed and no write waits, the page
     shows each board and plan as the server has it.
   - **Newest settings.** A board and its plan show by the newest settings of the board that the page

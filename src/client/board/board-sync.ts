@@ -968,6 +968,28 @@ export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), orgQueue(queryClient, org))
 
 /**
+ * The member's writes of `org` that ended and may have been saved (`mayHaveSaved`), in the order
+ * made: card writes, and deletions and closes of sprints, each after the card writes made before it.
+ */
+const unconfirmedWrites = (queryClient: QueryClient, org: string) => {
+  const writes: Array<OrgWrite> = []
+  const changing: Array<BoardChange> = []
+  const sprints = hashKey(sprintMutationKey(org))
+  for (const { options, state } of queryClient
+    .getMutationCache()
+    .findAll({ mutationKey: boardWriteKey(org) })) {
+    const { variables: write, error } = state
+    if (state.status !== "error" || error === null || !mayHaveSaved(error)) continue
+    if (isOrgWrite(write)) writes.push(write)
+    const key = options.mutationKey
+    if (key !== undefined && hashKey(key) === sprints && endsSprint(write as SprintWrite)) {
+      changing.push({ _tag: "Sprint", write: write as SprintWrite, after: writes.length })
+    }
+  }
+  return { writes, changing }
+}
+
+/**
  * The organization's writes on their way as the member makes a write now, and those that ended and
  * may have been saved while a view a drag held may not show them, which of them put each issue
  * where the pages show it, which a drop made now rests on, and each issue as the newest read that
@@ -979,18 +1001,22 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
   const views = project(reads, queue)
   // While a drag holds a view a read passed by, the view may still show an issue where it was
   // before a write that ended and may have been saved, whose read it owes (`letGoOfEnded`): a write
-  // made now rests on how that one ended, as on a write on its way.
-  const unconfirmed = readsOwed(queryClient, org)
-    ? [...queue.failed].flatMap(([write, reason]) => (mayHaveSaved(reason) ? [write] : []))
-    : []
+  // made now rests on how that one ended, as on a write on its way. Every write that ended was made
+  // before every write on its way, which runs after it.
+  const ended = readsOwed(queryClient, org)
+    ? unconfirmedWrites(queryClient, org)
+    : { writes: [], changing: [] }
   return {
-    writes: [...unconfirmed, ...queue.pending],
+    writes: [...ended.writes, ...queue.pending],
     placedBy: views.placedBy,
     read: newestCards(reads),
     settings: new Map(
       [...views.boards, ...views.plans].map(([id, view]) => [id, view.board] as const),
     ),
-    changing: queue.changing,
+    changing: [
+      ...ended.changing,
+      ...queue.changing.map((change) => ({ ...change, after: change.after + ended.writes.length })),
+    ],
   }
 }
 
