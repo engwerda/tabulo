@@ -366,6 +366,11 @@ export const CreateCardRequest = Schema.Struct({
   /** The board, which must read the repository and show the column. */
   board: Schema.String,
   repo: Schema.String,
+  /**
+   * The Forgejo id of the repository the member chose (`OrgRepo.repoId`). The server creates
+   * nothing once `repo` names another repository (409 `repo_replaced`).
+   */
+  repoId: Schema.Int.check(Schema.isGreaterThan(0)),
   title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(255)),
   /** A Todo or Status column key; Done is refused. */
   column: Schema.String,

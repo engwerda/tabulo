@@ -2995,7 +2995,12 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     if (column === undefined || repo === undefined) return undefined
     // The composer puts it in the board's active sprint, unless the address shows all issues.
     const all = event % 3 === 0 ? ALL_ISSUES : null
-    const write = made(() => client.create(board, { repo, title: `New ${event}`, column }, all))
+    // The repository that has the name now, as the organization's listing the composer takes the
+    // id from names it.
+    const repoId = forgejo.repoId("acme", repo)
+    const write = made(() =>
+      client.create(board, { repo, repoId, title: `New ${event}`, column }, all),
+    )
     if (write.sprint !== null) count("sprint create")
     lastWritten = write.key
     madeOn(write, { kind: "board", board }, write.key)

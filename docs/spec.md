@@ -347,7 +347,9 @@ the board.
     two reads of the same settings, the later one says which repositories the member can read. While
     the member's save of the settings is on its way, the board and its plan show by the settings it
     sends, the counts of each sprint's issues the plan leaves out among them.
-    The new-issue composer offers those repositories; when the one the member chose leaves the
+    The new-issue composer offers those repositories that the organization's repository listing
+    names, not archived, each with the Forgejo id the listing names it by, which the new issue
+    sends; while the listing loads it offers none. When the one the member chose leaves the
     board, it asks for another rather than pick one. A column whose cards the board's own read did
     not list, as while a save that adds a repository waits, says that its cards have not loaded yet
     rather than that it has none; after a repository failed to list or was cut short, in the board's
@@ -716,8 +718,10 @@ The server makes every check before it writes anything:
    after a refusal the server reads it again, since someone else changed it. The answer's `was`
    holds the column and the rank, or null, the card had before the move, which Undo sends back.
 
-`POST /api/board/issues` takes `{ org, board, repo, title, column }` and an optional `sprint`, the
-id of the sprint the issue joins. The title is trimmed text of 1 to 255 characters. A new issue shows first in its column on the board it was made on, so it
+`POST /api/board/issues` takes `{ org, board, repo, repoId, title, column }` and an optional
+`sprint`, the id of the sprint the issue joins. `repoId` is the Forgejo id of the repository the
+member chose, as the organization's repository listing named it. The title is trimmed text of 1 to
+255 characters. A new issue shows first in its column on the board it was made on, so it
 ranks before a card the filters hide too, which keeps it first once the filters change. The
 server makes every check, and reads the column's top, before Forgejo creates the issue:
 
@@ -728,20 +732,29 @@ server makes every check, and reads the column's top, before Forgejo creates the
    column, such as a status label removed since the user's board was loaded.
 3. Answers 409 with the code `off_board` when the board does not read the repository, or when
    Forgejo answers the repository under another full name, and `column_hidden` when the board
-   hides `column`, as a move does. Only the repository's name is checked before whether the
-   repository is archived; the rest comes after step 2. With a `sprint` of the organization that
+   hides `column`, as a move does. It answers 409 with the code `repo_replaced` when the
+   repository read answers another id than `repoId`: the repository the member chose was renamed
+   away and another took its name, which a new issue names as `GET /api/board/issue-options`
+   does, since it names no issue yet. Only the repository's name and id are checked before
+   whether the repository is archived; the rest comes after step 2. With a `sprint` of the organization that
    belongs to a board that does not list the repository, it answers 400. A sprint that is gone is
    no refusal.
 4. Reads the board's repositories and takes the first planned card it shows in `column`, as a move
    to the top does, and answers 503 with the code `board_read_failed` when a repository's listing
    fails or needs more than 100 pages.
-5. Creates the issue in Forgejo as the user, with the column's status label for a status
-   column. Forgejo drops the label without an error when the user cannot write the
+5. Reads the repository again right before it creates the issue, since the reads of step 4 take
+   a while and Forgejo creates an issue by its repository's name, and answers `off_board` or
+   `repo_replaced` as in step 3, creating nothing. Only the moment between that read and the
+   creation stays open. Creates the issue in Forgejo as the user, with the column's status label
+   for a status column. Forgejo drops the label without an error when the user cannot write the
    repository's issues; the card then lands in Todo. A Forgejo refusal answers with its status.
-   Forgejo follows a rename or transfer of the repository since the checks to its new name and
+   Forgejo follows a rename or transfer of the repository since that read to its new name and
    creates the issue there. The answer's card then names the issue there, which the board does not
    show, and the issue gets no plan, with `orderSaved: false`; the page puts a card of another
-   organization on none of its boards and plans, as for a card edit.
+   organization on none of its boards and plans, as for a card edit. An issue Forgejo answers in
+   another repository than `repoId`, one that took the name in that moment, gets no plan either;
+   the answer's card names it under that repository's id, and the notice says it went to the
+   repository that took the name.
 6. Gives the new issue a plan ranked directly before that card, so it shows first in its column.
    When the column has no planned card, or the issue landed in another column, it ranks after
    every other plan, which shows it first in a column without planned cards. With `sprint`, the

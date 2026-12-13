@@ -53,6 +53,7 @@ import {
 import {
   type BoardFilters,
   boardQueryKey,
+  boardRepoIds,
   type CardDrop,
   type CardMove,
   cardLanding,
@@ -962,15 +963,31 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
 
   /**
    * A new issue made with the composer of a column on `board` as it shows now, which joins the
-   * sprint the board shows (`shownSprint`) unless the address shows all issues (`sprint`).
+   * sprint the board shows (`shownSprint`) unless the address shows all issues (`sprint`). It names
+   * the repository the member chose by `repoId`, which the page takes from the organization's
+   * listing (`creatableRepos`), or else by the one id of the cards of `repo` the board shows.
    */
   const create = (
     board: string,
-    issue: { readonly repo: string; readonly title: string; readonly column: string },
+    issue: {
+      readonly repo: string
+      readonly repoId?: number | undefined
+      readonly title: string
+      readonly column: string
+    },
     sprint: BoardFilters["sprint"] = null,
   ): CreateWrite => {
-    const joins = shownSprint(shownBoard(board), sprint)?.id ?? null
-    return enqueue(creates, madeCreate({ org, board }, { ...issue, sprint: joins }, MADE_AT))
+    const shown = shownBoard(board)
+    const joins = shownSprint(shown, sprint)?.id ?? null
+    const shownIds = boardRepoIds(org, shown, `${org}/${issue.repo}`)
+    const repoId = issue.repoId ?? (shownIds.length === 1 ? shownIds[0] : undefined)
+    if (repoId === undefined) {
+      throw new Error(`board ${board} shows no one repository ${issue.repo}: name its repoId`)
+    }
+    return enqueue(
+      creates,
+      madeCreate({ org, board }, { ...issue, repoId, sprint: joins }, MADE_AT),
+    )
   }
 
   const turn = () => {

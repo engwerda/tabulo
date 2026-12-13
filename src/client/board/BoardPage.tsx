@@ -88,6 +88,7 @@ import {
   type CardMove,
   cardRef,
   cardRepoId,
+  creatableRepos,
   FILTER_PARAMS,
   isAnswered,
   isFiltered,
@@ -690,14 +691,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       return next
     })
 
-  const archived = new Set(
-    (repos.data ?? []).filter((repo) => repo.archived).map((repo) => repo.name),
-  )
-  const failed = new Set((data?.failedRepos ?? []).map((failure) => failure.repo))
-  const creatableRepos = (data?.board.repos ?? []).filter(
-    (repo) => !archived.has(repo) && !failed.has(repo),
-  )
-  const canCreate = data?.viewerCanArrange === true && creatableRepos.length > 0
+  const creatable = data === undefined ? [] : creatableRepos(data, repos.data)
+  const canCreate = data?.viewerCanArrange === true && creatable.length > 0
   const firstCreatable = data?.columns.find((column) => column._tag !== "Done")
   // The columns whose cards the board's own read did not list: every column while the board shows
   // a repository that read did not list, as one that failed or while a save that adds one waits,
@@ -1025,7 +1020,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           board: data,
           canCreate,
           filteredOut: noMatches,
-          repos: creatableRepos,
+          repos: creatable,
           sprint,
           allIssues: filters.sprint === ALL_ISSUES,
           pending: queued,

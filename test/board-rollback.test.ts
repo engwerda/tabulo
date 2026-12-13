@@ -249,7 +249,7 @@ const toTop = (number: number, toColumn: string): CardMove => ({
   target: { _tag: "End", end: "top" },
 })
 
-const newIssue = { repo: "api", title: "New", column: "todo" }
+const newIssue = { repo: "api", repoId: testRepoId("api"), title: "New", column: "todo" }
 
 describe("what a queued move or new issue sends", () => {
   it("names the issue the board as the member sees it shows, once another took its name", () => {
@@ -317,6 +317,7 @@ describe("what a queued move or new issue sends", () => {
       org: "acme",
       board: "k3x9q2m7",
       repo: "api",
+      repoId: testRepoId("api"),
       title: "New",
       column: "todo",
     })

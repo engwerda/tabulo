@@ -489,7 +489,7 @@ describe("a confirmed card move or new issue", () => {
     ).mutate(
       madeCreate(
         { org: "acme", board: "k3x9q2m7" },
-        { repo: "api", title: "New", column: "todo" },
+        { repo: "api", repoId: testRepoId("api"), title: "New", column: "todo" },
         "2026-11-09T12:00:00Z",
       ),
     )
@@ -497,7 +497,14 @@ describe("a confirmed card move or new issue", () => {
     await create
 
     expect(created).toEqual([
-      { org: "acme", board: "k3x9q2m7", repo: "api", title: "New", column: "todo" },
+      {
+        org: "acme",
+        board: "k3x9q2m7",
+        repo: "api",
+        repoId: testRepoId("api"),
+        title: "New",
+        column: "todo",
+      },
     ])
     expect(todoWhenSent).toEqual([5, 1, 2])
     const todo = queryClient
@@ -769,7 +776,7 @@ describe("a move that Forgejo applied only in part", () => {
     ).mutate(
       madeCreate(
         { org: "acme", board: "default" },
-        { repo: "api", title: "New", column: "Status/Blocked" },
+        { repo: "api", repoId: testRepoId("api"), title: "New", column: "Status/Blocked" },
         "2026-11-09T12:00:00Z",
       ),
     )
@@ -898,7 +905,7 @@ describe("a move that failed", () => {
     ).mutate(
       madeCreate(
         { org: "acme", board: "default" },
-        { repo: "api", title: "New", column: "todo" },
+        { repo: "api", repoId: testRepoId("api"), title: "New", column: "todo" },
         "2026-11-09T12:00:00Z",
       ),
     )

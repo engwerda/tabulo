@@ -285,7 +285,8 @@ const joinedSprint = (sprint: number, state: CreateCardResult["sprintState"], no
  * What the notice of a created issue says below its title: the title itself, or why the board does
  * not show the issue where the member made it to go. Forgejo creates an issue whose repository was
  * renamed or transferred since in the repository under its new name, which the board no longer
- * shows; any other new issue without a plan may show lower down, one the sprint did not take is in
+ * shows, and one whose name another repository took since in that one, which gets no plan; any
+ * other new issue without a plan may show lower down, one the sprint did not take is in
  * the backlog, one in the backlog says so and names the sprint the answer read active, whose
  * issues alone the board shows unless the page shows all (`now`), as after a sprint started
  * meanwhile, one in a sprint the board does not show as active names that sprint and says it has
@@ -315,6 +316,9 @@ export const createdDetail = (answer: CreateCardResult, write: CreateWrite, now:
   if (repo !== `${write.org}/${write.repo}`.toLowerCase()) {
     return `It is in ${repo}, the repository's new name, which this board does not show.`
   }
+  if (card.repoId !== write.repoId) {
+    return `It is in the repository that took the name ${write.repo} meanwhile, not the one you chose, so it has no place in the plan.`
+  }
   return write.sprint === null
     ? "Its place at the top of the column was not saved, so it may show lower down."
     : "Its place at the top of the column and in the sprint was not saved, so it may show lower down or only under All issues."
@@ -343,13 +347,16 @@ export const createFailedNotice = (
 ): CreateFailedNotice => {
   const edit = after._tag === "Edit" ? { action: { label: "Edit", run: after.run } } : {}
   // A settings save took the issue's repository or column off the board after the member made it,
-  // which the message names. Edit then asks for another repository.
+  // or the repository was renamed, or another took its name, which the message names. Edit then
+  // reopens the composer, which asks for another repository once the board no longer takes it.
   const offBoard = {
     tone: "warning",
     title: "The board changed before the issue could be created",
     detail: `${error.message}, so “${title}” was not created.`,
   } as const
-  if (refusedWith(error, "off_board")) return { ...offBoard, ...edit }
+  if (refusedWith(error, "off_board") || refusedWith(error, "repo_replaced")) {
+    return { ...offBoard, ...edit }
+  }
   // A hidden column shows no composer, so there is nothing to edit.
   if (refusedWith(error, "column_hidden")) return offBoard
   if (refusedWith(error, "board_not_found")) {

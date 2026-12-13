@@ -136,7 +136,13 @@ const session = async (
   ) =>
     post(
       "/api/board/issues",
-      { org: "acme", board: "default", title: "New issue", ...body },
+      {
+        org: "acme",
+        board: "default",
+        title: "New issue",
+        repoId: repoIds.get(body.repo),
+        ...body,
+      },
       cookie,
     )
   const place = (

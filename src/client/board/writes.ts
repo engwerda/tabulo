@@ -441,6 +441,11 @@ export type CreateWrite = {
   readonly org: string
   readonly board: string
   readonly repo: string
+  /**
+   * The Forgejo id of the repository the member chose, as the organization's listing named it
+   * (`OrgRepo.repoId`), which the server checks `repo` still names.
+   */
+  readonly repoId: number
   readonly title: string
   readonly column: string
   /**
@@ -457,6 +462,7 @@ export const madeCreate = (
   on: { readonly org: string; readonly board: string },
   issue: {
     readonly repo: string
+    readonly repoId: number
     readonly title: string
     readonly column: string
     readonly sprint?: number | null
@@ -468,6 +474,7 @@ export const madeCreate = (
   org: on.org,
   board: on.board,
   repo: issue.repo,
+  repoId: issue.repoId,
   title: issue.title,
   column: issue.column,
   sprint: issue.sprint ?? null,
@@ -475,14 +482,16 @@ export const madeCreate = (
 })
 
 /**
- * What a new issue sends when its turn comes: its board, repository, title, column, and the sprint
- * the board showed when the member made it, never one a cache has then. The server puts it at the
- * top of the column on the board as it is then, in that sprint while it takes issues.
+ * What a new issue sends when its turn comes: its board, the repository the member chose and its
+ * id, title, column, and the sprint the board showed when the member made it, never one a cache
+ * has then. The server puts it at the top of the column on the board as it is then, in that sprint
+ * while it takes issues, and creates nothing once another repository took the name.
  */
 export const sentCreate = ({
   org,
   board,
   repo,
+  repoId,
   title,
   column,
   sprint,
@@ -490,6 +499,7 @@ export const sentCreate = ({
   org,
   board,
   repo,
+  repoId,
   title,
   column,
   ...(sprint === null ? {} : { sprint }),

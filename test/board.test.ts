@@ -991,9 +991,12 @@ const boardSession = async (
       },
       body: JSON.stringify(withRepoId(path, body)),
     })
-  /** A card edit or comment names the repository's id the client acted on, unless it says one. */
+  /**
+   * A card edit, comment, or new issue names the repository's id the client acted on, unless it
+   * says one.
+   */
   const withRepoId = (path: string, body: unknown) => {
-    if (!CARD_EDITS.has(path) || typeof body !== "object" || body === null) return body
+    if (!NAMES_REPO_ID.has(path) || typeof body !== "object" || body === null) return body
     const fields = body as { repo?: unknown; repoId?: unknown }
     return "repoId" in fields || typeof fields.repo !== "string"
       ? body
@@ -1002,11 +1005,12 @@ const boardSession = async (
   return { forgejo, clock, call, cookie, move, board, post, actedOn }
 }
 
-const CARD_EDITS = new Set([
+const NAMES_REPO_ID = new Set([
   "/api/board/assignees",
   "/api/board/labels",
   "/api/board/milestone",
   "/api/board/comment",
+  "/api/board/issues",
 ])
 
 const labelNames = (issue: { labels: ReadonlyArray<{ name: string }> } | undefined) =>
@@ -2122,6 +2126,102 @@ describe("POST /api/board/issues", () => {
       orderSaved: false,
     })
     expect(forgejo.issue("acme", "api", 7)?.title).toBe("New issue")
+    expect(await planRows()).toEqual([])
+  })
+
+  /**
+   * A session whose `api` is renamed away to `legacy` and whose `next` takes its name right before
+   * the request `swapsAt` picks, among those that name `api` itself: a read of the repository and
+   * the creation of an issue in it. `chosen` is the id of the `api` the member chose.
+   */
+  const replacedWhileCreating = async (
+    swapsAt: (request: { readonly method: string; readonly index: number }) => boolean,
+  ) => {
+    const org = boardOrg()
+    org.repos.push(boardRepo("next"))
+    let index = 0
+    let swapped = false
+    const context = await boardSession({
+      orgs: [org],
+      intercept: (method, path) => {
+        const names =
+          (method === "GET" && path === "/api/v1/repos/acme/api") ||
+          (method === "POST" && path === "/api/v1/repos/acme/api/issues")
+        if (!names || swapped || !swapsAt({ method, index: index++ })) return undefined
+        swapped = true
+        context.forgejo.renameRepo("acme", "api", "legacy")
+        context.forgejo.renameRepo("acme", "next", "api")
+        return undefined
+      },
+    })
+    const chosen = context.actedOn("api")
+    const nextId = context.actedOn("next")
+    const create = () =>
+      context.post("/api/board/issues", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        repoId: chosen,
+        title: "New issue",
+        column: "todo",
+      })
+    return { ...context, chosen, nextId, create, swapped: () => swapped }
+  }
+
+  it("refuses with 409 repo_replaced, and creates nothing, once another repository took the name of the one the member chose", async () => {
+    const { forgejo, post, actedOn } = await boardSession({
+      orgs: [acme([...boardOrg().repos, boardRepo("next")])],
+    })
+    const chosen = actedOn("api")
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "next", "api")
+
+    const response = await post("/api/board/issues", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      repoId: chosen,
+      title: "New issue",
+      column: "todo",
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "repo_replaced" })
+    expect(writes(forgejo)).toEqual([])
+    expect(await planRows()).toEqual([])
+  })
+
+  it("reads the repository again right before Forgejo creates the issue, and creates nothing once another took its name meanwhile", async () => {
+    // The first request that names the repository is the server's first read of it; the next one
+    // comes after the read of the column's top.
+    const { forgejo, create, swapped } = await replacedWhileCreating(({ index }) => index === 1)
+
+    const response = await create()
+
+    expect(swapped()).toBe(true)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "repo_replaced" })
+    expect(writes(forgejo)).toEqual([])
+    expect(await planRows()).toEqual([])
+  })
+
+  it("answers an issue Forgejo created in the repository that took the name as the write went with no plan, under that repository", async () => {
+    const { forgejo, create, nextId, swapped } = await replacedWhileCreating(
+      ({ method }) => method === "POST",
+    )
+
+    const response = await create()
+
+    expect(swapped()).toBe(true)
+    expect(forgejo.issue("acme", "api", 1)?.repository.id).toBe(nextId)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      card: { key: "acme/api#1", repo: "api", repoId: nextId, number: 1, plan: null },
+      orderSaved: false,
+      planSaved: false,
+      sprintState: null,
+      activeSprint: null,
+    })
     expect(await planRows()).toEqual([])
   })
 })

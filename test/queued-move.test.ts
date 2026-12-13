@@ -141,6 +141,7 @@ const session = async (
       .bind(repoId, number, rank)
       .run()
   return {
+    forgejo,
     call,
     cookie,
     ok,
@@ -1178,6 +1179,7 @@ describe("a write sent after two reads disagree", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: API,
       title: "New",
       column: "todo",
     })
@@ -2488,6 +2490,7 @@ describe("a write made after a settings save on its way", () => {
     expect(client.views().boards.get(narrow)?.board.repos).toEqual(["web"])
     client.create(narrow, {
       repo: "mobile",
+      repoId: MOBILE,
       title: "Review reconnect with saved repositories",
       column: "todo",
     })
@@ -2511,7 +2514,7 @@ describe("a write made after a settings save on its way", () => {
     const narrow = await boardOver("Offline repo switch", ["mobile"])
     await client.readBoard(narrow)
     client.saveSettings(narrow, { repos: ["web"] })
-    client.create(narrow, { repo: "web", title: "Made on web", column: "todo" })
+    client.create(narrow, { repo: "web", repoId: WEB, title: "Made on web", column: "todo" })
 
     expect(await client.fail()).toMatchObject({ status: "rejected" })
     expect(client.views().boards.get(narrow)?.board.repos).toEqual(["mobile"])
@@ -2815,4 +2818,34 @@ describe("round 14", () => {
       expect(client.views().plans.has(gone)).toBe(false)
     },
   )
+})
+
+describe("a new issue made before another repository took its repository's name", () => {
+  it("names the repository the member chose by its id, so the server creates it nowhere", async () => {
+    const { client, forgejo } = await session([
+      repo("api", API, [issue("api", 3)]),
+      repo("next", DOCS, []),
+    ])
+    await client.readBoard("default")
+    client.create("default", { repo: "api", title: "Made on api", column: "todo" })
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "next", "api")
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "repo_replaced" },
+    })
+    expect(client.sent.map(({ body }) => body)).toEqual([
+      {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        repoId: API,
+        title: "Made on api",
+        column: "todo",
+      },
+    ])
+    expect(forgejo.repo("acme", "api").issues).toEqual([])
+    expect(forgejo.repo("acme", "legacy").issues.map((each) => each.number)).toEqual([3])
+  })
 })

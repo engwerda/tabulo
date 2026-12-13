@@ -139,7 +139,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   neighbour's issue read for its column and repository id, stores the
   plan only after the Forgejo writes succeed, and answers where the card was (`was`), which Undo
   sends back. `createCard` finds its column's top, and checks that the sprint it names takes the
-  repository (`sprintTakes`), before Forgejo creates the issue; a sprint gone, closed, or full gives
+  repository (`sprintTakes`), before Forgejo creates the issue; it reads the repository first and
+  again right before the creation, which must be the request's `repoId` under its name
+  (`chosenRepo`: 409 `off_board`, or `repo_replaced` once another took the name), and an answer of
+  another repository than that one gets no plan. A sprint gone, closed, or full gives
   a backlog plan (`planSaved`), and a plan saved meanwhile stays (`PlanStore.create`). The card
   edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) in `src/worker/board.ts` refuse
   an issue of another repository than the request's `repoId` (`refuseReplaced`, 409
@@ -165,7 +168,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   the server finds, when it has no planned neighbour to name (`plannedMove`): the bottom among the
   cards without a plan, and the top at the top of a column with no planned card below the drop or
   directly above its first planned card with nothing filtered above it. The card menu and new issues
-  go to the top, and Undo of a card without a plan to the bottom. `composerRepo` decides where a new
+  go to the top, and Undo of a card without a plan to the bottom. `creatableRepos` decides the
+  repositories the composer offers, each with the id the organization's listing names it by, which
+  a new issue sends (`CreateWrite.repoId`); `composerRepo` decides where a new
   issue goes: the repository the member chose on the page while the board takes it, and none once it
   leaves, so the composer asks. `withCards` alone places cards on a board, for answers, projected
   writes, and an issue's newest read alike: in its column on a board that shows the column and reads

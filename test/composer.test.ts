@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
-import { composerRepo } from "../src/client/board/board-view.ts"
+import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
 import {
   type AfterCreateFailure,
   afterCreateFailure,
@@ -18,7 +18,7 @@ import {
   takeComposerRequest,
 } from "../src/client/board/composer.ts"
 import { madeCreate } from "../src/client/board/writes.ts"
-import type { Board, BoardColumn } from "../src/shared/api.ts"
+import type { Board, BoardColumn, OrgRepo } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
 
 /** A board with no active sprint, on a page that shows the sprint's issues once it has one. */
@@ -61,7 +61,7 @@ const boardShowing = (
 
 const failedCreate = madeCreate(
   { org: "acme", board: "k3x9q2m7" },
-  { repo: "web", title: "Fix the login", column: "Status/Blocked" },
+  { repo: "web", repoId: testRepoId("web"), title: "Fix the login", column: "Status/Blocked" },
   "2026-11-09T12:00:00Z",
 )
 
@@ -183,6 +183,35 @@ describe("an Edit that asks for a composer", () => {
     expect(composerRepo(["api"], asked.repo, "web")).toBeUndefined()
   })
 
+  it("offers the board's repositories with the id the organization's listing names each by, and none it cannot name", () => {
+    const listed = (name: string, fields: Partial<OrgRepo> = {}): OrgRepo => ({
+      name,
+      fullName: `acme/${name}`,
+      repoId: testRepoId(name),
+      private: true,
+      archived: false,
+      ...fields,
+    })
+    const board = {
+      ...boardShowing([TODO, DONE], ["api", "web", "docs", "old", "mobile"]),
+      failedRepos: [{ repo: "docs", message: "Forgejo did not respond" }],
+    }
+    const listing = [
+      listed("web"),
+      listed("api", { repoId: 41 }),
+      listed("docs"),
+      listed("old", { archived: true }),
+    ]
+
+    // mobile is not in the listing, docs failed to load, and old is archived.
+    expect(creatableRepos(board, listing)).toEqual([
+      { name: "api", repoId: 41 },
+      { name: "web", repoId: testRepoId("web") },
+    ])
+    // While the listing loads, the page cannot say which repository the member chose.
+    expect(creatableRepos(board, undefined)).toEqual([])
+  })
+
   it("says why it cannot open the composer on the board as the page shows it", () => {
     const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: "web" }
     const page = { board: boardShowing([TODO, BLOCKED, DONE]), canCreate: true, filteredOut: false }
@@ -239,6 +268,11 @@ describe("a failed new issue's notice", () => {
       "column_hidden",
     )
     const repoOff = new RequestFailed("The board no longer shows web", 409, "off_board")
+    const replaced = new RequestFailed(
+      "acme/web is now another repository: it was renamed or replaced meanwhile",
+      409,
+      "repo_replaced",
+    )
 
     expect(createFailedNotice(hidden, failedCreate, edit)).toEqual({
       tone: "warning",
@@ -248,6 +282,13 @@ describe("a failed new issue's notice", () => {
     expect(createFailedNotice(repoOff, failedCreate, edit).action).toEqual({
       label: "Edit",
       run: edit.run,
+    })
+    expect(createFailedNotice(replaced, failedCreate, edit)).toEqual({
+      tone: "warning",
+      title: "The board changed before the issue could be created",
+      detail:
+        "acme/web is now another repository: it was renamed or replaced meanwhile, so “Fix the login” was not created.",
+      action: { label: "Edit", run: edit.run },
     })
   })
 
@@ -269,6 +310,7 @@ describe("a failed new issue's notice", () => {
       new RequestFailed("Forgejo did not respond", 502, undefined),
       new RequestFailed("Tabulo could not read web to find the end", 503, "board_read_failed"),
       new RequestFailed("The board no longer shows web", 409, "off_board"),
+      new RequestFailed("acme/web is now another repository", 409, "repo_replaced"),
       new RequestFailed("The board no longer shows the Blocked column", 409, "column_hidden"),
       new RequestFailed("There is no such board", 404, "board_not_found"),
       new RequestFailed("The board changed since it was loaded", 409, "board_changed"),
@@ -326,6 +368,16 @@ describe("a created issue's notice", () => {
     )
     expect(createdDetail(created("acme/site#12", false), failedCreate, NO_SPRINT)).toBe(
       "It is in acme/site, the repository's new name, which this board does not show.",
+    )
+  })
+
+  it("says the issue went to the repository that took the name when Forgejo created it there", () => {
+    const there = created("acme/web#12", false)
+
+    expect(
+      createdDetail({ ...there, card: { ...there.card, repoId: 99 } }, failedCreate, NO_SPRINT),
+    ).toBe(
+      "It is in the repository that took the name web meanwhile, not the one you chose, so it has no place in the plan.",
     )
   })
 

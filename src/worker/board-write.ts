@@ -43,6 +43,7 @@ import {
   IssueReplaced,
   OffBoard,
   PlanChanged,
+  RepoReplaced,
 } from "./errors.ts"
 import { type AccessToken, ForgejoClient, type RepoRef } from "./forgejo/client.ts"
 import type { ForgejoLabel, ForgejoRepoIssue } from "./forgejo/schemas.ts"
@@ -271,6 +272,21 @@ const stillNamed = (
     const now = yield* ForgejoClient.use((forgejo) => forgejo.repo(token, repo))
     if (!answersAs(now.full_name, repo)) return yield* new OffBoard({ repo: repo.name })
     if (now.id !== moved.repoId) return yield* new IssueReplaced({ issue: moved.key })
+  })
+
+/**
+ * The repository `ref` names as the user reads it now, which must be the one the member chose,
+ * `repoId`, under that name: fails with OffBoard once it was renamed or transferred, as a move
+ * answers, and with RepoReplaced once another repository took the name. Forgejo creates an issue
+ * by its repository's name, so a new issue reads its repository first and again right before the
+ * creation; only the moment between that read and the creation stays open.
+ */
+const chosenRepo = (token: AccessToken, ref: RepoRef, repoId: number) =>
+  Effect.gen(function* () {
+    const repo = yield* ForgejoClient.use((forgejo) => forgejo.repo(token, ref))
+    if (!answersAs(repo.full_name, ref)) return yield* new OffBoard({ repo: ref.name })
+    if (repo.id !== repoId) return yield* new RepoReplaced({ repo: `${ref.owner}/${ref.name}` })
+    return repo
   })
 
 /**
@@ -589,8 +605,11 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
  * gives it a plan ranked directly before the first planned card the board shows in the column as
  * the server reads it now, so it shows first there, or after every plan when the column has none.
  * Only organization members may add cards, never to an archived repository, and only on a board
- * that reads the repository and shows the column. Every check, and the read of the column's top,
- * comes before Forgejo creates the issue. Forgejo drops the status label when the user cannot
+ * that reads the repository and shows the column, and only in the repository the member chose,
+ * `repoId`, which the server reads again right before the creation (`chosenRepo`). Every check,
+ * and the read of the column's top, comes before Forgejo creates the issue. An issue Forgejo
+ * created in another repository than that one, under another name or one that took the name since
+ * that read, gets no plan. Forgejo drops the status label when the user cannot
  * write the repository's issues, and the card then lands in Todo, after every plan. With `sprint`,
  * the plan is in that sprint, which must belong to a board that lists the repository; when the
  * sprint closed, went, or holds 200 issues by then, the plan is in the backlog at the same rank,
@@ -609,12 +628,10 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
       request.board,
       `Only members of ${org} can add cards to its board`,
     )
-    const repo = yield* forgejo.repo(token, repoRef)
     // A repository renamed or transferred since is no longer on the board under its name, whether
-    // or not it is archived, as a move and a placement answer.
-    if (!answersAs(repo.full_name, repoRef)) {
-      return yield* new OffBoard({ repo: request.repo })
-    }
+    // or not it is archived, as a move and a placement answer, and one that took the name since is
+    // not the one the member chose.
+    const repo = yield* chosenRepo(token, repoRef, request.repoId)
     if (repo.archived) {
       return yield* new BoardWriteForbidden({
         message: `${repo.full_name} is archived, so it takes no new issues`,
@@ -642,14 +659,18 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
       null,
     )
 
+    // The reads of the column's top take a while, and another repository may take the name
+    // meanwhile.
+    yield* chosenRepo(token, repoRef, request.repoId)
     const created = yield* forgejo.createIssue(token, repoRef, {
       title: request.title,
       labelIds: column._tag === "Status" ? [column.label.id] : [],
     })
-    // Forgejo follows a rename or transfer since the checks and creates the issue under the
-    // repository's new name, which the board does not read: the answer names the issue there and
-    // stores no plan for it, as for any write the board does not take.
-    if (!answersAs(created.repository.full_name, repoRef)) {
+    // Forgejo follows a rename or transfer since the read and creates the issue under the
+    // repository's new name, which the board does not read, or creates it in a repository that
+    // took the name since: the answer names the issue where Forgejo created it and stores no plan
+    // for it, as for any write the board does not take.
+    if (created.repository.id !== repo.id || !answersAs(created.repository.full_name, repoRef)) {
       return {
         card: { ...toAnsweredCard(opened.layout, repo, created), plan: null },
         orderSaved: false,

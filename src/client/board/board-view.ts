@@ -1,4 +1,4 @@
-import type { Board, BoardCard, CardPlan, MovePlace, Sprint } from "../../shared/api.ts"
+import type { Board, BoardCard, CardPlan, MovePlace, OrgRepo, Sprint } from "../../shared/api.ts"
 import {
   compareCardOrder,
   optimisticRank,
@@ -814,6 +814,32 @@ export const unloadedColumns = (
         : []
     }),
   )
+}
+
+/**
+ * A repository a new issue can go to: its name on the board, and the Forgejo id the organization's
+ * repository listing names it by, which the new issue sends (`CreateWrite.repoId`).
+ */
+export type CreatableRepo = Pick<OrgRepo, "name" | "repoId">
+
+/**
+ * The repositories of `board` a new issue can go to, each with its id as `listed`, the
+ * organization's repository listing, has it, so the server creates nothing once another
+ * repository took the name: none that is archived, whose read failed, or that `listed` does not
+ * name, as while it loads, since the page cannot say which repository the member chose.
+ */
+export const creatableRepos = (
+  board: Pick<ShownBoard, "board" | "failedRepos">,
+  listed: ReadonlyArray<OrgRepo> | undefined,
+): ReadonlyArray<CreatableRepo> => {
+  const byName = new Map((listed ?? []).map((repo) => [repo.name, repo]))
+  const failed = new Set(board.failedRepos.map((failure) => failure.repo))
+  return board.board.repos.flatMap((name) => {
+    const repo = byName.get(name)
+    return repo === undefined || repo.archived || failed.has(name)
+      ? []
+      : [{ name, repoId: repo.repoId }]
+  })
 }
 
 /**

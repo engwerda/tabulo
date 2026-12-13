@@ -6,7 +6,7 @@ import { boardViewHref } from "../scope/views.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { useToast } from "../ui/toast.tsx"
 import { createWrites, orgViews, storeBoardCard } from "./board-sync.ts"
-import { composerRepo, type ShownBoard, type ShownCard } from "./board-view.ts"
+import { type CreatableRepo, composerRepo, type ShownBoard, type ShownCard } from "./board-view.ts"
 import { CardComposer } from "./CardComposer.tsx"
 import {
   afterCreateFailure,
@@ -38,8 +38,8 @@ export type ComposerPage = {
   readonly canCreate: boolean
   /** Whether the filters hide every card, so the board shows no columns. */
   readonly filteredOut: boolean
-  /** The repositories a new issue can go to. */
-  readonly repos: ReadonlyArray<string>
+  /** The repositories a new issue can go to, each with its id (`creatableRepos`). */
+  readonly repos: ReadonlyArray<CreatableRepo>
   /** The sprint a new issue joins: the board's active sprint while the board shows only its issues. */
   readonly sprint: { readonly id: number; readonly name: string } | null
   /** Whether the address shows every issue (`sprint=all`), whatever sprint the board has. */
@@ -185,6 +185,7 @@ export const useComposer = (org: string, board: string) => {
       return null
     }
     const here = at(column)
+    const names = shown.repos.map((repo) => repo.name)
     const close = () => {
       const from = opener.current
       setComposing(null)
@@ -204,9 +205,9 @@ export const useComposer = (org: string, board: string) => {
         title={composerTitles.read(here)}
         onTitleChange={(title) => composerTitles.edit(here, () => title)}
         sending={sendingFrom(shown.pending, board, column)}
-        repos={shown.repos}
+        repos={names}
         sprint={shown.sprint?.name ?? null}
-        repo={composerRepo(shown.repos, chosenRepo, rememberedRepo)}
+        repo={composerRepo(names, chosenRepo, rememberedRepo)}
         onRepoChange={(repo) => {
           setChosenRepo(repo)
           setRememberedRepo(repo)
@@ -218,6 +219,9 @@ export const useComposer = (org: string, board: string) => {
           close()
         }}
         onCreate={(repo, title) => {
+          // The composer sends only a repository it offers.
+          const chosen = shown.repos.find((each) => each.name === repo)
+          if (chosen === undefined) return
           setChosenRepo(repo)
           dismissCreateFailure(here)
           if (!navigator.onLine) {
@@ -226,7 +230,7 @@ export const useComposer = (org: string, board: string) => {
           create.mutate(
             madeCreate(
               { org: shown.board.org, board: shown.board.board.id },
-              { repo, title, column, sprint: shown.sprint?.id ?? null },
+              { repo, repoId: chosen.repoId, title, column, sprint: shown.sprint?.id ?? null },
               new Date().toISOString(),
             ),
           )

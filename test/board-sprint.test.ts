@@ -87,6 +87,7 @@ const createRequest = (fields: Record<string, unknown> = {}) => ({
   org: "acme",
   board: "default",
   repo: "api",
+  repoId: PLAN_REPO_IDS.api,
   title: "Write the changelog",
   column: "todo",
   ...fields,
