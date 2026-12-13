@@ -382,7 +382,8 @@ describe("a close confirms each issue the open listing leaves out", () => {
 
   it("rolls over an open issue that a listing whose pages shifted left out, and credits nothing for it", async () => {
     // Pages of one issue: page 1 lists api#1, then someone closes it, so api#2 moves up to page 1
-    // and page 2 comes back empty with a total of 1. The listing ends without api#2.
+    // and page 2 comes back empty. Without X-Total-Count nothing shows that the pages shifted, so
+    // the listing ends without api#2.
     let armed = false
     let listings = 0
     let forgejo: FakeForgejo | undefined
@@ -394,7 +395,7 @@ describe("a close confirms each issue the open listing leaves out", () => {
         }
         return undefined
       },
-      { maxPageSize: 1 },
+      { maxPageSize: 1, omitTotalCount: true },
     )
     forgejo = context.forgejo
     const { get, post } = context

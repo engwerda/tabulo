@@ -101,6 +101,7 @@ import {
   endsSprint,
   isFieldWrite,
   type MoveWrite,
+  mayHaveSaved,
   movedBy,
   type OrgQueue,
   type OrgWrite,
@@ -125,12 +126,137 @@ const [BOARD_WRITE] = boardWriteKey("")
 export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
 
+/** A view a drag holds still (`holdForDrag`), and whether it is to be read again as the drag ends. */
+type DragHold = { readonly queryKey: QueryKey; readAgain: boolean }
+
+/** By query client, the views a drag on their page holds still (`holdForDrag`), by query hash. */
+const draggedViews = new WeakMap<QueryClient, Map<string, DragHold>>()
+
+/** Whether a drag holds the view `hash` still, which then reads it again as it ends. */
+const heldByDrag = (queryClient: QueryClient, hash: string) => {
+  const hold = draggedViews.get(queryClient)?.get(hash)
+  if (hold !== undefined) hold.readAgain = true
+  return hold !== undefined
+}
+
+/** A read the end of a drag owes its view (`holdForDrag`). */
+type OwedRead = { readonly queryKey: QueryKey }
+
+/**
+ * By query client, the reads the ends of drags owe their views (`holdForDrag`), by query hash, each
+ * until it lands or fails: one a write stops, or that waits for a write's end, the last write's end
+ * reads.
+ */
+const owedReads = new WeakMap<QueryClient, Map<string, OwedRead>>()
+
+/**
+ * Reads the view `owed` names through its query, also when no page shows it or every page that
+ * keeps it has it disabled, which `refetchQueries` skips; a read on its way serves, and so does one
+ * that replaces it, as the member's refresh, waiting offline or not. A read stopped with none in
+ * its place is sent again, unless a drag holds the view, whose end reads it. The view owes nothing
+ * once the read lands or fails, or the cache no longer holds it. A write that starts stops the
+ * read, and its end reads the view.
+ */
+const readOwed = async (queryClient: QueryClient, hash: string, owed: OwedRead) => {
+  const org = String(owed.queryKey[1])
+  const query = queryClient.getQueryCache().find({ queryKey: owed.queryKey, exact: true })
+  for (;;) {
+    const before = query?.state
+    const sentAt = isAnswer(before?.data) ? readTimesOf(before.data)?.sentAt : undefined
+    // A read this joined that another replaces rejects, though the replacement goes on.
+    await query?.fetch(undefined, { cancelRefetch: false }).catch(() => undefined)
+    const now = query?.state
+    const stopped =
+      now !== undefined &&
+      query?.options.queryFn !== undefined &&
+      now.errorUpdateCount === before?.errorUpdateCount &&
+      (!isAnswer(now.data) || readTimesOf(now.data)?.sentAt === sentAt)
+    const owing = owedReads.get(queryClient)
+    if (owing?.get(hash) !== owed || writingBoards(queryClient, org)) return
+    if (!stopped || queryClient.getQueryCache().get(hash) !== query) {
+      owing.delete(hash)
+      letGoOfEnded(queryClient, org)
+      return
+    }
+    if (now?.fetchStatus === "idle" && heldByDrag(queryClient, hash)) return
+  }
+}
+
+/**
+ * Whether a view of `org` may show what predates a write of the organization that ended: a drag
+ * holds it still, and a read passed it by, or a read the drag's end owes it has not landed yet.
+ */
+const readsOwed = (queryClient: QueryClient, org: string) =>
+  [...(draggedViews.get(queryClient)?.values() ?? [])].some(
+    (hold) => hold.readAgain && hold.queryKey[1] === orgKey(org),
+  ) ||
+  [...(owedReads.get(queryClient)?.values() ?? [])].some((owed) => owed.queryKey[1] === orgKey(org))
+
+/**
+ * Lets go of the writes of `org` that ended (`KEPT_WRITES`) once none is pending and no view of the
+ * organization shows what may predate them (`readsOwed`): a write the member makes meanwhile, as the
+ * drop of a drag that held its view, rests on how they ended (`placedFrom`).
+ */
+const letGoOfEnded = (queryClient: QueryClient, org: string) => {
+  if (writingBoards(queryClient, org) || readsOwed(queryClient, org)) return
+  const writes = queryClient.getMutationCache()
+  for (const write of writes.findAll({ mutationKey: boardWriteKey(org) })) {
+    if (write.state.status !== "pending") writes.remove(write)
+  }
+}
+
+/**
+ * Holds the view `queryKey` of `org` still as the member starts a drag on its page, since a read
+ * that landed mid-drag would undo the drag on screen: it stops the view's reads on their way, and
+ * neither settling (`settleOverlappingReads`), a write's end (`syncBoardsWithWrites`), nor a read
+ * after a write that may have been saved (`readBoardsAgain`) reads it. Answers what the drag's end
+ * does: read the view again when the drag stopped a read, whose answer never landed, or another
+ * read passed it by, now or, while a write of the organization is pending, at the last write's
+ * end, whether or not a page shows it by then, and at each later last write's end until that read
+ * lands or fails (`owedReads`).
+ */
+export const holdForDrag = (queryClient: QueryClient, org: string, queryKey: QueryKey) => {
+  const hash = hashKey(queryKey)
+  const held = draggedViews.get(queryClient) ?? new Map<string, DragHold>()
+  draggedViews.set(queryClient, held)
+  const hold: DragHold = {
+    queryKey,
+    readAgain: queryClient
+      .getQueryCache()
+      .findAll({ queryKey })
+      .some((query) => query.state.fetchStatus !== "idle"),
+  }
+  held.set(hash, hold)
+  void queryClient.cancelQueries({ queryKey })
+  return () => {
+    if (held.get(hash) === hold) held.delete(hash)
+    if (!hold.readAgain) return
+    // Owed at once, so the drop the page makes as the drag ends rests on what the view may not show
+    // (`writesAhead`); read once the write that drop sends, after the drag ended, started.
+    const owed = { queryKey }
+    const owing = owedReads.get(queryClient) ?? new Map<string, OwedRead>()
+    owedReads.set(queryClient, owing.set(hash, owed))
+    queueMicrotask(() => {
+      if (!writingBoards(queryClient, org)) void readOwed(queryClient, hash, owed)
+    })
+  }
+}
+
+/**
+ * Whether a drag holds the view `queryKey` still (`holdForDrag`), so a refresh the member asks for
+ * meanwhile reads nothing: the drag's end reads it then.
+ */
+export const dragHolds = (queryClient: QueryClient, queryKey: QueryKey) =>
+  heldByDrag(queryClient, hashKey(queryKey))
+
 /**
  * The Plan page's refresh (R): reads the board's plan and its history again, each one the page has
- * read already only while no write of the organization is pending, whose end reads them again.
+ * read already only while no write of the organization is pending, whose end reads them again, and
+ * none a drag holds still (`dragHolds`).
  */
 export const refreshPlanPage = (queryClient: QueryClient, org: string, board: string) => {
   for (const queryKey of [planQueryKey(org, board), historyQueryKey(org, board)]) {
+    if (dragHolds(queryClient, queryKey)) continue
     if (queryClient.getQueryData(queryKey) === undefined || !writingBoards(queryClient, org)) {
       void queryClient.refetchQueries({ queryKey, exact: true })
     }
@@ -156,12 +282,44 @@ export const enterOpenEpics = <E>(
 const isAnswer = (data: unknown): data is object => typeof data === "object" && data !== null
 
 /**
+ * The answers that say otherwise than the answer of their view before them, whose read was on its
+ * way while theirs was: either may have reached the server last (`settleOverlappingReads`).
+ */
+const overlapped = new WeakSet<object>()
+
+/** An answer without the bounds of the window it was read for, which follow the clock. */
+const withoutWindow = (answer: object) => ({
+  ...answer,
+  closedSince: null,
+  sprintSince: null,
+  sprintLimit: null,
+})
+
+/** Whether two answers say otherwise of anything but the window they were read for. */
+const disagree = (a: object, b: object) => {
+  const bounded = withoutWindow(a)
+  return replaceEqualDeep(bounded, withoutWindow(b)) !== bounded
+}
+
+/**
  * TanStack Query's structural sharing, which dates what it keeps by when the read of `next` was
- * sent (`readTimesOf`): `previous` itself, when the answers are equal, is now the newer read's.
+ * sent (`readTimesOf`): `previous` itself, when the answers are equal, is now the newer read's. An
+ * answer whose read was sent before the read of `previous` came, and that says otherwise, is
+ * `overlapped`; one whose read was sent after it came is not, though it keeps `previous`. An answer
+ * a store edits (`editCached`) stays as it was.
  */
 const sharedAsSent = (previous: unknown, next: unknown) => {
+  // Taken first: when the answers are equal, `shared` is `previous`, which takes the times of `next`.
+  const before = isAnswer(previous) ? readTimesOf(previous) : undefined
   const shared = replaceEqualDeep(previous, next)
-  if (isAnswer(next) && isAnswer(shared)) keepReadTimes(next, shared)
+  if (!isAnswer(next) || !isAnswer(shared)) return shared
+  keepReadTimes(next, shared)
+  const times = readTimesOf(next)
+  if (!isAnswer(previous) || before === undefined || times === undefined) return shared
+  if (times.sentAt === before.sentAt) {
+    if (overlapped.has(previous)) overlapped.add(shared)
+  } else if (times.sentAt >= before.landedAt) overlapped.delete(shared)
+  else if (disagree(previous, next)) overlapped.add(shared)
   return shared
 }
 
@@ -248,7 +406,8 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
  * the organization's board reads in flight, whose answers predate it. When the organization's last
  * pending write ends, it stops the reads that started meanwhile and reads the boards again, once,
  * however many writes ended with it, and lets go of the writes that ended, which the writes that
- * the board's moves, new issues, and placements keep (`KEPT_WRITES`). A board's first read would
+ * the board's moves, new issues, and placements keep (`KEPT_WRITES`), unless a view a drag held may
+ * show what predates them (`letGoOfEnded`). A board's first read would
  * otherwise not restart: the read again joins a read in flight while the board has no answer yet.
  */
 export const syncBoardsWithWrites = (queryClient: QueryClient) => {
@@ -265,10 +424,18 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
     const boards = { queryKey: everyBoardQueryKey(org) }
     void queryClient.cancelQueries(boards)
     if (!ended) return
-    void queryClient.invalidateQueries(boards)
-    for (const write of writes.findAll({ mutationKey: boardWriteKey(org) })) {
-      if (write.state.status !== "pending") writes.remove(write)
+    // A view a drag holds still is read as the drag ends (`holdForDrag`).
+    void queryClient.invalidateQueries({
+      ...boards,
+      predicate: (query) => !heldByDrag(queryClient, query.queryHash),
+    })
+    const owing = owedReads.get(queryClient)
+    for (const [hash, owed] of owing ?? []) {
+      if (owed.queryKey[1] !== boards.queryKey[1]) continue
+      if (heldByDrag(queryClient, hash)) owing?.delete(hash)
+      else void readOwed(queryClient, hash, owed)
     }
+    letGoOfEnded(queryClient, org)
   })
 }
 
@@ -278,50 +445,92 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
  * newest read that lists it (`overlappingReads`): either may have reached the server last, so the
  * views show the issue as the newest read that lists it has it until reads that overlap neither
  * land. It reads the other read's view first, then the newest one's, one after the other, so the
- * two new reads do not overlap; a read that lands meanwhile is looked at once they did. It reads
- * nothing while a write of the organization is pending, whose end reads the boards and plans
- * again, nor a view no page read itself.
+ * two new reads do not overlap; a read that lands meanwhile is looked at once they did. So too a
+ * view whose answer says otherwise than the answer before it, whose read was on its way with its
+ * own (`overlapped`), since the earlier may have landed last. It reads nothing while a write of the
+ * organization is pending, whose end reads the boards and plans again, and then reads such a view
+ * that no page shows any more too; nor does it read a view no page read itself.
  */
 export const settleOverlappingReads = (queryClient: QueryClient) => {
   const settling = new Set<string>()
-  // When each view's read the last settling started from was sent, by organization and view.
-  const settled = new Map<string, number>()
+  // When each view's read the last settling started from was sent, by query.
+  const settled = new Map<string, number | undefined>()
   const settle = async (org: string) => {
     if (settling.has(org) || writingBoards(queryClient, org)) return
+    const cache = queryClient.getQueryCache()
     const reads = orgReads(queryClient, org)
-    const sentAt = (ref: ReadRef) =>
-      (ref.kind === "board" ? reads.boards : reads.plans).get(ref.board)?.readAt
-    const name = (ref: ReadRef) => JSON.stringify([org, ref.kind, ref.board])
-    const fresh = (ref: ReadRef) => settled.get(name(ref)) !== sentAt(ref)
-    const views = new Map<string, ReadRef>()
-    for (const { other, newest } of overlappingReads(reads)) {
-      if (fresh(other) || fresh(newest)) {
-        views.set(name(other), other)
-        views.set(name(newest), newest)
+    const views = new Map<
+      string,
+      { readonly queryKey: QueryKey; readonly sentAt: number | undefined }
+    >()
+    const fresh = (queryKey: QueryKey, sentAt: number | undefined) =>
+      settled.get(hashKey(queryKey)) !== sentAt
+    const view = (ref: ReadRef) => ({
+      queryKey: ref.kind === "board" ? boardQueryKey(org, ref.board) : planQueryKey(org, ref.board),
+      sentAt: (ref.kind === "board" ? reads.boards : reads.plans).get(ref.board)?.readAt,
+    })
+    // A view a drag holds still is read as the drag ends (`holdForDrag`), and settles nothing
+    // until then.
+    const free = (queryKey: QueryKey) => !heldByDrag(queryClient, hashKey(queryKey))
+    for (const pair of overlappingReads(reads)) {
+      const pairViews = [view(pair.other), view(pair.newest)].filter((each) => free(each.queryKey))
+      if (pairViews.some((each) => fresh(each.queryKey, each.sentAt))) {
+        for (const each of pairViews) views.set(hashKey(each.queryKey), each)
+      }
+    }
+    for (const query of cache.findAll({ queryKey: everyBoardQueryKey(org) })) {
+      const data = query.state.data
+      if (!isAnswer(data) || !overlapped.has(data)) continue
+      const sentAt = readTimesOf(data)?.sentAt
+      if (fresh(query.queryKey, sentAt) && free(query.queryKey)) {
+        views.set(query.queryHash, { queryKey: query.queryKey, sentAt })
       }
     }
     if (views.size === 0) return
     settling.add(org)
     try {
-      for (const [view, ref] of views) settled.set(view, sentAt(ref) ?? 0)
-      for (const ref of views.values()) {
+      // A write that starts meanwhile stops the reads on their way; its end settles the rest.
+      for (const [hash, { queryKey, sentAt }] of views) {
         if (writingBoards(queryClient, org)) break
-        const queryKey =
-          ref.kind === "board" ? boardQueryKey(org, ref.board) : planQueryKey(org, ref.board)
-        const query = queryClient.getQueryCache().find({ queryKey, exact: true })
+        // A drag that started meanwhile holds the view still, and reads it again as it ends.
+        if (heldByDrag(queryClient, hash)) continue
+        const query = cache.find({ queryKey, exact: true })
+        // A read on its way, as the one a write's end starts, serves, and so does one that landed
+        // since this settling began, which the next one looks at.
+        const data = query?.state.data
+        if (isAnswer(data) && readTimesOf(data)?.sentAt !== sentAt) continue
+        settled.set(hash, sentAt)
         if (query?.options.queryFn === undefined) continue
-        await queryClient.refetchQueries({ queryKey, exact: true, type: "all" })
+        const errors = query.state.errorUpdateCount
+        // Read through the query, which `refetchQueries` skips when every page that keeps it has
+        // it disabled. Offline, settling waits for the read until the connection is back, so the
+        // reads stay one after the other.
+        await query.fetch(undefined, { cancelRefetch: false }).catch(() => undefined)
+        // A read stopped before it landed, as by a write or a drag, leaves the view to settle.
+        const now = query.state
+        const landed = !isAnswer(now.data) || readTimesOf(now.data)?.sentAt !== sentAt
+        if (!landed && now.errorUpdateCount === errors) settled.delete(hash)
       }
     } finally {
       settling.delete(org)
     }
-    await settle(org)
+    if (!writingBoards(queryClient, org)) return settle(org)
   }
-  return queryClient.getQueryCache().subscribe((event) => {
+  const reads = queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return
     const [scope, org] = event.query.queryKey
     if (scope === BOARD_READ && typeof org === "string") void settle(org)
   })
+  const writes = queryClient.getMutationCache().subscribe((event) => {
+    if (event.type !== "updated") return
+    if (event.action.type !== "success" && event.action.type !== "error") return
+    const [scope, org] = event.mutation.options.mutationKey ?? []
+    if (scope === BOARD_WRITE && typeof org === "string") void settle(org)
+  })
+  return () => {
+    reads()
+    writes()
+  }
 }
 
 /**
@@ -730,7 +939,7 @@ export const pendingWrites = (queryClient: QueryClient, org: string): ReadonlyAr
  * Lets go of the cached reads of a board that is gone, deleted or answered 404 to a write, so no
  * page offers a write on it from a read that predates the deletion. A read that a page shows is
  * read again, and its 404 shows the missing board there and leaves it out of every view
- * (`orgReads`).
+ * (`orgReads`); one a drag holds still, as the drag ends (`holdForDrag`).
  */
 export const dropBoardReads = (queryClient: QueryClient, org: string, board: string) => {
   for (const queryKey of [
@@ -740,13 +949,24 @@ export const dropBoardReads = (queryClient: QueryClient, org: string, board: str
     historyQueryKey(org, board),
   ]) {
     queryClient.removeQueries({ queryKey, exact: true, type: "inactive" })
-    void queryClient.invalidateQueries({ queryKey, exact: true })
+    void queryClient.invalidateQueries({
+      queryKey,
+      exact: true,
+      predicate: (query) => !heldByDrag(queryClient, query.queryHash),
+    })
   }
 }
 
 /**
+ * Whether the server answered that the board is gone. Only its 404 says so: a gateway may answer
+ * another status with any code, as after a write it saved.
+ */
+const boardGone = (error: unknown) =>
+  error instanceof RequestFailed && error.status === 404 && error.code === "board_not_found"
+
+/**
  * Sends a write, and lets go of the cached reads of the board it names when the server answers
- * that the board is gone.
+ * that the board is gone (`boardGone`).
  */
 const sendTo = async <A>(
   queryClient: QueryClient,
@@ -756,9 +976,7 @@ const sendTo = async <A>(
   try {
     return await send()
   } catch (error) {
-    if (error instanceof RequestFailed && error.code === "board_not_found") {
-      dropBoardReads(queryClient, write.org, write.board)
-    }
+    if (boardGone(error)) dropBoardReads(queryClient, write.org, write.board)
     throw error
   }
 }
@@ -768,22 +986,63 @@ export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), orgQueue(queryClient, org))
 
 /**
- * The organization's writes on their way as the member makes a write now, which of them put each
- * issue where the pages show it, which a drop made now rests on, and each issue as the newest read
- * that lists it has it, which a drop made now keeps of its neighbours.
+ * The member's writes of `org` that ended and that a view a drag held may not show, in the order
+ * made: card writes that may have been saved (`mayHaveSaved`), and deletions and closes of sprints
+ * that may have been saved or were, whose answer may leave an issue out (`endedAs`), each after the
+ * card writes made before it.
+ */
+const unconfirmedWrites = (queryClient: QueryClient, org: string) => {
+  const writes: Array<OrgWrite> = []
+  const changing: Array<BoardChange> = []
+  const sprints = hashKey(sprintMutationKey(org))
+  for (const { options, state } of queryClient
+    .getMutationCache()
+    .findAll({ mutationKey: boardWriteKey(org) })) {
+    const { variables: write, status, error } = state
+    const unsure = status === "error" && error !== null && mayHaveSaved(error)
+    if (unsure && isOrgWrite(write)) writes.push(write)
+    const key = options.mutationKey
+    if (
+      (unsure || status === "success") &&
+      key !== undefined &&
+      hashKey(key) === sprints &&
+      endsSprint(write as SprintWrite)
+    ) {
+      changing.push({ _tag: "Sprint", write: write as SprintWrite, after: writes.length })
+    }
+  }
+  return { writes, changing }
+}
+
+/**
+ * The organization's writes on their way as the member makes a write now, and those that ended and
+ * may have been saved while a view a drag held may not show them, which of them put each issue
+ * where the pages show it, which a drop made now rests on, and each issue as the newest read that
+ * lists it has it, which a drop made now keeps of its neighbours.
  */
 export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
   const queue = orgQueue(queryClient, org)
   const reads = orgReads(queryClient, org)
   const views = project(reads, queue)
+  // While a drag holds a view a read passed by, the view may still show an issue where it was
+  // before a write that ended and may have been saved, whose read it owes (`letGoOfEnded`): a write
+  // made now rests on how that one ended, as on a write on its way. Every write that ended was made
+  // before every write on its way, which runs after it.
+  const ended = readsOwed(queryClient, org)
+    ? unconfirmedWrites(queryClient, org)
+    : { writes: [], changing: [] }
   return {
-    writes: queue.pending,
+    writes: [...ended.writes, ...queue.pending],
+    unconfirmed: ended.writes.length,
     placedBy: views.placedBy,
     read: newestCards(reads),
     settings: new Map(
       [...views.boards, ...views.plans].map(([id, view]) => [id, view.board] as const),
     ),
-    changing: queue.changing,
+    changing: [
+      ...ended.changing,
+      ...queue.changing.map((change) => ({ ...change, after: change.after + ended.writes.length })),
+    ],
   }
 }
 
@@ -877,16 +1136,17 @@ const readBoardsAgain = async (
    * gone.
    */
   const held = (query: Query) => cache.get(query.queryHash) === query
+  // A view a drag holds still is read as the drag ends (`holdForDrag`), or the last write ends.
   const readAgain = async ({ query, read }: (typeof reading)[number]) => {
-    if (!held(query)) return
+    if (!held(query) || heldByDrag(queryClient, query.queryHash)) return
     const board = String(query.queryKey.at(-1))
     try {
       const answer = await read(board)
-      if (held(query)) queryClient.setQueryData(query.queryKey, answer)
-    } catch (error) {
-      if (error instanceof RequestFailed && error.code === "board_not_found") {
-        dropBoardReads(queryClient, org, board)
+      if (held(query) && !heldByDrag(queryClient, query.queryHash)) {
+        queryClient.setQueryData(query.queryKey, answer)
       }
+    } catch (error) {
+      if (boardGone(error)) dropBoardReads(queryClient, org, board)
     }
   }
   const rest = reading.filter(({ first }) => !first)
@@ -939,7 +1199,8 @@ const inEnded = (queryClient: QueryClient, org: string, ended: SprintEnd) => (ca
  * saved (`MoveSkipped`), or when it was dropped beside an issue whose move or placement made
  * before it was not saved (`NeighbourNotSaved`). `send` makes the request; its answer comes back
  * with the request, and says where the card was, which the move's Undo puts it back to. A move
- * that Forgejo applied only in part changed the issue in ways the client cannot tell, so every
+ * that Forgejo applied only in part changed the issue in ways the client cannot tell, and one that
+ * failed any other way but a refusal below 500 may have been saved (`failedRequestAs`), so every
  * cached board and plan of the organization that a page shows or a write on its way was made on is
  * read again with `reads` before the write queued behind it starts.
  */
@@ -960,9 +1221,9 @@ export const moveWrites = (
     try {
       return { ...(await sendTo(queryClient, write, () => send(request))), request }
     } catch (error) {
-      // Forgejo changed the issue under the name the move sent, which a read since may list under
-      // its repository's new name, or another repository's issue may hold.
-      if (error instanceof RequestFailed && error.code === "move_partly_applied") {
+      // Forgejo changed the issue under the name the move sent, or may have, which a read since may
+      // list under its repository's new name, or another repository's issue may hold.
+      if (failedRequestAs(error) === "unknown") {
         await readBoardsAgain(
           queryClient,
           org,

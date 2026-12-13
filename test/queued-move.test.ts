@@ -572,7 +572,9 @@ describe("a write dropped beside an issue whose own write failed", () => {
     expect(skipped).toMatchObject({ status: "rejected", reason: expect.any(NeighbourNotSaved) })
     const { reason } = skipped as { reason: NeighbourNotSaved }
     expect(reason.neighbour).toBe(first)
-    expect(notSavedBeside(reason)).toBe("It was placed next to api#4, which could not be saved.")
+    expect(notSavedBeside(reason)).toBe(
+      "It was placed next to api#4, whose move could not be confirmed.",
+    )
     // A drop to the top of the column goes as an end, which the server finds when it comes, so
     // it still goes.
     expect(await client.step()).toMatchObject(fulfilled)
@@ -642,7 +644,7 @@ describe("a write dropped beside an issue whose own write failed", () => {
     const skipped = await client.step()
     expect(skipped).toMatchObject({ status: "rejected", reason: { neighbour: moved } })
     expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
-      "It was placed next to api#1, which could not be saved.",
+      "It was placed next to api#1, whose move could not be confirmed.",
     )
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/place"])
     expect(layout(await client.fetchBoard("default"))).toEqual({
@@ -724,7 +726,7 @@ describe("a write dropped beside an issue whose write kept the rank an earlier w
     const skipped = await client.step()
     expect(skipped).toMatchObject({ status: "rejected", reason: { neighbour: placed } })
     expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
-      "It was placed next to api#1, which could not be saved.",
+      "It was placed next to api#1, whose move could not be confirmed.",
     )
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/move"])
     expect(backlogOf(await client.fetchPlan("default"))).toEqual(["api#1", "api#2", "api#3"])
@@ -883,7 +885,7 @@ describe("a write dropped beside an issue whose write kept the rank an earlier w
     const skipped = await client.step()
     expect(skipped).toMatchObject({ status: "rejected", reason: { neighbour: opened } })
     expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
-      "It was placed next to api#3, which could not be saved.",
+      "It was placed next to api#3, whose move could not be confirmed.",
     )
     expect(client.sent).toEqual([])
     expect(backlogOf(await client.fetchPlan("default"))).toEqual(["api#1", "api#2"])

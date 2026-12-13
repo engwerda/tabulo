@@ -748,6 +748,120 @@ describe("a move that Forgejo applied only in part, of an issue a read lists und
   })
 })
 
+describe("a move that failed", () => {
+  const cards = [issue(81, "a1"), issue(82, "a2")]
+  /** Runs every promise callback queued so far and those they queue, with no timer. */
+  const settled = async () => {
+    for (let turn = 0; turn < 100; turn += 1) await Promise.resolve()
+  }
+  const board = fullBoard(cards)
+
+  /**
+   * Sends a move of #81 that fails with `error`, then a new issue behind it. `happened` lists what
+   * happened in turn; a board read answers once `read` resolves.
+   */
+  const failThenCreate = (error: unknown) => {
+    const queryClient = new QueryClient()
+    syncBoardsWithWrites(queryClient)
+    queryClient.setQueryData(boardQueryKey("acme", "default"), board)
+    const happened: Array<string> = []
+    const read = deferred<Board>()
+    const reading = deferred<void>()
+    const reads: BoardReads = {
+      board: (org, id) => {
+        happened.push(`read board ${org} ${id}`)
+        reading.resolve()
+        return read.promise
+      },
+      plan: (org, id) => {
+        happened.push(`read plan ${org} ${id}`)
+        return Promise.resolve(planOf(cards))
+      },
+    }
+    const move = new MutationObserver(
+      queryClient,
+      moveWrites(queryClient, "acme", () => Promise.reject(error), reads),
+    ).mutate(
+      moveOn(board, { key: "acme/api#81", toColumn: "done", target: { _tag: "End", end: "top" } }),
+    )
+    const create = new MutationObserver(
+      queryClient,
+      createWrites(queryClient, "acme", (request) => {
+        happened.push(`create in ${request.column}`)
+        return Promise.resolve({
+          card: inColumn(issue(90, "a0"), request.column),
+          orderSaved: true,
+          planSaved: true,
+          sprintState: null,
+          activeSprint: null,
+        })
+      }),
+    ).mutate(
+      madeCreate(
+        { org: "acme", board: "default" },
+        { repo: "api", title: "New", column: "todo" },
+        "2026-11-09T12:00:00Z",
+      ),
+    )
+    return {
+      queryClient,
+      happened,
+      read,
+      reading: reading.promise,
+      done: Promise.allSettled([move, create]),
+    }
+  }
+
+  it.each([
+    ["a gateway lost its answer", new RequestFailed("Upstream response lost", 502, undefined)],
+    [
+      "Tabulo answered 503",
+      new RequestFailed("A repository failed to list", 503, "board_read_failed"),
+    ],
+    [
+      "a gateway answered 502 with a gone board's code",
+      new RequestFailed("There is no such board", 502, "board_not_found"),
+    ],
+    ["the network failed", new TypeError("Failed to fetch")],
+  ])(
+    "reads the board again before the write behind it when %s, since it may have been saved",
+    async (_, error) => {
+      const { happened, read, reading, done } = failThenCreate(error)
+      await reading
+      await settled()
+      expect(happened).toEqual(["read board acme default"])
+
+      read.resolve(board)
+      await done
+      expect(happened).toEqual(["read board acme default", "create in todo"])
+    },
+  )
+
+  it.each([
+    ["keeps", 502, true],
+    ["lets go of", 404, false],
+  ])(
+    "%s the board's cached read when reading it again answers %i board_not_found",
+    async (_, status, kept) => {
+      const lost = new RequestFailed("Upstream response lost", 502, undefined)
+      const { queryClient, read, reading, done } = failThenCreate(lost)
+      await reading
+
+      read.reject(new RequestFailed("There is no such board", status, "board_not_found"))
+      await done
+      expect(queryClient.getQueryData(boardQueryKey("acme", "default")) !== undefined).toBe(kept)
+    },
+  )
+
+  it("reads nothing again when the server refused it below 500", async () => {
+    const refusal = new RequestFailed("Forgejo did not let you change this issue", 403, "forbidden")
+
+    const { happened, done } = failThenCreate(refusal)
+    await done
+    expect(happened).toEqual(["create in todo"])
+  })
+})
+
 describe("a move made on top of an earlier move of the same card", () => {
   const cards = [issue(71, "a1"), issue(72, "a2")]
   const board = fullBoard(cards)

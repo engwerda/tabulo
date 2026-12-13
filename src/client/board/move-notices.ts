@@ -1,8 +1,14 @@
 import type { MoveCardRequest } from "../../shared/api.ts"
-import { RequestFailed } from "../api.ts"
+import { failedRequestAs, RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import type { ShownCard } from "./board-view.ts"
-import { MoveSkipped, type MoveWrite, NeighbourNotSaved, notSavedBeside } from "./writes.ts"
+import {
+  MoveSkipped,
+  type MoveWrite,
+  mayHaveSaved,
+  NeighbourNotSaved,
+  notSavedBeside,
+} from "./writes.ts"
 
 // What the board says about a move once the server answers it, or once it is not sent: whether it
 // was saved, where the card went, and the Undo or Retry it offers.
@@ -94,9 +100,11 @@ const refusedWith = (error: Error, code: string) =>
   error instanceof RequestFailed && error.code === code
 
 /**
- * What the board says about a move that ended without being saved, with `retry` to make it again
- * where that can work. A failed move leaves the queue, so the board shows the card where the
- * server has it once it reads the board again.
+ * What the board says about a move that failed, with `retry` to make it again where that can
+ * work: only after the server refused it below 500 (`failedRequestAs`), or did not send it. One
+ * that failed any other way may have been saved, and someone may have moved the card back since,
+ * which a Retry would undo, so its notice says it could not be confirmed. A failed move leaves the
+ * queue, so the board shows the card where the server has it once it reads the board again.
  */
 export const moveFailedNotice = (
   error: Error,
@@ -109,28 +117,55 @@ export const moveFailedNotice = (
   const couldNotMove = { before: "Could not move ", issue, after: "" }
   const didNotMove = { before: "", issue, after: " did not move" }
   // A move made on top of an earlier move of the card that was not saved. Retry goes from where
-  // that move found the card, which a move applied in part may have changed already.
+  // that move found the card.
   if (error instanceof MoveSkipped) {
     const { reason } = error
-    const partly = refusedWith(reason, "move_partly_applied")
+    // The earlier move was dropped beside a card whose own write was not saved, so neither move
+    // was sent, and neither offers Retry.
+    if (reason instanceof NeighbourNotSaved) {
+      return {
+        tone: "error",
+        title: couldNotMove,
+        detail: [
+          `Its move to ${columnTitle(error.after.cardMove.toColumn)} was not sent,`,
+          `so its move to ${columnTitle(write.cardMove.toColumn)} was not sent either.`,
+          notSavedBeside(reason),
+        ].join(" "),
+        key,
+      }
+    }
+    // An earlier move that may have been saved, in part as `move_partly_applied` says or whole,
+    // offers no Retry, and its answer is not quoted: a gateway can send any code and text.
+    const unconfirmed = mayHaveSaved(reason)
     return {
       tone: "error",
       title: couldNotMove,
       detail: [
         `Its move to ${columnTitle(error.after.cardMove.toColumn)}`,
-        `${partly ? "was only partly applied" : "failed"},`,
+        `${unconfirmed ? "could not be confirmed" : "failed"},`,
         `so its move to ${columnTitle(write.cardMove.toColumn)} was not sent.`,
-        sentence(reason.message),
-        ...(partly ? ["The board shows the issue as it is now."] : []),
+        unconfirmed ? "Check the card before moving it again." : sentence(reason.message),
       ].join(" "),
       key,
-      ...(partly ? {} : { action: retry }),
+      ...(unconfirmed ? {} : { action: retry }),
     }
   }
   // Dropped beside a card whose own write was not saved, the card would not land where the board
   // showed it, so it was not sent.
   if (error instanceof NeighbourNotSaved) {
     return { tone: "warning", title: didNotMove, detail: notSavedBeside(error), key }
+  }
+  // Offline, or an answer of 500 and above, whatever its code, Tabulo's own among them, as when a
+  // gateway lost the answer or Forgejo applied the move in part (`move_partly_applied`): the move
+  // may have been saved. A gateway can send any code and text, so the notice quotes none. The
+  // boards were read again before the next write, unless that read failed too.
+  if (failedRequestAs(error) === "unknown") {
+    return {
+      tone: "warning",
+      title: { before: "Could not confirm the move of ", issue, after: "" },
+      detail: "It may have been saved, so check the card before moving it again.",
+      key,
+    }
   }
   // A settings save took the card's repository or the column it goes to off the board after the
   // member made the move, or another repository took the name of the card's.
@@ -147,16 +182,6 @@ export const moveFailedNotice = (
       tone: "warning",
       title: didNotMove,
       detail: "Someone deleted this board meanwhile.",
-      key,
-    }
-  }
-  // The move changed Forgejo in part. The boards were read again before the next write, so they
-  // show the issue as it is now.
-  if (refusedWith(error, "move_partly_applied")) {
-    return {
-      tone: "error",
-      title: "The move was only partly applied",
-      detail: `${sentence(error.message)} The board shows the issue as it is now.`,
       key,
     }
   }

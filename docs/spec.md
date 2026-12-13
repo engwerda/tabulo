@@ -271,8 +271,24 @@ the board.
     once, the leaving one's first and then the other's, so it settles on reads that overlap neither.
     It reads both again the same way when both list an issue and differ in what Forgejo says of it:
     whether it is open, its title, labels, assignees, milestone, or comments, or, between a board
-    and its own plan, its column. It reads none while a write of the member's waits, whose end
-    reads every board and plan again. So once every read has landed and no write waits, the page
+    and its own plan, its column. Two reads of one view on their way together keep only the one
+    that lands last, which may be the one that reached the server first: when it says otherwise
+    than the one before it of anything but the window it was read for, the page reads that view
+    again, once. It reads none while a write of the member's waits, whose end
+    reads every board and plan again, and then such a view that no page shows any more too. A drag
+    holds its page's view still: it stops the view's reads on their way, and the page reads it no
+    more until the drag ends, not even as a write ends or the member refreshes the page, so none
+    lands mid-drag; a drag ends at the latest as its page closes, switches boards, or stops showing
+    the cards or rows it drags, as under a filter that matches none. When it stopped one, or the view was to be read
+    again meanwhile, the page reads it as the drag ends, or at the end of the write its drop makes,
+    whether or not a page shows it by then, and again at the end of each later write that stops
+    that read, until it or a read that replaced it, as the member's refresh, lands or fails, though
+    it waits offline; one stopped otherwise goes again, and a view the cache let go owes none. Until
+    then the page keeps the member's writes that ended, and a write made
+    meanwhile rests on one that may have been saved, and on a sprint's deletion or close whose
+    answer may leave its issue out, as on one still on its way, so a drop names every list that
+    write may have left its issue in. So once every
+    read has landed and no write waits, the page
     shows each board and plan as the server has it.
   - **Newest settings.** A board and its plan show by the newest settings of the board that the page
     has read, on the board or on the Plan page: its repositories, its columns, and those it hides,
@@ -304,8 +320,9 @@ the board.
     window. So the member's writes made
     before it count, those made after it do not, and so do issues of a repository that a settings
     save added or that the user could read only since. When a repository of the board fails to list,
-    or needs more than 100 pages, the server cannot tell where the end is: it changes nothing, and a
-    notice says so. A move's or placement's notice offers Retry; a new issue's offers Edit, which
+    or needs more than 100 pages, the server cannot tell where the end is: it changes nothing.
+    Since a gateway may answer 503 after a save as well, a move's or placement's notice says it
+    could not be confirmed and offers no Retry; a new issue's offers Edit, which
     takes the member back to its composer, as **Failures** says.
   - **Failures.** A drop beside an issue rests on the member's writes on their way that put that
     issue where the board showed it when the member made the drop: the last move or new issue that
@@ -321,20 +338,34 @@ the board.
     failed before the member made the drop counts for nothing, since the board then
     showed the issue where the writes after it put it. The dropped card shows where it stays once
     the write it rests on ends, and a notice says it did not move, naming the issue it was placed
-    next to and whether that issue's write failed or was saved without its place. A drop to an end
+    next to and whether that issue's write failed, could not be confirmed, as when its answer was
+    lost, or was saved without its place. A drop to an end
     of a column still goes. A move saved without its place keeps its new column, and a notice says
     that others may see the card elsewhere in the column. A move the member makes on the board while
     an earlier move of the same card is on its way starts where the earlier move puts the card; when
     the earlier move is not saved, the later one is not sent, and one notice says why and offers
-    Retry of the later move, unless Forgejo applied the earlier move in part. When Forgejo applied a
-    move only in part, the board reads again every board and plan that a page shows, that a write
-    on its way was made on, or that the client keeps a read of that lists the card, before it sends
-    the next write. A move placed beside a card that moved
-    since the board read it, by someone else or after the member's own earlier write failed, changes
-    nothing: a notice says the board changed before it was saved, and the board reads itself again.
-    A write the server refuses is not sent again, and the writes made after it still go. Retry sends
-    a failed move or placement again as the member made it, also when the board or plan no longer
-    shows the issue, as after its repository failed to list, and the server decides. A move's Retry
+    Retry of the later move, unless the earlier move could not be confirmed. Of several earlier
+    moves of the card that were not saved, it names one that could not be confirmed before one the
+    server refused, whose Retry could undo it. When a move may have
+    been saved (below), as when Forgejo applied it in part, the board reads again every board and
+    plan that a page shows, that a write on its way was made on, or that the client keeps a read of
+    that lists the card, before it sends the next write. A move
+    placed beside a card that moved since the board read it, by someone else or after the member's
+    own earlier write failed, changes nothing: a notice says the board changed before it was saved,
+    and the board reads itself again.
+    A write the server refuses is not sent again, and the writes made after it still go. A move
+    offers Retry only once the server refused it below 500. A move that failed any other way,
+    offline or with an answer of 500 and above, Tabulo's own among them, as when a gateway lost the
+    answer, may have been saved, and someone may have moved the card back since, which a Retry would
+    undo: its notice says the move could not be confirmed, quoting no answer, such as "Could not
+    confirm the move of api#1. It may have been saved, so check the card before moving it again.",
+    and offers no Retry, whatever code the answer carries, since a gateway may answer any status
+    with any code and any text, `move_partly_applied` among them. A later move of the card, not
+    sent behind it, says the earlier move could not be confirmed, quoting no answer either.
+    Likewise only a 404 `board_not_found` lets the page drop a board's cached reads as gone.
+    A later move of the card not sent behind an earlier one that was itself not sent, as one
+    dropped beside an issue whose write failed, says neither was sent, and offers no Retry. Retry sends a failed move or placement again as the member made it, also when the board or plan no longer shows the issue, as after its repository failed
+    to list, and the server decides. A move's Retry
     goes from the column the failed move went from, never the one the board shows now or one that a
     move of the card on its way takes it to, so the server refuses it when the card moved or closed
     since, also by the member's own later move. Undo likewise goes from the column its notice names.
@@ -514,9 +545,15 @@ repositories still show. So is a repository whose open issues, or issues closed 
 of the Done window, need more than 100 pages, with the message "Too many open issues for Tabulo
 to read in one request" or "Too many recently closed issues for Tabulo to read in one request",
 and none of its issues is a card, because part of them would show the others as moved or
-closed. When the repository's own read fails, the user can read it only if the organization's
-repository listing shows it. If that listing fails too, the board answers with
-the listing's error instead of guessing. The columns depend on every label, so when the labels
+closed. Forgejo pages a listing by position, so an issue that closes or reopens while Tabulo reads
+the pages moves the issues after it: one is then missed or read twice. When a page counts a
+different total than another or repeats an issue, Tabulo reads no further page of either listing
+and reads both again once, after the board's other repositories, so the second read
+cannot take the requests theirs need; when they
+change again, the repository is listed with the message "The repository's issues changed while
+Tabulo read them", and none of its issues is a card. When the repository's own read fails, the
+user can read it only if the organization's repository listing shows it. If that listing fails
+too, the board answers with the listing's error instead of guessing. The columns depend on every label, so when the labels
 need more than 100 pages, the board and `POST /api/board/move` answer HTTP 503 with
 `{ error: "Too many Forgejo pages for one request; choose fewer repositories", code:
 "page_budget_exhausted" }` instead of using part of them. It then reads the plans of the cards it
@@ -1136,8 +1173,8 @@ gives no advice on closing a sprint until a read answers.
   Forgejo has it closed. Tabulo
   reads the open issues of the board's repositories as the closer, as the board does, and then
   reads each issue of the sprint that the listing does not hold, as the closer, by its repository's
-  name: a listing's pages shift when someone closes an issue meanwhile, so it can leave out an open
-  one. An issue is finished when that read answers it closed, as an issue of that repository and
+  name: a listing's pages can shift unnoticed when issues close and reopen meanwhile, or when
+  Forgejo sends no total, so it can leave out an open one. An issue is finished when that read answers it closed, as an issue of that repository and
   not a pull request. Every other issue moves on, also one that read answers open, one it cannot
   find or read, one of a repository the board does not list or the closer cannot read, because
   Tabulo cannot show that it is closed.

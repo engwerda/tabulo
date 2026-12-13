@@ -5,7 +5,13 @@ import {
   type ForgejoError,
   type ForgejoUnauthorized,
 } from "./errors.ts"
-import { type AccessToken, ForgejoClient, type Listing, type PageBudget } from "./forgejo/client.ts"
+import {
+  type AccessToken,
+  ForgejoClient,
+  type IssueListingRead,
+  type IssuesRead,
+  type PageBudget,
+} from "./forgejo/client.ts"
 import type { ForgejoRepo, ForgejoRepoIssue } from "./forgejo/schemas.ts"
 
 // Each repository needs three Forgejo reads at once; Workers allow six open connections.
@@ -44,12 +50,24 @@ type RepoRead =
       readonly denied: boolean
     }
   | { readonly _tag: "AccessUnknown"; readonly name: string; readonly message: string }
+  /** A repository whose issues changed while its listings were read. */
+  | { readonly _tag: "Changed"; readonly repo: ForgejoRepo }
+  /**
+   * A repository whose own read answered under the name, but whose listings or issue reads then
+   * answered another repository: a rename moved the name while it was read. The name is unreadable,
+   * and the repository counts as one it answered.
+   */
+  | { readonly _tag: "NameMoved"; readonly repo: ForgejoRepo }
 
-const NO_ISSUES: Listing<ForgejoRepoIssue> = { items: [], complete: true }
+/** A read that a second read no longer waits on. */
+type SettledRead = Exclude<RepoRead, { readonly _tag: "Changed" }>
+
+const NO_ISSUES: IssueListingRead = { items: [], complete: true, changed: false }
 
 const TOO_MANY_OPEN = "Too many open issues for Tabulo to read in one request"
 const TOO_MANY_CLOSED = "Too many recently closed issues for Tabulo to read in one request"
 const NO_PAGES_LEFT = "Tabulo had no Forgejo requests left to read this repository's issues"
+const KEPT_CHANGING = "The repository's issues changed while Tabulo read them"
 
 /**
  * Each issue of the two listings once: one that closes or reopens between them is in both, and
@@ -113,18 +131,32 @@ export const readBoardRepos = (
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
 
-    const readRepo = (name: string): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
+    /** Reads a repository's own read, unless `known` is it already, and its two listings. */
+    const readRepo = (
+      name: string,
+      known?: ForgejoRepo,
+    ): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
       const ref = { owner: org, name }
-      return Effect.all(
-        [
-          forgejo.repo(token, ref),
-          forgejo.repoIssues(token, ref, { state: "open" }, pool),
-          closedSince === null
-            ? Effect.succeed(NO_ISSUES)
-            : forgejo.repoIssues(token, ref, { state: "closed", updatedSince: closedSince }, pool),
-        ],
-        { concurrency: "unbounded", mode: "result" },
-      ).pipe(
+      return Effect.suspend(() => {
+        // Each run is a read of its own, whose two listings both end once either sees a change.
+        const read: IssuesRead = { changed: false }
+        return Effect.all(
+          [
+            known === undefined ? forgejo.repo(token, ref) : Effect.succeed(known),
+            forgejo.repoIssues(token, ref, { state: "open" }, read, pool),
+            closedSince === null
+              ? Effect.succeed(NO_ISSUES)
+              : forgejo.repoIssues(
+                  token,
+                  ref,
+                  { state: "closed", updatedSince: closedSince },
+                  read,
+                  pool,
+                ),
+          ],
+          { concurrency: "unbounded", mode: "result" },
+        )
+      }).pipe(
         Effect.flatMap(([repo, open, closed]): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
           // A refused token refreshes, whichever read failed first.
           const outcomes: ReadonlyArray<Result.Result<unknown, ForgejoError>> = [repo, open, closed]
@@ -145,7 +177,7 @@ export const readBoardRepos = (
             // A listing read after a rename lists the issues of whichever repository holds the
             // name by then, which the repository's own read does not describe.
             if (issues.some((issue) => !isIssueOf(forgejoRepo, issue))) {
-              return Effect.succeed({ _tag: "Unreadable" })
+              return Effect.succeed({ _tag: "NameMoved", repo: forgejoRepo })
             }
             // Part of a repository's issues would show its others as moved or closed on every
             // page, so a repository whose listing needs more than 100 pages fails on its own.
@@ -157,6 +189,11 @@ export const readBoardRepos = (
                 cutShort: true,
                 denied: false,
               })
+            }
+            // An issue that closed or reopened while a listing's pages were read moved another
+            // past a page's edge, and may itself be in neither listing.
+            if (openIssues.changed || closedIssues.changed) {
+              return Effect.succeed({ _tag: "Changed", repo: forgejoRepo })
             }
             // A read of an issue that fails fails the listing, as a listing that fails does.
             return eachOnce(issues, (number) => forgejo.issue(token, ref, number), pool).pipe(
@@ -171,7 +208,7 @@ export const readBoardRepos = (
                   }
                 }
                 return each.some((issue) => !isIssueOf(forgejoRepo, issue))
-                  ? { _tag: "Unreadable" }
+                  ? { _tag: "NameMoved", repo: forgejoRepo }
                   : { _tag: "Loaded", repo: forgejoRepo, issues: each }
               }),
               Effect.catchTag(FORGEJO_READ_ERRORS, (failure) =>
@@ -209,22 +246,51 @@ export const readBoardRepos = (
       )
     }
 
-    const reads = yield* Effect.forEach(repos, readRepo, { concurrency: REPO_CONCURRENCY })
+    const firstReads = yield* Effect.forEach(repos, (name) => readRepo(name), {
+      concurrency: REPO_CONCURRENCY,
+    })
     // The organization's listing shows only repositories the user can read. One listing serves
     // every unknown repository. When it fails, the read fails: counting them unreadable would let
     // a save drop a repository the user can read.
     const visible =
       listed ??
-      (reads.some((read) => read._tag === "AccessUnknown")
+      (firstReads.some((read) => read._tag === "AccessUnknown")
         ? yield* forgejo.orgRepos(token, org)
         : [])
     // A rename between two repositories' reads can give both names the same repository, and
-    // neither name can then be trusted.
-    const readIds = reads.flatMap((read) =>
-      read._tag === "Loaded" || read._tag === "ListingFailed" ? [read.repo.id] : [],
-    )
+    // neither name can then be trusted. A second read keeps its repository's first, so the first
+    // reads hold every repository a name answered.
+    const readIds = firstReads.flatMap((read) => ("repo" in read ? [read.repo.id] : []))
     const shared = new Set(readIds.filter((id, index) => readIds.indexOf(id) !== index))
+    // The listings of a repository whose issues changed while they were read are read again once,
+    // after every other read, so the second read cannot take the requests those need, and fail on
+    // their own if they change again or cannot be read. Their repository's own read stands. One
+    // that another name answered too is left out without a second read.
+    const reads = yield* Effect.forEach(
+      firstReads,
+      (read, index) =>
+        read._tag !== "Changed"
+          ? Effect.succeed(read)
+          : shared.has(read.repo.id)
+            ? Effect.succeed<SettledRead>({ _tag: "Unreadable" })
+            : readRepo(repos[index] ?? read.repo.name, read.repo).pipe(
+                Effect.map(
+                  (again): SettledRead =>
+                    again._tag === "Changed"
+                      ? {
+                          _tag: "ListingFailed",
+                          repo: again.repo,
+                          message: KEPT_CHANGING,
+                          cutShort: false,
+                          denied: false,
+                        }
+                      : again,
+                ),
+              ),
+      { concurrency: REPO_CONCURRENCY },
+    )
     return reads.map((read): RepoIssues => {
+      if (read._tag === "NameMoved") return { _tag: "Unreadable" }
       if ((read._tag === "Loaded" || read._tag === "ListingFailed") && shared.has(read.repo.id)) {
         return { _tag: "Unreadable" }
       }

@@ -6,8 +6,9 @@ import {
   madeMove,
   madePlacement,
   madeSprint,
-  type NeighbourNotSaved,
+  NeighbourNotSaved,
   NOTHING_AHEAD,
+  notSavedBeside,
   type OrgWrite,
   type PlaceWrite,
   placedAgain,
@@ -602,6 +603,29 @@ describe("queuedPlans and resolvePlace", () => {
     // An end goes as an end, which the server finds, so no failure before it refuses it.
     const end = placeWrite("default", atEnd(6, "bottom"), [failed])
     expect(beside(end, [failed])).toBeUndefined()
+  })
+
+  it("says whether the neighbour's write that a drop rests on was refused or may have been saved", () => {
+    const first = placeWrite("default", between(5, 3, null))
+    const dropped = placeWrite("default", between(6, 5, null), [first])
+    const outcome = (error: Error) =>
+      (
+        refusal(dropped, { ...NO_WRITES, failed: new Map([[first as OrgWrite, error]]) }) as
+          | NeighbourNotSaved
+          | undefined
+      )?.outcome
+
+    expect(outcome(new RequestFailed("Forgejo did not allow this", 403, "forbidden"))).toBe(
+      "failed",
+    )
+    expect(outcome(new RequestFailed("Upstream response lost", 502, undefined))).toBe("unconfirmed")
+    expect(outcome(new TypeError("Failed to fetch"))).toBe("unconfirmed")
+    // A neighbour's write that was itself not sent was not saved.
+    expect(outcome(new NeighbourNotSaved(first, "unconfirmed"))).toBe("failed")
+    const unconfirmed = new NeighbourNotSaved(first, "unconfirmed")
+    expect(notSavedBeside(unconfirmed)).toBe(
+      "It was placed next to api#5, whose move could not be confirmed.",
+    )
   })
 
   describe("on two boards", () => {

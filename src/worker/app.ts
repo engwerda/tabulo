@@ -267,7 +267,7 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "BoardReadFailed":
       return c.json(
         {
-          error: `Tabulo could not read ${error.repo} to find the end of the list, so nothing changed. ${error.message}`,
+          error: `Tabulo could not read ${error.repo} to find the end of the list. ${error.message}`,
           code: "board_read_failed",
         },
         503,
@@ -275,7 +275,7 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "CloseReadFailed":
       return c.json(
         {
-          error: `Tabulo could not read ${error.repo} to tell which of the sprint's issues are done, so nothing changed. ${error.message}`,
+          error: `Tabulo could not read ${error.repo} to tell which of the sprint's issues are done. ${error.message}`,
           code: "close_read_failed",
         },
         error.cutShort ? 503 : 502,

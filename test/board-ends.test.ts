@@ -644,7 +644,7 @@ describe("an end the server cannot find", () => {
       expect(await answer.json()).toEqual({
         code: "board_read_failed",
         error:
-          "Tabulo could not read web to find the end of the list, so nothing changed. Forgejo had a problem (HTTP 500); try again in a moment",
+          "Tabulo could not read web to find the end of the list. Forgejo had a problem (HTTP 500); try again in a moment",
       })
     }
     expect(forgejoWrites()).toHaveLength(writes)

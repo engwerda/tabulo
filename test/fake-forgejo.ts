@@ -198,6 +198,7 @@ export type FakeForgejoFixtures = {
   readonly intercept: (
     method: string,
     path: string,
+    query: URLSearchParams,
   ) => Response | undefined | Promise<Response | undefined>
   /** The signed-in user's contribution heatmap, in 15-minute slots. */
   readonly heatmap: ReadonlyArray<{ readonly timestamp: number; readonly contributions: number }>
@@ -1019,7 +1020,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     const token = authorization?.replace(/^Bearer /, "") ?? ""
     const login = validAccessTokens.get(token)
     if (login === undefined) return json({ message: "unauthorized" }, { status: 401 })
-    const intercepted = await fixtures.intercept(request.method, url.pathname)
+    const intercepted = await fixtures.intercept(request.method, url.pathname, url.searchParams)
     if (intercepted !== undefined) return intercepted
     return api(request.method, url.pathname, url.searchParams, login, parsed)
   }

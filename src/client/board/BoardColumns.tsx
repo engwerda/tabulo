@@ -73,6 +73,7 @@ import {
   sameLanding,
   type Unloaded,
 } from "./board-view.ts"
+import { useDragReport } from "./use-drag-report.ts"
 
 type DragKind = "card" | "column"
 
@@ -530,13 +531,14 @@ export const BoardColumns = ({
     }))
   const cardKeyboard = cardKeyboardCoordinates(keyboardLanding, cannotGo)
 
+  const reportDrag = useDragReport(onDragChange)
   const finish = () => {
     picked.current = null
     setActiveId(null)
     setOverColumn(null)
     setPreview(null)
     setAtEdge(null)
-    onDragChange(false)
+    reportDrag(false)
   }
 
   const cardDraggedOver = ({ active, over }: DragOverEvent) => {
@@ -776,7 +778,7 @@ export const BoardColumns = ({
         pickUp(String(active.id))
         setActiveId(String(active.id))
         setActiveCard(picked.current?.card)
-        onDragChange(true)
+        reportDrag(true)
       }}
       onDragOver={(event) => behaviourOf(event.active.id).over(event)}
       onDragEnd={(event) => behaviourOf(event.active.id).drop(event)}
