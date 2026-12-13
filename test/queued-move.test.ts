@@ -31,6 +31,7 @@ import type {
   MoveCardResult,
   Plan,
   SavedBoard,
+  Sprint,
 } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import {
@@ -42,12 +43,14 @@ import {
 import { acme, boardIssue, boardRepo, inProgress, review } from "./fixtures.ts"
 import { defaultBoardRepos, postJson, refusingD1, signIn, tabulo } from "./harness.ts"
 import { orgClient } from "./org-client.ts"
+import { FIELDS } from "./plan-client.ts"
 
 beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM oauth_states"),
     env.DB.prepare("DELETE FROM issue_plans"),
+    env.DB.prepare("DELETE FROM sprints"),
     env.DB.prepare("DELETE FROM boards"),
   ])
 })
@@ -1062,6 +1065,132 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     )
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/issues"])
     expect(backlogOf(await client.fetchPlan("default"))).toEqual(backlog(1, 2, 3, 8, 4, 5, 6))
+  })
+
+  /** A planned sprint of the default board, added by the member before the page read it. */
+  const addSprint = async (ok: (path: string, body: unknown) => Promise<unknown>) =>
+    ((await ok("/api/sprints", { org: "acme", board: "default", ...FIELDS })) as { sprint: Sprint })
+      .sprint
+
+  it("is not sent beside an issue whose place at an end another issue's earlier placement decided", async () => {
+    const { client, ok, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5].map((n) => issue("api", n)),
+      ),
+    ])
+    await order(backlog(1, 2, 3, 4).map((key) => `acme/${key}`))
+    const sprint = await addSprint(ok)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    const toBottom = (number: number) =>
+      client.place("default", {
+        key: `acme/api#${number}`,
+        toSprint: sprint.id,
+        target: { _tag: "End", end: "bottom" },
+      })
+    // Offline, on the Plan page, api#4 goes to the bottom of the empty sprint, which keeps its
+    // rank, then api#2 directly below it, then api#4 below api#2; then, on the board, api#5 goes
+    // between api#2 and api#4.
+    const first = toBottom(4)
+    const second = toBottom(2)
+    toBottom(4)
+    client.drop("default", {
+      key: "acme/api#5",
+      toColumn: "todo",
+      afterKey: "acme/api#2",
+      beforeKey: "acme/api#4",
+    })
+    expect(column(client.views().boards.get("default"))).toEqual([
+      "api#1",
+      "api#3",
+      "api#2",
+      "api#5",
+      "api#4",
+    ])
+
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    // The sprint is empty on the server, so api#2 keeps its rank and api#4 goes directly below it,
+    // above api#3, where api#5 would land too.
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: first, outcome: "failed", end: second },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#2, whose place at the end of its list depended on the move of api#4, which could not be saved.",
+    )
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/place", "/api/plan/place"])
+    expect(column(await client.fetchBoard("default"))).toEqual([
+      "api#1",
+      "api#2",
+      "api#4",
+      "api#3",
+      "api#5",
+    ])
+  })
+
+  it("is not sent beside an issue whose own earlier placement decided another issue's end before its own", async () => {
+    const { client, ok, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+    ])
+    await order(backlog(1, 2, 3, 4, 6).map((key) => `acme/${key}`))
+    const sprint = await addSprint(ok)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    const toBottom = (number: number) =>
+      client.place("default", {
+        key: `acme/api#${number}`,
+        toSprint: sprint.id,
+        target: { _tag: "End", end: "bottom" },
+      })
+    // As above, but api#5 goes between api#4 and api#6, which no write moved.
+    const first = toBottom(4)
+    toBottom(2)
+    const last = toBottom(4)
+    client.drop("default", {
+      key: "acme/api#5",
+      toColumn: "todo",
+      afterKey: "acme/api#4",
+      beforeKey: "acme/api#6",
+    })
+    expect(column(client.views().boards.get("default"))).toEqual([
+      "api#1",
+      "api#3",
+      "api#2",
+      "api#4",
+      "api#5",
+      "api#6",
+    ])
+
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    // api#4 goes directly below api#2, above api#3, and api#5 would land above api#3 too.
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: first, outcome: "failed", end: last },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#4, whose place at the end of its list depended on its earlier move, which could not be saved.",
+    )
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/place", "/api/plan/place"])
+    expect(column(await client.fetchBoard("default"))).toEqual([
+      "api#1",
+      "api#2",
+      "api#4",
+      "api#3",
+      "api#6",
+      "api#5",
+    ])
   })
 })
 

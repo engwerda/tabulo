@@ -180,8 +180,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   neighbour. `sentMove`, `sentCreate`, `sentPlacement`, `sentEstimate`, and `sentEpic` build each
   request from the write and the numbers new issues got, never from a cache, board, or plan.
   `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`): a drop rests on
-  its neighbours' writes (`rests`), and, when a neighbour's last one went to an end of a list, on
-  the writes before it that may have decided that end (`atEnd`, `atEndOf`). A move names where
+  its neighbours' writes (`rests`), and, for each neighbour whose last one went to an end of a list,
+  on the writes before it that may have decided that end, and before each of those to an end in
+  turn (`atEnd`, `atEndOf`, `decidedEnd`). A move names where
   it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove`
   of `was`, `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only from its
   composer (`sendingFrom`, `draftAfterCreate`). Sprint and epic record writes wait as settings saves

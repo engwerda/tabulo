@@ -324,18 +324,21 @@ the board.
     issue already had a plan, a write to an end counts as its place only when the page showed
     another planned issue at that end, since the server otherwise keeps the issue's rank. The
     server finds that end among the list's other issues when the write comes, so where it puts the
-    issue depends on the writes made before it: when the later of the issue's two writes above went
-    to an end, as a move or placement to an end or a new issue does, the drop also rests on each of
-    the member's writes on their way then that they made before that one, but the issue's own and
-    an estimate or epic of an issue that had a plan, which move no issue. When the server does not
-    save one of those, or saves such a move without its place, the drop is not sent either, since
-    the server may have found another end and the drop would land beside the issue past issues
-    nobody moved. A write that failed before the member made the drop counts for nothing, since
-    the board then showed the issue where the writes after it put it. The dropped card shows where
+    issue depends on the writes made before it: when the later of the issue's two writes above
+    went to an end, as a move or placement to an end or a new issue does, the drop also rests
+    on each of the member's writes on their way then that they made before that one, but an
+    estimate or epic of an issue that had a plan, which move no issue, and the issue's own. Each
+    write to an end among those had its end found the same way, so the drop also rests on the
+    writes made before it that may have decided that end, which may be the issue's own. This holds
+    for each issue the drop names. When the server does not save one of those, or saves such a
+    move without its place, the drop is not sent either, since the server may have found another
+    end and the drop would land beside the issue past issues nobody moved. A write that failed
+    before the member made the drop counts for nothing, since the board then showed the issue
+    where the writes after it put it. The dropped card shows where
     it stays once the write it rests on ends, and a notice says it did not move, naming the issue
     it was placed next to and whether that issue's write failed, could not be confirmed, as when
     its answer was lost, or was saved without its place, or that its place at the end of its list
-    depended on another issue's write that did. A drop to an end
+    depended on an earlier write, of another issue or its own, that did. A drop to an end
     of a column still goes. A move saved without its place keeps its new column, and a notice says
     that others may see the card elsewhere in the column. A move the member makes on the board while
     an earlier move of the same card is on its way starts where the earlier move puts the card; when
@@ -818,12 +821,12 @@ their way that put the issue at its place when the member made the drop, as on t
 board move or new issue that put it in its column, and the last placement, board move, new issue, or
 estimate of it while New that gave it a rank, since one to an end where no other issue is planned
 keeps the rank it had. When the later of those went to an end of a list, it also rests on the
-member's writes on their way made before that one, as on the board, since the server finds that end
-when that write comes. When the server does not save one of those writes, or saves such a move
-without its place, the drop is not sent, and the page says the issue did not move, naming the issue
-it was placed next to. A drop beside an issue that is in another list than the drop's, as after the
-member's placement of that issue there or deletion of its sprint failed, goes all the same, and the
-server refuses it, as below. An estimate
+member's writes on their way made before that one that may have decided that end, as on the board,
+since the server finds that end when that write comes. When the server does not save one of those
+writes, or saves such a move without its place, the drop is not sent, and the page says the issue
+did not move, naming the issue it was placed next to. A drop beside an issue that is in another
+list than the drop's, as after the member's placement of that issue there or deletion of its sprint
+failed, goes all the same, and the server refuses it, as below. An estimate
 the server refused says so and that the issue keeps the estimate it had, or stays New. One that
 failed any other way may have been saved, and the boards and plans that list the issue read
 themselves again before the page says anything: when the newest plan of the issue the page was then

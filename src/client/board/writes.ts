@@ -211,39 +211,50 @@ const toEnd = (write: OrgWrite) =>
   (write._tag === "Place" && write.placement.target._tag === "End")
 
 /**
- * The last write among `ahead` that put an issue a drop names (`target`) where the page showed it,
- * the later of its `PlacedBy` writes, when that one went to an end of a list (`toEnd`), with every
- * write made before it that may have decided where that end was. The server finds that end when
- * the write comes, so when one of those is not saved, it may find another and put the issue
- * elsewhere in the order than the page showed it. It finds the end among the other issues of the
- * list, so the issue's own writes decide none, and neither does an estimate or epic choice of an
- * issue that had a plan, which moves no issue. A write that ranked the issue beside a neighbour
- * after its last write to an end decides its place alone.
+ * The writes among `before`, made before `end`, a write to an end of a list, that may have decided
+ * where that end was, in the order made. The server finds the end among the other issues of the
+ * list when the write comes, so the issue's own writes decide none of it, and neither does an
+ * estimate or epic choice of an issue that had a plan, which moves no issue; any other write may
+ * have. A write to an end among those had its own end found the same way, by the writes before it,
+ * the issue's of `end` among them, as one that put that issue at the end the other went to.
  */
-const atEndOf = (ahead: Ahead, target: MovePlace | BacklogPlace): AtEnd | undefined => {
-  if (target._tag !== "Between") return undefined
-  const last = Math.max(
-    ...[target.afterKey, target.beforeKey].flatMap((key) => {
-      const by = key === null ? undefined : ahead.placedBy.get(key)
-      const at = Math.max(
-        ...[by?.column, by?.rank].map((write) =>
-          write === undefined ? -1 : ahead.writes.indexOf(write),
-        ),
-      )
-      const write = ahead.writes[at]
-      return write !== undefined && toEnd(write) ? [at] : []
-    }),
-  )
-  const write = ahead.writes[last]
-  if (write === undefined) return undefined
-  const after = ahead.writes
-    .slice(0, last)
-    .filter(
-      (earlier) =>
-        writtenKey(earlier) !== writtenKey(write) && (!isFieldWrite(earlier) || earlier.fromNew),
-    )
-  return after.length === 0 ? undefined : { write, after }
+const decidedEnd = (before: ReadonlyArray<OrgWrite>, end: OrgWrite): ReadonlyArray<OrgWrite> => {
+  // The issues of `end` and of the writes to an end found to decide it so far: a write may have
+  // decided the end of every one of them but its own.
+  const ends = new Set([writtenKey(end)])
+  const decided = before.toReversed().filter((earlier) => {
+    const key = writtenKey(earlier)
+    if (isFieldWrite(earlier) && !earlier.fromNew) return false
+    if (![...ends].some((each) => each !== key)) return false
+    if (toEnd(earlier)) ends.add(key)
+    return true
+  })
+  return decided.toReversed()
 }
+
+/**
+ * For each issue a drop names (`target`), the last write among `ahead` that put it where the page
+ * showed it, the later of its `PlacedBy` writes, when that one went to an end of a list (`toEnd`),
+ * with the writes made before it that may have decided where that end was (`decidedEnd`). The
+ * server finds that end when the write comes, so when one of those is not saved, it may find
+ * another and put the issue elsewhere in the order than the page showed it. A write that ranked
+ * the issue beside a neighbour after its last write to an end decides its place alone.
+ */
+const atEndOf = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<AtEnd> =>
+  target._tag !== "Between"
+    ? []
+    : [target.afterKey, target.beforeKey].flatMap((key) => {
+        const by = key === null ? undefined : ahead.placedBy.get(key)
+        const at = Math.max(
+          ...[by?.column, by?.rank].map((write) =>
+            write === undefined ? -1 : ahead.writes.indexOf(write),
+          ),
+        )
+        const write = ahead.writes[at]
+        if (write === undefined || !toEnd(write)) return []
+        const after = decidedEnd(ahead.writes.slice(0, at), write)
+        return after.length === 0 ? [] : [{ write, after }]
+      })
 
 /** `key`, or the key the new issue it names got once the server answered. */
 const savedKey = (key: string | null, created: ReadonlyMap<string, string>) =>
@@ -310,11 +321,11 @@ export type MoveWrite = {
    */
   readonly rests: ReadonlyArray<OrgWrite>
   /**
-   * The latest write of `rests` that was the last to put a card it was dropped beside where the
-   * board showed it and went to an end of a list, and the writes before it that may have decided
-   * where that end was (`atEndOf`).
+   * For each card it was dropped beside whose last write that put it where the board showed it
+   * went to an end of a list, that write and the writes before it that may have decided where that
+   * end was (`atEndOf`).
    */
-  readonly atEnd: AtEnd | undefined
+  readonly atEnd: ReadonlyArray<AtEnd>
   /** The cards it was dropped beside, as the newest read of each had them then (`besideAs`). */
   readonly beside: ReadonlyArray<SeenCard>
   /** The settings of its board as the page showed them then (`SeenSettings`). */
@@ -556,11 +567,11 @@ export type PlaceWrite = {
    */
   readonly rests: ReadonlyArray<OrgWrite>
   /**
-   * The latest write of `rests` that was the last to put an issue it was dropped beside where the
-   * page showed it and went to an end of a list, and the writes before it that may have decided
-   * where that end was (`atEndOf`). None for a Retry.
+   * For each issue it was dropped beside whose last write that put it where the page showed it
+   * went to an end of a list, that write and the writes before it that may have decided where that
+   * end was (`atEndOf`). None for a Retry.
    */
-  readonly atEnd: AtEnd | undefined
+  readonly atEnd: ReadonlyArray<AtEnd>
   /** The issues it was dropped beside, as the newest read of each had them then (`besideAs`). */
   readonly beside: ReadonlyArray<SeenCard>
   /** The settings of its board as the page showed them then (`SeenSettings`). */
@@ -695,7 +706,7 @@ export const madePlacement = (
     before,
     // A Retry sends the request that failed again, which the member made before these writes.
     rests: origin === "retry" ? [] : restsOn(ahead, placement.placement.target, ["column", "rank"]),
-    atEnd: origin === "retry" ? undefined : atEndOf(ahead, placement.placement.target),
+    atEnd: origin === "retry" ? [] : atEndOf(ahead, placement.placement.target),
     beside: besideAs(ahead, placement.placement.target),
     seenOn: seenSettings(ahead, placement.board),
     earlier: last,
@@ -1091,7 +1102,9 @@ export const notSavedBeside = ({ neighbour, outcome, end }: NeighbourNotSaved) =
           ? "could not be saved"
           : "was saved without its place in the column"
     const list = end._tag === "Place" ? "list" : "column"
-    return `It was placed next to ${noticeIssue(end)}, whose place at the end of its ${list} depended on the ${what} of ${issue}, which ${ended}.`
+    const cause =
+      writtenKey(neighbour) === writtenKey(end) ? `its earlier ${what}` : `the ${what} of ${issue}`
+    return `It was placed next to ${noticeIssue(end)}, whose place at the end of its ${list} depended on ${cause}, which ${ended}.`
   }
   if (outcome === "unconfirmed") {
     return `It was placed next to ${issue}, whose ${what} could not be confirmed.`
@@ -1124,11 +1137,11 @@ export const mayHaveSaved = (error: Error) =>
  * since the issue may not be there (`NeighbourNotSaved`): the last move or new issue that put it
  * in its column, and the last write that ranked it there, on a board and a plan alike. When the
  * later of those went to an end of a list, the drop also rests on the writes made before that one
- * (`atEnd`), since the server finds that end when the write comes. When an earlier write of the
- * issue failed before the drop, the page showed the issue where the writes after it put it, so
- * the drop rests on those. A write to an end, a new issue, an estimate, and an epic choice name no
- * neighbour, so they always go. The projection leaves out what this refuses, so a refused write
- * shows where it stays as soon as the write it rests on ends.
+ * that may have decided that end (`atEnd`), since the server finds it when the write comes. When an
+ * earlier write of the issue failed before the drop, the page showed the issue where the writes
+ * after it put it, so the drop rests on those. A write to an end, a new issue, an estimate, and an
+ * epic choice name no neighbour, so they always go. The projection leaves out what this refuses, so
+ * a refused write shows where it stays as soon as the write it rests on ends.
  */
 export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
   if (write._tag === "Create" || isFieldWrite(write)) return undefined
@@ -1149,9 +1162,14 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
   }
   const neighbour = write.rests.findLast(notSaved)
   if (neighbour !== undefined) return new NeighbourNotSaved(neighbour, outcome(neighbour))
-  const decided = write.atEnd?.after.findLast(notSaved)
-  if (write.atEnd === undefined || decided === undefined) return undefined
-  return new NeighbourNotSaved(decided, outcome(decided), write.atEnd.write)
+  const decided = write.atEnd.flatMap((end) =>
+    end.after.filter(notSaved).map((earlier) => ({ end: end.write, earlier })),
+  )
+  // A write of another issue than the end's decided that end directly, which its notice says best.
+  const named =
+    decided.findLast(({ end, earlier }) => writtenKey(earlier) !== writtenKey(end)) ??
+    decided.at(-1)
+  return named && new NeighbourNotSaved(named.earlier, outcome(named.earlier), named.end)
 }
 
 /**
@@ -1162,7 +1180,8 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
 export class NeighbourNotSaved extends Error {
   /**
    * The write that failed, could not be confirmed, or was saved without its place: the
-   * neighbour's own, or with `end` one made before the neighbour's write to an end.
+   * neighbour's own, or with `end` one made before the neighbour's write to an end, which may be
+   * the neighbour's own when it decided another issue's end that decided the neighbour's.
    */
   readonly neighbour: OrgWrite
   /**
