@@ -79,6 +79,8 @@ type RunOutcome = "success" | "failure" | "other"
 
 type Run = {
   readonly repo: string
+  /** The repository's Forgejo id, which tells apart two that answered under one name. */
+  readonly repoId: number
   readonly workflow: string
   readonly branch: string
   readonly url: string
@@ -167,13 +169,14 @@ const runTime = (value: string | null) => {
 
 /** Parses a run's times. Only runs that passed or failed have a duration. */
 export const toRun =
-  (repo: string) =>
+  (repo: string, repoId: number) =>
   (run: ForgejoActionRun): Run => {
     const outcome = RUN_OUTCOMES[run.status] ?? "other"
     const started = runTime(run.started)
     const stopped = runTime(run.stopped)
     return {
       repo,
+      repoId,
       workflow: workflowName(run.workflow_id),
       branch: run.prettyref,
       url: run.html_url,
@@ -456,7 +459,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
     [...byIssue.values()].flatMap(({ item, of }) => (of === activity ? [item] : []))
   const repos = read.map((activity) => {
     const all = issuesOf(activity)
-    const runs = activity.runs?.map(toRun(activity.repo.name)) ?? null
+    const runs = activity.runs?.map(toRun(activity.repo.name, activity.repo.id)) ?? null
     return {
       activity,
       /** Every issue and pull request read, for the health score. */
@@ -583,7 +586,9 @@ export const buildInsights = (input: InsightsInput): Insights => {
             other: other[index] ?? 0,
           }))
         })(),
-        slowestWorkflows: [...groupBy(windowRuns, (run) => `${run.repo}/${run.workflow}`).values()]
+        slowestWorkflows: [
+          ...groupBy(windowRuns, (run) => `${run.repoId}/${run.workflow}`).values(),
+        ]
           .flatMap(([first, ...rest]) => {
             const minutes = median([first, ...rest].flatMap((run) => run?.durationMinutes ?? []))
             return first === undefined || minutes === null
@@ -592,6 +597,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
                   {
                     name: first.workflow,
                     repo: first.repo,
+                    repoId: first.repoId,
                     medianDurationMinutes: round1(minutes),
                     runs: rest.length + 1,
                   },

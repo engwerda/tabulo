@@ -1441,7 +1441,9 @@ copied summary say which numbers are too low.
   passed or failed. A cancelled or skipped run has finished without failing. A start or stop
   time before 2000 means Forgejo never set it. A 404 or 403 from Forgejo means the repository
   has no CI data. A run has no author or assignee, only the user who triggered it, so runs are
-  never narrowed to a person. With `user`, the CI summary and the pass rate tile are null.
+  never narrowed to a person. With `user`, the CI summary and the pass rate tile are null. The
+  slowest workflows are timed per repository, by its Forgejo id (`repoId`), so two repositories
+  that answered under one name after a rename show apart.
 - **Contributors.** A merged pull request counts for its author, a closed issue for each of
   its assignees. Forgejo does not say who closed an issue. With `user`, contributors come from
   the issues and pull requests that involve the person, so the people they worked with show

@@ -440,6 +440,29 @@ describe("buildInsights", () => {
     expect(result.ci?.slowestWorkflows[0]?.medianDurationMinutes).toBe(20)
   })
 
+  it("times each repository's workflow apart, though two answered under one name", () => {
+    // The first read answered web; the second, after a rename, another repository named web.
+    const result = insights([
+      activity({ repo: repo("web"), runs: [run("success", "2026-11-06T10:00:00Z", 10)] }),
+      activity({
+        repo: repo("web", { id: 99 }),
+        runs: [run("success", "2026-11-06T11:00:00Z", 30)],
+      }),
+    ])
+
+    expect(
+      result.ci?.slowestWorkflows.map(({ repo, repoId, medianDurationMinutes, runs }) => [
+        repo,
+        repoId,
+        medianDurationMinutes,
+        runs,
+      ]),
+    ).toEqual([
+      ["web", 99, 30, 1],
+      ["web", testRepoId("web"), 10, 1],
+    ])
+  })
+
   it("counts an issue as closed by its state when Forgejo sends no close time", () => {
     const result = insights([
       activity({

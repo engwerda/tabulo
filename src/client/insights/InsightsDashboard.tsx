@@ -496,7 +496,7 @@ const CiHealth = ({
           <ul className="flex flex-col gap-1.5 text-xs">
             {ci.slowestWorkflows.map((workflow) => (
               <li
-                key={`${workflow.repo}/${workflow.name}`}
+                key={`${workflow.repoId}/${workflow.name}`}
                 className="flex items-center justify-between gap-3"
               >
                 <span className="min-w-0 truncate">

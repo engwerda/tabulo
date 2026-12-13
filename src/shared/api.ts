@@ -938,6 +938,8 @@ export const CiSummary = Schema.Struct({
     Schema.Struct({
       name: Schema.String,
       repo: Schema.String,
+      /** The repository's Forgejo id, which tells apart two that answered under one name. */
+      repoId: Schema.Number,
       medianDurationMinutes: Schema.Number,
       runs: Schema.Number,
     }),
