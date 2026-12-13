@@ -370,7 +370,7 @@ const RowFace = ({
         )}
         {item.plan?.epic != null && (
           <MetaPart>
-            <EpicChip title={item.plan.epic.title} className="max-w-48" />
+            <EpicChip epic={item.plan.epic} className="max-w-48" />
           </MetaPart>
         )}
         {item.labels.length > 0 && (

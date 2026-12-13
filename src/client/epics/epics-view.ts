@@ -283,6 +283,25 @@ export const sharedTitles = (epics: ReadonlyArray<TitledEpic>): ReadonlySet<numb
   )
 
 /**
+ * The ids of the epics whose chips a page tells apart by id: among `epics`, those on its cards or
+ * rows and the open epics it read for a picker, each counted once, those whose title another has
+ * (`sharedTitles`).
+ */
+export const knownTwins = (epics: Iterable<TitledEpic | null | undefined>): ReadonlySet<number> => {
+  const byId = new Map<number, TitledEpic>()
+  for (const epic of epics) {
+    if (epic != null && !byId.has(epic.id)) byId.set(epic.id, epic)
+  }
+  return sharedTitles([...byId.values()])
+}
+
+/** What an epic's chip says on hover and to a screen reader: its title, and a twin's id too. */
+export const epicChipText = ({ id, title }: TitledEpic, twin: boolean) => ({
+  tooltip: twin ? `Epic: ${title} (#${id})` : `Epic: ${title}`,
+  label: twin ? `Epic: ${title}, epic ${id}` : `Epic: ${title}`,
+})
+
+/**
  * What an epic picker lists: the open epics whose title has the search, each marked `twin` when
  * another open epic has its title, and the issue's own epic when the open epics leave it out,
  * which the picker shows as its value only. The page knows only that the open epics leave it out,

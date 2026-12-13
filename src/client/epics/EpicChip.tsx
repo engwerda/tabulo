@@ -1,16 +1,61 @@
+import { useQuery } from "@tanstack/react-query"
+import { createContext, type ReactNode, useContext, useMemo } from "react"
+import { fetchOpenEpics } from "../api.ts"
 import { Glyph } from "../palette/icons.tsx"
+import { epicChipText, knownTwins, openEpicsQueryKey } from "./epics-view.ts"
+
+type ChipEpic = { readonly id: number; readonly title: string }
+
+const EpicTwins = createContext<ReadonlySet<number>>(new Set())
+
+/**
+ * Tells the chips inside it which epics to show by id too (`knownTwins`): among `epics`, those on
+ * the page's cards or rows, and the open epics the page read for a picker, which it does not read
+ * for this.
+ */
+export const EpicTwinsProvider = ({
+  org,
+  epics,
+  children,
+}: {
+  org: string
+  epics: ReadonlyArray<ChipEpic | null | undefined>
+  children: ReactNode
+}) => {
+  const open = useQuery({
+    queryKey: openEpicsQueryKey(org),
+    queryFn: () => fetchOpenEpics(org),
+    enabled: false,
+  })
+  const twins = useMemo(
+    () => knownTwins([...epics, ...(open.data?.epics ?? [])]),
+    [epics, open.data],
+  )
+  return <EpicTwins.Provider value={twins}>{children}</EpicTwins.Provider>
+}
 
 /**
  * An issue's epic as a quiet chip on a board card or a plan row: its title, which a long one
- * truncates, whole in the tooltip.
+ * truncates, whole in the tooltip, and its id when another epic the page knows of has its title.
  */
-export const EpicChip = ({ title, className = "" }: { title: string; className?: string }) => (
-  <span
-    title={`Epic: ${title}`}
-    className={`inline-flex h-4.5 min-w-0 items-center gap-1 rounded-md bg-zinc-100 px-1.5 text-2xs font-medium text-zinc-600 ring-1 ring-zinc-200/80 ring-inset dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/70 ${className}`}
-  >
-    <Glyph name="epics" className="size-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
-    <span className="sr-only">Epic: </span>
-    <span className="truncate">{title}</span>
-  </span>
-)
+export const EpicChip = ({ epic, className = "" }: { epic: ChipEpic; className?: string }) => {
+  const twin = useContext(EpicTwins).has(epic.id)
+  const text = epicChipText(epic, twin)
+  return (
+    <span
+      title={text.tooltip}
+      className={`inline-flex h-4.5 min-w-0 items-center gap-1 rounded-md bg-zinc-100 px-1.5 text-2xs font-medium text-zinc-600 ring-1 ring-zinc-200/80 ring-inset dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/70 ${className}`}
+    >
+      <Glyph name="epics" className="size-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
+      <span className="sr-only">{text.label}</span>
+      <span aria-hidden="true" className="truncate">
+        {epic.title}
+      </span>
+      {twin && (
+        <span aria-hidden="true" className="shrink-0 text-zinc-400 tabular-nums dark:text-zinc-500">
+          #{epic.id}
+        </span>
+      )}
+    </span>
+  )
+}

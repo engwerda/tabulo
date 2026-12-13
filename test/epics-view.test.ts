@@ -13,6 +13,7 @@ import {
 import {
   boardCardHref,
   completion,
+  epicChipText,
   epicChoices,
   epicPreviewHome,
   epicPreviewMiss,
@@ -21,6 +22,7 @@ import {
   findEpicPreview,
   incompleteNotice,
   isAtRisk,
+  knownTwins,
   newestBoard,
   readEpicFilters,
   readOpenEpics,
@@ -678,6 +680,24 @@ describe("an epic picker's choices", () => {
       { id: 8, title: "Billing", twin: false },
     ])
     expect(sharedTitles([...listed, { id: 9, title: "Billing" }])).toEqual(new Set([3, 5, 8, 9]))
+  })
+
+  it("tells the chips of two epics of one title apart once the page knows of both", () => {
+    const onCards = [{ id: 1, title: "Draft" }, null, { id: 1, title: "Draft" }, undefined]
+    // The cards show one Draft: nothing to tell apart.
+    expect(knownTwins(onCards)).toEqual(new Set())
+    // The open epics a picker read show another, case aside.
+    expect(knownTwins([...onCards, { id: 6, title: "draft" }, { id: 2, title: "Other" }])).toEqual(
+      new Set([1, 6]),
+    )
+    expect(epicChipText({ id: 1, title: "Draft" }, true)).toEqual({
+      tooltip: "Epic: Draft (#1)",
+      label: "Epic: Draft, epic 1",
+    })
+    expect(epicChipText({ id: 2, title: "Other" }, false)).toEqual({
+      tooltip: "Epic: Other",
+      label: "Epic: Other",
+    })
   })
 
   it("takes titles that the server orders as one, case and accents aside, for one title", () => {

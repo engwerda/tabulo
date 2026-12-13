@@ -24,6 +24,7 @@ import {
 } from "../board/page-parts.tsx"
 import { useOrgViews } from "../board/use-org-views.ts"
 import { pickerEnd, writtenKey } from "../board/writes.ts"
+import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { PREVIEW_PARAM } from "../issue/preview.ts"
@@ -163,6 +164,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const { views, writes: queued, queue } = useOrgViews(org)
   const data = views.plans.get(boardId)
   const lists = useMemo(() => (data === undefined ? undefined : planLists(data)), [data])
+  const rowEpics = useMemo(() => data?.items.map((item) => item.plan?.epic) ?? [], [data])
   const boardMissing = plan.error instanceof RequestFailed && plan.error.code === "board_not_found"
   const orgMissing =
     plan.error instanceof RequestFailed &&
@@ -543,22 +545,24 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
               New.
             </EmptyBoard>
           ) : (
-            <PlanSections
-              plan={data}
-              lists={lists}
-              today={today}
-              saving={saving}
-              sprintsSaving={sprintPage.saving}
-              landed={landed}
-              selectedKey={selectedKey}
-              actions={actions}
-              sprintActions={sprintPage.actions}
-              onPlace={startPlace}
-              onDragChange={(isDragging) => {
-                setDragging(isDragging)
-                if (isDragging) void queryClient.cancelQueries({ queryKey: planKey })
-              }}
-            />
+            <EpicTwinsProvider org={org} epics={rowEpics}>
+              <PlanSections
+                plan={data}
+                lists={lists}
+                today={today}
+                saving={saving}
+                sprintsSaving={sprintPage.saving}
+                landed={landed}
+                selectedKey={selectedKey}
+                actions={actions}
+                sprintActions={sprintPage.actions}
+                onPlace={startPlace}
+                onDragChange={(isDragging) => {
+                  setDragging(isDragging)
+                  if (isDragging) void queryClient.cancelQueries({ queryKey: planKey })
+                }}
+              />
+            </EpicTwinsProvider>
           )}
           {!orgMissing && !boardMissing && data !== undefined && (
             <SprintHistory history={history} today={today} active={lists?.active != null} />

@@ -1413,7 +1413,8 @@ issue they cannot read.
   shows on the issue's cards and rows at once. A refused choice says why it was not saved, a
   closed or deleted epic, and nothing of where the issue is now. Choosing an epic for a New issue
   adds it to the bottom of the backlog. Board cards and plan rows show an issue's epic as a chip,
-  its full title on hover and to screen readers.
+  its full title on hover and to screen readers, with its id, as the picker shows it, when another
+  epic the page knows of, on its cards or rows or in a picker it read, has that title.
 - **Preview.** A plain click on an issue of an epic, or on the issue that describes an epic,
   opens a preview as on the dashboard, and the address names it as
   `item=<owner>/<repo>#<number>`, percent-encoded, so Back closes it and a reload keeps it. A click
