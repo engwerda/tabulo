@@ -1,4 +1,4 @@
-import { Clock, Context, Effect } from "effect"
+import { Clock, Context, Effect, Exit, Option } from "effect"
 import type {
   AddCommentRequest,
   AddCommentResult,
@@ -12,7 +12,7 @@ import type {
   CardPullRequests,
   CardUpdateResult,
   IssueOptions,
-  MovePlace,
+  MoveCardRequest,
   Org,
   OrgRepo,
   SetAssigneeRequest,
@@ -38,9 +38,12 @@ import {
   BoardNotFound,
   BoardRequestInvalid,
   BoardWriteForbidden,
+  FORGEJO_READ_ERRORS,
   type ForgejoError,
   ForgejoForbidden,
+  IssueReplaced,
   PageBudgetExhausted,
+  RepoReplaced,
 } from "./errors.ts"
 import {
   type AccessToken,
@@ -49,6 +52,7 @@ import {
   type PageBudget,
   type PullReference,
   type RepoRef,
+  TIMELINE_PAGES,
 } from "./forgejo/client.ts"
 import {
   type ForgejoComment,
@@ -275,6 +279,20 @@ export const toBoardCard = (
   readOnlyReason: repo.archived ? "archived" : null,
 })
 
+/**
+ * A card's fields from the issue Forgejo answered a write with, without its plan: named by the
+ * repository's full name in that answer, which Forgejo writes by its name and follows to the
+ * repository's new name or owner after a rename or transfer since `repo` was read. A board reads
+ * a repository by its organization and name, so no board of the organization shows a card named
+ * under another owner.
+ */
+export const toAnsweredCard = (layout: BoardLayout, repo: ForgejoRepo, issue: ForgejoRepoIssue) => {
+  const { full_name } = issue.repository
+  const slash = full_name.indexOf("/")
+  const named = { ...repo, name: full_name.slice(slash + 1) }
+  return toBoardCard(layout, full_name.slice(0, slash), named, issue)
+}
+
 /** The issue's plan among `plans`, a `plansOf` answer, as a card shows it. */
 const cardPlanIn = (plans: ReadonlyMap<string, StoredPlan>, issue: ForgejoRepoIssue) =>
   plans.get(planKey(planIssueOf(issue))) ?? null
@@ -319,9 +337,8 @@ const cardIssue = (key: string) => {
     : undefined
 }
 
-/** A card key of `org` from a request, lowercased, or null when the request names none. */
-export const parseCardKey = (org: string, what: string, value: string | null) => {
-  if (value === null) return Effect.succeed(null)
+/** A card key of `org` from a request, lowercased. */
+const parseCardKey = (org: string, what: string, value: string) => {
   const key = value.toLowerCase()
   return key.length <= MAX_CARD_KEY_LENGTH &&
     cardIssue(key) !== undefined &&
@@ -331,25 +348,42 @@ export const parseCardKey = (org: string, what: string, value: string | null) =>
 }
 
 /**
- * A request's place with its card keys parsed: a place between cards names at least one other
- * card, and two different ones. An end or a rank passes as it is.
+ * A planned issue a drop names as its neighbour: its card key, lowercased, and the Forgejo id of
+ * the repository the page showed it with, which `readShownIssue` checks the key still names.
  */
-export const parsePlace = <P extends MovePlace>(org: string, movedKey: string, place: P) =>
+export type Neighbour = { readonly key: string; readonly repoId: number }
+
+/** The neighbours a place names directly above and below the drop; an end or a rank names none. */
+export type Neighbours = { readonly after: Neighbour | null; readonly before: Neighbour | null }
+
+const NO_NEIGHBOURS: Neighbours = { after: null, before: null }
+
+/**
+ * The neighbours a request's place names, their keys parsed: a place between cards names at least
+ * one other card, which the request's schema requires, and two different ones, each with its
+ * repository id.
+ */
+export const parseNeighbours = (org: string, movedKey: string, place: MoveCardRequest["place"]) =>
   Effect.gen(function* () {
-    if (place._tag !== "Between") return place
-    const afterKey = yield* parseCardKey(org, "afterKey", place.afterKey)
-    const beforeKey = yield* parseCardKey(org, "beforeKey", place.beforeKey)
-    if (afterKey === null && beforeKey === null) {
-      return yield* new BoardRequestInvalid({
-        message: "A place between cards names afterKey, beforeKey, or both",
-      })
-    }
-    if (afterKey === movedKey || beforeKey === movedKey || afterKey === beforeKey) {
+    if (place._tag !== "Between") return NO_NEIGHBOURS
+    const after =
+      place.afterKey === null
+        ? null
+        : { key: yield* parseCardKey(org, "afterKey", place.afterKey), repoId: place.afterRepoId }
+    const before =
+      place.beforeKey === null
+        ? null
+        : {
+            key: yield* parseCardKey(org, "beforeKey", place.beforeKey),
+            repoId: place.beforeRepoId,
+          }
+    const keys = [after?.key, before?.key]
+    if (keys.includes(movedKey) || (after !== null && after.key === before?.key)) {
       return yield* new BoardRequestInvalid({
         message: "afterKey and beforeKey must name two other cards",
       })
     }
-    return { _tag: "Between", afterKey, beforeKey } as const
+    return { after, before } satisfies Neighbours
   })
 
 /** An issue that a drop names as its neighbour, as the user reads it now. */
@@ -368,11 +402,12 @@ export const answersAs = (fullName: string, ref: RepoRef) =>
   fullName.toLowerCase() === `${ref.owner}/${ref.name}`.toLowerCase()
 
 /**
- * The issue a card key names, as the user reads it now, or undefined when the user cannot read
- * it, it is a pull request, or its repository answers under another name: none of those is a
- * card or plan item the user was shown.
+ * The issue a neighbour's key names, as the user reads it now, or undefined when the user cannot
+ * read it, it is a pull request, its repository answers under another name, or it is of another
+ * repository than the one the drop showed it with (`repoId`), which took the name since: none of
+ * those is a card or plan item the user was shown.
  */
-export const readShownIssue = (token: AccessToken, key: string) =>
+export const readShownIssue = (token: AccessToken, { key, repoId }: Neighbour) =>
   Effect.gen(function* () {
     const named = cardIssue(key)
     if (named === undefined) return undefined
@@ -384,7 +419,8 @@ export const readShownIssue = (token: AccessToken, key: string) =>
     if (
       issue === undefined ||
       issue.pull_request != null ||
-      !answersAs(issue.repository.full_name, named.repo)
+      !answersAs(issue.repository.full_name, named.repo) ||
+      issue.repository.id !== repoId
     ) {
       return undefined
     }
@@ -404,6 +440,7 @@ const parseLogin = (value: string) =>
     : Effect.fail(new BoardRequestInvalid({ message: "login is not a valid login" }))
 
 const ISSUE_NUMBER = /^[1-9][0-9]{0,9}$/
+const REPO_ID = /^[1-9][0-9]{0,14}$/
 
 /** The repository a request names. */
 export const parseRepoQuery = (org: string | undefined, repo: string | undefined) =>
@@ -411,10 +448,20 @@ export const parseRepoQuery = (org: string | undefined, repo: string | undefined
     return { owner: yield* parseName("org", org), name: yield* parseName("repository", repo) }
   })
 
-/** The issue a card detail request names. */
+/**
+ * An issue a panel reads: by its repository's name and its number, and the Forgejo id of the
+ * repository the member saw it in, `repoId`, since another repository may have taken the name.
+ */
+export type CardQuery = {
+  readonly repo: RepoRef
+  readonly repoId: number
+  readonly number: number
+}
+
 export const parseCardQuery = (
   org: string | undefined,
   repo: string | undefined,
+  repoId: string | undefined,
   number: string | undefined,
 ) =>
   Effect.gen(function* () {
@@ -422,7 +469,32 @@ export const parseCardQuery = (
     if (number === undefined || !ISSUE_NUMBER.test(number)) {
       return yield* new BoardRequestInvalid({ message: "number is not an issue number" })
     }
-    return { repo: ref, number: Number(number) }
+    return {
+      repo: ref,
+      repoId: yield* parseRepoId(repoId),
+      number: Number(number),
+    } satisfies CardQuery
+  })
+
+const parseRepoId = (repoId: string | undefined) =>
+  repoId !== undefined && REPO_ID.test(repoId)
+    ? Effect.succeed(Number(repoId))
+    : Effect.fail(new BoardRequestInvalid({ message: "repoId is not a repository id" }))
+
+/**
+ * A repository a panel reads: by its name, and the Forgejo id of the repository the member saw,
+ * `repoId`, since another repository may have taken the name.
+ */
+export type RepoQuery = { readonly repo: RepoRef; readonly repoId: number }
+
+export const parseRepoIdQuery = (
+  org: string | undefined,
+  repo: string | undefined,
+  repoId: string | undefined,
+) =>
+  Effect.gen(function* () {
+    const ref = yield* parseRepoQuery(org, repo)
+    return { repo: ref, repoId: yield* parseRepoId(repoId) } satisfies RepoQuery
   })
 
 export const parseBoardQuery = (org: string | undefined, board: string | undefined) =>
@@ -498,6 +570,7 @@ export const listOrgRepos = (token: AccessToken, org: string) =>
           (repo): OrgRepo => ({
             name: repo.name,
             fullName: repo.full_name,
+            repoId: repo.id,
             private: repo.private,
             archived: repo.archived,
           }),
@@ -527,6 +600,17 @@ export const readOrgLabels = (token: AccessToken, org: string, budget?: PageBudg
 export const openBoard = (
   token: AccessToken,
   query: { readonly org: string; readonly board: BoardId | null },
+) => Effect.flatMap(findBoard(token, query), ({ laidOut }) => laidOut)
+
+/**
+ * The reads `openBoard` makes, answering whether the viewer may arrange the board before its
+ * columns: `laidOut` is the board as `openBoard` answers it, or the failure of the organization's
+ * labels or, for the unchanged default board, of its repositories' listing, which a write answers
+ * only once it decided by the issue's identity.
+ */
+export const findBoard = (
+  token: AccessToken,
+  query: { readonly org: string; readonly board: BoardId | null },
 ) =>
   Effect.gen(function* () {
     const settings = yield* BoardConfig
@@ -535,25 +619,31 @@ export const openBoard = (
     const stored =
       id === null ? undefined : yield* BoardStore.use((boards) => boards.find(query.org, id))
     const unchanged = stored === undefined && id === DEFAULT_BOARD
-    const [, orgRepos, orgLabels, viewerCanArrange] = yield* Effect.all(
+    const [, reposRead, labelsRead, viewerCanArrange] = yield* Effect.all(
       [
         requireOrgVisible(token, query.org),
-        unchanged ? forgejo.orgRepos(token, query.org) : Effect.succeed([]),
-        readOrgLabels(token, query.org),
+        Effect.exit(unchanged ? forgejo.orgRepos(token, query.org) : Effect.succeed([])),
+        Effect.exit(readOrgLabels(token, query.org)),
         isOrgMember(token, query.org),
       ],
       { concurrency: "unbounded" },
     )
-    const board =
-      stored ??
-      (unchanged ? unchangedDefault(settings.defaultColumns, orgRepos) : yield* new BoardNotFound())
+    if (stored === undefined && !unchanged) return yield* new BoardNotFound()
     return {
-      board,
-      layout: boardLayout(settings.statusScope, orgLabels, board),
-      orgLabels,
       viewerCanArrange,
-      /** The organization's listing, already read for the unchanged default board. */
-      listed: unchanged ? orgRepos : undefined,
+      laidOut: Effect.gen(function* () {
+        const orgRepos = yield* reposRead
+        const orgLabels = yield* labelsRead
+        const board = stored ?? unchangedDefault(settings.defaultColumns, orgRepos)
+        return {
+          board,
+          layout: boardLayout(settings.statusScope, orgLabels, board),
+          orgLabels,
+          viewerCanArrange,
+          /** The organization's listing, already read for the unchanged default board. */
+          listed: unchanged ? orgRepos : undefined,
+        }
+      }),
     }
   })
 
@@ -576,7 +666,8 @@ export const readBoardRecord = (token: AccessToken, org: string, id: BoardId) =>
 
 /**
  * What an answer says about the board's repositories: the ones the user can read by name, how
- * many they cannot, and the ones that failed.
+ * many they cannot, the ones that failed, and the ones whose issues it listed, each by its name and
+ * Forgejo id (`readRepos`).
  */
 export const boardRepos = (board: BoardRecord, results: ReadonlyArray<RepoIssues>) => ({
   board: toSavedBoard(
@@ -588,6 +679,9 @@ export const boardRepos = (board: BoardRecord, results: ReadonlyArray<RepoIssues
   ),
   failedRepos: results.flatMap((result) =>
     result._tag === "Failed" ? [{ repo: result.name, message: result.message }] : [],
+  ),
+  readRepos: results.flatMap((result) =>
+    result._tag === "Loaded" ? [{ repo: result.repo.name, repoId: result.repo.id }] : [],
   ),
 })
 
@@ -671,7 +765,7 @@ export const loadBoard = (
     const opened = yield* openBoard(token, query)
     const { board, layout, viewerCanArrange } = opened
     const { results, cards, window } = yield* readBoardCards(token, query.org, opened)
-    const { board: saved, failedRepos } = boardRepos(board, results)
+    const { board: saved, failedRepos, readRepos } = boardRepos(board, results)
     return {
       org: query.org,
       board: saved,
@@ -680,6 +774,7 @@ export const loadBoard = (
       allColumns: layout.columns,
       cards: cards.map(({ card }) => card).sort(compareCardOrder),
       failedRepos,
+      readRepos,
       ...window,
     } satisfies Board
   })
@@ -694,7 +789,26 @@ export const labelIdentifier = (orgLabels: ReadonlyArray<ForgejoLabel>, label: F
 
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-type IssueRequest = { readonly org: string; readonly repo: string; readonly number: number }
+type IssueRequest = {
+  readonly org: string
+  readonly repo: string
+  readonly repoId: number
+  readonly number: number
+}
+
+/**
+ * Refuses a write to the issue `request` names when a read by its repository's name answered
+ * another repository, `repoId`, than the one the member acted on: it took the name of one renamed
+ * away.
+ */
+const refuseReplaced = (repoId: number, request: IssueRequest) =>
+  repoId === request.repoId
+    ? Effect.void
+    : Effect.fail(
+        new IssueReplaced({
+          issue: cardKey(request.org.toLowerCase(), request.repo.toLowerCase(), request.number),
+        }),
+      )
 
 /** Refuses a write to an archived repository, which Forgejo answers 423 to. */
 export const refuseArchived = (repo: ForgejoRepo) =>
@@ -707,16 +821,22 @@ export const refuseArchived = (repo: ForgejoRepo) =>
     : Effect.void
 
 /**
- * Reads the repository and issue a card edit names. Refuses a pull request and an issue of an
- * archived repository before anything is written.
+ * Reads the repository and issue a card edit names. Refuses an issue of another repository than
+ * the one the member acted on, a pull request, and an issue of an archived repository before
+ * anything is written.
  */
-const editableIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
+const editableIssue = (token: AccessToken, repoRef: RepoRef, request: IssueRequest) =>
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
-    const [repo, issue] = yield* Effect.all(
-      [forgejo.repo(token, repoRef), forgejo.issue(token, repoRef, number)],
+    // The issue read's failure waits for the repository's identity, which decides the answer
+    // first: a repository that took the name may not have the issue at all.
+    const [repo, issueRead] = yield* Effect.all(
+      [forgejo.repo(token, repoRef), Effect.exit(forgejo.issue(token, repoRef, request.number))],
       { concurrency: "unbounded" },
     )
+    yield* refuseReplaced(repo.id, request)
+    const issue = yield* issueRead
+    yield* refuseReplaced(issue.repository.id, request)
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests are not on the board" })
     }
@@ -754,18 +874,28 @@ const editCard = <E>(
     const repoRef = yield* parseRepoQuery(request.org, request.repo)
     const org = repoRef.owner
     const settings = yield* BoardConfig
-    const [{ repo, issue }, orgLabels] = yield* Effect.all(
-      [editableIssue(token, repoRef, request.number), readOrgLabels(token, org)],
+    // The organization's labels' failure waits for the issue's identity, which decides first.
+    const [{ repo, issue }, labelsRead] = yield* Effect.all(
+      [editableIssue(token, repoRef, request), Effect.exit(readOrgLabels(token, org))],
       { concurrency: "unbounded" },
     )
+    const orgLabels = yield* labelsRead
     const layout = boardLayout(settings.statusScope, orgLabels, UNORDERED)
     const edit = yield* plan({ repoRef, issue, layout, orgLabels })
-    const updated = edit.isApplied(issue) ? issue : yield* edit.write(issue)
+    // Forgejo writes an issue by its repository's name, and another repository may have taken the
+    // name during the reads above, so the write reads the repository once more right before.
+    const write = ForgejoClient.use((forgejo) => forgejo.repo(token, repoRef)).pipe(
+      Effect.flatMap((now) => refuseReplaced(now.id, request)),
+      Effect.andThen(edit.write(issue)),
+    )
+    const updated = edit.isApplied(issue) ? issue : yield* write
+    // An issue read back of another repository: the name moved after the read before the write.
+    yield* refuseReplaced(updated.repository.id, request)
     if (!edit.isApplied(updated)) return yield* new ForgejoForbidden()
 
     const plans = yield* PlanStore.use((store) => store.plansOf(org, [planIssueOf(updated)]))
     return {
-      card: { ...toBoardCard(layout, org, repo, updated), plan: cardPlanIn(plans, updated) },
+      card: { ...toAnsweredCard(layout, repo, updated), plan: cardPlanIn(plans, updated) },
     } satisfies CardUpdateResult
   })
 
@@ -820,10 +950,12 @@ export const setLabel = (token: AccessToken, _login: string, request: SetLabelRe
       return {
         isApplied: (current) => current.labels.some(byId) === request.present,
         write: (current) => {
+          // Forgejo answers an addition with the labels alone, so the issue is read back to learn
+          // whose issue took the label.
           if (request.present) {
             return forgejo
               .addIssueLabels(token, repoRef, request.number, [request.labelId])
-              .pipe(Effect.map((labels) => ({ ...current, labels })))
+              .pipe(Effect.andThen(forgejo.issue(token, repoRef, request.number)))
           }
           const present = current.labels.find(byId)
           if (present === undefined) return Effect.succeed(current)
@@ -864,14 +996,16 @@ const plainHtml = (text: string) =>
   `<p>${text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\n", "<br>\n")}</p>`
 
 /**
- * Comments on an issue or pull request as the user who owns `token`; Forgejo decides who may
- * comment.
+ * Comments on an issue or pull request as the user who owns `token`, unless its repository's name
+ * now names another repository than the one the member acted on; Forgejo decides who may comment.
  */
 export const addComment = (token: AccessToken, _login: string, request: AddCommentRequest) =>
   Effect.gen(function* () {
     const repoRef = yield* parseRepoQuery(request.org, request.repo)
     const forgejo = yield* ForgejoClient
-    yield* refuseArchived(yield* forgejo.repo(token, repoRef))
+    const repo = yield* forgejo.repo(token, repoRef)
+    yield* refuseReplaced(repo.id, request)
+    yield* refuseArchived(repo)
     const comment = yield* forgejo.createComment(token, repoRef, request.number, request.body)
     const bodyHtml = yield* renderIssueMarkdown(token, repoRef, comment.body).pipe(
       Effect.catch((error) =>
@@ -895,19 +1029,23 @@ const RENDER_CONCURRENCY = 4
  * `token` can read them. The HTML comes from Forgejo's sanitizing renderer; Tabulo passes it on
  * without reading it. Forgejo does not page an issue's comments, so this reads them all.
  */
-export const cardDetail = (
-  token: AccessToken,
-  query: { readonly repo: RepoRef; readonly number: number },
-) =>
+export const cardDetail = (token: AccessToken, query: CardQuery) =>
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
-    const [body, comments] = yield* Effect.all(
-      [
-        forgejo.issueBody(token, query.repo, query.number),
-        forgejo.issueComments(token, query.repo, query.number),
-      ],
-      { concurrency: "unbounded" },
-    )
+    const key = cardKey(query.repo.owner, query.repo.name, query.number)
+    // Forgejo reads an issue by its repository's name, which another repository may have taken
+    // since the member saw the issue. The issue is read after its comments, so its repository's id
+    // tells that both are of `repoId`, unless the name moved away and back between the two. When
+    // the issue read fails, as when the repository that took the name has no such issue, the
+    // repository's own read tells. The reads' failures wait for that answer.
+    const commentsRead = yield* Effect.exit(forgejo.issueComments(token, query.repo, query.number))
+    const issueRead = yield* Effect.exit(forgejo.issueBody(token, query.repo, query.number))
+    const repoId = Exit.isSuccess(issueRead)
+      ? issueRead.value.repository.id
+      : (yield* forgejo.repo(token, query.repo)).id
+    if (repoId !== query.repoId) return yield* new IssueReplaced({ issue: key })
+    const comments = yield* commentsRead
+    const body = (yield* issueRead).body
     const latest = comments.slice(-MAX_DETAIL_COMMENTS)
     const [bodyHtml, cardComments] = yield* Effect.all(
       [
@@ -924,7 +1062,7 @@ export const cardDetail = (
       { concurrency: "unbounded" },
     )
     return {
-      key: cardKey(query.repo.owner, query.repo.name, query.number),
+      key,
       bodyHtml,
       comments: cardComments,
       commentCount: comments.length,
@@ -948,69 +1086,180 @@ const pullState = ({ state, pull_request }: ForgejoReferringIssue): CardPullRequ
         : "open"
 
 /**
- * One entry per pull request that references the issue, open ones first. A reference that a
- * later edit removed (`neutered`) does not count, and a closing keyword in any reference wins.
+ * One entry per pull request that references the issue, by its repository's id and number, open
+ * ones first. A reference that a later edit removed (`neutered`) does not count, a closing keyword
+ * in any reference wins, and the latest reference gives the rest, as Forgejo had the pull request
+ * then.
  */
 const toCardPullRequests = (key: string, references: Listing<PullReference>): CardPullRequests => {
-  const byKey = new Map<string, CardPullRequest>()
+  const byPull = new Map<string, CardPullRequest>()
   for (const { pull, action } of references.items) {
     if (action === "neutered") continue
-    const pullKey = cardKey(pull.repository.owner, pull.repository.name, pull.number)
-    if (byKey.get(pullKey)?.reference === "closes") continue
-    byKey.set(pullKey, {
-      key: pullKey,
+    const id = `${pull.repository.id}#${pull.number}`
+    const closes = action === "closes" || byPull.get(id)?.reference === "closes"
+    byPull.set(id, {
+      key: cardKey(pull.repository.owner, pull.repository.name, pull.number),
       repo: pull.repository.full_name,
+      repoId: pull.repository.id,
       number: pull.number,
       title: pull.title,
       url: pull.html_url,
       state: pullState(pull),
-      reference: action === "closes" ? "closes" : "mentions",
+      reference: closes ? "closes" : "mentions",
     })
   }
-  return {
-    key,
-    pullRequests: [...byKey.values()].sort(
-      (a, b) =>
-        PULL_STATE_ORDER[a.state] - PULL_STATE_ORDER[b.state] ||
-        byName(a.repo, b.repo) ||
-        a.number - b.number,
-    ),
-    complete: references.complete,
-  }
+  return { key, pullRequests: inPullOrder([...byPull.values()]), complete: references.complete }
 }
 
-/** The pull requests that reference the issue, as the user who owns `token` can read them. */
-export const cardPullRequests = (
-  token: AccessToken,
-  query: { readonly repo: RepoRef; readonly number: number },
-  budget: PageBudget,
-) =>
-  ForgejoClient.use((forgejo) =>
-    forgejo.referencingPulls(token, query.repo, query.number, budget),
-  ).pipe(
-    Effect.map((references) =>
-      toCardPullRequests(cardKey(query.repo.owner, query.repo.name, query.number), references),
-    ),
+const inPullOrder = (pulls: ReadonlyArray<CardPullRequest>) =>
+  [...pulls].sort(
+    (a, b) =>
+      PULL_STATE_ORDER[a.state] - PULL_STATE_ORDER[b.state] ||
+      byName(a.repo, b.repo) ||
+      a.number - b.number ||
+      a.repoId - b.repoId,
   )
+
+/** The ids of the repositories among `named`, each a repository's name and id, that share a name. */
+const sharingNames = (named: Iterable<readonly [string, number]>) => {
+  const ids = new Map<string, Set<number>>()
+  for (const [name, id] of named) {
+    const key = name.toLowerCase()
+    ids.set(key, (ids.get(key) ?? new Set<number>()).add(id))
+  }
+  return new Set([...ids.values()].filter((each) => each.size > 1).flatMap((each) => [...each]))
+}
+
+/**
+ * `pull` under the name its repository has now, `repo`, or nothing when its link's path does not end
+ * in its repository's name and number, as Forgejo's links do, wherever Forgejo is served, or the
+ * link is not an HTTP one or has a query or fragment.
+ */
+const namedAs = (pull: CardPullRequest, repo: ForgejoRepo): CardPullRequest | undefined => {
+  // A link that ends in `?` or `#` has an empty query or fragment, which `URL` does not tell apart.
+  const parsed = URL.canParse(pull.url) && !/[?#]/.test(pull.url) ? new URL(pull.url) : undefined
+  // Only a hierarchical URL's path can be set; an opaque one, as `custom:acme/web`, keeps its own.
+  const url = parsed?.protocol === "https:" || parsed?.protocol === "http:" ? parsed : undefined
+  const tail = `/${pull.repo}/pulls/${pull.number}`.toLowerCase()
+  const at = (url?.pathname.length ?? 0) - tail.length
+  if (url === undefined || at < 0 || url.pathname.slice(at).toLowerCase() !== tail) {
+    return undefined
+  }
+  url.pathname = `${url.pathname.slice(0, at)}/${repo.full_name}/pulls/${pull.number}`
+  const [owner = "", name = ""] = repo.full_name.split("/")
+  return { ...pull, key: cardKey(owner, name, pull.number), repo: repo.full_name, url: url.href }
+}
+
+/**
+ * The pull requests, each under its repository's name now, so no link leads to another
+ * repository's pull request, as when one took another's name while the timeline was read: `repo`,
+ * the issue's own, which Tabulo has read, and each other repository read by its id, as far as
+ * `reads` reach. One whose repository Tabulo did not read, or that read does not answer, or whose
+ * link has another shape, leaves the list, and so do those of two repositories read under one name;
+ * the list then says Forgejo may list more. A rejected token fails the whole read, which then
+ * starts again with a new one.
+ */
+const withNamesNow = (
+  token: AccessToken,
+  answer: CardPullRequests,
+  repo: ForgejoRepo,
+  reads: PageBudget,
+) =>
+  Effect.gen(function* () {
+    const forgejo = yield* ForgejoClient
+    const others = [...new Set(answer.pullRequests.map((pull) => pull.repoId))]
+      .filter((id) => id !== repo.id)
+      .sort((a, b) => a - b)
+    const lookups = others.slice(0, Math.max(0, reads.remaining))
+    reads.remaining -= lookups.length
+    const repos = new Map([[repo.id, repo]])
+    for (const read of yield* Effect.forEach(
+      lookups,
+      (id) =>
+        forgejo.repoById(token, id).pipe(
+          Effect.map(Option.some),
+          Effect.catchTag(FORGEJO_READ_ERRORS, () => Effect.succeed(Option.none<ForgejoRepo>())),
+        ),
+      { concurrency: "unbounded" },
+    )) {
+      if (Option.isSome(read)) repos.set(read.value.id, read.value)
+    }
+    const clashing = sharingNames(
+      [...repos.values()].map((each) => [each.full_name, each.id] as const),
+    )
+    const pullRequests = answer.pullRequests.flatMap((pull) => {
+      const now = repos.get(pull.repoId)
+      const each = now === undefined || clashing.has(pull.repoId) ? undefined : namedAs(pull, now)
+      return each === undefined ? [] : [each]
+    })
+    return {
+      ...answer,
+      pullRequests: inPullOrder(pullRequests),
+      complete: answer.complete && pullRequests.length === answer.pullRequests.length,
+    }
+  })
+
+/**
+ * The pull requests that reference the issue, as the user who owns `token` can read them. Forgejo
+ * reads the timeline by the repository's name, so the repository is read after it, and its id
+ * tells that the timeline is of `repoId`, unless the name moved away and back between the two. The
+ * timeline's pages and the reads of repositories by id share TIMELINE_PAGES reads of `pool` on each
+ * attempt, which gives back those it does not use.
+ */
+export const cardPullRequests = (token: AccessToken, query: CardQuery, pool: PageBudget) =>
+  Effect.suspend(() => {
+    const reads: PageBudget = { remaining: Math.min(TIMELINE_PAGES, pool.remaining) }
+    pool.remaining -= reads.remaining
+    return Effect.gen(function* () {
+      const forgejo = yield* ForgejoClient
+      const key = cardKey(query.repo.owner, query.repo.name, query.number)
+      // The timeline's failure, as when the repository that took the name has no such issue, waits
+      // for the repository's id.
+      const referencesRead = yield* Effect.exit(
+        forgejo.referencingPulls(token, query.repo, query.number, reads),
+      )
+      const repo = yield* forgejo.repo(token, query.repo)
+      if (repo.id !== query.repoId) return yield* new IssueReplaced({ issue: key })
+      return yield* withNamesNow(token, toCardPullRequests(key, yield* referencesRead), repo, reads)
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          pool.remaining += reads.remaining
+        }),
+      ),
+    )
+  })
 
 /**
  * What a card's labels, milestone, and assignees can be set to in the repository: its labels
  * and the organization's except status column labels and archived labels, its open
- * milestones, and the users Forgejo lets be assigned.
+ * milestones, and the users Forgejo lets be assigned. Forgejo reads them by the repository's name,
+ * so the repository is read after them, and its id tells that they are of `repoId`, unless the
+ * name moved away and back meanwhile.
  */
-export const issueOptions = (token: AccessToken, repo: RepoRef) =>
+export const issueOptions = (token: AccessToken, query: RepoQuery) =>
   Effect.gen(function* () {
+    const { repo } = query
     const settings = yield* BoardConfig
     const forgejo = yield* ForgejoClient
-    const [orgLabels, repoLabels, milestones, assignees] = yield* Effect.all(
-      [
-        readOrgLabels(token, repo.owner),
-        forgejo.repoLabels(token, repo),
-        forgejo.openMilestones(token, repo),
-        forgejo.repoAssignees(token, repo),
-      ],
-      { concurrency: "unbounded" },
+    // The reads' failures wait for the repository's id: the repository that took the name may
+    // refuse one of them.
+    const reads = yield* Effect.exit(
+      Effect.all(
+        [
+          readOrgLabels(token, repo.owner),
+          forgejo.repoLabels(token, repo),
+          forgejo.openMilestones(token, repo),
+          forgejo.repoAssignees(token, repo),
+        ],
+        { concurrency: "unbounded" },
+      ),
     )
+    const now = yield* forgejo.repo(token, repo)
+    if (now.id !== query.repoId) {
+      return yield* new RepoReplaced({ repo: `${repo.owner}/${repo.name}` })
+    }
+    const [orgLabels, repoLabels, milestones, assignees] = yield* reads
     const layout = boardLayout(settings.statusScope, orgLabels, UNORDERED)
     return {
       labels: [...orgLabels, ...repoLabels]

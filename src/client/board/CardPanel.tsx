@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query"
 import { type ReactNode, useState } from "react"
-import type { BoardColumn, IssueOptions } from "../../shared/api.ts"
+import type { BoardCard, BoardColumn, IssueOptions } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { fetchIssueOptions, setAssignee, setLabel, setMilestone } from "../api.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
 import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
+import type { PanelIssue } from "../issue/panel-issue.ts"
+import type { NameTaken } from "../issue/preview.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ChevronDownIcon, LockIcon, UserMinusIcon, UserPlusIcon } from "../ui/icons.tsx"
 import { LabelChip, LabelList } from "../ui/LabelChip.tsx"
@@ -13,7 +15,7 @@ import { SearchField } from "../ui/SearchField.tsx"
 import { ColumnDot, LabelName, RepoIssueRef } from "./BoardCardView.tsx"
 import type { CardsHidden } from "./BoardColumnView.tsx"
 import type { CardUpdate } from "./BoardPage.tsx"
-import type { ShownCard } from "./board-view.ts"
+import { cardMountKey, type ShownCard } from "./board-view.ts"
 
 type Choice = {
   readonly value: string
@@ -155,7 +157,13 @@ const Picker = ({
 
 type CardPanelProps = {
   readonly org: string
-  readonly card: ShownCard
+  readonly card: BoardCard
+  /**
+   * Whether the board as read now lists another repository's issue under a name, as while the
+   * member holds the board and a read lists the card under its repository's new name: its links
+   * by the held name would open the other one.
+   */
+  readonly nameTaken: NameTaken
   readonly columns: ReadonlyArray<BoardColumn>
   readonly viewer: string
   readonly movable: boolean
@@ -175,20 +183,22 @@ type CardPanelProps = {
   readonly onToggleAssigned: () => void
   /** Runs a change to the card's labels, milestone, or assignees and shows its result. */
   readonly onUpdate: (change: CardUpdate) => void
-  /** The key of the card the viewer commented on, which may no longer be the one shown. */
-  readonly onCommented: (key: string) => void
+  /** The issue the viewer commented on, which may no longer be the one shown. */
+  readonly onCommented: (issue: PanelIssue) => void
   readonly updating: boolean
   readonly onClose: () => void
 }
 
 /**
- * Focuses the link of the card `key` on the board, or, once the board no longer shows the card, as
- * one the member moved out of the sprint the board shows, the sprint switch, or else the heading
- * of the card's `column`.
+ * Focuses the link of `card` on the board, never another repository's issue under its key, or, once
+ * the board no longer shows the card, as one the member moved out of the sprint the board shows, the
+ * sprint switch, or else the heading of the card's `column`.
  */
-export const focusCardOrBoard = (key: string, column: string) =>
+export const focusCardOrBoard = (card: Pick<ShownCard, "key" | "repoId">, column: string) =>
   (
-    document.querySelector<HTMLElement>(`[data-card-key="${CSS.escape(key)}"] a[data-card-link]`) ??
+    document.querySelector<HTMLElement>(
+      `[data-card-mount="${CSS.escape(cardMountKey(card))}"] a[data-card-link]`,
+    ) ??
     document.querySelector<HTMLElement>('[data-board-sprint] button[aria-pressed="true"]') ??
     document.querySelector<HTMLElement>(`h2[data-column-key="${CSS.escape(column)}"]`)
   )?.focus()
@@ -197,6 +207,7 @@ export const focusCardOrBoard = (key: string, column: string) =>
 export const CardPanel = ({
   org,
   card,
+  nameTaken,
   columns,
   viewer,
   movable,
@@ -212,15 +223,16 @@ export const CardPanel = ({
 }: CardPanelProps) => {
   const editable = card.readOnlyReason === null
   const options = useQuery({
-    queryKey: ["issue-options", org, card.repo],
-    queryFn: () => fetchIssueOptions(org, card.repo),
+    // By the repository's id too: another repository may have taken the name since.
+    queryKey: ["issue-options", card.repoId, org.toLowerCase(), card.repo.toLowerCase()],
+    queryFn: () => fetchIssueOptions(org, card.repo, card.repoId),
     staleTime: 5 * 60_000,
     enabled: editable,
   })
   const column = columns.find((candidate) => candidate.key === card.column)
   const assigned = card.assignees.some((assignee) => assignee.login === viewer)
   const closed = card.state === "closed"
-  const ref = { org, repo: card.repo, number: card.number }
+  const ref = { org, repo: card.repo, repoId: card.repoId, number: card.number }
   const name = `${card.repo}#${card.number}`
 
   const choicesFrom = (build: (data: IssueOptions) => ReadonlyArray<Choice>): Choices =>
@@ -280,6 +292,7 @@ export const CardPanel = ({
         key: card.key,
         owner: org,
         repo: card.repo,
+        repoId: card.repoId,
         number: card.number,
         kind: "issue",
         title: card.title,
@@ -287,6 +300,7 @@ export const CardPanel = ({
         closed,
       }}
       name={name}
+      nameTaken={nameTaken}
       reference={<RepoIssueRef repo={card.repo} number={card.number} />}
       placement="beside"
       canComment={editable}
@@ -401,7 +415,7 @@ export const CardPanel = ({
                           ? `Assigned ${login} to ${name}`
                           : `Unassigned ${login} from ${name}`,
                       },
-                      issue: name,
+                      issue: card,
                       done: on
                         ? `Unassigned ${login} from ${name}`
                         : `Assigned ${login} to ${name}`,
@@ -472,7 +486,7 @@ export const CardPanel = ({
                         ? `Added ${labelName} to ${name}`
                         : `Removed ${labelName} from ${name}`,
                     },
-                    issue: name,
+                    issue: card,
                     done: on
                       ? `Removed ${labelName} from ${name}`
                       : `Added ${labelName} to ${name}`,
@@ -526,7 +540,7 @@ export const CardPanel = ({
                                 : `Set ${name}'s milestone back to ${backTitle}`,
                           },
                         }),
-                    issue: name,
+                    issue: card,
                     done:
                       title === undefined
                         ? `Cleared the milestone of ${name}`
@@ -566,8 +580,8 @@ export const CardPanel = ({
           </Property>
         </>
       }
-      onCommented={() => onCommented(card.key)}
-      restoreFocus={() => focusCardOrBoard(card.key, card.column)}
+      onCommented={onCommented}
+      restoreFocus={() => focusCardOrBoard(card, card.column)}
       onClose={onClose}
     />
   )

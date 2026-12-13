@@ -12,7 +12,7 @@ import {
 import type { BoardColumn } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
-import type { ShownCard } from "../board/board-view.ts"
+import { cardMountKey, type ShownCard } from "../board/board-view.ts"
 import { type ChipLink, EpicChip } from "../epics/EpicChip.tsx"
 import { absoluteTime, shortAge } from "../format.ts"
 import { type OpenPreview, opensPreview, previewLink } from "../issue/use-issue-preview.tsx"
@@ -52,7 +52,8 @@ export type RowActions = {
   readonly preview: OpenPreview
   /** Puts the issue at an end of a list: `toSprint`'s, or the backlog's for null. */
   readonly placeIn: (item: ShownCard, toSprint: number | null, end: BacklogEnd) => void
-  readonly copyLink: (item: ShownCard) => void
+  /** Copies an issue's Forgejo address. */
+  readonly copyLink: (url: string) => void
 }
 
 /** The board's sprints a row's menu moves its issue to, with the backlog. */
@@ -62,25 +63,29 @@ export type RowSprints = ReadonlyArray<RowSprint>
 const LIST_ATTRIBUTE = "data-plan-list"
 const ROW_LINK = "a[data-row-link]"
 
-/** The row of the issue `key`, as the page finds it to scroll to or focus. */
-export const rowOf = (key: string) =>
-  document.querySelector<HTMLElement>(`[data-plan-key="${CSS.escape(key)}"]`)
+/**
+ * The row of `issue`, as the page finds it to scroll to or focus: by `cardMountKey`, so never
+ * another repository's issue that took its key.
+ */
+export const rowOf = (issue: Pick<ShownCard, "key" | "repoId">) =>
+  document.querySelector<HTMLElement>(`[data-plan-mount="${CSS.escape(cardMountKey(issue))}"]`)
 
-const rowLink = (key: string) => rowOf(key)?.querySelector<HTMLElement>(ROW_LINK) ?? null
-
-export const focusRow = (key: string) => rowLink(key)?.focus({ preventScroll: true })
+export const focusRow = (issue: Pick<ShownCard, "key" | "repoId">) =>
+  rowOf(issue)?.querySelector<HTMLElement>(ROW_LINK)?.focus({ preventScroll: true })
 
 /**
  * An issue that a refresh moves to the other list remounts, closing its menu; keyboard focus on
- * its row or in its menu follows it to its row there.
+ * its row or in its menu follows it to its row there, by `cardMountKey`, so never to another
+ * repository's issue that took its key.
  */
 export const PLAN_ROWS: FocusedItems = {
   keyOf: (focused) =>
-    focused.closest("[data-plan-key]")?.getAttribute("data-plan-key") ??
+    focused.closest("[data-plan-mount]")?.getAttribute("data-plan-mount") ??
     // A row's menu renders outside the row.
     focused.closest("[data-plan-menu]")?.getAttribute("data-plan-menu") ??
     null,
-  linkOf: rowLink,
+  linkOf: (mount) =>
+    document.querySelector<HTMLElement>(`[data-plan-mount="${CSS.escape(mount)}"] ${ROW_LINK}`),
 }
 
 /** The row link at `index` of the list beside `list`, or its last one, when that is shorter. */
@@ -136,6 +141,7 @@ const RowMenu = ({
   open,
   onOpenChange,
   link,
+  url,
 }: {
   item: ShownCard
   /** What `?item=` names for the issue. */
@@ -149,6 +155,8 @@ const RowMenu = ({
   onOpenChange: (open: boolean) => void
   /** The row's link, which keeps the keyboard where the menu was opened from. */
   link: RefObject<HTMLAnchorElement | null>
+  /** The issue's Forgejo address (`forgejoUrl`); null when it has none, so the menu offers neither. */
+  url: string | null
 }) => {
   const name = `${item.repo}#${item.number}`
   const moves = movable ? rowMoves(list, edges, sprints) : []
@@ -177,7 +185,7 @@ const RowMenu = ({
       }
     >
       {(close) => (
-        <div role="menu" aria-label={`Actions for ${name}`} data-plan-menu={item.key}>
+        <div role="menu" aria-label={`Actions for ${name}`} data-plan-menu={cardMountKey(item)}>
           <button
             type="button"
             role="menuitem"
@@ -217,30 +225,34 @@ const RowMenu = ({
               </button>
             )
           })}
-          <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
-          <button
-            type="button"
-            role="menuitem"
-            className={menuItemClass}
-            onClick={() => {
-              close()
-              actions.copyLink(item)
-            }}
-          >
-            <LinkIcon className="size-4 text-zinc-400" />
-            Copy issue link
-          </button>
-          <a
-            role="menuitem"
-            href={item.url}
-            target="_blank"
-            rel="noreferrer"
-            className={menuItemClass}
-            onClick={close}
-          >
-            <ExternalIcon className="size-4 text-zinc-400" />
-            Open in Forgejo
-          </a>
+          {url !== null && (
+            <>
+              <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
+              <button
+                type="button"
+                role="menuitem"
+                className={menuItemClass}
+                onClick={() => {
+                  close()
+                  actions.copyLink(url)
+                }}
+              >
+                <LinkIcon className="size-4 text-zinc-400" />
+                Copy issue link
+              </button>
+              <a
+                role="menuitem"
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                className={menuItemClass}
+                onClick={close}
+              >
+                <ExternalIcon className="size-4 text-zinc-400" />
+                Open in Forgejo
+              </a>
+            </>
+          )}
         </div>
       )}
     </Popover>
@@ -440,6 +452,8 @@ const RowGlyph = ({
 type RowContentsProps = {
   readonly org: string
   readonly item: ShownCard
+  /** The issue's Forgejo address (`forgejoUrl`); null when it has none. */
+  readonly url: string | null
   readonly list: PlanListId
   readonly column: BoardColumn | undefined
   readonly showRepo: boolean
@@ -469,6 +483,7 @@ type RowContentsProps = {
 const RowContents = memo(function RowContents({
   org,
   item,
+  url,
   list,
   column,
   showRepo,
@@ -513,7 +528,7 @@ const RowContents = memo(function RowContents({
       column={column}
       showRepo={showRepo}
       chipLink={{
-        href: item.url,
+        href: url ?? "",
         // A plain click opens the row's preview, from the row's link, as a click on the link does.
         onClick:
           ref === null
@@ -531,8 +546,8 @@ const RowContents = memo(function RowContents({
             link.current = element
             if (movable) keyboard.ref(element)
           }}
-          {...previewLink(ref, actions.preview)}
-          href={item.url}
+          {...previewLink(ref, actions.preview, item.repoId ?? undefined)}
+          href={url ?? ""}
           target="_blank"
           rel="noreferrer"
           data-row-link=""
@@ -592,6 +607,7 @@ const RowContents = memo(function RowContents({
               open={menuOpen}
               onOpenChange={setMenuOpen}
               link={link}
+              url={url}
             />
           </span>
         </>
@@ -603,6 +619,8 @@ const RowContents = memo(function RowContents({
 type SortableRowProps = {
   readonly org: string
   readonly item: ShownCard
+  /** The issue's Forgejo address (`forgejoUrl`); null when it has none. */
+  readonly url: string | null
   readonly list: PlanListId
   readonly column: BoardColumn | undefined
   readonly showRepo: boolean
@@ -624,6 +642,7 @@ type SortableRowProps = {
 export const SortableRow = memo(function SortableRow({
   org,
   item,
+  url,
   list,
   column,
   showRepo,
@@ -662,6 +681,7 @@ export const SortableRow = memo(function SortableRow({
     <li
       ref={sortable.setNodeRef}
       data-plan-key={item.key}
+      data-plan-mount={cardMountKey(item)}
       style={{
         transform: DndCSS.Translate.toString(sortable.transform),
         transition: sortable.transition,
@@ -678,6 +698,7 @@ export const SortableRow = memo(function SortableRow({
       <RowContents
         org={org}
         item={item}
+        url={url}
         list={list}
         column={column}
         showRepo={showRepo}
@@ -714,6 +735,7 @@ export const NewIssueRow = memo(function NewIssueRow({
     <li
       ref={sortable.setNodeRef}
       data-plan-key={item.key}
+      data-plan-mount={cardMountKey(item)}
       aria-busy="true"
       style={{
         transform: DndCSS.Translate.toString(sortable.transform),

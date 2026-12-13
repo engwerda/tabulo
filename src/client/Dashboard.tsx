@@ -5,12 +5,18 @@ import { ACTIVITY, ActivityCard } from "./ActivityCard.tsx"
 import { fetchDashboard } from "./api.ts"
 import {
   findPreview,
-  ITEM_SECTIONS,
+  homeSections,
   type ItemSection,
   itemRef,
+  listedRepoIds,
+  numberIn,
+  SECTION_ORDER,
+  type SectionKey,
   withoutNotification,
 } from "./dashboard-preview.ts"
 import { relativeTime } from "./format.ts"
+import { panelMountKey } from "./issue/panel-issue.ts"
+import { forgejoPage } from "./issue/preview.ts"
 import { useIssuePreview } from "./issue/use-issue-preview.tsx"
 import { ItemRow, NotificationRow } from "./rows.tsx"
 import { SectionCard } from "./SectionCard.tsx"
@@ -25,8 +31,6 @@ export const DASHBOARD = ["dashboard"] as const
 const DashboardPanel = lazy(() =>
   import("./DashboardPanel.tsx").then((m) => ({ default: m.DashboardPanel })),
 )
-
-type SectionKey = ItemSection | "notifications"
 
 type SectionMeta = {
   readonly id: string
@@ -73,8 +77,8 @@ const SECTIONS: Record<SectionKey, SectionMeta> = {
  * the left column and the rest the right, so a phone's single column reads in the same order.
  */
 const COLUMNS: ReadonlyArray<ReadonlyArray<SectionKey>> = [
-  ["reviewRequests", "assigned"],
-  ["notifications", "mentioned", "created"],
+  SECTION_ORDER.slice(0, 2),
+  SECTION_ORDER.slice(2),
 ]
 /** A section's name in "Also in …" on an item that a section above it shows in full. */
 const SHORT_TITLES: Record<ItemSection, string> = {
@@ -90,19 +94,6 @@ const SUMMARY: ReadonlyArray<readonly [SectionKey, string, string]> = [
   ["notifications", "unread", "unread"],
   ["mentioned", "mention", "mentions"],
 ]
-
-/** For each item, the first section in page order that lists it: the one that shows it in full. */
-const homeSections = (data: Dashboard) => {
-  const homes = new Map<string, ItemSection>()
-  for (const key of ITEM_SECTIONS) {
-    const section = data[key]
-    if (section._tag !== "Loaded") continue
-    for (const item of section.items) {
-      if (!homes.has(itemRef(item))) homes.set(itemRef(item), key)
-    }
-  }
-  return homes
-}
 
 const greeting = (hour: number) =>
   hour < 5
@@ -212,7 +203,8 @@ export const DashboardView = () => {
   const firstName = viewer.name.split(/\s+/)[0] || viewer.login
   const homes = data === undefined ? null : homeSections(data)
   const preview = useIssuePreview({
-    find: (ref) => (data === undefined ? undefined : findPreview(data, ref)),
+    find: (ref, repoId) => (data === undefined ? undefined : findPreview(data, ref, repoId)),
+    listed: (repo) => (data === undefined ? [] : listedRepoIds(data, repo)),
     fresh: dashboard.isFetchedAfterMount && dashboard.isSuccess,
     // A section that failed this time may list it; the address keeps it until they load.
     missing: (ref) =>
@@ -224,9 +216,9 @@ export const DashboardView = () => {
           },
     // Mark read takes rows from the notifications section.
     homeSection: () => SECTIONS.notifications.id,
-    render: (shown, { close, restoreFocus }) => (
+    render: (shown, { close, restoreFocus, nameTaken }) => (
       <DashboardPanel
-        key={shown.issue.key}
+        key={panelMountKey(shown.issue)}
         preview={shown}
         onMarkedRead={(id) => {
           void queryClient.cancelQueries({ queryKey: DASHBOARD }).then(() => {
@@ -239,6 +231,7 @@ export const DashboardView = () => {
         onCommented={() => void queryClient.invalidateQueries({ queryKey: DASHBOARD })}
         restoreFocus={restoreFocus}
         onClose={close}
+        nameTaken={nameTaken}
       />
     ),
   })
@@ -254,7 +247,17 @@ export const DashboardView = () => {
           section={data.notifications}
           itemKey={(notification) => notification.id}
           renderItem={(notification) => (
-            <NotificationRow notification={notification} onPreview={preview.open} />
+            <NotificationRow
+              notification={notification}
+              url={preview.forgejoLink(
+                forgejoPage(notification.repo, {
+                  repoId: notification.repoId,
+                  number: numberIn(notification.url),
+                  url: notification.url,
+                }),
+              )}
+              onPreview={preview.open}
+            />
           )}
         />
       )
@@ -264,12 +267,14 @@ export const DashboardView = () => {
         key={key}
         {...shared}
         section={data[key]}
-        itemKey={itemRef}
+        // Another repository's issue that takes the name mounts afresh.
+        itemKey={(item) => `${item.repoId}:${itemRef(item)}`}
         renderItem={(item) => {
-          const home = homes?.get(itemRef(item))
+          const home = homes?.(item)
           return (
             <ItemRow
               item={item}
+              url={preview.forgejoLink(forgejoPage(item.repo, item))}
               alsoIn={home === undefined || home === key ? undefined : SHORT_TITLES[home]}
               onPreview={preview.open}
             />

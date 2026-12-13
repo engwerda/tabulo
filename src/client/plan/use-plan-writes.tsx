@@ -14,6 +14,7 @@ import {
   storePlan,
   writesAhead,
 } from "../board/board-sync.ts"
+import { cardMountKey } from "../board/board-view.ts"
 import { moveToast } from "../board/card-notices.tsx"
 import { placementOutcome, retryWithheld } from "../board/placement-outcome.ts"
 import { identityOf } from "../board/projection.ts"
@@ -86,7 +87,8 @@ const aboutIssue = (issue: IdentityKey) => `plan:${issue}`
  * The placements, estimates, and epic choices a page makes of the issues of `board`'s plan, as the
  * Plan page and the board's card panel make them: on the plan as it shows now, with every write of
  * the organization on its way (`shownPlan`), queued behind those writes, and told by the notices
- * both pages share. `landed` learns of an issue an estimate or epic choice takes out of New.
+ * both pages share. `landed` learns of an issue an estimate or epic choice takes out of New, by
+ * `cardMountKey`.
  */
 export const usePlanWrites = (
   org: string,
@@ -96,7 +98,7 @@ export const usePlanWrites = (
     landed,
   }: {
     readonly offlineNotice: (detail: string) => void
-    readonly landed: (key: string) => void
+    readonly landed: (mountKey: string) => void
   },
 ) => {
   const queryClient = useQueryClient()
@@ -162,9 +164,9 @@ export const usePlanWrites = (
     onError: (error, write) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
-      const queue = orgQueue(queryClient, org)
+      const outcome = placementOutcome({ write, error }, orgQueue(queryClient, org))
       const told = placementFailedNotice(
-        placementOutcome({ write, error }, queue),
+        outcome,
         shownPlan()?.sprints ?? [],
         sprintNow(queryClient, org),
         // The plan read itself again before the write ended, and may show it saved.
@@ -181,7 +183,7 @@ export const usePlanWrites = (
             ? {}
             : { action: { label: "Retry", run: () => retryPlacementNow(retry, write) } }),
         },
-        { write, error },
+        outcome,
       )
     },
   })
@@ -252,7 +254,7 @@ export const usePlanWrites = (
       )
       return
     }
-    if (item.plan === null && points !== null) landed(item.key)
+    if (item.plan === null && points !== null) landed(cardMountKey(item))
     const made = itemEstimate(shown.org, item, points)
     if (!navigator.onLine) {
       offlineNotice(
@@ -312,7 +314,7 @@ export const usePlanWrites = (
       )
       return
     }
-    if (item.plan === null && epic !== null) landed(item.key)
+    if (item.plan === null && epic !== null) landed(cardMountKey(item))
     const made = itemEpic(shown.org, item, epic)
     if (!navigator.onLine) {
       offlineNotice(`The epic of ${made.repo}#${made.number} is saved once you are back online.`)

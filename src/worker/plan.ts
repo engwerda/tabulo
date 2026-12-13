@@ -12,9 +12,10 @@ import {
   answersAs,
   boardRepos,
   cardKey,
+  type Neighbour,
   openBoard,
   parseName,
-  parsePlace,
+  parseNeighbours,
   planIssueOf,
   plannedCards,
   readShownIssue,
@@ -146,12 +147,12 @@ const parseRepoRef = (request: { readonly org: string; readonly repo: string }) 
 /**
  * The issue a plan write names, read as the user. Refuses, in this order, a repository Forgejo
  * answers under another full name than `<org>/<repo>` (`RepoRenamed`: renamed or transferred, which
- * no board shows under its name any more, as `loadBoard` treats it), an issue the user cannot read
- * (Forgejo's 404), an issue read that names the repository by another full name (renamed between
- * the two reads, refused as the first), an issue of another repository than the one read (another
- * renamed into the name between the two reads, 404 alike), an issue of another repository than the
- * one the member acted on, `repoId` (`IssueReplaced`: the name now names another repository), a
- * pull request, and an archived repository.
+ * no board shows under its name any more, as `loadBoard` treats it), a repository of another id
+ * than the one the member acted on, `repoId` (`IssueReplaced`: the name now names another
+ * repository, which may not have the issue at all), an issue the user cannot read (Forgejo's 404),
+ * an issue read that names the repository by another full name (renamed between the two reads,
+ * refused as the first), an issue of another repository than the one read (another renamed into
+ * the name between the two reads, 404 alike), a pull request, and an archived repository.
  */
 const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number, repoId: number) =>
   Effect.gen(function* () {
@@ -163,6 +164,9 @@ const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number, rep
     // A repository renamed or transferred since is no longer on the board under its name, whatever
     // its issue read answered.
     if (!answersAs(repo.full_name, repoRef)) return yield* new RepoRenamed({ repo: repoRef.name })
+    if (repo.id !== repoId) {
+      return yield* new IssueReplaced({ issue: cardKey(repoRef.owner, repoRef.name, number) })
+    }
     const issue = yield* Effect.fromResult(issueRead)
     // Nor is one renamed between the two reads, which the issue read names by its new name. An
     // issue of another repository means another one was renamed into the name meanwhile.
@@ -170,9 +174,6 @@ const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number, rep
       return yield* new RepoRenamed({ repo: repoRef.name })
     }
     if (issue.repository.id !== repo.id) return yield* new ForgejoNotFound()
-    if (issue.repository.id !== repoId) {
-      return yield* new IssueReplaced({ issue: cardKey(repoRef.owner, repoRef.name, number) })
-    }
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests have no plan" })
     }
@@ -188,7 +189,7 @@ const readPlanIssue = (token: AccessToken, repoRef: RepoRef, number: number, rep
  * The issue a placement names, read as the user, and the board whose plan it was made on. Refuses
  * an unknown board and a non-member (`openBoardToWrite`) before any other read, then what
  * `readPlanIssue` refuses, a renamed repository as one the board no longer shows (`OffBoard`),
- * then a repository the board does not read.
+ * then the failure of the organization's labels, then a repository the board does not read.
  */
 const planTarget = (
   token: AccessToken,
@@ -202,7 +203,7 @@ const planTarget = (
 ) =>
   Effect.gen(function* () {
     const repoRef = yield* parseRepoRef(request)
-    const opened = yield* openBoardToWrite(
+    const laidOut = yield* openBoardToWrite(
       token,
       repoRef.owner,
       request.board,
@@ -211,6 +212,7 @@ const planTarget = (
     const target = yield* readPlanIssue(token, repoRef, request.number, request.repoId).pipe(
       Effect.catchTag("RepoRenamed", ({ repo }) => Effect.fail(new OffBoard({ repo }))),
     )
+    const opened = yield* laidOut
     yield* boardTakes(opened, repoRef.name)
     return { ...target, opened }
   })
@@ -220,8 +222,8 @@ const planTarget = (
  * cannot hold it: the backlog, `closedSince` null, holds only open issues, and a sprint also those
  * closed since its board's `sprintWindowStart`, as the plan lists them.
  */
-const readNeighbour = (token: AccessToken, key: string, closedSince: number | null) =>
-  Effect.map(readShownIssue(token, key), (shown) =>
+const readNeighbour = (token: AccessToken, named: Neighbour, closedSince: number | null) =>
+  Effect.map(readShownIssue(token, named), (shown) =>
     shown !== undefined &&
     (shown.issue.state === "open" || (closedSince !== null && shownSince(closedSince)(shown.issue)))
       ? shown
@@ -270,7 +272,8 @@ const sprintListedSince = (org: string, sprint: SprintRecord) =>
 export const placeIssue = (token: AccessToken, login: string, request: PlaceIssueRequest) =>
   Effect.gen(function* () {
     const org = yield* parseName("org", request.org)
-    const place = yield* parsePlace(org, cardKey(org, request.repo, request.number), request.place)
+    const { place } = request
+    const around = yield* parseNeighbours(org, cardKey(org, request.repo, request.number), place)
     const target = yield* planTarget(token, request)
     // The page listed the issue open, and someone closed it since: a plan places open issues.
     if (!target.open) return yield* new IssueClosed({ issue: `${request.repo}#${request.number}` })
@@ -279,15 +282,13 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
     const into =
       sprint === null ? null : { sprint, closedSince: yield* sprintListedSince(org, sprint) }
 
-    const neighbour = (key: string | null) =>
-      key === null
+    const neighbour = (named: Neighbour | null) =>
+      named === null
         ? Effect.succeed(null)
-        : readNeighbour(token, key, into === null ? null : into.closedSince)
-    const between = place._tag === "Between" ? place : { afterKey: null, beforeKey: null }
-    const [after, before] = yield* Effect.all(
-      [neighbour(between.afterKey), neighbour(between.beforeKey)],
-      { concurrency: "unbounded" },
-    )
+        : readNeighbour(token, named, into === null ? null : into.closedSince)
+    const [after, before] = yield* Effect.all([neighbour(around.after), neighbour(around.before)], {
+      concurrency: "unbounded",
+    })
     if (after === undefined || before === undefined) return yield* new NeighbourMoved()
     if (sprint !== null) yield* sprintTakes(token, org, target.opened, sprint, request.repo)
     const end =

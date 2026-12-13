@@ -85,7 +85,7 @@ describe("GET /api/plan", () => {
   it("names a repository whose listing fails and lists the others' issues", async () => {
     const org = planOrg()
     org.repos.push(boardRepo("broken", { failIssueListing: true }))
-    const { get } = await session({ orgs: [org] })
+    const { forgejo, get } = await session({ orgs: [org] })
 
     const answer = await plan(await get("/api/plan?org=acme"))
 
@@ -94,6 +94,10 @@ describe("GET /api/plan", () => {
     ])
     // The unchanged default board lists the organization's repositories by name.
     expect(answer.board.repos).toEqual(["api", "broken", "secret", "web"])
+    // It names only the repositories whose issues it listed, by name and id.
+    expect(answer.readRepos).toEqual(
+      ["api", "secret", "web"].map((repo) => ({ repo, repoId: forgejo.repoId("acme", repo) })),
+    )
     expect(answer.items.map((item) => item.key)).toEqual([
       "acme/api#1",
       "acme/api#2",

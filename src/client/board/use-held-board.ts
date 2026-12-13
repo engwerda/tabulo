@@ -62,14 +62,17 @@ export const useColumnsInUse = () => {
 
 const CARD_LINK = "a[data-card-link]"
 
-/** A card that changes column remounts, so keyboard focus follows its link to the new column. */
+/**
+ * A card that changes column remounts, so keyboard focus follows its link to the new column; by
+ * `cardMountKey`, so never to another repository's issue that took its key.
+ */
 const CARDS: FocusedItems = {
   keyOf: (focused) =>
     focused.matches(CARD_LINK)
-      ? (focused.closest("[data-card-key]")?.getAttribute("data-card-key") ?? null)
+      ? (focused.closest("[data-card-mount]")?.getAttribute("data-card-mount") ?? null)
       : null,
   linkOf: (key) =>
-    document.querySelector<HTMLElement>(`[data-card-key="${CSS.escape(key)}"] ${CARD_LINK}`),
+    document.querySelector<HTMLElement>(`[data-card-mount="${CSS.escape(key)}"] ${CARD_LINK}`),
 }
 
 /**

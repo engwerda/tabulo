@@ -15,6 +15,7 @@ const FORGEJO_CONCURRENCY = 3
 export const toDashboardItem = (issue: ForgejoIssue): DashboardItem => ({
   kind: issue.pull_request == null ? "issue" : "pull",
   repo: issue.repository.full_name,
+  repoId: issue.repository.id,
   number: issue.number,
   title: issue.title,
   url: issue.html_url,
@@ -30,6 +31,7 @@ export const toNotificationItem = (notification: ForgejoNotification): Notificat
   title: notification.subject.title,
   subjectType: notification.subject.type,
   repo: notification.repository.full_name,
+  repoId: notification.repository.id,
   url: notification.subject.html_url,
   updatedAt: notification.updated_at,
 })

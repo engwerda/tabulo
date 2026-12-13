@@ -57,6 +57,7 @@ describe("GET /api/dashboard", () => {
           {
             kind: "pull",
             repo: "acme/api",
+            repoId: forgejo.repoId("acme", "api"),
             number: 42,
             title: "Add rate limiting to the public API",
             url: "https://forgejo.example/acme/api/pulls/42",
@@ -78,6 +79,7 @@ describe("GET /api/dashboard", () => {
           {
             kind: "issue",
             repo: "acme/web",
+            repoId: forgejo.repoId("acme", "web"),
             number: 7,
             title: "Dark mode flickers on load",
             url: "https://forgejo.example/acme/web/issues/7",
@@ -100,6 +102,7 @@ describe("GET /api/dashboard", () => {
           {
             kind: "issue",
             repo: "acme/web",
+            repoId: forgejo.repoId("acme", "web"),
             number: 8,
             title: "Document the release process",
             url: "https://forgejo.example/acme/web/issues/8",
@@ -120,6 +123,7 @@ describe("GET /api/dashboard", () => {
             title: "Add rate limiting to the public API",
             subjectType: "Pull",
             repo: "acme/api",
+            repoId: forgejo.repoId("acme", "api"),
             url: "https://forgejo.example/acme/api/pulls/42",
             updatedAt: "2026-11-06T17:00:00Z",
           },

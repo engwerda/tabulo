@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { useSearchParams } from "wouter"
 import {
@@ -13,6 +13,7 @@ import { useLastBoard } from "../board/use-last-board.ts"
 import { formatSpan } from "../charts/scale.ts"
 import { boardCardHref } from "../epics/epics-view.ts"
 import { relativeTime } from "../format.ts"
+import { forgejoUrl } from "../issue/preview.ts"
 import { ChooseRepos } from "../scope/ChooseRepos.tsx"
 import { ORGS } from "../scope/OrgPicker.tsx"
 import { ScopeBar } from "../scope/ScopeBar.tsx"
@@ -86,11 +87,14 @@ const CopySummary = ({
   readonly insights: Insights | undefined
   readonly orgName: string
 }) => {
+  const queryClient = useQueryClient()
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle")
   const copy = async () => {
     if (insights === undefined) return
     try {
-      await navigator.clipboard.writeText(insightsSummary(insights, orgName))
+      await navigator.clipboard.writeText(
+        insightsSummary(insights, orgName, (page) => forgejoUrl(queryClient, page)),
+      )
       setState("copied")
     } catch {
       setState("failed")
@@ -306,9 +310,7 @@ export const InsightsPage = ({ org }: { org: string }) => {
                 )}
                 <InsightsDashboard
                   insights={data}
-                  boardHref={(repo, number) =>
-                    boardCardHref(org, lastBoard, { repo, number, state: "open" })
-                  }
+                  boardHref={(issue) => boardCardHref(org, lastBoard, { ...issue, state: "open" })}
                   onChoosePerson={setPerson}
                 />
               </>

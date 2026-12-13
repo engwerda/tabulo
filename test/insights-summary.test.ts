@@ -1,4 +1,6 @@
+import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
+import { RequestFailed } from "../src/client/api.ts"
 import {
   formatChange,
   formatHours,
@@ -6,8 +8,21 @@ import {
   labelStride,
   niceTicks,
 } from "../src/client/charts/scale.ts"
-import { formatWindowStart, insightsSummary, priorLabel } from "../src/client/insights/summary.ts"
+import {
+  attentionPage,
+  formatWindowStart,
+  insightsSummary,
+  milestonePage,
+  priorLabel,
+  repoPage,
+} from "../src/client/insights/summary.ts"
+import { keepReplacedReads, panelIssue, panelQuery } from "../src/client/issue/panel-issue.ts"
+import { type ForgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
 import type { Insights } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
+
+/** Every page keeps its Forgejo address, as when nothing says another repository took its name. */
+const linked = (page: ForgejoPage) => page.url
 
 const insights: Insights = {
   org: "acme",
@@ -36,11 +51,24 @@ const insights: Insights = {
   punchcard: [],
   languages: [],
   ci: null,
-  milestones: [],
+  milestones: [
+    {
+      repo: "web",
+      fullName: "acme/web",
+      repoId: testRepoId("web"),
+      title: "1.0",
+      url: "https://forgejo.example/acme/web/milestone/31",
+      openIssues: 2,
+      closedIssues: 3,
+      dueOn: "2026-12-01T00:00:00Z",
+    },
+  ],
   attention: [
     {
       kind: "failing_ci",
       repo: "api",
+      fullName: "acme/api",
+      repoId: 1,
       title: "ci on main",
       url: "https://forgejo.example/acme/api/actions/runs/9",
       detail: "The latest run failed",
@@ -50,6 +78,8 @@ const insights: Insights = {
   repoStats: [
     {
       name: "web",
+      fullName: "acme/web",
+      repoId: testRepoId("web"),
       url: "https://forgejo.example/acme/web",
       archived: false,
       openIssues: 4,
@@ -64,6 +94,8 @@ const insights: Insights = {
     },
     {
       name: "api",
+      fullName: "acme/api",
+      repoId: testRepoId("api"),
       url: "https://forgejo.example/acme/api",
       archived: false,
       openIssues: 8,
@@ -88,7 +120,7 @@ const insights: Insights = {
 
 describe("insightsSummary", () => {
   it("summarizes the headline numbers, attention, and health, riskiest first", () => {
-    expect(insightsSummary(insights, "Acme Corporation")).toBe(`# Acme Corporation insights
+    expect(insightsSummary(insights, "Acme Corporation", linked)).toBe(`# Acme Corporation insights
 
 2 repositories, last 30 days in whole weeks (Oct 5 to Nov 7, 2026, Europe/Amsterdam).
 
@@ -116,9 +148,181 @@ Not included, because they failed to load: old.
   })
 })
 
+describe("an attention item's Forgejo page", () => {
+  const idle = {
+    kind: "stale_issue",
+    repo: "web",
+    fullName: "acme/web",
+    repoId: testRepoId("web"),
+    title: "Fix the login",
+    url: "https://forgejo.example/acme/web/issues/9",
+    detail: "#9, assigned to @ada",
+    ageDays: 21,
+  } as const
+
+  it("is of the repository as its read answered it, by the number its address names, if any", () => {
+    expect(attentionPage(idle)).toEqual({
+      owner: "acme",
+      repo: "web",
+      repoId: testRepoId("web"),
+      number: 9,
+      url: "https://forgejo.example/acme/web/issues/9",
+    })
+    expect(attentionPage(insights.attention[0] ?? idle).number).toBeNull()
+  })
+
+  it("links nothing once a panel's read says another repository took the name it was transferred to", async () => {
+    // web moved to the organization other before insights read it, so the read named it other/web;
+    // a panel's read of other/web#9 then answered that another repository's issue has the name.
+    const moved = {
+      ...idle,
+      fullName: "other/web",
+      url: "https://forgejo.example/other/web/issues/9",
+    } as const
+    const queryClient = new QueryClient()
+    keepReplacedReads(queryClient)
+    const linkOf = (page: ForgejoPage) => forgejoUrl(queryClient, page)
+    const summaryOf = () => insightsSummary({ ...insights, attention: [moved] }, "acme", linkOf)
+    expect(linkOf(attentionPage(moved))).toBe(moved.url)
+    expect(summaryOf()).toContain(`[Fix the login](${moved.url})`)
+
+    const panel = panelIssue("other/web", moved.repoId, 9, {
+      kind: "issue",
+      title: moved.title,
+      url: moved.url,
+      closed: false,
+    })
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-detail", panel, () =>
+          Promise.reject(
+            new RequestFailed("other/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+
+    expect(linkOf(attentionPage(moved))).toBeNull()
+    expect(summaryOf()).toContain("- Idle issue in web: Fix the login, #9, assigned to @ada (21d)")
+    expect(summaryOf()).not.toContain(moved.url)
+  })
+
+  it("is linked in the summary only by the address it has", () => {
+    const summary = insightsSummary(
+      { ...insights, attention: [...insights.attention, idle] },
+      "acme",
+      (page) => (page.repo === "web" && page.number === 9 ? null : page.url),
+    )
+
+    expect(summary).toContain(
+      "- CI failing in api: [ci on main](https://forgejo.example/acme/api/actions/runs/9), The latest run failed (1d)",
+    )
+    expect(summary).toContain("- Idle issue in web: Fix the login, #9, assigned to @ada (21d)")
+  })
+})
+
+describe("a repository's Forgejo page", () => {
+  const [web] = insights.repoStats
+  if (web === undefined) throw new Error("no repository web")
+
+  it("is the repository's as its read answered it, with no number", () => {
+    expect(repoPage(web)).toEqual({
+      owner: "acme",
+      repo: "web",
+      repoId: testRepoId("web"),
+      number: null,
+      url: "https://forgejo.example/acme/web",
+    })
+  })
+
+  it("links nothing once a panel's read says another repository took its name", async () => {
+    // Insights read web as acme/web; web was renamed since, and another repository took its
+    // name, which a panel's read of web#9 under it answered.
+    const queryClient = new QueryClient()
+    keepReplacedReads(queryClient)
+    const linkOf = (page: ForgejoPage) => forgejoUrl(queryClient, page)
+    expect(linkOf(repoPage(web))).toBe(web.url)
+
+    const panel = panelIssue("acme/web", web.repoId, 9, {
+      kind: "issue",
+      title: "Fix the login",
+      url: "https://forgejo.example/acme/web/issues/9",
+      closed: false,
+    })
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-detail", panel, () =>
+          Promise.reject(
+            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+
+    expect(linkOf(repoPage(web))).toBeNull()
+    expect(
+      linkOf(repoPage({ ...web, fullName: "acme/site", url: "https://forgejo.example/acme/site" })),
+    ).toBe("https://forgejo.example/acme/site")
+  })
+})
+
+describe("a milestone's Forgejo page", () => {
+  const [milestone] = insights.milestones
+  if (milestone === undefined) throw new Error("no milestone 1.0")
+
+  it("is the milestone's of the repository as its read answered it, with no number", () => {
+    expect(milestonePage(milestone)).toEqual({
+      owner: "acme",
+      repo: "web",
+      repoId: testRepoId("web"),
+      number: null,
+      url: "https://forgejo.example/acme/web/milestone/31",
+    })
+  })
+
+  it("links nothing once a panel's read says another repository took its repository's name", async () => {
+    // Insights read web as acme/web; web was renamed since, and another repository took its
+    // name, which a panel's read of web#9 under it answered.
+    const queryClient = new QueryClient()
+    keepReplacedReads(queryClient)
+    const linkOf = (page: ForgejoPage) => forgejoUrl(queryClient, page)
+    expect(linkOf(milestonePage(milestone))).toBe(milestone.url)
+
+    const panel = panelIssue("acme/web", milestone.repoId, 9, {
+      kind: "issue",
+      title: "Fix the login",
+      url: "https://forgejo.example/acme/web/issues/9",
+      closed: false,
+    })
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-detail", panel, () =>
+          Promise.reject(
+            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+
+    expect(linkOf(milestonePage(milestone))).toBeNull()
+    expect(
+      linkOf(
+        milestonePage({
+          ...milestone,
+          fullName: "acme/site",
+          url: "https://forgejo.example/acme/site/milestone/31",
+        }),
+      ),
+    ).toBe("https://forgejo.example/acme/site/milestone/31")
+  })
+})
+
 describe("insightsSummary for one person", () => {
   it("says whose issues and pull requests the numbers count, and that CI is left out", () => {
-    const lines = insightsSummary({ ...insights, user: "ada" }, "acme").split("\n")
+    const lines = insightsSummary({ ...insights, user: "ada" }, "acme", linked).split("\n")
 
     expect(lines.slice(2, 6)).toEqual([
       "2 repositories, last 30 days in whole weeks (Oct 5 to Nov 7, 2026, Europe/Amsterdam).",
@@ -126,7 +330,7 @@ describe("insightsSummary for one person", () => {
       "The numbers count the issues and pull requests that @ada opened or is assigned to, and leave CI out. Repository health covers everyone's work.",
       "",
     ])
-    expect(insightsSummary(insights, "acme")).not.toContain("@ada")
+    expect(insightsSummary(insights, "acme", linked)).not.toContain("@ada")
   })
 })
 
@@ -135,6 +339,7 @@ describe("insightsSummary across a new year", () => {
     const summary = insightsSummary(
       { ...insights, days: 365, window: { start: "2025-11-03", end: "2026-11-08" } },
       "acme",
+      linked,
     )
 
     expect(summary).toContain("(Nov 3, 2025 to Nov 8, 2026, Europe/Amsterdam)")
@@ -170,7 +375,7 @@ const lastWeek: Insights = {
 
 describe("insightsSummary in hours and days", () => {
   it("counts in whole hours since the first hour of the last 24", () => {
-    const summary = insightsSummary(lastDay, "acme")
+    const summary = insightsSummary(lastDay, "acme", linked)
 
     expect(summary).toContain(
       "2 repositories, last 24 hours in whole hours (Nov 6 to Nov 7, 2026, Europe/Amsterdam).",
@@ -179,7 +384,7 @@ describe("insightsSummary in hours and days", () => {
   })
 
   it("counts in whole days since the first of the last 7", () => {
-    const summary = insightsSummary(lastWeek, "acme")
+    const summary = insightsSummary(lastWeek, "acme", linked)
 
     expect(summary).toContain(
       "2 repositories, last 7 days in whole days (Oct 31 to Nov 7, 2026, Europe/Amsterdam).",
@@ -216,6 +421,7 @@ describe("insightsSummary with listings read in part", () => {
         ],
       },
       "acme",
+      linked,
     )
 
     expect(summary.trimEnd().split("\n").at(-1)).toBe(

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
-import { composerRepo } from "../src/client/board/board-view.ts"
+import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
 import {
   type AfterCreateFailure,
   afterCreateFailure,
   askComposer,
+  composerOf,
   composerTitles,
   createdAsMade,
   createdDetail,
@@ -13,13 +14,15 @@ import {
   dismissCreateFailure,
   editOnBoard,
   keepCreateFailure,
+  rememberedComposerRepo,
   type SprintsNow,
   showingBoard,
   takeComposerRequest,
 } from "../src/client/board/composer.ts"
 import { madeCreate } from "../src/client/board/writes.ts"
-import type { Board, BoardColumn } from "../src/shared/api.ts"
-import { testRepoId } from "./fixtures.ts"
+import type { KeyValueStorage } from "../src/client/stored-data.ts"
+import type { Board, BoardColumn, OrgRepo } from "../src/shared/api.ts"
+import { testReadRepos, testRepoId } from "./fixtures.ts"
 
 /** A board with no active sprint, on a page that shows the sprint's issues once it has one. */
 const NO_SPRINT: SprintsNow = { active: null, all: false, sprints: [] }
@@ -53,15 +56,34 @@ const boardShowing = (
   allColumns: [TODO, BLOCKED, DONE],
   cards: [],
   failedRepos: [],
+  readRepos: testReadRepos(repos),
   closedSince: "2026-10-24T09:00:00.000Z",
   sprint: null,
   sprintSince: null,
   sprintLimit: "2026-08-09T09:00:00.000Z",
 })
 
+const API = { name: "api", repoId: testRepoId("api") }
+const WEB = { name: "web", repoId: testRepoId("web") }
+
+/** A page's storage that keeps `items`. */
+const storageOf = (items: Map<string, string>): KeyValueStorage => ({
+  get length() {
+    return items.size
+  },
+  key: (index: number) => [...items.keys()][index] ?? null,
+  getItem: (key: string) => items.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    items.set(key, value)
+  },
+  removeItem: (key: string) => {
+    items.delete(key)
+  },
+})
+
 const failedCreate = madeCreate(
   { org: "acme", board: "k3x9q2m7" },
-  { repo: "web", title: "Fix the login", column: "Status/Blocked" },
+  { repo: "web", repoId: testRepoId("web"), title: "Fix the login", column: "Status/Blocked" },
   "2026-11-09T12:00:00Z",
 )
 
@@ -97,21 +119,8 @@ describe("a title typed before drafts named their board", () => {
     // Round 18: a tab open across the deploy kept the title under the organization and column, and
     // the composer showed none.
     const items = new Map([["tabulo.board.draft.acme.Status/Blocked", "Fix the login"]])
-    const storage = {
-      get length() {
-        return items.size
-      },
-      key: (index: number) => [...items.keys()][index] ?? null,
-      getItem: (key: string) => items.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        items.set(key, value)
-      },
-      removeItem: (key: string) => {
-        items.delete(key)
-      },
-    }
-    const global = globalThis as { sessionStorage?: typeof storage }
-    global.sessionStorage = storage
+    const global = globalThis as { sessionStorage?: KeyValueStorage }
+    global.sessionStorage = storageOf(items)
     try {
       const at = { org: "Acme", board: "q8w2e4r6", column: "Status/Blocked" }
 
@@ -124,6 +133,28 @@ describe("a title typed before drafts named their board", () => {
       })
     } finally {
       delete global.sessionStorage
+    }
+  })
+})
+
+describe("the repository the composers remember", () => {
+  it("is kept by its name and id, and a name kept without its id is none", () => {
+    const items = new Map<string, string>()
+    const global = globalThis as { localStorage?: KeyValueStorage }
+    global.localStorage = storageOf(items)
+    try {
+      expect(rememberedComposerRepo.read("acme")).toBeNull()
+      rememberedComposerRepo.write("Acme", WEB)
+      expect(rememberedComposerRepo.read("acme")).toEqual(WEB)
+
+      // Kept before the id was: the composer offers its first repository rather than one that may
+      // have taken the name since.
+      items.set("tabulo.board.new-issue-repo.acme", "web")
+      expect(rememberedComposerRepo.read("acme")).toBeNull()
+      items.set("tabulo.board.new-issue-repo.acme", JSON.stringify({ name: "web" }))
+      expect(rememberedComposerRepo.read("acme")).toBeNull()
+    } finally {
+      delete global.localStorage
     }
   })
 })
@@ -146,7 +177,7 @@ describe("Discard of a title", () => {
 
 describe("an Edit that asks for a composer", () => {
   it("opens it where a page shows the board, and otherwise waits for the board to show", () => {
-    const at = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: "web" }
+    const at = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: WEB }
 
     // On the Plan page or another board: the member goes to the board, which takes the request.
     expect(askComposer(at)).toBe(false)
@@ -166,7 +197,8 @@ describe("an Edit that asks for a composer", () => {
   it("restores the draft with the repository its new issue went to, or asks for one once it left", () => {
     // Round 17: the draft took the repository remembered from another board's composer, or the
     // only one left on the board, and Add created the issue where the member never sent it.
-    const asked = { org: "acme", board: "k3x9q2m7", column: "todo", repo: "web" }
+    const asked = composerOf("acme", { ...failedCreate, column: "todo" })
+    expect(asked).toEqual({ org: "acme", board: "k3x9q2m7", column: "todo", repo: WEB })
     const page = (repos: ReadonlyArray<string>) => ({
       board: boardShowing([TODO, BLOCKED, DONE], repos),
       canCreate: true,
@@ -174,17 +206,46 @@ describe("an Edit that asks for a composer", () => {
     })
 
     const opened = editOnBoard(asked, page(["api", "web"]))
-    expect(opened).toEqual({ _tag: "Open", column: "todo", repo: "web" })
+    expect(opened).toEqual({ _tag: "Open", column: "todo", repo: WEB })
     // The member chose api in another board's composer since, which the composers remember.
-    expect(composerRepo(["api", "web"], asked.repo, "api")).toBe("web")
+    expect(composerRepo([API, WEB], asked.repo, API)).toEqual(WEB)
 
     // A settings save took web off the board: the composer asks, and Add waits for a choice.
     expect(editOnBoard(asked, page(["api"]))).toEqual(opened)
-    expect(composerRepo(["api"], asked.repo, "web")).toBeUndefined()
+    expect(composerRepo([API], asked.repo, WEB)).toBeUndefined()
+  })
+
+  it("offers the board's repositories with the id the organization's listing names each by, and none it cannot name", () => {
+    const listed = (name: string, fields: Partial<OrgRepo> = {}): OrgRepo => ({
+      name,
+      fullName: `acme/${name}`,
+      repoId: testRepoId(name),
+      private: true,
+      archived: false,
+      ...fields,
+    })
+    const board = {
+      ...boardShowing([TODO, DONE], ["api", "web", "docs", "old", "mobile"]),
+      failedRepos: [{ repo: "docs", message: "Forgejo did not respond" }],
+    }
+    const listing = [
+      listed("web"),
+      listed("api", { repoId: 41 }),
+      listed("docs"),
+      listed("old", { archived: true }),
+    ]
+
+    // mobile is not in the listing, docs failed to load, and old is archived.
+    expect(creatableRepos(board, listing)).toEqual([
+      { name: "api", repoId: 41 },
+      { name: "web", repoId: testRepoId("web") },
+    ])
+    // While the listing loads, the page cannot say which repository the member chose.
+    expect(creatableRepos(board, undefined)).toEqual([])
   })
 
   it("says why it cannot open the composer on the board as the page shows it", () => {
-    const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: "web" }
+    const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: WEB }
     const page = { board: boardShowing([TODO, BLOCKED, DONE]), canCreate: true, filteredOut: false }
 
     expect(editOnBoard(asked, { ...page, board: boardShowing([TODO, DONE]) })).toEqual({
@@ -239,6 +300,11 @@ describe("a failed new issue's notice", () => {
       "column_hidden",
     )
     const repoOff = new RequestFailed("The board no longer shows web", 409, "off_board")
+    const replaced = new RequestFailed(
+      "acme/web is now another repository: it was renamed or replaced meanwhile",
+      409,
+      "repo_replaced",
+    )
 
     expect(createFailedNotice(hidden, failedCreate, edit)).toEqual({
       tone: "warning",
@@ -248,6 +314,13 @@ describe("a failed new issue's notice", () => {
     expect(createFailedNotice(repoOff, failedCreate, edit).action).toEqual({
       label: "Edit",
       run: edit.run,
+    })
+    expect(createFailedNotice(replaced, failedCreate, edit)).toEqual({
+      tone: "warning",
+      title: "The board changed before the issue could be created",
+      detail:
+        "acme/web is now another repository: it was renamed or replaced meanwhile, so “Fix the login” was not created.",
+      action: { label: "Edit", run: edit.run },
     })
   })
 
@@ -269,6 +342,7 @@ describe("a failed new issue's notice", () => {
       new RequestFailed("Forgejo did not respond", 502, undefined),
       new RequestFailed("Tabulo could not read web to find the end", 503, "board_read_failed"),
       new RequestFailed("The board no longer shows web", 409, "off_board"),
+      new RequestFailed("acme/web is now another repository", 409, "repo_replaced"),
       new RequestFailed("The board no longer shows the Blocked column", 409, "column_hidden"),
       new RequestFailed("There is no such board", 404, "board_not_found"),
       new RequestFailed("The board changed since it was loaded", 409, "board_changed"),
@@ -326,6 +400,16 @@ describe("a created issue's notice", () => {
     )
     expect(createdDetail(created("acme/site#12", false), failedCreate, NO_SPRINT)).toBe(
       "It is in acme/site, the repository's new name, which this board does not show.",
+    )
+  })
+
+  it("says the issue went to the repository that took the name when Forgejo created it there", () => {
+    const there = created("acme/web#12", false)
+
+    expect(
+      createdDetail({ ...there, card: { ...there.card, repoId: 99 } }, failedCreate, NO_SPRINT),
+    ).toBe(
+      "It is in the repository that took the name web meanwhile, not the one you chose, so it has no place in the plan.",
     )
   })
 

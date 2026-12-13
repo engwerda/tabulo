@@ -6,13 +6,14 @@ import { boardViewHref } from "../scope/views.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { useToast } from "../ui/toast.tsx"
 import { createWrites, orgViews, storeBoardCard } from "./board-sync.ts"
-import { composerRepo, type ShownBoard, type ShownCard } from "./board-view.ts"
+import { type CreatableRepo, composerRepo, type ShownBoard, type ShownCard } from "./board-view.ts"
 import { CardComposer } from "./CardComposer.tsx"
 import {
   afterCreateFailure,
   askComposer,
   type ComposerAt,
   columnTitle,
+  composerOf,
   composerRequests,
   composerTitles,
   createdAsMade,
@@ -38,8 +39,8 @@ export type ComposerPage = {
   readonly canCreate: boolean
   /** Whether the filters hide every card, so the board shows no columns. */
   readonly filteredOut: boolean
-  /** The repositories a new issue can go to. */
-  readonly repos: ReadonlyArray<string>
+  /** The repositories a new issue can go to, each with its id (`creatableRepos`). */
+  readonly repos: ReadonlyArray<CreatableRepo>
   /** The sprint a new issue joins: the board's active sprint while the board shows only its issues. */
   readonly sprint: { readonly id: number; readonly name: string } | null
   /** Whether the address shows every issue (`sprint=all`), whatever sprint the board has. */
@@ -70,8 +71,12 @@ export const useComposer = (org: string, board: string) => {
   const [composing, setComposing] = useState<string | null>(null)
   const [rememberedRepo, setRememberedRepo] = useState(() => rememberedComposerRepo.read(org))
   // The repository the member chose for new issues on this page, with the select or by sending
-  // one there. Once it leaves the board, the composer asks for one rather than pick another.
-  const [chosenRepo, setChosenRepo] = useState<string | null>(null)
+  // one there, by name and id. Once it leaves the board, or the listing has another repository
+  // under its name, the composer asks for one rather than pick another (`composerRepo`).
+  const [chosenRepo, setChosenRepo] = useState<CreatableRepo | null>(null)
+  // The repository the composer showed when it opened, while the member chose none: the member
+  // types for it, so it asks as the chosen one does rather than show another under the name.
+  const [openedRepo, setOpenedRepo] = useState<CreatableRepo | null>(null)
   useSyncExternalStore(composerTitles.subscribe, composerTitles.version)
   // Escape or Cancel returns focus to the control that opened the composer; without one, such as
   // after the N key, to the column's + button.
@@ -83,6 +88,8 @@ export const useComposer = (org: string, board: string) => {
 
   const open = (column: string, from: HTMLElement | null = null) => {
     opener.current = from
+    const creatable = page.current?.repos ?? []
+    setOpenedRepo(composerRepo(creatable, null, rememberedRepo) ?? null)
     setComposing(column)
     page.current?.expand(column)
   }
@@ -116,7 +123,7 @@ export const useComposer = (org: string, board: string) => {
     onError: (error, write) => {
       const where = { org, board: write.board, column: write.column }
       const edit = () => {
-        if (!askComposer({ ...where, repo: write.repo })) {
+        if (!askComposer(composerOf(org, write))) {
           navigate(boardViewHref("board", org, write.board))
         }
       }
@@ -185,6 +192,7 @@ export const useComposer = (org: string, board: string) => {
       return null
     }
     const here = at(column)
+    const repo = composerRepo(shown.repos, chosenRepo ?? openedRepo, rememberedRepo)
     const close = () => {
       const from = opener.current
       setComposing(null)
@@ -204,20 +212,26 @@ export const useComposer = (org: string, board: string) => {
         title={composerTitles.read(here)}
         onTitleChange={(title) => composerTitles.edit(here, () => title)}
         sending={sendingFrom(shown.pending, board, column)}
-        repos={shown.repos}
+        repos={shown.repos.map(({ name }) => name)}
         sprint={shown.sprint?.name ?? null}
-        repo={composerRepo(shown.repos, chosenRepo, rememberedRepo)}
-        onRepoChange={(repo) => {
-          setChosenRepo(repo)
-          setRememberedRepo(repo)
-          rememberedComposerRepo.write(org, repo)
+        repo={repo?.name}
+        onRepoChange={(name) => {
+          // The member picked a name among those the composer shows now, each with its id.
+          const picked = shown.repos.find((each) => each.name === name)
+          if (picked === undefined) return
+          setChosenRepo(picked)
+          setRememberedRepo(picked)
+          rememberedComposerRepo.write(org, picked)
         }}
         onClose={close}
         onDiscard={() => {
           discardTitle(here)
           close()
         }}
-        onCreate={(repo, title) => {
+        onCreate={(name, title) => {
+          // The new issue goes to the repository the composer holds, by its id, never to one that
+          // has its name now.
+          if (repo === undefined || repo.name !== name) return
           setChosenRepo(repo)
           dismissCreateFailure(here)
           if (!navigator.onLine) {
@@ -226,7 +240,13 @@ export const useComposer = (org: string, board: string) => {
           create.mutate(
             madeCreate(
               { org: shown.board.org, board: shown.board.board.id },
-              { repo, title, column, sprint: shown.sprint?.id ?? null },
+              {
+                repo: repo.name,
+                repoId: repo.repoId,
+                title,
+                column,
+                sprint: shown.sprint?.id ?? null,
+              },
               new Date().toISOString(),
             ),
           )

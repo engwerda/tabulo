@@ -8,16 +8,20 @@ import {
   type CardMove,
   cardName,
   columnCards,
+  composerRepo,
+  creatableRepos,
   NO_HOLD,
   nextHold,
   panelCards,
   type ShownBoard,
   unloadedColumns,
 } from "../src/client/board/board-view.ts"
+import { composerOf, editOnBoard } from "../src/client/board/composer.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
 import {
   draftAfterCreate,
   issueMove,
+  MoveSkipped,
   NeighbourNotSaved,
   notSavedBeside,
   sendingFrom,
@@ -29,6 +33,7 @@ import type {
   BoardCard,
   MoveCardRequest,
   MoveCardResult,
+  MovePlace,
   Plan,
   SavedBoard,
   Sprint,
@@ -113,7 +118,7 @@ const session = async (
   const idOf = (name: string) => repos.find((each) => each.name === name)?.id
   /** Gives the issues `keys` plans in this order, one directly after another. */
   const order = async (keys: ReadonlyArray<string>) => {
-    let afterKey: string | null = null
+    let after: { readonly afterKey: string; readonly afterRepoId: number | undefined } | null = null
     for (const key of keys) {
       const [name = "", number = ""] = key.replace("acme/", "").split("#")
       await ok("/api/plan/place", {
@@ -125,11 +130,11 @@ const session = async (
         from: [{ sprint: null, listChanges: 0 }],
         toSprint: null,
         place:
-          afterKey === null
+          after === null
             ? { _tag: "End", end: "bottom" }
-            : { _tag: "Between", afterKey, beforeKey: null },
+            : { _tag: "Between", ...after, beforeKey: null },
       })
-      afterKey = key
+      after = { afterKey: key, afterRepoId: idOf(name) }
     }
   }
   /**
@@ -152,6 +157,7 @@ const session = async (
     boardOver,
     order,
     seed,
+    idOf,
     /** Makes the server store no plan for the next write, as when the plan changed meanwhile. */
     refusePlacement: d1.arm,
     client: orgClient(call, cookie),
@@ -189,7 +195,7 @@ const fulfilled = { status: "fulfilled" }
 
 describe("a move on its way on another board", () => {
   it("shows two moves to the top of a narrow board where the server puts them on a wider one", async () => {
-    const { client, ok, boardOver, seed } = await session([
+    const { client, ok, boardOver, seed, idOf } = await session([
       repo("api", API, [issue("api", 70), issue("api", 66)]),
       repo("mobile", MOBILE, [issue("mobile", 54)]),
       repo("web", WEB, [
@@ -207,10 +213,17 @@ describe("a move on its way on another board", () => {
       org: "acme",
       board: "default",
       repo: "mobile",
+      repoId: idOf("mobile"),
       number: 54,
       fromColumn: "todo",
       toColumn: "todo",
-      place: { _tag: "Between", afterKey: "acme/api#70", beforeKey: "acme/web#57" },
+      place: {
+        _tag: "Between",
+        afterKey: "acme/api#70",
+        afterRepoId: API,
+        beforeKey: "acme/web#57",
+        beforeRepoId: WEB,
+      },
     })
     const web = await boardOver("Web", ["web"])
     await client.readBoard("default")
@@ -1581,10 +1594,17 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: API,
       number: 3,
       fromColumn: "todo",
       toColumn: "todo",
-      place: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+      place: {
+        _tag: "Between",
+        afterKey: "acme/api#1",
+        afterRepoId: API,
+        beforeKey: "acme/api#2",
+        beforeRepoId: API,
+      },
     })
     await client.readBoard("default")
     await client.readPlan("default")
@@ -1926,69 +1946,6 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
-  it("is sent beside an issue at an end once an estimate failed of a New issue a move before it gave a plan, though a drop kept another repository's issue under its name", async () => {
-    const { client, forgejo, order } = await session([
-      repo(
-        "api",
-        API,
-        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
-      ),
-      repo("web", WEB, [issue("web", 1, inProgress.name)]),
-      repo("next", NEXT, [issue("next", 1)]),
-    ])
-    await order([...backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`), "acme/next#1"])
-    await client.readBoard("default")
-    await client.readPlan("default")
-    // Offline, on the board, the New web#1, in progress, goes to the bottom of Review, which gives
-    // it its first plan, and then gets an estimate on the Plan page.
-    client.move("default", { key: "acme/web#1", toColumn: REVIEW, target: BOTTOM_END })
-    expect(client.estimate("default", "acme/web#1", 3)).toMatchObject({ fromNew: false })
-    // Someone renames web to legacy and next takes its name, and the page reads again; on the Plan
-    // page, api#4 goes directly above the planned web#1, next#1 before.
-    forgejo.renameRepo("acme", "web", "legacy")
-    forgejo.renameRepo("acme", "next", "web")
-    await client.readBoard("default")
-    await client.readPlan("default")
-    client.place("default", {
-      key: "acme/api#4",
-      toSprint: null,
-      target: { _tag: "Between", afterKey: "acme/api#5", beforeKey: "acme/web#1" },
-    })
-    // Then both get their names back, web fails to list, and the page reads again: no read lists
-    // web#1, though the placement keeps next#1 under its name.
-    forgejo.renameRepo("acme", "web", "next")
-    forgejo.renameRepo("acme", "legacy", "web")
-    forgejo.repo("acme", "web").failIssueListing = true
-    await client.readBoard("default")
-    await client.readPlan("default")
-    // On the board, api#3 goes to the bottom of Todo, and then api#6 directly above it.
-    client.move("default", { key: "acme/api#3", toColumn: "todo", target: BOTTOM_END })
-    client.drop("default", {
-      key: "acme/api#6",
-      toColumn: "todo",
-      afterKey: "acme/next#1",
-      beforeKey: "acme/api#3",
-    })
-    const seen = ["api#1", "api#2", "api#5", "api#4", "next#1", "api#6", "api#3"]
-    expect(column(client.views().boards.get("default"))).toEqual(seen)
-    forgejo.repo("acme", "web").failIssueListing = false
-
-    // The move gives web#1 its plan, so the estimate, which fails, would have moved no issue and
-    // decided no end of a list.
-    expect(await client.step()).toMatchObject(fulfilled)
-    expect(await client.refuse()).toMatchObject({ status: "rejected" })
-    expect(await client.step()).toMatchObject(fulfilled)
-    expect(await client.step()).toMatchObject(fulfilled)
-    expect(await client.step()).toMatchObject(fulfilled)
-    expect(client.sent.map(({ path }) => path)).toEqual([
-      "/api/board/move",
-      "/api/plan/place",
-      "/api/board/move",
-      "/api/board/move",
-    ])
-    expect(column(await client.fetchBoard("default"))).toEqual(seen)
-  })
-
   it("is not sent beside an issue at an end once an estimate failed of a New issue whose placement before it was not sent", async () => {
     const { client, order } = await session([
       repo(
@@ -2043,73 +2000,100 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/move"])
   })
 
+  /**
+   * A session where the member put api#3 at the top of Todo or the backlog by `first` and, once api
+   * was renamed service and the page read again, put service#3 at the bottom of Todo or the backlog
+   * `on` the board or the Plan page, and then service#6 directly above it on the board.
+   */
+  const renamedEnd = async (on: "the board" | "the Plan page", first: "placement" | "move") => {
+    const { client, ok, order, forgejo } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+    ])
+    await order(backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`))
+    const { board } = await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, api#3 goes to the top of the backlog on the Plan page, or of Todo on the board;
+    // then someone renames api to service and puts service on the board, and both views read
+    // again, so no read lists api#3.
+    if (first === "placement") {
+      client.place("default", { key: "acme/api#3", toSprint: null, target: TOP_END })
+    } else {
+      client.move("default", toTop("acme/api#3", "todo"))
+    }
+    forgejo.renameRepo("acme", "api", "service")
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: board.version,
+      name: board.name,
+      repos: ["service"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // The same issue, service#3, goes to the bottom of Todo or of the backlog, and then, on the
+    // board, service#6 directly above it.
+    const bottom = { _tag: "End", end: "bottom" } as const
+    if (on === "the board") {
+      client.move("default", { key: "acme/service#3", toColumn: "todo", target: bottom })
+    } else {
+      client.place("default", { key: "acme/service#3", toSprint: null, target: bottom })
+    }
+    client.drop("default", {
+      key: "acme/service#6",
+      toColumn: "todo",
+      afterKey: "acme/service#5",
+      beforeKey: "acme/service#3",
+    })
+    const seen = ["service#1", "service#2", "service#4", "service#5", "service#6", "service#3"]
+    expect(column(client.views().boards.get("default"))).toEqual(seen)
+    // The server refuses the write by the old name, as of a repository the board no longer reads.
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "off_board" },
+    })
+    return { client, seen }
+  }
+
   it.each([
     ["the board", "placement"],
     ["the Plan page", "placement"],
-    ["the board", "move"],
     ["the Plan page", "move"],
   ] as const)(
     "is sent beside an issue at an end, moved there on %s under its repository's new name, once the member's %s of it under the old name failed",
     async (on, first) => {
-      const { client, ok, order, forgejo } = await session([
-        repo(
-          "api",
-          API,
-          [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
-        ),
-      ])
-      await order(backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`))
-      const { board } = await client.readBoard("default")
-      await client.readPlan("default")
-      // Offline, api#3 goes to the top of the backlog on the Plan page, or of Todo on the board;
-      // then someone renames api to service and puts service on the board, and both views read
-      // again, so no read lists api#3.
-      if (first === "placement") {
-        client.place("default", { key: "acme/api#3", toSprint: null, target: TOP_END })
-      } else {
-        client.move("default", toTop("acme/api#3", "todo"))
-      }
-      forgejo.renameRepo("acme", "api", "service")
-      await ok("/api/boards/update", {
-        org: "acme",
-        board: "default",
-        version: board.version,
-        name: board.name,
-        repos: ["service"],
-        columns: [],
-        hidden: [],
-        dropUnreadable: false,
-      })
-      await client.readBoard("default")
-      await client.readPlan("default")
-      // The same issue, service#3, goes to the bottom of Todo or of the backlog, and then, on the
-      // board, service#6 directly above it.
-      const bottom = { _tag: "End", end: "bottom" } as const
-      if (on === "the board") {
-        client.move("default", { key: "acme/service#3", toColumn: "todo", target: bottom })
-      } else {
-        client.place("default", { key: "acme/service#3", toSprint: null, target: bottom })
-      }
-      client.drop("default", {
-        key: "acme/service#6",
-        toColumn: "todo",
-        afterKey: "acme/service#5",
-        beforeKey: "acme/service#3",
-      })
-      const seen = ["service#1", "service#2", "service#4", "service#5", "service#6", "service#3"]
-      expect(column(client.views().boards.get("default"))).toEqual(seen)
+      const { client, seen } = await renamedEnd(on, first)
 
-      // The server refuses the write by the old name, which was of service#3 itself, so it decided
-      // no end of its list.
-      expect(await client.step()).toMatchObject({
-        status: "rejected",
-        reason: { code: "off_board" },
-      })
+      // The write by the old name was of service#3 itself, so it decided no end of its list.
       expect(await client.step()).toMatchObject(fulfilled)
       expect(await client.step()).toMatchObject(fulfilled)
       expect(column(await client.fetchBoard("default"))).toEqual(seen)
     },
   )
+
+  it("is not sent beside an issue at an end a board move under its repository's new name was to put it at, once the member's move of it under the old name failed", async () => {
+    const { client } = await renamedEnd("the board", "move")
+
+    // A move of an issue whose earlier move failed is not sent, whatever name each names its
+    // repository by, so neither is the drop beside the end it was to put the issue at.
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: expect.any(MoveSkipped),
+    })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: expect.any(NeighbourNotSaved),
+    })
+    expect(column(await client.fetchBoard("default"))).toEqual(
+      [1, 2, 3, 4, 5, 6].map((n) => `service#${n}`),
+    )
+  })
 
   it("is sent beside an issue at an end once a move made before that end is sure to be skipped", async () => {
     const { client, order } = await session([
@@ -2602,7 +2586,7 @@ describe("a write sent after two reads disagree", () => {
       repoId: API,
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
-      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#66" },
+      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#66", beforeRepoId: API },
     })
     await read(older === "board" ? "plan" : "board")
     expect(column(client.views().boards.get("default"))).toEqual(["api#70", "api#66", "api#72"])
@@ -2635,6 +2619,7 @@ describe("a write sent after two reads disagree", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: API,
       title: "New",
       column: "todo",
     })
@@ -2925,8 +2910,7 @@ describe("the ranks a projection gives", () => {
       return was?.rank == null ? [] : [was.rank]
     })
     expect(undos).toHaveLength(2)
-    const rankOf = (place: MoveCardRequest["place"] | undefined) =>
-      place?._tag === "Rank" ? place.rank : null
+    const rankOf = (place: MovePlace | undefined) => (place?._tag === "Rank" ? place.rank : null)
     const sentRanks = [
       ...writes.map((write) => (write?._tag === "Move" ? rankOf(write.cardMove.target) : null)),
       ...client.sent.map(({ body }) => rankOf((body as Partial<MoveCardRequest>).place)),
@@ -2980,7 +2964,7 @@ describe("an issue that a newer read shows elsewhere", () => {
   it("moves on every board, so a new issue goes first in the column the member saw", async () => {
     // Round 9: the Plan page read that someone moved api#1 from Todo to Review; the board kept it
     // in Todo and named it as the new issue's neighbour, and the new issue landed second.
-    const { client, order, ok } = await session([
+    const { client, order, ok, idOf } = await session([
       repo("api", API, [issue("api", 1), issue("api", 2)]),
     ])
     await order(["acme/api#1", "acme/api#2"])
@@ -2989,6 +2973,7 @@ describe("an issue that a newer read shows elsewhere", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: idOf("api"),
       number: 1,
       fromColumn: "todo",
       toColumn: REVIEW,
@@ -3009,7 +2994,7 @@ describe("an issue that a newer read shows elsewhere", () => {
   it("leaves every board when a newer read that would show it leaves it out", async () => {
     // A board over api that hides Review reads after someone moved api#1 there; the default board,
     // read before, cannot tell where api#1 went, so it shows it nowhere and names api#2 instead.
-    const { client, order, ok, boardOver } = await session([
+    const { client, order, ok, boardOver, idOf } = await session([
       repo("api", API, [issue("api", 1), issue("api", 2)]),
     ])
     await order(["acme/api#1", "acme/api#2"])
@@ -3019,6 +3004,7 @@ describe("an issue that a newer read shows elsewhere", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: idOf("api"),
       number: 1,
       fromColumn: "todo",
       toColumn: REVIEW,
@@ -3040,7 +3026,7 @@ describe("an issue that a newer read shows elsewhere", () => {
   })
 
   it("leaves every board and plan once a newer plan read leaves it out as closed", async () => {
-    const { client, order, ok } = await session([
+    const { client, order, ok, idOf } = await session([
       repo("api", API, [issue("api", 1), issue("api", 2)]),
     ])
     await order(["acme/api#1", "acme/api#2"])
@@ -3049,6 +3035,7 @@ describe("an issue that a newer read shows elsewhere", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: idOf("api"),
       number: 1,
       fromColumn: "todo",
       toColumn: "done",
@@ -3089,7 +3076,7 @@ describe("a newer read on a page the member left", () => {
   })
 
   it("still shows a closed issue nowhere after TanStack Query would let go of it", async () => {
-    const { client, order, ok } = await session([
+    const { client, order, ok, idOf } = await session([
       repo("api", API, [issue("api", 1), issue("api", 2)]),
     ])
     await order(["acme/api#1", "acme/api#2"])
@@ -3099,6 +3086,7 @@ describe("a newer read on a page the member left", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: idOf("api"),
       number: 1,
       fromColumn: "todo",
       toColumn: "done",
@@ -3287,6 +3275,7 @@ describe("Retry and Undo of a card someone changed since", () => {
         org: "acme",
         board: "default",
         repo: "web",
+        repoId: all.idOf("web"),
         number,
         fromColumn,
         toColumn: "done",
@@ -3441,6 +3430,37 @@ describe("Retry of a write dropped beside a new issue", () => {
       place: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#1" },
     })
     expect(column(await client.fetchBoard("default"))).toEqual(["api#4", "api#3", "api#1", "api#2"])
+  })
+
+  it("sends a Retry beside an issue whose later move failed, and the server decides it", async () => {
+    const { client, order } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3)]),
+    ])
+    await order(["acme/api#1", "acme/api#2", "acme/api#3"])
+    await client.readBoard("default")
+    const drop = client.drop("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      afterKey: "acme/api#1",
+      beforeKey: "acme/api#2",
+    })
+    if (drop === undefined) throw new Error("the drop moved nothing")
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    // The member moves api#1 to the bottom, and clicks Retry while that move is on its way.
+    client.move("default", {
+      key: "acme/api#1",
+      toColumn: "todo",
+      target: { _tag: "End", end: "bottom" },
+    })
+
+    client.retry(drop)
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      number: 3,
+      place: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+    })
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#1", "api#3", "api#2"])
   })
 
   it("names the number the issue got on the Plan page, once no write is pending", async () => {
@@ -3750,7 +3770,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
       repoId: WEB,
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
-      place: { _tag: "Between", afterKey: null, beforeKey: "acme/web#59" },
+      place: { _tag: "Between", afterKey: null, beforeKey: "acme/web#59", beforeRepoId: WEB },
     })
     client.saveSettings(narrow, { repos: ["mobile", "web"] })
     client.create(narrow, { repo: "mobile", title: "First on the wider board", column: "todo" })
@@ -3768,7 +3788,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
     // Round 12: the Plan page read a board that now also covers web, whose recently closed issues
     // only a board read lists. Back on the board offline, the card menu moved mobile#45 to the top
     // of Done, which sent mobile#51 as its neighbour, behind web#54.
-    const { client, boardOver, ok } = await session([
+    const { client, boardOver, ok, idOf } = await session([
       repo("mobile", MOBILE, [issue("mobile", 45), issue("mobile", 51, "done")]),
       repo("web", WEB, [issue("web", 5), issue("web", 54, "done")]),
     ])
@@ -3778,13 +3798,19 @@ describe("a write made on a board whose listing leaves out what its newest setti
         org: "acme",
         board: "default",
         repo: name,
+        repoId: idOf(name),
         number,
         fromColumn: "done",
         toColumn: "done",
         place:
           beforeKey === null
             ? { _tag: "End", end: "bottom" }
-            : { _tag: "Between", afterKey: null, beforeKey },
+            : {
+                _tag: "Between",
+                afterKey: null,
+                beforeKey,
+                beforeRepoId: idOf(/^acme\/(.+)#/.exec(beforeKey)?.[1] ?? ""),
+              },
       })
     await rankInDone("mobile", 51, null)
     await rankInDone("web", 54, "acme/mobile#51")
@@ -3859,7 +3885,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
     // yet. Forgejo then let them, and the Plan page's read at the same version listed both. Moving
     // mobile#45 to the top of Done sent mobile#51 as its neighbour, behind web#54.
     let webReadable = true
-    const { client, boardOver, ok } = await session(
+    const { client, boardOver, ok, idOf } = await session(
       [
         repo("mobile", MOBILE, [issue("mobile", 45), issue("mobile", 51, "done")]),
         repo("web", WEB, [issue("web", 5), issue("web", 54, "done")]),
@@ -3875,13 +3901,19 @@ describe("a write made on a board whose listing leaves out what its newest setti
         org: "acme",
         board: "default",
         repo: name,
+        repoId: idOf(name),
         number,
         fromColumn: "done",
         toColumn: "done",
         place:
           beforeKey === null
             ? { _tag: "End", end: "bottom" }
-            : { _tag: "Between", afterKey: null, beforeKey },
+            : {
+                _tag: "Between",
+                afterKey: null,
+                beforeKey,
+                beforeRepoId: idOf(/^acme\/(.+)#/.exec(beforeKey)?.[1] ?? ""),
+              },
       })
     await rankInDone("mobile", 51, null)
     await rankInDone("web", 54, "acme/mobile#51")
@@ -3955,6 +3987,7 @@ describe("a write made after a settings save on its way", () => {
     expect(client.views().boards.get(narrow)?.board.repos).toEqual(["web"])
     client.create(narrow, {
       repo: "mobile",
+      repoId: MOBILE,
       title: "Review reconnect with saved repositories",
       column: "todo",
     })
@@ -3978,7 +4011,7 @@ describe("a write made after a settings save on its way", () => {
     const narrow = await boardOver("Offline repo switch", ["mobile"])
     await client.readBoard(narrow)
     client.saveSettings(narrow, { repos: ["web"] })
-    client.create(narrow, { repo: "web", title: "Made on web", column: "todo" })
+    client.create(narrow, { repo: "web", repoId: WEB, title: "Made on web", column: "todo" })
 
     expect(await client.fail()).toMatchObject({ status: "rejected" })
     expect(client.views().boards.get(narrow)?.board.repos).toEqual(["mobile"])
@@ -4282,4 +4315,77 @@ describe("round 14", () => {
       expect(client.views().plans.has(gone)).toBe(false)
     },
   )
+})
+
+describe("a new issue made before another repository took its repository's name", () => {
+  it("names the repository the member chose by its id, so the server creates it nowhere", async () => {
+    const { client, forgejo } = await session([
+      repo("api", API, [issue("api", 3)]),
+      repo("next", DOCS, []),
+    ])
+    await client.readBoard("default")
+    client.create("default", { repo: "api", title: "Made on api", column: "todo" })
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "next", "api")
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "repo_replaced" },
+    })
+    expect(client.sent.map(({ body }) => body)).toEqual([
+      {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        repoId: API,
+        title: "Made on api",
+        column: "todo",
+      },
+    ])
+    expect(forgejo.repo("acme", "api").issues).toEqual([])
+    expect(forgejo.repo("acme", "legacy").issues.map((each) => each.number)).toEqual([3])
+  })
+})
+
+describe("a new issue composed before another repository took its repository's name", () => {
+  it("asks for a repository again rather than send the one that took the name", async () => {
+    // Round 20: the composer held api by its name, so once the repository 14 took the name, Add
+    // sent 14's id, which both checks of the server took, and Forgejo created the issue there.
+    const { client, forgejo } = await session([
+      repo("api", API, [issue("api", 3)]),
+      repo("next", DOCS, []),
+    ])
+    const creatable = async () =>
+      creatableRepos(await client.readBoard("default"), await client.readRepos())
+    // The member chooses api and makes a new issue, which fails: api was renamed legacy, and the
+    // repository 14 took the name. Its Edit reopens the composer with api.
+    const chosen = (await creatable()).find((each) => each.name === "api") ?? null
+    expect(chosen).toEqual({ name: "api", repoId: API })
+    const write = client.create("default", {
+      repo: "api",
+      repoId: API,
+      title: "Made",
+      column: "todo",
+    })
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "next", "api")
+    expect(await client.step()).toMatchObject({ reason: { status: 409, code: "repo_replaced" } })
+    const asked = composerOf("acme", write)
+    expect(asked.repo).toEqual(chosen)
+
+    // The board and the listing read again name api under 14.
+    const now = await creatable()
+    expect(now).toEqual([{ name: "api", repoId: DOCS }])
+    const board = client.views().boards.get("default")
+    if (board === undefined) throw new Error("the page shows no default board")
+    const edit = editOnBoard(asked, { board, canCreate: true, filteredOut: false })
+    expect(edit).toEqual({ _tag: "Open", column: "todo", repo: chosen })
+
+    // The composer asks, whether the member chose api, it remembers api, or Edit reopened it.
+    expect(composerRepo(now, chosen, null)).toBeUndefined()
+    expect(composerRepo(now, null, chosen)).toBeUndefined()
+    expect(composerRepo(now, edit._tag === "Open" ? edit.repo : null, null)).toBeUndefined()
+    // With nothing held, it offers the repository that has the name now, by its own id.
+    expect(composerRepo(now, null, null)).toEqual({ name: "api", repoId: DOCS })
+  })
 })

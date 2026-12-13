@@ -1,11 +1,16 @@
 import {
+  type AttentionItem,
   type AttentionKind,
   INSIGHT_GRAIN,
   type IncompleteListing,
   type InsightDays,
   type Insights,
+  type MilestoneInsight,
+  type RepoInsight,
 } from "../../shared/api.ts"
 import { formatCount, formatHours, formatPercent, formatSpan } from "../charts/scale.ts"
+import { numberIn } from "../dashboard-preview.ts"
+import { type ForgejoPage, forgejoPage } from "../issue/preview.ts"
 import { formatDate, GRAIN_WORDS, hourTitle, spansYears } from "./periods.ts"
 
 export const RANGE_LABELS: Record<InsightDays, { readonly short: string; readonly long: string }> =
@@ -65,13 +70,37 @@ export const incompleteNotice = (incomplete: ReadonlyArray<IncompleteListing>) =
     .map(({ repo, listing }) => `${LISTING_LABELS[listing]} of ${repo}`)
     .join(", ")}. Numbers that count them are too low.`
 
+/**
+ * The Forgejo page an attention item links, by the repository's name as the read that built its
+ * address answered it (`fullName`), which a transfer moves to another owner: an issue's or a pull
+ * request's, or a milestone's or a workflow run's, which names no number.
+ */
+export const attentionPage = (item: AttentionItem): ForgejoPage =>
+  forgejoPage(item.fullName, { repoId: item.repoId, number: numberIn(item.url), url: item.url })
+
+/** A repository's own Forgejo page, by its name as the read that built its address answered it. */
+export const repoPage = (repo: RepoInsight): ForgejoPage =>
+  forgejoPage(repo.fullName, { repoId: repo.repoId, number: null, url: repo.url })
+
+/**
+ * A milestone's Forgejo page, which names no number, by its repository's name as the read that
+ * built its address answered it.
+ */
+export const milestonePage = (milestone: MilestoneInsight): ForgejoPage =>
+  forgejoPage(milestone.fullName, { repoId: milestone.repoId, number: null, url: milestone.url })
+
 const signed = (value: number) => `${value > 0 ? "+" : ""}${formatCount(value)}`
 
 /**
  * A Markdown summary of the insights for pasting into a chat or a status report, headed with
- * the organization's display name.
+ * the organization's display name. An attention item links the address `linkOf` gives its page
+ * (`forgejoUrl`), and names only its title without one.
  */
-export const insightsSummary = (insights: Insights, orgName: string): string => {
+export const insightsSummary = (
+  insights: Insights,
+  orgName: string,
+  linkOf: (page: ForgejoPage) => string | null,
+): string => {
   const { tiles } = insights
   const range = RANGE_LABELS[insights.days].long
   const start = formatWindowStart(insights)
@@ -114,8 +143,10 @@ export const insightsSummary = (insights: Insights, orgName: string): string => 
   if (insights.attention.length > 0) {
     lines.push("", "## Needs attention", "")
     for (const item of insights.attention) {
+      const url = linkOf(attentionPage(item))
+      const title = url === null ? item.title : `[${item.title}](${url})`
       lines.push(
-        `- ${ATTENTION_LABELS[item.kind]} in ${item.repo}: [${item.title}](${item.url}), ${item.detail} (${item.ageDays}d)`,
+        `- ${ATTENTION_LABELS[item.kind]} in ${item.repo}: ${title}, ${item.detail} (${item.ageDays}d)`,
       )
     }
   }

@@ -35,6 +35,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { type BoardCard, sameIssue } from "../../shared/api.ts"
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.tsx"
 import { buttonClass, Segmented } from "../ui/primitives.tsx"
 import { type CardActions, NewIssueCard, OverlayCard, SortableCard } from "./BoardCardView.tsx"
@@ -53,9 +54,11 @@ import {
   type Announcement,
   type CardMove,
   cardLanding,
+  cardMountKey,
   cardName,
   columnCards,
   columnItems,
+  type DragPick,
   type DragPreview,
   type DropMove,
   dragLandings,
@@ -63,6 +66,7 @@ import {
   isNewIssue,
   type Landing,
   landingSlot,
+  pickCard,
   previewKeys,
   type ShownBoard,
   type ShownCard,
@@ -289,12 +293,20 @@ type BoardColumnsProps = {
   readonly onCompose: (column: string) => void
   readonly canCreate: boolean
   readonly actions: CardActions
+  /** Whether a card's Forgejo address opens its issue (`SortableCardProps.linked`). */
+  readonly linked: (card: ShownCard) => boolean
   readonly hrefBase: string
   /** Keys of cards whose move Forgejo has not confirmed yet. */
   readonly saving: ReadonlySet<string>
   /** The details panel covers the right of the board, so the board leaves room for it. */
   readonly panelOpen: boolean
-  readonly onMove: (move: CardMove) => void
+  /** A drop's move, and the card the drag picked up at its start, as the board showed it then. */
+  readonly onMove: (move: CardMove, picked: BoardCard | undefined) => void
+  /**
+   * A drop that moves nothing, with the card the drag picked up as the board showed it at the
+   * press, which may since be gone from the board or replaced under its key.
+   */
+  readonly onStayed: (picked: BoardCard) => void
   readonly onArrange: (key: string, overKey: string) => void
   readonly columnsLocked: boolean
   readonly onDragChange: (dragging: boolean) => void
@@ -314,10 +326,12 @@ export const BoardColumns = ({
   onCompose,
   canCreate,
   actions,
+  linked,
   hrefBase,
   saving,
   panelOpen,
   onMove,
+  onStayed,
   onArrange,
   columnsLocked,
   onDragChange,
@@ -340,12 +354,20 @@ export const BoardColumns = ({
     [board.columns],
   )
   const [activeId, setActiveId] = useState<string | null>(null)
+  // The card the drag picked up, as the board showed it at the press, which the drag shows and names
+  // though a read since put another repository's issue under its key. It stays after the drop, for
+  // the drop's animation and focus.
+  const [activeCard, setActiveCard] = useState<BoardCard | undefined>(undefined)
   const [overColumn, setOverColumn] = useState<string | null>(null)
   // The dragged card shows in the column it is over, so that column opens a gap where it lands.
   const [preview, setPreview] = useState<DragPreview | null>(null)
   const showRepo = board.board.repos.length > 1
 
   const cardsByKey = new Map(board.cards.map((card) => [card.key, card] as const))
+  const picked = useRef<DragPick | null>(null)
+  const pickUp = (key: string) => {
+    picked.current = pickCard(picked.current, key, board.cards)
+  }
   const shownKeys = (column: string) =>
     columnCards(board.cards, column)
       .filter(visible)
@@ -360,8 +382,18 @@ export const BoardColumns = ({
     if (preview !== null && id === preview.key) return preview.column
     return cardsByKey.get(id)?.column
   }
+  // The pick at the press, which a drag's first announcement reads before the drag shows.
+  const shownAs = (key: string) =>
+    (picked.current?.key === key ? picked.current.card : undefined) ??
+    (activeId === key ? activeCard : undefined) ??
+    cardsByKey.get(key)
+  // A read put another repository's issue under the picked card's key: dnd-kit would animate the
+  // drop onto that issue's card and focus it, so neither happens.
+  const underPick = activeCard === undefined ? undefined : cardsByKey.get(activeCard.key)
+  const pickReplaced =
+    activeCard !== undefined && underPick !== undefined && !sameIssue(underPick, activeCard)
   const describe = (id: string | number) => {
-    const card = cardsByKey.get(String(id))
+    const card = shownAs(String(id))
     return card === undefined ? "the card" : `${card.repo}#${card.number} ${card.title}`
   }
   const reference = (key: string) => {
@@ -504,6 +536,7 @@ export const BoardColumns = ({
 
   const reportDrag = useDragReport(onDragChange)
   const finish = () => {
+    picked.current = null
     setActiveId(null)
     setOverColumn(null)
     setPreview(null)
@@ -529,12 +562,15 @@ export const BoardColumns = ({
   }
 
   const cardDropped = ({ active, over }: DragEndEvent) => {
-    const key = String(active.id)
     const landing = landingOver(active, over)
+    const pickedCard = picked.current?.card
     finish()
-    if (landing?.move == null) return
+    if (landing?.move == null) {
+      if (pickedCard !== undefined) onStayed(pickedCard)
+      return
+    }
     const toColumn = landing.move.toColumn
-    onMove(landing.move)
+    onMove(landing.move, pickedCard)
     requestAnimationFrame(() => {
       if (collapsed.has(toColumn)) {
         // The card is hidden in the collapsed column, so the keyboard lands on its rail.
@@ -542,10 +578,11 @@ export const BoardColumns = ({
         document
           .querySelector<HTMLElement>(`button[aria-label="Expand ${CSS.escape(title)}"]`)
           ?.focus()
-      } else {
-        // A card dropped into a long column stays in sight.
+      } else if (pickedCard !== undefined) {
+        // A card dropped into a long column stays in sight, never another repository's under its
+        // key.
         document
-          .querySelector(`[data-card-key="${CSS.escape(key)}"]`)
+          .querySelector(`[data-card-mount="${CSS.escape(cardMountKey(pickedCard))}"]`)
           ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" })
       }
     })
@@ -601,7 +638,7 @@ export const BoardColumns = ({
       over: cardDraggedOver,
       drop: cardDropped,
       overlay: (id) => {
-        const card = cardsByKey.get(id)
+        const card = shownAs(id)
         return card === undefined ? null : <OverlayCard card={card} showRepo={showRepo} />
       },
     },
@@ -724,11 +761,26 @@ export const BoardColumns = ({
     <DndContext
       sensors={sensors}
       collisionDetection={(args) => behaviourOf(args.active.id).collision(args)}
-      accessibility={{ announcements, screenReaderInstructions }}
+      accessibility={{ announcements, screenReaderInstructions, restoreFocus: !pickReplaced }}
       // Near an edge the board scrolls gently, so a held card does not race past columns.
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
-      onDragStart={({ active }) => {
+      // A pointer drag waits to move a few pixels or for a long press; the card is picked up at the
+      // press, and a press that never starts a drag lets it go.
+      onDragPending={({ id, offset }) => {
+        // A press starts a pick of its own: one whose release went unseen, as when its card
+        // unmounted, never carries into it.
+        if (offset === undefined) picked.current = null
+        pickUp(String(id))
+      }}
+      onDragAbort={() => {
+        picked.current = null
+      }}
+      onDragStart={({ active, activatorEvent }) => {
+        // A keyboard pick-up has no press before it.
+        if (activatorEvent instanceof KeyboardEvent) picked.current = null
+        pickUp(String(active.id))
         setActiveId(String(active.id))
+        setActiveCard(picked.current?.card)
         reportDrag(true)
       }}
       onDragOver={(event) => behaviourOf(event.active.id).over(event)}
@@ -855,7 +907,7 @@ export const BoardColumns = ({
                         <NewIssueCard key={card.key} card={card} showRepo={showRepo} />
                       ) : (
                         <SortableCard
-                          key={card.key}
+                          key={cardMountKey(card)}
                           tabbable={card.key === cards.find((each) => !isNewIssue(each.key))?.key}
                           card={card}
                           columns={board.columns}
@@ -865,7 +917,8 @@ export const BoardColumns = ({
                           selected={selectedKey === card.key}
                           actions={actions}
                           hrefBase={hrefBase}
-                          saving={saving.has(card.key)}
+                          saving={saving.has(cardMountKey(card))}
+                          linked={linked(card)}
                         />
                       )
                     })}
@@ -899,7 +952,11 @@ export const BoardColumns = ({
             )}
         </div>
       </div>
-      <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }}>
+      <DragOverlay
+        dropAnimation={
+          pickReplaced ? null : { duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }
+        }
+      >
         {activeId === null ? null : behaviourOf(activeId).overlay(activeId)}
       </DragOverlay>
     </DndContext>

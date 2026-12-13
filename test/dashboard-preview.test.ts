@@ -1,13 +1,24 @@
 import { describe, expect, it } from "vitest"
 import {
   findPreview,
+  homeSections,
   type ItemSection,
   itemRef,
+  listedRepoIds,
   notificationRef,
   notificationState,
+  type Preview,
   withoutNotification,
 } from "../src/client/dashboard-preview.ts"
+import { panelMountKey } from "../src/client/issue/panel-issue.ts"
+import {
+  type HeldPreview,
+  issueNameTaken,
+  nameTaken,
+  previewNow,
+} from "../src/client/issue/preview.ts"
 import type { Dashboard, DashboardItem, NotificationItem, Section } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 
 const item = (
   repo: string,
@@ -16,6 +27,7 @@ const item = (
 ): DashboardItem => ({
   kind: "issue",
   repo,
+  repoId: testRepoId(repo),
   number,
   title: `Issue ${number}`,
   url: `https://forgejo.example/${repo}/issues/${number}`,
@@ -33,7 +45,15 @@ const notification = (
   repo: string,
   url: string,
   title = `Notification ${id}`,
-): NotificationItem => ({ id, title, subjectType, repo, url, updatedAt: "2026-11-07T08:00:00Z" })
+): NotificationItem => ({
+  id,
+  title,
+  subjectType,
+  repo,
+  repoId: testRepoId(repo),
+  url,
+  updatedAt: "2026-11-07T08:00:00Z",
+})
 
 const loaded = <A>(items: ReadonlyArray<A>): Section<A> => ({
   _tag: "Loaded",
@@ -63,9 +83,14 @@ describe("notificationRef", () => {
   it.each([
     ["Issue", "https://forgejo.example/acme/web/issues/12", "acme/web#12"],
     ["Pull", "https://forgejo.example/acme/web/pulls/3#issuecomment-9", "acme/web#3"],
-  ])("names the issue or pull request of a %s notification", (subjectType, url, ref) => {
-    expect(notificationRef(notification(1, subjectType, "acme/web", url))).toBe(ref)
-  })
+    ["Issue", "https://forgejo.example/issues/41/acme/web/issues/9#issuecomment-2", "acme/web#9"],
+    ["Issue", "https://forgejo.example/acme/web/issues/9?page=41", "acme/web#9"],
+  ])(
+    "names the issue or pull request of a %s notification, as %s ends",
+    (subjectType, url, ref) => {
+      expect(notificationRef(notification(1, subjectType, "acme/web", url))).toBe(ref)
+    },
+  )
 
   it.each([
     ["a commit", "Commit", "https://forgejo.example/acme/web/issues/12"],
@@ -88,6 +113,7 @@ describe("findPreview", () => {
         key: "acme/web#8",
         owner: "acme",
         repo: "web",
+        repoId: found.repoId,
         number: 8,
         kind: "issue",
         title: "Document the release process",
@@ -123,6 +149,265 @@ describe("findPreview", () => {
     expect(findPreview(data, "acme/web#7")?.issue.title).toBe("Earlier")
   })
 
+  it("tells an item listed higher apart from another repository's issue under its name", () => {
+    // The assigned section was read before another repository took web's name, the mentions after.
+    const first = item("acme/web", 9)
+    const replacement = item("acme/web", 9, { repoId: testRepoId("acme/web") + 1, title: "New" })
+    const mentionedAgain = item("acme/api", 4)
+    const data = dashboard({
+      assigned: loaded([first, item("acme/api", 4)]),
+      mentioned: loaded([replacement, mentionedAgain]),
+    })
+
+    const home = homeSections(data)
+
+    expect(home(first)).toBe("assigned")
+    expect(home(replacement)).toBe("mentioned")
+    expect(home(mentionedAgain)).toBe("assigned")
+  })
+
+  it("previews the issue of the row's repository when sections list another under its name", () => {
+    // The assigned section was read after another repository took web's name, the notifications
+    // before.
+    const replacement = item("acme/web", 9, { repoId: testRepoId("acme/web") + 1, title: "New" })
+    const first = notification(56, "Issue", "acme/web", "https://forgejo.example/acme/web/issues/9")
+    const data = dashboard({ assigned: loaded([replacement]), notifications: loaded([first]) })
+
+    const fromNotification = findPreview(data, "acme/web#9", first.repoId)
+    expect(fromNotification?.item).toBeNull()
+    expect(fromNotification?.notification).toBe(first)
+    expect(fromNotification?.issue.repoId).toBe(first.repoId)
+    const fromItem = findPreview(data, "acme/web#9", replacement.repoId)
+    expect(fromItem?.item).toBe(replacement)
+    expect(fromItem?.notification).toBeNull()
+    // A preview no row opened, as from a link, attaches no notification of another repository.
+    expect(findPreview(data, "acme/web#9")?.notification).toBeNull()
+  })
+
+  it("keeps one panel for an issue across its repository's rename, and mounts a replacement's afresh", () => {
+    // A refresh after web was renamed site lists the issue the member opened as site#9.
+    const before = item("acme/web", 9)
+    const after = { ...item("acme/site", 9), repoId: before.repoId }
+    const replacement = item("acme/web", 9, { repoId: before.repoId + 1, title: "New" })
+    const opened = findPreview(dashboard({ assigned: loaded([before]) }), "acme/web#9")
+    const refreshed = findPreview(
+      dashboard({ assigned: loaded([after]) }),
+      "acme/web#9",
+      before.repoId,
+    )
+    const taken = findPreview(dashboard({ assigned: loaded([replacement]) }), "acme/web#9")
+    if (opened === undefined || refreshed === undefined || taken === undefined) {
+      throw new Error("no preview")
+    }
+
+    expect(refreshed.issue.key).toBe("acme/site#9")
+    expect(panelMountKey(refreshed.issue)).toBe(panelMountKey(opened.issue))
+    expect(panelMountKey(taken.issue)).not.toBe(panelMountKey(opened.issue))
+  })
+
+  it("previews, from a link, the issue the page lists first under its name, in page order", () => {
+    // The notifications were read before another repository took web's name, the mentions after;
+    // Unread notifications come before Mentions on the page, and Assigned before both.
+    const first = notification(56, "Issue", "acme/web", "https://forgejo.example/acme/web/issues/9")
+    const replacement = item("acme/web", 9, { repoId: testRepoId("acme/web") + 1, title: "New" })
+    const data = dashboard({ notifications: loaded([first]), mentioned: loaded([replacement]) })
+
+    const fromLink = findPreview(data, "acme/web#9")
+    expect(fromLink?.issue.repoId).toBe(first.repoId)
+    expect(fromLink?.notification).toBe(first)
+    expect(fromLink?.item).toBeNull()
+    const assigned = { ...replacement, title: "Assigned" }
+    expect(findPreview({ ...data, assigned: loaded([assigned]) }, "acme/web#9")?.issue.repoId).toBe(
+      replacement.repoId,
+    )
+  })
+
+  it("attaches the item and notification of the issue a section lists under its repository's other name", () => {
+    // The assigned section was read before web was renamed site, the notifications after.
+    const before = item("acme/web", 9)
+    const after = {
+      ...notification(56, "Issue", "acme/site", "https://forgejo.example/acme/site/issues/9"),
+      repoId: before.repoId,
+    }
+    const data = dashboard({ assigned: loaded([before]), notifications: loaded([after]) })
+
+    const fromItem = findPreview(data, "acme/web#9", before.repoId)
+    expect(fromItem?.item).toBe(before)
+    expect(fromItem?.notification).toBe(after)
+    const fromNotification = findPreview(data, "acme/site#9", before.repoId)
+    expect(fromNotification?.issue).toMatchObject({ key: "acme/site#9", repoId: before.repoId })
+    expect(fromNotification?.item).toBe(before)
+    expect(fromNotification?.notification).toBe(after)
+  })
+
+  it("finds the issue the row opened under its repository's new name once a refresh lists it so", () => {
+    // The member opened web#9; a refresh after web was renamed site lists it as site#9 only.
+    const opened = item("acme/web", 9)
+    const renamed = { ...item("acme/site", 9), repoId: opened.repoId }
+    const unread = {
+      ...notification(57, "Issue", "acme/site", "https://forgejo.example/acme/site/issues/9"),
+      repoId: opened.repoId,
+    }
+
+    const fromItem = findPreview(
+      dashboard({ assigned: loaded([renamed]), notifications: loaded([unread]) }),
+      "acme/web#9",
+      opened.repoId,
+    )
+    expect(fromItem?.issue).toMatchObject({ key: "acme/site#9", repoId: opened.repoId })
+    expect(fromItem?.item).toBe(renamed)
+    expect(fromItem?.notification).toBe(unread)
+    const fromNotification = findPreview(
+      dashboard({ notifications: loaded([unread]) }),
+      "acme/web#9",
+      opened.repoId,
+    )
+    expect(fromNotification?.notification).toBe(unread)
+    // Another repository's #9, and a preview no row opened, find nothing under another name.
+    expect(
+      findPreview(dashboard({ notifications: loaded([unread]) }), "acme/web#9"),
+    ).toBeUndefined()
+    expect(
+      findPreview(dashboard({ notifications: loaded([unread]) }), "acme/web#9", opened.repoId + 1),
+    ).toBeUndefined()
+  })
+
+  describe("as the page shows it over successive reads", () => {
+    /**
+     * The preview of `ref` the page shows for each read, and whether another repository took its
+     * issue's name, as `useIssuePreview` tells them.
+     */
+    const previewsOver = (
+      ref: string,
+      entry: number | undefined,
+      reads: ReadonlyArray<Dashboard>,
+    ) => {
+      let held: HeldPreview<Preview> | null = null
+      return reads.map((data) => {
+        const now = previewNow(entry, held, ref, (wanted, repoId) =>
+          findPreview(data, wanted, repoId),
+        )
+        held = now.held
+        const taken =
+          now.shown !== undefined &&
+          issueNameTaken(
+            now.shown.issue,
+            nameTaken((wanted) => listedRepoIds(data, wanted)),
+          )
+        return { ...now, nameTaken: taken }
+      })
+    }
+    const shownOver = (ref: string, entry: number | undefined, reads: ReadonlyArray<Dashboard>) =>
+      previewsOver(ref, entry, reads).map(
+        (now) => now.shown && [now.shown.issue.key, now.shown.issue.repoId],
+      )
+    const web = item("acme/web", 9)
+    const renamed = { ...item("acme/site", 9), repoId: web.repoId }
+    const replacement = { ...item("acme/web", 9, { title: "New" }), repoId: web.repoId + 1 }
+
+    it("keeps a shared link's issue once its repository is renamed and another takes the name", () => {
+      expect(
+        shownOver("acme/web#9", undefined, [
+          dashboard({ assigned: loaded([web]) }),
+          dashboard({ assigned: loaded([renamed]) }),
+          dashboard({ assigned: loaded([renamed, replacement]) }),
+          dashboard({ assigned: loaded([replacement]) }),
+        ]),
+      ).toEqual([
+        ["acme/web#9", web.repoId],
+        ["acme/site#9", web.repoId],
+        ["acme/site#9", web.repoId],
+        ["acme/site#9", web.repoId],
+      ])
+    })
+
+    it("keeps showing a row's issue under its new name once a read no longer lists it", () => {
+      expect(
+        shownOver("acme/web#9", web.repoId, [
+          dashboard({ assigned: loaded([web]) }),
+          dashboard({ assigned: loaded([renamed]) }),
+          dashboard({ assigned: loaded([]) }),
+        ]),
+      ).toEqual([
+        ["acme/web#9", web.repoId],
+        ["acme/site#9", web.repoId],
+        ["acme/site#9", web.repoId],
+      ])
+    })
+
+    it("says another repository took the name of an issue it keeps, whose link opens that one", () => {
+      const previews = previewsOver("acme/web#9", undefined, [
+        dashboard({ assigned: loaded([web]) }),
+        dashboard({ assigned: loaded([replacement]) }),
+      ])
+
+      expect(
+        previews.map((now) => now.shown && [now.shown.issue.key, now.shown.issue.repoId]),
+      ).toEqual([
+        ["acme/web#9", web.repoId],
+        ["acme/web#9", web.repoId],
+      ])
+      expect(previews.map((now) => now.nameTaken)).toEqual([false, true])
+    })
+
+    it("says another repository took the name once the page lists any issue of it under the name", () => {
+      const other = { ...item("acme/web", 10), repoId: replacement.repoId }
+
+      const previews = previewsOver("acme/web#9", web.repoId, [
+        dashboard({ assigned: loaded([web]) }),
+        dashboard({ assigned: loaded([other]) }),
+      ])
+
+      expect(previews.map((now) => now.shown?.issue.repoId)).toEqual([web.repoId, web.repoId])
+      expect(previews.map((now) => now.nameTaken)).toEqual([false, true])
+    })
+
+    it("says another repository took the name of a pull request's repository that it lists", () => {
+      // The preview is of web#9; a pull request of api references it, and api's name changed hands.
+      const api = item("acme/api", 3, { kind: "pull" })
+      const taker = { ...item("acme/api", 4), repoId: api.repoId + 1 }
+      const taken = nameTaken((repo) =>
+        listedRepoIds(dashboard({ assigned: loaded([web, taker]) }), repo),
+      )
+
+      expect(taken("acme/api", api.repoId)).toBe(true)
+      expect(taken("ACME/API", taker.repoId)).toBe(false)
+      expect(taken("acme/web", web.repoId)).toBe(false)
+      expect(taken("acme/docs", 77)).toBe(false)
+    })
+
+    it("says nothing was taken of an issue it keeps under its own name or finds under a new one", () => {
+      expect(
+        previewsOver("acme/web#9", web.repoId, [
+          dashboard({ assigned: loaded([web]) }),
+          dashboard({ assigned: loaded([]) }),
+          dashboard({ assigned: loaded([renamed, replacement]) }),
+          dashboard({ assigned: loaded([replacement]) }),
+        ]).map((now) => now.nameTaken),
+      ).toEqual([false, false, false, false])
+    })
+
+    const original = notification(
+      7,
+      "Issue",
+      "acme/web",
+      "https://forgejo.example/acme/web/issues/9",
+    )
+    const replaced = { ...original, id: 8, repoId: replacement.repoId }
+
+    it.each([
+      ["a section lists the other and the notifications the issue", [replacement], [original]],
+      ["the notifications list the other and a section the issue", [web], [replaced]],
+    ])("says another repository took the name of an issue it finds while %s", (_, items, notes) => {
+      const [preview] = previewsOver("acme/web#9", web.repoId, [
+        dashboard({ assigned: loaded(items), notifications: loaded(notes) }),
+      ])
+
+      expect(preview?.shown?.issue.repoId).toBe(web.repoId)
+      expect(preview?.nameTaken).toBe(true)
+    })
+  })
+
   it("attaches the unread notification about the same issue", () => {
     const pull = item("acme/api", 42, { kind: "pull" })
     const other = notification(54, "Pull", "acme/api", "https://forgejo.example/acme/api/pulls/41")
@@ -150,6 +435,7 @@ describe("findPreview", () => {
         key: "acme/web#9",
         owner: "acme",
         repo: "web",
+        repoId: alone.repoId,
         number: 9,
         kind,
         title: "Translate the sign-in page",

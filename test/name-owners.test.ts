@@ -1,0 +1,235 @@
+import { Schema } from "effect"
+import { beforeEach, describe, expect, it } from "vitest"
+import { storeBoardCard } from "../src/client/board/board-sync.ts"
+import { ownerIds } from "../src/client/board/projection.ts"
+import { nameTaken } from "../src/client/issue/preview.ts"
+import { planLists, sprintIssues } from "../src/client/plan/plan-view.ts"
+import { CardUpdateResult, type SavedBoardResult, type Sprint } from "../src/shared/api.ts"
+import { createFakeClock } from "./fake-clock.ts"
+import { createFakeForgejo } from "./fake-forgejo.ts"
+import { acme, boardIssue, boardRepo, inProgress } from "./fixtures.ts"
+import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
+import { orgClient } from "./org-client.ts"
+import { clearPlanTables, stay } from "./plan-session.ts"
+
+// Which repository the pages take a name for once another repository takes the name of one
+// renamed away, whatever issues and columns each read lists.
+
+beforeEach(clearPlanTables)
+
+/** The Forgejo ids of acme/api, and of acme/service, which takes api's name. */
+const API = 11
+const SERVICE = 12
+
+const EMPTY = { items: [], sprints: [], unlisted: {} }
+
+type FakeForgejo = ReturnType<typeof createFakeForgejo>
+
+/**
+ * A member of acme with the repositories api, holding `apiIssues`, and service, holding
+ * `serviceIssues`, with Forgejo answering `intercept` first.
+ */
+const setUp = async (setting: {
+  readonly apiIssues: ReturnType<typeof boardIssue>[]
+  readonly serviceIssues: ReturnType<typeof boardIssue>[]
+  readonly intercept?: (forgejo: FakeForgejo, method: string, path: string) => void
+}) => {
+  const forgejo: FakeForgejo = createFakeForgejo({
+    orgs: [
+      acme([
+        boardRepo("api", { id: API, issues: setting.apiIssues }),
+        boardRepo("service", { id: SERVICE, issues: setting.serviceIssues }),
+      ]),
+    ],
+    intercept: (method, path) => {
+      setting.intercept?.(forgejo, method, path)
+      return undefined
+    },
+  })
+  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+  const cookie = await signIn(call, forgejo)
+  const ok = async <A>(path: string, body: unknown) => {
+    const response = await postJson(call, cookie, path, body)
+    expect(response.status).toBe(200)
+    return (await response.json()) as A
+  }
+  const defaultRepos = defaultBoardRepos(call, "acme")
+  /** A board named `name` that reads `repos` and hides `hidden`. */
+  const board = async (name: string, repos: ReadonlyArray<string>, hidden: Array<string> = []) => {
+    const { board: created } = await ok<SavedBoardResult>("/api/boards", {
+      org: "acme",
+      name,
+      repos,
+    })
+    if (hidden.length === 0) return created.id
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: created.id,
+      version: created.version,
+      name,
+      repos,
+      columns: [],
+      hidden,
+      dropUnreadable: false,
+    })
+    return created.id
+  }
+  const sprint = async (name: string) =>
+    (
+      await ok<{ sprint: Sprint }>("/api/sprints", {
+        org: "acme",
+        board: "default",
+        name,
+        startsOn: "2026-12-01",
+        endsOn: "2026-12-14",
+      })
+    ).sprint
+  const place = (repo: string, repoId: number, number: number, toSprint: number) =>
+    ok("/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo,
+      number,
+      repoId,
+      from: [stay(null, 0)],
+      toSprint,
+      place: { _tag: "End", end: "bottom" },
+    })
+  /** Assigns or unassigns the member to the issue `repo#number` of the repository `repoId`. */
+  const assign = async (repo: string, repoId: number, number: number, assigned: boolean) => {
+    const answer = await ok("/api/board/assignees", {
+      org: "acme",
+      repo,
+      repoId,
+      number,
+      login: "ada",
+      assigned,
+    })
+    return Schema.decodeUnknownSync(CardUpdateResult)(answer).card
+  }
+  const client = orgClient(call, cookie)
+  /** How many issues the default board's plan shows in `id`, listed or not; null when unknown. */
+  const counted = (id: number) =>
+    sprintIssues(planLists(client.views().plans.get("default") ?? EMPTY), id)
+  return { forgejo, cookie, client, defaultRepos, board, sprint, place, assign, counted }
+}
+
+/** The keys and repository ids of `cards` of issue `number`. */
+const issuesNumbered = (
+  number: number,
+  cards: ReadonlyArray<{ key: string; number: number; repoId: number | null }> | undefined,
+) => cards?.filter((card) => card.number === number).map((card) => [card.key, card.repoId])
+
+describe("a name another repository took, by a read that lists none of the issues an older one does", () => {
+  it("shows the older read's issue nowhere, and links no held card of it to Forgejo", async () => {
+    const { forgejo, client, board } = await setUp({
+      apiIssues: [boardIssue("api", 7)],
+      serviceIssues: [
+        boardIssue("service", 7, { id: 2007 }),
+        boardIssue("service", 8, { id: 2008, labels: [inProgress] }),
+      ],
+    })
+    // Todo shows api's Todo and hides In Progress; Doing the other way round.
+    const todo = await board("Todo", ["api"], ["Status/In Progress"])
+    const doing = await board("Doing", ["api"], ["todo"])
+    await client.readBoard(todo)
+    const held = client.views().boards.get(todo)
+    expect(issuesNumbered(7, held?.cards)).toEqual([["acme/api#7", API]])
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "service", "api")
+
+    await client.readBoard(doing)
+
+    const views = client.views()
+    expect(issuesNumbered(8, views.boards.get(doing)?.cards)).toEqual([["acme/api#8", SERVICE]])
+    // Doing's read reads api as service, which has a #7 of its own in a column Doing hides.
+    expect(issuesNumbered(7, views.boards.get(todo)?.cards)).toEqual([])
+    // A board held still while the member uses it keeps showing api's card, whose address by the
+    // name now opens service's #7.
+    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    expect(taken("acme/api", API)).toBe(true)
+    expect(taken("acme/api", SERVICE)).toBe(false)
+  })
+})
+
+describe("a plan whose sprint issue's repository gave its name to another", () => {
+  it("still counts the issue once a board read lists only another number under the name", async () => {
+    const { forgejo, cookie, client, defaultRepos, sprint, place, counted } = await setUp({
+      apiIssues: [boardIssue("api", 7)],
+      serviceIssues: [],
+    })
+    await defaultRepos(cookie, ["api"])
+    const planned = await sprint("Sprint 1")
+    await place("api", API, 7, planned.id)
+    const read = await client.readPlan("default")
+    expect(read.unlisted[planned.id]).toBe(0)
+    expect(counted(planned.id)).toBe(1)
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "service", "api")
+    forgejo.repo("acme", "api").issues.push(
+      boardIssue("api", 8, {
+        id: 2008,
+        repository: { id: SERVICE, name: "api", owner: "acme", full_name: "acme/api" },
+      }),
+    )
+
+    await client.readBoard("default")
+
+    const items = client.views().plans.get("default")?.items
+    expect(items?.map((item) => [item.key, item.repoId])).toEqual([["acme/api#8", SERVICE]])
+    // api's #7 stays in the sprint under legacy, a name the board does not read.
+    expect(counted(planned.id)).toBe(1)
+    await client.readPlan("default")
+    expect(counted(planned.id)).toBe(1)
+  })
+})
+
+describe("a plan that counted a repository's sprint issue without naming it", () => {
+  it("cannot count the sprint while an answer took that issue off it under another name", async () => {
+    let renaming = false
+    const setting = await setUp({
+      apiIssues: [boardIssue("api", 1)],
+      serviceIssues: [boardIssue("service", 5)],
+      intercept: (forgejo, method, path) => {
+        if (renaming && `${method} ${path}` === "PATCH /api/v1/repos/acme/api/issues/5") {
+          renaming = false
+          forgejo.renameRepo("acme", "api", "web")
+        }
+      },
+    })
+    const { forgejo, cookie, client, defaultRepos, board, sprint, place, assign, counted } = setting
+    await defaultRepos(cookie, ["api", "service"])
+    const other = await board("Other", ["api"])
+    const planned = await sprint("Sprint 1")
+    await place("service", SERVICE, 5, planned.id)
+    // The default board stops reading service, whose issue stays in the sprint.
+    await defaultRepos(cookie, ["api"])
+    const read = await client.readPlan("default")
+    expect(read.unlisted[planned.id]).toBe(1)
+    expect(counted(planned.id)).toBe(1)
+    // api takes another name and service takes api's, which Other reads.
+    forgejo.renameRepo("acme", "api", "core")
+    forgejo.renameRepo("acme", "service", "api")
+    await client.readBoard(other)
+    // An edit's answer goes on the default plan's read, which reads api by name.
+    storeBoardCard(client.queryClient, "acme", await assign("api", SERVICE, 5, true))
+    expect(issuesNumbered(5, client.views().plans.get("default")?.items)).toEqual([
+      ["acme/api#5", SERVICE],
+    ])
+    expect(counted(planned.id)).toBeNull()
+    // service takes the name web as the next edit writes, and its answer takes the issue off the
+    // default plan's read, which no read since has replaced.
+    renaming = true
+    const card = await assign("api", SERVICE, 5, false)
+    expect(renaming).toBe(false)
+    expect(card).toMatchObject({ key: "acme/web#5", repoId: SERVICE })
+
+    storeBoardCard(client.queryClient, "acme", card)
+
+    expect(issuesNumbered(5, client.views().plans.get("default")?.items)).toEqual([])
+    // The read counted the issue among those it leaves out, without naming it.
+    expect(counted(planned.id)).toBeNull()
+    await client.readPlan("default")
+    expect(counted(planned.id)).toBe(1)
+  })
+})

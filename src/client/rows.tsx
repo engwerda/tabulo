@@ -81,10 +81,13 @@ const Labels = ({ labels }: { labels: DashboardItem["labels"] }) => {
  */
 export const ItemRow = ({
   item,
+  url,
   alsoIn,
   onPreview,
 }: {
   item: DashboardItem
+  /** Its Forgejo address (`forgejoUrl`); null when it has none. */
+  url: string | null
   alsoIn?: string | undefined
   onPreview: OpenPreview
 }) => (
@@ -92,8 +95,8 @@ export const ItemRow = ({
     <span className={glyphClass}>{item.kind === "pull" ? <PullIcon /> : <IssueOpenIcon />}</span>
     <div className="min-w-0 flex-1">
       <a
-        {...previewLink(itemRef(item), onPreview)}
-        href={item.url}
+        {...previewLink(itemRef(item), onPreview, item.repoId)}
+        href={url ?? ""}
         target="_blank"
         rel="noreferrer"
         className={`block ${titleClass} ${stretchedLink}`}
@@ -120,12 +123,18 @@ export const ItemRow = ({
   </div>
 )
 
-/** A notification about an issue or pull request opens the preview; others open Forgejo. */
+/**
+ * A notification about an issue or pull request opens the preview; others open Forgejo, and one
+ * without a Forgejo address links nothing.
+ */
 export const NotificationRow = ({
   notification,
+  url,
   onPreview,
 }: {
   notification: NotificationItem
+  /** Its Forgejo address (`forgejoUrl`); null when it has none. */
+  url: string | null
   onPreview: OpenPreview
 }) => {
   const number = numberIn(notification.url)
@@ -134,12 +143,12 @@ export const NotificationRow = ({
     <div className={rowClass}>
       <span className={glyphClass}>{SUBJECT_ICONS[notification.subjectType] ?? <BellIcon />}</span>
       <div className="min-w-0 flex-1">
-        {notification.url === "" ? (
+        {url === "" || (url === null && ref === null) ? (
           <p className={titleClass}>{notification.title}</p>
         ) : (
           <a
-            {...previewLink(ref, onPreview)}
-            href={notification.url}
+            {...previewLink(ref, onPreview, notification.repoId)}
+            href={url ?? ""}
             target="_blank"
             rel="noreferrer"
             className={`block ${titleClass} ${stretchedLink}`}

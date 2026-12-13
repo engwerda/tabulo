@@ -13,17 +13,19 @@ import {
   type BoardLayout,
   cardKey,
   DONE,
+  findBoard,
   labelIdentifier,
+  type Neighbour,
   type OpenedBoard,
-  openBoard,
   parseName,
-  parsePlace,
+  parseNeighbours,
   planIssueOf,
   readBoardCards,
   readBoardRecord,
   readShownIssue,
   type ShownIssue,
   shownSince,
+  toAnsweredCard,
   toBoardCard,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
@@ -38,8 +40,10 @@ import {
   type ForgejoError,
   ForgejoForbidden,
   ForgejoMovePartlyApplied,
+  IssueReplaced,
   OffBoard,
   PlanChanged,
+  RepoReplaced,
 } from "./errors.ts"
 import { type AccessToken, ForgejoClient, type RepoRef } from "./forgejo/client.ts"
 import type { ForgejoLabel, ForgejoRepoIssue } from "./forgejo/schemas.ts"
@@ -65,13 +69,14 @@ const toSprintId = Schema.decodeUnknownSync(SprintIdNumber)
 /**
  * The board a write names, opened as `openBoard` opens every view of it. An unknown board answers
  * BoardNotFound, and a viewer who is not a member of the organization BoardWriteForbidden with
- * `message`.
+ * `message`. The answer is the board laid out, which fails as the organization's labels failed: a
+ * write that names an issue's repository by id yields it only once it decided by that identity.
  */
 export const openBoardToWrite = (token: AccessToken, org: string, id: string, message: string) =>
   Effect.gen(function* () {
-    const opened = yield* openBoard(token, { org, board: parseBoardId(id) })
-    if (!opened.viewerCanArrange) return yield* new BoardWriteForbidden({ message })
-    return opened
+    const found = yield* findBoard(token, { org, board: parseBoardId(id) })
+    if (!found.viewerCanArrange) return yield* new BoardWriteForbidden({ message })
+    return found.laidOut
   })
 
 /**
@@ -228,39 +233,108 @@ const rankedIn = (
 /** One Forgejo write of a move, given the issue as the previous write left it. */
 type IssueWrite = (
   issue: ForgejoRepoIssue,
-) => Effect.Effect<ForgejoRepoIssue, ForgejoError | ForgejoMovePartlyApplied, ForgejoClient>
+) => Effect.Effect<
+  ForgejoRepoIssue,
+  ForgejoError | ForgejoMovePartlyApplied | IssueReplaced | OffBoard,
+  ForgejoClient
+>
+
+/** Why a step of a move failed, for the notice of a move left half done. */
+const describeStepError = (error: ForgejoError | IssueReplaced | OffBoard) =>
+  error._tag === "IssueReplaced"
+    ? "another repository took its repository's name meanwhile"
+    : error._tag === "OffBoard"
+      ? "its repository was renamed meanwhile"
+      : describeForgejoError(error)
 
 /**
  * A step that runs after a write Forgejo already applied: its failure leaves the move half done.
  */
-const afterApplied = <A, R>(step: Effect.Effect<A, ForgejoError, R>) =>
+const afterApplied = <A, R>(step: Effect.Effect<A, ForgejoError | IssueReplaced | OffBoard, R>) =>
   step.pipe(
-    Effect.mapError(
-      (error) => new ForgejoMovePartlyApplied({ reason: describeForgejoError(error) }),
-    ),
+    Effect.mapError((error) => new ForgejoMovePartlyApplied({ reason: describeStepError(error) })),
   )
+
+/**
+ * Fails unless `repo` still names the repository the member acted on, `moved.repoId`, under that
+ * name: with OffBoard when it was renamed or transferred, as the move's first read answers, and
+ * with IssueReplaced when another repository took the name. Forgejo writes an issue by its
+ * repository's name, so a move reads its repository right before each write, its plan's included:
+ * the name may have changed during the reads before, or between two writes. Only the moment
+ * between this read and the write stays open, since Forgejo writes by no id.
+ */
+const stillNamed = (
+  token: AccessToken,
+  repo: RepoRef,
+  moved: { readonly repoId: number; readonly key: string },
+) =>
+  Effect.gen(function* () {
+    const now = yield* ForgejoClient.use((forgejo) => forgejo.repo(token, repo))
+    if (!answersAs(now.full_name, repo)) return yield* new OffBoard({ repo: repo.name })
+    if (now.id !== moved.repoId) return yield* new IssueReplaced({ issue: moved.key })
+  })
+
+/**
+ * The repository `ref` names as the user reads it now, which must be the one the member chose,
+ * `repoId`, under that name: fails with OffBoard once it was renamed or transferred, as a move
+ * answers, and with RepoReplaced once another repository took the name. Forgejo creates an issue
+ * by its repository's name, so a new issue reads its repository first and again right before the
+ * creation; only the moment between that read and the creation stays open.
+ */
+const chosenRepo = (token: AccessToken, ref: RepoRef, repoId: number) =>
+  Effect.gen(function* () {
+    const repo = yield* ForgejoClient.use((forgejo) => forgejo.repo(token, ref))
+    if (!answersAs(repo.full_name, ref)) return yield* new OffBoard({ repo: ref.name })
+    if (repo.id !== repoId) return yield* new RepoReplaced({ repo: `${ref.owner}/${ref.name}` })
+    return repo
+  })
 
 /**
  * The Forgejo writes that put the issue in `target`. Labels are added or removed one at a time,
  * never replaced as a set, so labels changed in Forgejo since Tabulo read the issue survive.
+ * Forgejo writes an issue by its repository's name, so each write first reads the repository and
+ * refuses one whose name another repository took since (`IssueReplaced`), and each answer of the
+ * issue must be of the repository the member acted on, `moved.repoId`. Only the moment between
+ * that read and the write stays open, since Forgejo writes by no id.
  */
 const columnWrites = (
   token: AccessToken,
   layout: BoardLayout,
   orgLabels: ReadonlyArray<ForgejoLabel>,
   repo: RepoRef,
+  moved: { readonly repoId: number; readonly key: string },
   issue: ForgejoRepoIssue,
   target: BoardColumn,
 ): ReadonlyArray<IssueWrite> => {
+  const guard = stillNamed(token, repo, moved)
+  // An answer of another repository's issue, or of the repository under another name since a
+  // rename or transfer after the read before the write.
+  const ofMoved = (
+    answer: ForgejoRepoIssue,
+  ): Effect.Effect<ForgejoRepoIssue, IssueReplaced | OffBoard> =>
+    answer.repository.id !== moved.repoId
+      ? Effect.fail(new IssueReplaced({ issue: moved.key }))
+      : answersAs(answer.repository.full_name, repo)
+        ? Effect.succeed(answer)
+        : Effect.fail(new OffBoard({ repo: repo.name }))
   const setState =
     (state: "open" | "closed"): IssueWrite =>
     (current) =>
-      ForgejoClient.use((forgejo) => forgejo.setIssueState(token, repo, current.number, state))
+      guard.pipe(
+        Effect.andThen(
+          ForgejoClient.use((forgejo) => forgejo.setIssueState(token, repo, current.number, state)),
+        ),
+        Effect.flatMap((after) => afterApplied(ofMoved(after))),
+      )
   const readBack = (number: number) =>
-    ForgejoClient.use((forgejo) => forgejo.issue(token, repo, number))
+    ForgejoClient.use((forgejo) => forgejo.issue(token, repo, number)).pipe(Effect.flatMap(ofMoved))
   const remove = (number: number, label: ForgejoLabel) =>
-    ForgejoClient.use((forgejo) =>
-      forgejo.removeIssueLabel(token, repo, number, labelIdentifier(orgLabels, label)),
+    guard.pipe(
+      Effect.andThen(
+        ForgejoClient.use((forgejo) =>
+          forgejo.removeIssueLabel(token, repo, number, labelIdentifier(orgLabels, label)),
+        ),
+      ),
     )
   // Forgejo answers 204 even when a repository label of the same name shadows the organization's
   // and nothing is removed, so the issue is read back, and a label still there is a refusal.
@@ -276,25 +350,41 @@ const columnWrites = (
         ),
       )
   // Adding a status label makes Forgejo drop the others only in its exclusive scope; a
-  // repository's non-exclusive label with a column's name stays and is removed here.
+  // repository's non-exclusive label with a column's name stays and is removed here. Forgejo
+  // answers the labels alone, so the issue is read back to learn whose issue took the label. A
+  // column label leaves only when both answers have it under the same name, and none once the
+  // label added is gone, so a change someone made between the two stays, and the move answers
+  // where the issue is.
   const addColumnLabel =
     (label: BoardLabel): IssueWrite =>
     (current) =>
-      ForgejoClient.use((forgejo) =>
-        forgejo.addIssueLabels(token, repo, current.number, [label.id]),
-      ).pipe(
-        Effect.flatMap((labels) => {
-          const leftovers = labels.filter(
-            (other) => layout.isColumnLabel(other) && other.name !== label.name,
-          )
-          return leftovers.length === 0
-            ? Effect.succeed({ ...current, labels })
-            : afterApplied(
-                Effect.forEach(leftovers, (other) => remove(current.number, other), {
-                  discard: true,
-                }).pipe(Effect.andThen(readBack(current.number))),
-              )
-        }),
+      guard.pipe(
+        Effect.andThen(
+          ForgejoClient.use((forgejo) =>
+            forgejo.addIssueLabels(token, repo, current.number, [label.id]),
+          ),
+        ),
+        Effect.flatMap((added) =>
+          afterApplied(readBack(current.number)).pipe(
+            Effect.flatMap((after) => {
+              const has = ({ id, name }: { readonly id: number; readonly name: string }) =>
+                after.labels.some((other) => other.id === id && other.name === name)
+              const leftovers = has(label)
+                ? added.filter(
+                    (other) =>
+                      layout.isColumnLabel(other) && other.name !== label.name && has(other),
+                  )
+                : []
+              return leftovers.length === 0
+                ? Effect.succeed(after)
+                : afterApplied(
+                    Effect.forEach(leftovers, (other) => remove(current.number, other), {
+                      discard: true,
+                    }).pipe(Effect.andThen(readBack(current.number))),
+                  )
+            }),
+          ),
+        ),
       )
   if (target._tag === "Done") return [setState("closed")]
   const labelWrites: ReadonlyArray<IssueWrite> =
@@ -320,7 +410,7 @@ const applyWrites = (issue: ForgejoRepoIssue, writes: ReadonlyArray<IssueWrite>)
             Effect.mapError((error) =>
               error._tag === "ForgejoMovePartlyApplied"
                 ? error
-                : new ForgejoMovePartlyApplied({ reason: describeForgejoError(error) }),
+                : new ForgejoMovePartlyApplied({ reason: describeStepError(error) }),
             ),
           )
     }
@@ -344,34 +434,45 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     const org = yield* parseName("org", request.org)
     const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
     const movedKey = cardKey(org, repoRef.name, request.number)
-    const place = yield* parsePlace(org, movedKey, request.place)
+    const { place } = request
+    const around = yield* parseNeighbours(org, movedKey, place)
 
     const forgejo = yield* ForgejoClient
-    const opened = yield* openBoardToWrite(
+    const laidOut = yield* openBoardToWrite(
       token,
       org,
       request.board,
       `Only members of ${org} can arrange its board`,
     )
-    const { layout, orgLabels } = opened
-    const neighbour = (key: string | null) =>
-      key === null ? Effect.succeed(null) : readShownIssue(token, key)
-    const between = place._tag === "Between" ? place : { afterKey: null, beforeKey: null }
-    const [repo, issue, after, before] = yield* Effect.all(
+    const neighbour = (named: Neighbour | null) =>
+      named === null ? Effect.succeed(null) : readShownIssue(token, named)
+    // The other reads' failures wait for the repository's identity, which decides the answer
+    // first: a repository that took the name may not have the issue at all.
+    const [repo, issueRead, afterRead, beforeRead] = yield* Effect.all(
       [
         forgejo.repo(token, repoRef),
-        forgejo.issue(token, repoRef, request.number),
-        neighbour(between.afterKey),
-        neighbour(between.beforeKey),
+        Effect.exit(forgejo.issue(token, repoRef, request.number)),
+        Effect.exit(neighbour(around.after)),
+        Effect.exit(neighbour(around.before)),
       ],
       { concurrency: "unbounded" },
     )
     // A repository renamed or transferred since is no longer on the board under its name, whether
     // or not it is archived, as a placement answers: by the repository read, or by the issue read
     // when the rename came between the two.
-    if (!answersAs(repo.full_name, repoRef) || !answersAs(issue.repository.full_name, repoRef)) {
+    if (!answersAs(repo.full_name, repoRef)) return yield* new OffBoard({ repo: request.repo })
+    // A repository that took the name of the one the member acted on since holds another issue.
+    if (repo.id !== request.repoId) return yield* new IssueReplaced({ issue: movedKey })
+    const issue = yield* issueRead
+    if (!answersAs(issue.repository.full_name, repoRef)) {
       return yield* new OffBoard({ repo: request.repo })
     }
+    // An issue of another repository than the one read means another repository was renamed into
+    // the name between the two reads: the board the member saw is stale, whatever that issue is.
+    if (issue.repository.id !== repo.id) return yield* new BoardChanged()
+    const opened = yield* laidOut
+    const { layout, orgLabels } = opened
+    const [after, before] = [yield* afterRead, yield* beforeRead]
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests are not on the board" })
     }
@@ -386,11 +487,8 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     }
     yield* boardTakes(opened, repoRef.name, target)
     // A card that left the column the client saw was moved by someone else; acting on the
-    // stale view would undo their status change in Forgejo. An issue of another repository than
-    // the one read means another repository was renamed into the name between the two reads.
-    if (issue.repository.id !== repo.id || layout.columnOf(issue) !== request.fromColumn) {
-      return yield* new BoardChanged()
-    }
+    // stale view would undo their status change in Forgejo.
+    if (layout.columnOf(issue) !== request.fromColumn) return yield* new BoardChanged()
     // A neighbour the user cannot read answers as one in another column, so the answer does not
     // tell which issues of a repository they cannot read exist.
     if (after === undefined || before === undefined) return yield* new BoardChanged()
@@ -448,10 +546,17 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       }
     }
 
+    // Each write reads the repository first (`stillNamed`): another repository may have taken the
+    // name during the reads above, or between two writes. A move within its column writes only its
+    // plan, and reads it before that.
+    const movedAs = { repoId: request.repoId, key: movedKey }
     const moved =
       layout.columnOf(issue) === target.key
-        ? issue
-        : yield* applyWrites(issue, columnWrites(token, layout, orgLabels, repoRef, issue, target))
+        ? yield* stillNamed(token, repoRef, movedAs).pipe(Effect.as(issue))
+        : yield* applyWrites(
+            issue,
+            columnWrites(token, layout, orgLabels, repoRef, movedAs, issue, target),
+          )
     // Forgejo can leave a label in place without an error; a card answered in a column the
     // issue is not in would show there until the next board read.
     if (layout.columnOf(moved) !== target.key) {
@@ -500,8 +605,11 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
  * gives it a plan ranked directly before the first planned card the board shows in the column as
  * the server reads it now, so it shows first there, or after every plan when the column has none.
  * Only organization members may add cards, never to an archived repository, and only on a board
- * that reads the repository and shows the column. Every check, and the read of the column's top,
- * comes before Forgejo creates the issue. Forgejo drops the status label when the user cannot
+ * that reads the repository and shows the column, and only in the repository the member chose,
+ * `repoId`, which the server reads again right before the creation (`chosenRepo`). Every check,
+ * and the read of the column's top, comes before Forgejo creates the issue. An issue Forgejo
+ * created in another repository than that one, under another name or one that took the name since
+ * that read, gets no plan. Forgejo drops the status label when the user cannot
  * write the repository's issues, and the card then lands in Todo, after every plan. With `sprint`,
  * the plan is in that sprint, which must belong to a board that lists the repository; when the
  * sprint closed, went, or holds 200 issues by then, the plan is in the backlog at the same rank,
@@ -514,18 +622,16 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     const org = yield* parseName("org", request.org)
     const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
     const forgejo = yield* ForgejoClient
-    const opened = yield* openBoardToWrite(
+    const opened = yield* yield* openBoardToWrite(
       token,
       org,
       request.board,
       `Only members of ${org} can add cards to its board`,
     )
-    const repo = yield* forgejo.repo(token, repoRef)
     // A repository renamed or transferred since is no longer on the board under its name, whether
-    // or not it is archived, as a move and a placement answer.
-    if (!answersAs(repo.full_name, repoRef)) {
-      return yield* new OffBoard({ repo: request.repo })
-    }
+    // or not it is archived, as a move and a placement answer, and one that took the name since is
+    // not the one the member chose.
+    const repo = yield* chosenRepo(token, repoRef, request.repoId)
     if (repo.archived) {
       return yield* new BoardWriteForbidden({
         message: `${repo.full_name} is archived, so it takes no new issues`,
@@ -553,17 +659,20 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
       null,
     )
 
+    // The reads of the column's top take a while, and another repository may take the name
+    // meanwhile.
+    yield* chosenRepo(token, repoRef, request.repoId)
     const created = yield* forgejo.createIssue(token, repoRef, {
       title: request.title,
       labelIds: column._tag === "Status" ? [column.label.id] : [],
     })
-    // Forgejo follows a rename or transfer since the checks and creates the issue under the
-    // repository's new name, which the board does not read: the answer names the issue there and
-    // stores no plan for it, as for any write the board does not take.
-    if (!answersAs(created.repository.full_name, repoRef)) {
-      const [owner = org, name = repo.name] = created.repository.full_name.split("/")
+    // Forgejo follows a rename or transfer since the read and creates the issue under the
+    // repository's new name, which the board does not read, or creates it in a repository that
+    // took the name since: the answer names the issue where Forgejo created it and stores no plan
+    // for it, as for any write the board does not take.
+    if (created.repository.id !== repo.id || !answersAs(created.repository.full_name, repoRef)) {
       return {
-        card: { ...toBoardCard(opened.layout, owner, { ...repo, name }, created), plan: null },
+        card: { ...toAnsweredCard(opened.layout, repo, created), plan: null },
         orderSaved: false,
         planSaved: false,
         sprintState: null,

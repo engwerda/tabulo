@@ -21,7 +21,7 @@ export const ForgejoIssue = Schema.Struct({
   user: Schema.Struct({ login: Schema.String }),
   updated_at: Schema.String,
   comments: Schema.Number,
-  repository: Schema.Struct({ full_name: Schema.String }),
+  repository: Schema.Struct({ id: Schema.Number, full_name: Schema.String }),
   pull_request: Schema.optionalKey(Schema.NullOr(Schema.Struct({}))),
 })
 export type ForgejoIssue = typeof ForgejoIssue.Type
@@ -33,7 +33,7 @@ export const ForgejoNotification = Schema.Struct({
     type: Schema.String,
     html_url: Schema.String,
   }),
-  repository: Schema.Struct({ full_name: Schema.String }),
+  repository: Schema.Struct({ id: Schema.Number, full_name: Schema.String }),
   updated_at: Schema.String,
 })
 export type ForgejoNotification = typeof ForgejoNotification.Type
@@ -104,6 +104,7 @@ export const ForgejoReferringIssue = Schema.Struct({
   html_url: ForgejoRepoIssue.fields.html_url,
   state: ForgejoRepoIssue.fields.state,
   repository: Schema.Struct({
+    id: Schema.Number,
     owner: Schema.String,
     name: Schema.String,
     full_name: Schema.String,
@@ -131,7 +132,11 @@ export const ForgejoTimelineEvent = Schema.Struct({
 })
 
 /** The description of an issue, which only a card's detail reads. */
-export const ForgejoIssueBody = Schema.Struct({ body: Schema.String })
+export const ForgejoIssueBody = Schema.Struct({
+  body: Schema.String,
+  repository: Schema.Struct({ id: Schema.Number }),
+})
+export type ForgejoIssueBody = typeof ForgejoIssueBody.Type
 
 export const ForgejoComment = Schema.Struct({
   id: Schema.Number,
@@ -165,6 +170,7 @@ export type ForgejoRepo = typeof ForgejoRepo.Type
 // Insights and activity reads.
 
 export const ForgejoInsightRepo = Schema.Struct({
+  id: Schema.Number,
   ...repoFields,
   html_url: Schema.String,
   default_branch: Schema.String,
@@ -175,6 +181,8 @@ export type ForgejoInsightRepo = typeof ForgejoInsightRepo.Type
 /** An issue or pull request from a repository listing without a `type` filter. */
 export const ForgejoInsightIssue = Schema.Struct({
   number: Schema.Number,
+  /** The repository the listing answered from, which may have taken another's name since. */
+  repository: Schema.Struct({ id: Schema.Number }),
   title: Schema.String,
   html_url: Schema.String,
   state: Schema.Literals(["open", "closed"]),

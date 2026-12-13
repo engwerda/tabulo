@@ -363,12 +363,31 @@ describe("the move Undo makes from where the server says the card was", () => {
 })
 
 describe("the repository a new issue goes to", () => {
+  const [api, web, mobile] = [
+    { name: "api", repoId: 11 },
+    { name: "web", repoId: 13 },
+    { name: "mobile", repoId: 12 },
+  ]
+  const creatable = [api, web]
+
   it("is the member's choice on the page while the board takes it, and asks once it leaves", () => {
-    expect(composerRepo(["api", "web"], null, null)).toBe("api")
-    expect(composerRepo(["api", "web"], null, "web")).toBe("web")
-    expect(composerRepo(["api", "web"], null, "mobile")).toBe("api")
-    expect(composerRepo(["api", "web"], "web", "api")).toBe("web")
+    expect(composerRepo(creatable, null, null)).toEqual(api)
+    expect(composerRepo(creatable, null, web)).toEqual(web)
+    expect(composerRepo(creatable, null, mobile)).toEqual(api)
+    expect(composerRepo(creatable, web, api)).toEqual(web)
     // Round 15: a settings save took mobile off the board, and the next Add went to api.
-    expect(composerRepo(["api", "web"], "mobile", "mobile")).toBeUndefined()
+    expect(composerRepo(creatable, mobile, mobile)).toBeUndefined()
+  })
+
+  it("asks once the board has its name under another id, or its id under another name", () => {
+    // api was renamed legacy, and the repository 14 took its name.
+    const taken = [{ name: "api", repoId: 14 }, web]
+    const renamed = [{ name: "legacy", repoId: 11 }, web]
+
+    for (const now of [taken, renamed]) {
+      expect(composerRepo(now, api, null)).toBeUndefined()
+      expect(composerRepo(now, null, api)).toBeUndefined()
+    }
+    expect(composerRepo(taken, null, null)).toEqual({ name: "api", repoId: 14 })
   })
 })

@@ -1,0 +1,448 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query"
+import { describe, expect, it, vi } from "vitest"
+import { RequestFailed } from "../src/client/api.ts"
+import {
+  isReplaced,
+  issueQueryKey,
+  keepReplacedReads,
+  linksIntoRepo,
+  panelIssue,
+  panelQuery,
+  panelRead,
+  readAsReplaced,
+  storeDetailComment,
+} from "../src/client/issue/panel-issue.ts"
+import { forgejoPage, forgejoUrl, takenAmong } from "../src/client/issue/preview.ts"
+import type { CardComment, CardDetail } from "../src/shared/api.ts"
+
+const issue = (fullName: string, repoId: number, number: number) =>
+  panelIssue(fullName, repoId, number, {
+    kind: "issue",
+    title: "Fix the login",
+    url: `https://forgejo.example/${fullName}/issues/${number}`,
+    closed: false,
+  })
+
+const detail = (key: string, comments: ReadonlyArray<CardComment>): CardDetail => ({
+  key,
+  bodyHtml: "",
+  comments,
+  commentCount: comments.length,
+})
+
+const comment = (id: number): CardComment => ({
+  id,
+  author: { login: "ada", avatarUrl: "https://forgejo.example/a" },
+  createdAt: "2026-11-09T12:00:00Z",
+  bodyHtml: `<p>Comment ${id}</p>`,
+})
+
+describe("a comment the member made, in the cached details", () => {
+  it("shows on every panel read of the issue, whatever name it was read under, once", async () => {
+    const queryClient = new QueryClient()
+    // The member commented on web#9; web was renamed frontend, and a panel read the issue so while
+    // the comment was on its way. Another repository took web's name and has an issue 9 too.
+    const before = issue("acme/web", 12, 9)
+    const after = issue("acme/frontend", 12, 9)
+    const other = issue("acme/web", 13, 9)
+    const sibling = issue("acme/web", 12, 10)
+    for (const each of [before, after, other, sibling]) {
+      queryClient.setQueryData(issueQueryKey("issue-detail", each), detail(each.key, [comment(1)]))
+    }
+
+    await storeDetailComment(queryClient, before, comment(2))
+    // The comment also came in a read of the issue since.
+    await storeDetailComment(queryClient, after, comment(2))
+
+    const ids = (each: typeof before) =>
+      queryClient
+        .getQueryData<CardDetail>(issueQueryKey("issue-detail", each))
+        ?.comments.map(({ id }) => id)
+    expect([ids(before), ids(after), ids(other), ids(sibling)]).toEqual([[1, 2], [1, 2], [1], [1]])
+    expect(
+      queryClient.getQueryData<CardDetail>(issueQueryKey("issue-detail", after))?.commentCount,
+    ).toBe(2)
+  })
+
+  it.each([
+    ["one it had read before", true],
+    ["none yet", false],
+  ])(
+    "shows on a panel whose read, sent before the comment was saved, lands after it, with %s",
+    async (_, loaded) => {
+      const queryClient = new QueryClient()
+      // The member commented on web#9; a panel of frontend#9, the same issue after a rename, read
+      // it before the comment was saved, and that read lands after.
+      const panel = issue("acme/frontend", 12, 9)
+      const key = issueQueryKey("issue-detail", panel)
+      if (loaded) queryClient.setQueryData(key, detail(panel.key, []))
+      let land: (detail: CardDetail) => void = () => {}
+      let reads = 0
+      const queryFn = () => {
+        reads += 1
+        return reads === 1
+          ? new Promise<CardDetail>((resolve) => {
+              land = resolve
+            })
+          : Promise.resolve(detail(panel.key, [comment(1), comment(2)]))
+      }
+      // The open panel's read.
+      new QueryObserver(queryClient, { queryKey: key, queryFn }).subscribe(() => {})
+      await vi.waitFor(() => expect(reads).toBe(1))
+
+      await storeDetailComment(queryClient, issue("acme/web", 12, 9), comment(2))
+      land(detail(panel.key, [comment(1)]))
+
+      await vi.waitFor(() =>
+        expect(queryClient.getQueryData<CardDetail>(key)?.comments.map(({ id }) => id)).toEqual([
+          1, 2,
+        ]),
+      )
+      expect(reads).toBe(2)
+    },
+  )
+})
+
+describe("a panel's read that another repository's issue now has the name", () => {
+  const web = issue("acme/web", 12, 9)
+  const replaced = () => new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced")
+  const read = (
+    queryClient: QueryClient,
+    what: "issue-detail" | "issue-pulls",
+    answer: () => Promise<CardDetail>,
+  ) =>
+    queryClient
+      .fetchQuery({
+        queryKey: issueQueryKey(what, web),
+        queryFn: () => panelRead(answer),
+        retry: false,
+      })
+      .catch(() => undefined)
+
+  it.each(["issue-detail", "issue-pulls"] as const)(
+    "is the %s read's answer, with the server's words",
+    async (what) => {
+      const queryClient = new QueryClient()
+      expect(readAsReplaced(queryClient, web)).toBe(false)
+
+      await read(queryClient, what, () => Promise.reject(replaced()))
+
+      expect(queryClient.getQueryData(issueQueryKey(what, web))).toEqual({
+        _tag: "Replaced",
+        message: "acme/web#9 is now another issue",
+      })
+      expect(readAsReplaced(queryClient, web)).toBe(true)
+      expect(readAsReplaced(queryClient, issue("acme/web", 13, 9))).toBe(false)
+    },
+  )
+
+  it("stays through a stored comment and a read on its way, until a read answers the issue", async () => {
+    const queryClient = new QueryClient()
+    await read(queryClient, "issue-detail", () => Promise.reject(replaced()))
+
+    await storeDetailComment(queryClient, web, comment(2))
+    expect(readAsReplaced(queryClient, web)).toBe(true)
+
+    let answer: (detail: CardDetail) => void = () => {}
+    const again = read(queryClient, "issue-detail", () => new Promise((done) => (answer = done)))
+    expect(readAsReplaced(queryClient, web)).toBe(true)
+    answer(detail(web.key, [comment(2)]))
+    await again
+
+    expect(readAsReplaced(queryClient, web)).toBe(false)
+  })
+
+  it.each([
+    ["another refusal", new RequestFailed("Not found", 404, "not_found")],
+    ["a gateway's answer that says so", new RequestFailed("Bad gateway", 502, "issue_replaced")],
+  ])("is not %s, which leaves the issue's answer as it was", async (_, error) => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(issueQueryKey("issue-detail", web), detail(web.key, [comment(1)]))
+
+    await read(queryClient, "issue-detail", () => Promise.reject(error))
+
+    expect(readAsReplaced(queryClient, web)).toBe(false)
+    expect(queryClient.getQueryData(issueQueryKey("issue-detail", web))).toEqual(
+      detail(web.key, [comment(1)]),
+    )
+    expect(queryClient.getQueryState(issueQueryKey("issue-detail", web))?.status).toBe("error")
+  })
+
+  it("stays for the session once the cache lets it go, until a read answers the issue", async () => {
+    const queryClient = new QueryClient()
+    keepReplacedReads(queryClient)
+    const key = issueQueryKey("issue-detail", web)
+    const panelReads = (answer: () => Promise<CardDetail>) =>
+      queryClient
+        .fetchQuery({ ...panelQuery(queryClient, "issue-detail", web, answer), retry: false })
+        .catch(() => undefined)
+    await read(queryClient, "issue-detail", () => Promise.reject(replaced()))
+    // The member closes the panel, and the cache lets its read go.
+    queryClient.removeQueries({ queryKey: key })
+    expect(readAsReplaced(queryClient, web)).toBe(true)
+    expect(readAsReplaced(queryClient, issue("acme/web", 13, 9))).toBe(false)
+
+    // A panel opened on the issue again starts from the answer, while its read is on its way and
+    // once it fails.
+    let fail: (error: Error) => void = () => {}
+    const failing = panelReads(() => new Promise((_, reject) => (fail = reject)))
+    expect(isReplaced(queryClient.getQueryData(key))).toBe(true)
+    fail(new RequestFailed("Bad gateway", 502, undefined))
+    await failing
+    expect(isReplaced(queryClient.getQueryData(key))).toBe(true)
+    expect(readAsReplaced(queryClient, web)).toBe(true)
+
+    await panelReads(() => Promise.resolve(detail(web.key, [])))
+    queryClient.removeQueries({ queryKey: key })
+    expect(readAsReplaced(queryClient, web)).toBe(false)
+  })
+
+  it("reaches a panel that shows only the answer, after an answer of the issue", async () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(issueQueryKey("issue-pulls", web), detail(web.key, []))
+    const observer = new QueryObserver(queryClient, {
+      queryKey: issueQueryKey("issue-pulls", web),
+      notifyOnChangeProps: ["data"],
+      enabled: false,
+    })
+    const heard = vi.fn()
+    const stop = observer.subscribe(heard)
+
+    await read(queryClient, "issue-pulls", () => Promise.reject(replaced()))
+    stop()
+
+    expect(heard).toHaveBeenCalled()
+    expect(isReplaced(observer.getCurrentResult().data)).toBe(true)
+  })
+})
+
+describe("an issue's Forgejo address", () => {
+  const web = issue("acme/web", 12, 9)
+  const commit = forgejoPage("acme/web", {
+    repoId: 12,
+    number: null,
+    url: "https://forgejo.example/acme/web/commit/a1b2c3",
+  })
+  const sessionClient = () => {
+    const queryClient = new QueryClient()
+    keepReplacedReads(queryClient)
+    return queryClient
+  }
+
+  it("is the issue's while nothing says another repository took its name", () => {
+    const queryClient = sessionClient()
+    const listed = takenAmong([
+      { repo: "ACME/Web", repoId: 12 },
+      { repo: "acme/api", repoId: 13 },
+    ])
+
+    expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
+    expect(forgejoUrl(queryClient, web, listed)).toBe("https://forgejo.example/acme/web/issues/9")
+    expect(forgejoUrl(queryClient, commit, listed)).toBe(
+      "https://forgejo.example/acme/web/commit/a1b2c3",
+    )
+  })
+
+  it("is none once a panel's read answered that another repository's issue has the name", async () => {
+    const queryClient = sessionClient()
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-detail", web, () =>
+          Promise.reject(
+            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+
+    expect(forgejoUrl(queryClient, web)).toBeNull()
+    // The member closes the panel, and the cache lets its read go.
+    queryClient.removeQueries({ queryKey: issueQueryKey("issue-detail", web) })
+    expect(forgejoUrl(queryClient, web)).toBeNull()
+    expect(forgejoUrl(queryClient, forgejoPage("ACME/Web", web))).toBeNull()
+    // The answer says another repository has the name: every page of the repository by it, of
+    // another issue or of none, opens that repository's.
+    expect(forgejoUrl(queryClient, issue("acme/web", 12, 10))).toBeNull()
+    expect(forgejoUrl(queryClient, commit)).toBeNull()
+    expect(forgejoUrl(queryClient, forgejoPage("ACME/WEB", commit))).toBeNull()
+    // The repository that took the name keeps its pages, and so does the first under its new name.
+    expect(forgejoUrl(queryClient, issue("acme/web", 13, 9))).toBe(
+      "https://forgejo.example/acme/web/issues/9",
+    )
+    expect(forgejoUrl(queryClient, issue("acme/frontend", 12, 9))).toBe(
+      "https://forgejo.example/acme/frontend/issues/9",
+    )
+  })
+
+  it("is the repository's again once a panel read under its name answers one of its issues", async () => {
+    const queryClient = sessionClient()
+    const tenth = issue("acme/web", 12, 10)
+    queryClient.setQueryData(issueQueryKey("issue-detail", tenth), detail(tenth.key, []))
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-pulls", web, () =>
+          Promise.reject(
+            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+
+    // A comment stored on a detail the cache had before is no read of the name.
+    await storeDetailComment(queryClient, tenth, comment(3))
+    expect(forgejoUrl(queryClient, commit)).toBeNull()
+
+    // The name moved back: a read of issue 10 under it answers the repository's issue.
+    await queryClient.fetchQuery({
+      ...panelQuery(queryClient, "issue-detail", tenth, () =>
+        Promise.resolve(detail(tenth.key, [])),
+      ),
+      staleTime: 0,
+    })
+
+    expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
+    expect(forgejoUrl(queryClient, tenth)).toBe("https://forgejo.example/acme/web/issues/10")
+    // Issue 9's own read still answers `Replaced` until a read of it answers the issue.
+    expect(forgejoUrl(queryClient, web)).toBeNull()
+  })
+
+  it("stays the repository's through a comment stored on a read that answered another repository's issue", async () => {
+    const queryClient = sessionClient()
+    const tenth = issue("acme/web", 12, 10)
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-detail", web, () =>
+          Promise.reject(
+            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+    // The name moved back: a read of issue 10 under it answers the repository's issue.
+    await queryClient.fetchQuery({
+      ...panelQuery(queryClient, "issue-detail", tenth, () =>
+        Promise.resolve(detail(tenth.key, [])),
+      ),
+      staleTime: 0,
+    })
+    expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
+
+    // The member's comment on issue 9 goes on its detail, which still answers `Replaced`.
+    await storeDetailComment(queryClient, web, comment(4))
+
+    expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
+    expect(forgejoUrl(queryClient, tenth)).toBe("https://forgejo.example/acme/web/issues/10")
+    expect(forgejoUrl(queryClient, web)).toBeNull()
+  })
+
+  it("stays none through an answer of the issue whose read was sent before the answer that another repository took the name", async () => {
+    // Round 20: the detail read of api#1 waited for its Markdown while the pulls read answered
+    // that the repository 20 took api; the detail's answer then cleared the name, and cached
+    // api#2 of the repository 10 linked to 20's issue again.
+    const queryClient = sessionClient()
+    const first = issue("acme/api", 10, 1)
+    const second = issue("acme/api", 10, 2)
+    const tree = forgejoPage("acme/api", {
+      repoId: 10,
+      number: null,
+      url: "https://forgejo.example/acme/api/src/branch/main",
+    })
+    queryClient.setQueryData(issueQueryKey("issue-detail", second), detail(second.key, []))
+    let land: (answer: CardDetail) => void = () => {}
+    const detailRead = queryClient.fetchQuery(
+      panelQuery(
+        queryClient,
+        "issue-detail",
+        first,
+        () => new Promise<CardDetail>((done) => (land = done)),
+      ),
+    )
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-pulls", first, () =>
+          Promise.reject(
+            new RequestFailed("acme/api#1 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+    expect(forgejoUrl(queryClient, second)).toBeNull()
+
+    land(detail(first.key, []))
+    await detailRead
+
+    expect(forgejoUrl(queryClient, second)).toBeNull()
+    expect(forgejoUrl(queryClient, tree)).toBeNull()
+    expect(forgejoUrl(queryClient, first)).toBeNull()
+    // The member closes the panel, and the cache lets its reads go.
+    queryClient.removeQueries({ queryKey: issueQueryKey("issue-pulls", first) })
+    queryClient.removeQueries({ queryKey: issueQueryKey("issue-detail", first) })
+    expect(forgejoUrl(queryClient, first)).toBeNull()
+    expect(forgejoUrl(queryClient, second)).toBeNull()
+
+    // A read sent since, of the same answer as the cache has, says the name is 10's again.
+    await queryClient.fetchQuery({
+      ...panelQuery(queryClient, "issue-detail", second, () =>
+        Promise.resolve(detail(second.key, [])),
+      ),
+      staleTime: 0,
+    })
+    expect(forgejoUrl(queryClient, second)).toBe("https://forgejo.example/acme/api/issues/2")
+    expect(forgejoUrl(queryClient, tree)).toBe("https://forgejo.example/acme/api/src/branch/main")
+    // api#1's own pulls read still answers `Replaced` until a read of it answers the issue.
+    expect(forgejoUrl(queryClient, first)).toBeNull()
+  })
+
+  it("is none while the page lists another repository's issue under the name, whatever the case", () => {
+    const queryClient = sessionClient()
+    const taken = takenAmong([
+      { repo: "acme/api", repoId: 14 },
+      { repo: "ACME/Web", repoId: 13 },
+    ])
+
+    expect(forgejoUrl(queryClient, web, taken)).toBeNull()
+    expect(forgejoUrl(queryClient, commit, taken)).toBeNull()
+    expect(forgejoUrl(queryClient, issue("acme/web", 13, 9), taken)).toBe(
+      "https://forgejo.example/acme/web/issues/9",
+    )
+    expect(forgejoUrl(queryClient, issue("acme/api", 14, 2), taken)).toBe(
+      "https://forgejo.example/acme/api/issues/2",
+    )
+  })
+})
+
+describe("linksIntoRepo", () => {
+  const web = issue("acme/web", 12, 9)
+
+  it.each([
+    ["another issue of the repository", "https://forgejo.example/acme/web/issues/10", true],
+    ["its pull request, whatever the case", "https://forgejo.example/Acme/Web/pulls/3", true],
+    ["the repository itself", "https://forgejo.example/acme/web", true],
+    ["a file, by a path", "/acme/web/src/branch/main/README.md", true],
+    ["a repository whose name starts with its name", "https://forgejo.example/acme/website", false],
+    ["another repository", "https://forgejo.example/acme/api/issues/1", false],
+    ["another host", "https://example.com/acme/web/issues/9", false],
+    ["it under an escaped name", "https://forgejo.example/acme/%77eb/issues/10", true],
+    ["another repository under an escaped name", "https://forgejo.example/acme/%61pi", false],
+    ["a path on its host that does not decode", "https://forgejo.example/acme/%E0%A4%A", true],
+  ])("tells whether a link to %s opens a page of the repository", (_, href, into) => {
+    expect(linksIntoRepo(href, web)).toBe(into)
+  })
+
+  it("finds the repository of a Forgejo under a path, and of a pull request", () => {
+    const pull = panelIssue("acme/web", 12, 3, {
+      kind: "pull",
+      title: "Fix it",
+      url: "https://example.com/forgejo/acme/web/pulls/3",
+      closed: false,
+    })
+
+    expect(linksIntoRepo("https://example.com/forgejo/acme/web/wiki", pull)).toBe(true)
+    expect(linksIntoRepo("https://example.com/forgejo/acme/webx", pull)).toBe(false)
+    expect(linksIntoRepo("https://example.com/acme/web", pull)).toBe(false)
+  })
+})

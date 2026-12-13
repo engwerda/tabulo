@@ -1,6 +1,13 @@
-import type { BoardCard, BoardSummary, PlanItem, Sprint } from "../../shared/api.ts"
+import {
+  type BoardCard,
+  type BoardSummary,
+  type PlanItem,
+  type Sprint,
+  sameIssue,
+} from "../../shared/api.ts"
 import { compareSprints, type ShownPlan } from "../plan/plan-view.ts"
 import { boardViewHref } from "../scope/views.ts"
+import { isAnswered } from "./board-view.ts"
 import { pickedAs } from "./writes.ts"
 
 /**
@@ -52,9 +59,11 @@ export type PanelReads = {
 
 /**
  * The card panel's plan of `card`, which the board shows, perhaps as a held board keeps it: the
- * issue as `plan`, the board's plan with every write on its way, lists it now (`pickedAs`), which
- * a placement or an estimate from the panel leaves from, so the panel shows where the issue is
- * whatever the board holds. While the plan does not list it, the card's, which no picker changes.
+ * issue as `plan`, the board's plan with every write on its way, lists it now, under the card's key
+ * (`pickedAs`) or else under any name by its repository's id and number, as once its repository
+ * was renamed, which a placement or an estimate from the panel leaves from, so the panel shows
+ * where the issue is whatever the board holds. While the plan does not list it, the card's, which
+ * no picker changes.
  * A sprint the plan does not list is never none: the panel names another board's sprint as the
  * plan read names it, and says otherwise that it is unavailable, never whose it is.
  */
@@ -63,7 +72,11 @@ export const cardPlan = (
   card: BoardCard,
   reads: PanelReads,
 ): CardPlan => {
-  const item = plan === undefined ? undefined : pickedAs(plan, card)
+  const item =
+    plan === undefined
+      ? undefined
+      : (pickedAs(plan, card) ??
+        plan.items.find((each): each is PlanItem => isAnswered(each) && sameIssue(each, card)))
   const issue = item ?? card
   const sprints =
     plan === undefined

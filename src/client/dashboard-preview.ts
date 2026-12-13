@@ -1,9 +1,22 @@
 import type { Dashboard, DashboardItem, NotificationItem } from "../shared/api.ts"
 import { type PanelIssue, panelIssue } from "./issue/panel-issue.ts"
+import { indexedRepoIds } from "./issue/repo-ids.ts"
+
+/** The dashboard's sections in page order: what waits on the user first. */
+export const SECTION_ORDER = [
+  "reviewRequests",
+  "assigned",
+  "notifications",
+  "mentioned",
+  "created",
+] as const
+export type SectionKey = (typeof SECTION_ORDER)[number]
+export type ItemSection = Exclude<SectionKey, "notifications">
 
 /** The dashboard's item sections in page order. */
-export const ITEM_SECTIONS = ["reviewRequests", "assigned", "mentioned", "created"] as const
-export type ItemSection = (typeof ITEM_SECTIONS)[number]
+export const ITEM_SECTIONS = SECTION_ORDER.filter(
+  (key): key is ItemSection => key !== "notifications",
+)
 
 /**
  * What the dashboard's preview shows: the issue, the dashboard item that lists it, and the user's
@@ -25,9 +38,31 @@ export type Preview = {
 /** `owner/repo#number` of a dashboard item. */
 export const itemRef = (item: DashboardItem) => `${item.repo}#${item.number}`
 
-/** A notification names no number, but an issue's or pull request's address ends in one. */
+/**
+ * For each item, the first section in page order that lists it: the one that shows it in full.
+ * Sections read apart may list issues of two repositories under one name, after another repository
+ * took the name, so an item is the same as another only by its repository's id and number.
+ */
+export const homeSections = (data: Dashboard) => {
+  const identity = (item: DashboardItem) => `${item.repoId}#${item.number}`
+  const homes = new Map<string, ItemSection>()
+  for (const key of ITEM_SECTIONS) {
+    const section = data[key]
+    if (section._tag !== "Loaded") continue
+    for (const item of section.items) {
+      if (!homes.has(identity(item))) homes.set(identity(item), key)
+    }
+  }
+  return (item: DashboardItem): ItemSection | undefined => homes.get(identity(item))
+}
+
+/**
+ * A notification names no number, but an issue's or pull request's address ends in one: the last
+ * segments of its path, whatever path Forgejo is served under.
+ */
 export const numberIn = (url: string) => {
-  const match = /\/(?:issues|pulls)\/(\d+)(?:[/?#]|$)/.exec(url)
+  const path = URL.canParse(url) ? new URL(url).pathname : ""
+  const match = /\/(?:issues|pulls)\/(\d+)\/?$/.exec(path)
   return match?.[1] === undefined ? null : Number(match[1])
 }
 
@@ -55,24 +90,48 @@ const notificationTarget = (notification: NotificationItem): NotificationTarget 
 export const notificationRef = (notification: NotificationItem) =>
   notificationTarget(notification)?.ref ?? null
 
-/**
- * The preview of `ref` from the loaded sections, matching without regard to case as Forgejo's
- * names do; undefined when no loaded section lists it.
- */
-export const findPreview = (data: Dashboard, ref: string): Preview | undefined => {
-  const wanted = ref.toLowerCase()
-  const item = ITEM_SECTIONS.flatMap((key) => {
+const loadedItems = (data: Dashboard) =>
+  ITEM_SECTIONS.flatMap((key) => {
     const section = data[key]
     return section._tag === "Loaded" ? section.items : []
-  }).find((candidate) => itemRef(candidate).toLowerCase() === wanted)
-  const notifications = data.notifications._tag === "Loaded" ? data.notifications.items : []
-  const about =
-    notifications.map(notificationTarget).find((target) => target?.ref.toLowerCase() === wanted) ??
-    null
-  if (item !== undefined) {
+  })
+
+const notificationTargets = (data: Dashboard) =>
+  (data.notifications._tag === "Loaded" ? data.notifications.items : []).flatMap(
+    (notification) => notificationTarget(notification) ?? [],
+  )
+
+/**
+ * The ids of the repositories the dashboard lists items and notifications of under `repo`, an
+ * `owner/name`, whatever the case (`indexedRepoIds`).
+ */
+export const listedRepoIds = indexedRepoIds((data: Dashboard) => [
+  ...loadedItems(data),
+  ...(data.notifications._tag === "Loaded" ? data.notifications.items : []),
+])
+
+/**
+ * The preview of `ref` from the loaded sections, matching without regard to case as Forgejo's
+ * names do; undefined when no loaded section lists it. Sections read apart may list issues of two
+ * repositories under one name, after another repository took the name, and one issue under two
+ * names, after its repository was renamed. So a preview opened from a row of the repository
+ * `repoId` shows that one, under the name a section lists it by now when none lists it under
+ * `ref`'s, and one opened without a row shows the first the page lists, in page order; its item
+ * and notification are those of the same repository id and number, whatever name each section
+ * lists it under.
+ */
+export const findPreview = (data: Dashboard, ref: string, repoId?: number): Preview | undefined => {
+  const wanted = ref.toLowerCase()
+  const ofRepo = (candidate: number) => repoId === undefined || candidate === repoId
+  const items = loadedItems(data)
+  const targets = notificationTargets(data)
+  const fromItem = (item: DashboardItem): Preview => {
+    const about = targets.find(
+      ({ notification, number }) => notification.repoId === item.repoId && number === item.number,
+    )
     return {
       ref: itemRef(item),
-      issue: panelIssue(item.repo, item.number, {
+      issue: panelIssue(item.repo, item.repoId, item.number, {
         kind: item.kind,
         title: item.title,
         url: item.url,
@@ -82,18 +141,51 @@ export const findPreview = (data: Dashboard, ref: string): Preview | undefined =
       notification: about?.notification ?? null,
     }
   }
-  if (about === null) return undefined
-  return {
-    ref: about.ref,
-    issue: panelIssue(about.notification.repo, about.number, {
-      kind: about.kind,
-      title: about.notification.title,
-      url: about.notification.url,
+  const fromNotification = ({ notification, number, kind, ref }: NotificationTarget): Preview => ({
+    ref,
+    issue: panelIssue(notification.repo, notification.repoId, number, {
+      kind,
+      title: notification.title,
+      url: notification.url,
       closed: false,
     }),
-    item: null,
-    notification: about.notification,
+    item:
+      items.find(
+        (candidate) => candidate.repoId === notification.repoId && candidate.number === number,
+      ) ?? null,
+    notification,
+  })
+  // The first row in page order of the issue `listed` matches by its repository's id, name, and
+  // number.
+  const firstListed = (listed: (repoId: number, ref: string, number: number) => boolean) => {
+    for (const key of SECTION_ORDER) {
+      if (key === "notifications") {
+        const about = targets.find((target) =>
+          listed(target.notification.repoId, target.ref, target.number),
+        )
+        if (about !== undefined) return fromNotification(about)
+        continue
+      }
+      const section = data[key]
+      const item =
+        section._tag === "Loaded"
+          ? section.items.find((candidate) =>
+              listed(candidate.repoId, itemRef(candidate), candidate.number),
+            )
+          : undefined
+      if (item !== undefined) return fromItem(item)
+    }
+    return undefined
   }
+  const named = firstListed(
+    (candidate, candidateRef) => candidateRef.toLowerCase() === wanted && ofRepo(candidate),
+  )
+  if (named !== undefined || repoId === undefined) return named
+  // The issue the row opened under another name, as once its repository was renamed since.
+  const number = Number(wanted.slice(wanted.lastIndexOf("#") + 1))
+  return firstListed(
+    (candidate, _, candidateNumber) => candidate === repoId && candidateNumber === number,
+  )
 }
 
 /**

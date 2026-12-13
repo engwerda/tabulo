@@ -15,8 +15,10 @@ import {
   type ShownBoard,
   type ShownCard,
 } from "../src/client/board/board-view.ts"
+import { namedLists, placedFrom } from "../src/client/board/placed-from.ts"
 import { newestCards, type OrgViews, project, shownIssue } from "../src/client/board/projection.ts"
 import {
+  endedAs,
   endsSprint,
   type FieldWrite,
   type IssueMove,
@@ -883,11 +885,26 @@ const namedIssues = (body: unknown) => {
   ].filter((key) => key !== null)
 }
 
-/** A place between two cards, or the bottom of the list when there is neither. */
-const placeBetween = (afterKey: string | null, beforeKey: string | null): MovePlace =>
-  afterKey === null && beforeKey === null
+/**
+ * An issue a place names as its neighbour, by its key and its repository's id, which every issue
+ * the server answered has.
+ */
+type Neighbour = { readonly key: string; readonly repoId: number | null }
+
+/**
+ * A place between two cards, each named with its repository's id, or the bottom of the list when
+ * there is neither.
+ */
+const placeBetween = (after: Neighbour | undefined, before: Neighbour | undefined): MovePlace =>
+  after === undefined && before === undefined
     ? { _tag: "End", end: "bottom" }
-    : { _tag: "Between", afterKey, beforeKey }
+    : {
+        _tag: "Between",
+        afterKey: after?.key ?? null,
+        beforeKey: before?.key ?? null,
+        ...(after?.repoId == null ? {} : { afterRepoId: after.repoId }),
+        ...(before?.repoId == null ? {} : { beforeRepoId: before.repoId }),
+      }
 
 /** What a read says of where an issue is: its column, rank, and sprint. */
 const factsOf = (card: ShownCard) =>
@@ -1139,6 +1156,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       org: "acme",
       board: "default",
       repo: card.repo,
+      repoId: card.repoId,
       number: card.number,
       fromColumn: card.column,
       toColumn: card.column,
@@ -1888,7 +1906,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       ])
       for (const madeKey of named) {
         if (madeKey === null) continue
-        const key = queue.created.get(madeKey) ?? madeKey
+        const key = queue.created.get(madeKey)?.key ?? madeKey
         const shown = shownIssue(views, key)
         const where = `${step}: ${writtenKey(write)} beside ${key}`
         const keptNewer = write.beside.some(
@@ -1955,10 +1973,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return { sprint: row?.sprint_id ?? null, listChanges: row?.list_changes ?? 0 }
   }
 
-  /** Whether the server has a placement's issue in one of the lists it names, at that count. */
+  /**
+   * Whether the server has a placement's issue in one of the lists it names as its turn comes, at
+   * that count, as `sentPlacement` names them, whether or not it is sent.
+   */
   const namesServerList = async (write: PlaceWrite) => {
     const at = await serverInList(write.placement.key)
-    return sentPlacement(write, orgQueue(client.queryClient, "acme")).from.some(
+    return namedLists(placedFrom(write, endedAs(orgQueue(client.queryClient, "acme")))).some(
       (list) => list.sprint === at.sprint && list.listChanges === at.listChanges,
     )
   }
@@ -2288,6 +2309,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             placedBy: new Map(),
             movesNone: new Set<OrgWrite>(),
             listedIn: new Map(),
+            owners: new Map(),
           }
         : {
             boards: new Map([[write.board, await client.fetchBoard(write.board)]]),
@@ -2295,6 +2317,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             placedBy: new Map(),
             movesNone: new Set<OrgWrite>(),
             listedIn: new Map(),
+            owners: new Map(),
           }
     return {
       shown: endNeighbour(shown, write, writtenKey(write), end),
@@ -3126,7 +3149,12 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     if (column === undefined || repo === undefined) return undefined
     // The composer puts it in the board's active sprint, unless the address shows all issues.
     const all = event % 3 === 0 ? ALL_ISSUES : null
-    const write = made(() => client.create(board, { repo, title: `New ${event}`, column }, all))
+    // The repository that has the name now, as the organization's listing the composer takes the
+    // id from names it.
+    const repoId = forgejo.repoId("acme", repo)
+    const write = made(() =>
+      client.create(board, { repo, repoId, title: `New ${event}`, column }, all),
+    )
     if (write.sprint !== null) count("sprint create")
     lastWritten = write.key
     madeOn(write, { kind: "board", board }, write.key)
@@ -3205,7 +3233,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         repoId: item.repoId,
         from: [stayOf(item.plan)],
         toSprint: null,
-        place: placeBetween(others[at - 1]?.key ?? null, others[at]?.key ?? null),
+        place: placeBetween(others[at - 1], others[at]),
       })
       if (response.status === 200) {
         key = item.key
@@ -3238,10 +3266,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         org: "acme",
         board: "default",
         repo: card.repo,
+        repoId: card.repoId,
         number: card.number,
         fromColumn: card.column,
         toColumn: column,
-        place: placeBetween(planned[at - 1]?.key ?? null, planned[at]?.key ?? null),
+        place: placeBetween(planned[at - 1], planned[at]),
       })
       if (response.status === 200) {
         key = card.key

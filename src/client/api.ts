@@ -148,10 +148,11 @@ export const fetchOrgRepos = async (org: string): Promise<ReadonlyArray<OrgRepo>
   decodeOrgRepos(await requestJson(`/api/orgs/${encodeURIComponent(org)}/repos`))
 
 /**
- * When the page sent a read of a board or plan (`sentAt`) and when its answer came (`landedAt`),
- * on one clock that never goes back. The server read what it answered in between, so a read sent
- * after another's answer came says what the server had later, and two reads on their way together
- * may have reached the server in either order (`orgReads`).
+ * When the page sent a read of a board, a plan, or an issue panel's issue (`sentAt`) and when its
+ * answer came (`landedAt`), on one clock that never goes back. The server read what it answered in
+ * between, so a read sent after another's answer came says what the server had later, and two
+ * reads on their way together may have reached the server in either order (`orgReads`,
+ * `keepReplacedReads`).
  */
 export type ReadTimes = { readonly sentAt: number; readonly landedAt: number }
 
@@ -233,32 +234,43 @@ export const markNotificationRead = async (id: number): Promise<void> => {
   await postJson("/api/notifications/read", { id } satisfies MarkNotificationReadRequest)
 }
 
-export const fetchIssueOptions = async (org: string, repo: string): Promise<IssueOptions> =>
+/** The options of the repository `repo`, which the server refuses unless it has the id `repoId`. */
+export const fetchIssueOptions = async (
+  org: string,
+  repo: string,
+  repoId: number,
+): Promise<IssueOptions> =>
   decodeIssueOptions(
-    await requestJson(`/api/board/issue-options?${new URLSearchParams({ org, repo })}`),
-  )
-
-export const fetchCardDetail = async (
-  org: string,
-  repo: string,
-  number: number,
-): Promise<CardDetail> =>
-  decodeCardDetail(
     await requestJson(
-      `/api/board/issue?${new URLSearchParams({ org, repo, number: String(number) })}`,
+      `/api/board/issue-options?${new URLSearchParams({ org, repo, repoId: String(repoId) })}`,
     ),
   )
 
-export const fetchCardPullRequests = async (
-  org: string,
-  repo: string,
-  number: number,
-): Promise<CardPullRequests> =>
-  decodeCardPullRequests(
-    await requestJson(
-      `/api/board/issue-pulls?${new URLSearchParams({ org, repo, number: String(number) })}`,
-    ),
-  )
+/**
+ * An issue a panel reads: by its repository's name and its number, and the Forgejo id of the
+ * repository the member saw it in, so the server refuses (409 `issue_replaced`) an issue of
+ * another repository that took the name since.
+ */
+export type IssueRef = {
+  readonly owner: string
+  readonly repo: string
+  readonly repoId: number
+  readonly number: number
+}
+
+const issueQuery = (issue: IssueRef) =>
+  new URLSearchParams({
+    org: issue.owner,
+    repo: issue.repo,
+    repoId: String(issue.repoId),
+    number: String(issue.number),
+  })
+
+export const fetchCardDetail = async (issue: IssueRef): Promise<CardDetail> =>
+  decodeCardDetail(await requestJson(`/api/board/issue?${issueQuery(issue)}`))
+
+export const fetchCardPullRequests = async (issue: IssueRef): Promise<CardPullRequests> =>
+  decodeCardPullRequests(await requestJson(`/api/board/issue-pulls?${issueQuery(issue)}`))
 
 export const fetchPlan = (org: string, board = DEFAULT_BOARD_ID): Promise<Plan> =>
   sentRead(async () =>

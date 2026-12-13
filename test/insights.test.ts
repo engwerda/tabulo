@@ -15,11 +15,13 @@ import {
   type RepoFacts,
   repoHealth,
 } from "../src/worker/insights.ts"
+import { testRepoId } from "./fixtures.ts"
 
 // Saturday 7 November 2026, 09:00 UTC.
 const NOW = Date.UTC(2026, 10, 7, 9, 0)
 
 const repo = (name: string, fields: Partial<ForgejoInsightRepo> = {}): ForgejoInsightRepo => ({
+  id: testRepoId(name),
   name,
   full_name: `acme/${name}`,
   private: true,
@@ -37,6 +39,7 @@ const person = (login: string) => ({
 
 const issue = (number: number, fields: Partial<ForgejoInsightIssue> = {}): ForgejoInsightIssue => ({
   number,
+  repository: { id: testRepoId("api") },
   title: `Issue ${number}`,
   html_url: `https://forgejo.example/acme/api/issues/${number}`,
   state: fields.closed_at == null ? "open" : "closed",
@@ -289,6 +292,8 @@ describe("buildInsights", () => {
 
     const { attention } = insights(loaded)
 
+    // Each names its repository's Forgejo id, which a link to an issue's card keeps.
+    expect(new Set(attention.map((item) => item.repoId))).toEqual(new Set([testRepoId("api")]))
     expect(attention.map(({ kind, title, ageDays }) => [kind, title, ageDays])).toEqual([
       ["failing_ci", "ci on main", 2],
       ["overdue_milestone", "1.0", 6],
@@ -298,6 +303,89 @@ describe("buildInsights", () => {
     ])
     expect(attention[0]?.detail).toBe("The last 2 runs failed")
     expect(attention[1]?.url).toBe("https://forgejo.example/acme/api/milestone/8")
+  })
+
+  it("counts, but needs no attention to, an issue of a repository Tabulo did not read", () => {
+    // The repository read answered api's id; its issues' listing came from the repository that
+    // took api's name meanwhile, whose name and pages Tabulo cannot know.
+    const stale = issue(4, {
+      repository: { id: 99 },
+      updated_at: "2026-09-01T08:00:00Z",
+      assignees: [person("grace")],
+    })
+    const { attention, tiles } = insights([activity({ open: [stale] })])
+
+    expect(attention).toEqual([])
+    expect(tiles.openIssues.value).toBe(1)
+  })
+
+  it("counts an issue of each repository its listings answered from, under one number", () => {
+    // The closed listing answered api's #9; the open listing, read after another repository took
+    // api's name, that repository's #9.
+    const closed = issue(9, {
+      created_at: "2026-10-20T08:00:00Z",
+      closed_at: "2026-11-02T08:00:00Z",
+    })
+    const open = issue(9, { repository: { id: 99 }, created_at: "2026-10-21T08:00:00Z" })
+
+    const { tiles } = insights([activity({ closed: [closed], open: [open] })])
+
+    expect(tiles.openIssues.value).toBe(1)
+    expect(tiles.issuesClosed.value).toBe(1)
+    expect(tiles.issuesOpened.value).toBe(2)
+  })
+
+  it.each([
+    ["first", false],
+    ["last", true],
+  ])(
+    "counts an issue for its own repository, though the listing of another chosen repository answered it %s",
+    (_, reversed) => {
+      // web's listing, read after frontend took web's name, answered frontend's stale #4.
+      const stale = issue(4, {
+        repository: { id: testRepoId("frontend") },
+        updated_at: "2026-09-01T08:00:00Z",
+        assignees: [person("grace")],
+      })
+      const loaded = [
+        activity({ repo: repo("web"), open: [stale] }),
+        activity({ repo: repo("frontend"), open: [stale] }),
+      ]
+
+      const { tiles, attention, repoStats } = insights(reversed ? loaded.reverse() : loaded)
+
+      expect(tiles.openIssues.value).toBe(1)
+      expect(Object.fromEntries(repoStats.map((each) => [each.name, each.openIssues]))).toEqual({
+        web: 0,
+        frontend: 1,
+      })
+      expect(attention.map(({ kind, repo, repoId }) => [kind, repo, repoId])).toEqual([
+        ["stale_issue", "frontend", testRepoId("frontend")],
+      ])
+    },
+  )
+
+  it("names each repository's Forgejo id, which tells apart two that answered under one name", () => {
+    // The first read answered web; the second, after a rename, another repository named web.
+    const { repoStats } = insights([
+      activity({ repo: repo("web") }),
+      activity({ repo: repo("web", { id: 99 }) }),
+    ])
+
+    expect(repoStats.map((each) => [each.name, each.repoId])).toEqual([
+      ["web", testRepoId("web")],
+      ["web", 99],
+    ])
+  })
+
+  it("counts a repository once, and every issue its reads listed, when two chosen names answer as it", () => {
+    const { tiles, repoStats } = insights([
+      activity({ open: [issue(1)] }),
+      activity({ open: [issue(2)] }),
+    ])
+
+    expect(tiles.openIssues.value).toBe(2)
+    expect(repoStats.map((each) => [each.name, each.openIssues])).toEqual([["api", 2]])
   })
 
   it("reads failing CI from the latest finished run of each workflow on the default branch", () => {
@@ -351,6 +439,29 @@ describe("buildInsights", () => {
 
     expect(result.ci?.medianDurationMinutes).toBe(20)
     expect(result.ci?.slowestWorkflows[0]?.medianDurationMinutes).toBe(20)
+  })
+
+  it("times each repository's workflow apart, though two answered under one name", () => {
+    // The first read answered web; the second, after a rename, another repository named web.
+    const result = insights([
+      activity({ repo: repo("web"), runs: [run("success", "2026-11-06T10:00:00Z", 10)] }),
+      activity({
+        repo: repo("web", { id: 99 }),
+        runs: [run("success", "2026-11-06T11:00:00Z", 30)],
+      }),
+    ])
+
+    expect(
+      result.ci?.slowestWorkflows.map(({ repo, repoId, medianDurationMinutes, runs }) => [
+        repo,
+        repoId,
+        medianDurationMinutes,
+        runs,
+      ]),
+    ).toEqual([
+      ["web", 99, 30, 1],
+      ["web", testRepoId("web"), 10, 1],
+    ])
   })
 
   it("counts an issue as closed by its state when Forgejo sends no close time", () => {
@@ -660,6 +771,8 @@ describe("byUrgency", () => {
     const item = (kind: AttentionItem["kind"], ageDays: number): AttentionItem => ({
       kind,
       repo: "api",
+      fullName: "acme/api",
+      repoId: testRepoId("api"),
       title: `${kind} ${ageDays}`,
       url: "",
       detail: "",

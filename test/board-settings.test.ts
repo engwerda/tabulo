@@ -19,7 +19,7 @@ import {
 } from "../src/client/board/board-settings.ts"
 import { project } from "../src/client/board/projection.ts"
 import type { Board, BoardCard, BoardColumn, SavedBoard } from "../src/shared/api.ts"
-import { testRepoId } from "./fixtures.ts"
+import { testReadRepos, testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
@@ -440,6 +440,7 @@ describe("a board once the server answers a save of its settings", () => {
     allColumns: [TODO, PROGRESS, REVIEW, DONE],
     cards: [card("1", "todo"), card("2", "done"), card("3", "Status/Review", "mobile")],
     failedRepos: [{ repo: "docs", message: "Forgejo answered 500" }],
+    readRepos: testReadRepos(["web", "mobile"]),
     closedSince: "2026-10-24T09:00:00.000Z",
     sprint: null,
     sprintSince: null,
@@ -538,6 +539,7 @@ describe("withColumnOrder", () => {
     allColumns: [TODO, PROGRESS, REVIEW, DONE],
     cards: [],
     failedRepos: [],
+    readRepos: testReadRepos(["web", "mobile"]),
     closedSince: "2026-10-24T09:00:00.000Z",
     sprint: null,
     sprintSince: null,

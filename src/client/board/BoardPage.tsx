@@ -18,11 +18,16 @@ import {
   fetchSprints,
   moveCard,
   RequestFailed,
+  readClock,
+  readTimesOf,
   setAssignee,
 } from "../api.ts"
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
+import { panelMountKey } from "../issue/panel-issue.ts"
+import { nameTaken } from "../issue/preview.ts"
+import { useForgejoLinks } from "../issue/use-forgejo-links.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
 import { PlanProperties } from "../plan/PlanProperties.tsx"
@@ -77,13 +82,18 @@ import {
   ALL_ISSUES,
   boardQueryKey,
   boardWriteKey,
+  CARD_PARAM,
+  CARD_REPO_PARAM,
   type CardMove,
+  cardRef,
+  cardRepoId,
+  creatableRepos,
   FILTER_PARAMS,
   isAnswered,
   isFiltered,
-  isNewIssue,
   ME,
   matchesFilters,
+  panelCard,
   panelCards,
   readFilters,
   type ShownBoard,
@@ -92,7 +102,9 @@ import {
   settingsMutationKey,
   shownSprint,
   unloadedColumns,
+  withCardParams,
   withFilter,
+  withoutCardParams,
   withoutFilters,
 } from "./board-view.ts"
 import { CardPanel, focusCardOrBoard } from "./CardPanel.tsx"
@@ -109,6 +121,7 @@ import {
   useNow,
   useOnline,
 } from "./page-parts.tsx"
+import { ownerIds } from "./projection.ts"
 import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
 import { useComposer } from "./use-composer.tsx"
@@ -125,7 +138,7 @@ import {
   retryMove,
   seenFrom,
   undoMove,
-  writtenKey,
+  writtenCard,
 } from "./writes.ts"
 
 const REFRESH_MS = 60_000
@@ -146,11 +159,10 @@ const afterPaletteCloses = (run: () => void) => () => void window.setTimeout(run
 export type CardUpdate = {
   readonly run: () => Promise<CardUpdateResult>
   readonly done: string
-  readonly issue: string
+  readonly issue: Pick<BoardCard, "repo" | "repoId" | "number">
   /** Reverses the change, and says what that did ("Removed Kind/Bug from api#3"). */
   readonly undo?: { readonly run: () => Promise<CardUpdateResult>; readonly done: string }
 }
-const CARD_PARAM = "card"
 
 const COLUMN_ORDER_TOAST = "columns"
 
@@ -169,9 +181,6 @@ const readCollapsed = (key: string): ReadonlySet<string> => {
     return new Set()
   }
 }
-
-/** `repo#number`, the card parameter's value. */
-const cardRef = (card: ShownCard) => `${card.repo}#${card.number}`
 
 const BoardSkeleton = () => (
   <div className="flex h-full gap-3 overflow-hidden px-4 pb-4 sm:px-6" aria-hidden="true">
@@ -369,14 +378,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     navigate(boardViewHref("board", org, DEFAULT_BOARD_ID), { replace: true })
   }, [boardMissing, org, boardId, loadedBefore, toast, navigate])
 
-  const setCardParam = (value: string | null, replace: boolean) =>
+  /** Opens the panel of `card`, naming its repository, or closes it for null. */
+  const setCardParam = (card: ShownCard | null, replace: boolean) =>
     setParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        if (value === null) next.delete(CARD_PARAM)
-        else next.set(CARD_PARAM, value)
-        return next
-      },
+      (current) => (card === null ? withoutCardParams(current) : withCardParams(current, card)),
       { replace },
     )
 
@@ -409,8 +414,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const planWrites = usePlanWrites(org, boardId, { offlineNotice, landed: () => {} })
   const today = localDay(now)
 
-  // Cards whose move or placement the server has not confirmed yet.
-  const saving = new Set(queued.map(writtenKey))
+  // Cards whose move or placement the server has not confirmed yet, by `cardMountKey`.
+  const saving = new Set(queued.map(writtenCard))
 
   /** This board as it shows before any hold: as the server has it, with the writes on their way. */
   const boardNow = () => orgViews(queryClient, org).boards.get(boardId)
@@ -440,30 +445,35 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     },
   })
 
-  /** Moves a card the board shows, from a drag, its menu, or its panel. */
-  const startMove = (cardMove: CardMove) => {
+  /**
+   * Moves a card the board shows, from a drag, its menu, or its panel; a drag names the repository
+   * of the card it picked up (`picked`).
+   */
+  const notOnBoard = (gone: Pick<ShownCard, "repo" | "repoId" | "number">) => {
+    land()
+    toast({
+      tone: "warning",
+      title: (
+        <>
+          <IssueRef repo={gone.repo} number={gone.number} /> is no longer on this board
+        </>
+      ),
+      detail: "Someone changed it meanwhile, so it did not move.",
+      key: aboutCard(gone),
+    })
+  }
+
+  const startMove = (cardMove: CardMove, picked?: BoardCard) => {
     const current = boardNow()
     const made = current === undefined ? undefined : boardMove(current, cardMove)
     if (made === undefined) {
       const gone = shownBoard.current?.cards.find((candidate) => candidate.key === cardMove.key)
-      if (gone !== undefined) {
-        land()
-        toast({
-          tone: "warning",
-          title: (
-            <>
-              <IssueRef repo={gone.repo} number={gone.number} /> is no longer on this board
-            </>
-          ),
-          detail: "Someone changed it meanwhile, so it did not move.",
-          key: aboutCard(gone),
-        })
-      }
+      if (gone !== undefined) notOnBoard(gone)
       return
     }
     // From the column the member sees the card in, so the server refuses a move made on a held
     // layout that is out of date.
-    sendMove(seenFrom(made, shownBoard.current), "board")
+    sendMove(seenFrom(made, shownBoard.current, picked), "board")
   }
 
   /**
@@ -637,17 +647,26 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     onError: (error, variables) =>
       toast({
         tone: "error",
-        title: `Could not change ${variables.issue}`,
-        key: `card:${variables.issue}`,
+        title: `Could not change ${cardRef(variables.issue)}`,
+        key: aboutCard(variables.issue),
         detail: error.message,
         action: { label: "Retry", run: () => update.mutate(variables) },
       }),
   })
 
   const toggleAssigned = (card: ShownCard) => {
+    // A new issue on its way shows no assign action.
+    if (!isAnswered(card)) return
     const assigned = card.assignees.some((assignee) => assignee.login === viewer.login)
     const set = (to: boolean) => () =>
-      setAssignee({ org, repo: card.repo, number: card.number, login: viewer.login, assigned: to })
+      setAssignee({
+        org,
+        repo: card.repo,
+        repoId: card.repoId,
+        number: card.number,
+        login: viewer.login,
+        assigned: to,
+      })
     update.mutate({
       run: set(!assigned),
       undo: {
@@ -656,7 +675,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           ? `Assigned ${card.repo}#${card.number} to you`
           : `Unassigned you from ${card.repo}#${card.number}`,
       },
-      issue: `${card.repo}#${card.number}`,
+      issue: card,
       done: assigned
         ? `Unassigned you from ${card.repo}#${card.number}`
         : `Assigned ${card.repo}#${card.number} to you`,
@@ -672,16 +691,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       return next
     })
 
-  const copyLink = (card: ShownCard) => copyIssueLink(toast, card.url, "issue")
-
-  const archived = new Set(
-    (repos.data ?? []).filter((repo) => repo.archived).map((repo) => repo.name),
-  )
-  const failed = new Set((data?.failedRepos ?? []).map((failure) => failure.repo))
-  const creatableRepos = (data?.board.repos ?? []).filter(
-    (repo) => !archived.has(repo) && !failed.has(repo),
-  )
-  const canCreate = data?.viewerCanArrange === true && creatableRepos.length > 0
+  const creatable = data === undefined ? [] : creatableRepos(data, repos.data)
+  const canCreate = data?.viewerCanArrange === true && creatable.length > 0
   const firstCreatable = data?.columns.find((column) => column._tag !== "Done")
   // The columns whose cards the board's own read did not list: every column while the board shows
   // a repository that read did not list, as one that failed or while a save that adds one waits,
@@ -689,13 +700,45 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // board is judged by the read its cards came from.
   const unloaded = unloadedColumns(data, shownRead)
 
+  // The open card stays the issue of the repository the address names, which an address that names
+  // none gets once it shows the card.
+  const panelRepoId = cardRepoId(params)
   const selectedCard =
     selectedRef === null || data === undefined
       ? undefined
-      : data.cards.find(
-          (card) =>
-            !isNewIssue(card.key) && cardRef(card).toLowerCase() === selectedRef.toLowerCase(),
-        )
+      : panelCard(data.cards, selectedRef, panelRepoId).card
+  const shownRepoId = selectedCard?.repoId
+  // A held board may show a card under a name a newer read read as another repository's: its
+  // Forgejo address by that name would open the other one.
+  const taken = nameTaken((repo) => ownerIds(org, views.owners, repo))
+  // A card's Forgejo address, by the board as read now (`forgejoUrl`); a card's open menu follows.
+  const forgejoLink = useForgejoLinks(taken)
+  const cardUrl = (card: ShownCard) =>
+    isAnswered(card) ? forgejoLink({ ...card, owner: org }) : null
+  const linked = (card: ShownCard) => cardUrl(card) !== null
+  const copyLink = (card: ShownCard) => {
+    const url = cardUrl(card)
+    if (url !== null) copyIssueLink(toast, url, "issue")
+  }
+  // When the address came to name its card, by the clock reads are dated by: only a board read
+  // sent since says the board does not have the issue, so a link to an issue the cached board does
+  // not list as that issue waits for the board's next read.
+  const askedCard = selectedRef === null ? null : JSON.stringify([selectedRef, panelRepoId ?? null])
+  const asked = useRef({ card: null as string | null, at: 0, readAgain: false })
+  if (asked.current.card !== askedCard) {
+    asked.current = { card: askedCard, at: readClock(), readAgain: false }
+  }
+  useEffect(() => {
+    if (shownRepoId === undefined || panelRepoId !== undefined) return
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.set(CARD_REPO_PARAM, String(shownRepoId))
+        return next
+      },
+      { replace: true },
+    )
+  }, [shownRepoId, panelRepoId, setParams])
   const selectedColumn =
     selectedCard === undefined || data === undefined
       ? []
@@ -706,7 +749,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       : selectedColumn.findIndex((card) => card.key === selectedCard.key)
   const step = (offset: -1 | 1) => {
     const target = selectedColumn[selectedIndex + offset]
-    if (target !== undefined) setCardParam(cardRef(target), true)
+    if (target !== undefined) setCardParam(target, true)
   }
   // What hides the open card from the columns: the filters, or the sprint alone.
   const selectedHidden =
@@ -765,11 +808,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // palette, counts as opened here; one in the address on load, or reached with Back or Forward,
   // does not, since the entry before it may not be this board.
   const pushedFrom = useRef<string | null>(null)
-  const boardAddress = () => {
-    const next = new URLSearchParams(window.location.search)
-    next.delete(CARD_PARAM)
-    return next.toString()
-  }
+  const boardAddress = () =>
+    withoutCardParams(new URLSearchParams(window.location.search)).toString()
   const shownRef = useRef(selectedRef)
   // The address Back or Forward last went to. Captured, so it is known before the router's own
   // listener re-renders the board and runs the effect below.
@@ -789,7 +829,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (selectedRef === null) pushedFrom.current = null
     else if (previous === null && !viaHistory) pushedFrom.current = boardAddress()
   })
-  const openPanel = (card: ShownCard) => setCardParam(cardRef(card), selectedRef !== null)
+  const openPanel = (card: ShownCard) => setCardParam(card, selectedRef !== null)
   const closePanel = () => {
     if (pushedFrom.current !== null && pushedFrom.current === boardAddress()) {
       window.history.back()
@@ -797,15 +837,37 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       setCardParam(null, true)
     }
     pushedFrom.current = null
-    if (selectedCard !== undefined) focusCardOrBoard(selectedCard.key, selectedCard.column)
+    if (selectedCard !== undefined) focusCardOrBoard(selectedCard, selectedCard.column)
   }
 
-  // A card in the address that the board does not have, such as a closed issue's old link.
+  // A card in the address that the board does not have, such as a closed issue's old link. The
+  // board as it is now decides, also while the page holds it as the member uses it, and only by a
+  // read sent since the address named the card, which waits while a drag holds the board still. A
+  // write on its way, whose end reads the board again, may still change what the board shows.
   useEffect(() => {
-    if (selectedRef === null || data === undefined || selectedCard !== undefined) return
+    if (selectedRef === null || live === undefined || moving) return
+    const now = panelCard(live.cards, selectedRef, panelRepoId)
+    if (now.card !== undefined) return
+    const read = board.data === undefined ? undefined : readTimesOf(board.data)
+    if (read === undefined || read.sentAt < asked.current.at) {
+      if (!asked.current.readAgain && !board.isFetching && !dragHolds(queryClient, boardKey)) {
+        asked.current.readAgain = true
+        void board.refetch()
+      }
+      return
+    }
+    if (now.replaced) {
+      toast({
+        tone: "warning",
+        title: `${selectedRef} is now another issue`,
+        detail: "Its repository was renamed or replaced meanwhile, so Tabulo closed its details.",
+      })
+      setCardParam(null, true)
+      return
+    }
     // A repository that failed to load this time keeps its card open until it loads again.
     const repo = selectedRef.split("#")[0]?.toLowerCase()
-    if (data.failedRepos.some((failure) => failure.repo.toLowerCase() === repo)) return
+    if (live.failedRepos.some((failure) => failure.repo.toLowerCase() === repo)) return
     toast({
       tone: "warning",
       title: `${selectedRef} is not on this board`,
@@ -848,7 +910,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     } else if (selectedCard !== undefined && (key === "j" || key === "J")) step(1)
     else if (selectedCard !== undefined && (key === "k" || key === "K")) step(-1)
     else if (selectedCard !== undefined && (key === "o" || key === "O")) {
-      window.open(selectedCard.url, "_blank", "noreferrer")
+      const url = cardUrl(selectedCard)
+      if (url !== null) window.open(url, "_blank", "noreferrer")
     } else if (
       selectedCard !== undefined &&
       (key === "a" || key === "A") &&
@@ -886,8 +949,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // A card's link keeps the board's filters, but not the search text, so typing does not re-render
   // every card.
   const hrefBase = (() => {
-    const next = new URLSearchParams(params)
-    next.delete(CARD_PARAM)
+    const next = withoutCardParams(params)
     next.delete(FILTER_PARAMS.text)
     return next.toString()
   })()
@@ -958,7 +1020,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           board: data,
           canCreate,
           filteredOut: noMatches,
-          repos: creatableRepos,
+          repos: creatable,
           sprint,
           allIssues: filters.sprint === ALL_ISSUES,
           pending: queued,
@@ -1363,8 +1425,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                   canCreate={canCreate}
                   composer={composerView}
                   actions={actions}
+                  linked={linked}
                   hrefBase={hrefBase}
-                  onMove={(cardMove) => startMove(cardMove)}
+                  onMove={(cardMove, picked) => startMove(cardMove, picked)}
+                  onStayed={(picked) => {
+                    // The board as it is now, not as the page holds it while the member uses it.
+                    const now = boardNow()?.cards.find((card) => card.key === picked.key)
+                    if (now === undefined || !sameIssue(now, picked)) notOnBoard(picked)
+                  }}
                   onArrange={(key, overKey) =>
                     arrangeColumns(key, (draft) => dropColumn(draft, key, overKey), "move", "Retry")
                   }
@@ -1381,8 +1449,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
           {data !== undefined && selectedCard !== undefined && (
             <CardPanel
+              key={panelMountKey(selectedCard)}
               org={data.org}
               card={selectedCard}
+              nameTaken={taken}
               columns={data.columns}
               viewer={viewer.login}
               movable={data.viewerCanArrange && selectedCard.readOnlyReason === null}
@@ -1391,12 +1461,12 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                 count: selectedColumn.length,
                 hidden: selectedHidden,
               }}
-              plan={isAnswered(selectedCard) ? planRows(selectedCard) : null}
+              plan={planRows(selectedCard)}
               onStep={step}
               onMoveTo={(column) => moveToTop(selectedCard, column)}
               onToggleAssigned={() => toggleAssigned(selectedCard)}
               onUpdate={(change) => update.mutate(change)}
-              onCommented={(key) => storeComment(queryClient, org, key)}
+              onCommented={(issue) => storeComment(queryClient, org, issue)}
               updating={update.isPending}
               onClose={closePanel}
             />

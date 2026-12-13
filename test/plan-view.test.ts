@@ -15,6 +15,7 @@ import {
   type OrgWrite,
   type PlaceWrite,
   placedAgain,
+  planPlacement,
   refusal,
   type SprintClose,
   type SprintWrite,
@@ -53,6 +54,7 @@ import {
   type PlanListId,
   type PlannedPlace,
   parsePoints,
+  pickIssue,
   placedPlan,
   placeScope,
   planLists,
@@ -99,7 +101,7 @@ import {
   type PlanItem,
   type Sprint,
 } from "../src/shared/api.ts"
-import { testRepoId } from "./fixtures.ts"
+import { testReadRepos, testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 /** No sprint taken by another add of the member's (`settledAsRead`). */
@@ -158,6 +160,7 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   unlisted: {},
   otherSprints: [],
   failedRepos: [],
+  readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
 })
 
@@ -839,6 +842,10 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [item(1, inSprint), item(2, planned("a3"))],
       failedRepos: [],
+      readRepos: [
+        { repo: "api", repoId: testRepoId("api") },
+        { repo: "web", repoId: testRepoId("api") },
+      ],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -877,6 +884,10 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [taken, item(1, inSprint), item(2, planned("a3"))],
       failedRepos: [],
+      readRepos: [
+        { repo: "api", repoId: testRepoId("api") },
+        { repo: "web", repoId: testRepoId("site") },
+      ],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -899,8 +910,9 @@ describe("a drop beside an issue that no read lists any more", () => {
   })
 
   for (const back of [true, false]) {
-    it(`takes the issue as a newer read lists it under the name its repository took since, ${back ? "back in the backlog" : "still in the sprint"}`, () => {
-      // web was renamed site; someone put web#9 back in the backlog since the drop, or did not.
+    it(`shows it nowhere once a newer read lists the issue under the name its repository took since, ${back ? "back in the backlog" : "still in the sprint"}`, () => {
+      // web was renamed site; someone put web#9 back in the backlog since the drop, or did not. The
+      // server takes a neighbour only under the name its repository has, so it refuses the drop.
       const site = {
         ...web(back ? planned("a1") : planned("a1", { sprint: 7 })),
         key: "acme/site#9",
@@ -911,10 +923,8 @@ describe("a drop beside an issue that no read lists any more", () => {
         readOf(["api", "site"], [site, item(1, inSprint), item(2, planned("a3"))], 2),
       )
 
-      expect(sprintOf(views)).toEqual(
-        back ? ["acme/api#1"] : ["acme/site#9", "acme/api#2", "acme/api#1"],
-      )
-      expect(views.placedBy.get("acme/api#2")?.rank).toBe(back ? undefined : drop)
+      expect(sprintOf(views)).toEqual(back ? ["acme/api#1"] : ["acme/site#9", "acme/api#1"])
+      expect(views.placedBy.get("acme/api#2")).toBeUndefined()
     })
   }
 
@@ -964,7 +974,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     url: "https://forgejo.example/acme/site/issues/9",
   })
 
-  it("takes the issue as a newer read lists it under its repository's new name over the answer to the write the drop rests on", () => {
+  it("shows it nowhere once a newer read lists the issue under its repository's new name, whatever the answer to the write the drop rests on", () => {
     // The drop rests on the member's move of web#9, saved in Sprint 7 at revision 2. web was renamed
     // site since, and a newer read lists the issue back in the backlog at revision 3.
     const keptWeb = web(planned("a1", { sprint: 7 }))
@@ -1138,6 +1148,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [closed],
       failedRepos: [],
+      readRepos: [{ repo: "site", repoId: testRepoId("api") }],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -1157,7 +1168,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
-  it("takes the answer to the write the drop rests on over a newer read under the repository's new name, when the answer's plan is later than that read's, though the session already knows that plan", () => {
+  it("shows it nowhere once a newer read lists the issue under its repository's new name, though the answer to the write the drop rests on has a later plan under the old name", () => {
     // The drop rests on the member's move of web#9, which reopened it in the backlog at revision 2,
     // as the session knows. web was renamed site, and a board read before the move was saved lists
     // the issue closed at revision 1.
@@ -1208,6 +1219,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [closed],
       failedRepos: [],
+      readRepos: [{ repo: "site", repoId: testRepoId("api") }],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -1229,7 +1241,8 @@ describe("a drop beside an issue that no read lists any more", () => {
       },
     )
 
-    expect(views.placedBy.get("acme/api#2")?.rank).toBe(resting)
+    // api#2 stays where it was.
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
     expect(keys(planLists(views.plans.get("default") as Plan).backlog)).toEqual([
       "acme/api#2",
       "acme/api#4",
@@ -1241,7 +1254,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     // Sprint 7; web was renamed site since, and a newer read lists the issue in the backlog.
     const create = madeCreate(
       { org: "acme", board: "default" },
-      { repo: "web", title: "New", column: "todo", sprint: 7 },
+      { repo: "web", repoId: testRepoId("api"), title: "New", column: "todo", sprint: 7 },
       "2026-11-09T12:00:00Z",
     )
     const resting = madePlacement(
@@ -1276,7 +1289,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           ...NO_WRITES,
           pending: [resting],
           answers: new Map([[create, answer]]),
-          created: new Map([[create.key, "acme/web#9"]]),
+          created: new Map([[create.key, { key: "acme/web#9", repoId: testRepoId("api") }]]),
         },
       )
     const issues = [
@@ -1301,7 +1314,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     // plan yet; a read later still lists another repository's issue under site#9.
     const create = madeCreate(
       { org: "acme", board: "default" },
-      { repo: "web", title: "New", column: "todo", sprint: 7 },
+      { repo: "web", repoId: testRepoId("api"), title: "New", column: "todo", sprint: 7 },
       "2026-11-09T12:00:00Z",
     )
     const resting = madePlacement(
@@ -1347,7 +1360,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         ...NO_WRITES,
         pending: [resting],
         answers: new Map([[create, answer]]),
-        created: new Map([[create.key, "acme/web#9"]]),
+        created: new Map([[create.key, { key: "acme/web#9", repoId: testRepoId("api") }]]),
       },
     )
 
@@ -1361,7 +1374,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     // closed at the same revision.
     const create = madeCreate(
       { org: "acme", board: "default" },
-      { repo: "web", title: "New", column: "todo" },
+      { repo: "web", repoId: testRepoId("api"), title: "New", column: "todo" },
       "2026-11-09T12:00:00Z",
     )
     const resting = madePlacement(
@@ -1396,6 +1409,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [closed],
       failedRepos: [],
+      readRepos: [{ repo: "site", repoId: testRepoId("api") }],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -1421,7 +1435,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         ...NO_WRITES,
         pending: [resting],
         answers: new Map([[create, { card: web(planned("a1")) }]]),
-        created: new Map([[create.key, "acme/web#9"]]),
+        created: new Map([[create.key, { key: "acme/web#9", repoId: testRepoId("api") }]]),
       },
     )
 
@@ -1434,7 +1448,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     // longer names web.
     const create = madeCreate(
       { org: "acme", board: "default" },
-      { repo: "web", title: "New", column: "todo", sprint: 7 },
+      { repo: "web", repoId: testRepoId("api"), title: "New", column: "todo", sprint: 7 },
       "2026-11-09T12:00:00Z",
     )
     const resting = madePlacement(
@@ -1476,7 +1490,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         ...NO_WRITES,
         pending: [resting],
         answers: new Map([[create, { card: web(planned("a1", { sprint: 7 })) }]]),
-        created: new Map([[create.key, "acme/web#9"]]),
+        created: new Map([[create.key, { key: "acme/web#9", repoId: testRepoId("api") }]]),
       },
     )
 
@@ -1683,7 +1697,7 @@ describe("a drop beside an issue that no read lists any more", () => {
   })
 
   for (const renamed of [false, true]) {
-    it(`shows a drop beside an issue as the member's saved close of its sprint answered it${renamed ? ", under the name its repository took since" : ""}`, () => {
+    it(`shows a drop beside an issue as the member's saved close of its sprint answered it${renamed ? ", nowhere once it answered it under the name its repository took since" : ""}`, () => {
       // The member closed Sprint 7 into Sprint 8 and dropped api#3 between web#9 and api#1 there
       // while the close was on its way. The close is saved and answered both rolled over; no read
       // lists web#9, which the drop kept in Sprint 7.
@@ -1739,8 +1753,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         { ...NO_WRITES, pending: [drop], endings: new Map([[close, closed]]) },
       )
 
-      expect(sprintOf(views)).toEqual(["acme/api#3", "acme/api#1"])
-      expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
+      // The server takes a neighbour only under the name its repository has, so it refuses a drop
+      // that names web#9 once the close answered the issue as site#9.
+      expect(sprintOf(views)).toEqual(renamed ? ["acme/api#1"] : ["acme/api#3", "acme/api#1"])
+      expect(views.placedBy.get("acme/api#3")?.rank).toBe(renamed ? undefined : drop)
     })
   }
 
@@ -1925,6 +1941,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [{ ...closedWeb, column: "done" }],
       failedRepos: [],
+      readRepos: [{ repo: "web", repoId: testRepoId("api") }],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -2047,7 +2064,7 @@ describe("a drop beside an issue that no read lists any more", () => {
   })
 
   for (const renamed of [false, true]) {
-    it(`shows a drop beside an issue as the member's saved placement of it answered${renamed ? ", under the name its repository took since" : ""}`, () => {
+    it(`shows a drop beside an issue as the member's saved placement of it answered${renamed ? ", nowhere once it answered it under the name its repository took since" : ""}`, () => {
       // The member placed web#9 from Sprint 7 into Sprint 8, which is saved, and dropped api#3
       // between web#9 and api#1 there; the drop kept web#9 in Sprint 7, and no read lists it.
       const next: Sprint = { ...SPRINT, id: 8, name: "Sprint 8", startsOn: "2026-11-16" }
@@ -2097,13 +2114,15 @@ describe("a drop beside an issue that no read lists any more", () => {
       const into = planLists(views.plans.get("default") as Plan).planned.find(
         (list) => list.sprint.id === 8,
       )
-      expect(keys(into?.items ?? [])).toEqual(["acme/api#3", "acme/api#1"])
-      expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
+      expect(keys(into?.items ?? [])).toEqual(
+        renamed ? ["acme/api#1"] : ["acme/api#3", "acme/api#1"],
+      )
+      expect(views.placedBy.get("acme/api#3")?.rank).toBe(renamed ? undefined : drop)
     })
   }
 
   for (const renamed of [false, true]) {
-    it(`shows a drop beside an issue that a newer plan lists as the member's saved move of it answered${renamed ? ", under the name its repository took since" : ""}`, () => {
+    it(`shows a drop beside an issue that a newer plan lists as the member's saved move of it answered${renamed ? ", nowhere once it lists it under the name its repository took since" : ""}`, () => {
       // The drop put api#3 between web#9 and api#1 in Sprint 8, keeping web#9 as it was. The
       // member's move of web#9 on another board is saved since, and a newer plan lists the issue
       // as the move answered it.
@@ -2166,8 +2185,10 @@ describe("a drop beside an issue that no read lists any more", () => {
       const into = planLists(views.plans.get("default") as Plan).planned.find(
         (list) => list.sprint.id === 8,
       )
-      expect(keys(into?.items ?? [])).toEqual([moved.key, "acme/api#3", "acme/api#1"])
-      expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
+      expect(keys(into?.items ?? [])).toEqual(
+        renamed ? [moved.key, "acme/api#1"] : [moved.key, "acme/api#3", "acme/api#1"],
+      )
+      expect(views.placedBy.get("acme/api#3")?.rank).toBe(renamed ? undefined : drop)
     })
   }
 
@@ -2224,8 +2245,9 @@ describe("a drop beside an issue that no read lists any more", () => {
       expect(backlog.slice(0, 2)).toEqual(["acme/site#9", "acme/api#3"])
       expect(views.placedBy.get("acme/api#3")?.rank).toBe(second)
       if (earlier) {
-        expect(backlog.slice(2, 4)).toEqual(["acme/api#2", "acme/api#1"])
-        expect(views.placedBy.get("acme/api#2")?.rank).toBe(first)
+        // The server refuses the first drop, which names web#9 by the name web had.
+        expect(backlog.slice(2, 4)).toEqual(["acme/api#1", "acme/api#2"])
+        expect(views.placedBy.get("acme/api#2")).toBeUndefined()
       }
     })
   }
@@ -2364,6 +2386,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards,
       failedRepos: [],
+      readRepos: testReadRepos(repos),
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -2409,6 +2432,49 @@ describe("a drop beside an issue that no read lists any more", () => {
   })
 })
 
+describe("a placement beside an issue the member saw of another repository than the one under its key", () => {
+  // The member dropped New #5 between #1 and #2 of the backlog, #1 as the repository renamed away
+  // had it; the plan now shows api's #1 under the key.
+  const between = (afterRepoId: number) =>
+    placeWrite("default", {
+      key: "acme/api#5",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2", afterRepoId },
+    })
+  const shown = (write: PlaceWrite) =>
+    queuedPlans(new Map([["default", backlog]]), [write]).get("default") as ShownPlan
+
+  it("shows nowhere, as the server refuses it", () => {
+    expect(backlogOf(shown(between(testRepoId("api") + 1)))).toEqual(backlogOf(backlog))
+    expect(backlogOf(shown(between(testRepoId("api"))))).toEqual([1, 5, 2, 3])
+  })
+
+  it("names the repository each issue showed with on the plan the member saw", () => {
+    const renamedAway = planOf(
+      backlog.items.map((each) =>
+        each.number === 1 ? { ...each, repoId: testRepoId("api") + 1 } : each,
+      ),
+    )
+    const made = planPlacement(
+      renamedAway,
+      {
+        key: "acme/api#5",
+        toSprint: null,
+        target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+      },
+      item(5, null, "2026-10-03T08:00:00Z"),
+    )
+
+    expect(made?.placement.target).toEqual({
+      _tag: "Between",
+      afterKey: "acme/api#1",
+      afterRepoId: testRepoId("api") + 1,
+      beforeKey: "acme/api#2",
+      beforeRepoId: testRepoId("api"),
+    })
+  })
+})
+
 describe("sentPlacement", () => {
   it("sends an end of the backlog as an end, which the server finds on the board's plan", () => {
     const write = placeWrite("default", {
@@ -2433,16 +2499,43 @@ describe("sentPlacement", () => {
     const write = placeWrite("default", {
       key: "acme/api#3",
       toSprint: null,
-      target: { _tag: "Between", afterKey: "new:1", beforeKey: "acme/api#1" },
+      target: {
+        _tag: "Between",
+        afterKey: "new:1",
+        beforeKey: "acme/api#1",
+        beforeRepoId: testRepoId("api"),
+      },
     })
 
     expect(
-      sentPlacement(write, { ...NO_WRITES, created: new Map([["new:1", "acme/api#9"]]) }).place,
+      sentPlacement(write, {
+        ...NO_WRITES,
+        created: new Map([["new:1", { key: "acme/api#9", repoId: testRepoId("api") }]]),
+      }).place,
     ).toEqual({
       _tag: "Between",
       afterKey: "acme/api#9",
+      afterRepoId: testRepoId("api"),
       beforeKey: "acme/api#1",
+      beforeRepoId: testRepoId("api"),
     })
+  })
+})
+
+describe("the issue a drag picks up", () => {
+  it("keeps the issue picked up at the press once a read lists another under its key", () => {
+    const shown = item(3, null)
+    const replacement = { ...item(3, null), repoId: testRepoId("api") + 1, title: "Replacement" }
+    // The member presses api#3; a read replaces it before the pointer moves far enough to start
+    // the drag, and again during it.
+    const pressed = pickIssue(null, shown.key, shown)
+    const started = pickIssue(pressed, shown.key, replacement)
+
+    expect(started).toMatchObject({ key: "acme/api#3", repoId: testRepoId("api") })
+    // A press that started no drag let its pick go, so the next press picks up the issue listed
+    // now, as does a press of another issue.
+    expect(pickIssue(null, shown.key, replacement)).toMatchObject({ repoId: testRepoId("api") + 1 })
+    expect(pickIssue(pressed, "acme/api#4", item(4, null))).toMatchObject({ key: "acme/api#4" })
   })
 })
 
@@ -2469,6 +2562,41 @@ describe("findPlanPreview and planPreviewMiss", () => {
     })
     // An issue in another board's sprint is in neither list.
     expect(findPlanPreview("acme", lists, "acme/api#4")).toBeUndefined()
+  })
+
+  it("finds the issue of the repository of the row that opened the preview", () => {
+    const lists = planLists(backlog)
+    const shown = findPlanPreview("acme", lists, "acme/api#2")
+    if (shown === undefined) throw new Error("the plan does not list api#2")
+
+    expect(findPlanPreview("acme", lists, "acme/api#2", shown.issue.repoId)?.item).toBe(shown.item)
+    // A read after another repository took api's name lists its #2 under the same key.
+    expect(findPlanPreview("acme", lists, "acme/api#2", shown.issue.repoId + 1)).toBeUndefined()
+  })
+
+  it("finds the row's issue under its repository's new name once another took the old one", () => {
+    // A read after api was renamed core, and another repository took api's name, lists the issue
+    // as core#2 and the other's #2 as api#2.
+    const shown = findPlanPreview("acme", planLists(backlog), "acme/api#2")
+    if (shown === undefined) throw new Error("the plan does not list api#2")
+    const { repoId } = shown.issue
+    const read = {
+      ...backlog,
+      items: backlog.items.flatMap((each) =>
+        each.number === 2
+          ? [
+              { ...each, key: "acme/core#2", repo: "core" },
+              { ...each, key: "acme/api#2", repoId: repoId + 1, title: "Another" },
+            ]
+          : [each],
+      ),
+    }
+
+    const found = findPlanPreview("acme", planLists(read), "acme/api#2", repoId)
+    expect(found?.issue).toMatchObject({ key: "acme/core#2", repoId })
+    expect(found?.item.title).toBe(shown.item.title)
+    // A link, which names no row, finds the issue under the name.
+    expect(findPlanPreview("acme", planLists(read), "acme/api#2")?.item.title).toBe("Another")
   })
 
   it("closes a preview the plan does not list, unless a repository failed to load", () => {
@@ -2823,10 +2951,17 @@ describe("sprints on the Plan page", () => {
 
     const shown = queuedPlans(plans, [placeWrite("default", between)]).get("default") as Plan
     expect(numbers(planLists(shown).active?.items ?? [])).toEqual([7, 3, 1])
-    expect(sentPlacement(placeWrite("default", between), NO_WRITES)).toMatchObject({
+    const named = into({
+      _tag: "Between",
+      afterKey: "acme/api#7",
+      afterRepoId: testRepoId("api"),
+      beforeKey: "acme/api#1",
+      beforeRepoId: testRepoId("api"),
+    })
+    expect(sentPlacement(placeWrite("default", named), NO_WRITES)).toMatchObject({
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: 1,
-      place: { _tag: "Between", afterKey: "acme/api#7", beforeKey: "acme/api#1" },
+      place: named.target,
     })
   })
 
@@ -2922,6 +3057,7 @@ describe("sprints on the Plan page", () => {
       allColumns: read.columns,
       cards: read.items.filter((each) => each.number !== 7 && each.number !== 4),
       failedRepos: [],
+      readRepos: read.readRepos,
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,

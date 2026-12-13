@@ -5,9 +5,10 @@ import {
   type EpicLink,
   type Epics,
 } from "../../shared/api.ts"
-import { everyBoardQueryKey } from "../board/board-view.ts"
+import { everyBoardQueryKey, withCardParams } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
+import { indexedRepoIds } from "../issue/repo-ids.ts"
 import { boardViewHref } from "../scope/views.ts"
 
 /**
@@ -46,15 +47,16 @@ export const newestBoard = (reads: ReadonlyArray<BoardRead>): LinkedBoard | unde
   )?.data
 
 /**
- * The address that opens an open issue of the organization in `board`'s side panel, when that
- * board shows the issue's repository. A closed issue may have left the Done column, so it has
- * none. Without one the item links to Forgejo.
+ * The address that opens an open issue of the organization in `board`'s side panel, on that
+ * repository's issue (`withCardParams`), when that board shows the issue's repository. A closed
+ * issue may have left the Done column, so it has none. Without one the item links to Forgejo.
  */
 export const boardCardHref = (
   org: string,
   board: LinkedBoard | undefined,
   issue: {
     readonly repo: string
+    readonly repoId: number
     readonly number: number
     readonly state: "open" | "closed"
   },
@@ -62,12 +64,7 @@ export const boardCardHref = (
   const repo = shortRepo(org, issue.repo)
   if (issue.state !== "open" || repo.includes("/")) return null
   if (!board?.repos.some((shown) => shown.toLowerCase() === repo.toLowerCase())) return null
-  return boardViewHref(
-    "board",
-    org,
-    board.id,
-    new URLSearchParams({ card: `${repo}#${issue.number}` }),
-  )
+  return boardViewHref("board", org, board.id, withCardParams(undefined, { ...issue, repo }))
 }
 
 export const completion = ({ total, done }: Pick<Epic["progress"], "total" | "done">) =>
@@ -195,14 +192,24 @@ export type EpicPreview = {
 const named = (ref: string) => (issue: { readonly key: string }) => issue.key === ref.toLowerCase()
 
 /**
- * The preview of `ref`, an issue's `owner/repo#number`, among every epic of the answer, whatever
- * the filters show, matching without regard to case: an issue of an epic, or the issue that
- * describes one, whose own plan the answer carries, so the preview names its epic and estimate
- * even when the page does not list that epic. An issue shows under its repository's current name
- * only.
+ * The first epic that holds the issue `ref`, of the repository `repoId` when given, and the first
+ * epic that issue describes. With `repoId`, when the answer has neither under `ref`'s name, they are
+ * of that repository's issue of `ref`'s number under any name, as after its repository was renamed.
  */
-export const findEpicPreview = (data: Epics, ref: string): EpicPreview | undefined => {
-  const isRef = named(ref)
+const epicRelations = (data: Epics, ref: string, repoId: number | undefined) => {
+  const byName = relationsOf(
+    data,
+    (issue) => named(ref)(issue) && (repoId === undefined || issue.repoId === repoId),
+  )
+  if (byName.member !== undefined || byName.link !== undefined || repoId === undefined) {
+    return byName
+  }
+  const number = Number(ref.slice(ref.lastIndexOf("#") + 1))
+  return relationsOf(data, (issue) => issue.repoId === repoId && issue.number === number)
+}
+
+/** The first epic that holds an issue `isRef` takes, and the first epic that issue describes. */
+const relationsOf = (data: Epics, isRef: (issue: ReadEpicIssue | ReadEpicLink) => boolean) => {
   let member: { readonly read: ReadEpicIssue; readonly epic: Epic } | undefined
   let link: { readonly read: ReadEpicLink; readonly describes: Epic } | undefined
   for (const candidate of data.epics) {
@@ -214,11 +221,44 @@ export const findEpicPreview = (data: Epics, ref: string): EpicPreview | undefin
       link ??= { read: candidate.issue, describes: candidate }
     }
   }
-  const read = member?.read ?? link?.read
-  if (read === undefined) return undefined
+  return { member, link }
+}
+
+/**
+ * The ids of the repositories whose issues every epic of the answer lists or is described by under
+ * `repo`, an `owner/name`, whatever the case (`indexedRepoIds`).
+ */
+export const epicRepoIds = indexedRepoIds((data: Epics) =>
+  data.epics.flatMap((epic) =>
+    [...epic.issues, ...(epic.issue === null ? [] : [epic.issue])].flatMap((issue) =>
+      issue._tag === "Issue" ? [issue] : [],
+    ),
+  ),
+)
+
+/**
+ * The preview of `ref`, an issue's `owner/repo#number`, among every epic of the answer, whatever
+ * the filters show, matching without regard to case: an issue of an epic, or the issue that
+ * describes one, whose own plan the answer carries, so the preview names its epic and estimate
+ * even when the page does not list that epic. An issue shows under its repository's current name
+ * only. A preview a row opened is of that row's repository, `repoId`: a read after another
+ * repository took the name lists another issue under `ref`.
+ */
+export const findEpicPreview = (
+  data: Epics,
+  ref: string,
+  repoId?: number,
+): EpicPreview | undefined => {
+  const found = epicRelations(data, ref, repoId)
+  const first = found.member?.read ?? found.link?.read
+  if (first === undefined) return undefined
+  // Without the row's repository, the first issue found names it, so the preview never joins one
+  // repository's issue to the epic another's issue under the same name describes.
+  const { member, link } = repoId === undefined ? epicRelations(data, ref, first.repoId) : found
+  const read = member?.read ?? link?.read ?? first
   const ownEpic = member?.epic ?? link?.read.epic ?? null
   return {
-    issue: panelIssue(read.repo, read.number, {
+    issue: panelIssue(read.repo, read.repoId, read.number, {
       kind: "issue",
       title: read.title,
       url: read.url,

@@ -61,7 +61,7 @@ import {
   shownSprint,
 } from "../src/client/board/board-view.ts"
 import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
-import { identityOf } from "../src/client/board/projection.ts"
+import { identityOf, ownerIds } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type ChosenEpic,
@@ -92,6 +92,7 @@ import {
   type SprintEnded,
   type SprintFields,
   type SprintWrite,
+  seenFrom,
   writtenKey,
 } from "../src/client/board/writes.ts"
 import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
@@ -126,6 +127,7 @@ import {
   Epics,
   MoveCardResult,
   OpenEpics,
+  OrgRepo,
   Plan,
   PlanResult,
   type SavedBoard,
@@ -290,6 +292,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     queryClient.setQueryData(epicsQueryKey(org), read, { updatedAt: clock++ })
     return read
   }
+  /** The organization's repository listing, which the board's composer offers repositories by. */
+  const readRepos = () => get(`/api/orgs/${encodeURIComponent(org)}/repos`, Schema.Array(OrgRepo))
   const readHistory = async (board: string) => {
     const read = await fetchHistory(org, board)
     queryClient.setQueryData(historyQueryKey(org, board), read, { updatedAt: clock++ })
@@ -615,7 +619,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       const read = queryClient.getQueryData<Plan>(planQueryKey(org, write.board))
       const outcome = placementOutcome({ write, error }, queue)
       const notice = placementFailedNotice(outcome, sprints, now, read)
-      if (notice !== undefined) placeNotices.shown(placedIssue(write), notice, { write, error })
+      if (notice !== undefined) placeNotices.shown(placedIssue(write), notice, outcome)
     },
   }
   const estimates = {
@@ -752,9 +756,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * the board shows the card in. No hold keeps an older layout here.
    */
   const move = (board: string, cardMove: CardMove): MoveWrite => {
-    const issueMove = boardMove(shownBoard(board), cardMove)
+    const shown = shownBoard(board)
+    const issueMove = boardMove(shown, cardMove)
     if (issueMove === undefined) throw new Error(`board ${board} does not show ${cardMove.key}`)
-    return send(issueMove, "board")
+    return send(seenFrom(issueMove, shown), "board")
   }
 
   /**
@@ -960,15 +965,31 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
 
   /**
    * A new issue made with the composer of a column on `board` as it shows now, which joins the
-   * sprint the board shows (`shownSprint`) unless the address shows all issues (`sprint`).
+   * sprint the board shows (`shownSprint`) unless the address shows all issues (`sprint`). It names
+   * the repository the member chose by `repoId`, which the page takes from the organization's
+   * listing (`creatableRepos`), or else by the one id of the cards of `repo` the board shows.
    */
   const create = (
     board: string,
-    issue: { readonly repo: string; readonly title: string; readonly column: string },
+    issue: {
+      readonly repo: string
+      readonly repoId?: number | undefined
+      readonly title: string
+      readonly column: string
+    },
     sprint: BoardFilters["sprint"] = null,
   ): CreateWrite => {
-    const joins = shownSprint(shownBoard(board), sprint)?.id ?? null
-    return enqueue(creates, madeCreate({ org, board }, { ...issue, sprint: joins }, MADE_AT))
+    const shown = shownBoard(board)
+    const joins = shownSprint(shown, sprint)?.id ?? null
+    const shownIds = ownerIds(org, views().owners, `${org}/${issue.repo}`)
+    const repoId = issue.repoId ?? (shownIds.length === 1 ? shownIds[0] : undefined)
+    if (repoId === undefined) {
+      throw new Error(`board ${board} shows no one repository ${issue.repo}: name its repoId`)
+    }
+    return enqueue(
+      creates,
+      madeCreate({ org, board }, { ...issue, repoId, sprint: joins }, MADE_AT),
+    )
   }
 
   const turn = () => {
@@ -1048,6 +1069,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     readPlan,
     readHistory,
     readEpics,
+    readRepos,
     fetchBoard: (board: string) => fetchBoard(org, board),
     fetchPlan: (board: string) => fetchPlan(org, board),
     open,

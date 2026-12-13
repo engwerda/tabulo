@@ -54,6 +54,7 @@ import {
 import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../epics/epics-view.ts"
 import {
+  type CachedPlan,
   compareSprints,
   everyPlanQueryKey,
   historyQueryKey,
@@ -62,19 +63,19 @@ import {
   placeMutationKey,
   placeScope,
   planQueryKey,
-  replaceItem,
   sprintMutationKey,
   withBoardCard,
   withBoardCards,
+  withTakenOff,
 } from "../plan/plan-view.ts"
 import {
   boardQueryKey,
   boardWriteKey,
+  cardOfOrg,
   everyBoardOnly,
   everyBoardQueryKey,
   moveMutationKey,
   orgKey,
-  replaceCard,
   savedBoardQueryKey,
   settingsMutationKey,
   showsCard,
@@ -573,49 +574,98 @@ const editEveryCached = <A>(
 }
 
 /**
- * Shows a board move or new issue as the server answered it on every cached plan and board of the
- * organization: in its column and at its rank on every board read that shows that column and its
- * repository, by the settings it was listed under or by the board's newest settings, and off every
- * other. A read so keeps every card its own settings show, or the views would take the card for one
- * someone moved since (`project`), and a board whose newest settings read a repository that its
- * read did not still holds the card, as a closed one that no plan lists. A read that has a later
- * plan of the issue than the answer (`laterPlan`) was made after it, and keeps its plan. A move on
- * its way shows on them by the same rules (`project`).
+ * Shows a board move, new issue, or card edit as the server answered it on every cached plan and
+ * board of the organization: in its column and at its rank on every board read that shows that
+ * column and its repository, by the settings it was listed under or by the board's newest
+ * settings, and off every other. A read so keeps every card its own settings show, or the views
+ * would take the card for one someone moved since (`project`), and a board whose newest settings
+ * read a repository that its read did not still holds the card, as a closed one that no plan
+ * lists. A read that has a later plan of the issue than the answer (`laterPlan`) was made after
+ * it, and keeps its plan. A move on its way shows on them by the same rules (`project`). A card
+ * answered under another organization (`cardOfOrg`), whose repository was transferred there, goes
+ * on none of them, as a board read leaves a transferred repository out. Either way the issue
+ * leaves every read that lists it under another name (`withoutOtherNames`), which a rename or
+ * transfer that the answer follows took from it, so no read shows it twice, and one that reads only
+ * that name shows it no longer, as its next read would. A plan that then lists it nowhere keeps it
+ * among the issues answers took off it, and so another repository's issue that it listed under
+ * the answer's key, which the answer takes, each with its own plan (`withTakenOff`, `newestOf`),
+ * and lets go of one it lists again; the views count each once in its sprint (`project`). The
+ * plan's counts stay the server's, which its next read replaces with the record.
  */
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
-  learnPlans(queryClient, org, [card])
-  /** The answer as a read that lists `cards` takes it. */
+  const ours = cardOfOrg(org, card)
+  if (ours) learnPlans(queryClient, org, [card])
+  /** The answer as a read that lists `cards` takes it, under whichever name it lists the issue. */
   const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {
-    const cached = cards.find((each) => each.key === card.key)
-    return cached !== undefined && sameIssue(cached, card) && laterPlan(cached.plan, card.plan)
+    const cached = cards.find((each) => sameIssue(each, card))
+    return cached !== undefined && laterPlan(cached.plan, card.plan)
       ? { ...card, plan: cached.plan }
       : card
   }
-  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    withBoardCard(plan, keepingLaterPlan(plan.items)),
-  )
+  const known = knownPlans(queryClient, org)
+  editEveryCached<CachedPlan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
+    const items = withoutOtherNames(plan.items, card)
+    const listed = items === plan.items ? plan : { ...plan, items }
+    const kept = keepingLaterPlan(plan.items)
+    const stored = ours ? withBoardCard(listed, kept) : listed
+    return withTakenOff(stored, plan.items, newestOf(kept, known))
+  })
   const newest = newestBoardSettings(orgReads(queryClient, org))
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
-    const kept = keepingLaterPlan(read.cards)
-    const shown = showsCard(read, kept) || showsCard(newest(read), kept)
-    const cards = withAnswers(read.cards, new Map([[kept.key, kept]]), () => shown)
+    let cards = withoutOtherNames(read.cards, card)
+    if (ours) {
+      const kept = keepingLaterPlan(read.cards)
+      const shown = showsCard(read, kept) || showsCard(newest(read), kept)
+      cards = withAnswers(cards, new Map([[kept.key, kept]]), () => shown)
+    }
     return cards === read.cards ? read : { ...read, cards }
   })
   readAgainInFlight(queryClient, org)
 }
 
 /**
- * Counts a comment the member added to the issue `key` on every cached plan and board of the
- * organization, which all show the issue as its newest read has it.
+ * `cards` without the issue `card` (`sameIssue`) under any other key than `card`'s, the name its
+ * repository had before a rename or transfer; `cards` itself when they have none.
  */
-export const storeComment = (queryClient: QueryClient, org: string, key: string) => {
-  const counted = (card: BoardCard) => ({ ...card, comments: card.comments + 1 })
-  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    replaceItem(plan, key, counted),
-  )
-  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
-    replaceCard(board, key, counted),
-  )
+const withoutOtherNames = (cards: ReadonlyArray<BoardCard>, card: BoardCard) =>
+  cards.some((each) => each.key !== card.key && sameIssue(each, card))
+    ? cards.filter((each) => each.key === card.key || !sameIssue(each, card))
+    : cards
+
+/**
+ * The plan of an issue a cached plan lists, by its identity: of the answer's issue, the answer's as
+ * the read keeps it (`answer`); of another, the later of the read's and the newest the server
+ * answered this session (`known`, `keepNewestPlans`). Never the plan of another issue under its key.
+ */
+const newestOf =
+  (answer: BoardCard, known: ReadonlyMap<string, CardPlan>) =>
+  (issue: BoardCard): CardPlan | null => {
+    if (sameIssue(issue, answer)) return answer.plan
+    const newest = known.get(identityOf(issue)) ?? null
+    return laterPlan(newest, issue.plan) ? newest : issue.plan
+  }
+
+/**
+ * Counts a comment the member added to `issue` on every cached plan and board of the
+ * organization, which all show the issue as its newest read has it: on each card of the issue
+ * (`sameIssue`), whatever name a read lists it under, and on no other repository's issue under its
+ * name.
+ */
+export const storeComment = (queryClient: QueryClient, org: string, issue: IssueIdentity) => {
+  const counted = (cards: ReadonlyArray<BoardCard>) =>
+    cards.some((card) => sameIssue(card, issue))
+      ? cards.map((card) =>
+          sameIssue(card, issue) ? { ...card, comments: card.comments + 1 } : card,
+        )
+      : cards
+  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
+    const items = counted(plan.items)
+    return items === plan.items ? plan : { ...plan, items }
+  })
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => {
+    const cards = counted(board.cards)
+    return cards === board.cards ? board : { ...board, cards }
+  })
 }
 
 /**
@@ -822,7 +872,7 @@ const readAgainInFlight = (queryClient: QueryClient, org: string) => {
  */
 export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
   const boards = new Map<string, Read<Board>>()
-  const plans = new Map<string, Read<Plan>>()
+  const plans = new Map<string, Read<CachedPlan>>()
   const saved = new Map<string, Read<SavedBoard>>()
   for (const { queryKey, queryHash, state } of queryClient
     .getQueryCache()
@@ -837,7 +887,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     if (queryHash === hashKey(boardQueryKey(org, id))) {
       boards.set(id, { data: state.data as Board, ...read })
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
-      plans.set(id, { data: state.data as Plan, ...read })
+      plans.set(id, { data: state.data as CachedPlan, ...read })
     } else if (queryHash === hashKey(savedBoardQueryKey(org, id))) {
       saved.set(id, { data: state.data as SavedBoard, ...read })
     }
@@ -887,7 +937,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const changing: Array<BoardChange> = []
   const failed = new Map<OrgWrite, Error>()
   const unplaced: Array<OrgWrite> = []
-  const created = new Map<string, string>()
+  const created = new Map<string, BoardCard>()
   const answers = new Map<OrgWrite, SavedAnswer>()
   const endings = new Map<SprintEnd, Error | SprintEnded>()
   const settings = hashKey(settingsMutationKey(org))
@@ -920,7 +970,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     const answer = state.data as SavedAnswer & { readonly orderSaved?: boolean }
     answers.set(write, answer)
     if (answer.orderSaved === false) unplaced.push(write)
-    if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card.key)
+    if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card)
   }
   return { pending, changing, failed, unplaced, created, answers, endings }
 }
@@ -1224,9 +1274,15 @@ export const moveWrites = (
     try {
       return { ...(await sendTo(queryClient, write, () => send(request))), request }
     } catch (error) {
-      // Forgejo changed the issue under the name the move sent, or may have.
+      // Forgejo changed the issue under the name the move sent, or may have, which a read since may
+      // list under its repository's new name, or another repository's issue may hold.
       if (failedRequestAs(error) === "unknown") {
-        await readBoardsAgain(queryClient, org, reads, (card) => card.key === write.cardMove.key)
+        await readBoardsAgain(
+          queryClient,
+          org,
+          reads,
+          (card) => card.key === write.cardMove.key || sameIssue(card, write),
+        )
       }
       throw error
     }

@@ -5,6 +5,7 @@ import {
   type BoardReads,
   createWrites,
   keepBoardReads,
+  keepNewestPlans,
   moveWrites,
   orgReads,
   storeBoardCard,
@@ -28,6 +29,7 @@ import {
 import { overlappingReads, project } from "../src/client/board/projection.ts"
 import {
   boardMove,
+  type Created,
   type CreateWrite,
   MoveSkipped,
   type MoveWrite,
@@ -52,13 +54,14 @@ import {
 import type {
   Board,
   BoardCard,
+  CardPlan,
   CreateCardRequest,
   MoveCardRequest,
   MoveCardResult,
   Plan,
   PlanItem,
 } from "../src/shared/api.ts"
-import { testRepoId } from "./fixtures.ts"
+import { testReadRepos, testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const deferred = <A>() => {
@@ -270,6 +273,7 @@ const boardOf = (cards: ReadonlyArray<BoardCard>): Board => ({
   allColumns: [TODO, BLOCKED],
   cards,
   failedRepos: [],
+  readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
   sprint: null,
   sprintSince: null,
@@ -286,6 +290,7 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   unlisted: {},
   otherSprints: [],
   failedRepos: [],
+  readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
 })
 
@@ -486,7 +491,7 @@ describe("a confirmed card move or new issue", () => {
     ).mutate(
       madeCreate(
         { org: "acme", board: "k3x9q2m7" },
-        { repo: "api", title: "New", column: "todo" },
+        { repo: "api", repoId: testRepoId("api"), title: "New", column: "todo" },
         "2026-11-09T12:00:00Z",
       ),
     )
@@ -494,7 +499,14 @@ describe("a confirmed card move or new issue", () => {
     await create
 
     expect(created).toEqual([
-      { org: "acme", board: "k3x9q2m7", repo: "api", title: "New", column: "todo" },
+      {
+        org: "acme",
+        board: "k3x9q2m7",
+        repo: "api",
+        repoId: testRepoId("api"),
+        title: "New",
+        column: "todo",
+      },
     ])
     expect(todoWhenSent).toEqual([5, 1, 2])
     const todo = queryClient
@@ -529,19 +541,147 @@ describe("a confirmed card move or new issue", () => {
     expect(numbers("web")).toEqual([])
   })
 
+  it("puts a card answered under the organization its repository went to on none of its boards or plans", () => {
+    const queryClient = new QueryClient()
+    const [held, other] = [issue(1, "a1"), issue(2, "a2")]
+    // An assignee edit Forgejo followed to api, transferred to globex as it wrote, answers the
+    // issue there; the boards and plans read api of acme, which no longer names it.
+    const moved = {
+      ...held,
+      key: "globex/api#1",
+      url: "https://forgejo.example/globex/api/issues/1",
+      assignees: [{ login: "ada", avatarUrl: "" }],
+    }
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf([held, other]))
+    queryClient.setQueryData(planQueryKey("acme", "default"), planOf([held, other]))
+
+    storeBoardCard(queryClient, "acme", moved)
+
+    expect(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards).toEqual([
+      other,
+    ])
+    expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.items).toEqual([other])
+  })
+
+  it("keeps the later plan a read has of the issue under the name its repository had", () => {
+    const queryClient = new QueryClient()
+    const held = issue(1, "a1")
+    // The read has the issue in sprint 5 of the board, whose other issues it lists all.
+    const later = { ...(held.plan as CardPlan), rank: "a2", sprint: 5, revision: 3 }
+    // An edit's answer, under the name api took as it wrote, with an older plan than the read's.
+    const renamed = { ...held, key: "acme/service#1", repo: "service" }
+    const both = { ...SAVED, repos: ["api", "service"] }
+    queryClient.setQueryData(boardQueryKey("acme", "default"), {
+      ...boardOf([{ ...held, plan: later }]),
+      board: both,
+    })
+    queryClient.setQueryData(planQueryKey("acme", "default"), {
+      ...planOf([{ ...held, plan: later }]),
+      board: both,
+      unlisted: { 5: 0 },
+    })
+
+    storeBoardCard(queryClient, "acme", renamed)
+
+    const stored = { ...renamed, plan: later }
+    expect(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards).toEqual([
+      stored,
+    ])
+    const plan = queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+    expect(plan?.items).toEqual([stored])
+    // The plan lists the issue under its new name, so it counts no issue of the sprint it leaves out.
+    expect(plan?.unlisted).toEqual({ 5: 0 })
+  })
+
+  /** A plan of api's issue #1 in sprint 5 of the board, at `revision`. */
+  const inSprint = (revision: number): CardPlan => ({
+    rank: "a1",
+    sprint: 5,
+    points: null,
+    epic: null,
+    listChanges: 1,
+    revision,
+  })
+
+  it.each([
+    ["the plan the read has", inSprint(1), undefined],
+    ["a later plan another read answered since", null, inSprint(2)],
+  ])(
+    "counts in its sprint, by %s, another repository's issue the answer takes the key of",
+    (_, read, later) => {
+      const queryClient = new QueryClient()
+      keepNewestPlans(queryClient)
+      const held = { ...issue(1, null), plan: read }
+      if (later !== undefined) {
+        queryClient.setQueryData(
+          planQueryKey("acme", "other"),
+          { ...planOf([{ ...held, plan: later }]), board: { ...SAVED, id: "other" } },
+          { updatedAt: 1 },
+        )
+      }
+      queryClient.setQueryData(
+        planQueryKey("acme", "default"),
+        { ...planOf([held]), unlisted: { 5: 0 } },
+        { updatedAt: 2 },
+      )
+      // api took another name, and another repository took api's, with an issue #1 of its own.
+      const other = { ...issue(1, null), repoId: testRepoId("api") + 100, title: "Another" }
+
+      storeBoardCard(queryClient, "acme", other)
+
+      expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.items).toEqual([
+        other,
+      ])
+      const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
+      expect(shown?.unlisted).toEqual({ 5: 1 })
+    },
+  )
+
   it("counts a comment on every cached board and plan, which show the newest read of an issue", () => {
     const queryClient = new QueryClient()
     const cards = [issue(1, "a1"), issue(2, null)]
     queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards), { updatedAt: 1 })
     queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards), { updatedAt: 2 })
 
-    storeComment(queryClient, "acme", "acme/api#1")
+    storeComment(queryClient, "acme", cards[0] as BoardCard)
 
     const shown = project(orgReads(queryClient, "acme"), NO_WRITES)
     const comments = (items: ReadonlyArray<ShownCard> | undefined) =>
       items?.map((card) => `${card.number}: ${card.comments}`)
     expect(comments(shown.boards.get("default")?.cards)).toEqual(["1: 1", "2: 0"])
     expect(comments(shown.plans.get("default")?.items)).toEqual(["1: 1", "2: 0"])
+  })
+
+  it("counts a comment on no card of its key that another repository's issue holds", () => {
+    const queryClient = new QueryClient()
+    const commented = issue(1, "a1")
+    // A read of the side board shows, under api#1, the issue of a repository that took api's name.
+    const replaced = { ...commented, repoId: commented.repoId + 1 }
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf([commented]))
+    queryClient.setQueryData(boardQueryKey("acme", "side"), boardOf([replaced]))
+
+    storeComment(queryClient, "acme", commented)
+
+    const count = (board: string) =>
+      queryClient.getQueryData<Board>(boardQueryKey("acme", board))?.cards[0]?.comments
+    expect([count("default"), count("side")]).toEqual([1, 0])
+  })
+
+  it("counts a comment on the issue as a read lists it under its repository's new name", () => {
+    const queryClient = new QueryClient()
+    // The member commented on api#1 from a preview held since api was renamed core, which a read
+    // of the side board and its plan list it under.
+    const commented = issue(1, "a1")
+    const renamed = { ...commented, key: "acme/core#1", repo: "core" }
+    queryClient.setQueryData(boardQueryKey("acme", "side"), boardOf([renamed]))
+    queryClient.setQueryData(planQueryKey("acme", "side"), planOf([renamed]))
+
+    storeComment(queryClient, "acme", commented)
+
+    expect(queryClient.getQueryData<Board>(boardQueryKey("acme", "side"))?.cards[0]?.comments).toBe(
+      1,
+    )
+    expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "side"))?.items[0]?.comments).toBe(1)
   })
 })
 
@@ -638,7 +778,7 @@ describe("a move that Forgejo applied only in part", () => {
     ).mutate(
       madeCreate(
         { org: "acme", board: "default" },
-        { repo: "api", title: "New", column: "Status/Blocked" },
+        { repo: "api", repoId: testRepoId("api"), title: "New", column: "Status/Blocked" },
         "2026-11-09T12:00:00Z",
       ),
     )
@@ -667,6 +807,52 @@ describe("a move that Forgejo applied only in part", () => {
       column: "done",
       labels: [BLOCKED_LABEL],
     })
+  })
+})
+
+describe("a move that Forgejo applied only in part, of an issue a read lists under its repository's new name", () => {
+  it("reads again a plan that lists the issue under that name, which no page shows", async () => {
+    const queryClient = new QueryClient()
+    syncBoardsWithWrites(queryClient)
+    const card = inColumn(issue(57, "a5"), "done")
+    const board = fullBoard([card])
+    queryClient.setQueryData(boardQueryKey("acme", "default"), board)
+    // api was renamed core since; the side board's plan, which no page shows, lists the issue so.
+    const renamed = { ...card, key: "acme/core#57", repo: "core" }
+    queryClient.setQueryData(planQueryKey("acme", "side"), planOf([renamed]))
+    const happened: Array<string> = []
+    const reads: BoardReads = {
+      board: (org, id) => {
+        happened.push(`read board ${org} ${id}`)
+        return Promise.resolve(board)
+      },
+      plan: (org, id) => {
+        happened.push(`read plan ${org} ${id}`)
+        return Promise.resolve(planOf([renamed]))
+      },
+    }
+
+    const move = new MutationObserver(
+      queryClient,
+      moveWrites(
+        queryClient,
+        "acme",
+        () =>
+          Promise.reject(
+            new RequestFailed("Forgejo applied part of the move", 502, "move_partly_applied"),
+          ),
+        reads,
+      ),
+    ).mutate(
+      moveOn(board, {
+        key: "acme/api#57",
+        toColumn: "Status/Blocked",
+        target: { _tag: "End", end: "top" },
+      }),
+    )
+    await expect(move).rejects.toThrow("Forgejo applied part of the move")
+
+    expect(happened).toContain("read plan acme side")
   })
 })
 
@@ -721,7 +907,7 @@ describe("a move that failed", () => {
     ).mutate(
       madeCreate(
         { org: "acme", board: "default" },
-        { repo: "api", title: "New", column: "todo" },
+        { repo: "api", repoId: testRepoId("api"), title: "New", column: "todo" },
         "2026-11-09T12:00:00Z",
       ),
     )
@@ -921,7 +1107,7 @@ describe("a confirmed write", () => {
 
 describe("what a write sends", () => {
   it("comes from the write and the keys new issues got, and from no board or plan", () => {
-    expectTypeOf(sentMove).parameters.toEqualTypeOf<[MoveWrite, ReadonlyMap<string, string>]>()
+    expectTypeOf(sentMove).parameters.toEqualTypeOf<[MoveWrite, Created]>()
     expectTypeOf(sentCreate).parameters.toEqualTypeOf<[CreateWrite]>()
     expectTypeOf(sentPlacement).parameters.toEqualTypeOf<
       [PlaceWrite, Pick<OrgQueue, "created" | "answers" | "failed" | "endings">]
@@ -971,6 +1157,37 @@ describe("two reads on their way together that both list an issue", () => {
         [["other", { ...planOf([issue(1, "a1")]), board: other }]],
       ),
     ).toEqual([])
+  })
+
+  it("overlap when they list it under other names, its repository renamed between them", () => {
+    // Neither board reads the other's name: api's, and service's, which api took.
+    const renamed = { ...issue(1, "a1"), key: "acme/service#1", repo: "service" }
+    const service = { ...SAVED, id: "service", repos: ["service"] }
+    expect(
+      overlapping(
+        [["default", boardOf([issue(1, "a1")])]],
+        [["service", { ...planOf([renamed]), board: service }]],
+      ),
+    ).toEqual([
+      {
+        key: "acme/service#1",
+        other: { kind: "board", board: "default" },
+        newest: { kind: "plan", board: "service" },
+      },
+    ])
+  })
+
+  it("overlap when one lists another repository's issue under the name", () => {
+    const other = { ...issue(1, "a1"), repoId: testRepoId("api") + 100, title: "Another" }
+    expect(
+      overlapping([["default", boardOf([issue(1, "a1")])]], [["default", planOf([other])]]),
+    ).toEqual([
+      {
+        key: "acme/api#1",
+        other: { kind: "board", board: "default" },
+        newest: { kind: "plan", board: "default" },
+      },
+    ])
   })
 
   it("do not overlap when they say the same", () => {

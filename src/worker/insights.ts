@@ -59,6 +59,7 @@ export type InsightsInput = {
 /** An issue or pull request with its times parsed to epoch milliseconds. */
 type Item = {
   readonly repo: string
+  readonly repoId: number
   readonly kind: "issue" | "pull"
   readonly number: number
   readonly title: string
@@ -78,6 +79,8 @@ type RunOutcome = "success" | "failure" | "other"
 
 type Run = {
   readonly repo: string
+  /** The repository's Forgejo id, which tells apart two that answered under one name. */
+  readonly repoId: number
   readonly workflow: string
   readonly branch: string
   readonly url: string
@@ -133,6 +136,7 @@ const toItem =
   (repo: string) =>
   (issue: ForgejoInsightIssue): Item => ({
     repo,
+    repoId: issue.repository.id,
     kind: issue.pull_request == null ? "issue" : "pull",
     number: issue.number,
     title: issue.title,
@@ -165,13 +169,14 @@ const runTime = (value: string | null) => {
 
 /** Parses a run's times. Only runs that passed or failed have a duration. */
 export const toRun =
-  (repo: string) =>
+  (repo: string, repoId: number) =>
   (run: ForgejoActionRun): Run => {
     const outcome = RUN_OUTCOMES[run.status] ?? "other"
     const started = runTime(run.started)
     const stopped = runTime(run.stopped)
     return {
       repo,
+      repoId,
       workflow: workflowName(run.workflow_id),
       branch: run.prettyref,
       url: run.html_url,
@@ -340,6 +345,8 @@ const failingWorkflows = (repo: ForgejoInsightRepo, runs: ReadonlyArray<Run>, no
       {
         kind: "failing_ci",
         repo: repo.name,
+        fullName: repo.full_name,
+        repoId: repo.id,
         title: `${workflow} on ${repo.default_branch}`,
         url: latest.url,
         detail:
@@ -428,13 +435,32 @@ export const buildInsights = (input: InsightsInput): Insights => {
     user === null ||
     [item.author, ...item.assignees].some((person) => person.login.toLowerCase() === user)
 
-  const repos = input.loaded.map((activity) => {
-    const byNumber = new Map<number, Item>()
-    for (const item of [...activity.closed, ...activity.open].map(toItem(activity.repo.name))) {
-      byNumber.set(item.number, item)
+  // Each repository once, by its id: two chosen names may answer as one repository once one was
+  // renamed to the other.
+  const read: Array<RepoActivity> = []
+  for (const activity of input.loaded) {
+    if (!read.some((each) => each.repo.id === activity.repo.id)) read.push(activity)
+  }
+  const readAs = (id: number) => read.find((each) => each.repo.id === id)
+  // Each issue and pull request once, by its repository's id and number, whichever listing
+  // answered it, and an open listing's over a closed one's: a listing may answer from another
+  // repository, once it took the name between the reads. It counts for its own repository when
+  // Tabulo read that one, and otherwise for the one whose listing answered it.
+  const byIssue = new Map<string, { readonly item: Item; readonly of: RepoActivity }>()
+  for (const state of ["closed", "open"] as const) {
+    for (const lister of input.loaded) {
+      for (const issue of lister[state]) {
+        const of = readAs(issue.repository.id) ?? readAs(lister.repo.id) ?? lister
+        const item = toItem(of.repo.name)(issue)
+        byIssue.set(`${item.repoId}#${item.number}`, { item, of })
+      }
     }
-    const all = [...byNumber.values()]
-    const runs = activity.runs?.map(toRun(activity.repo.name)) ?? null
+  }
+  const issuesOf = (activity: RepoActivity) =>
+    [...byIssue.values()].flatMap(({ item, of }) => (of === activity ? [item] : []))
+  const repos = read.map((activity) => {
+    const all = issuesOf(activity)
+    const runs = activity.runs?.map(toRun(activity.repo.name, activity.repo.id)) ?? null
     return {
       activity,
       /** Every issue and pull request read, for the health score. */
@@ -561,7 +587,9 @@ export const buildInsights = (input: InsightsInput): Insights => {
             other: other[index] ?? 0,
           }))
         })(),
-        slowestWorkflows: [...groupBy(windowRuns, (run) => `${run.repo}/${run.workflow}`).values()]
+        slowestWorkflows: [
+          ...groupBy(windowRuns, (run) => `${run.repoId}/${run.workflow}`).values(),
+        ]
           .flatMap(([first, ...rest]) => {
             const minutes = median([first, ...rest].flatMap((run) => run?.durationMinutes ?? []))
             return first === undefined || minutes === null
@@ -570,6 +598,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
                   {
                     name: first.workflow,
                     repo: first.repo,
+                    repoId: first.repoId,
                     medianDurationMinutes: round1(minutes),
                     runs: rest.length + 1,
                   },
@@ -588,13 +617,20 @@ export const buildInsights = (input: InsightsInput): Insights => {
     !item.draft &&
     ageDays(item.updated) >= STALE_PULL_DAYS
 
-  const attention: Array<AttentionItem> = repos.flatMap(
-    ({ activity, involved: repoItems, failing }) => [
+  // An issue of a repository Tabulo did not read, which a listing answered once it took the name
+  // between the reads, counts for that listing's repository, but Tabulo can neither name nor link
+  // its own, so it needs no attention here. Each item names its repository by the read its address
+  // was built from, `owner/name` included, since a transfer since the request changes the owner.
+  const attention: Array<AttentionItem> = repos.flatMap(({ activity, involved, failing }) => {
+    const repoItems = involved.filter((item) => item.repoId === activity.repo.id)
+    return [
       ...failing,
       ...activity.milestones.filter(isOverdue).map(
         (milestone): AttentionItem => ({
           kind: "overdue_milestone",
           repo: activity.repo.name,
+          fullName: activity.repo.full_name,
+          repoId: activity.repo.id,
           title: milestone.title,
           url: `${activity.repo.html_url}/milestone/${milestone.id}`,
           detail: `${milestone.open_issues} of ${milestone.open_issues + milestone.closed_issues} issues open`,
@@ -605,6 +641,8 @@ export const buildInsights = (input: InsightsInput): Insights => {
         (item): AttentionItem => ({
           kind: "stale_pull",
           repo: item.repo,
+          fullName: activity.repo.full_name,
+          repoId: item.repoId,
           title: item.title,
           url: item.url,
           detail: `#${item.number} by @${item.author.login}`,
@@ -623,14 +661,16 @@ export const buildInsights = (input: InsightsInput): Insights => {
           (item): AttentionItem => ({
             kind: "stale_issue",
             repo: item.repo,
+            fullName: activity.repo.full_name,
+            repoId: item.repoId,
             title: item.title,
             url: item.url,
             detail: `#${item.number}, assigned to ${item.assignees.map((person) => `@${person.login}`).join(", ")}`,
             ageDays: ageDays(item.updated),
           }),
         ),
-    ],
-  )
+    ]
+  })
 
   const repoStats = repos.map((repo): RepoInsight => {
     const { activity, all, involved: repoItems, runs: repoRuns } = repo
@@ -657,6 +697,8 @@ export const buildInsights = (input: InsightsInput): Insights => {
     }
     return {
       name: activity.repo.name,
+      fullName: activity.repo.full_name,
+      repoId: activity.repo.id,
       url: activity.repo.html_url,
       archived: activity.repo.archived,
       openIssues: openNow(repoIssues),
@@ -736,6 +778,8 @@ export const buildInsights = (input: InsightsInput): Insights => {
       .flatMap(({ activity }) =>
         activity.milestones.map((milestone) => ({
           repo: activity.repo.name,
+          fullName: activity.repo.full_name,
+          repoId: activity.repo.id,
           title: milestone.title,
           url: `${activity.repo.html_url}/milestone/${milestone.id}`,
           openIssues: milestone.open_issues,

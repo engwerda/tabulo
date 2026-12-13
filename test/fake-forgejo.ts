@@ -776,6 +776,8 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     if (repoRead === null) return undefined
     const [, owner = "", name = "", what] = repoRead
     const repo = shownOrg(owner, login) === undefined ? undefined : findRepo(owner, name)
+    // A renamed or transferred repository's old path redirects, as every other path of it does.
+    if (repo === undefined && repoRedirects.has(`${owner}/${name}`.toLowerCase())) return undefined
     if (repo === undefined || repo.hiddenFrom?.includes(login)) return notFound()
     if (what === "languages") return json(repo.languages ?? {})
     if (repo.actionRuns === undefined) return notFound()
@@ -1055,6 +1057,14 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     /** The current state of an issue, after any writes. */
     issue: (owner: string, repo: string, number: number) =>
       findRepo(owner, repo)?.issues.find((issue) => issue.number === number),
+    /**
+     * The Forgejo id of the repository that has the name now, or that the fake gave a repository
+     * only the dashboard's fixtures name; undefined when none has it.
+     */
+    repoId: (owner: string, name: string) => {
+      const repo = findRepo(owner, name)
+      return repo === undefined ? namedRepoIds.get(`${owner}/${name}`.toLowerCase()) : repoId(repo)
+    },
     /** The repository as the fake holds it now, which a test changes as an admin would. */
     repo: (owner: string, name: string) => {
       const repo = findRepo(owner, name)
@@ -1071,6 +1081,12 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       for (const issue of repo.issues) {
         issue.repository = { ...issue.repository, name: to, full_name: `${owner}/${to}` }
         issue.html_url = issue.html_url.replace(issuePath, `/${owner}/${to}/`)
+      }
+      if (repo.actionRuns !== undefined) {
+        repo.actionRuns = repo.actionRuns.map((run) => ({
+          ...run,
+          html_url: run.html_url.replace(issuePath, `/${owner}/${to}/`),
+        }))
       }
     },
     /** Moves `owner/name` to the organization `to`, keeping its id, as an admin's transfer does. */
@@ -1097,6 +1113,12 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
           full_name: `${target.name}/${repo.name}`,
         }
         issue.html_url = issue.html_url.replace(issuePath, `/${target.name}/${repo.name}/`)
+      }
+      if (repo.actionRuns !== undefined) {
+        repo.actionRuns = repo.actionRuns.map((run) => ({
+          ...run,
+          html_url: run.html_url.replace(issuePath, `/${target.name}/${repo.name}/`),
+        }))
       }
     },
     renameUser: (from: string, to: string) => {

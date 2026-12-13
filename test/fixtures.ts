@@ -227,3 +227,7 @@ export const acme = (repos: Array<FakeRepo>): FakeOrg => ({
  */
 export const testRepoId = (name: string) =>
   [...name.toLowerCase()].reduce((id, char) => (id * 31 + char.charCodeAt(0)) % 1_000_003, 7)
+
+/** The repositories a read listed the issues of, each by its name and `testRepoId`. */
+export const testReadRepos = (names: ReadonlyArray<string>) =>
+  names.map((repo) => ({ repo, repoId: testRepoId(repo) }))

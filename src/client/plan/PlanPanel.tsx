@@ -9,10 +9,11 @@ import {
 } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
-import type { ShownCard } from "../board/board-view.ts"
+import { type ShownCard, withCardParams } from "../board/board-view.ts"
 import type { ChosenEpic } from "../board/writes.ts"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
+import type { PanelIssue } from "../issue/panel-issue.ts"
 import type { PreviewControls } from "../issue/use-issue-preview.tsx"
 import { boardViewHref } from "../scope/views.ts"
 import { BacklogAddIcon } from "../ui/icons.tsx"
@@ -66,7 +67,8 @@ type PlanPanelProps = PreviewControls & {
   readonly onEpic: (picked: PlanItem, epic: ChosenEpic | null) => void
   /** Whether an epic choice for the issue is on its way. */
   readonly choosingEpic: boolean
-  readonly onCommented: (key: string) => void
+  /** The issue the viewer commented on, which may no longer be the one shown. */
+  readonly onCommented: (issue: PanelIssue) => void
 }
 
 /**
@@ -188,6 +190,7 @@ export const PlanPanel = ({
   onCommented,
   close,
   restoreFocus,
+  nameTaken,
 }: PlanPanelProps) => {
   const { issue, item } = preview
   const column = columns.find((candidate) => candidate.key === item.column)
@@ -198,12 +201,7 @@ export const PlanPanel = ({
     board.repos.some((repo) => repo.toLowerCase() === item.repo.toLowerCase())
   const onBoard = !onBoardShows
     ? null
-    : boardViewHref(
-        "board",
-        issue.owner,
-        board.id,
-        new URLSearchParams({ card: `${item.repo}#${item.number}` }),
-      )
+    : boardViewHref("board", issue.owner, board.id, withCardParams(undefined, item))
   return (
     <IssuePanel
       issue={issue}
@@ -307,9 +305,10 @@ export const PlanPanel = ({
           </Property>
         </>
       }
-      onCommented={() => onCommented(item.key)}
+      onCommented={onCommented}
       restoreFocus={restoreFocus}
       onClose={close}
+      nameTaken={nameTaken}
     />
   )
 }
