@@ -330,9 +330,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `readRepos`, dated by when it was sent (`readTimesOf`); each write answer claims the name of each
   issue it names, by its key and `repoId` (`storeBoardCard`, `storePlan`, `storeSprintEnded`,
   through `learnAnsweredNames`), dated by when the answer came (`readClock`), whichever read the
-  answer goes on. A claim stands until a newer one: a read that replaces the one that claimed it,
-  or no longer reads the name, or was sent before it and lands late, gives no name back, to a
-  repository or a repository's older name.
+  answer goes on. A read or answer that names two repositories under one name, or one repository
+  under two names, claims neither (`unambiguousClaims`), so a sprint deletion's answer that read
+  a name before and after another repository took it leaves the claims kept. `storeSprintEnded`
+  finds each issue it answers by its identity, never by its key. A claim stands until a newer one:
+  a read that replaces the one that claimed it, or no longer reads the name, or was sent before it
+  and lands late, gives no name back, to a repository or a repository's older name.
   `orgReads` answers it (`owners`), and `project` passes it on (`OrgViews.owners`). A panel's
   `issue_replaced` stays with `keepReplacedReads`: it serves every page's Forgejo links, by full
   name and id of any owner, and says only which repository does not have a name.

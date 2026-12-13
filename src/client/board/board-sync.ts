@@ -869,9 +869,10 @@ export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
 /**
  * Takes a sprint the server deleted or closed (`ended`) off every cached plan of the organization,
  * and puts the issues the answer names (`movedBy`) where it moved them on every cached plan and
- * board with the plan it answered, as the server did, one a cache has as New among them, but not
- * on a cached card of the key that is another issue (`sameIssue`); a plan lists the closed ones in
- * the backlog no more. An issue it does not name stays as cached until a read shows where it is
+ * board with the plan it answered, as the server did, one a cache has as New among them: on each
+ * cached card of the issue by its identity (`identityOf`), whatever name a read lists it under,
+ * and on no other repository's issue under its key, which the answer may name another issue under
+ * too; a plan lists the closed ones in the backlog no more. An issue it does not name stays as cached until a read shows where it is
  * (`sprintWrites` reads again when a cache has one in the sprint), and so does one a cache has no
  * earlier plan of (`laterPlan`), as a read made after the write has. A close's rollover counts the
  * issues it rolled over without naming them among those its plan leaves out (`unlisted`), on a plan
@@ -899,10 +900,12 @@ export const storeSprintEnded = (
     answer !== undefined && "rolledOver" in answer
       ? answer.rolledOver - answered.filter((each) => each.plan.sprint === rollover).length
       : 0
-  const answers = new Map(answered.map((each) => [each.key, each]))
+  // By identity: the answer may name two repositories' issues under one key, and an issue under
+  // another name than a cached read lists it under.
+  const answers = new Map(answered.map((each) => [identityOf(each), each]))
   const returned = (card: BoardCard): BoardCard => {
-    const answer = answers.get(card.key)
-    return answer === undefined || !sameIssue(card, answer) || !laterPlan(answer.plan, card.plan)
+    const answer = answers.get(identityOf(card))
+    return answer === undefined || !laterPlan(answer.plan, card.plan)
       ? card
       : { ...card, plan: answer.plan }
   }

@@ -1,15 +1,21 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import { storeBoardCard } from "../src/client/board/board-sync.ts"
+import { storeBoardCard, storeSprintEnded } from "../src/client/board/board-sync.ts"
 import { ownerIds } from "../src/client/board/projection.ts"
 import { nameTaken } from "../src/client/issue/preview.ts"
-import { planLists, sprintIssues } from "../src/client/plan/plan-view.ts"
-import { CardUpdateResult, type SavedBoardResult, type Sprint } from "../src/shared/api.ts"
+import { planLists, planQueryKey, sprintIssues } from "../src/client/plan/plan-view.ts"
+import {
+  CardUpdateResult,
+  type Plan,
+  type SavedBoardResult,
+  type Sprint,
+  type SprintDeleted,
+} from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, inProgress } from "./fixtures.ts"
 import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
-import { orgClient } from "./org-client.ts"
+import { deferred, orgClient } from "./org-client.ts"
 import { clearPlanTables, stay } from "./plan-session.ts"
 
 // Which repository the pages take a name for once another repository takes the name of one
@@ -30,12 +36,14 @@ const DOCS = 13
 
 /**
  * A member of acme with the repositories api, holding `apiIssues`, service, holding
- * `serviceIssues`, and docs, with Forgejo answering `intercept` first.
+ * `serviceIssues`, and docs, with Forgejo answering `intercept` first, which may hold a request
+ * until what it returned settles, and running `answered` once it answered a request.
  */
 const setUp = async (setting: {
   readonly apiIssues: ReturnType<typeof boardIssue>[]
   readonly serviceIssues: ReturnType<typeof boardIssue>[]
-  readonly intercept?: (forgejo: FakeForgejo, method: string, path: string) => void
+  readonly intercept?: (forgejo: FakeForgejo, method: string, path: string) => unknown
+  readonly answered?: (forgejo: FakeForgejo, method: string, path: string) => void
 }) => {
   const forgejo: FakeForgejo = createFakeForgejo({
     orgs: [
@@ -45,12 +53,19 @@ const setUp = async (setting: {
         boardRepo("docs", { id: DOCS, issues: [boardIssue("docs", 3, { id: 3003 })] }),
       ]),
     ],
-    intercept: (method, path) => {
-      setting.intercept?.(forgejo, method, path)
+    intercept: async (method, path) => {
+      await setting.intercept?.(forgejo, method, path)
       return undefined
     },
   })
-  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+  const call = tabulo(
+    async (request) => {
+      const response = await forgejo.fetch(request)
+      setting.answered?.(forgejo, request.method, new URL(request.url).pathname)
+      return response
+    },
+    { clock: createFakeClock().clock },
+  )
   const cookie = await signIn(call, forgejo)
   const ok = async <A>(path: string, body: unknown) => {
     const response = await postJson(call, cookie, path, body)
@@ -124,7 +139,21 @@ const setUp = async (setting: {
   /** How many issues the default board's plan shows in `id`, listed or not; null when unknown. */
   const counted = (id: number) =>
     sprintIssues(planLists(client.views().plans.get("default") ?? EMPTY), id)
-  return { forgejo, cookie, client, defaultRepos, update, board, sprint, place, assign, counted }
+  const post = (path: string, body: unknown) => postJson(call, cookie, path, body)
+  return {
+    forgejo,
+    call,
+    cookie,
+    client,
+    defaultRepos,
+    update,
+    board,
+    sprint,
+    place,
+    assign,
+    counted,
+    post,
+  }
 }
 
 /** The keys and repository ids of `cards` of issue `number`. */
@@ -386,5 +415,77 @@ describe("a repository a newer read read under another name", () => {
     const views = client.views()
     expect(issuesNumbered(8, views.boards.get(first)?.cards)).toEqual([])
     expect(issuesNumbered(7, views.boards.get(first)?.cards)).toEqual([])
+  })
+})
+
+describe("a sprint deletion whose answer names two repositories under one name", () => {
+  it("takes the name for neither, and returns each issue to the backlog by its identity", async () => {
+    let deleting = false
+    const checked = deferred()
+    const setting = await setUp({
+      apiIssues: [boardIssue("api", 7)],
+      serviceIssues: [boardIssue("service", 7, { id: 2007 })],
+      // The deletion reads api's repository only once it read service's issue under service.
+      intercept: async (_, method, path) => {
+        if (deleting && `${method} ${path}` === `GET /api/v1/repositories/${API}`) {
+          await checked.promise
+        }
+      },
+      // Then service takes another name, and api takes service's.
+      answered: (forgejo, method, path) => {
+        if (deleting && `${method} ${path}` === "GET /api/v1/repos/acme/service/issues/7") {
+          deleting = false
+          forgejo.renameRepo("acme", "service", "legacy")
+          forgejo.renameRepo("acme", "api", "service")
+          checked.resolve()
+        }
+      },
+    })
+    const { cookie, client, defaultRepos, sprint, place, post } = setting
+    await defaultRepos(cookie, ["api", "service"])
+    const planned = await sprint("Sprint 1")
+    await place("api", API, 7, planned.id)
+    await place("service", SERVICE, 7, planned.id)
+    const before = await client.readPlan("default")
+    expect(issuesNumbered(7, before.items)).toEqual([
+      ["acme/api#7", API],
+      ["acme/service#7", SERVICE],
+    ])
+    deleting = true
+    const response = await post("/api/sprints/delete", {
+      org: "acme",
+      sprint: planned.id,
+      version: planned.version,
+    })
+    expect(response.status).toBe(200)
+    const answer = (await response.json()) as SprintDeleted
+    expect(deleting).toBe(false)
+    // The answer names both issues under service, api's last.
+    expect(answer.returned.map((each) => [each.key, each.repoId])).toEqual([
+      ["acme/service#7", API],
+      ["acme/service#7", SERVICE],
+    ])
+    // A read of the default board, sent before the answer comes, reads service as api's.
+    await client.readBoard("default")
+
+    storeSprintEnded(
+      client.queryClient,
+      "acme",
+      { _tag: "SprintDelete", org: "acme", board: "default", sprint: planned.id, version: 1 },
+      answer,
+    )
+
+    const views = client.views()
+    expect(issuesNumbered(7, views.boards.get("default")?.cards)).toEqual([["acme/service#7", API]])
+    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    expect(taken("acme/service", API)).toBe(false)
+    expect(taken("acme/service", SERVICE)).toBe(true)
+    // The plan read before the deletion lists api's #7 under api, and the answer names it under
+    // service, which it names service's #7 under too.
+    const cached = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+    expect(cached?.items.map((item) => [item.key, item.repoId, item.plan?.sprint])).toEqual([
+      ["acme/api#7", API, null],
+      ["acme/service#7", SERVICE, null],
+    ])
   })
 })

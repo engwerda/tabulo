@@ -189,12 +189,35 @@ const replaces = (known: NameClaim | undefined, claim: NameClaim) =>
   (known.at === claim.at && (known.repoId !== claim.repoId || known.name !== claim.name))
 
 /**
+ * Of `named`, the repositories' names and ids one answer or read said at once, those it says
+ * something of: none that it names under a name it names another repository under too, nor of a
+ * repository it names under two names. The server read those at different times, as a rename
+ * between its reads of two repositories or of one gave a name to another repository, so the answer
+ * does not tell which of them is the newer.
+ */
+const unambiguousClaims = (named: Iterable<ReadRepo>): ReadonlyArray<ReadRepo> => {
+  const claims = [...named]
+  const ids = new Map<string, Set<number>>()
+  const names = new Map<number, Set<string>>()
+  for (const { repo, repoId } of claims) {
+    const name = repo.toLowerCase()
+    ids.set(name, (ids.get(name) ?? new Set()).add(repoId))
+    names.set(repoId, (names.get(repoId) ?? new Set()).add(name))
+  }
+  return claims.filter(
+    ({ repo, repoId }) => ids.get(repo.toLowerCase())?.size === 1 && names.get(repoId)?.size === 1,
+  )
+}
+
+/**
  * `owners` with each of `named`, a repository's name and id the server answered, said `at`, in
  * place of the claim of its name and of the claim of its repository that is older (`NameClaim`);
  * `owners` itself when none is. A claim keeps its name and repository until a newer one, whatever
  * reads the cache holds since: a read sent later says what the server had later, though a read
  * sent before another's answer came may still reach the server after it, so this is the page's best
- * guess, as it is of Forgejo's facts (`goneIssues`). Of claims said at once, the last.
+ * guess, as it is of Forgejo's facts (`goneIssues`). Of `named`, it takes only what it says
+ * unambiguously (`unambiguousClaims`): two repositories under one name, or one repository under two
+ * names, claim nothing, and the claims kept stand until another answer or read says which.
  */
 export const withNameClaims = (
   owners: NameOwners,
@@ -203,7 +226,7 @@ export const withNameClaims = (
 ): NameOwners => {
   let byName: Map<string, NameClaim> | undefined
   let byRepo: Map<number, NameClaim> | undefined
-  for (const { repo, repoId } of named) {
+  for (const { repo, repoId } of unambiguousClaims(named)) {
     const claim = { name: repo.toLowerCase(), repoId, at }
     if (replaces((byName ?? owners.byName).get(claim.name), claim)) {
       byName ??= new Map(owners.byName)

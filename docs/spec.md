@@ -319,7 +319,11 @@ the board.
     repository had before, also once that other repository moved on to another name, and a plan
     that listed it still counts it in its sprint by its own newest plan, not by the plan of an issue
     of the repository that took its name. A read says which repository it read under each name
-    (`readRepos`), and a write's answer says so of the name of each issue it names. The page keeps
+    (`readRepos`), and a write's answer says so of the name of each issue it names. One read or
+    answer that names two repositories under one name, or one repository under two names, says
+    nothing of either, since the server read them at different times, as a deletion of a sprint
+    does when another repository took the name of one between its reads of the two: the word
+    before it stands until a read or answer says which. The page keeps
     the newest word of each name, and of each repository's name, for the session, a read's as of
     when it was sent and an answer's as of when it came, whichever read the answer goes on, also
     once no read it keeps says so, as once a board's settings no longer read the name: only a newer
@@ -1194,7 +1198,8 @@ in when its turn comes. It starts from the list and count the newest read had th
 member made the placement, and follows the member's own placements of the issue and deletions and
 closes of sprints that were on their way then, by how each ended. The writes go one at a time, so
 each of them has ended by then. A saved placement put the issue where its answer says, and so did a
-saved deletion or close for each issue it answers as moved, with its count of list changes. Either
+saved deletion or close for each issue it answers as moved, with its count of list changes, by the
+issue's repository id and number, whatever name the answer or a read names it under. Either
 counts unless the read counts more list changes, which it then made after that save. A saved
 deletion or close names only issues of the repositories it read before it wrote, so it may have
 moved one it does not name: one that joined the sprint meanwhile from a repository it did not read,

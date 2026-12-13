@@ -26,6 +26,9 @@ beforeEach(clearPlanTables)
 const API = 11
 const SERVICE = 12
 
+/** The Forgejo id of a repository the boards do not read. */
+const DOCS = 13
+
 /**
  * A member of acme whose default board reads api, with issue #7 in its sprint, whose board Both
  * reads api and service, with issue #8 in its sprint, and whose board Service reads service. The
@@ -362,4 +365,59 @@ describe("newestListings", () => {
       expect(resolved(listings).shown).toEqual(new Map([["acme/service#7", back]]))
     },
   )
+})
+
+describe("withNameClaims", () => {
+  const owners = withNameClaims(
+    NO_NAME_CLAIMS,
+    [
+      { repo: "api", repoId: API },
+      { repo: "service", repoId: SERVICE },
+    ],
+    1,
+  )
+  const shown = (claims: NameOwners) =>
+    newestListings(
+      [
+        { data: { key: "acme/api#7", repo: "api", repoId: API, number: 7 }, readAt: 1 },
+        { data: { key: "acme/service#8", repo: "service", repoId: SERVICE, number: 8 }, readAt: 1 },
+      ],
+      claims,
+    ).shown.keys()
+
+  it.each([
+    [
+      "two repositories under one name",
+      [
+        { repo: "api", repoId: SERVICE },
+        { repo: "api", repoId: API },
+      ],
+    ],
+    [
+      "one repository under two names",
+      [
+        { repo: "service", repoId: API },
+        { repo: "api", repoId: API },
+      ],
+    ],
+  ])("claims nothing of what one answer names as %s", (_, named) => {
+    const claimed = withNameClaims(owners, named, 2)
+
+    expect(claimed).toBe(owners)
+    expect([...shown(claimed)]).toEqual(["acme/api#7", "acme/service#8"])
+  })
+
+  it("still claims what the same answer names of another repository alone", () => {
+    const claimed = withNameClaims(
+      owners,
+      [
+        { repo: "api", repoId: SERVICE },
+        { repo: "api", repoId: API },
+        { repo: "service", repoId: DOCS },
+      ],
+      2,
+    )
+
+    expect([...shown(claimed)]).toEqual(["acme/api#7"])
+  })
 })
