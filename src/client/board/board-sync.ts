@@ -154,7 +154,7 @@ const owedReads = new WeakMap<QueryClient, Map<string, OwedRead>>()
 /**
  * Reads the view `owed` names through its query, also when no page shows it or every page that
  * keeps it has it disabled, which `refetchQueries` skips; a read on its way serves, and so does one
- * that replaces it, as the member's refresh. The view owes nothing once the read lands or fails, or
+ * that replaces it, as the member's refresh, waiting offline or not. The view owes nothing once the read lands or fails, or
  * the cache no longer holds it. A write that starts stops the read, and its end reads the view.
  */
 const readOwed = async (queryClient: QueryClient, hash: string, owed: OwedRead) => {
@@ -178,7 +178,7 @@ const readOwed = async (queryClient: QueryClient, hash: string, owed: OwedRead) 
       letGoOfEnded(queryClient, org)
       return
     }
-    if (now?.fetchStatus !== "fetching") return
+    if (now?.fetchStatus === "idle") return
   }
 }
 
