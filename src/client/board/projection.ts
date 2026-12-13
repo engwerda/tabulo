@@ -25,6 +25,7 @@ import {
   type ShownPlan,
   withBoardCard,
   withBoardCards,
+  withLeftCounted,
 } from "../plan/plan-view.ts"
 import { columnsInOrder } from "./board-settings.ts"
 import {
@@ -132,8 +133,7 @@ export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${nu
  * order the reads reached the server in. Plans are compared by the issue's identity, never by its
  * key, which names another issue once a repository takes the name of one renamed away.
  */
-export const newestCards = (reads: OrgReads) => {
-  const plans = newestPlans(reads)
+export const newestCards = (reads: OrgReads, plans = newestPlans(reads)) => {
   const listings: Array<NewestCard> = []
   const take = (cards: ReadonlyArray<BoardCard>, from: ReadRef, read: Read<unknown>) => {
     const { readAt, landedAt = readAt } = read
@@ -155,7 +155,7 @@ export const newestCards = (reads: OrgReads) => {
  * (`identityOf`), whatever order the reads reached the server in, also of an issue no read lists
  * under a key any more (`newestListings`).
  */
-const newestPlans = (reads: OrgReads): ReadonlyMap<string, CardPlan | null> => {
+export const newestPlans = (reads: OrgReads): ReadonlyMap<string, CardPlan | null> => {
   const plans = new Map<string, CardPlan | null>()
   const take = (cards: ReadonlyArray<BoardCard>) => {
     for (const card of cards) {
@@ -939,36 +939,32 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
  * counted the issues of a repository the board reads anew without naming them, so the page cannot
  * tell which of them it lists now, and a sprint it counted any issue of leaves `unlisted` until a
  * read under these settings counts them, while one it counted none of still has none. Each issue
- * the read lists in one of the board's sprints, as the writes on their way leave its plan
- * (`plans`), counts when the board no longer reads its repository, or when a newer read lists it
- * under another name (`renamed`) that the view does not list it under.
+ * the read lists that the view lists under no name counts in its sprint (`withLeftCounted`), as its
+ * own plan has it (`planOf`), when the board no longer reads its repository, or when it is under
+ * another key than the read's or none (`renamed`): a newer read lists it under its repository's new
+ * name, or another repository's issue under the key.
  */
 const withUnlistedOff = (
   view: ShownPlan,
   read: Plan,
-  plans: ReadonlyMap<string, CardPlan | null>,
+  planOf: (card: BoardCard) => CardPlan | null | undefined,
   renamed: (card: BoardCard) => string | undefined,
 ): ShownPlan => {
   const settled = view.board === read.board
   const enters =
     !settled && view.board.repos.some((repo) => readsRepo(view, repo) && !readsRepo(read, repo))
-  const unlisted = enters
-    ? Object.fromEntries(Object.entries(view.unlisted).filter(([, count]) => count === 0))
-    : { ...view.unlisted }
-  let changed = enters
-  for (const item of read.items) {
-    const key = renamed(item) ?? item.key
-    const sprint = plans.get(key)?.sprint
-    if (sprint == null || !Object.hasOwn(unlisted, sprint)) continue
-    const listed =
-      key === item.key
-        ? settled || readsRepo(view, item.repo)
-        : view.items.some((each) => sameIssue(each, item))
-    if (listed) continue
-    unlisted[sprint] = (unlisted[sprint] ?? 0) + 1
-    changed = true
-  }
-  return changed ? { ...view, unlisted } : view
+  const counted = enters
+    ? {
+        ...view,
+        unlisted: Object.fromEntries(
+          Object.entries(view.unlisted).filter(([, count]) => count === 0),
+        ),
+      }
+    : view
+  const left = read.items.filter(
+    (item) => renamed(item) !== item.key || (!settled && !readsRepo(view, item.repo)),
+  )
+  return withLeftCounted(counted, left, planOf)
 }
 
 /**
@@ -1014,7 +1010,8 @@ const withUnlistedOff = (
  * makes beside the issue rests on it.
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
-  const newest = newestCards(reads)
+  const newestPlanned = newestPlans(reads)
+  const newest = newestCards(reads, newestPlanned)
   const keptRead = keptNeighbours(queue, newest)
   const { gone } = goneIssues(reads, newest)
   const keptGone = goneIssues(reads, keptRead).gone
@@ -1099,10 +1096,16 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   }
   changeBefore(queue.pending.length)
   const renamed = renamedIn(newest)
+  // An issue under a key has its plan as the writes on their way leave it; one under none, its
+  // newest, which no write on its way changes, since none shows it.
+  const planOf = (card: BoardCard) => {
+    const key = renamed(card)
+    return key === undefined ? newestPlanned.get(identityOf(card)) : plans.get(key)
+  }
   for (const [id, view] of projecting.lists) {
     const read = reads.plans.get(id)
     if (read !== undefined) {
-      projecting.lists.set(id, withUnlistedOff(view, read.data, plans, renamed))
+      projecting.lists.set(id, withUnlistedOff(view, read.data, planOf, renamed))
     }
   }
   return { boards: projecting.boards, plans: projecting.lists, placedBy: projecting.placedBy }

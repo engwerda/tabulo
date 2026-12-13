@@ -303,7 +303,8 @@ the board.
     and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out.
     When a newer read lists another repository's issue under that name, which a rename gave it
     since, the issue shows under no name until a read lists it under its repository's name now,
-    never again under a name its repository had before.
+    never again under a name its repository had before, and a plan that listed it still counts it
+    in its sprint by its own newest plan, not by the plan of the issue that took its name.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read
@@ -774,7 +775,9 @@ Either way it takes the issue, by its repository id and number, off every board 
 lists it under the name it had before, so no board shows it twice, and one that reads only that
 name shows it no more, as its next read would, also while that read fails. A plan that then lists
 the issue nowhere, while it is in one of the board's sprints, counts it among that sprint's issues
-the plan leaves out (`unlisted`), as the server does, until the plan's next read counts them.
+the plan leaves out (`unlisted`), as the server does, until the plan's next read counts them. So
+does a plan that listed another repository's issue under the card's name, which the card takes:
+each issue counts by its own newest plan, never by the plan of the issue that took its name.
 
 - `assignees` takes `{ login, assigned }`. Forgejo has no endpoint that adds a single
   assignee, so Tabulo reads the assignees and writes the whole list with the login added or

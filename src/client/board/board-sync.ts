@@ -65,6 +65,7 @@ import {
   sprintMutationKey,
   withBoardCard,
   withBoardCards,
+  withLeftCounted,
 } from "../plan/plan-view.ts"
 import {
   boardQueryKey,
@@ -583,8 +584,9 @@ const editEveryCached = <A>(
  * on none of them, as a board read leaves a transferred repository out. Either way the issue
  * leaves every read that lists it under another name (`withoutOtherNames`), which a rename or
  * transfer that the answer follows took from it, so no read shows it twice, and one that reads only
- * that name shows it no longer, as its next read would; a plan that then lists it nowhere counts it
- * in its sprint among those it leaves out (`withLeftCounted`).
+ * that name shows it no longer, as its next read would. A plan that then lists it nowhere counts it
+ * in its sprint among those it leaves out, and so another repository's issue that it listed under
+ * the answer's key, which the answer takes, each by its own plan (`withLeftCounted`, `newestOf`).
  */
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
   const ours = cardOfOrg(org, card)
@@ -596,11 +598,13 @@ export const storeBoardCard = (queryClient: QueryClient, org: string, card: Boar
       ? { ...card, plan: cached.plan }
       : card
   }
+  const known = knownPlans(queryClient, org)
   editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
     const items = withoutOtherNames(plan.items, card)
     const listed = items === plan.items ? plan : { ...plan, items }
     const kept = keepingLaterPlan(plan.items)
-    return withLeftCounted(plan, ours ? withBoardCard(listed, kept) : listed, kept)
+    const stored = ours ? withBoardCard(listed, kept) : listed
+    return withLeftCounted(stored, plan.items, newestOf(kept, known))
   })
   const newest = newestBoardSettings(orgReads(queryClient, org))
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
@@ -625,18 +629,17 @@ const withoutOtherNames = (cards: ReadonlyArray<BoardCard>, card: BoardCard) =>
     : cards
 
 /**
- * `after`, the cached plan `before` with an answer about `issue` stored, with the issue counted
- * among those its sprint holds that the plan leaves out (`unlisted`) when it left the plan's items,
- * under every name, while its plan still has it in a sprint the plan counts: the server counts
- * every issue of a sprint that is no item. A read of the plan answers its own counts.
+ * The plan of an issue a cached plan lists, by its identity: of the answer's issue, the answer's as
+ * the read keeps it (`answer`); of another, the later of the read's and the newest the server
+ * answered this session (`known`, `keepNewestPlans`). Never the plan of another issue under its key.
  */
-const withLeftCounted = (before: Plan, after: Plan, issue: BoardCard): Plan => {
-  const sprint = issue.plan?.sprint
-  if (sprint == null || !Object.hasOwn(after.unlisted, sprint)) return after
-  const lists = (plan: Plan) => plan.items.some((each) => sameIssue(each, issue))
-  if (!lists(before) || lists(after)) return after
-  return { ...after, unlisted: { ...after.unlisted, [sprint]: (after.unlisted[sprint] ?? 0) + 1 } }
-}
+const newestOf =
+  (answer: BoardCard, known: ReadonlyMap<string, CardPlan>) =>
+  (issue: BoardCard): CardPlan | null => {
+    if (sameIssue(issue, answer)) return answer.plan
+    const newest = known.get(identityOf(issue)) ?? null
+    return laterPlan(newest, issue.plan) ? newest : issue.plan
+  }
 
 /**
  * Counts a comment the member added to `issue` on every cached plan and board of the

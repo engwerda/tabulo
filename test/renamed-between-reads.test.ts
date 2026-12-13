@@ -82,12 +82,8 @@ const setUp = async () => {
   /** How many issues the plan of `board` shows in `sprint`, listed or not. */
   const counted = (board: string, sprint: number) =>
     sprintIssues(planLists(client.views().plans.get(board) ?? EMPTY), sprint)
-  /**
-   * The repository named `name` now, api's, takes the name `to`, and service, as legacy, takes
-   * `name`, with an open issue #7 of its own that no plan has.
-   */
-  const legacyTakes = (name: string, to: string) => {
-    forgejo.renameRepo("acme", name, to)
+  /** Service, as legacy, takes `name`, with an open issue #7 of its own that no plan has. */
+  const legacyTakes = (name: string) => {
     forgejo.renameRepo("acme", "legacy", name)
     forgejo.repo("acme", name).issues.push(
       boardIssue(name, 7, {
@@ -97,7 +93,7 @@ const setUp = async () => {
       }),
     )
   }
-  return { client, both, service, sprints, readService, counted, legacyTakes }
+  return { forgejo, client, both, service, sprints, readService, counted, legacyTakes }
 }
 
 const EMPTY = { items: [], sprints: [], unlisted: {} }
@@ -141,10 +137,11 @@ describe("an issue a later read of another board lists under its repository's ne
 
 describe("an issue whose newest read lists it under a name another repository took since", () => {
   it("shows under no name, not the one its repository had before", async () => {
-    const { client, service, readService, legacyTakes } = await setUp()
+    const { forgejo, client, service, sprints, readService, counted, legacyTakes } = await setUp()
     await readService()
     // api, renamed service, takes the name core, and the first service takes back its own name.
-    legacyTakes("service", "core")
+    forgejo.renameRepo("acme", "service", "core")
+    legacyTakes("service")
 
     await client.readBoard(service)
 
@@ -154,6 +151,26 @@ describe("an issue whose newest read lists it under a name another repository to
     expect(sevens(views.plans.get("default")?.items)).toEqual([])
     const shown = views.boards.get(service)?.cards.filter((card) => card.number === 7)
     expect(shown?.map((card) => [card.key, card.repoId])).toEqual([["acme/service#7", SERVICE]])
+    // The default board's sprint still holds api's issue, which its plan lists no more.
+    expect(counted("default", sprints.own)).toBe(1)
+  })
+
+  it("still counts in its sprint an issue another repository's issue without a plan took the key of", async () => {
+    const { client, sprints, counted, legacyTakes } = await setUp()
+    expect(counted("default", sprints.own)).toBe(1)
+    // The first service takes the name api gave up, with an issue #7 of its own.
+    legacyTakes("api")
+
+    await client.readBoard("default")
+
+    const shown = client
+      .views()
+      .plans.get("default")
+      ?.items.filter((item) => item.number === 7)
+    expect(shown?.map((item) => [item.key, item.repoId, item.plan])).toEqual([
+      ["acme/api#7", SERVICE, null],
+    ])
+    expect(counted("default", sprints.own)).toBe(1)
   })
 })
 

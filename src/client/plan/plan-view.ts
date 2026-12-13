@@ -16,6 +16,7 @@ import {
   planList,
   type Sprint,
   type SprintDeleted,
+  sameIssue,
 } from "../../shared/api.ts"
 import {
   compareCardOrder,
@@ -596,6 +597,30 @@ export const withBoardCards = <P extends ShownPlan>(
 /** The plan with a card as a board move or new issue answered it (`withBoardCards`). */
 export const withBoardCard = <P extends ShownPlan>(plan: P, card: P["items"][number]): P =>
   withBoardCards(plan, new Map([[card.key, card]]))
+
+/**
+ * `plan` with each issue of `left` that it lists under no name (`sameIssue`) counted among the
+ * issues its sprint holds that the plan leaves out (`unlisted`), while the issue's own plan
+ * (`planOf`) has it in a sprint the plan counts: the server counts every issue of a sprint that is
+ * no item. An issue leaves a plan's items under its key once its repository took another name, once
+ * another repository's issue took its key, and once the plan no longer lists it, so `planOf`
+ * answers by the issue's identity, never by its key. `plan` itself when none counts.
+ */
+export const withLeftCounted = <P extends ShownPlan>(
+  plan: P,
+  left: Iterable<BoardCard>,
+  planOf: (issue: BoardCard) => CardPlan | null | undefined,
+): P => {
+  let unlisted: Record<string, number> | undefined
+  for (const issue of left) {
+    const sprint = planOf(issue)?.sprint
+    if (sprint == null || !Object.hasOwn(plan.unlisted, sprint)) continue
+    if (plan.items.some((each) => sameIssue(each, issue))) continue
+    unlisted ??= { ...plan.unlisted }
+    unlisted[sprint] = (unlisted[sprint] ?? 0) + 1
+  }
+  return unlisted === undefined ? plan : { ...plan, unlisted }
+}
 
 /** The issue a preview shows, and where the page lists it. */
 export type PlanPreview = {

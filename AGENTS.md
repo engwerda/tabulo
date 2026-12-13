@@ -237,7 +237,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     newer read lists another issue under that key, which leaves it under none (`newestListings`:
     each issue's newest listing first, then the newest of those that share a key), and
     `project` drops every other key of it from each board and plan before `withCards` places it,
-    counting it in a plan's sprint that no longer lists it (`renamedIn`, `withUnlistedOff`). The server
+    counting it in a plan's sprint that no longer lists it by its own newest plan, also when it is
+    under no key (`renamedIn`, `newestPlans`, `withUnlistedOff`, `withLeftCounted`). The server
     answers every card with its `repoId`; only a new issue on its way, which the client shows before
     the answer, has none (`NewIssueCard`, `ShownCard`, `isAnswered` in `board-view.ts`).
   - Writes, in the order made: `withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`,
@@ -264,7 +265,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   stores no card answered under another organization (`cardOfOrg`), as after a transfer, and takes
   the answered issue off every read that lists it under another key (`withoutOtherNames`), the name
   its repository had before a rename or transfer, so no read shows it twice, and a plan that then
-  lists it nowhere counts it in its sprint's `unlisted` (`withLeftCounted`). The projection's own
+  lists it nowhere counts it in its sprint's `unlisted`, as it counts another repository's issue the
+  answer takes the key of (`withLeftCounted` in `plan-view.ts`, by each issue's own newest plan,
+  `newestOf`). The projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it
   goes on keep their dates, and the palette reads a board's cache without the projection. No store lowers a
   plan's revision (`laterPlan`), puts a plan or comment on another issue's card (`sameIssue`), or

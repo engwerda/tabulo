@@ -5,6 +5,7 @@ import {
   type BoardReads,
   createWrites,
   keepBoardReads,
+  keepNewestPlans,
   moveWrites,
   orgReads,
   storeBoardCard,
@@ -582,6 +583,46 @@ describe("a confirmed card move or new issue", () => {
     // The plan lists the issue under its new name, so it counts no issue of the sprint it leaves out.
     expect(plan?.unlisted).toEqual({ 5: 0 })
   })
+
+  /** A plan of api's issue #1 in sprint 5 of the board, at `revision`. */
+  const inSprint = (revision: number): CardPlan => ({
+    rank: "a1",
+    sprint: 5,
+    points: null,
+    epic: null,
+    listChanges: 1,
+    revision,
+  })
+
+  it.each([
+    ["the plan the read has", inSprint(1), undefined],
+    ["a later plan another read answered since", null, inSprint(2)],
+  ])(
+    "counts in its sprint, by %s, another repository's issue the answer takes the key of",
+    (_, read, later) => {
+      const queryClient = new QueryClient()
+      keepNewestPlans(queryClient)
+      const held = { ...issue(1, null), plan: read }
+      if (later !== undefined) {
+        queryClient.setQueryData(planQueryKey("acme", "other"), {
+          ...planOf([{ ...held, plan: later }]),
+          board: { ...SAVED, id: "other" },
+        })
+      }
+      queryClient.setQueryData(planQueryKey("acme", "default"), {
+        ...planOf([held]),
+        unlisted: { 5: 0 },
+      })
+      // api took another name, and another repository took api's, with an issue #1 of its own.
+      const other = { ...issue(1, null), repoId: testRepoId("api") + 100, title: "Another" }
+
+      storeBoardCard(queryClient, "acme", other)
+
+      const plan = queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+      expect(plan?.items).toEqual([other])
+      expect(plan?.unlisted).toEqual({ 5: 1 })
+    },
+  )
 
   it("counts a comment on every cached board and plan, which show the newest read of an issue", () => {
     const queryClient = new QueryClient()
