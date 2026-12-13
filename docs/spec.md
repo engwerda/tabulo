@@ -1417,7 +1417,9 @@ For each repository Tabulo reads, as the user, the repository, its open issues a
 requests, the issues and pull requests closed and updated since the previous window started,
 its workflow runs created since then, its languages, and its open milestones. It reads two
 repositories at a time. A repository that fails to load is listed in `failedRepos`, and the
-others still show. Insights count each repository once, by its id, as two chosen names may
+others still show. Languages, milestones, and runs do not name their repository, so Tabulo reads
+the repository again after them, and lists one that answers another id then in `failedRepos`: it
+was renamed or replaced meanwhile, and those reads may be of either. Insights count each repository once, by its id, as two chosen names may
 answer as one repository once one was renamed to the other, and each issue and pull request once,
 by its repository's id and number, whichever read listed it, as a listing may answer from another
 repository that took the name since. An issue counts for its own repository when Tabulo read that

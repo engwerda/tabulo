@@ -24,6 +24,7 @@ const REPO_CONCURRENCY = 2
 const READS_PER_REPO = 3
 const MAX_TIME_ZONE_LENGTH = 64
 const LISTINGS = ["open", "closed", "runs", "milestones"] as const
+const REPLACED_WHILE_READ = "It was renamed or replaced while Tabulo read it; try again in a moment"
 
 /** An IANA time zone from a request; UTC when the request names none. */
 export const parseTimeZone = (value: string | undefined) =>
@@ -121,19 +122,30 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
           { concurrency: READS_PER_REPO },
         ),
       ).pipe(
+        // Languages, milestones, and runs do not name their repository, so it is read again after
+        // them: one that answers another id was renamed or replaced meanwhile, and those reads
+        // may be of either.
+        Effect.flatMap((lists) =>
+          Effect.map(forgejo.insightRepo(token, ref), (again) =>
+            again.id === lists.repo.id ? lists : undefined,
+          ),
+        ),
         Effect.map(
-          (lists): RepoResult => ({
-            _tag: "Loaded",
-            activity: {
-              repo: lists.repo,
-              languages: lists.languages,
-              milestones: lists.milestones.items,
-              open: lists.open.items,
-              closed: lists.closed.items,
-              runs: lists.runs?.items ?? null,
-            },
-            incomplete: LISTINGS.filter((listing) => lists[listing]?.complete === false),
-          }),
+          (lists): RepoResult =>
+            lists === undefined
+              ? { _tag: "Failed", repo: name, message: REPLACED_WHILE_READ }
+              : {
+                  _tag: "Loaded",
+                  activity: {
+                    repo: lists.repo,
+                    languages: lists.languages,
+                    milestones: lists.milestones.items,
+                    open: lists.open.items,
+                    closed: lists.closed.items,
+                    runs: lists.runs?.items ?? null,
+                  },
+                  incomplete: LISTINGS.filter((listing) => lists[listing]?.complete === false),
+                },
         ),
         Effect.catchTag(FORGEJO_READ_ERRORS, (error) =>
           Effect.sync((): RepoResult => {

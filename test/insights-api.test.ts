@@ -193,6 +193,43 @@ describe("GET /api/insights", () => {
     expect(new Set(rows).size).toBe(rows.length)
   })
 
+  it("leaves out a repository renamed or replaced while Tabulo read it, whose runs may be another's", async () => {
+    // api is renamed away and next, whose run failed, takes its name as Tabulo lists api's runs.
+    let swap: (() => void) | undefined
+    const org = insightsOrg()
+    org.repos.push(
+      boardRepo("next", { actionRuns: [actionRun(9, "failure", "2026-11-06T09:00:00Z", 50)] }),
+    )
+    const { forgejo, call, cookie } = await setup({
+      orgs: [org],
+      intercept: (method, path) => {
+        if (method === "GET" && path === "/api/v1/repos/acme/api/actions/runs") swap?.()
+        return undefined
+      },
+    })
+    swap = () => {
+      forgejo.renameRepo("acme", "api", "legacy")
+      forgejo.renameRepo("acme", "next", "api")
+      swap = undefined
+    }
+
+    const response = await call("/api/insights?org=acme&repos=api,web&days=30", {
+      headers: { cookie },
+    })
+
+    expect(swap).toBeUndefined()
+    expect(response.status).toBe(200)
+    const insights = (await response.json()) as Insights
+    expect(insights.failedRepos).toEqual([
+      {
+        repo: "api",
+        message: "It was renamed or replaced while Tabulo read it; try again in a moment",
+      },
+    ])
+    expect(insights.repoStats.map((repo) => repo.name)).toEqual(["web"])
+    expect(insights.ci).toBeNull()
+  })
+
   it("reads every workflow run in the window, without an empty page at the end", async () => {
     // 1,050 runs, newest first and 30 seconds apart: 1,000 passed, then 50 failed.
     const runs = Array.from({ length: 1050 }, (_, index) =>
