@@ -1473,8 +1473,9 @@ offers it as Import from labels, over the organization's repositories the member
 ones among them. It shows the dry run before it imports, and offers the import when the dry run
 finds no new title too, since the import adds back children removed from the epics it imported.
 Every dry run, one with no new title included, says that the import reads the repositories again
-when it runs and copies each epic title it finds then, those of private repositories included,
-where everyone who can see the organization can read them. An
+when it runs and copies the title of each new epic it adds, those of private repositories
+included, where everyone who can see the organization can read them, and that an epic it imported
+before keeps its title. An
 import whose failure `failedRequestAs` does not take as not saved, a 503 `import_incomplete`
 among them, may follow a save: the dialog says Tabulo could not confirm it, quotes no answer, and
 offers Check again, which runs the dry run, in place of the import. The Epics page reads itself

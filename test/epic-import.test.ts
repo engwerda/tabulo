@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
+import { previewText } from "../src/client/epics/import-view.ts"
 import type {
   EpicResult,
   ImportEpicsPreview,
@@ -726,6 +727,26 @@ describe("who may import", () => {
 })
 
 describe("an imported epic's title", () => {
+  it("stays when the import runs again after its issue was renamed, as the dry run says", async () => {
+    const { importEpics, forgejo, get } = await importing()
+    await imported(await importEpics())
+    const issue = forgejo.issue("acme", "web", 1)
+    if (issue === undefined) throw new Error("no web#1")
+    issue.title = "Replacement title"
+
+    const response = await importEpics({ dryRun: true })
+    expect(response.status).toBe(200)
+    const preview = (await response.json()) as ImportEpicsPreview
+    expect(await imported(await importEpics())).toMatchObject({ epics: 0 })
+
+    const open = (await (await get("/api/epics/open?org=acme")).json()) as OpenEpics
+    expect(open.epics.map(({ title }) => title)).toEqual(["Checkout"])
+    // The dry run's warning says what the import copies: the title of a new epic only.
+    const { privacyNote } = previewText(preview)
+    expect(privacyNote).toContain("copies the title of each new epic it adds")
+    expect(privacyNote).toContain("An epic it imported before keeps its title.")
+  })
+
   it.each([
     ["a byte order mark first, which Go keeps and JavaScript trims", "﻿Checkout", "Checkout"],
     ["a next line last, which Go trims and JavaScript keeps", "Checkout\u0085", "Checkout\u0085"],

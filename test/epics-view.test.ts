@@ -577,7 +577,7 @@ describe("epic record writes", () => {
 
 describe("import from labels", () => {
   const COPIES =
-    "The import reads these repositories again when it runs and copies the title of each epic it finds then, those of private repositories included, where everyone who can see the organization can read them."
+    "The import reads these repositories again when it runs and copies the title of each new epic it adds, those of private repositories included, where everyone who can see the organization can read them. An epic it imported before keeps its title."
 
   it("lists what the dry run would import, marks private titles, and says what it skips unread", () => {
     expect(
@@ -625,8 +625,9 @@ describe("import from labels", () => {
     })
   })
 
-  it("says on every dry run that the import copies the titles it finds then, private ones too", () => {
-    // A title labeled after the check, in a private repository, is copied all the same.
+  it("says on every dry run that the import copies the title of each new epic it adds, private ones too", () => {
+    // A title labeled after the check, in a private repository, is copied all the same; one
+    // imported before stays.
     for (const preview of [
       { preview: [], unread: 0 },
       { preview: [{ title: "Search", private: false }], unread: 0 },

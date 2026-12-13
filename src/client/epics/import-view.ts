@@ -48,15 +48,18 @@ export const importResultText = (result: ImportEpicsResult) => {
   return { title: `Added ${listed(added)}.`, detail: skipped }
 }
 
-/** What the import does with titles, whatever the dry run found: it reads them again. */
+/**
+ * What the import does with titles, whatever the dry run found: it reads them again, and copies
+ * the title of each epic it adds; one it imported before keeps the title it has.
+ */
 const COPIES =
-  "The import reads these repositories again when it runs and copies the title of each epic it finds then, those of private repositories included, where everyone who can see the organization can read them."
+  "The import reads these repositories again when it runs and copies the title of each new epic it adds, those of private repositories included, where everyone who can see the organization can read them. An epic it imported before keeps its title."
 
 /**
  * What the dry run says above its list of titles, and the import it offers. It offers the import
  * with no new titles too, since the import also adds children to the epics it imported before.
- * Every dry run says that the import copies the titles it finds when it runs, private ones
- * included, since a title may be labeled or renamed after the check.
+ * Every dry run says that the import copies the title of each new epic it adds when it runs,
+ * private ones included, since a title may be labeled or renamed after the check.
  */
 export const previewText = (preview: ImportEpicsPreview) => {
   const epics = preview.preview.length

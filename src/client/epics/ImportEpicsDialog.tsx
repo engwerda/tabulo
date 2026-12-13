@@ -28,8 +28,8 @@ const importMutationKey = (org: string) => [...boardWriteKey(org), "import"] as 
 /**
  * Imports the epics the parser finds in labeled issues of at most 20 repositories, archived ones
  * among them: a dry run first, whose titles the dialog lists, marking those from private
- * repositories, and which says that the import copies the titles it then finds, private ones
- * included, where everyone who can see the organization reads them, then the import.
+ * repositories, and which says that the import copies the title of each new epic it then adds,
+ * private ones included, where everyone who can see the organization reads them, then the import.
  * No title shows before the dry run answers. The dialog offers the import with no new titles too,
  * since it adds back children removed from imported epics. The import goes in the organization's
  * one queue, so the Epics page, the plans, and the boards read themselves again once it ends. When
