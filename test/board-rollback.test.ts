@@ -276,16 +276,18 @@ describe("what a queued move or new issue sends", () => {
     const started = pickCard(pressed, "acme/api#3", replaced.cards)
     const dropped = pickCard(started, "acme/api#3", replaced.cards)
 
-    expect(seenFrom(move, replaced, dropped.repoId)).toMatchObject({
+    expect(seenFrom(move, replaced, dropped.card?.repoId)).toMatchObject({
       repoId: testRepoId("api"),
       fromColumn: "Status/Review",
     })
+    // The drag shows and names the card as the board showed it at the press.
+    expect(dropped.card).toBe(loaded.cards.find((each) => each.key === "acme/api#3"))
     // A press that started no drag let its pick go, so the next press picks up the card shown now,
     // as does a press of another card.
-    expect(pickCard(null, "acme/api#3", replaced.cards).repoId).toBe(other)
-    expect(pickCard(pressed, "acme/api#2", replaced.cards)).toEqual({
+    expect(pickCard(null, "acme/api#3", replaced.cards).card?.repoId).toBe(other)
+    expect(pickCard(pressed, "acme/api#2", replaced.cards)).toMatchObject({
       key: "acme/api#2",
-      repoId: testRepoId("api"),
+      card: { repoId: testRepoId("api") },
     })
   })
 

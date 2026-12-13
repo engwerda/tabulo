@@ -35,6 +35,7 @@ import {
   useRef,
   useState,
 } from "react"
+import type { BoardCard } from "../../shared/api.ts"
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.tsx"
 import { buttonClass, Segmented } from "../ui/primitives.tsx"
 import { type CardActions, NewIssueCard, OverlayCard, SortableCard } from "./BoardCardView.tsx"
@@ -343,6 +344,9 @@ export const BoardColumns = ({
     [board.columns],
   )
   const [activeId, setActiveId] = useState<string | null>(null)
+  // The card a drag picked up, as the board showed it at the press, which the drag shows and names
+  // though a read since put another repository's issue under its key.
+  const [activeCard, setActiveCard] = useState<BoardCard | undefined>(undefined)
   const [overColumn, setOverColumn] = useState<string | null>(null)
   // The dragged card shows in the column it is over, so that column opens a gap where it lands.
   const [preview, setPreview] = useState<DragPreview | null>(null)
@@ -367,8 +371,9 @@ export const BoardColumns = ({
     if (preview !== null && id === preview.key) return preview.column
     return cardsByKey.get(id)?.column
   }
+  const shownAs = (key: string) => (activeCard?.key === key ? activeCard : cardsByKey.get(key))
   const describe = (id: string | number) => {
-    const card = cardsByKey.get(String(id))
+    const card = shownAs(String(id))
     return card === undefined ? "the card" : `${card.repo}#${card.number} ${card.title}`
   }
   const reference = (key: string) => {
@@ -512,6 +517,7 @@ export const BoardColumns = ({
   const finish = () => {
     picked.current = null
     setActiveId(null)
+    setActiveCard(undefined)
     setOverColumn(null)
     setPreview(null)
     setAtEdge(null)
@@ -536,13 +542,12 @@ export const BoardColumns = ({
   }
 
   const cardDropped = ({ active, over }: DragEndEvent) => {
-    const key = String(active.id)
     const landing = landingOver(active, over)
-    const pickedRepo = picked.current?.repoId
+    const pickedCard = picked.current?.card
     finish()
     if (landing?.move == null) return
     const toColumn = landing.move.toColumn
-    onMove(landing.move, pickedRepo)
+    onMove(landing.move, pickedCard?.repoId)
     requestAnimationFrame(() => {
       if (collapsed.has(toColumn)) {
         // The card is hidden in the collapsed column, so the keyboard lands on its rail.
@@ -550,10 +555,11 @@ export const BoardColumns = ({
         document
           .querySelector<HTMLElement>(`button[aria-label="Expand ${CSS.escape(title)}"]`)
           ?.focus()
-      } else {
-        // A card dropped into a long column stays in sight.
+      } else if (pickedCard !== undefined) {
+        // A card dropped into a long column stays in sight, never another repository's under its
+        // key.
         document
-          .querySelector(`[data-card-key="${CSS.escape(key)}"]`)
+          .querySelector(`[data-card-mount="${CSS.escape(cardMountKey(pickedCard))}"]`)
           ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" })
       }
     })
@@ -609,7 +615,7 @@ export const BoardColumns = ({
       over: cardDraggedOver,
       drop: cardDropped,
       overlay: (id) => {
-        const card = cardsByKey.get(id)
+        const card = shownAs(id)
         return card === undefined ? null : <OverlayCard card={card} showRepo={showRepo} />
       },
     },
@@ -744,6 +750,7 @@ export const BoardColumns = ({
       onDragStart={({ active }) => {
         pickUp(String(active.id))
         setActiveId(String(active.id))
+        setActiveCard(picked.current?.card)
         onDragChange(true)
       }}
       onDragOver={(event) => behaviourOf(event.active.id).over(event)}

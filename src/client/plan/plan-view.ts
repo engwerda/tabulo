@@ -1,5 +1,6 @@
 import {
   type BacklogPlace,
+  type BoardCard,
   type CardPlan,
   type CloseSprintResult,
   type IdentityKey,
@@ -427,15 +428,16 @@ export type PickedIssue = Pick<PlanItem, "key" | "repo" | "repoId" | "number">
 
 /**
  * The pick once the member presses `key`, or a drag of it starts, while the plan lists `listed`
- * under that key: the one already made of that key, or else the issue listed now, and none for a
- * new issue on its way. A read before the drag starts or during it may list another repository's
- * issue under the key. A press that never starts a drag, and a drag that ends, let the pick go.
+ * under that key: the one already made of that key, or else the issue as listed now, which the drag
+ * shows and names, and none for a new issue on its way. A read before the drag starts or during it
+ * may list another repository's issue under the key. A press that never starts a drag, and a drag
+ * that ends, let the pick go.
  */
 export const pickIssue = (
-  picked: PickedIssue | null,
+  picked: BoardCard | null,
   key: string,
   listed: ShownCard | undefined,
-): PickedIssue | null =>
+): BoardCard | null =>
   picked?.key === key ? picked : listed !== undefined && isAnswered(listed) ? listed : null
 
 /**

@@ -23,7 +23,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
 import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "react"
-import type { BoardColumn } from "../../shared/api.ts"
+import type { BoardCard, BoardColumn } from "../../shared/api.ts"
 import { cardMountKey, isNewIssue, type ShownCard } from "../board/board-view.ts"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
@@ -183,8 +183,10 @@ export const PlanSections = ({
   useFocusFollows(lists, PLAN_ROWS)
   const [activeKey, setActiveKey] = useState<string | null>(null)
   // The issue picked up, as the plan showed it then: a refresh during the drag may give its key to
-  // another issue, which the drop then does not place (`planPlacement`).
-  const picked = useRef<PickedIssue | null>(null)
+  // another issue, which the drop then does not place (`planPlacement`), and the drag still shows
+  // and names the one picked up (`activeItem`).
+  const picked = useRef<BoardCard | null>(null)
+  const [activePick, setActivePick] = useState<BoardCard | null>(null)
   const pickUp = (key: string) => {
     picked.current = pickIssue(picked.current, key, itemsByKey.get(key))
   }
@@ -300,8 +302,9 @@ export const PlanSections = ({
       setLastFocused((last) => ({ ...last, [list]: key }))
     }
   }
+  const shownAs = (key: string) => (activePick?.key === key ? activePick : itemsByKey.get(key))
   const describe = (id: UniqueIdentifier) => {
-    const item = itemsByKey.get(String(id))
+    const item = shownAs(String(id))
     return item === undefined ? "the issue" : `${item.repo}#${item.number} ${item.title}`
   }
   const nameOf = (list: PlanListId) => listName(plan.sprints, listSprint(list))
@@ -396,6 +399,7 @@ export const PlanSections = ({
   const finish = () => {
     picked.current = null
     setActiveKey(null)
+    setActivePick(null)
     setOverList(null)
     setArriving(null)
     onDragChange(false)
@@ -508,7 +512,7 @@ export const PlanSections = ({
   }
 
   const over = (list: PlanListId) => activeKey !== null && overList === list
-  const activeItem = activeKey === null ? undefined : itemsByKey.get(activeKey)
+  const activeItem = activeKey === null ? undefined : shownAs(activeKey)
   const openSprints = plan.sprints.length
   const freshShown = shownKeys("fresh")
 
@@ -527,6 +531,7 @@ export const PlanSections = ({
       onDragStart={({ active }) => {
         pickUp(String(active.id))
         setActiveKey(String(active.id))
+        setActivePick(picked.current)
         onDragChange(true)
       }}
       onDragOver={draggedOver}
