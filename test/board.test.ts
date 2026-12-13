@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { Board, type CardPlan, type Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { createFakeForgejo, type FakeRepo } from "./fake-forgejo.ts"
+import { createFakeForgejo, type FakeForgejoFixtures, type FakeRepo } from "./fake-forgejo.ts"
 import {
   acme,
   ada,
@@ -22,7 +22,7 @@ import {
   retired,
   review,
 } from "./fixtures.ts"
-import { defaultBoardRepos, signIn, tabulo } from "./harness.ts"
+import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
 
 type Card = {
   key: string
@@ -248,6 +248,7 @@ describe("GET /api/board", () => {
       pageSize = 2,
       omitTotalCount = false,
       others = [],
+      intercept = () => undefined,
     }: {
       readonly closed?: ReadonlyArray<number>
       readonly state?: "open" | "closed"
@@ -255,6 +256,7 @@ describe("GET /api/board", () => {
       readonly pageSize?: number
       readonly omitTotalCount?: boolean
       readonly others?: ReadonlyArray<FakeRepo>
+      readonly intercept?: FakeForgejoFixtures["intercept"]
     }) => {
       const issues = Array.from({ length: count }, (_, index) => index + 1).map((number) =>
         boardIssue(
@@ -276,17 +278,27 @@ describe("GET /api/board", () => {
         omitTotalCount,
         intercept: (method, path, query) => {
           if (listingRead(method, path, query, state)) changes.shift()?.()
-          return undefined
+          return intercept(method, path, query)
         },
       })
       const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
       const cookie = await signIn(call, forgejo)
-      const read = async () => {
-        const response = await call("/api/board?org=acme", { headers: { cookie } })
+      const read = async (board?: string) => {
+        const query = board === undefined ? "" : `&board=${board}`
+        const response = await call(`/api/board?org=acme${query}`, { headers: { cookie } })
         expect(response.status).toBe(200)
         return (await response.json()) as BoardBody
       }
-      return { forgejo, changes, read }
+      const save = async (repos: ReadonlyArray<string>) => {
+        const response = await postJson(call, cookie, "/api/boards", {
+          org: "acme",
+          name: "Saved",
+          repos,
+        })
+        expect(response.status).toBe(200)
+        return ((await response.json()) as { board: { id: string } }).board.id
+      }
+      return { forgejo, changes, read, save }
     }
 
     const setState =
@@ -422,6 +434,39 @@ describe("GET /api/board", () => {
       ).toBeLessThan(openListings[1] ?? -1)
       // The second read takes the repository's own read from the first.
       expect(requests.filter(({ path }) => path === "/api/v1/repos/acme/api")).toHaveLength(1)
+    })
+
+    it("reads the organization's repositories before a changed repository's second read", async () => {
+      // web's own read fails, so whether the user can read it takes the organization's listing,
+      // which the second read must not take the requests of.
+      const web = boardRepo("web", { issues: [boardIssue("web", 1)] })
+      const { forgejo, changes, read, save } = await shiftingBoard({
+        others: [web],
+        intercept: (method, path) =>
+          method === "GET" && path === "/api/v1/repos/acme/web"
+            ? new Response("{}", { status: 500 })
+            : undefined,
+      })
+      const board = await save(["api", "web"])
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("closed"))
+      const asked = forgejo.requests.length
+
+      const answer = await read(board)
+
+      expect(answer.failedRepos).toEqual([expect.objectContaining({ repo: "web" })])
+      expect(answer.cards.filter((card) => card.column === "todo")).toHaveLength(4)
+      const requests = forgejo.requests.slice(asked)
+      const orgListing = requests.findIndex(({ path }) => path === "/api/v1/orgs/acme/repos")
+      const secondRead = requests.findLastIndex(
+        ({ path, query }) =>
+          path === "/api/v1/repos/acme/api/issues" &&
+          query.get("state") === "open" &&
+          query.get("page") === "1",
+      )
+      expect(orgListing).toBeGreaterThan(-1)
+      expect(orgListing).toBeLessThan(secondRead)
     })
 
     it("fails only the changed repository when its second read fails", async () => {

@@ -226,12 +226,20 @@ export const readBoardRepos = (
       )
     }
 
-    // The listings of a repository whose issues changed while they were read are read again once,
-    // after the other repositories, so the second read cannot take the requests theirs need, and
-    // fail on their own if they change again or cannot be read.
     const firstReads = yield* Effect.forEach(repos, (name) => readRepo(name), {
       concurrency: REPO_CONCURRENCY,
     })
+    // The organization's listing shows only repositories the user can read. One listing serves
+    // every unknown repository. When it fails, the read fails: counting them unreadable would let
+    // a save drop a repository the user can read.
+    const visible =
+      listed ??
+      (firstReads.some((read) => read._tag === "AccessUnknown")
+        ? yield* forgejo.orgRepos(token, org)
+        : [])
+    // The listings of a repository whose issues changed while they were read are read again once,
+    // after every other read, so the second read cannot take the requests those need, and fail on
+    // their own if they change again or cannot be read. Their repository's own read stands.
     const reads = yield* Effect.forEach(
       firstReads,
       (read, index) =>
@@ -253,14 +261,6 @@ export const readBoardRepos = (
             ),
       { concurrency: REPO_CONCURRENCY },
     )
-    // The organization's listing shows only repositories the user can read. One listing serves
-    // every unknown repository. When it fails, the read fails: counting them unreadable would let
-    // a save drop a repository the user can read.
-    const visible =
-      listed ??
-      (reads.some((read) => read._tag === "AccessUnknown")
-        ? yield* forgejo.orgRepos(token, org)
-        : [])
     // A rename between two repositories' reads can give both names the same repository, and
     // neither name can then be trusted.
     const readIds = reads.flatMap((read) =>
