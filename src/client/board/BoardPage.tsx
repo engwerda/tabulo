@@ -18,6 +18,8 @@ import {
   fetchSprints,
   moveCard,
   RequestFailed,
+  readClock,
+  readTimesOf,
   setAssignee,
 } from "../api.ts"
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
@@ -694,6 +696,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       ? { card: undefined, replaced: false }
       : panelCard(data.cards, selectedRef, panelRepoId)
   const shownRepoId = selectedCard?.repoId
+  // When the address came to name its card, by the clock reads are dated by: only a board read
+  // sent since says the board does not have the issue, so a link to an issue the cached board does
+  // not list as that issue waits for the board's next read.
+  const askedCard = selectedRef === null ? null : JSON.stringify([selectedRef, panelRepoId ?? null])
+  const asked = useRef({ card: null as string | null, at: 0, readAgain: false })
+  if (asked.current.card !== askedCard) {
+    asked.current = { card: askedCard, at: readClock(), readAgain: false }
+  }
   useEffect(() => {
     if (shownRepoId === undefined || panelRepoId !== undefined) return
     setParams(
@@ -809,6 +819,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // A card in the address that the board does not have, such as a closed issue's old link.
   useEffect(() => {
     if (selectedRef === null || data === undefined || selectedCard !== undefined) return
+    const read = board.data === undefined ? undefined : readTimesOf(board.data)
+    if (read === undefined || read.sentAt < asked.current.at) {
+      if (!asked.current.readAgain && !board.isFetching) {
+        asked.current.readAgain = true
+        void board.refetch()
+      }
+      return
+    }
     if (selectedReplaced) {
       toast({
         tone: "warning",
