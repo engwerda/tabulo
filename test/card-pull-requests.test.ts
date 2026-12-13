@@ -412,12 +412,12 @@ describe("GET /api/board/issue-pulls", () => {
   }
 
   /**
-   * The pull requests of acme/api#1 whose timeline references `first` on its first page and `last`
-   * on its second, with `renames` made between the two pages.
+   * The pull requests of acme/api#1 whose timeline references `first` on its first page and holds
+   * `last` on its second, with `renames` made between the two pages.
    */
   const pullsAcrossRenames = async (
     first: ReadonlyArray<FakeIssue>,
-    last: FakeIssue,
+    last: FakeTimelineEvent,
     repos: ReadonlyArray<readonly [string, ReadonlyArray<FakeIssue>]>,
     renames: ReadonlyArray<readonly [string, string]>,
   ) => {
@@ -425,7 +425,7 @@ describe("GET /api/board/issue-pulls", () => {
       [
         ...first.map((each) => reference(each)),
         ...Array.from({ length: 50 - first.length }, () => LABELLED),
-        reference(last),
+        last,
       ],
       [],
     )
@@ -462,7 +462,7 @@ describe("GET /api/board/issue-pulls", () => {
     const next = pull("next", 9, "open")
     const { body, forgejo } = await pullsAcrossRenames(
       [web, site],
-      web,
+      reference(web),
       [
         ["web", [web]],
         ["site", [site]],
@@ -493,7 +493,7 @@ describe("GET /api/board/issue-pulls", () => {
     const next = { ...pull("next", 9, "open"), html_url: `${FORGEJO_URL}/acme/next/issues/9` }
     const { body } = await pullsAcrossRenames(
       [web],
-      web,
+      reference(web),
       [
         ["web", [web]],
         ["next", [next]],
@@ -508,6 +508,74 @@ describe("GET /api/board/issue-pulls", () => {
       ["acme/site#9", testRepoId("web")],
     ])
     expect(body.complete).toBe(false)
+  })
+
+  it("names a repository's pull requests as it is named now, though the timeline referenced them under two names", async () => {
+    // Page one references web#9. web is renamed site, and next takes its name, before page two
+    // references site#10: web's.
+    const web = pull("web", 9, "merged")
+    const tenth = pull("web", 10, "open")
+    const { body } = await pullsAcrossRenames(
+      [web],
+      { type: "pull_ref", from: { owner: "acme", repo: "site", number: 10 } },
+      [
+        ["web", [web, tenth]],
+        ["next", [pull("next", 9, "open")]],
+      ],
+      [
+        ["web", "site"],
+        ["next", "web"],
+      ],
+    )
+
+    expect(body.pullRequests.map(({ key, repoId, url }) => [key, repoId, url])).toEqual([
+      ["acme/site#10", testRepoId("web"), `${FORGEJO_URL}/acme/site/pulls/10`],
+      ["acme/site#9", testRepoId("web"), `${FORGEJO_URL}/acme/site/pulls/9`],
+    ])
+    expect(body.complete).toBe(true)
+  })
+
+  it("names a repository whose name another took meanwhile, though the pull request of the one it took the name of links elsewhere", async () => {
+    // Page one references web#9, which links elsewhere than to its pull request page, and site#9.
+    // site is renamed legacy, web takes site's name, and next takes web's, before page two
+    // references web#9: next's now.
+    const web = { ...pull("web", 9, "merged"), html_url: `${FORGEJO_URL}/acme/web/issues/9` }
+    const site = pull("site", 9, "closed")
+    const next = pull("next", 9, "open")
+    const { body } = await pullsAcrossRenames(
+      [web, site],
+      reference(web),
+      [
+        ["web", [web]],
+        ["site", [site]],
+        ["next", [next]],
+      ],
+      [
+        ["site", "legacy"],
+        ["web", "site"],
+        ["next", "web"],
+      ],
+    )
+
+    expect(body.pullRequests.map(({ key, repoId }) => [key, repoId])).toEqual([
+      ["acme/web#9", testRepoId("next")],
+      ["acme/legacy#9", testRepoId("site")],
+    ])
+    expect(body.complete).toBe(false)
+  })
+
+  it("leaves out a pull request whose link leads to another, and reads only the repositories besides the issue's own", async () => {
+    const elsewhere = { ...pull("web", 9, "open"), html_url: `${FORGEJO_URL}/acme/web/pulls/10` }
+    const own = pull("api", 2, "open")
+    const { body, forgejo } = await pullsOf(
+      cardOrgs([reference(elsewhere), reference(own)], [own], { web: [elsewhere] }),
+    )
+
+    expect(summary(body)).toEqual(["acme/api#2 open mentions"])
+    expect(body.complete).toBe(false)
+    expect(forgejo.requests.filter(({ path }) => path.startsWith("/api/v1/repositories/"))).toEqual(
+      [expect.objectContaining({ path: `/api/v1/repositories/${testRepoId("web")}` })],
+    )
   })
 
   it("reads repositories by id only as far as the 20 reads the timeline leaves, and says Forgejo may list more", async () => {

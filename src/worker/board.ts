@@ -1,4 +1,4 @@
-import { Clock, Context, Effect, Exit } from "effect"
+import { Clock, Context, Effect, Exit, Option } from "effect"
 import type {
   AddCommentRequest,
   AddCommentResult,
@@ -1092,16 +1092,6 @@ const sharingNames = (named: Iterable<readonly [string, number]>) => {
 }
 
 /**
- * The ids of the repositories that answered under a name another repository also answered under in
- * `references`, as when one took the other's name between the timeline's pages. A removed reference
- * counts, since it still says which repository held the name.
- */
-const sharedNames = (references: Listing<PullReference>) =>
-  sharingNames(
-    references.items.map(({ pull }) => [pull.repository.full_name, pull.repository.id] as const),
-  )
-
-/**
  * `pull` under the name its repository has now, `repo`, or nothing when its link does not end in its
  * repository's name and number, as Forgejo's links do, wherever Forgejo is served.
  */
@@ -1119,56 +1109,45 @@ const namedAs = (pull: CardPullRequest, repo: ForgejoRepo): CardPullRequest | un
 }
 
 /**
- * The pull requests, each of a repository in `shared` under its repository's name now: Tabulo reads
- * each such repository by its id, as far as `reads` reach, so no link leads to another's pull
- * request. A repository read so may now hold a name another one listed holds, which Tabulo then
- * reads too, until no two share one. One whose repository Tabulo did not read, or that read does
- * not answer, leaves the list, and so do two whose repositories, both read, answered one name; the
- * list then says Forgejo may list more.
+ * The pull requests, each under its repository's name now, so no link leads to another
+ * repository's pull request, as when one took another's name while the timeline was read: `repo`,
+ * the issue's own, which Tabulo has read, and each other repository read by its id, as far as
+ * `reads` reach. One whose repository Tabulo did not read, or that read does not answer, or whose
+ * link has another shape, leaves the list, and so do those of two repositories that answered one
+ * name; the list then says Forgejo may list more.
  */
 const withNamesNow = (
   token: AccessToken,
   answer: CardPullRequests,
-  shared: ReadonlySet<number>,
+  repo: ForgejoRepo,
   reads: PageBudget,
 ) =>
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
-    const wanted = new Set(shared)
-    const repos = new Map<number, Exit.Exit<ForgejoRepo, unknown>>()
-    for (;;) {
-      const unread = [...new Set(answer.pullRequests.map((pull) => pull.repoId))]
-        .filter((id) => wanted.has(id) && !repos.has(id))
-        .sort((a, b) => a - b)
-      const lookups = unread.slice(0, Math.max(0, reads.remaining))
-      reads.remaining -= lookups.length
-      for (const [id, read] of yield* Effect.forEach(
-        lookups,
-        (id) =>
-          Effect.exit(forgejo.repoById(token, id)).pipe(Effect.map((read) => [id, read] as const)),
-        { concurrency: "unbounded" },
-      )) {
-        repos.set(id, read)
-      }
-      const named = answer.pullRequests.flatMap((pull) => {
-        if (!wanted.has(pull.repoId)) return [pull]
-        const read = repos.get(pull.repoId)
-        const now =
-          read !== undefined && Exit.isSuccess(read) ? namedAs(pull, read.value) : undefined
-        return now === undefined ? [] : [now]
-      })
-      const clashing = sharingNames(named.map((pull) => [pull.repo, pull.repoId] as const))
-      const more = [...clashing].filter((id) => !wanted.has(id))
-      if (more.length > 0) {
-        for (const id of more) wanted.add(id)
-        continue
-      }
-      const pullRequests = named.filter((pull) => !clashing.has(pull.repoId))
-      return {
-        ...answer,
-        pullRequests: inPullOrder(pullRequests),
-        complete: answer.complete && pullRequests.length === answer.pullRequests.length,
-      }
+    const others = [...new Set(answer.pullRequests.map((pull) => pull.repoId))]
+      .filter((id) => id !== repo.id)
+      .sort((a, b) => a - b)
+    const lookups = others.slice(0, Math.max(0, reads.remaining))
+    reads.remaining -= lookups.length
+    const repos = new Map([[repo.id, repo]])
+    for (const read of yield* Effect.forEach(
+      lookups,
+      (id) => Effect.option(forgejo.repoById(token, id)),
+      { concurrency: "unbounded" },
+    )) {
+      if (Option.isSome(read)) repos.set(read.value.id, read.value)
+    }
+    const named = answer.pullRequests.flatMap((pull) => {
+      const now = repos.get(pull.repoId)
+      const each = now === undefined ? undefined : namedAs(pull, now)
+      return each === undefined ? [] : [each]
+    })
+    const clashing = sharingNames(named.map((pull) => [pull.repo, pull.repoId] as const))
+    const pullRequests = named.filter((pull) => !clashing.has(pull.repoId))
+    return {
+      ...answer,
+      pullRequests: inPullOrder(pullRequests),
+      complete: answer.complete && pullRequests.length === answer.pullRequests.length,
     }
   })
 
@@ -1193,9 +1172,7 @@ export const cardPullRequests = (token: AccessToken, query: CardQuery, pool: Pag
       )
       const repo = yield* forgejo.repo(token, query.repo)
       if (repo.id !== query.repoId) return yield* new IssueReplaced({ issue: key })
-      const references = yield* referencesRead
-      const answer = toCardPullRequests(key, references)
-      return yield* withNamesNow(token, answer, sharedNames(references), reads)
+      return yield* withNamesNow(token, toCardPullRequests(key, yield* referencesRead), repo, reads)
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
