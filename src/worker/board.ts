@@ -312,7 +312,7 @@ const CARD_KEY = /^([^/]+)\/([^#]+)#([1-9][0-9]{0,9})$/
 const MAX_CARD_KEY_LENGTH = 200
 
 /** The repository and number a card key names, or undefined when it names none. */
-export const cardIssue = (key: string) => {
+const cardIssue = (key: string) => {
   const [, owner, name, number] = CARD_KEY.exec(key) ?? []
   return owner !== undefined && name !== undefined && isName(owner) && isName(name)
     ? { repo: { owner, name }, number: Number(number) }
