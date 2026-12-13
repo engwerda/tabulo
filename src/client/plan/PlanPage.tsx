@@ -54,6 +54,7 @@ import {
   planPageReads,
   planPreviewMiss,
   planQueryKey,
+  planRepoIds,
   planSectionId,
   sprintLists,
 } from "./plan-view.ts"
@@ -294,6 +295,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       data === undefined || lists === undefined
         ? undefined
         : findPlanPreview(data.org, lists, ref, repoId),
+    listed: (ref) =>
+      data === undefined || lists === undefined ? [] : planRepoIds(data.org, lists, ref),
     fresh: plan.isFetchedAfterMount && plan.isSuccess,
     missing: (ref) => (data === undefined ? null : planPreviewMiss(data, ref)),
     homeSection: (previewed) => planSectionId(previewed.list),

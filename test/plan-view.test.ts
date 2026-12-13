@@ -56,6 +56,7 @@ import {
   placeScope,
   planLists,
   planPreviewMiss,
+  planRepoIds,
   planSectionId,
   pointsChoice,
   pointsLabel,
@@ -1050,6 +1051,15 @@ describe("findPlanPreview and planPreviewMiss", () => {
     expect(findPlanPreview("acme", lists, "acme/api#2", shown.issue.repoId)?.item).toBe(shown.item)
     // A read after another repository took api's name lists its #2 under the same key.
     expect(findPlanPreview("acme", lists, "acme/api#2", shown.issue.repoId + 1)).toBeUndefined()
+  })
+
+  it("names the repository of each issue its lists hold under a reference, whatever the case", () => {
+    const lists = planLists(backlog)
+    const shown = findPlanPreview("acme", lists, "acme/api#2")
+
+    expect(planRepoIds("acme", lists, "ACME/Api#2")).toEqual([shown?.issue.repoId])
+    // An issue in another board's sprint is in neither list.
+    expect(planRepoIds("acme", lists, "acme/api#4")).toEqual([])
   })
 
   it("closes a preview the plan does not list, unless a repository failed to load", () => {

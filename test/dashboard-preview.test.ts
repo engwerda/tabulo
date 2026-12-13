@@ -4,12 +4,13 @@ import {
   homeSections,
   type ItemSection,
   itemRef,
+  listedRepoIds,
   notificationRef,
   notificationState,
   type Preview,
   withoutNotification,
 } from "../src/client/dashboard-preview.ts"
-import { type HeldPreview, previewNow } from "../src/client/issue/preview.ts"
+import { type HeldPreview, nameTaken, previewNow } from "../src/client/issue/preview.ts"
 import type { Dashboard, DashboardItem, NotificationItem, Section } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
 
@@ -228,7 +229,10 @@ describe("findPreview", () => {
   })
 
   describe("as the page shows it over successive reads", () => {
-    /** The preview of `ref` the page shows for each read, as `useIssuePreview` does. */
+    /**
+     * The preview of `ref` the page shows for each read, and whether another repository took its
+     * issue's name, as `useIssuePreview` tells them.
+     */
     const previewsOver = (
       ref: string,
       entry: number | undefined,
@@ -240,7 +244,10 @@ describe("findPreview", () => {
           findPreview(data, wanted, repoId),
         )
         held = now.held
-        return now
+        const taken =
+          now.shown !== undefined &&
+          nameTaken(now.shown.issue, (wanted) => listedRepoIds(data, wanted))
+        return { ...now, nameTaken: taken }
       })
     }
     const shownOver = (ref: string, entry: number | undefined, reads: ReadonlyArray<Dashboard>) =>
@@ -305,6 +312,26 @@ describe("findPreview", () => {
           dashboard({ assigned: loaded([replacement]) }),
         ]).map((now) => now.nameTaken),
       ).toEqual([false, false, false, false])
+    })
+
+    const original = notification(
+      7,
+      "Issue",
+      "acme/web",
+      "https://forgejo.example/acme/web/issues/9",
+    )
+    const replaced = { ...original, id: 8, repoId: replacement.repoId }
+
+    it.each([
+      ["a section lists the other and the notifications the issue", [replacement], [original]],
+      ["the notifications list the other and a section the issue", [web], [replaced]],
+    ])("says another repository took the name of an issue it finds while %s", (_, items, notes) => {
+      const [preview] = previewsOver("acme/web#9", web.repoId, [
+        dashboard({ assigned: loaded(items), notifications: loaded(notes) }),
+      ])
+
+      expect(preview?.shown?.issue.repoId).toBe(web.repoId)
+      expect(preview?.nameTaken).toBe(true)
     })
   })
 

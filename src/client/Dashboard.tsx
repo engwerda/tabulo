@@ -8,6 +8,7 @@ import {
   homeSections,
   type ItemSection,
   itemRef,
+  listedRepoIds,
   withoutNotification,
 } from "./dashboard-preview.ts"
 import { relativeTime } from "./format.ts"
@@ -200,6 +201,7 @@ export const DashboardView = () => {
   const homes = data === undefined ? null : homeSections(data)
   const preview = useIssuePreview({
     find: (ref, repoId) => (data === undefined ? undefined : findPreview(data, ref, repoId)),
+    listed: (ref) => (data === undefined ? [] : listedRepoIds(data, ref)),
     fresh: dashboard.isFetchedAfterMount && dashboard.isSuccess,
     // A section that failed this time may list it; the address keeps it until they load.
     missing: (ref) =>

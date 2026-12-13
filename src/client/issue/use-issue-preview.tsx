@@ -12,6 +12,7 @@ import {
   type HeldPreview,
   issueRef,
   type MissNotice,
+  nameTaken,
   openedEntry,
   PREVIEW_PARAM,
   type PreviewOrigin,
@@ -130,6 +131,11 @@ export type PreviewSource<P extends { readonly issue: PanelIssue }> = {
    * page lists it.
    */
   readonly find: (ref: string, repoId: number | undefined) => P | undefined
+  /**
+   * The repository ids of the issues the page lists under `ref`, in any of its loaded data,
+   * matching without regard to case (`nameTaken`).
+   */
+  readonly listed: (ref: string) => ReadonlyArray<number>
   /** The page's last read succeeded and came after the page opened, so a miss is current. */
   readonly fresh: boolean
   /** The notice that closes a preview the page does not list; null keeps it in the address. */
@@ -149,6 +155,7 @@ export type PreviewSource<P extends { readonly issue: PanelIssue }> = {
  */
 export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   find,
+  listed,
   fresh,
   missing,
   homeSection,
@@ -167,7 +174,8 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   const held = useRef<HeldPreview<P> | null>(null)
   const hold = previewNow(previewedRepoId(entry), held.current, ref, find)
   held.current = hold.held
-  const { shown, nameTaken } = hold
+  const shown = hold.shown
+  const taken = shown !== undefined && nameTaken(shown.issue, listed)
 
   const opener = useRef<PreviewOrigin | null>(null)
   // A preview restored by a reload or reached through history takes its issue's row as its opener
@@ -247,7 +255,7 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
     )
     if (action === null) return
     if (action === "close") close()
-    else if (!nameTaken) window.open(shown.issue.url, "_blank", "noreferrer")
+    else if (!taken) window.open(shown.issue.url, "_blank", "noreferrer")
     event.preventDefault()
   }
   useEffect(() => {
@@ -257,7 +265,9 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   }, [])
 
   const panel = shown !== undefined && (
-    <Suspense fallback={null}>{render(shown, { open, close, restoreFocus, nameTaken })}</Suspense>
+    <Suspense fallback={null}>
+      {render(shown, { open, close, restoreFocus, nameTaken: taken })}
+    </Suspense>
   )
   /** `shown` is the preview open now, of the issue it resolved. */
   return { open, panel, shown }

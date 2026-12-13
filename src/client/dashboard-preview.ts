@@ -77,6 +77,30 @@ const notificationTarget = (notification: NotificationItem): NotificationTarget 
 export const notificationRef = (notification: NotificationItem) =>
   notificationTarget(notification)?.ref ?? null
 
+const loadedItems = (data: Dashboard) =>
+  ITEM_SECTIONS.flatMap((key) => {
+    const section = data[key]
+    return section._tag === "Loaded" ? section.items : []
+  })
+
+const notificationTargets = (data: Dashboard) =>
+  (data.notifications._tag === "Loaded" ? data.notifications.items : []).flatMap(
+    (notification) => notificationTarget(notification) ?? [],
+  )
+
+/** The repository ids of the items and notifications the dashboard lists under `ref`. */
+export const listedRepoIds = (data: Dashboard, ref: string) => {
+  const wanted = ref.toLowerCase()
+  return [
+    ...loadedItems(data)
+      .filter((item) => itemRef(item).toLowerCase() === wanted)
+      .map((item) => item.repoId),
+    ...notificationTargets(data)
+      .filter((target) => target.ref.toLowerCase() === wanted)
+      .map((target) => target.notification.repoId),
+  ]
+}
+
 /**
  * The preview of `ref` from the loaded sections, matching without regard to case as Forgejo's
  * names do; undefined when no loaded section lists it. Sections read apart may list issues of two
@@ -89,13 +113,8 @@ export const notificationRef = (notification: NotificationItem) =>
 export const findPreview = (data: Dashboard, ref: string, repoId?: number): Preview | undefined => {
   const wanted = ref.toLowerCase()
   const ofRepo = (candidate: number) => repoId === undefined || candidate === repoId
-  const items = ITEM_SECTIONS.flatMap((key) => {
-    const section = data[key]
-    return section._tag === "Loaded" ? section.items : []
-  })
-  const targets = (data.notifications._tag === "Loaded" ? data.notifications.items : []).flatMap(
-    (notification) => notificationTarget(notification) ?? [],
-  )
+  const items = loadedItems(data)
+  const targets = notificationTargets(data)
   const fromItem = (item: DashboardItem): Preview => {
     const about = targets.find(
       ({ notification, number }) => notification.repoId === item.repoId && number === item.number,

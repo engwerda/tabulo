@@ -617,6 +617,23 @@ export const planItemRef = (org: string, item: Pick<ShownCard, "repo" | "number"
  * a row opened is of that row's repository, `repoId`: a read after another repository took the
  * name lists another issue under `ref`.
  */
+/** The lists a preview finds its issue in. */
+const previewLists = (lists: PlanLists): ReadonlyArray<PlanListId> => [
+  ...sprintLists(lists).map((each) => sprintListId(each.sprint.id)),
+  "backlog",
+  "fresh",
+]
+
+/** The repository ids of the issues the plan's lists hold under `ref`, without regard to case. */
+export const planRepoIds = (org: string, lists: PlanLists, ref: string) => {
+  const wanted = ref.toLowerCase()
+  return previewLists(lists).flatMap((list) =>
+    listItems(lists, list).flatMap((item) =>
+      isAnswered(item) && planItemRef(org, item).toLowerCase() === wanted ? [item.repoId] : [],
+    ),
+  )
+}
+
 export const findPlanPreview = (
   org: string,
   lists: PlanLists,
@@ -624,12 +641,7 @@ export const findPlanPreview = (
   repoId?: number,
 ): PlanPreview | undefined => {
   const wanted = ref.toLowerCase()
-  const shown: ReadonlyArray<PlanListId> = [
-    ...sprintLists(lists).map((each) => sprintListId(each.sprint.id)),
-    "backlog",
-    "fresh",
-  ]
-  for (const list of shown) {
+  for (const list of previewLists(lists)) {
     const items = listItems(lists, list)
     const index = items.findIndex(
       (item) =>

@@ -169,9 +169,10 @@ and number, so once a refresh lists the issue only under its repository's new na
 shows it and its notification under that name. A preview keeps the issue it first found for the
 address it was opened with, whatever name later reads give it: a link opened before a rename stays
 on that issue when another repository takes the name, and a preview whose issue a refresh no
-longer lists keeps showing it. When the page then lists another repository's issue under the name
-of the issue a preview keeps, that issue's Forgejo address opens the other one, so the preview
-links nothing to Forgejo, `O` does nothing, and the preview says why. While a preview is open, `O` opens the issue in Forgejo and
+longer lists keeps showing it. When the page lists another repository's issue under the name of
+the issue a preview shows, in any of its sections, that issue's Forgejo address may open the other
+one, so the preview links neither it nor its pull requests to Forgejo, `O` does nothing, and the
+preview says why. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.
 
 | Endpoint | Result |

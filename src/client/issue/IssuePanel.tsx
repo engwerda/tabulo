@@ -367,7 +367,10 @@ const pullRepo = (
  * when Forgejo may list more. Nothing shows while loading, so an issue without pull requests
  * never flashes an empty section.
  */
-/** `url` is the issue's Forgejo address, null when another repository took its name. */
+/**
+ * `url` is the issue's Forgejo address, null when another repository took its name, and then no
+ * pull request links to Forgejo either.
+ */
 const PullRequestList = ({ issue, url }: { issue: PanelIssue; url: string | null }) => {
   const pulls = useQuery({
     queryKey: issueQueryKey("issue-pulls", issue),
@@ -399,14 +402,9 @@ const PullRequestList = ({ issue, url }: { issue: PanelIssue; url: string | null
       ) : (
         <>
           <ul className="mt-2 space-y-0.5">
-            {data.pullRequests.map((pull) => (
-              <li key={`${pull.repoId}:${pull.key}`}>
-                <a
-                  href={pull.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="group -mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1 transition hover:bg-zinc-100 pointer-coarse:min-h-11 dark:hover:bg-zinc-800/70"
-                >
+            {data.pullRequests.map((pull) => {
+              const row = (
+                <>
                   <span
                     className={`inline-flex h-5 w-14 shrink-0 items-center justify-center rounded-md text-2xs font-medium ring-1 ring-inset ${PULL_STATES[pull.state].tint}`}
                   >
@@ -431,10 +429,29 @@ const PullRequestList = ({ issue, url }: { issue: PanelIssue; url: string | null
                       Closes<span className="sr-only"> this issue</span>
                     </span>
                   )}
-                  <span className="sr-only"> (opens in Forgejo)</span>
-                </a>
-              </li>
-            ))}
+                </>
+              )
+              return (
+                <li key={`${pull.repoId}:${pull.key}`}>
+                  {/* A pull request of the issue's repository is addressed by the name another took. */}
+                  {url === null ? (
+                    <div className="-mx-1.5 flex items-center gap-2 px-1.5 py-1 pointer-coarse:min-h-11">
+                      {row}
+                    </div>
+                  ) : (
+                    <a
+                      href={pull.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="group -mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1 transition hover:bg-zinc-100 pointer-coarse:min-h-11 dark:hover:bg-zinc-800/70"
+                    >
+                      {row}
+                      <span className="sr-only"> (opens in Forgejo)</span>
+                    </a>
+                  )}
+                </li>
+              )
+            })}
           </ul>
           {!data.complete && (
             <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">

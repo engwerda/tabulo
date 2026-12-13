@@ -20,6 +20,7 @@ import {
   epicChoices,
   epicPreviewHome,
   epicPreviewMiss,
+  epicRepoIds,
   epicSection,
   epicSummary,
   findEpicPreview,
@@ -232,6 +233,18 @@ describe("epic preview", () => {
       epic: null,
       describes: other,
     })
+  })
+
+  it("names the repository of each issue under a reference, in an epic or describing one", () => {
+    const member = issue("acme/web", 9, { title: "Checkout form" })
+    const replacement = read("acme/web", 9, { repoId: 99, title: "Replacement" })
+    const data = answer([
+      epic(1, 1, 0, { issues: [member] }),
+      epic(2, 0, 0, { issue: replacement }),
+    ])
+
+    expect(epicRepoIds(data, "ACME/web#9")).toEqual(["acme/web".length, 99])
+    expect(epicRepoIds(data, "acme/web#8")).toEqual([])
   })
 
   it("finds the issue that describes an epic, and the epic the same issue is in", () => {

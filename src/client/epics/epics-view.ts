@@ -211,6 +211,14 @@ const epicRelations = (data: Epics, ref: string, repoId: number | undefined) => 
   return { member, link }
 }
 
+/** The repository ids of the issues every epic of the answer lists or is described by under `ref`. */
+export const epicRepoIds = (data: Epics, ref: string) =>
+  data.epics.flatMap((epic) =>
+    [...epic.issues, ...(epic.issue === null ? [] : [epic.issue])].flatMap((issue) =>
+      issue._tag === "Issue" && named(ref)(issue) ? [issue.repoId] : [],
+    ),
+  )
+
 /**
  * The preview of `ref`, an issue's `owner/repo#number`, among every epic of the answer, whatever
  * the filters show, matching without regard to case: an issue of an epic, or the issue that
