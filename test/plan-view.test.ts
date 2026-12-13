@@ -1390,6 +1390,10 @@ describe("a drop beside an issue that no read lists any more", () => {
       const backlog = keys(planLists(views.plans.get("default") as Plan).backlog)
       expect(backlog.slice(0, 2)).toEqual(["acme/site#9", "acme/api#3"])
       expect(views.placedBy.get("acme/api#3")?.rank).toBe(second)
+      if (earlier) {
+        expect(backlog.slice(2, 4)).toEqual(["acme/api#2", "acme/api#1"])
+        expect(views.placedBy.get("acme/api#2")?.rank).toBe(first)
+      }
     })
   }
 
