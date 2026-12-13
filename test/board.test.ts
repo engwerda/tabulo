@@ -425,11 +425,12 @@ describe("GET /api/board", () => {
       const listings = forgejo.requests
         .slice(asked)
         .filter(({ path }) => path === "/api/v1/repos/acme/api/issues")
-      const secondRead = listings.findLastIndex(
-        ({ query }) => query.get("state") === "open" && query.get("page") === "1",
+      const reads = listings.flatMap(({ query }, index) =>
+        query.get("state") === "open" && query.get("page") === "1" ? [index] : [],
       )
+      expect(reads).toHaveLength(2)
       const firstClosedPages = listings
-        .slice(0, secondRead)
+        .slice(0, reads[1])
         .filter(({ query }) => query.get("state") === "closed")
       expect(firstClosedPages.length).toBeLessThanOrEqual(3)
     })
@@ -537,32 +538,44 @@ describe("GET /api/board", () => {
     })
 
     it("fails only the changed repository when its second read fails", async () => {
+      // Every request from api's second read on fails, as on Workers once the subrequests run out.
+      // A saved board reads the organization's repositories only when a repository's own read
+      // fails, and the second read must not make that read, whose failure fails the board.
       const web = boardRepo("web", { issues: [boardIssue("web", 1)] })
-      const { forgejo, changes, read } = await shiftingBoard({ others: [web] })
-      const first = forgejo.issue("acme", "api", 1)
-      if (first === undefined) throw new Error("no api#1")
-      changes.push(
-        () => setState(first)("closed"),
-        // The second read's second page fails.
-        () => {
-          forgejo.repo("acme", "api").failIssueListing = true
-        },
-      )
-      const asked = forgejo.requests.length
-
-      const board = await read()
-
-      expect(board.failedRepos).toEqual([expect.objectContaining({ repo: "api" })])
-      expect(board.cards.map((card) => card.key)).toEqual(["acme/web#1"])
-      const secondPages = forgejo.requests
-        .slice(asked)
-        .filter(
-          ({ path, query }) =>
+      let reading = false
+      const apiReads = { repo: 0, openFirstPage: 0 }
+      const { forgejo, changes, read, save } = await shiftingBoard({
+        others: [web],
+        intercept: (method, path, query) => {
+          if (!reading || method !== "GET") return undefined
+          if (path === "/api/v1/repos/acme/api") apiReads.repo += 1
+          if (
             path === "/api/v1/repos/acme/api/issues" &&
             query.get("state") === "open" &&
-            query.get("page") === "2",
-        )
-      expect(secondPages).toHaveLength(2)
+            query.get("page") === "1"
+          ) {
+            apiReads.openFirstPage += 1
+          }
+          return apiReads.repo > 1 || apiReads.openFirstPage > 1
+            ? new Response("{}", { status: 500 })
+            : undefined
+        },
+      })
+      const board = await save(["api", "web"])
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("closed"))
+      const asked = forgejo.requests.length
+      reading = true
+
+      const answer = await read(board)
+
+      expect(answer.failedRepos).toEqual([expect.objectContaining({ repo: "api" })])
+      expect(answer.cards.map((card) => card.key)).toEqual(["acme/web#1"])
+      expect(apiReads.openFirstPage).toBe(2)
+      expect(forgejo.requests.slice(asked).map(({ path }) => path)).not.toContain(
+        "/api/v1/orgs/acme/repos",
+      )
     })
 
     it("leaves out a changed repository and another name that its own read answered once renamed", async () => {
