@@ -25,6 +25,7 @@ import {
 import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "react"
 import type { BoardColumn } from "../../shared/api.ts"
 import { isAnswered, isNewIssue, type ShownCard } from "../board/board-view.ts"
+import { useDragReport } from "../board/use-drag-report.ts"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
@@ -389,12 +390,13 @@ export const PlanSections = ({
     return { ...transform, x: element.getBoundingClientRect().left - start.left }
   }
 
+  const reportDrag = useDragReport(onDragChange)
   const finish = () => {
     picked.current = null
     setActiveKey(null)
     setOverList(null)
     setArriving(null)
-    onDragChange(false)
+    reportDrag(false)
   }
 
   const draggedOver = ({ active, over }: DragOverEvent) => {
@@ -518,7 +520,7 @@ export const PlanSections = ({
         const item = itemsByKey.get(String(active.id))
         picked.current = item !== undefined && isAnswered(item) ? item : null
         setActiveKey(String(active.id))
-        onDragChange(true)
+        reportDrag(true)
       }}
       onDragOver={draggedOver}
       onDragEnd={dropped}

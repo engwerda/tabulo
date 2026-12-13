@@ -69,6 +69,7 @@ import {
   sameLanding,
   type Unloaded,
 } from "./board-view.ts"
+import { useDragReport } from "./use-drag-report.ts"
 
 type DragKind = "card" | "column"
 
@@ -501,12 +502,13 @@ export const BoardColumns = ({
     }))
   const cardKeyboard = cardKeyboardCoordinates(keyboardLanding, cannotGo)
 
+  const reportDrag = useDragReport(onDragChange)
   const finish = () => {
     setActiveId(null)
     setOverColumn(null)
     setPreview(null)
     setAtEdge(null)
-    onDragChange(false)
+    reportDrag(false)
   }
 
   const cardDraggedOver = ({ active, over }: DragOverEvent) => {
@@ -727,7 +729,7 @@ export const BoardColumns = ({
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
       onDragStart={({ active }) => {
         setActiveId(String(active.id))
-        onDragChange(true)
+        reportDrag(true)
       }}
       onDragOver={(event) => behaviourOf(event.active.id).over(event)}
       onDragEnd={(event) => behaviourOf(event.active.id).drop(event)}
