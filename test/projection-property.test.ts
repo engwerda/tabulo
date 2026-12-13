@@ -47,6 +47,7 @@ import {
   type BoardCard,
   type CloseSprintResult,
   type DeleteBoardRequest,
+  type IssueIdentity,
   type MoveCardResult,
   type MovePlace,
   type Plan,
@@ -1944,10 +1945,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * Checks a write the client did not send for a neighbour's sake: it was dropped beside an issue
    * whose own write, made before it, ended without being saved or was saved without its place, or
    * whose write to an end came after such a write (`end`), and it names that write. One of the
-   * issue itself came before a write of another issue made before the end. A clear of an estimate
-   * or epic moves no issue whether the server saves it or not, and neither does one of an issue
-   * that a write on its way when it was made gave a plan, once the server saved that one with its
-   * place: a placement or move of the issue, or an estimate or epic choice of it with a value,
+   * issue itself, by its identity under whatever name, came before a write of another issue made
+   * before the end, and the refusal says whether it was the issue's own (`own`). A clear of an
+   * estimate or epic moves no issue whether the server saves it or not, and neither does one of an
+   * issue that a write on its way when it was made gave a plan, once the server saved that one with
+   * its place: a placement or move of the issue, or an estimate or epic choice of it with a value,
    * whatever page showed the issue since, so it is never that write. Which of those it may still
    * send is judged by where a sent one lands (`expectWhereSeen`), not by a copy of the rule.
    */
@@ -1976,10 +1978,21 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     expect(ahead, `${label}: its neighbour's write to an end`).toContain(end)
     const beforeEnd = aheadOf.get(end) ?? []
     expect(beforeEnd, `${label}: made before the end`).toContain(neighbour)
-    if (writtenKey(neighbour) !== writtenKey(end)) return
+    // The issue each writes, by its identity: a move's the card it was made of, as above. A new
+    // issue on its way has none, so its key tells it.
+    const issueOf = (each: OrgWrite): IssueIdentity | undefined =>
+      each._tag === "Place" ? each.shown : each._tag === "Create" ? undefined : each
+    const sameWrites = (a: OrgWrite, b: OrgWrite) => {
+      const [issueA, issueB] = [issueOf(a), issueOf(b)]
+      return issueA !== undefined && issueB !== undefined
+        ? sameIssue(issueA, issueB)
+        : writtenKey(a) === writtenKey(b)
+    }
+    const own = sameWrites(neighbour, end)
+    expect(reason.own, `${label}: its issue's own write`).toBe(own)
+    if (!own) return
     const between = beforeEnd.filter(
-      (each) =>
-        writtenKey(each) !== writtenKey(end) && (aheadOf.get(each) ?? []).includes(neighbour),
+      (each) => !sameWrites(each, end) && (aheadOf.get(each) ?? []).includes(neighbour),
     )
     expect(between, `${label}: before another issue's write`).not.toEqual([])
   }
