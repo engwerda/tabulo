@@ -179,8 +179,9 @@ const readOwed = async (queryClient: QueryClient, hash: string, owed: OwedRead) 
  */
 const readsOwed = (queryClient: QueryClient, org: string) =>
   [...(draggedViews.get(queryClient)?.values() ?? [])].some(
-    (hold) => hold.readAgain && hold.queryKey[1] === org,
-  ) || [...(owedReads.get(queryClient)?.values() ?? [])].some((owed) => owed.queryKey[1] === org)
+    (hold) => hold.readAgain && hold.queryKey[1] === orgKey(org),
+  ) ||
+  [...(owedReads.get(queryClient)?.values() ?? [])].some((owed) => owed.queryKey[1] === orgKey(org))
 
 /**
  * Lets go of the writes of `org` that ended (`KEPT_WRITES`) once none is pending and no view of the
@@ -220,12 +221,13 @@ export const holdForDrag = (queryClient: QueryClient, org: string, queryKey: Que
   void queryClient.cancelQueries({ queryKey })
   return () => {
     if (held.get(hash) === hold) held.delete(hash)
-    // The write a drop makes, which the page sends once the drag ended, starts first.
+    if (!hold.readAgain) return
+    // Owed at once, so the drop the page makes as the drag ends rests on what the view may not show
+    // (`writesAhead`); read once the write that drop sends, after the drag ended, started.
+    const owed = { queryKey }
+    const owing = owedReads.get(queryClient) ?? new Map<string, OwedRead>()
+    owedReads.set(queryClient, owing.set(hash, owed))
     queueMicrotask(() => {
-      if (!hold.readAgain) return
-      const owed = { queryKey }
-      const owing = owedReads.get(queryClient) ?? new Map<string, OwedRead>()
-      owedReads.set(queryClient, owing.set(hash, owed))
       if (!writingBoards(queryClient, org)) void readOwed(queryClient, hash, owed)
     })
   }
