@@ -3170,6 +3170,32 @@ describe("two reads of one view on their way together", () => {
     client.close(plan)
   })
 
+  it("reads a view a read after a write that may have been saved passed by during a drag at the end of the drop's write, though no page shows it by then", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.land(plan)
+    client.estimate("default", "acme/api#1", 3)
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    // The estimate is saved, but its answer is lost, while the member drags; the drop's write
+    // follows, and the member leaves the page.
+    await client.lose()
+    end()
+    client.estimate("default", "acme/api#2", 5)
+    await Promise.resolve()
+    client.close(plan)
+
+    await client.step()
+
+    expect(client.reading()).toEqual([plan])
+    await client.landAll()
+    const shown = client
+      .views()
+      .plans.get("default")
+      ?.items.find((item) => item.number === 1)
+    expect(shown?.plan?.points).toBe(3)
+  })
+
   it("reads the view again once, though that read says the same as the earlier read", async () => {
     const { forgejo, cookies } = await session()
     const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)

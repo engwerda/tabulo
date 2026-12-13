@@ -141,12 +141,29 @@ const heldByDrag = (queryClient: QueryClient, hash: string) => {
 }
 
 /**
+ * By query client, the views whose drag ended while a write was pending, which the last write's
+ * end reads (`holdForDrag`), by query hash.
+ */
+const readAtWritesEnd = new WeakMap<QueryClient, Map<string, QueryKey>>()
+
+/**
+ * Reads the view `queryKey` through its query, also when no page shows it or every page that keeps
+ * it has it disabled, which `refetchQueries` skips; a read on its way serves.
+ */
+const readView = (queryClient: QueryClient, queryKey: QueryKey) => {
+  const query = queryClient.getQueryCache().find({ queryKey, exact: true })
+  if (query?.options.queryFn === undefined) return
+  void query.fetch(undefined, { cancelRefetch: false }).catch(() => undefined)
+}
+
+/**
  * Holds the view `queryKey` of `org` still as the member starts a drag on its page, since a read
  * that landed mid-drag would undo the drag on screen: it stops the view's reads on their way, and
  * neither settling (`settleOverlappingReads`), a write's end (`syncBoardsWithWrites`), nor a read
  * after a write that may have been saved (`readBoardsAgain`) reads it. Answers what the drag's end
  * does: read the view again when the drag stopped a read, whose answer never landed, or another
- * read passed it by, unless a write of the organization is pending, whose end reads it.
+ * read passed it by, or, while a write of the organization is pending, leave it to the last
+ * write's end, whether or not a page shows it by then.
  */
 export const holdForDrag = (queryClient: QueryClient, org: string, queryKey: QueryKey) => {
   const hash = hashKey(queryKey)
@@ -164,8 +181,10 @@ export const holdForDrag = (queryClient: QueryClient, org: string, queryKey: Que
     if (held.get(hash) === hold) held.delete(hash)
     // The write a drop makes, which the page sends once the drag ended, starts first.
     queueMicrotask(() => {
-      if (!hold.readAgain || writingBoards(queryClient, org)) return
-      void queryClient.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
+      if (!hold.readAgain) return
+      if (!writingBoards(queryClient, org)) return readView(queryClient, queryKey)
+      const later = readAtWritesEnd.get(queryClient) ?? new Map<string, QueryKey>()
+      readAtWritesEnd.set(queryClient, later.set(hash, queryKey))
     })
   }
 }
@@ -347,6 +366,12 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
       ...boards,
       predicate: (query) => !heldByDrag(queryClient, query.queryHash),
     })
+    const later = readAtWritesEnd.get(queryClient)
+    for (const [hash, queryKey] of later ?? []) {
+      if (queryKey[1] !== boards.queryKey[1]) continue
+      later?.delete(hash)
+      if (!heldByDrag(queryClient, hash)) readView(queryClient, queryKey)
+    }
     for (const write of writes.findAll({ mutationKey: boardWriteKey(org) })) {
       if (write.state.status !== "pending") writes.remove(write)
     }
