@@ -23,7 +23,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
 import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "react"
-import type { BoardCard, BoardColumn } from "../../shared/api.ts"
+import { type BoardCard, type BoardColumn, sameIssue } from "../../shared/api.ts"
 import { cardMountKey, isNewIssue, type ShownCard } from "../board/board-view.ts"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
@@ -186,6 +186,7 @@ export const PlanSections = ({
   // another issue, which the drop then does not place (`planPlacement`), and the drag still shows
   // and names the one picked up (`activeItem`).
   const picked = useRef<BoardCard | null>(null)
+  // It stays after the drop, for the drop's animation and focus.
   const [activePick, setActivePick] = useState<BoardCard | null>(null)
   const pickUp = (key: string) => {
     picked.current = pickIssue(picked.current, key, itemsByKey.get(key))
@@ -302,7 +303,16 @@ export const PlanSections = ({
       setLastFocused((last) => ({ ...last, [list]: key }))
     }
   }
-  const shownAs = (key: string) => (activePick?.key === key ? activePick : itemsByKey.get(key))
+  // The pick at the press, which a drag's first announcement reads before the drag shows.
+  const shownAs = (key: string) =>
+    (picked.current?.key === key ? picked.current : undefined) ??
+    (activeKey === key ? activePick : undefined) ??
+    itemsByKey.get(key)
+  // A read put another repository's issue under the picked issue's key: dnd-kit would animate the
+  // drop onto that issue's row and focus it, so neither happens.
+  const underPick = activePick === null ? undefined : itemsByKey.get(activePick.key)
+  const pickReplaced =
+    activePick !== null && underPick !== undefined && !sameIssue(underPick, activePick)
   const describe = (id: UniqueIdentifier) => {
     const item = shownAs(String(id))
     return item === undefined ? "the issue" : `${item.repo}#${item.number} ${item.title}`
@@ -399,7 +409,6 @@ export const PlanSections = ({
   const finish = () => {
     picked.current = null
     setActiveKey(null)
-    setActivePick(null)
     setOverList(null)
     setArriving(null)
     onDragChange(false)
@@ -520,7 +529,7 @@ export const PlanSections = ({
     <DndContext
       sensors={sensors}
       collisionDetection={collision}
-      accessibility={{ announcements, screenReaderInstructions }}
+      accessibility={{ announcements, screenReaderInstructions, restoreFocus: !pickReplaced }}
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
       // A pointer drag waits to move a few pixels or for a long press; the issue is picked up at
       // the press, and a press that never starts a drag lets it go.
@@ -621,7 +630,9 @@ export const PlanSections = ({
       </div>
       <DragOverlay
         modifiers={[intoList]}
-        dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }}
+        dropAnimation={
+          pickReplaced ? null : { duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }
+        }
       >
         {activeItem === undefined ? null : (
           <OverlayRow

@@ -35,7 +35,7 @@ import {
   useRef,
   useState,
 } from "react"
-import type { BoardCard } from "../../shared/api.ts"
+import { type BoardCard, sameIssue } from "../../shared/api.ts"
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.tsx"
 import { buttonClass, Segmented } from "../ui/primitives.tsx"
 import { type CardActions, NewIssueCard, OverlayCard, SortableCard } from "./BoardCardView.tsx"
@@ -344,8 +344,9 @@ export const BoardColumns = ({
     [board.columns],
   )
   const [activeId, setActiveId] = useState<string | null>(null)
-  // The card a drag picked up, as the board showed it at the press, which the drag shows and names
-  // though a read since put another repository's issue under its key.
+  // The card the drag picked up, as the board showed it at the press, which the drag shows and names
+  // though a read since put another repository's issue under its key. It stays after the drop, for
+  // the drop's animation and focus.
   const [activeCard, setActiveCard] = useState<BoardCard | undefined>(undefined)
   const [overColumn, setOverColumn] = useState<string | null>(null)
   // The dragged card shows in the column it is over, so that column opens a gap where it lands.
@@ -371,7 +372,16 @@ export const BoardColumns = ({
     if (preview !== null && id === preview.key) return preview.column
     return cardsByKey.get(id)?.column
   }
-  const shownAs = (key: string) => (activeCard?.key === key ? activeCard : cardsByKey.get(key))
+  // The pick at the press, which a drag's first announcement reads before the drag shows.
+  const shownAs = (key: string) =>
+    (picked.current?.key === key ? picked.current.card : undefined) ??
+    (activeId === key ? activeCard : undefined) ??
+    cardsByKey.get(key)
+  // A read put another repository's issue under the picked card's key: dnd-kit would animate the
+  // drop onto that issue's card and focus it, so neither happens.
+  const underPick = activeCard === undefined ? undefined : cardsByKey.get(activeCard.key)
+  const pickReplaced =
+    activeCard !== undefined && underPick !== undefined && !sameIssue(underPick, activeCard)
   const describe = (id: string | number) => {
     const card = shownAs(String(id))
     return card === undefined ? "the card" : `${card.repo}#${card.number} ${card.title}`
@@ -517,7 +527,6 @@ export const BoardColumns = ({
   const finish = () => {
     picked.current = null
     setActiveId(null)
-    setActiveCard(undefined)
     setOverColumn(null)
     setPreview(null)
     setAtEdge(null)
@@ -738,7 +747,7 @@ export const BoardColumns = ({
     <DndContext
       sensors={sensors}
       collisionDetection={(args) => behaviourOf(args.active.id).collision(args)}
-      accessibility={{ announcements, screenReaderInstructions }}
+      accessibility={{ announcements, screenReaderInstructions, restoreFocus: !pickReplaced }}
       // Near an edge the board scrolls gently, so a held card does not race past columns.
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
       // A pointer drag waits to move a few pixels or for a long press; the card is picked up at the
@@ -921,7 +930,11 @@ export const BoardColumns = ({
             )}
         </div>
       </div>
-      <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }}>
+      <DragOverlay
+        dropAnimation={
+          pickReplaced ? null : { duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }
+        }
+      >
         {activeId === null ? null : behaviourOf(activeId).overlay(activeId)}
       </DragOverlay>
     </DndContext>
