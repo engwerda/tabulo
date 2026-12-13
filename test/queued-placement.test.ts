@@ -3061,4 +3061,43 @@ describe("two reads of one view on their way together", () => {
     expect(titleOf(client, 1)).toBe("Renamed")
     client.close(plan)
   })
+  it("reads each view once when the write on its way ends, though a page shows only one", async () => {
+    const { forgejo, cookies } = await session()
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    let planReads = 0
+    const client = orgClient((path, init) => {
+      if (path.startsWith("/api/plan?")) planReads += 1
+      return worker(path, init)
+    }, cookies.ada)
+    const board = { kind: "board", board: "default" } as const
+    for (const view of [board, plan]) {
+      await client.open(view)
+      await client.land(view)
+    }
+    client.estimate("default", "acme/api#1", 3)
+    await client.refresh(board)
+    await client.refresh(plan)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    await client.land(board)
+    await client.land(plan)
+    client.close(board)
+    const before = planReads
+
+    // The write's end reads the plan, which the page shows, and settling the board, which it does
+    // not; the plan's read lands first.
+    await client.step()
+    expect([...client.reading()].sort((a, b) => a.kind.localeCompare(b.kind))).toEqual([
+      board,
+      plan,
+    ])
+    await client.land(plan)
+    await client.land(board)
+
+    expect(client.reading()).toEqual([])
+    expect(planReads).toBe(before + 1)
+    expect(titleOf(client, 1)).toBe("Renamed")
+    client.close(plan)
+  })
 })

@@ -354,11 +354,14 @@ export const settleOverlappingReads = (queryClient: QueryClient) => {
     settling.add(org)
     try {
       for (const [hash, { sentAt }] of views) settled.set(hash, sentAt)
-      for (const { queryKey } of views.values()) {
+      for (const { queryKey, sentAt } of views.values()) {
         if (writingBoards(queryClient, org)) break
         const query = cache.find({ queryKey, exact: true })
         if (query?.options.queryFn === undefined) continue
-        // A read on its way, as the one a write's end starts, serves.
+        // A read on its way, as the one a write's end starts, serves, and so does one that landed
+        // since this settling began, which the next one looks at.
+        const data = query.state.data
+        if (isAnswer(data) && readTimesOf(data)?.sentAt !== sentAt) continue
         await queryClient.refetchQueries(
           { queryKey, exact: true, type: "all" },
           { cancelRefetch: false },
