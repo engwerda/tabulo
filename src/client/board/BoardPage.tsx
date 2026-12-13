@@ -1379,7 +1379,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                   actions={actions}
                   hrefBase={hrefBase}
                   onMove={(cardMove, picked) => startMove(cardMove, picked)}
-                  onMissed={notOnBoard}
+                  onStayed={(picked) => {
+                    // The board as it is now, not as the page holds it while the member uses it.
+                    const now = boardNow()?.cards.find((card) => card.key === picked.key)
+                    if (now === undefined || !sameIssue(now, picked)) notOnBoard(picked)
+                  }}
                   onArrange={(key, overKey) =>
                     arrangeColumns(key, (draft) => dropColumn(draft, key, overKey), "move", "Retry")
                   }

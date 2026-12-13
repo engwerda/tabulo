@@ -299,8 +299,11 @@ type BoardColumnsProps = {
   readonly panelOpen: boolean
   /** A drop's move, and the repository id of the card the drag picked up at its start. */
   readonly onMove: (move: CardMove, picked: number | undefined) => void
-  /** A drop that moves nothing of the card picked up, which the board no longer shows. */
-  readonly onMissed: (picked: BoardCard) => void
+  /**
+   * A drop that moves nothing, with the card the drag picked up as the board showed it at the
+   * press, which may since be gone from the board or replaced under its key.
+   */
+  readonly onStayed: (picked: BoardCard) => void
   readonly onArrange: (key: string, overKey: string) => void
   readonly columnsLocked: boolean
   readonly onDragChange: (dragging: boolean) => void
@@ -324,7 +327,7 @@ export const BoardColumns = ({
   saving,
   panelOpen,
   onMove,
-  onMissed,
+  onStayed,
   onArrange,
   columnsLocked,
   onDragChange,
@@ -558,12 +561,7 @@ export const BoardColumns = ({
     const pickedCard = picked.current?.card
     finish()
     if (landing?.move == null) {
-      // The drop leaves what the board shows under the key where it is: when that is no longer the
-      // card picked up, the page says so.
-      const now = pickedCard === undefined ? undefined : cardsByKey.get(pickedCard.key)
-      if (pickedCard !== undefined && (now === undefined || !sameIssue(now, pickedCard))) {
-        onMissed(pickedCard)
-      }
+      if (pickedCard !== undefined) onStayed(pickedCard)
       return
     }
     const toColumn = landing.move.toColumn
