@@ -43,15 +43,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   new issues, and placements, which name their board; card edits and issue options pass `UNORDERED`,
   and epics the default board's order, hiding nothing. A board orders its cards by the plan:
   `readBoardCards` reads their plans and the active sprint in one batch (`boardPlans`), writing
-  nothing, and `moveCard` and `createCard` place plans through `PlanStore`. `card_ranks` stays
-  unused until #29 drops it, since migrations run before the Worker deploys.
-- `parseEpicChildren` and `parseEpicParents` in `src/worker/epic-links.ts` own the epic link
-  grammar; `referenceOf` alone parses a reference. `src/worker/parsed-epics.ts` parses labeled
-  epics for `importEpics` in `src/worker/epic-import.ts`, which imports them:
-  membership first, each epic and child named by its answer's repository id, every path naming one
-  id and each requested repository's answer its organization (`keepingAnswers`), nothing written
-  after an incomplete or contradictory read, titles by `EpicTitle` (`importedTitle`), and one
-  batch whose statements decide limits and counts.
+  nothing, and `moveCard` and `createCard` place plans through `PlanStore`.
 - `BoardStore` in `src/worker/board-store.ts` owns the `boards` table. Its writes compare and
   swap on the version the writer read, and its insert enforces the board limit. Board CRUD lives
   in `src/worker/boards.ts`, which checks membership and repository access and does every Forgejo
@@ -364,9 +356,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   what `?item=` names in the loaded sections, `notificationRef` decides which notifications open
   a preview, and `notificationState` says whether Mark read applies. `findEpicPreview`,
   `epicPreviewMiss`, and `epicPreviewHome` in `src/client/epics/epics-view.ts` are the Epics
-  page's side. `epic-writes.ts` holds the epic record writes and
-  a rename's rebase after a 409 (`rebaseRename`), `useEpicWrites` their mutation and dialogs, and
-  `import-view.ts` the import dialog's words and failures (`importFailure`).
+  page's side. `epic-writes.ts` holds the epic record writes and a rename's rebase after a 409
+  (`rebaseRename`), and `useEpicWrites` their mutation and dialogs.
   `PanelIssue` and `panelIssue` live in `src/client/issue/panel-issue.ts`, so the worker tsconfig,
   which includes the client's pure modules for tests, compiles them without React.
 - `src/client/scope/` owns the org-level views' organization scope: `ORG_VIEWS` in

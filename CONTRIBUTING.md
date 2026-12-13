@@ -17,6 +17,8 @@ the same license.
    npm run build
    ```
 
+   `npm run check:sql` needs the `sqlite3` command-line shell.
+
 ## Conventions
 
 - Write commit messages in the [Conventional Commits](https://www.conventionalcommits.org)

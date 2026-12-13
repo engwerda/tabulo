@@ -90,9 +90,9 @@ Before you start, check these:
 `wrangler.jsonc` is a template, so leave it as it is. Put your deployment's values in
 `wrangler.deploy.jsonc`, which git ignores. `npm run build` merges that file over the template.
 Its `routes` replace the template's routes. Each of its `vars` replaces the template's var of
-the same name, so it can also set `BOARD_*` and `EPIC_LABEL`. Each of its `d1_databases`
-entries merges into the template entry with the same `binding`. Its `workers_dev` replaces the
-template's `workers_dev`. Any other key stops the build.
+the same name, so it can also set `BOARD_*`. Each of its `d1_databases` entries merges into the
+template entry with the same `binding`. Its `workers_dev` replaces the template's `workers_dev`.
+Any other key stops the build.
 
 To serve Tabulo on its `workers.dev` address instead of a custom domain, set
 `"workers_dev": true`, `"routes": []`, and `APP_URL` to
@@ -176,11 +176,11 @@ keep their order and show first in their columns; every other card follows, newe
 members drag it into place. Board tabs left open across the deploy cannot read the board until
 they are reloaded.
 
-Epics are Tabulo records from this version on, and the Epics page shows only those. Before you
-update past the version that still offers **Import from labels**, have a member of each
-organization import its labeled epics (see [Import epics from labels](#import-epics-from-labels)):
-later versions no longer read epics from labels, and the labels and issues in Forgejo stay as they
-are.
+Epics are Tabulo records. Earlier versions found epics in Forgejo issues with an epic label, and
+the last version that offers **Import from labels** on the Epics page turns those into records.
+This version no longer reads epic labels. If your deployment has not run that import, update to
+that version first and have a member of each organization import its labeled epics there, as its
+README says; otherwise Tabulo loses those epics. The labels and issues in Forgejo stay as they are.
 
 After you change `wrangler.deploy.jsonc`, run `npm run deploy` to apply it. Always deploy with
 `npm run deploy`, which builds first. `npx wrangler deploy` on its own deploys the last build.
@@ -200,7 +200,6 @@ A deployment sets its vars in `wrangler.deploy.jsonc` and its secrets with
 | `BOARD_STATUS_SCOPE` | var | Prefix of the status labels, ending in `/`. Default `Status/`. The board's columns are the organization's exclusive labels whose name starts with it. |
 | `BOARD_COLUMNS` | var | Optional column order of a default board that no member has changed, comma-separated: full status label names such as `Status/In Progress`, and the reserved words `Todo` and `Done`. Status labels not listed come before Done in name order. Default: Todo, every status label by name, Done. |
 | `BOARD_DONE_DAYS` | var | Issues closed within this many days appear in Done. A whole number from 1 to 365. Default `14`. |
-| `EPIC_LABEL` | var | Full label name that marks an epic. Default `Type/Epic`. |
 
 Production needs `https` in `APP_URL`. The session cookie uses the `__Host-` prefix, which
 browsers accept only over HTTPS, with `http://localhost` as the one exception. Tabulo cannot be
@@ -372,53 +371,6 @@ unavailable, with no name or number. Like the insights, one page load reads at m
 Forgejo. It looks up at most 200 issues on their own per attempt; a load whose token Tabulo
 refreshes midway tries once more, from the pages left. The page says when it did not read every
 issue. The page refreshes every minute.
-
-### Import epics from labels
-
-Earlier versions of Tabulo found epics in Forgejo: an issue with the `Type/Epic` label (or the
-full name in `EPIC_LABEL`) was an epic, and its description and the descriptions that named it
-listed its children. **Import from labels**, on the Epics page, turns those into Tabulo epics.
-Choose up to 20 repositories. Tabulo first shows the epics it would add, marks those from private
-repositories, whose titles everyone who can see the organization will then read, and says how many
-children it could not read. Import adds them and says what it added and skipped. Archived
-repositories can be imported too.
-
-- Each labeled issue, open or closed within `BOARD_DONE_DAYS`, becomes an epic with its title.
-  Importing again keeps the epics it added before and adds new ones, so you can import other
-  repositories later.
-- Pull request children leave their epics: an epic holds only issues.
-- A child that already has an epic keeps it. A child a member removed from an imported epic joins
-  it again when you import again, so Import stays offered when Tabulo finds no new epic.
-- When Forgejo answers in part, the import adds nothing. When Tabulo cannot tell whether an import
-  was saved, it says so and asks you to check the repositories again before you import.
-
-The import reads epics as earlier versions did. In an epic's description, it takes the children
-one per list item, with or without a checkbox:
-
-```md
-- #12
-- [x] web#34
-1. other-owner/repo#56 Sync upcoming events
-- https://your-forgejo.example/owner/repo/issues/78
-- [ ] [Fix the login form](https://your-forgejo.example/owner/repo/issues/79)
-1. [ ] **#90**: Login page
-```
-
-It also takes the issues that name the epic in their own description: `Part of #12`, a line
-`Parent: #12`, or a `## Parent` heading followed by `#12`. Tabulo finds these through the epic's
-timeline in Forgejo. A child in another repository writes `Part of owner/repo#12` or the epic's
-URL: Forgejo records no reference for `repo#12`, so Tabulo cannot find that form. Only the child's
-current description counts, outside quotes and code, and `not part of #12` and `Related to #12`
-do not make a child.
-
-A bare number belongs to the repository of the issue that writes it; `web#34` belongs to the
-same organization. In the epic's description, only the first reference of a list item counts.
-Every list counts, so related or blocking issues written as items that start with the reference
-become children. The one exception is a sub-epic's own parent: the issue a `## Parent` heading or
-a `Parent:` line names is not its child. `\[ ]` and `**[ ]**` are text, so their items list
-nothing. Tabulo reads descriptions as CommonMark, as Forgejo renders them, so code, HTML comments,
-and Forgejo dependencies do not create links. An HTML comment that starts a line and is never
-closed hides the rest of the body.
 
 ## Search and shortcuts
 
