@@ -752,11 +752,18 @@ export const BoardColumns = ({
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
       // A pointer drag waits to move a few pixels or for a long press; the card is picked up at the
       // press, and a press that never starts a drag lets it go.
-      onDragPending={({ id }) => pickUp(String(id))}
+      onDragPending={({ id, offset }) => {
+        // A press starts a pick of its own: one whose release went unseen, as when its card
+        // unmounted, never carries into it.
+        if (offset === undefined) picked.current = null
+        pickUp(String(id))
+      }}
       onDragAbort={() => {
         picked.current = null
       }}
-      onDragStart={({ active }) => {
+      onDragStart={({ active, activatorEvent }) => {
+        // A keyboard pick-up has no press before it.
+        if (activatorEvent instanceof KeyboardEvent) picked.current = null
         pickUp(String(active.id))
         setActiveId(String(active.id))
         setActiveCard(picked.current?.card)
