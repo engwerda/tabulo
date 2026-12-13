@@ -836,6 +836,43 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
+  it("shows it nowhere once a newer board lists another repository's issue under the name the drop kept, though it hides the issue's column", () => {
+    // The drop kept web#9 in Review; the board, read since, hides Review and lists another
+    // repository's web#9 in Todo.
+    const review = { ...web(planned("a1", { sprint: 7 })), column: "Status/Review" }
+    const kept = dropBy(
+      readOf(["api", "web"], [review, item(1, inSprint), item(2, planned("a3"))], 1),
+    )
+    const taken = { ...web(planned("a0")), repoId: testRepoId("site") }
+    const board: Board = {
+      org: "acme",
+      board: { ...backlog.board, repos: ["api", "web"] },
+      viewerCanArrange: true,
+      columns: [{ _tag: "Todo", key: "todo", title: "Todo" }],
+      allColumns: backlog.columns,
+      cards: [taken, item(1, inSprint), item(2, planned("a3"))],
+      failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: null,
+      sprintSince: null,
+      sprintLimit: "2026-08-09T09:00:00.000Z",
+    }
+    const views = project(
+      {
+        boards: new Map([["default", { data: board, readAt: 2 }]]),
+        plans: new Map([
+          ["default", readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 1)],
+        ]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      { ...NO_WRITES, pending: [kept] },
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
   for (const back of [true, false]) {
     it(`takes the issue as a newer read lists it under the name its repository took since, ${back ? "back in the backlog" : "still in the sprint"}`, () => {
       // web was renamed site; someone put web#9 back in the backlog since the drop, or did not.
