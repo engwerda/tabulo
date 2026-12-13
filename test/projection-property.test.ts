@@ -32,7 +32,7 @@ import {
   undoMove,
   writtenKey,
 } from "../src/client/board/writes.ts"
-import { isEpicRecordWrite } from "../src/client/epics/epic-writes.ts"
+import { type EpicRecordWrite, isEpicRecordWrite } from "../src/client/epics/epic-writes.ts"
 import {
   dropPlace,
   isNewSprint,
@@ -94,6 +94,7 @@ const startRun = async () => {
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM oauth_states"),
     env.DB.prepare("DELETE FROM issue_plans"),
+    env.DB.prepare("DELETE FROM epics"),
     env.DB.prepare("DELETE FROM sprints"),
     env.DB.prepare("DELETE FROM boards"),
   ])
@@ -262,9 +263,13 @@ const expectAgreement = (views: OrgViews, step: string) => {
   }
 }
 
+/** An issue as a layout lists it: its key, rank, points, and the title of its epic. */
+const laidOut = (card: ShownCard) =>
+  `${card.key} ${card.plan?.rank ?? "-"} ${card.plan?.points ?? "-"} ${card.plan?.epic?.title ?? "-"}`
+
 /**
- * A board's cards by column, in order, with their ranks and points, its active sprint, and the
- * cards its own view shows, judged by that sprint (`SPRINT_VIEW`).
+ * A board's cards by column, in order, with their ranks, points, and epics, its active sprint, and
+ * the cards its own view shows, judged by that sprint (`SPRINT_VIEW`).
  */
 const boardLayout = (board: ShownBoard, except: ReadonlySet<string>) => ({
   ...Object.fromEntries(
@@ -272,7 +277,7 @@ const boardLayout = (board: ShownBoard, except: ReadonlySet<string>) => ({
       column.key,
       columnCards(board.cards, column.key)
         .filter((card) => !except.has(card.key))
-        .map((card) => `${card.key} ${card.plan?.rank ?? "-"} ${card.plan?.points ?? "-"}`),
+        .map(laidOut),
     ]),
   ),
   "active sprint": board.sprint?.name ?? null,
@@ -287,15 +292,13 @@ const boardLayout = (board: ShownBoard, except: ReadonlySet<string>) => ({
 })
 
 /**
- * A plan's lists, in order, with their ranks and points, and how many issues each sprint holds
+ * A plan's lists, in order, with their ranks, points, and epics, and how many issues each sprint holds
  * that it does not list, unless an issue is left out of the comparison, which a sprint may count.
  */
 const planLayout = (plan: ShownPlan, except: ReadonlySet<string>) => {
   const lists = planLists(plan)
   const keys = (items: ReadonlyArray<ShownCard>) =>
-    items
-      .filter((item) => !except.has(item.key))
-      .map((item) => `${item.key} ${item.plan?.rank ?? "-"} ${item.plan?.points ?? "-"}`)
+    items.filter((item) => !except.has(item.key)).map(laidOut)
   return {
     backlog: keys(lists.backlog),
     fresh: keys(lists.fresh),
@@ -664,10 +667,16 @@ const CLOSE_SEEDS = [
 ]
 
 /**
+ * Seeds whose member also chooses issues' epics in their previews, and renames, deletes, and adds
+ * epics on the Epics page, which change the chips of the epics' issues.
+ */
+const EPIC_SEEDS = Array.from({ length: 16 }, (_, index) => index * 4001 + 53)
+
+/**
  * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
  * estimates, then writing an issue again, then moving it to a lone end, then planning sprints, then
- * someone else moving an issue to another list of a plan. Each adds rolls of its own at the top, so
- * the seeds of a narrower range keep their events.
+ * someone else moving an issue to another list of a plan, then closing sprints, then epics. Each
+ * adds rolls of its own at the top, so the seeds of a narrower range keep their events.
  */
 const ROLLS = {
   moves: 112,
@@ -678,6 +687,7 @@ const ROLLS = {
   lost: 200,
   lists: 208,
   closes: 256,
+  epics: 272,
 } as const
 type Rolls = keyof typeof ROLLS
 
@@ -766,6 +776,13 @@ type EventKind =
   | "read after close"
   | "sprint drop"
   | "sprint create"
+  | "epic"
+  | "epic rename"
+  | "epic delete"
+  | "epic add"
+  | "epic saved"
+  | "epic refused"
+  | "epic gone"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -1012,6 +1029,20 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     }
     boards.push(created.board.id)
   }
+  // The first epic's id, from which a transcript counts the epics, whose ids differ by run.
+  let firstEpic = 0
+  if (rolls === "epics") {
+    for (const title of ["Checkout", "Search", "Onboarding"]) {
+      const { epic } = (await ok("/api/epics", { org: "acme", title })) as unknown as {
+        epic: { id: number }
+      }
+      if (firstEpic === 0) firstEpic = epic.id
+    }
+  }
+  // The epics the member deleted, whose choices on their way the server then refuses.
+  const epicsDeleted = new Set<number>()
+  const readJson = async <A>(path: string) =>
+    (await (await call(path, { headers: { cookie } })).json()) as A
   // The corruptions draw from a stream of their own, so both runs make the same events.
   const corruptRandom = randomFrom(seed ^ 0x2545f491)
   const hooks: TurnHooks = {
@@ -2265,10 +2296,12 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       | UpdateBoardRequest
       | DeleteBoardRequest
       | SprintWrite
+      | EpicRecordWrite
       | undefined
     if (next === undefined) return { settled: undefined, except: null }
     if (!("_tag" in next)) return settingsTurn(next, how)
     if (isSprintWrite(next)) return sprintTurn(next, how)
+    if (isEpicRecordWrite(next)) return epicTurn(next, how)
     const write = next
     const label = `event ${event}: ${write._tag} of ${writtenKey(write)}`
     const afterFailedMove = skipsMove(write)
@@ -2415,6 +2448,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             ? ["column_hidden", `The board no longer shows the ${hidden?.title} column`]
             : ["off_board", `The board no longer shows ${named.repo}`],
         )
+      } else if (failure.code === "epic_not_found") {
+        // The member deleted the epic after the picker listed it, and the deletion came first.
+        count("epic gone")
+        expect(write._tag === "Epic" && epicsDeleted.has(write.epic?.id ?? -1), refused).toBe(true)
       } else if (failure.code === "issue_closed") {
         // The issue was closed when the placement came, by someone else or because the member's
         // own write that would have opened it failed. The refusal changed nothing.
@@ -2879,6 +2916,75 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const write = made(() => client.estimate(board, item.key, points))
     if (write.fromNew && write.points !== null) madeOn(write, { kind: "plan", board }, item.key)
     return { key: item.key, board }
+  }
+
+  /**
+   * The member chooses an issue's epic in its preview on the plan of `board`: one of the open epics
+   * the picker lists as it opens, or none. A choice for a New issue puts it after every plan, where
+   * the member then sees it.
+   */
+  const chooseEpicOn = async (wanted: string) => {
+    const plans = client.views().plans
+    const board = plans.has(wanted) ? wanted : pick(random, [...plans.keys()])
+    const plan = board === undefined ? undefined : plans.get(board)
+    if (board === undefined || plan === undefined) return undefined
+    const lists = planLists(plan)
+    const item = pick(random, movable([...lists.backlog, ...lists.fresh]))
+    if (item === undefined) return undefined
+    const open = await readJson<{ epics: ReadonlyArray<{ id: number; title: string }> }>(
+      "/api/epics/open?org=acme",
+    )
+    const epic = random(4) === 0 ? null : (pick(random, open.epics) ?? null)
+    const write = made(() => client.chooseEpic(board, item.key, epic))
+    if (write.fromNew && write.epic !== null) madeOn(write, { kind: "plan", board }, item.key)
+    return { key: item.key, board }
+  }
+
+  /**
+   * The member renames or deletes an epic on the Epics page, as its read shows it now, which changes
+   * the chips of the epic's issues once the server saved it, or adds one, as also when none shows.
+   */
+  const epicRecordOn = async (kind: "rename" | "delete" | "add") => {
+    const { epics } = await readJson<{
+      epics: ReadonlyArray<{ id: number; title: string; version: number; state: "open" | "closed" }>
+    }>("/api/epics?org=acme")
+    const epic = kind === "add" ? undefined : pick(random, epics)
+    if (epic === undefined) {
+      client.writeEpic({ _tag: "EpicCreate", org: "acme", title: `Epic ${event}` })
+      return "epic add" as const
+    }
+    const named = { org: "acme", epic: epic.id, version: epic.version } as const
+    if (kind === "delete") {
+      client.writeEpic({ ...named, _tag: "EpicDelete", title: epic.title })
+      return "epic delete" as const
+    }
+    client.writeEpic({
+      ...named,
+      _tag: "EpicUpdate",
+      title: `${epic.title.split(" ")[0]} ${event}`,
+      state: epic.state,
+      was: { title: epic.title, state: epic.state },
+    })
+    return "epic rename" as const
+  }
+
+  /**
+   * The turn of an epic record write: a rename or deletion the server saved changes the chips of
+   * the epic's issues, which every board and plan shows once the writes are done; one it refused,
+   * as for a version an earlier rename of the member's changed, changes nothing.
+   */
+  const epicTurn = async (write: EpicRecordWrite, how: Ending) => {
+    const settled = await endAs(how)
+    const outcome =
+      settled.status === "fulfilled"
+        ? "saved"
+        : ((settled.reason as RequestFailed).code ?? "failed")
+    ended.push(`${write._tag} ${outcome}`)
+    const savedThere = settled.status === "fulfilled" || lostAnswerOf(how)?.status === 200
+    count(savedThere ? "epic saved" : "epic refused")
+    if (how === "lose") count("lost")
+    if (savedThere && write._tag === "EpicDelete") epicsDeleted.add(write.epic)
+    return { settled, except: null }
   }
 
   const createOn = (board: string) => {
@@ -3476,6 +3582,19 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       }
     } else if (roll < 109) {
       if (await deleteOne(board)) except = null
+    } else if (roll >= ROLLS.closes) {
+      // The member chooses an issue's epic in its preview, or renames, deletes, or adds an epic.
+      if (roll < 265) {
+        const chosen = await chooseEpicOn(board)
+        moved(chosen?.key, "epic")
+        // Often an issue is then placed beside it, as after a choice put a New issue last.
+        if (chosen !== undefined && random(2) === 0) {
+          followUps.push(ROLL.place)
+          followBoard = chosen.board
+        }
+      } else {
+        count(await epicRecordOn(roll < 268 ? "rename" : roll < 271 ? "delete" : "add"))
+      }
     } else if (roll >= ROLLS.lists) {
       // The member closes a board's active sprint, which moves its issues to the sprint they pick
       // or the backlog, and takes the closed ones off the plan.
@@ -3710,6 +3829,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const named = (text: string) =>
     boards
       .reduce((out, id, index) => (index === 0 ? out : out.replaceAll(id, `board-${index}`)), text)
+      .replace(/"epic":(\d+)/g, (_, id: string) => `"epic":"epic ${Number(id) - firstEpic}"`)
       .replace(
         /"(toSprint|sprint|rollover)":(\d+)/g,
         (whole, field: string, id: string) =>
@@ -3789,6 +3909,7 @@ const SEED_GROUPS = [
   [LOST_SEEDS, "lost"],
   [LIST_SEEDS, "lists"],
   [CLOSE_SEEDS, "closes"],
+  [EPIC_SEEDS, "epics"],
 ] as const
 
 describe("the projection of an organization's writes on their way", () => {
@@ -3837,6 +3958,12 @@ describe("the projection of an organization's writes on their way", () => {
   it.each(CLOSE_SEEDS)(
     "matches the server at every step when sprints close, whatever the caches hold (seed %i)",
     checkSeed("closes"),
+    SEED_TIMEOUT,
+  )
+
+  it.each(EPIC_SEEDS)(
+    "matches the server at every step when epics are chosen, renamed, and deleted, whatever the caches hold (seed %i)",
+    checkSeed("epics"),
     SEED_TIMEOUT,
   )
 
@@ -3910,6 +4037,13 @@ describe("the projection of an organization's writes on their way", () => {
       "read after close",
       "sprint drop",
       "sprint create",
+      "epic",
+      "epic rename",
+      "epic delete",
+      "epic add",
+      "epic saved",
+      "epic refused",
+      "epic gone",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   }, 320_000)
