@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query"
+import { notifyManager, useQueryClient } from "@tanstack/react-query"
 import {
   createContext,
   type MouseEvent,
@@ -19,17 +19,25 @@ const EpicTwins = createContext<ReadonlySet<number>>(new Set())
 /**
  * The open epics a picker last read, as the cache holds them, and when that read's answer came. It
  * reads nothing and adds no query to the cache, since a query added while the page renders changes
- * the cache the page's views read.
+ * the cache the page's views read. It changes only with that answer, and hears the cache after a
+ * render, as TanStack's own hooks do: a picker's new observer tells the cache of its first result
+ * while the picker renders, which must not update the provider then.
  */
 const useCachedOpenEpics = (org: string) => {
   const queryClient = useQueryClient()
   const subscribe = useCallback(
-    (changed: () => void) => queryClient.getQueryCache().subscribe(changed),
+    (changed: () => void) =>
+      queryClient.getQueryCache().subscribe(notifyManager.batchCalls(changed)),
     [queryClient],
   )
-  return useSyncExternalStore(subscribe, () =>
-    queryClient.getQueryState<OpenEpics>(openEpicsQueryKey(org)),
+  const data = useSyncExternalStore(subscribe, () =>
+    queryClient.getQueryData<OpenEpics>(openEpicsQueryKey(org)),
   )
+  const readAt = useSyncExternalStore(
+    subscribe,
+    () => queryClient.getQueryState(openEpicsQueryKey(org))?.dataUpdatedAt ?? 0,
+  )
+  return { data, readAt }
 }
 
 /**
@@ -48,17 +56,15 @@ export const EpicTwinsProvider = ({
   readAt: number
   children: ReactNode
 }) => {
-  const open = useCachedOpenEpics(org)
+  const picked = useCachedOpenEpics(org)
   const twins = useMemo(
     () =>
       chipTwins(
         epics,
-        open?.data === undefined
-          ? undefined
-          : { epics: open.data.epics, readAt: open.dataUpdatedAt },
+        picked.data === undefined ? undefined : { epics: picked.data.epics, readAt: picked.readAt },
         readAt,
       ),
-    [epics, open, readAt],
+    [epics, picked.data, picked.readAt, readAt],
   )
   return <EpicTwins.Provider value={twins}>{children}</EpicTwins.Provider>
 }
