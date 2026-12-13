@@ -27,6 +27,7 @@ import { pickerEnd, writtenCard } from "../board/writes.ts"
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
+import { panelMountKey } from "../issue/panel-issue.ts"
 import { issueRef } from "../issue/preview.ts"
 import { useIssuePreview } from "../issue/use-issue-preview.tsx"
 import { ShortcutsDialog } from "../palette/ShortcutsDialog.tsx"
@@ -303,6 +304,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       data !== undefined &&
       lists !== undefined && (
         <PlanPanel
+          key={panelMountKey(previewed.issue)}
           preview={previewed}
           listed={
             findPlanPreview(

@@ -6,6 +6,7 @@ import { fetchEpics, fetchOrgs } from "../api.ts"
 import { writingBoards } from "../board/board-sync.ts"
 import { boardWriteKey } from "../board/board-view.ts"
 import { useLastBoard } from "../board/use-last-board.ts"
+import { panelMountKey } from "../issue/panel-issue.ts"
 import { useIssuePreview } from "../issue/use-issue-preview.tsx"
 import { Glyph } from "../palette/icons.tsx"
 import { ORGS } from "../scope/OrgPicker.tsx"
@@ -212,6 +213,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
     homeSection: (previewed) => epicPreviewHome(previewed, shown),
     render: (previewed, controls) => (
       <EpicPanel
+        key={panelMountKey(previewed.issue)}
         org={org}
         preview={previewed}
         columns={epics.data?.columns ?? []}
