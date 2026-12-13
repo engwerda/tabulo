@@ -511,6 +511,7 @@ describe("GET /api/insights", () => {
     ["/", "runs/5/", "actions/runs/5"],
     ["?attempt=1", "runs/5?attempt=1", "actions/runs/5"],
     ["#log", "runs/5#log", "actions/runs/5"],
+    ["", "runs/5/jobs/2", "actions/runs/5"],
     ["", "runs/latest", "actions"],
   ])(
     "links the pages of a repository renamed while Tabulo read it by its new name, from addresses ending in %s and %s",

@@ -90,8 +90,8 @@ type RepoResult =
     }
   | { readonly _tag: "Failed"; readonly repo: string; readonly message: string }
 
-/** A run's number in its page's address, whatever follows it. */
-const RUN_PAGE = /\/actions\/runs\/(\d+)\/?(?:[?#].*)?$/
+/** A run's number in its page's path, whatever follows it, as a job's page. */
+const RUN_PAGE = /\/actions\/runs\/(\d+)(?:\/|$)/
 
 /**
  * Each loaded repository as the last read of it to answer, in any chosen name, a failed one's
@@ -124,7 +124,7 @@ const asLastRead = (
     return to === undefined ? each : { ...each, html_url: `${to.html_url}/${page}/${each.number}` }
   }
   const runPage = (to: ForgejoInsightRepo, url: string) => {
-    const number = RUN_PAGE.exec(url)?.[1]
+    const number = URL.canParse(url) ? RUN_PAGE.exec(new URL(url).pathname)?.[1] : undefined
     return `${to.html_url}/actions${number === undefined ? "" : `/runs/${number}`}`
   }
   return results.map((result): RepoResult => {
