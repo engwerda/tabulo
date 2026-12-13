@@ -354,13 +354,13 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   latestActions.current = {
     preview: preview.open,
     placeIn,
-    copyLink: (item) => copyIssueLink(toast, item.url, "issue"),
+    copyLink: (url) => copyIssueLink(toast, url, "issue"),
   }
   const actions = useMemo<RowActions>(
     () => ({
       preview: (ref, link) => latestActions.current?.preview(ref, link),
       placeIn: (item, toSprint, end) => latestActions.current?.placeIn(item, toSprint, end),
-      copyLink: (item) => latestActions.current?.copyLink(item),
+      copyLink: (url) => latestActions.current?.copyLink(url),
     }),
     [],
   )
@@ -579,6 +579,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
                 landed={landed}
                 selectedKey={selectedKey}
                 actions={actions}
+                forgejoLink={preview.forgejoLink}
                 sprintActions={sprintPage.actions}
                 onPlace={startPlace}
                 onDragChange={(isDragging) => {

@@ -52,7 +52,8 @@ export type RowActions = {
   readonly preview: OpenPreview
   /** Puts the issue at an end of a list: `toSprint`'s, or the backlog's for null. */
   readonly placeIn: (item: ShownCard, toSprint: number | null, end: BacklogEnd) => void
-  readonly copyLink: (item: ShownCard) => void
+  /** Copies an issue's Forgejo address. */
+  readonly copyLink: (url: string) => void
 }
 
 /** The board's sprints a row's menu moves its issue to, with the backlog. */
@@ -140,6 +141,7 @@ const RowMenu = ({
   open,
   onOpenChange,
   link,
+  url,
 }: {
   item: ShownCard
   /** What `?item=` names for the issue. */
@@ -153,6 +155,8 @@ const RowMenu = ({
   onOpenChange: (open: boolean) => void
   /** The row's link, which keeps the keyboard where the menu was opened from. */
   link: RefObject<HTMLAnchorElement | null>
+  /** The issue's Forgejo address (`forgejoUrl`); null when it has none, so the menu offers neither. */
+  url: string | null
 }) => {
   const name = `${item.repo}#${item.number}`
   const moves = movable ? rowMoves(list, edges, sprints) : []
@@ -221,30 +225,34 @@ const RowMenu = ({
               </button>
             )
           })}
-          <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
-          <button
-            type="button"
-            role="menuitem"
-            className={menuItemClass}
-            onClick={() => {
-              close()
-              actions.copyLink(item)
-            }}
-          >
-            <LinkIcon className="size-4 text-zinc-400" />
-            Copy issue link
-          </button>
-          <a
-            role="menuitem"
-            href={item.url}
-            target="_blank"
-            rel="noreferrer"
-            className={menuItemClass}
-            onClick={close}
-          >
-            <ExternalIcon className="size-4 text-zinc-400" />
-            Open in Forgejo
-          </a>
+          {url !== null && (
+            <>
+              <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
+              <button
+                type="button"
+                role="menuitem"
+                className={menuItemClass}
+                onClick={() => {
+                  close()
+                  actions.copyLink(url)
+                }}
+              >
+                <LinkIcon className="size-4 text-zinc-400" />
+                Copy issue link
+              </button>
+              <a
+                role="menuitem"
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                className={menuItemClass}
+                onClick={close}
+              >
+                <ExternalIcon className="size-4 text-zinc-400" />
+                Open in Forgejo
+              </a>
+            </>
+          )}
         </div>
       )}
     </Popover>
@@ -444,6 +452,8 @@ const RowGlyph = ({
 type RowContentsProps = {
   readonly org: string
   readonly item: ShownCard
+  /** The issue's Forgejo address (`forgejoUrl`); null when it has none. */
+  readonly url: string | null
   readonly list: PlanListId
   readonly column: BoardColumn | undefined
   readonly showRepo: boolean
@@ -473,6 +483,7 @@ type RowContentsProps = {
 const RowContents = memo(function RowContents({
   org,
   item,
+  url,
   list,
   column,
   showRepo,
@@ -517,7 +528,7 @@ const RowContents = memo(function RowContents({
       column={column}
       showRepo={showRepo}
       chipLink={{
-        href: item.url,
+        href: url ?? "",
         // A plain click opens the row's preview, from the row's link, as a click on the link does.
         onClick:
           ref === null
@@ -536,7 +547,7 @@ const RowContents = memo(function RowContents({
             if (movable) keyboard.ref(element)
           }}
           {...previewLink(ref, actions.preview, item.repoId ?? undefined)}
-          href={item.url}
+          href={url ?? ""}
           target="_blank"
           rel="noreferrer"
           data-row-link=""
@@ -596,6 +607,7 @@ const RowContents = memo(function RowContents({
               open={menuOpen}
               onOpenChange={setMenuOpen}
               link={link}
+              url={url}
             />
           </span>
         </>
@@ -607,6 +619,8 @@ const RowContents = memo(function RowContents({
 type SortableRowProps = {
   readonly org: string
   readonly item: ShownCard
+  /** The issue's Forgejo address (`forgejoUrl`); null when it has none. */
+  readonly url: string | null
   readonly list: PlanListId
   readonly column: BoardColumn | undefined
   readonly showRepo: boolean
@@ -628,6 +642,7 @@ type SortableRowProps = {
 export const SortableRow = memo(function SortableRow({
   org,
   item,
+  url,
   list,
   column,
   showRepo,
@@ -683,6 +698,7 @@ export const SortableRow = memo(function SortableRow({
       <RowContents
         org={org}
         item={item}
+        url={url}
         list={list}
         column={column}
         showRepo={showRepo}

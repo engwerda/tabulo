@@ -24,8 +24,9 @@ import {
 } from "@dnd-kit/sortable"
 import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "react"
 import { type BoardCard, type BoardColumn, sameIssue } from "../../shared/api.ts"
-import { cardMountKey, isNewIssue, type ShownCard } from "../board/board-view.ts"
+import { cardMountKey, isAnswered, isNewIssue, type ShownCard } from "../board/board-view.ts"
 import { useDragReport } from "../board/use-drag-report.ts"
+import type { ForgejoPage } from "../issue/preview.ts"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
@@ -96,6 +97,8 @@ type PlanSectionsProps = {
   /** The issue whose preview is open. */
   readonly selectedKey: string | null
   readonly actions: RowActions
+  /** The Forgejo address of an issue the page lists (`forgejoUrl`). */
+  readonly forgejoLink: (page: ForgejoPage) => string | null
   readonly sprintActions: SprintActions
   /** A drop of `picked`, the issue the member picked up, as the plan showed it then. */
   readonly onPlace: (placement: Placement, picked: PickedIssue) => void
@@ -177,6 +180,7 @@ export const PlanSections = ({
   landed,
   selectedKey,
   actions,
+  forgejoLink,
   sprintActions,
   onPlace,
   onDragChange,
@@ -481,6 +485,7 @@ export const PlanSections = ({
         key={cardMountKey(item)}
         org={plan.org}
         item={item}
+        url={isAnswered(item) ? forgejoLink({ ...item, owner: plan.org }) : null}
         list={list}
         column={columns.get(item.column)}
         showRepo={showRepo}
