@@ -393,8 +393,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   renders again when a panel answers and the function is a new one, which a memo follows. Every
   Forgejo link, Copy issue link, Open in Forgejo, and `O` takes its address from it: the board
   (`boardRepoIds`), the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
-  `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, no
-  `taken`), and the palette (`takenAmong` its cards, work, and search results). A memoized row takes
+  `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, by the
+  item's `fullName`, no `taken`), and the palette (`takenAmong` its cards, work, and search results). A memoized row takes
   the address as a `string | null` prop, never the function. Without one, a menu or palette item
   offers no Forgejo action, a row or palette item that only opened Forgejo links or lists nothing,
   and a row link that opens a preview links the page itself (`href=""`).
@@ -446,7 +446,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   listing's but in no attention row; `src/worker/load-insights.ts`
   only reads, and names each repository by its last read to answer, in any chosen name, a failed
   one's included, builds its issues' and runs' pages from that read's address, and fails one whose
-  name a later read answered as another repository (`asLastRead`). The client's
+  name a later read answered as another repository (`asLastRead`); an attention item names that
+  read's `owner/name` (`AttentionItem.fullName`), a transfer's new owner included. The client's
   charts in `src/client/charts/` are hand-built SVG colored by the `--chart-*` properties in
   `src/client/styles.css`.
 - `src/shared/api.ts` holds the API payload schemas the client decodes responses with.

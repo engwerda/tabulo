@@ -1,4 +1,6 @@
+import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
+import { RequestFailed } from "../src/client/api.ts"
 import {
   formatChange,
   formatHours,
@@ -12,7 +14,8 @@ import {
   insightsSummary,
   priorLabel,
 } from "../src/client/insights/summary.ts"
-import type { ForgejoPage } from "../src/client/issue/preview.ts"
+import { keepReplacedReads, panelIssue, panelQuery } from "../src/client/issue/panel-issue.ts"
+import { type ForgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
 import type { Insights } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
 
@@ -51,6 +54,7 @@ const insights: Insights = {
     {
       kind: "failing_ci",
       repo: "api",
+      fullName: "acme/api",
       repoId: 1,
       title: "ci on main",
       url: "https://forgejo.example/acme/api/actions/runs/9",
@@ -133,6 +137,7 @@ describe("an attention item's Forgejo page", () => {
   const idle = {
     kind: "stale_issue",
     repo: "web",
+    fullName: "acme/web",
     repoId: testRepoId("web"),
     title: "Fix the login",
     url: "https://forgejo.example/acme/web/issues/9",
@@ -140,15 +145,52 @@ describe("an attention item's Forgejo page", () => {
     ageDays: 21,
   } as const
 
-  it("is of the organization's repository, by the number its address names, if any", () => {
-    expect(attentionPage("acme", idle)).toEqual({
+  it("is of the repository as its read answered it, by the number its address names, if any", () => {
+    expect(attentionPage(idle)).toEqual({
       owner: "acme",
       repo: "web",
       repoId: testRepoId("web"),
       number: 9,
       url: "https://forgejo.example/acme/web/issues/9",
     })
-    expect(attentionPage("acme", insights.attention[0] ?? idle).number).toBeNull()
+    expect(attentionPage(insights.attention[0] ?? idle).number).toBeNull()
+  })
+
+  it("links nothing once a panel's read says another repository took the name it was transferred to", async () => {
+    // web moved to the organization other before insights read it, so the read named it other/web;
+    // a panel's read of other/web#9 then answered that another repository's issue has the name.
+    const moved = {
+      ...idle,
+      fullName: "other/web",
+      url: "https://forgejo.example/other/web/issues/9",
+    } as const
+    const queryClient = new QueryClient()
+    keepReplacedReads(queryClient)
+    const linkOf = (page: ForgejoPage) => forgejoUrl(queryClient, page)
+    const summaryOf = () => insightsSummary({ ...insights, attention: [moved] }, "acme", linkOf)
+    expect(linkOf(attentionPage(moved))).toBe(moved.url)
+    expect(summaryOf()).toContain(`[Fix the login](${moved.url})`)
+
+    const panel = panelIssue("other/web", moved.repoId, 9, {
+      kind: "issue",
+      title: moved.title,
+      url: moved.url,
+      closed: false,
+    })
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-detail", panel, () =>
+          Promise.reject(
+            new RequestFailed("other/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+
+    expect(linkOf(attentionPage(moved))).toBeNull()
+    expect(summaryOf()).toContain("- Idle issue in web: Fix the login, #9, assigned to @ada (21d)")
+    expect(summaryOf()).not.toContain(moved.url)
   })
 
   it("is linked in the summary only by the address it has", () => {

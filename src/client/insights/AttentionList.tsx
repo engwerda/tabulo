@@ -192,12 +192,9 @@ const Row = ({
 
 /** Failing CI, overdue milestones, and idle work, worst first. */
 export const AttentionList = ({
-  org,
   items,
   boardHref,
 }: {
-  /** The organization whose repositories the items name. */
-  readonly org: string
   readonly items: ReadonlyArray<AttentionItem>
   readonly boardHref: BoardHref
 }) => {
@@ -208,7 +205,7 @@ export const AttentionList = ({
       <ul className="-mx-2 flex flex-col">
         {(expanded ? items : items.slice(0, LIMIT)).map((item) => (
           <li key={`${item.kind}-${item.repoId}-${item.url}`}>
-            <Row item={item} url={forgejoLink(attentionPage(org, item))} boardHref={boardHref} />
+            <Row item={item} url={forgejoLink(attentionPage(item))} boardHref={boardHref} />
           </li>
         ))}
       </ul>

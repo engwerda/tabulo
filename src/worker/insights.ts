@@ -345,6 +345,7 @@ const failingWorkflows = (repo: ForgejoInsightRepo, runs: ReadonlyArray<Run>, no
       {
         kind: "failing_ci",
         repo: repo.name,
+        fullName: repo.full_name,
         repoId: repo.id,
         title: `${workflow} on ${repo.default_branch}`,
         url: latest.url,
@@ -618,7 +619,8 @@ export const buildInsights = (input: InsightsInput): Insights => {
 
   // An issue of a repository Tabulo did not read, which a listing answered once it took the name
   // between the reads, counts for that listing's repository, but Tabulo can neither name nor link
-  // its own, so it needs no attention here.
+  // its own, so it needs no attention here. Each item names its repository by the read its address
+  // was built from, `owner/name` included, since a transfer since the request changes the owner.
   const attention: Array<AttentionItem> = repos.flatMap(({ activity, involved, failing }) => {
     const repoItems = involved.filter((item) => item.repoId === activity.repo.id)
     return [
@@ -627,6 +629,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
         (milestone): AttentionItem => ({
           kind: "overdue_milestone",
           repo: activity.repo.name,
+          fullName: activity.repo.full_name,
           repoId: activity.repo.id,
           title: milestone.title,
           url: `${activity.repo.html_url}/milestone/${milestone.id}`,
@@ -638,6 +641,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
         (item): AttentionItem => ({
           kind: "stale_pull",
           repo: item.repo,
+          fullName: activity.repo.full_name,
           repoId: item.repoId,
           title: item.title,
           url: item.url,
@@ -657,6 +661,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
           (item): AttentionItem => ({
             kind: "stale_issue",
             repo: item.repo,
+            fullName: activity.repo.full_name,
             repoId: item.repoId,
             title: item.title,
             url: item.url,

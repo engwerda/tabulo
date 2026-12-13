@@ -1500,7 +1500,10 @@ copied summary say which numbers are too low.
 - **Needs attention.** Workflows whose latest finished run on the default branch failed, open
   milestones past their due date with open issues, non-draft pull requests without an update
   for 7 days, and assigned issues without an update for 21 days. In that order, then oldest
-  first, at most 15.
+  first, at most 15. Each item names its repository's `owner/name` as the read its address was
+  built from answered it (`fullName`): a repository transferred to another organization answers
+  its old address with its new owner, whose name the item's address has, and the page and the
+  copied summary decide its link by that name (**Forgejo links**).
 - **Health.** A repository starts at 100 and each rule that applies subtracts its penalty.
   The score is strong from 80, watch from 60, and risky below. `HEALTH_RULES` in
   `src/worker/insights.ts` is the rule table. The rules read all of a repository's issues,

@@ -2,7 +2,12 @@ import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { Activity, Insights } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { createFakeForgejo, type FakeActionRun, type FakeIssue } from "./fake-forgejo.ts"
+import {
+  createFakeForgejo,
+  type FakeActionRun,
+  type FakeIssue,
+  type FakeOrg,
+} from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, grace } from "./fixtures.ts"
 import { signIn, tabulo } from "./harness.ts"
 
@@ -93,6 +98,29 @@ const insightsOrg = () =>
     boardRepo("web", { issues: [boardIssue("web", 7, { title: "Web issue" })] }),
     boardRepo("broken", { failIssueListing: true }),
   ])
+
+/** The organization with api's stale assigned issue #7 and failing run 5, which need attention. */
+const withStaleApi = (org: FakeOrg): FakeOrg => {
+  const api = org.repos[0]
+  if (api === undefined) throw new Error("no repository api")
+  const repos = [...org.repos]
+  repos[0] = {
+    ...api,
+    issues: [
+      ...api.issues,
+      boardIssue("api", 7, {
+        title: "Stale",
+        created_at: "2026-09-01T08:00:00Z",
+        updated_at: "2026-09-01T08:00:00Z",
+        assignees: [
+          { id: 9, login: "grace", full_name: "Grace Hopper", avatar_url: grace.avatar_url },
+        ],
+      }),
+    ],
+    actionRuns: [actionRun(5, "failure", "2026-11-07T07:00:00Z", 10), ...(api.actionRuns ?? [])],
+  }
+  return { ...org, repos }
+}
 
 const setup = async (overrides: Parameters<typeof createFakeForgejo>[0] = {}) => {
   const forgejo = createFakeForgejo({ orgs: [insightsOrg()], maxPageSize: 2, ...overrides })
@@ -234,26 +262,8 @@ describe("GET /api/insights", () => {
     // api is renamed core after Tabulo listed it, as Tabulo reads it again; a stale assigned issue
     // and a failing run link to their pages.
     let reads = 0
-    const org = insightsOrg()
-    const api = org.repos[0]
-    if (api === undefined) throw new Error("no repository api")
-    org.repos[0] = {
-      ...api,
-      issues: [
-        ...api.issues,
-        boardIssue("api", 7, {
-          title: "Stale",
-          created_at: "2026-09-01T08:00:00Z",
-          updated_at: "2026-09-01T08:00:00Z",
-          assignees: [
-            { id: 9, login: "grace", full_name: "Grace Hopper", avatar_url: grace.avatar_url },
-          ],
-        }),
-      ],
-      actionRuns: [actionRun(5, "failure", "2026-11-07T07:00:00Z", 10), ...(api.actionRuns ?? [])],
-    }
     const { forgejo, call, cookie } = await setup({
-      orgs: [org],
+      orgs: [withStaleApi(insightsOrg())],
       intercept: (method, path) => {
         if (method === "GET" && path === "/api/v1/repos/acme/api" && ++reads === 2) {
           forgejo.renameRepo("acme", "api", "core")
@@ -277,6 +287,28 @@ describe("GET /api/insights", () => {
       ]),
     )
     expect(JSON.stringify(insights).toLowerCase()).not.toContain("forgejo.example/acme/api")
+  })
+
+  it("names the owner a repository was transferred to, whose name its pages' addresses have", async () => {
+    // api moved to globex before Tabulo read it, and Forgejo answers its old address with it.
+    const globex: FakeOrg = { ...acme([]), name: "globex", full_name: "Globex" }
+    const { forgejo, call, cookie } = await setup({ orgs: [withStaleApi(insightsOrg()), globex] })
+    forgejo.transferRepo("acme", "api", "globex")
+
+    const response = await call("/api/insights?org=acme&repos=api&days=30", {
+      headers: { cookie },
+    })
+
+    const insights = (await response.json()) as Insights
+    expect(insights.failedRepos).toEqual([])
+    expect(insights.attention.map((item) => `${item.kind} ${item.fullName} ${item.url}`)).toEqual(
+      expect.arrayContaining([
+        "failing_ci globex/api https://forgejo.example/globex/api/actions/runs/5",
+        "overdue_milestone globex/api https://forgejo.example/globex/api/milestone/31",
+        "stale_issue globex/api https://forgejo.example/globex/api/issues/7",
+      ]),
+    )
+    expect(insights.attention.map((item) => item.fullName)).not.toContain("acme/api")
   })
 
   it("links the pages of a repository renamed twice while Tabulo read it by its last name", async () => {

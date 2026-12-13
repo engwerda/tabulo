@@ -958,6 +958,11 @@ export type AttentionKind = typeof AttentionKind.Type
 export const AttentionItem = Schema.Struct({
   kind: AttentionKind,
   repo: Schema.String,
+  /**
+   * The repository's `owner/name` as the read that built `url` answered it, which names the
+   * repository in that address: a transfer to another organization changes its owner.
+   */
+  fullName: Schema.String,
   /** The repository's Forgejo id, which a link to the issue's card keeps (`panelEntry`). */
   repoId: Schema.Number,
   title: Schema.String,

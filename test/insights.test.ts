@@ -771,6 +771,7 @@ describe("byUrgency", () => {
     const item = (kind: AttentionItem["kind"], ageDays: number): AttentionItem => ({
       kind,
       repo: "api",
+      fullName: "acme/api",
       repoId: testRepoId("api"),
       title: `${kind} ${ageDays}`,
       url: "",
