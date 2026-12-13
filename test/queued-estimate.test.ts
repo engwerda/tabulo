@@ -274,7 +274,7 @@ describe("a failed estimate", () => {
     const { reason } = skipped as { reason: NeighbourNotSaved }
     expect(reason.neighbour).toBe(estimate)
     expect(notSavedBeside(reason)).toBe(
-      "It was placed next to api#3, whose estimate could not be saved.",
+      "It was placed next to api#3, whose estimate could not be confirmed.",
     )
     expect(client.sent).toEqual([])
     expect(listsOf(client.views().plans.get("default"))).toEqual({
@@ -431,7 +431,7 @@ describe("a failed estimate", () => {
     expect(refused).toMatchObject({ status: "rejected", reason: expect.any(NeighbourNotSaved) })
     expect((refused as { reason: NeighbourNotSaved }).reason.neighbour).toBe(first)
     expect(notSavedBeside((refused as { reason: NeighbourNotSaved }).reason)).toBe(
-      "It was placed next to api#1, whose estimate could not be saved.",
+      "It was placed next to api#1, whose estimate could not be confirmed.",
     )
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/points", "/api/plan/points"])
     expect(listsOf(await client.fetchPlan("default"))).toEqual({
@@ -468,7 +468,7 @@ describe("a failed estimate", () => {
 
     expect(refused).toMatchObject({ status: "rejected", reason: { neighbour: second } })
     expect(notSavedBeside((refused as { reason: NeighbourNotSaved }).reason)).toBe(
-      "It was placed next to api#1, whose estimate could not be saved.",
+      "It was placed next to api#1, whose estimate could not be confirmed.",
     )
     expect(client.sent.map(({ path }) => path)).not.toContain("/api/plan/place")
     expect(listsOf(await client.fetchPlan("default"))).toEqual({

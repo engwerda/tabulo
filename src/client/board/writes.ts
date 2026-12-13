@@ -995,11 +995,19 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
       : neighbour._tag === "Place"
         ? `${neighbour.shown.repo}#${neighbour.shown.number}`
         : `${neighbour.repo}#${neighbour.number}`
-  if (neighbour._tag === "Points") {
-    return `It was placed next to ${issue}, whose estimate could not be saved.`
+  const what =
+    neighbour._tag === "Points"
+      ? "estimate"
+      : neighbour._tag === "Epic"
+        ? "epic"
+        : neighbour._tag === "Create"
+          ? "creation"
+          : "move"
+  if (outcome === "unconfirmed") {
+    return `It was placed next to ${issue}, whose ${what} could not be confirmed.`
   }
-  if (neighbour._tag === "Epic") {
-    return `It was placed next to ${issue}, whose epic could not be saved.`
+  if (neighbour._tag === "Points" || neighbour._tag === "Epic") {
+    return `It was placed next to ${issue}, whose ${what} could not be saved.`
   }
   return outcome === "failed"
     ? `It was placed next to ${issue}, which could not be saved.`
@@ -1007,10 +1015,20 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
 }
 
 /**
+ * Whether a write of the member's that failed with `error` may have been saved: it was sent, and
+ * its answer does not say the server refused it (`failedRequestAs`). One not sent, beside a write
+ * not saved or after a move of its card not saved, was not.
+ */
+export const mayHaveSaved = (error: Error) =>
+  !(error instanceof NeighbourNotSaved) &&
+  !(error instanceof MoveSkipped) &&
+  failedRequestAs(error) === "unknown"
+
+/**
  * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
  * made before it ended. A move made on the board is not sent after an earlier move of its card
- * failed, since the board showed the card where that move put it (`MoveSkipped`); Undo and Retry
- * rest on no earlier move. A move or placement dropped beside an issue is not sent when a write
+ * failed, since the board showed the card where that move put it (`MoveSkipped`), naming one that
+ * may have been saved before one the server refused; Undo and Retry rest on no earlier move. A move or placement dropped beside an issue is not sent when a write
  * that put the issue where the page showed it as the member made the drop (`rests`) failed or was
  * saved without its place, since the issue may not be there (`NeighbourNotSaved`): the last move
  * or new issue that put it in its column, and the last write that ranked it there, on a board and a
@@ -1022,29 +1040,42 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
 export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
   if (write._tag === "Create" || isFieldWrite(write)) return undefined
   if (write._tag === "Move") {
-    const after = earlierMoves(write).find((earlier) => failed.has(earlier))
-    const reason = after === undefined ? undefined : failed.get(after)
-    if (after !== undefined && reason !== undefined) return new MoveSkipped(after, reason)
+    // An earlier move that may have been saved, itself or the one it was skipped behind, comes
+    // before one the server refused, whose notice would offer a Retry that could undo it.
+    const failures = earlierMoves(write).flatMap((earlier) => {
+      const reason = failed.get(earlier)
+      return reason === undefined ? [] : [new MoveSkipped(earlier, reason)]
+    })
+    const skipped = failures.find((each) => mayHaveSaved(each.reason)) ?? failures[0]
+    if (skipped !== undefined) return skipped
   }
   const neighbour = write.rests.findLast(
     (earlier) => failed.has(earlier) || unplaced.includes(earlier),
   )
   if (neighbour === undefined) return undefined
-  return new NeighbourNotSaved(neighbour, failed.has(neighbour) ? "failed" : "unplaced")
+  const reason = failed.get(neighbour)
+  return new NeighbourNotSaved(
+    neighbour,
+    reason === undefined ? "unplaced" : mayHaveSaved(reason) ? "unconfirmed" : "failed",
+  )
 }
 
 /**
  * A move or placement that was not sent because it was dropped beside an issue whose own write,
- * made before it, was not saved, so the page showed that issue where it is not.
+ * made before it, was not saved or could not be confirmed, so the page may have shown that issue
+ * where it is not.
  */
 export class NeighbourNotSaved extends Error {
-  /** The neighbour's write that was not saved. */
+  /** The neighbour's write that failed, could not be confirmed, or was saved without its place. */
   readonly neighbour: OrgWrite
-  /** Whether the neighbour's write failed, or was saved without its place in the order. */
-  readonly outcome: "failed" | "unplaced"
+  /**
+   * Whether the neighbour's write failed, may have been saved though its answer was lost
+   * (`mayHaveSaved`), or was saved without its place in the order.
+   */
+  readonly outcome: "failed" | "unconfirmed" | "unplaced"
 
-  constructor(neighbour: OrgWrite, outcome: "failed" | "unplaced") {
-    super("A neighbour's move was not saved")
+  constructor(neighbour: OrgWrite, outcome: "failed" | "unconfirmed" | "unplaced") {
+    super("It was dropped beside an issue whose write failed or could not be confirmed")
     this.neighbour = neighbour
     this.outcome = outcome
   }
@@ -1052,16 +1083,17 @@ export class NeighbourNotSaved extends Error {
 
 /**
  * A move that was not sent because an earlier move of the same card, which the board showed it
- * after, was not saved. A move skipped in turn names the move that failed first.
+ * after, was not saved or could not be confirmed. A move skipped in turn names the move that
+ * failed first.
  */
 export class MoveSkipped extends Error {
-  /** The earlier move that failed. */
+  /** The earlier move that failed or could not be confirmed. */
   readonly after: MoveWrite
-  /** Why the server did not save it. */
+  /** How it failed: a refusal, a failure that leaves it unconfirmed, or why it was not sent. */
   readonly reason: Error
 
   constructor(after: MoveWrite, reason: Error) {
-    super("An earlier move of the card was not saved")
+    super("An earlier move of the card failed or could not be confirmed")
     this.after = reason instanceof MoveSkipped ? reason.after : after
     this.reason = reason instanceof MoveSkipped ? reason.reason : reason
   }

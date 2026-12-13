@@ -738,8 +738,15 @@ export const dropBoardReads = (queryClient: QueryClient, org: string, board: str
 }
 
 /**
+ * Whether the server answered that the board is gone. Only its 404 says so: a gateway may answer
+ * another status with any code, as after a write it saved.
+ */
+const boardGone = (error: unknown) =>
+  error instanceof RequestFailed && error.status === 404 && error.code === "board_not_found"
+
+/**
  * Sends a write, and lets go of the cached reads of the board it names when the server answers
- * that the board is gone.
+ * that the board is gone (`boardGone`).
  */
 const sendTo = async <A>(
   queryClient: QueryClient,
@@ -749,9 +756,7 @@ const sendTo = async <A>(
   try {
     return await send()
   } catch (error) {
-    if (error instanceof RequestFailed && error.code === "board_not_found") {
-      dropBoardReads(queryClient, write.org, write.board)
-    }
+    if (boardGone(error)) dropBoardReads(queryClient, write.org, write.board)
     throw error
   }
 }
@@ -877,9 +882,7 @@ const readBoardsAgain = async (
       const answer = await read(board)
       if (held(query)) queryClient.setQueryData(query.queryKey, answer)
     } catch (error) {
-      if (error instanceof RequestFailed && error.code === "board_not_found") {
-        dropBoardReads(queryClient, org, board)
-      }
+      if (boardGone(error)) dropBoardReads(queryClient, org, board)
     }
   }
   const rest = reading.filter(({ first }) => !first)
@@ -932,7 +935,8 @@ const inEnded = (queryClient: QueryClient, org: string, ended: SprintEnd) => (ca
  * saved (`MoveSkipped`), or when it was dropped beside an issue whose move or placement made
  * before it was not saved (`NeighbourNotSaved`). `send` makes the request; its answer comes back
  * with the request, and says where the card was, which the move's Undo puts it back to. A move
- * that Forgejo applied only in part changed the issue in ways the client cannot tell, so every
+ * that Forgejo applied only in part changed the issue in ways the client cannot tell, and one that
+ * failed any other way but a refusal below 500 may have been saved (`failedRequestAs`), so every
  * cached board and plan of the organization that a page shows or a write on its way was made on is
  * read again with `reads` before the write queued behind it starts.
  */
@@ -953,8 +957,8 @@ export const moveWrites = (
     try {
       return { ...(await sendTo(queryClient, write, () => send(request))), request }
     } catch (error) {
-      // Forgejo changed the issue under the name the move sent.
-      if (error instanceof RequestFailed && error.code === "move_partly_applied") {
+      // Forgejo changed the issue under the name the move sent, or may have.
+      if (failedRequestAs(error) === "unknown") {
         await readBoardsAgain(queryClient, org, reads, (card) => card.key === write.cardMove.key)
       }
       throw error

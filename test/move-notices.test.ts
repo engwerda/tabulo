@@ -104,43 +104,133 @@ describe("a move the server refused", () => {
   })
 })
 
+const boardReadFailed =
+  "Tabulo could not read web to find the end of the list. Forgejo had a problem (HTTP 500); try again in a moment"
+
+describe("a move that may have been saved", () => {
+  it.each([
+    ["a gateway lost the answer", new RequestFailed("Upstream response lost", 502, undefined)],
+    ["Tabulo answered with its own code", refused("forgejo", "Forgejo answered 500", 502)],
+    // The Worker's own message for this code, as test/board-ends.test.ts pins it.
+    ["a repository failed to list", refused("board_read_failed", boardReadFailed, 503)],
+    [
+      "a gateway answered that Forgejo applied it in part, and that nothing changed",
+      refused("move_partly_applied", "Nothing changed. Try again.", 502),
+    ],
+    [
+      "a gateway answered with a refusal's code",
+      refused("board_changed", "The board changed before the move could be saved", 502),
+    ],
+    ["the network failed", new TypeError("Failed to fetch")],
+  ])("says it could not be confirmed, without Retry, when %s", (_, error) => {
+    expect(moveFailedNotice(error, moveOf("todo", "Status/Review"), columnTitle, retry)).toEqual({
+      tone: "warning",
+      title: { before: "Could not confirm the move of ", issue, after: "" },
+      // A gateway can send any text, so the notice quotes none.
+      detail: "It may have been saved, so check the card before moving it again.",
+      key: "card:web#68",
+    })
+  })
+
+  it("offers Retry once the server refused it below 500", () => {
+    const refusal = refused("forbidden", "Forgejo did not let you change this issue", 403)
+
+    expect(moveFailedNotice(refusal, moveOf("todo", "Status/Review"), columnTitle, retry)).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: "" },
+      detail: "Forgejo did not let you change this issue",
+      key: "card:web#68",
+      action: retry,
+    })
+  })
+})
+
 describe("a move that was not sent after an earlier move of its card", () => {
   const earlier = moveOf("todo", "Status/Review")
   const later = moveOf("Status/Review", "done")
 
-  it("offers Retry after the earlier move failed", () => {
-    const failed = new MoveSkipped(earlier, refused("forgejo", "Forgejo answered 500", 502))
+  it("offers Retry after the server refused the earlier move", () => {
+    const failed = new MoveSkipped(
+      earlier,
+      refused("forbidden", "Forgejo did not let you change this issue", 403),
+    )
 
     expect(moveFailedNotice(failed, later, columnTitle, retry)).toEqual({
       tone: "error",
       title: { before: "Could not move ", issue, after: "" },
-      detail: "Its move to Review failed, so its move to Done was not sent. Forgejo answered 500.",
+      detail:
+        "Its move to Review failed, so its move to Done was not sent. Forgejo did not let you change this issue.",
       key: "card:web#68",
       action: retry,
     })
   })
 
-  it("offers no Retry after Forgejo applied the earlier move in part", () => {
+  it("offers no Retry after the earlier move may have been saved", () => {
+    const lost = new MoveSkipped(earlier, refused("forgejo", "Forgejo answered 500", 502))
+
+    expect(moveFailedNotice(lost, later, columnTitle, retry)).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: "" },
+      detail:
+        "Its move to Review could not be confirmed, so its move to Done was not sent. Check the card before moving it again.",
+      key: "card:web#68",
+    })
+  })
+
+  it("says the earlier move could not be confirmed when a repository failed to list", () => {
+    const lost = new MoveSkipped(earlier, refused("board_read_failed", boardReadFailed, 503))
+
+    expect(moveFailedNotice(lost, later, columnTitle, retry)).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: "" },
+      detail:
+        "Its move to Review could not be confirmed, so its move to Done was not sent. Check the card before moving it again.",
+      key: "card:web#68",
+    })
+  })
+
+  it("says the earlier move could not be confirmed, quoting no answer, when it may have been applied in part", () => {
+    // A gateway can send this code, with any text, after the move was saved whole.
     const partly = new MoveSkipped(
       earlier,
-      refused("move_partly_applied", "Forgejo applied part of the move", 502),
+      refused("move_partly_applied", "Nothing changed. Try again.", 502),
     )
 
     expect(moveFailedNotice(partly, later, columnTitle, retry)).toEqual({
       tone: "error",
       title: { before: "Could not move ", issue, after: "" },
       detail:
-        "Its move to Review was only partly applied, so its move to Done was not sent. Forgejo applied part of the move. The board shows the issue as it is now.",
+        "Its move to Review could not be confirmed, so its move to Done was not sent. Check the card before moving it again.",
       key: "card:web#68",
     })
-    expect(
-      moveFailedNotice(
-        refused("move_partly_applied", "Forgejo applied part of the move", 502),
-        earlier,
-        columnTitle,
-        retry,
-      ).action,
-    ).toBeUndefined()
+  })
+
+  it("says neither was sent, without Retry, when the earlier one was dropped beside an issue whose write failed", () => {
+    const neighbour = madeMove(
+      issueMove(
+        { org: "acme", board: "default" },
+        { repo: "web", number: 70, column: "todo" },
+        { key: "acme/web#70", toColumn: "Status/Review", target: { _tag: "End", end: "top" } },
+      ),
+      { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
+    )
+    const skipped = new MoveSkipped(earlier, new NeighbourNotSaved(neighbour, "failed"))
+
+    expect(moveFailedNotice(skipped, later, columnTitle, retry)).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: "" },
+      detail:
+        "Its move to Review was not sent, so its move to Done was not sent either. It was placed next to web#70, which could not be saved.",
+      key: "card:web#68",
+    })
+  })
+
+  it("says the move beside it could not be confirmed when that move's answer was lost", () => {
+    const skipped = new MoveSkipped(earlier, new NeighbourNotSaved(earlier, "unconfirmed"))
+
+    expect(moveFailedNotice(skipped, later, columnTitle, retry).detail).toBe(
+      "Its move to Review was not sent, so its move to Done was not sent either. It was placed next to web#68, whose move could not be confirmed.",
+    )
   })
 
   it("offers nothing when it was dropped beside an issue whose own write failed", () => {

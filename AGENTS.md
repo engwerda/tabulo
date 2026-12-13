@@ -230,7 +230,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   options. Every board and plan read stays cached for the session, shown or not
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold an
   issue's newest facts or a board's newest settings. A gone board's cached reads are dropped
-  (`dropBoardReads`). Every write that changes what boards, plans, or epics show runs under
+  (`dropBoardReads`) on a 404 `board_not_found` only (`boardGone`), since a gateway may answer
+  another status with any code. Every write that changes what boards, plans, or epics show runs under
   `boardWriteKey(org)`. `syncBoardsWithWrites` stops the organization's reads in flight when one
   starts, and when the last ends stops those started meanwhile and reads every board and plan again.
   `planQueryKey`, `historyQueryKey`, and `epicsQueryKey` sit under `everyBoardQueryKey(org)`, so
@@ -261,15 +262,16 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   writes on their way, and each `OrgWrite` and sprint deletion and close, kept with how it ended
   until no write of the organization is pending (`KEPT_WRITES`), however long a write waits;
   `syncBoardsWithWrites` then lets them go. Undo and its Retry start only once no write is pending
-  (`undoWhenSaved`). After a move that Forgejo applied in part, a plan or sprint write that may have
-  been saved (`failedRequestAs`, `readAgainUnlessNotSaved`), an epic rename or deletion
+  (`undoWhenSaved`). After a move, plan, or sprint write that may have been saved
+  (`failedRequestAs`, `readAgainUnlessNotSaved`), a move Forgejo applied in part among them, an epic
+  rename or deletion
   (`changesChips`), or a saved deletion or close whose answer leaves out an issue a cache has in its
   sprint (`leftOut`), `readBoardsAgain` reads again before the next write, `READS_AT_ONCE` at a
   time, each cached board and plan a page shows, that a write on its way was made on, or that lists
   an issue the write may have changed. A read that fails leaves its board or plan as it was. The
   others read themselves when a page shows them.
-- `src/client/board/move-notices.ts` words a saved or failed move;
-  `card-notices.tsx` toasts it.
+- `src/client/board/move-notices.ts` words a saved or failed move, and offers Retry only after a
+  refusal below 500 (`failedRequestAs`); `card-notices.tsx` toasts it.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
   the titles typed, by board and column (`composerTitles`, `columnDraftKey`), the notices of new
   issues that failed (`createFailedNotice`, `keepCreateFailure`), and Edit, which reopens a failed
@@ -379,9 +381,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   charts in `src/client/charts/` are hand-built SVG colored by the `--chart-*` properties in
   `src/client/styles.css`.
 - `src/shared/api.ts` holds the API payload schemas the client decodes responses with.
-  `failedRequestAs` in `src/client/api.ts` takes a plan or sprint write's failure as not saved
-  only for a refusal below 500. Any other failure, Tabulo's own errors of 500 and above among
-  them, may follow a saved write, since a gateway can answer any status and body after a save.
+  `failedRequestAs` in `src/client/api.ts` takes a write's failure as not saved only for a
+  refusal below 500. Any other failure, Tabulo's own errors of 500 and above among them, may
+  follow a saved write, since a gateway can answer any status and body after a save
+  (`mayHaveSaved` in `writes.ts`, which a write not sent never is).
 - Deployment values (hosts, the OAuth client ID, the D1 `database_id`) go in the gitignored
   `wrangler.deploy.jsonc`, never in the public `wrangler.jsonc`.
   `vite.config.ts` merges it into the build.
