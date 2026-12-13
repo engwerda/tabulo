@@ -2996,10 +2996,12 @@ describe("two reads of one view on their way together", () => {
   for (const writes of [false, true]) {
     it(`reads the view again when a drag stopped its settling read, ${writes ? "at the end of the write the drop makes" : "as it ends with no write"}`, async () => {
       const { forgejo, cookies } = await session()
-      const client = orgClient(
-        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
-        cookies.ada,
-      )
+      const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+      let planReads = 0
+      const client = orgClient((path, init) => {
+        if (path.startsWith("/api/plan?")) planReads += 1
+        return worker(path, init)
+      }, cookies.ada)
       await client.open(plan)
       Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
       await client.readPlan("default")
@@ -3008,19 +3010,50 @@ describe("two reads of one view on their way together", () => {
 
       const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
       expect(client.reading()).toEqual([])
-      if (writes) client.estimate("default", "acme/api#1", 3)
+      const before = planReads
+      // The page ends the drag before it sends the drop's write.
       end()
+      if (writes) client.estimate("default", "acme/api#1", 3)
+      await Promise.resolve()
       if (writes) {
         expect(client.reading()).toEqual([])
         await client.step()
       }
 
       expect(client.reading()).toEqual([plan])
+      expect(planReads).toBe(before + 1)
       await client.landAll()
       expect(titleOf(client, 1)).toBe("Renamed")
       client.close(plan)
     })
   }
+
+  it("reads a view a drag holds as the drag ends, though settling another view queued it", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const board = { kind: "board", board: "default" } as const
+    await client.open(board)
+    await client.open(plan)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    await client.land(board)
+    // Settling reads the board again; the plan, whose earlier read lands now, waits behind it.
+    await client.land(plan)
+    expect(client.reading()).toEqual([board])
+
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    await client.land(board)
+    expect(client.reading()).toEqual([])
+    end()
+    await Promise.resolve()
+
+    expect(client.reading()).toEqual([plan])
+    await client.landAll()
+    expect(titleOf(client, 1)).toBe("Renamed")
+    client.close(board)
+    client.close(plan)
+  })
 
   it("reads the view again once, though that read says the same as the earlier read", async () => {
     const { forgejo, cookies } = await session()

@@ -128,21 +128,44 @@ export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
 
 /**
- * Stops the reads of the view `queryKey` of `org` on their way as the member starts a drag on its
- * page, since one that landed mid-drag would undo the drag on screen, and answers what the drag's
- * end does: read the view again when the drag stopped a read, whose answer never landed, as a
- * settling read's (`settleOverlappingReads`), unless a write of the organization is pending, whose
- * end reads every board and plan again.
+ * By query client, the views a drag on their page holds still (`holdForDrag`), by query hash, each
+ * with whether it is to be read again as the drag ends.
+ */
+const draggedViews = new WeakMap<QueryClient, Map<string, { readAgain: boolean }>>()
+
+/** Whether a drag holds the view `hash` still, which then reads it again as it ends. */
+const heldByDrag = (queryClient: QueryClient, hash: string) => {
+  const hold = draggedViews.get(queryClient)?.get(hash)
+  if (hold !== undefined) hold.readAgain = true
+  return hold !== undefined
+}
+
+/**
+ * Holds the view `queryKey` of `org` still as the member starts a drag on its page, since a read
+ * that landed mid-drag would undo the drag on screen: it stops the view's reads on their way, and
+ * settling (`settleOverlappingReads`) reads it no more. Answers what the drag's end does: read the
+ * view again when the drag stopped a read, whose answer never landed, or settling passed it by,
+ * unless a write of the organization is pending, whose end reads every board and plan again.
  */
 export const holdForDrag = (queryClient: QueryClient, org: string, queryKey: QueryKey) => {
-  const stopped = queryClient
-    .getQueryCache()
-    .findAll({ queryKey })
-    .some((query) => query.state.fetchStatus !== "idle")
+  const hash = hashKey(queryKey)
+  const held = draggedViews.get(queryClient) ?? new Map<string, { readAgain: boolean }>()
+  draggedViews.set(queryClient, held)
+  const hold = {
+    readAgain: queryClient
+      .getQueryCache()
+      .findAll({ queryKey })
+      .some((query) => query.state.fetchStatus !== "idle"),
+  }
+  held.set(hash, hold)
   void queryClient.cancelQueries({ queryKey })
   return () => {
-    if (!stopped || writingBoards(queryClient, org)) return
-    void queryClient.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
+    if (held.get(hash) === hold) held.delete(hash)
+    // The write a drop makes, which the page sends once the drag ended, starts first.
+    queueMicrotask(() => {
+      if (!hold.readAgain || writingBoards(queryClient, org)) return
+      void queryClient.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
+    })
   }
 }
 
@@ -355,26 +378,35 @@ export const settleOverlappingReads = (queryClient: QueryClient) => {
       queryKey: ref.kind === "board" ? boardQueryKey(org, ref.board) : planQueryKey(org, ref.board),
       sentAt: (ref.kind === "board" ? reads.boards : reads.plans).get(ref.board)?.readAt,
     })
+    // A view a drag holds still is read as the drag ends (`holdForDrag`).
+    const add = (each: { readonly queryKey: QueryKey; readonly sentAt: number | undefined }) => {
+      const hash = hashKey(each.queryKey)
+      if (!heldByDrag(queryClient, hash)) views.set(hash, each)
+    }
     for (const pair of overlappingReads(reads)) {
       const [other, newest] = [view(pair.other), view(pair.newest)]
       if (fresh(other.queryKey, other.sentAt) || fresh(newest.queryKey, newest.sentAt)) {
-        views.set(hashKey(other.queryKey), other)
-        views.set(hashKey(newest.queryKey), newest)
+        add(other)
+        add(newest)
       }
     }
     for (const query of cache.findAll({ queryKey: everyBoardQueryKey(org) })) {
       const data = query.state.data
       if (!isAnswer(data) || !overlapped.has(data)) continue
       const sentAt = readTimesOf(data)?.sentAt
-      if (fresh(query.queryKey, sentAt))
-        views.set(query.queryHash, { queryKey: query.queryKey, sentAt })
+      if (fresh(query.queryKey, sentAt)) add({ queryKey: query.queryKey, sentAt })
     }
     if (views.size === 0) return
     settling.add(org)
     try {
       for (const [hash, { sentAt }] of views) settled.set(hash, sentAt)
-      for (const { queryKey, sentAt } of views.values()) {
+      for (const [hash, { queryKey, sentAt }] of views) {
         if (writingBoards(queryClient, org)) break
+        // A drag that started meanwhile holds the view still, and reads it again as it ends.
+        if (heldByDrag(queryClient, hash)) {
+          settled.delete(hash)
+          continue
+        }
         const query = cache.find({ queryKey, exact: true })
         if (query?.options.queryFn === undefined) continue
         // A read on its way, as the one a write's end starts, serves, and so does one that landed
