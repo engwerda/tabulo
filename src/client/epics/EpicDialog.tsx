@@ -8,22 +8,25 @@ import { epicTitleError } from "./epic-writes.ts"
 /**
  * Adds an epic or renames one: a title, checked as the server checks it once the member tries to
  * save. A dialog that opens again after its write failed starts from what the member typed, and
- * says why.
+ * says why; while it cannot send, its save says so and does nothing.
  */
 export const EpicDialog = ({
   org,
   renaming,
   draft,
-  error,
+  message,
+  sends,
   onSave,
   onClose,
 }: {
   readonly org: string
-  /** The epic's title as it is, when the dialog renames it. */
+  /** The epic's title as the member sees it, when the dialog renames it. */
   readonly renaming: string | undefined
   readonly draft: string
-  /** Why the member's last save of the same dialog failed. */
-  readonly error: string | undefined
+  /** Why the member's last save of the same dialog failed, or what the page knows since. */
+  readonly message: string | undefined
+  /** Whether a save sends the title now. */
+  readonly sends: boolean
   readonly onSave: (title: string) => void
   readonly onClose: () => void
 }) => {
@@ -38,6 +41,7 @@ export const EpicDialog = ({
 
   const save = (event: FormEvent) => {
     event.preventDefault()
+    if (!sends) return
     if (invalid !== undefined) {
       setChecked(true)
       input.current?.focus()
@@ -77,12 +81,12 @@ export const EpicDialog = ({
           </button>
         </div>
         <div className="grid gap-1.5 px-5 py-4">
-          {error !== undefined && (
+          {message !== undefined && (
             <p
               role="alert"
-              className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
+              className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-pretty text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
             >
-              {error}
+              {message}
             </p>
           )}
           <label
@@ -112,7 +116,7 @@ export const EpicDialog = ({
           <button type="button" onClick={close} className={buttonClass.secondary}>
             Cancel
           </button>
-          <button type="submit" className={buttonClass.primary}>
+          <button type="submit" aria-disabled={!sends || undefined} className={buttonClass.primary}>
             {renaming === undefined ? "Add epic" : "Rename"}
           </button>
         </div>

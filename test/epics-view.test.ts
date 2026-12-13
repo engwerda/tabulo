@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
-import { epicFailedOutcome, epicTitleError } from "../src/client/epics/epic-writes.ts"
+import {
+  type EpicDialogState,
+  epicDelete,
+  epicFailedOutcome,
+  epicTitleError,
+  epicUpdate,
+  rebaseRename,
+  renameNotice,
+  seenEpic,
+} from "../src/client/epics/epic-writes.ts"
 import {
   boardCardHref,
   completion,
@@ -342,9 +351,78 @@ describe("epic record writes", () => {
     expect(outcome.notice.detail).toContain("Someone changed the epic first.")
     expect(outcome.again).toEqual({
       _tag: "Rename",
-      epic: 4,
+      seen: { id: 4, version: 2, title: "Search", state: "open" },
       draft: "Search v2",
-      error: outcome.notice.detail,
+      conflict: { _tag: "Reading" },
+    })
+  })
+
+  it("builds a rename, close, reopen, or deletion from the epic as the member saw it", () => {
+    const seen = seenEpic(epic(4, 3, 1, { title: "Search", version: 2 }))
+
+    expect(epicUpdate("acme", seen, { title: "Search v2" })).toEqual(rename)
+    expect(epicUpdate("acme", seen, { state: "closed" })).toEqual({
+      ...rename,
+      title: "Search",
+      state: "closed",
+    })
+    expect(epicDelete("acme", seen)).toEqual({
+      _tag: "EpicDelete",
+      org: "acme",
+      epic: 4,
+      version: 2,
+      title: "Search",
+    })
+  })
+
+  it("keeps the epic a rename's dialog opened with whatever the page reads since", () => {
+    const opened: EpicDialogState = {
+      _tag: "Rename",
+      seen: { id: 4, version: 2, title: "Search", state: "open" },
+      draft: "Search v2",
+    }
+    const someoneElses = [epic(4, 0, 0, { title: "Other member", version: 3 })]
+
+    expect(rebaseRename(opened, someoneElses)).toBe(opened)
+    expect(renameNotice(opened)).toEqual({ message: undefined, sends: true })
+  })
+
+  it("names someone else's change a rename found first once a read shows it, and sends against it", () => {
+    const refused = epicFailedOutcome(rename, new RequestFailed("Conflict", 409, "plan_changed"))
+      .again as Extract<EpicDialogState, { _tag: "Rename" }>
+    expect(renameNotice(refused)).toEqual({
+      message: "Someone changed the epic first. Tabulo reads it again…",
+      sends: false,
+    })
+
+    // A read from before their change shows nothing of it.
+    expect(rebaseRename(refused, [epic(4, 0, 0, { title: "Search", version: 2 })])).toBe(refused)
+    const now = epic(4, 0, 0, { title: "Other member", state: "closed", version: 3 })
+    const rebased = rebaseRename(refused, [now]) as Extract<EpicDialogState, { _tag: "Rename" }>
+    expect(rebased).toEqual({
+      _tag: "Rename",
+      seen: { id: 4, version: 3, title: "Other member", state: "closed" },
+      draft: "Search v2",
+      conflict: { _tag: "Changed", was: "Search" },
+    })
+    expect(renameNotice(rebased)).toEqual({
+      message:
+        "Someone changed the epic first: it is now “Other member”, closed. Rename gives it your title in place of that.",
+      sends: true,
+    })
+    // Once taken, a later read changes nothing: the member saves against what the dialog named.
+    expect(rebaseRename(rebased, [{ ...now, title: "Third", version: 4 }])).toBe(rebased)
+    expect(epicUpdate("acme", rebased.seen, { title: rebased.draft })).toMatchObject({
+      version: 3,
+      title: "Search v2",
+      state: "closed",
+    })
+
+    const gone = rebaseRename(refused, [])
+    expect(gone).toMatchObject({ conflict: { _tag: "Gone" } })
+    expect(renameNotice(gone as Extract<EpicDialogState, { _tag: "Rename" }>)).toEqual({
+      message: "Someone deleted the epic, so it cannot be renamed.",
+      sends: false,
     })
   })
 

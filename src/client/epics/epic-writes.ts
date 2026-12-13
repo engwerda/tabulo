@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { EpicTitle, MAX_EPIC_TITLE } from "../../shared/api.ts"
+import { type Epic, EpicTitle, MAX_EPIC_TITLE } from "../../shared/api.ts"
 import { failedRequestAs, RequestFailed } from "../api.ts"
 import { boardWriteKey } from "../board/board-view.ts"
 
@@ -29,6 +29,52 @@ export type EpicRecordWrite =
     }
 
 export const epicRecordMutationKey = (org: string) => [...boardWriteKey(org), "epic"] as const
+
+/**
+ * An epic as the member saw it when they began to change it: a rename's dialog and a deletion's
+ * confirmation keep it while they are open, and the write names its version, whatever the page
+ * reads meanwhile.
+ */
+export type EpicSeen = Pick<Epic, "id" | "title" | "state" | "version">
+
+export const seenEpic = ({ id, title, state, version }: EpicSeen): EpicSeen => ({
+  id,
+  title,
+  state,
+  version,
+})
+
+/** The rename, close, or reopen of `seen` that `change` makes, at the version the member saw. */
+export const epicUpdate = (
+  org: string,
+  seen: EpicSeen,
+  change: { readonly title?: string; readonly state?: Epic["state"] },
+): EpicRecordWrite => ({
+  _tag: "EpicUpdate",
+  org,
+  epic: seen.id,
+  version: seen.version,
+  title: change.title ?? seen.title,
+  state: change.state ?? seen.state,
+  was: { title: seen.title, state: seen.state },
+})
+
+/** The deletion of `seen`, at the version the member saw. */
+export const epicDelete = (org: string, seen: EpicSeen): EpicRecordWrite => ({
+  _tag: "EpicDelete",
+  org,
+  epic: seen.id,
+  version: seen.version,
+  title: seen.title,
+})
+
+/** The epic as the member saw it when they made `write`. */
+const seenBy = (write: Extract<EpicRecordWrite, { _tag: "EpicUpdate" }>): EpicSeen => ({
+  id: write.epic,
+  version: write.version,
+  title: write.was.title,
+  state: write.was.state,
+})
 
 /** Whether `write`, a write of the organization's one queue, is an epic record write. */
 export const isEpicRecordWrite = (write: object): write is EpicRecordWrite =>
@@ -130,26 +176,98 @@ export const epicFailedOutcome = (write: EpicRecordWrite, error: Error) => {
     title: unknown ? `Could not confirm that ${done(write)}` : `Could not ${tried(write)}`,
     detail: why,
   }
-  // The member may make it again: the dialog keeps the title, and says why it failed.
-  const again =
+  // The member may make it again: the dialog keeps the title, and says why it failed. After
+  // someone else's change it waits for the page's read to show what they made of the epic.
+  const again: EpicDialogState | undefined =
     !unknown && code !== "epic_not_found" && write._tag !== "EpicDelete"
       ? write._tag === "EpicCreate"
-        ? { _tag: "Add" as const, draft: write.title, error: why }
+        ? { _tag: "Add", draft: write.title, error: why }
         : updateDid(write) === "Renamed"
-          ? { _tag: "Rename" as const, epic: write.epic, draft: write.title, error: why }
+          ? {
+              _tag: "Rename",
+              seen: seenBy(write),
+              draft: write.title,
+              ...(code === "plan_changed"
+                ? { conflict: { _tag: "Reading" } as const }
+                : { error: why }),
+            }
           : undefined
       : undefined
   return { notice, again }
 }
 
-/** The dialog the Epics page shows: an add or rename with its draft, or a deletion to confirm. */
+/**
+ * What a rename's dialog makes of the page's newest read, `epics`, after someone changed the epic
+ * first: once the read shows the epic at a later version than the member saw, the dialog takes it
+ * as the member now sees it, once, and names its title, so a rename sent again is the member's
+ * choice against that version; once the read lists no such epic, it is gone. Any other dialog
+ * keeps the epic as the member saw it when they opened it.
+ */
+export const rebaseRename = (
+  dialog: EpicDialogState | null,
+  epics: ReadonlyArray<EpicSeen> | undefined,
+): EpicDialogState | null => {
+  if (dialog?._tag !== "Rename" || dialog.conflict?._tag !== "Reading" || epics === undefined) {
+    return dialog
+  }
+  const now = epics.find(({ id }) => id === dialog.seen.id)
+  if (now === undefined) return { ...dialog, conflict: { _tag: "Gone" } }
+  if (now.version <= dialog.seen.version) return dialog
+  return { ...dialog, seen: seenEpic(now), conflict: { _tag: "Changed", was: dialog.seen.title } }
+}
+
+/**
+ * What a rename's dialog says above the title, and whether it sends: why the member's last save
+ * failed, or, after someone changed the epic first, that the page reads it again, then what they
+ * made of it.
+ */
+export const renameNotice = (
+  dialog: Extract<EpicDialogState, { _tag: "Rename" }>,
+): { readonly message: string | undefined; readonly sends: boolean } => {
+  switch (dialog.conflict?._tag) {
+    case undefined:
+      return { message: dialog.error, sends: true }
+    case "Reading":
+      return { message: "Someone changed the epic first. Tabulo reads it again…", sends: false }
+    case "Gone":
+      return { message: "Someone deleted the epic, so it cannot be renamed.", sends: false }
+    case "Changed": {
+      const { title, state } = dialog.seen
+      const now = `“${title}”${state === "closed" ? ", closed" : ""}`
+      return {
+        message: `Someone changed the epic first: it is now ${now}. Rename gives it your title in place of that.`,
+        sends: true,
+      }
+    }
+  }
+}
+
+/** Someone else's change of an epic the member's rename found first, as the page knows it. */
+export type RenameConflict =
+  /** The page reads the epic again. */
+  | { readonly _tag: "Reading" }
+  /** The read shows what they made of it, which the dialog's epic now is; `was` is the old title. */
+  | { readonly _tag: "Changed"; readonly was: string }
+  /** The read lists the epic no longer. */
+  | { readonly _tag: "Gone" }
+
+/**
+ * The dialog the Epics page shows: an add or rename with its draft, or a deletion to confirm. A
+ * rename and a deletion keep the epic as the member saw it when they opened it (`seen`).
+ */
 export type EpicDialogState =
   | { readonly _tag: "Add"; readonly draft: string; readonly error?: string }
   | {
       readonly _tag: "Rename"
-      readonly epic: number
+      readonly seen: EpicSeen
       readonly draft: string
       readonly error?: string
+      readonly conflict?: RenameConflict
     }
-  | { readonly _tag: "Delete"; readonly epic: number }
+  | {
+      readonly _tag: "Delete"
+      readonly seen: EpicSeen
+      /** How many issues the epic held, those not available to the member included. */
+      readonly issues: number
+    }
   | { readonly _tag: "Import" }

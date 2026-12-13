@@ -1,10 +1,20 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
+import { storeEpic } from "../src/client/board/board-sync.ts"
 import { columnCards, type ShownBoard } from "../src/client/board/board-view.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
 import { NeighbourNotSaved, notSavedBeside } from "../src/client/board/writes.ts"
+import {
+  type EpicDialogState,
+  epicFailedOutcome,
+  epicUpdate,
+  rebaseRename,
+  renameNotice,
+  seenEpic,
+} from "../src/client/epics/epic-writes.ts"
+import { epicsQueryKey, openEpicsQueryKey } from "../src/client/epics/epics-view.ts"
 import { planLists, type ShownPlan } from "../src/client/plan/plan-view.ts"
-import type { EpicResult } from "../src/shared/api.ts"
+import type { EpicResult, Epics, OpenEpics } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
@@ -488,5 +498,110 @@ describe("a rename or deletion of an epic", () => {
       "/api/plan/epic",
       "/api/epics/update",
     ])
+  })
+})
+
+describe("the Epics page's writes of an epic", () => {
+  /** Ada's session with the open epics Checkout and Search, and the Epics page read. */
+  const onPage = async () => {
+    const opened = await session([1], ["Checkout", "Search"])
+    await opened.client.readEpics()
+    const [checkout, search] = [opened.epic(0), opened.epic(1)]
+    opened.client.queryClient.setQueryData<OpenEpics>(openEpicsQueryKey("acme"), {
+      epics: [checkout, search].map(({ id, title }) => ({ id, title })),
+    })
+    /** The epic `id` as the page shows it now. */
+    const shown = (id: number) => {
+      const epic = opened.client.queryClient
+        .getQueryData<Epics>(epicsQueryKey("acme"))
+        ?.epics.find((each) => each.id === id)
+      if (epic === undefined) throw new Error(`the page shows no epic ${id}`)
+      return epic
+    }
+    const pickerTitles = () =>
+      opened.client.queryClient
+        .getQueryData<OpenEpics>(openEpicsQueryKey("acme"))
+        ?.epics.map(({ title }) => title)
+    return { ...opened, checkout, shown, pickerTitles }
+  }
+
+  it("names the version the server answered when the member closes an epic right after renaming it", async () => {
+    const { client, checkout, shown, pickerTitles } = await onPage()
+
+    client.writeEpic(epicUpdate("acme", seenEpic(shown(checkout.id)), { title: "Payments" }))
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    // Before the page reads again, it shows the epic as the server answered it.
+    expect(shown(checkout.id)).toMatchObject({ title: "Payments", version: 2 })
+    expect(pickerTitles()).toEqual(["Payments", "Search"])
+
+    client.writeEpic(epicUpdate("acme", seenEpic(shown(checkout.id)), { state: "closed" }))
+    expect(await client.step()).toMatchObject({
+      status: "fulfilled",
+      value: { title: "Payments", state: "closed", version: 3 },
+    })
+    expect(shown(checkout.id)).toMatchObject({ state: "closed", version: 3 })
+    expect(pickerTitles()).toEqual(["Search"])
+  })
+
+  it("never lowers the version of an epic a read since the write shows", async () => {
+    const { client, checkout, shown, post } = await onPage()
+    const write = epicUpdate("acme", seenEpic(shown(checkout.id)), { title: "Payments" })
+    client.writeEpic(write)
+    const saved = await client.step()
+    expect(saved.status).toBe("fulfilled")
+    // Someone renames it again, and the page reads that before the answer is stored again.
+    const again = await post("/api/epics/update", {
+      org: "acme",
+      epic: checkout.id,
+      version: 2,
+      title: "Later",
+      state: "open",
+    })
+    expect(again.status).toBe(200)
+    await client.readEpics()
+
+    storeEpic(client.queryClient, "acme", write, (saved as PromiseFulfilledResult<never>).value)
+
+    expect(shown(checkout.id)).toMatchObject({ title: "Later", version: 3 })
+  })
+
+  it("sends a rename at the version its dialog opened with, though the page read someone else's change meanwhile", async () => {
+    const { client, checkout, shown, post } = await onPage()
+    const opened: EpicDialogState = {
+      _tag: "Rename",
+      seen: seenEpic(shown(checkout.id)),
+      draft: "Draft",
+    }
+    const other = await post("/api/epics/update", {
+      org: "acme",
+      epic: checkout.id,
+      version: 1,
+      title: "Other member",
+      state: "open",
+    })
+    expect(other.status).toBe(200)
+    await client.readEpics()
+    expect(shown(checkout.id).title).toBe("Other member")
+    const dialog = rebaseRename(opened, [shown(checkout.id)])
+    if (dialog?._tag !== "Rename") throw new Error("the dialog closed")
+
+    const write = epicUpdate("acme", dialog.seen, { title: dialog.draft })
+    client.writeEpic(write)
+    const refused = await client.step()
+
+    expect(refused).toMatchObject({ status: "rejected", reason: { status: 409 } })
+    expect((await client.readEpics()).epics).toContainEqual(
+      expect.objectContaining({ id: checkout.id, title: "Other member", version: 2 }),
+    )
+    // The dialog keeps the draft, names what the other member made, and sends against it.
+    const { again } = epicFailedOutcome(write, (refused as PromiseRejectedResult).reason)
+    const rebased = rebaseRename(again ?? null, [shown(checkout.id)])
+    if (rebased?._tag !== "Rename") throw new Error("the dialog did not open again")
+    expect(renameNotice(rebased).message).toContain("it is now “Other member”")
+    client.writeEpic(epicUpdate("acme", rebased.seen, { title: rebased.draft }))
+    expect(await client.step()).toMatchObject({
+      status: "fulfilled",
+      value: { title: "Draft", version: 3 },
+    })
   })
 })

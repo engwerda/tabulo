@@ -1386,9 +1386,13 @@ issue they cannot read.
   repository failed it names it. The client refreshes every minute, except while a write of the
   organization is on its way.
 - **Writes.** A member adds an epic from New epic, and renames, closes, reopens, or deletes it
-  from its menu; a deletion asks first and says that the issues stay. These writes wait for the
-  organization's writes before them, are never sent again, and after each the page, the plans, and
-  the boards read again. In an issue's preview on the board and the Plan page, the **Epic** picker
+  from its menu; a deletion asks first and says that the issues stay. A rename or deletion names
+  the version of the epic as its dialog opened with it, whatever the page reads meanwhile, and the
+  page shows each answer at once, so a write made right after names the version the server has.
+  When someone changed the epic first, the rename's dialog keeps the title the member typed and,
+  once the page has read the epic again, says what it is now; Rename then sends against that
+  version. These writes wait for the organization's writes before them, are never sent again, and
+  after each the page, the plans, and the boards read again. In an issue's preview on the board and the Plan page, the **Epic** picker
   lists the open epics by title and None. A choice is a plan write that waits like a placement and
   shows on the issue's cards and rows at once. Choosing an epic for a New issue adds it to the
   bottom of the backlog. Board cards and plan rows show an issue's epic as a chip, its full title

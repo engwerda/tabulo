@@ -2,15 +2,18 @@ import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-q
 import { useState } from "react"
 import type { Epic } from "../../shared/api.ts"
 import { createEpic, deleteEpic, fetchBoard, fetchPlan, updateEpic } from "../api.ts"
-import { epicRecordWrites } from "../board/board-sync.ts"
+import { epicRecordWrites, storeEpic } from "../board/board-sync.ts"
 import { useToast } from "../ui/toast.tsx"
 import {
   type EpicDialogState,
   type EpicRecordWrite,
+  type EpicSeen,
+  epicDelete,
   epicFailedOutcome,
   epicRecordMutationKey,
   epicSavedNotice,
   epicSaving,
+  epicUpdate,
 } from "./epic-writes.ts"
 
 const SENDS = { create: createEpic, update: updateEpic, delete: deleteEpic }
@@ -21,8 +24,10 @@ const aboutEpic = (write: EpicRecordWrite) =>
 
 /**
  * The Epics page's writes of its organization's epics (`epicRecordWrites`), and the dialog that
- * makes one. A write that failed, and that the member may make again, opens its dialog again with
- * what the member typed, unless another dialog shows.
+ * makes one. Each write names the epic as the member saw it when they began it (`EpicSeen`), and
+ * its answer is stored before the next write starts (`storeEpic`). A write that failed, and that
+ * the member may make again, opens its dialog again with what the member typed, unless another
+ * dialog shows.
  */
 export const useEpicWrites = (org: string) => {
   const queryClient = useQueryClient()
@@ -34,7 +39,8 @@ export const useEpicWrites = (org: string) => {
   })
   const mutation = useMutation({
     ...epicRecordWrites(queryClient, org, SENDS, { board: fetchBoard, plan: fetchPlan }),
-    onSuccess: (_, write) => {
+    onSuccess: (saved, write) => {
+      storeEpic(queryClient, org, write, saved)
       toast({ tone: "success", ...epicSavedNotice(write), key: aboutEpic(write) })
     },
     onError: (error, write) => {
@@ -48,23 +54,8 @@ export const useEpicWrites = (org: string) => {
     setDialog,
     saving: (epic: Pick<Epic, "id">) => epicSaving(pending, epic.id),
     add: (title: string) => mutation.mutate({ _tag: "EpicCreate", org, title }),
-    update: (epic: Epic, change: { readonly title?: string; readonly state?: Epic["state"] }) =>
-      mutation.mutate({
-        _tag: "EpicUpdate",
-        org,
-        epic: epic.id,
-        version: epic.version,
-        title: change.title ?? epic.title,
-        state: change.state ?? epic.state,
-        was: { title: epic.title, state: epic.state },
-      }),
-    remove: (epic: Epic) =>
-      mutation.mutate({
-        _tag: "EpicDelete",
-        org,
-        epic: epic.id,
-        version: epic.version,
-        title: epic.title,
-      }),
+    update: (seen: EpicSeen, change: { readonly title?: string; readonly state?: Epic["state"] }) =>
+      mutation.mutate(epicUpdate(org, seen, change)),
+    remove: (seen: EpicSeen) => mutation.mutate(epicDelete(org, seen)),
   }
 }

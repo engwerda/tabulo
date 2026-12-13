@@ -19,8 +19,10 @@ import type {
   DeleteBoardRequest,
   DeleteEpicRequest,
   EpicResult,
+  Epics,
   MoveCardRequest,
   MoveCardResult,
+  OpenEpics,
   PlaceIssueRequest,
   Plan,
   PlanResult,
@@ -50,6 +52,7 @@ import {
   readTimesOf,
 } from "../api.ts"
 import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
+import { epicsQueryKey, openEpicsQueryKey } from "../epics/epics-view.ts"
 import {
   compareSprints,
   everyPlanQueryKey,
@@ -436,6 +439,46 @@ export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprin
     withActiveSprint(board, sprint),
   )
   readAgainInFlight(queryClient, org)
+}
+
+/** Titles as people read them, case and accents aside, as the server orders open epics. */
+const byTitle = new Intl.Collator("en", { sensitivity: "base" }).compare
+
+/**
+ * Stores what the server answered `write`, an epic record write, on the Epics page's read and the
+ * pickers' open epics, so the next write of the epic the page makes names the version the server
+ * has now: the epic as stored, `saved`, in place of the one with its id, or none after a deletion.
+ * A cached epic of a later version, which a read since the write has, keeps it, and so do the open
+ * epics then. An add shows in the pickers; the page lists it once it reads again.
+ */
+export const storeEpic = (
+  queryClient: QueryClient,
+  org: string,
+  write: EpicRecordWrite,
+  saved: EpicResult["epic"] | null,
+) => {
+  const id = write._tag === "EpicCreate" ? saved?.id : write.epic
+  if (id === undefined) return
+  const cached = queryClient
+    .getQueryData<Epics>(epicsQueryKey(org))
+    ?.epics.find((epic) => epic.id === id)
+  if (saved !== null && cached !== undefined && cached.version > saved.version) return
+  const stored = write._tag === "EpicDelete" ? null : saved
+  editCached<Epics>(queryClient, epicsQueryKey(org), (data) => ({
+    ...data,
+    epics: data.epics.flatMap((epic) => {
+      if (epic.id !== id) return [epic]
+      return stored === null
+        ? []
+        : [{ ...epic, title: stored.title, state: stored.state, version: stored.version }]
+    }),
+  }))
+  editCached<OpenEpics>(queryClient, openEpicsQueryKey(org), (data) => ({
+    epics: [
+      ...data.epics.filter((epic) => epic.id !== id),
+      ...(stored?.state === "open" ? [{ id: stored.id, title: stored.title }] : []),
+    ].sort((a, b) => byTitle(a.title, b.title) || a.id - b.id),
+  }))
 }
 
 /**

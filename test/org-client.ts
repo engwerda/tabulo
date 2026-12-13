@@ -39,6 +39,7 @@ import {
   sprintNow,
   sprintWrites,
   storeBoardCard,
+  storeEpic,
   storePlan,
   storeSavedBoard,
   storeSprint,
@@ -93,6 +94,7 @@ import {
   writtenKey,
 } from "../src/client/board/writes.ts"
 import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
+import { epicsQueryKey } from "../src/client/epics/epics-view.ts"
 import { epicNotices } from "../src/client/plan/epic-notices.ts"
 import { estimateNotices, estimateSavedNotice } from "../src/client/plan/estimate-notices.ts"
 import {
@@ -119,6 +121,7 @@ import {
   CreateCardResult,
   type DeleteBoardRequest,
   EpicResult,
+  Epics,
   MoveCardResult,
   Plan,
   PlanResult,
@@ -276,6 +279,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const readPlan = async (board: string) => {
     const read = await fetchPlan(org, board)
     queryClient.setQueryData(planQueryKey(org, board), read, { updatedAt: clock++ })
+    return read
+  }
+  /** The Epics page's read, as the page holds it. */
+  const readEpics = async () => {
+    const read = await get(`/api/epics?${new URLSearchParams({ org })}`, Epics)
+    queryClient.setQueryData(epicsQueryKey(org), read, { updatedAt: clock++ })
     return read
   }
   const readHistory = async (board: string) => {
@@ -577,16 +586,20 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       if (outcome !== undefined) epicNews.shown(write, outcome, outcome)
     },
   }
-  const epicRecords = epicRecordWrites(
-    queryClient,
-    org,
-    {
-      create: async (request) => (await sending("/api/epics", EpicResult)(request)).epic,
-      update: async (request) => (await sending("/api/epics/update", EpicResult)(request)).epic,
-      delete: sending("/api/epics/delete", Schema.Unknown),
-    },
-    reads,
-  )
+  const epicRecords = {
+    ...epicRecordWrites(
+      queryClient,
+      org,
+      {
+        create: async (request) => (await sending("/api/epics", EpicResult)(request)).epic,
+        update: async (request) => (await sending("/api/epics/update", EpicResult)(request)).epic,
+        delete: sending("/api/epics/delete", Schema.Unknown),
+      },
+      reads,
+    ),
+    onSuccess: (saved: EpicResult["epic"] | null, write: EpicRecordWrite) =>
+      storeEpic(queryClient, org, write, saved),
+  }
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
     onSuccess: ({ card }: CreateCardResult) => storeBoardCard(queryClient, org, card),
@@ -977,6 +990,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     readBoard,
     readPlan,
     readHistory,
+    readEpics,
     fetchBoard: (board: string) => fetchBoard(org, board),
     fetchPlan: (board: string) => fetchPlan(org, board),
     open,

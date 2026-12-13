@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { lazy, type ReactNode } from "react"
+import { lazy, type ReactNode, useEffect } from "react"
 import { useSearchParams } from "wouter"
 import type { Epic } from "../../shared/api.ts"
 import { fetchEpics, fetchOrgs } from "../api.ts"
@@ -23,6 +23,7 @@ import {
 import { SearchField } from "../ui/SearchField.tsx"
 import { EpicCard } from "./EpicCard.tsx"
 import { EpicDeleteDialog, EpicDialog } from "./EpicDialog.tsx"
+import { rebaseRename, renameNotice, seenEpic } from "./epic-writes.ts"
 import {
   type EpicSort,
   epicPreviewHome,
@@ -249,19 +250,25 @@ export const EpicsPage = ({ org }: { org: string }) => {
   const sort = SORTS.find(({ value }) => value === filters.sort) ?? UPDATED
   const add = () => writes.setDialog({ _tag: "Add", draft: "" })
   const startImport = () => writes.setDialog({ _tag: "Import" })
-  const byId = (id: number) => all.find((epic) => epic.id === id)
+  // A rename or deletion keeps the epic as the member saw it when they opened its dialog.
   const actions = member
     ? {
         rename: (epic: Epic) =>
-          writes.setDialog({ _tag: "Rename", epic: epic.id, draft: epic.title }),
-        setState: (epic: Epic, state: Epic["state"]) => writes.update(epic, { state }),
-        remove: (epic: Epic) => writes.setDialog({ _tag: "Delete", epic: epic.id }),
+          writes.setDialog({ _tag: "Rename", seen: seenEpic(epic), draft: epic.title }),
+        setState: (epic: Epic, state: Epic["state"]) => writes.update(seenEpic(epic), { state }),
+        remove: (epic: Epic) =>
+          writes.setDialog({ _tag: "Delete", seen: seenEpic(epic), issues: epic.progress.total }),
       }
     : undefined
   const dialog = writes.dialog
   const closeDialog = () => writes.setDialog(null)
-  const renamed = dialog?._tag === "Rename" ? byId(dialog.epic) : undefined
-  const deleted = dialog?._tag === "Delete" ? byId(dialog.epic) : undefined
+  // After someone changed the epic first, a rename's dialog takes the epic as the page's next
+  // read shows it, once.
+  const { setDialog } = writes
+  useEffect(() => {
+    const rebased = rebaseRename(dialog, epics.data?.epics)
+    if (rebased !== dialog) setDialog(rebased)
+  }, [dialog, epics.data, setDialog])
 
   return (
     <main className="pb-12">
@@ -440,26 +447,27 @@ export const EpicsPage = ({ org }: { org: string }) => {
           org={org}
           renaming={undefined}
           draft={dialog.draft}
-          error={dialog.error}
+          message={dialog.error}
+          sends
           onSave={writes.add}
           onClose={closeDialog}
         />
       )}
-      {dialog?._tag === "Rename" && renamed !== undefined && (
+      {dialog?._tag === "Rename" && (
         <EpicDialog
           org={org}
-          renaming={renamed.title}
+          renaming={dialog.seen.title}
           draft={dialog.draft}
-          error={dialog.error}
-          onSave={(title) => writes.update(renamed, { title })}
+          {...renameNotice(dialog)}
+          onSave={(title) => writes.update(dialog.seen, { title })}
           onClose={closeDialog}
         />
       )}
-      {dialog?._tag === "Delete" && deleted !== undefined && (
+      {dialog?._tag === "Delete" && (
         <EpicDeleteDialog
-          title={deleted.title}
-          issues={deleted.progress.total}
-          onDelete={() => writes.remove(deleted)}
+          title={dialog.seen.title}
+          issues={dialog.issues}
+          onDelete={() => writes.remove(dialog.seen)}
           onClose={closeDialog}
         />
       )}
