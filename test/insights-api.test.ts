@@ -279,6 +279,64 @@ describe("GET /api/insights", () => {
     expect(JSON.stringify(insights).toLowerCase()).not.toContain("forgejo.example/acme/api")
   })
 
+  it("links the pages of a repository renamed twice while Tabulo read it by its last name", async () => {
+    // api is renamed core as Tabulo lists its issues, and core is renamed service as Tabulo reads
+    // it again; a stale assigned issue and a failing run link to their pages.
+    let listed = false
+    let reads = 0
+    const org = insightsOrg()
+    const api = org.repos[0]
+    if (api === undefined) throw new Error("no repository api")
+    org.repos[0] = {
+      ...api,
+      issues: [
+        ...api.issues,
+        boardIssue("api", 7, {
+          title: "Stale",
+          created_at: "2026-09-01T08:00:00Z",
+          updated_at: "2026-09-01T08:00:00Z",
+          assignees: [
+            { id: 9, login: "grace", full_name: "Grace Hopper", avatar_url: grace.avatar_url },
+          ],
+        }),
+      ],
+      actionRuns: [actionRun(5, "failure", "2026-11-07T07:00:00Z", 10), ...(api.actionRuns ?? [])],
+    }
+    const { forgejo, call, cookie } = await setup({
+      orgs: [org],
+      intercept: (method, path) => {
+        if (method !== "GET") return undefined
+        if (path === "/api/v1/repos/acme/api/issues" && !listed) {
+          listed = true
+          forgejo.renameRepo("acme", "api", "core")
+        }
+        if (path === "/api/v1/repos/acme/api" && ++reads === 2) {
+          forgejo.renameRepo("acme", "core", "service")
+        }
+        return undefined
+      },
+    })
+
+    const response = await call("/api/insights?org=acme&repos=api&days=30", {
+      headers: { cookie },
+    })
+
+    expect(listed).toBe(true)
+    expect(reads).toBe(2)
+    const insights = (await response.json()) as Insights
+    expect(insights.failedRepos).toEqual([])
+    expect(insights.repoStats.map((repo) => repo.name)).toEqual(["service"])
+    expect(insights.attention.map((item) => `${item.kind} ${item.url}`)).toEqual(
+      expect.arrayContaining([
+        "failing_ci https://forgejo.example/acme/service/actions/runs/5",
+        "stale_issue https://forgejo.example/acme/service/issues/7",
+      ]),
+    )
+    const answer = JSON.stringify(insights).toLowerCase()
+    expect(answer).not.toContain("forgejo.example/acme/api")
+    expect(answer).not.toContain("forgejo.example/acme/core")
+  })
+
   it.each(["api,core", "core,api"])(
     "names a repository renamed between two chosen names' reads by its new name, chosen %s",
     async (repos) => {

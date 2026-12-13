@@ -83,8 +83,6 @@ type Loaded = {
   readonly _tag: "Loaded"
   /** The repository as its last read answered it, and its listings as Forgejo answered them. */
   readonly activity: RepoActivity
-  /** Its addresses as its first and last reads answered them. */
-  readonly addresses: ReadonlyArray<string>
   /** When its last read answered, among the others': a later one answers the newer name. */
   readonly answered: number
   readonly incomplete: ReadonlyArray<IncompleteListing["listing"]>
@@ -94,30 +92,30 @@ type RepoResult =
   | Loaded
   | { readonly _tag: "Failed"; readonly repo: string; readonly message: string }
 
+/** An issue's or pull request's page, and a run's, past its repository's address. */
+const ISSUE_PAGE = /\/(?:issues|pulls)\/[^/?#]+$/
+const RUN_PAGE = /\/actions\/runs\/[^/?#]+$/
+
 /**
  * Each loaded repository as the last of its reads to answer, in any chosen name, answered it, and
- * its issues' and runs' addresses moved there from any address a read of it answered: a rename
- * keeps the id, and leaves the reads before it with the old name, which another repository may
- * take.
+ * its issues' and runs' pages at its address as that read answered it: a rename keeps the id, and
+ * leaves the reads before it with an old name, which another repository may take.
  */
 const asLastRead = (loaded: ReadonlyArray<Loaded>): ReadonlyArray<Loaded> => {
-  const byId = new Map<number, { readonly last: Loaded; readonly from: ReadonlyArray<string> }>()
+  const last = new Map<number, Loaded>()
   for (const each of loaded) {
-    const known = byId.get(each.activity.repo.id)
-    byId.set(each.activity.repo.id, {
-      last: known === undefined || each.answered > known.last.answered ? each : known.last,
-      from: [...(known?.from ?? []), ...each.addresses.map((url) => `${url.toLowerCase()}/`)],
-    })
+    const known = last.get(each.activity.repo.id)
+    if (known === undefined || each.answered > known.answered) last.set(each.activity.repo.id, each)
   }
-  const lastRead = (id: number) => byId.get(id)?.last.activity.repo
-  const moved = (id: number, url: string) => {
+  const lastRead = (id: number) => last.get(id)?.activity.repo
+  const moved = (id: number, page: RegExp, url: string) => {
     const to = lastRead(id)
-    const from = byId.get(id)?.from.find((prefix) => url.toLowerCase().startsWith(prefix))
-    return to === undefined || from === undefined ? url : `${to.html_url}/${url.slice(from.length)}`
+    const at = page.exec(url)?.[0]
+    return to === undefined || at === undefined ? url : `${to.html_url}${at}`
   }
   const issue = (each: ForgejoInsightIssue) => ({
     ...each,
-    html_url: moved(each.repository.id, each.html_url),
+    html_url: moved(each.repository.id, ISSUE_PAGE, each.html_url),
   })
   return loaded.map(({ activity, ...each }) => ({
     ...each,
@@ -129,7 +127,7 @@ const asLastRead = (loaded: ReadonlyArray<Loaded>): ReadonlyArray<Loaded> => {
       runs:
         activity.runs?.map((run) => ({
           ...run,
-          html_url: moved(activity.repo.id, run.html_url),
+          html_url: moved(activity.repo.id, RUN_PAGE, run.html_url),
         })) ?? null,
     },
   }))
@@ -159,8 +157,8 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
       // second time was renamed or replaced meanwhile, and those reads may be of either. The first
       // read takes the repository's share too, so a repository that fails it still gives its
       // pages back to the others. A rename meanwhile keeps the id: the last read of the
-      // repository to answer, in any chosen name, has its newest name, and the reads that answered
-      // an old one move to it (`asLastRead`), since another repository may take the old name.
+      // repository to answer, in any chosen name, has its newest name, and its issues' and runs'
+      // pages move to it (`asLastRead`), since another repository may take an old name.
       return share((budget) =>
         Effect.flatMap(forgejo.insightRepo(token, ref), (repo) =>
           Effect.all(
@@ -181,9 +179,7 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
             Effect.flatMap((lists) =>
               Effect.flatMap(forgejo.insightRepo(token, ref), (again) =>
                 Effect.sync(() =>
-                  again.id === repo.id
-                    ? { ...lists, first: repo, again, answered: answered++ }
-                    : undefined,
+                  again.id === repo.id ? { ...lists, again, answered: answered++ } : undefined,
                 ),
               ),
             ),
@@ -204,7 +200,6 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
                     closed: lists.closed.items,
                     runs: lists.runs?.items ?? null,
                   },
-                  addresses: [lists.first.html_url, lists.again.html_url],
                   answered: lists.answered,
                   incomplete: LISTINGS.filter((listing) => lists[listing]?.complete === false),
                 },
