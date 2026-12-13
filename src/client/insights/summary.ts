@@ -5,6 +5,7 @@ import {
   type IncompleteListing,
   type InsightDays,
   type Insights,
+  type RepoInsight,
 } from "../../shared/api.ts"
 import { formatCount, formatHours, formatPercent, formatSpan } from "../charts/scale.ts"
 import { numberIn } from "../dashboard-preview.ts"
@@ -75,6 +76,10 @@ export const incompleteNotice = (incomplete: ReadonlyArray<IncompleteListing>) =
  */
 export const attentionPage = (item: AttentionItem): ForgejoPage =>
   forgejoPage(item.fullName, { repoId: item.repoId, number: numberIn(item.url), url: item.url })
+
+/** A repository's own Forgejo page, by its name as the read that built its address answered it. */
+export const repoPage = (repo: RepoInsight): ForgejoPage =>
+  forgejoPage(repo.fullName, { repoId: repo.repoId, number: null, url: repo.url })
 
 const signed = (value: number) => `${value > 0 ? "+" : ""}${formatCount(value)}`
 

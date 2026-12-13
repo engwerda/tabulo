@@ -424,7 +424,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   Forgejo link, Copy issue link, Open in Forgejo, and `O` takes its address from it: the board
   (`boardRepoIds`), the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
   `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, by the
-  item's `fullName`, no `taken`), and the palette (`takenAmong` its repositories, by `OrgRepo.repoId`,
+  item's `fullName`, no `taken`) and repository health rows (`repoPage`, by `RepoInsight.fullName`,
+  no number), and the palette (`takenAmong` its repositories, by `OrgRepo.repoId`,
   cards, work, and search results), its repository commands included (`repositoryLinks` in
   `src/client/palette/repositories.ts`, a repository's address with no number). A memoized row takes
   the address as a `string | null` prop, never the function. Each `NameTaken` looks a name up in
@@ -482,7 +483,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   only reads, and names each repository by its last read to answer, in any chosen name, a failed
   one's included, builds its issues' and runs' pages from that read's address, and fails one whose
   name a later read answered as another repository (`asLastRead`); an attention item names that
-  read's `owner/name` (`AttentionItem.fullName`), a transfer's new owner included. The client's
+  read's `owner/name` (`AttentionItem.fullName`), a transfer's new owner included, and so does a
+  repository's row (`RepoInsight.fullName`). The client's
   charts in `src/client/charts/` are hand-built SVG colored by the `--chart-*` properties in
   `src/client/styles.css`.
 - `src/shared/api.ts` holds the API payload schemas the client decodes responses with.

@@ -1545,7 +1545,10 @@ copied summary say which numbers are too low.
   pull requests, and runs, whatever `user` is. `unscored` names the CI and merge time rules
   when they had nothing to read in the window. Each repository's row names its Forgejo id
   (`repoId`), which tells apart two repositories that answered under one name, as after a rename
-  between their reads; the page keeps each row's details open by it.
+  between their reads; the page keeps each row's details open by it. It names the repository's
+  `owner/name` as the read its address was built from answered it (`fullName`), by which the page
+  decides the link of the repository's name to its Forgejo page, and shows the name unlinked
+  without one (**Forgejo links**).
 
 | Rule | Penalty |
 |---|---|

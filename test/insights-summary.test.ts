@@ -13,6 +13,7 @@ import {
   formatWindowStart,
   insightsSummary,
   priorLabel,
+  repoPage,
 } from "../src/client/insights/summary.ts"
 import { keepReplacedReads, panelIssue, panelQuery } from "../src/client/issue/panel-issue.ts"
 import { type ForgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
@@ -65,6 +66,7 @@ const insights: Insights = {
   repoStats: [
     {
       name: "web",
+      fullName: "acme/web",
       repoId: testRepoId("web"),
       url: "https://forgejo.example/acme/web",
       archived: false,
@@ -80,6 +82,7 @@ const insights: Insights = {
     },
     {
       name: "api",
+      fullName: "acme/api",
       repoId: testRepoId("api"),
       url: "https://forgejo.example/acme/api",
       archived: false,
@@ -204,6 +207,52 @@ describe("an attention item's Forgejo page", () => {
       "- CI failing in api: [ci on main](https://forgejo.example/acme/api/actions/runs/9), The latest run failed (1d)",
     )
     expect(summary).toContain("- Idle issue in web: Fix the login, #9, assigned to @ada (21d)")
+  })
+})
+
+describe("a repository's Forgejo page", () => {
+  const [web] = insights.repoStats
+  if (web === undefined) throw new Error("no repository web")
+
+  it("is the repository's as its read answered it, with no number", () => {
+    expect(repoPage(web)).toEqual({
+      owner: "acme",
+      repo: "web",
+      repoId: testRepoId("web"),
+      number: null,
+      url: "https://forgejo.example/acme/web",
+    })
+  })
+
+  it("links nothing once a panel's read says another repository took its name", async () => {
+    // Insights read web as acme/web; web was renamed since, and another repository took its
+    // name, which a panel's read of web#9 under it answered.
+    const queryClient = new QueryClient()
+    keepReplacedReads(queryClient)
+    const linkOf = (page: ForgejoPage) => forgejoUrl(queryClient, page)
+    expect(linkOf(repoPage(web))).toBe(web.url)
+
+    const panel = panelIssue("acme/web", web.repoId, 9, {
+      kind: "issue",
+      title: "Fix the login",
+      url: "https://forgejo.example/acme/web/issues/9",
+      closed: false,
+    })
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-detail", panel, () =>
+          Promise.reject(
+            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+
+    expect(linkOf(repoPage(web))).toBeNull()
+    expect(
+      linkOf(repoPage({ ...web, fullName: "acme/site", url: "https://forgejo.example/acme/site" })),
+    ).toBe("https://forgejo.example/acme/site")
   })
 })
 

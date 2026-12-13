@@ -697,6 +697,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
     }
     return {
       name: activity.repo.name,
+      fullName: activity.repo.full_name,
       repoId: activity.repo.id,
       url: activity.repo.html_url,
       archived: activity.repo.archived,

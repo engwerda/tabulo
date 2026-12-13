@@ -309,6 +309,9 @@ describe("GET /api/insights", () => {
       ]),
     )
     expect(insights.attention.map((item) => item.fullName)).not.toContain("acme/api")
+    expect(insights.repoStats.map((repo) => `${repo.fullName} ${repo.url}`)).toEqual([
+      "globex/api https://forgejo.example/globex/api",
+    ])
   })
 
   it("links the pages of a repository renamed twice while Tabulo read it by its last name", async () => {
@@ -357,7 +360,9 @@ describe("GET /api/insights", () => {
     expect(reads).toBe(2)
     const insights = (await response.json()) as Insights
     expect(insights.failedRepos).toEqual([])
-    expect(insights.repoStats.map((repo) => repo.name)).toEqual(["service"])
+    expect(insights.repoStats.map((repo) => `${repo.fullName} ${repo.url}`)).toEqual([
+      "acme/service https://forgejo.example/acme/service",
+    ])
     expect(insights.attention.map((item) => `${item.kind} ${item.url}`)).toEqual(
       expect.arrayContaining([
         "failing_ci https://forgejo.example/acme/service/actions/runs/5",

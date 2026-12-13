@@ -985,6 +985,11 @@ export type UnscoredRule = typeof UnscoredRule.Type
 
 export const RepoInsight = Schema.Struct({
   name: Schema.String,
+  /**
+   * The repository's `owner/name` as the read that built `url` answered it, which names the
+   * repository in that address: a transfer to another organization changes its owner.
+   */
+  fullName: Schema.String,
   /** The repository's Forgejo id, which tells apart two that answered under one name. */
   repoId: Schema.Number,
   url: Schema.String,
