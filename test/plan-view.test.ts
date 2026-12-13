@@ -1338,6 +1338,61 @@ describe("a drop beside an issue that no read lists any more", () => {
     })
   }
 
+  for (const earlier of [false, true]) {
+    it(`ranks a drop beside an issue as one plan, though ${earlier ? "an earlier drop kept it under the name its repository had" : "no other drop kept it"}`, () => {
+      // web was renamed site. The first drop kept web#9 as it was, at its rank; the second drop
+      // put api#3 between site#9 and api#1.
+      const kept = web(planned("a1"))
+      const renamed = {
+        ...kept,
+        key: "acme/site#9",
+        repo: "site",
+        url: "https://forgejo.example/acme/site/issues/9",
+      }
+      const read = readOf(
+        ["api", "site"],
+        [renamed, item(1, planned("a3")), item(2, planned("a5")), item(3, planned("a7"))],
+        2,
+      )
+      const place = (shown: PlanItem, afterKey: string) =>
+        madePlacement(
+          {
+            org: "acme",
+            board: "default",
+            shown,
+            sprints: [],
+            from: [{ sprint: null, listChanges: 0 }],
+            placement: {
+              key: shown.key,
+              toSprint: null,
+              target: { _tag: "Between", afterKey, beforeKey: "acme/api#1" },
+            },
+          },
+          {
+            ...NOTHING_AHEAD,
+            read: new Map([
+              [afterKey, { data: afterKey === kept.key ? kept : renamed, readAt: 1 }],
+            ]),
+          },
+        )
+      const first = place(item(2, planned("a5")), kept.key)
+      const second = place(item(3, planned("a7")), renamed.key)
+      const views = project(
+        {
+          boards: new Map(),
+          plans: new Map([["default", read]]),
+          saved: new Map(),
+          known: new Map(),
+        },
+        { ...NO_WRITES, pending: earlier ? [first, second] : [second] },
+      )
+
+      const backlog = keys(planLists(views.plans.get("default") as Plan).backlog)
+      expect(backlog.slice(0, 2)).toEqual(["acme/site#9", "acme/api#3"])
+      expect(views.placedBy.get("acme/api#3")?.rank).toBe(second)
+    })
+  }
+
   for (const nextNew of [false, true]) {
     it(`gives a drop's copy of a New issue its first plan from an estimate, though another drop's newer copy has the issue in a sprint${nextNew ? ", and ranks the next New issue an estimate plans after it" : ""}`, () => {
       // The first drop saw web#9 in New, and put api#2 after web#9, which the estimate ranks in the

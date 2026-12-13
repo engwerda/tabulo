@@ -15,7 +15,7 @@ import {
   sameList,
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
-import { optimisticRank, rankOrder } from "../../shared/card-order.ts"
+import { optimisticRank, type RankedKey, rankOrder } from "../../shared/card-order.ts"
 import {
   compareSprints,
   listsCard,
@@ -470,25 +470,38 @@ const without = (cards: ReadonlyArray<BoardCard>, gone: ReadonlySet<string>) =>
   cards.some((card) => gone.has(card.key)) ? cards.filter((card) => !gone.has(card.key)) : cards
 
 /**
- * The rank the server gives `key` once a write names `place` for it, worked out as
+ * The rank the server gives `moving` once a write names `place` for it, worked out as
  * `placementRank` does among every plan the client knows: the plans so far, and each drop's own
- * copies (`kept`), which a write may have planned apart from them. Undefined when the server
- * answers 409 instead, as when a neighbour or the named rank shares its rank with another plan.
+ * copies (`kept`), which a write may have planned apart from them. Each issue counts once at each
+ * rank, under the name `place` gives it, though a drop kept it under the name it had before its
+ * repository was renamed. Undefined when the server answers 409 instead, as when a neighbour or the
+ * named rank shares its rank with another plan.
  */
 const projectedRank = (
-  { plans, kept }: Pick<Projecting, "plans" | "kept">,
-  key: string,
+  { plans, kept, cards, identities }: Pick<Projecting, "plans" | "kept" | "cards" | "identities">,
+  moving: { readonly key: string } & Partial<IssueIdentity>,
   place: MovePlacement,
-  current: string | null = plans.get(key)?.rank ?? null,
+  current: string | null = plans.get(moving.key)?.rank ?? null,
 ) => {
-  const known = new Map<string, { readonly key: string; readonly rank: string }>()
-  const add = (other: string, plan: CardPlan | null) => {
-    if (plan !== null && other !== key) {
-      known.set(JSON.stringify([other, plan.rank]), { key: other, rank: plan.rank })
+  const named = new Set([place.after?.key, place.before?.key])
+  const { repoId, number } = moving
+  const isMoving = (key: string, issue: IssueIdentity | undefined) =>
+    key === moving.key ||
+    (issue !== undefined &&
+      repoId !== undefined &&
+      number !== undefined &&
+      sameIssue(issue, { repoId, number }))
+  const known = new Map<string, RankedKey>()
+  const add = (key: string, issue: IssueIdentity | undefined, plan: CardPlan | null) => {
+    if (plan === null || isMoving(key, issue)) return
+    const id = JSON.stringify([issue === undefined ? key : identityOf(issue), plan.rank])
+    const had = known.get(id)
+    if (had === undefined || (named.has(key) && !named.has(had.key))) {
+      known.set(id, { key, rank: plan.rank })
     }
   }
-  for (const [other, plan] of plans) add(other, plan)
-  for (const each of kept.values()) for (const [other, copy] of each) add(other, copy.plan)
+  for (const [key, plan] of plans) add(key, cards.get(key) ?? identities.get(key), plan)
+  for (const each of kept.values()) for (const [key, copy] of each) add(key, copy, copy.plan)
   return optimisticRank(rankOrder([...known.values()]), { ...place, current })
 }
 
@@ -639,7 +652,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) =
   const place = moveNeighbours(madeOn.cards, write.cardMove, (key) =>
     neighbourOf(projecting, made, key),
   )
-  const rank = place === undefined ? undefined : projectedRank(projecting, card.key, place)
+  const rank = place === undefined ? undefined : projectedRank(projecting, card, place)
   if (place === undefined || rank === undefined) return
   const fields = { ...card, plan: plans.get(card.key) ?? null }
   const moved = movedCard(fields, write.cardMove.toColumn, rank, write.madeAt)
@@ -677,7 +690,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
   const rank =
     before === undefined
       ? undefined
-      : projectedRank(projecting, write.key, { after: null, before, at: null })
+      : projectedRank(projecting, { key: write.key }, { after: null, before, at: null })
   if (rank === undefined) return
   const card: NewIssueCard = {
     key: write.key,
@@ -760,7 +773,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   const before = neighbourRanked(projecting, made, place.beforeKey)
   if (after === undefined || before === undefined) return
   const beside = { after, before, at: null }
-  const rank = projectedRank(projecting, item.key, beside)
+  const rank = projectedRank(projecting, item, beside)
   if (rank === undefined) return
   const to = listMoved(from, write.placement.toSprint)
   const plan = {
@@ -812,9 +825,9 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
   })
   // A copy without a plan gets the issue's first one, whatever another copy says: in the backlog,
   // after every plan the client knows.
-  const firstRank = projectedRank(projecting, write.key, NOWHERE, null)
+  const firstRank = projectedRank(projecting, write, NOWHERE, null)
   const first = value === null || firstRank === undefined ? undefined : withField(null, firstRank)
-  const rank = plan === null ? firstRank : projectedRank(projecting, write.key, NOWHERE)
+  const rank = plan === null ? firstRank : projectedRank(projecting, write, NOWHERE)
   if (shows && rank !== undefined) {
     const fields = withField(plan, rank)
     const card = cards.get(write.key)

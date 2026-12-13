@@ -1019,7 +1019,7 @@ answer to any saved write of the member's of the issue with a later plan, a dele
 as it was before that write. Each of these finds a copy by the issue's repository id and number, so
 one under the name the drop sent still changes once the repository was renamed, and a copy of
 another repository's issue under the name stays. A write's projected rank falls among every plan the page knows, each
-drop's copies' included. A read of the drop's board newer than the drop's own sight of the issue, under the settings the page showed then, that no longer names the
+drop's copies' included, each issue once at each rank whatever name a copy has it under. A read of the drop's board newer than the drop's own sight of the issue, under the settings the page showed then, that no longer names the
 issue's repository says the member can no longer read it, so the drop shows nowhere, whatever another
 board's read lists. These rules decide only
 what the page shows while a drop waits, never what a later placement of its issue names. Reads may
