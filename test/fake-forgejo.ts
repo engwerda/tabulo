@@ -776,6 +776,8 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     if (repoRead === null) return undefined
     const [, owner = "", name = "", what] = repoRead
     const repo = shownOrg(owner, login) === undefined ? undefined : findRepo(owner, name)
+    // A renamed or transferred repository's old path redirects, as every other path of it does.
+    if (repo === undefined && repoRedirects.has(`${owner}/${name}`.toLowerCase())) return undefined
     if (repo === undefined || repo.hiddenFrom?.includes(login)) return notFound()
     if (what === "languages") return json(repo.languages ?? {})
     if (repo.actionRuns === undefined) return notFound()

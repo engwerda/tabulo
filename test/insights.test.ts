@@ -334,6 +334,21 @@ describe("buildInsights", () => {
     expect(tiles.issuesOpened.value).toBe(2)
   })
 
+  it("counts an issue once when the listing of another chosen repository answered it too", () => {
+    // web's listing, read after api took web's name, answered api's stale #4.
+    const stale = issue(4, { updated_at: "2026-09-01T08:00:00Z", assignees: [person("grace")] })
+
+    const { tiles, attention } = insights([
+      activity({ open: [stale] }),
+      activity({ repo: repo("web"), open: [stale] }),
+    ])
+
+    expect(tiles.openIssues.value).toBe(1)
+    expect(attention.map(({ kind, repoId }) => [kind, repoId])).toEqual([
+      ["stale_issue", testRepoId("api")],
+    ])
+  })
+
   it("reads failing CI from the latest finished run of each workflow on the default branch", () => {
     const failing = (runs: ReadonlyArray<ForgejoActionRun>) => {
       const result = insights([activity({ runs })])

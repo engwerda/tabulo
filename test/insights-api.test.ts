@@ -168,6 +168,31 @@ describe("GET /api/insights", () => {
     expect(runPages).toEqual(["1", "2"])
   })
 
+  it("counts a repository once when two chosen names answer as it, as after a rename", async () => {
+    const { forgejo, call, cookie } = await setup()
+    forgejo.renameRepo("acme", "api", "core")
+
+    const response = await call("/api/insights?org=acme&repos=core,api&days=30", {
+      headers: { cookie },
+    })
+
+    expect(response.status).toBe(200)
+    const insights = (await response.json()) as Insights
+    expect(insights.failedRepos).toEqual([])
+    expect(insights.repoStats.map((repo) => repo.name)).toEqual(["core"])
+    expect(insights.tiles.openIssues.value).toBe(1)
+    expect(insights.tiles.pullsMerged.value).toBe(1)
+    expect(insights.ci).toMatchObject({ runs: 3 })
+    expect(insights.languages).toEqual([
+      { name: "TypeScript", bytes: 9000 },
+      { name: "CSS", bytes: 1000 },
+    ])
+    expect(insights.milestones).toHaveLength(1)
+    const rows = insights.attention.map((item) => `${item.kind} ${item.url}`)
+    expect(rows).toContain("overdue_milestone https://forgejo.example/acme/core/milestone/31")
+    expect(new Set(rows).size).toBe(rows.length)
+  })
+
   it("reads every workflow run in the window, without an empty page at the end", async () => {
     // 1,050 runs, newest first and 30 seconds apart: 1,000 passed, then 50 failed.
     const runs = Array.from({ length: 1050 }, (_, index) =>
