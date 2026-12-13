@@ -22,6 +22,11 @@ export const titleDraftKey = (org: string, board: string, column: string) =>
 export const columnDraftKey = (org: string, column: string) =>
   `tabulo.board.draft.${org.toLowerCase()}.${column}`
 
-/** By the repository's id as well, so an issue of another repository that took the name starts empty. */
+/**
+ * The draft of a comment on an issue, by its repository's id as well, so an issue of another
+ * repository that took the name starts empty. Drafts kept by card key alone, under
+ * `tabulo.board.comment.`, could be of an organization whose name looks like an id and a dot, so
+ * these keep a prefix of their own.
+ */
 export const commentDraftKey = (repoId: number, cardKey: string) =>
-  `tabulo.board.comment.${repoId}.${cardKey.toLowerCase()}`
+  `tabulo.board.comment-v2.${repoId}.${cardKey.toLowerCase()}`
