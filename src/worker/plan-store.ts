@@ -211,7 +211,7 @@ export type RankedIssue = { readonly issue: PlanIssue; readonly rank: string }
  */
 export type RankSeek = { readonly above: RankedIssue } | { readonly below: RankedIssue } | "last"
 
-// The single copy of the plan SQL, by the name of its file in docs/planning/sql/statements/.
+// The single copy of the plan SQL, by the name of its file in sql/plans/statements/.
 // test/plan-sql.test.ts holds each one to its file, and test/plan-queries.test.ts to its query plan.
 export const PLAN_SQL = {
   "read-plans": `SELECT repo_id, number, rank, points, sprint_id, epic_id,

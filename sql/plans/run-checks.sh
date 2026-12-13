@@ -7,10 +7,10 @@
 # which reads every row of each, or reads issue_plans through an index that does not hold every
 # column it wants, which looks up each entry's row as well. Otherwise it exits 0.
 # Usage: ./run-checks.sh > checks.out. REPO is the Tabulo checkout whose migrations it loads; it
-# defaults to the checkout that holds this folder (docs/planning/sql).
+# defaults to the checkout that holds this folder (sql/plans).
 set -u
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
-REPO=$(cd "${REPO:-$here/../../..}" && pwd) || exit 1
+REPO=$(cd "${REPO:-$here/../..}" && pwd) || exit 1
 cd "$here" || exit 1
 failed=0
 expected=$(grep -c '^INSERT INTO result' checks.sql)

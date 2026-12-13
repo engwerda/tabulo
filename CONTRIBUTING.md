@@ -13,6 +13,7 @@ the same license.
    npm run lint
    npm run typecheck
    npm test
+   npm run check:sql
    npm run build
    ```
 

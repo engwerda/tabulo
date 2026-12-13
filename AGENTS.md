@@ -12,6 +12,7 @@ user. [docs/spec.md](docs/spec.md) is the contract.
 | Apply formatting | `npm run format` |
 | Type check (regenerates `worker-configuration.d.ts` first) | `npm run typecheck` |
 | Tests (vitest in workerd, real D1 with migrations) | `npm test` |
+| Plan SQL checks (sqlite3) | `npm run check:sql` |
 | Production build | `npm run build` |
 | Local D1 migrations | `npm run db:migrate:local` |
 | Read-only check against a real Forgejo | `FORGEJO_URL=… FORGEJO_TOKEN=… npm run check:forgejo` |
@@ -65,19 +66,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   deletes a plan row, so no count restarts. It also adds `issue_plans.revision`: every statement
   that writes a plan adds one, `epic-rename.sql` to each plan of a renamed epic, a new plan starts
   at 1, and an issue without one is at 0; `checks.sql` fails a statement that does not
-  (`revision_faults`). `docs/planning/sql/schema.sql` is the schema after both migrations. Each
-  invariant is a constraint or one conditional statement; `docs/planning/sql/checks.sql` exercises
+  (`revision_faults`). `sql/plans/schema.sql` is the schema after both migrations. Each
+  invariant is a constraint or one conditional statement; `sql/plans/checks.sql` exercises
   them, and `test/plan-schema.test.ts` proves the constraints on D1. The fake Forgejo keeps a
   repository's id across `renameRepo` and `transferRepo`, and serves
   `GET /api/v1/repositories/{id}`.
 - `PlanStore` in `src/worker/plan-store.ts` owns the plan tables; nothing else writes them. Its
   `PLAN_SQL` is the single copy of their SQL in code, keyed by the statement's file in
-  `docs/planning/sql/statements/`. A plan and its epic's title come from one statement.
+  `sql/plans/statements/`. A plan and its epic's title come from one statement.
   `test/plan-sql.test.ts` fails when a constant differs from its file outside comments, and
   `test/plan-queries.test.ts` fails when D1 runs one by reading all of a stored table or index, or
   every plan of an organization, except the foreign key check of `issue_plans` when a statement adds
   or deletes a sprint or an epic (`WRITES_A_PARENT`). Change a statement's file and its constant
-  together, and run `docs/planning/sql/run-checks.sh`.
+  together, and run `npm run check:sql`.
 - Plan reads and writes live in `src/worker/plan.ts`. Every Forgejo read comes before the one D1
   write.
   - `readPlanIssue` alone reads the issue a plan write names: as the user, by its
