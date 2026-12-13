@@ -65,6 +65,22 @@ export const closeMove = (state: unknown, search: string): "back" | "replace" =>
     : "replace"
 
 /**
+ * The repository whose issue the preview of `ref` shows: the one its history entry names
+ * (`previewedRepoId`), else, once the preview showed an issue of `ref`, that issue's
+ * (`holdPreview`), so a refresh that lists another repository's issue under the name, as after
+ * another repository took it, keeps showing the first, as an address a row opened does.
+ */
+export const previewRepoId = (
+  entry: number | undefined,
+  held: { readonly issue: PanelIssue } | null,
+  ref: string | null,
+) =>
+  entry ??
+  (held !== null && ref !== null && issueRef(held.issue).toLowerCase() === ref.toLowerCase()
+    ? held.issue.repoId
+    : undefined)
+
+/**
  * What the preview of `ref` shows, and what to hold for the next render. A preview keeps what it
  * showed when a refetch no longer lists the issue, such as after Mark read, until it closes; once
  * no preview is open the hold goes, so Forward finds nothing stale.

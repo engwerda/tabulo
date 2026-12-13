@@ -9,6 +9,7 @@ import {
   type PreviewRow,
   previewedRepoId,
   previewKeyAction,
+  previewRepoId,
   reopenedEntry,
   withPreviewParam,
 } from "../src/client/issue/preview.ts"
@@ -106,6 +107,34 @@ describe("holdPreview", () => {
 
     expect(closed).toEqual({ shown: undefined, held: null })
     expect(holdPreview(closed.held, undefined, "acme/api#12").shown).toBeUndefined()
+  })
+})
+
+describe("previewRepoId", () => {
+  const first = { issue: { ...preview("acme/web", 9).issue, repoId: 1 } }
+  const replacement = { issue: { ...preview("acme/web", 9, "Replacement").issue, repoId: 2 } }
+  /** What a page that lists `listed` finds for `ref` of `repoId` (`PreviewSource.find`). */
+  const find = (listed: ReadonlyArray<typeof first>) => (ref: string, repoId: number | undefined) =>
+    listed.find(
+      ({ issue }) =>
+        issueRef(issue).toLowerCase() === ref.toLowerCase() &&
+        (repoId === undefined || issue.repoId === repoId),
+    )
+
+  it("keeps the repository of the issue a shared link first showed when a refresh lists another's under the name", () => {
+    const ref = "acme/web#9"
+    const opened = holdPreview(null, find([first])(ref, previewRepoId(undefined, null, ref)), ref)
+    expect(opened.shown).toBe(first)
+
+    const refreshed = find([replacement])(ref, previewRepoId(undefined, opened.held, ref))
+    expect(holdPreview(opened.held, refreshed, ref).shown).toBe(first)
+  })
+
+  it("takes the history entry's repository first, and no held issue of another reference", () => {
+    expect(previewRepoId(2, first, "acme/web#9")).toBe(2)
+    expect(previewRepoId(undefined, first, "ACME/Web#9")).toBe(1)
+    expect(previewRepoId(undefined, first, "acme/web#10")).toBeUndefined()
+    expect(previewRepoId(undefined, first, null)).toBeUndefined()
   })
 })
 

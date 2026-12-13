@@ -17,6 +17,7 @@ import {
   type PreviewRow,
   previewedRepoId,
   previewKeyAction,
+  previewRepoId,
   reopenedEntry,
   rowPreviews,
   withPreviewParam,
@@ -156,11 +157,8 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
     setParams((current) => withPreviewParam(current, value), options)
 
   const held = useRef<P | null>(null)
-  const hold = holdPreview(
-    held.current,
-    ref === null ? undefined : find(ref, previewedRepoId(window.history.state)),
-    ref,
-  )
+  const repoId = previewRepoId(previewedRepoId(window.history.state), held.current, ref)
+  const hold = holdPreview(held.current, ref === null ? undefined : find(ref, repoId), ref)
   held.current = hold.held
   const shown = hold.shown
 

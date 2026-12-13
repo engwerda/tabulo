@@ -145,9 +145,11 @@ closes it and a reload keeps it. The sections are read apart, so after another r
 repository's name they may list issues of both under one name. The history entry a click adds keeps
 the Forgejo id of the row's repository, so the preview shows that row's issue, and offers Mark read
 only for a notification of that repository. An address opened without that entry, in a new tab or
-from a link, previews the first issue the sections list under the name. An address that the dashboard does not list once a read since
-the page opened has succeeded closes with a notice, unless a section failed to load. A preview
-keeps showing its issue when a refresh no longer lists it, until it closes.
+from a link, previews the first issue the sections list under the name, and keeps that issue's
+repository while it stays open. An address that the dashboard does not list once a read since the
+page opened has succeeded closes with a notice, unless a section failed to load. A preview keeps
+showing its issue when a refresh no longer lists it, or lists another repository's issue under its
+name, until it closes.
 
 The preview reads the description, comments, and referencing pull requests through
 `GET /api/board/issue` and `GET /api/board/issue-pulls`, with `org` set to the repository's
