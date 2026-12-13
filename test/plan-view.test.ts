@@ -954,6 +954,61 @@ describe("a drop beside an issue that no read lists any more", () => {
     }
   })
 
+  it("shows a drop beside an issue as the member's saved close of its sprint answered it", () => {
+    // The member closed Sprint 7 into Sprint 8 and dropped api#3 between web#9 and api#1 there
+    // while the close was on its way. The close is saved and answered both rolled over; no read
+    // lists web#9, which the drop kept in Sprint 7.
+    const next: Sprint = { ...SPRINT, id: 8, name: "Sprint 8", startsOn: "2026-11-16" }
+    const rolled = (rank: string) => planned(rank, { sprint: 8, listChanges: 2, revision: 2 })
+    const base = planOf([item(1, rolled("a2")), item(3, planned("a4"))])
+    const read = { data: { ...base, sprints: [next] }, readAt: 3 }
+    const keptWeb = web(planned("a1", { sprint: 7 }))
+    const drop = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(3, planned("a4")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#3",
+          toSprint: 8,
+          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+        },
+      },
+      { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: keptWeb, readAt: 2 }]]) },
+    )
+    const close: SprintClose = {
+      _tag: "SprintClose",
+      org: "acme",
+      board: "default",
+      sprint: 7,
+      version: 1,
+      rollover: 8,
+    }
+    const closed = {
+      sprint: { ...SPRINT, state: "closed" as const, version: 2 },
+      rolledOver: 2,
+      kept: 0,
+      moved: [
+        { key: "acme/web#9", repoId: keptWeb.repoId, number: 9, plan: rolled("a1") },
+        { key: "acme/api#1", repoId: testRepoId("api"), number: 1, plan: rolled("a2") },
+      ],
+    }
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map([["default", read]]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      { ...NO_WRITES, pending: [drop], endings: new Map([[close, closed]]) },
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/api#3", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
+  })
+
   it("resolves a board move beside the card as the move kept it", () => {
     const card = (number: number, rank: string, column: string): BoardCard => ({
       ...item(number, planned(rank)),

@@ -49,6 +49,7 @@ import {
   type FieldWrite,
   isFieldWrite,
   type MoveWrite,
+  movedBy,
   type OrgQueue,
   type OrgWrite,
   type PlacedBy,
@@ -169,12 +170,16 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
  * without their repository replaced the newest one that did: each as the newest read had it when
  * the member made the drop, with the server's answers to the writes the drop rests on that were
  * saved since, which that read lost too, and to every other saved write of the issue whose plan is
- * later than the copy's (`answeredLater`). The server reads a neighbour itself, wherever its
+ * later than the copy's (`answeredLater`), a saved deletion or close of a sprint among them
+ * (`movedBy`). The server reads a neighbour itself, wherever its
  * repository is, so the drop still finds its place beside them. They show on no board or plan, and
  * each write's copies place that write alone: a copy from a read older than another write's own
  * knowledge of the issue never moves that write.
  */
-const keptNeighbours = ({ pending, answers }: OrgQueue, newest: ReadonlyMap<string, SeenCard>) => {
+const keptNeighbours = (
+  { pending, answers, endings }: OrgQueue,
+  newest: ReadonlyMap<string, SeenCard>,
+) => {
   const keptBy = new Map<OrgWrite, Map<string, KeptCard>>()
   for (const by of pending) {
     if (by._tag !== "Move" && by._tag !== "Place") continue
@@ -202,6 +207,15 @@ const keptNeighbours = ({ pending, answers }: OrgQueue, newest: ReadonlyMap<stri
       if (known === undefined || !answeredLater(write, answer, known.data)) continue
       const data = "card" in answer ? answer.card : { ...known.data, plan: answer.plan }
       kept.set(key, { ...known, data })
+    }
+    for (const ended of endings.values()) {
+      if (ended instanceof Error) continue
+      for (const moved of movedBy(ended)) {
+        const known = kept.get(moved.key)
+        if (known === undefined || !sameIssue(moved, known.data)) continue
+        if (!laterPlan(moved.plan, known.data.plan)) continue
+        kept.set(moved.key, { ...known, data: { ...known.data, plan: moved.plan } })
+      }
     }
     if (kept.size > 0) keptBy.set(by, kept)
   }
@@ -872,7 +886,7 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   const moves = new Map<string, InList>()
   projecting.ending.set(write, moves)
   /** Where the write moves an issue of the sprint, open or closed as `issue`. */
-  const movedTo = (issue: BoardCard | undefined) =>
+  const movedTo = (issue: Pick<ShownCard, "state"> | undefined) =>
     rollover !== null && issue?.state !== "closed" ? rollover : null
   // A write's own copy is newer than any read and than the card the pages show, since a move of the
   // issue drops it (`placeCard`), so it moves by its own state alone.
