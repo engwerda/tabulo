@@ -1026,6 +1026,7 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
     : { writes: [], changing: [] }
   return {
     writes: [...ended.writes, ...queue.pending],
+    unconfirmed: ended.writes.length,
     placedBy: views.placedBy,
     read: newestCards(reads),
     settings: new Map(

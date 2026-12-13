@@ -3318,6 +3318,32 @@ describe("two reads of one view on their way together", () => {
     })
   }
 
+  it("tells no failure of a placement that ended before the member placed the issue again, though a drag held the plan from the read after it", async () => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.landAll()
+    const key = "acme/api#1"
+    client.place("default", { key, toSprint: a.id, target: BOTTOM })
+    // A drag holds the plan from the read after the placement, whose answer a gateway loses.
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    end()
+    client.place("default", { key, toSprint: b.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+    // Before the plan's read lands, the member puts the issue back, which a gateway refuses.
+    const back = client.place("default", { key, toSprint: null, target: BOTTOM }) as PlaceWrite
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+
+    expect(client.notice(back)).toMatchObject({ detail: "Gateway refused the request." })
+    await client.landAll()
+    client.close(plan)
+  })
+
   it("sends a drop of a drag from the lists a sprint deletion whose answer was lost may have left the issue in, though the drag held the plan from its read", async () => {
     const { post, cookies, forgejo } = await session()
     const a = await addSprint(post, { name: "Sprint A" })
