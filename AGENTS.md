@@ -241,8 +241,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`refusal`), and the estimates and epic choices of an issue with a plan as the writes before
     them leave it, by its identity where nothing shows it, which each placement, move, and estimate
     or epic choice of a value it will send gives, shown or not (`planned`, `plannedBy`, by the issue
-    `writtenIssue` finds, as `sameWritten` does), or as the server answered it this
-    session (`OrgReads.known`), or that clear their field (`fieldMovesNone`).
+    `writtenIssue` finds in the newest reads, `Projecting.read`, as `sameWritten` does, never in a
+    drop's kept neighbours, which `identities` holds only to tell whose plan `plans` has), or as the
+    server answered it this session (`OrgReads.known`), or that clear their field
+    (`fieldMovesNone`).
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

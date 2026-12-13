@@ -1646,6 +1646,69 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
+  it("is sent beside an issue at an end once an estimate failed of a New issue a move before it gave a plan, though a drop kept another repository's issue under its name", async () => {
+    const { client, forgejo, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 1, inProgress.name)]),
+      repo("next", NEXT, [issue("next", 1)]),
+    ])
+    await order([...backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`), "acme/next#1"])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the board, the New web#1, in progress, goes to the bottom of Review, which gives
+    // it its first plan, and then gets an estimate on the Plan page.
+    client.move("default", { key: "acme/web#1", toColumn: REVIEW, target: BOTTOM_END })
+    expect(client.estimate("default", "acme/web#1", 3)).toMatchObject({ fromNew: false })
+    // Someone renames web to legacy and next takes its name, and the page reads again; on the Plan
+    // page, api#4 goes directly above the planned web#1, next#1 before.
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.place("default", {
+      key: "acme/api#4",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#5", beforeKey: "acme/web#1" },
+    })
+    // Then both get their names back, web fails to list, and the page reads again: no read lists
+    // web#1, though the placement keeps next#1 under its name.
+    forgejo.renameRepo("acme", "web", "next")
+    forgejo.renameRepo("acme", "legacy", "web")
+    forgejo.repo("acme", "web").failIssueListing = true
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // On the board, api#3 goes to the bottom of Todo, and then api#6 directly above it.
+    client.move("default", { key: "acme/api#3", toColumn: "todo", target: BOTTOM_END })
+    client.drop("default", {
+      key: "acme/api#6",
+      toColumn: "todo",
+      afterKey: "acme/next#1",
+      beforeKey: "acme/api#3",
+    })
+    const seen = ["api#1", "api#2", "api#5", "api#4", "next#1", "api#6", "api#3"]
+    expect(column(client.views().boards.get("default"))).toEqual(seen)
+    forgejo.repo("acme", "web").failIssueListing = false
+
+    // The move gives web#1 its plan, so the estimate, which fails, would have moved no issue and
+    // decided no end of a list.
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent.map(({ path }) => path)).toEqual([
+      "/api/board/move",
+      "/api/plan/place",
+      "/api/board/move",
+      "/api/board/move",
+    ])
+    expect(column(await client.fetchBoard("default"))).toEqual(seen)
+  })
+
   it("is not sent beside an issue at an end once an estimate failed of a New issue whose placement before it was not sent", async () => {
     const { client, order } = await session([
       repo(

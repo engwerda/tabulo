@@ -661,7 +661,13 @@ type Projecting = {
    * the sprint so far.
    */
   readonly ending: Map<SprintEnd, ReadonlyMap<string, InList>>
-  /** Each issue the reads and the writes' kept neighbours have, by key, as the newest read has it. */
+  /** Each issue as the newest read that lists it has it, by key (`newestCards`, `Ahead.read`). */
+  readonly read: ReadonlyMap<string, SeenCard>
+  /**
+   * The issue whose plan `plans` starts with under each key, by key: as the newest read has it, or
+   * else as the newest of the writes' kept neighbours does. It tells whose plan that is, never which
+   * issue a write names (`read`, `writtenIssue`).
+   */
   readonly identities: ReadonlyMap<string, BoardCard>
   /**
    * Each issue that has a plan by its identity (`identityOf`), whether or not any board, plan, or
@@ -954,14 +960,14 @@ export const fieldMovesNone = (write: FieldWrite, planned: boolean) =>
 /**
  * The issue `write` gives a plan once the server saves it with its place, by its identity
  * (`identityOf`), whether or not any board or plan shows it: the issue it writes (`writtenIssue`,
- * a move's as the reads and kept neighbours have its card's name), which a placement and a move,
- * which the server ranks in its column, give one, and so does an estimate or epic choice of a
- * value. None for a clear, which gives no issue a plan, or a new issue on its way, which has no
- * identity until the server answers it with its plan (`OrgReads.known`).
+ * by the newest reads, as `sameWritten` finds it), which a placement and a move, which the server
+ * ranks in its column, give one, and so does an estimate or epic choice of a value. None for a
+ * clear, which gives no issue a plan, or a new issue on its way, which has no identity until the
+ * server answers it with its plan (`OrgReads.known`).
  */
-const plannedBy = ({ identities }: Projecting, write: OrgWrite) => {
+const plannedBy = ({ read }: Projecting, write: OrgWrite) => {
   if (isFieldWrite(write) && fieldValue(write) === null) return undefined
-  const issue = writtenIssue(write, (key) => identities.get(key))
+  const issue = writtenIssue(write, read)
   return issue === undefined ? undefined : identityOf(issue)
 }
 
@@ -1302,6 +1308,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     movesNone: new Set(),
     showing,
     ending,
+    read: newest,
     identities: new Map([...keptRead, ...newest].map(([key, { data }]) => [key, data] as const)),
     planned: new Set(reads.known.keys()),
     endsAs: (earlier, issue) => {

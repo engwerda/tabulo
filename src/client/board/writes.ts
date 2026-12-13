@@ -220,30 +220,30 @@ const toEnd = (write: OrgWrite) =>
 /**
  * The issue `write` writes by its identity, where it has one: a placement's, estimate's, or epic
  * choice's, which name it so, and a move's, which names its card by name, so the server moves the
- * issue of that name when the move comes: the issue `named` has under the card's key, or else, as
- * once the reads list its repository under a new name, the card the member moved
- * (`MoveWrite.repoId`). A new issue on its way has none.
+ * issue of that name when the move comes: the issue `read`, the newest read of each issue by key
+ * (`newestCards`), has under the card's key, or else, as once the reads list its repository under a
+ * new name or not at all, the card the member moved (`MoveWrite.repoId`). A copy a drop kept of its
+ * neighbour never says, since another repository may have had the name when the drop kept it. A new
+ * issue on its way has none.
  */
 export const writtenIssue = (
   write: OrgWrite,
-  named: (key: string) => IssueIdentity | undefined,
+  read: ReadonlyMap<string, SeenCard>,
 ): IssueIdentity | undefined =>
   write._tag === "Place"
     ? write.shown
     : write._tag === "Move"
-      ? (named(write.cardMove.key) ?? write)
+      ? (read.get(write.cardMove.key)?.data ?? write)
       : write._tag === "Create"
         ? undefined
         : write
 
 /**
- * Whether `a` and `b` write the same issue: by its identity where both have one (`writtenIssue`,
- * by `read`, the newest read of each issue), whatever name its repository had for each, and by the
- * key each shows it under otherwise.
+ * Whether `a` and `b` write the same issue: by its identity where both have one (`writtenIssue`),
+ * whatever name its repository had for each, and by the key each shows it under otherwise.
  */
 const sameWritten = (a: OrgWrite, b: OrgWrite, read: ReadonlyMap<string, SeenCard>) => {
-  const named = (key: string) => read.get(key)?.data
-  const [issueA, issueB] = [writtenIssue(a, named), writtenIssue(b, named)]
+  const [issueA, issueB] = [writtenIssue(a, read), writtenIssue(b, read)]
   return issueA !== undefined && issueB !== undefined
     ? sameIssue(issueA, issueB)
     : writtenKey(a) === writtenKey(b)

@@ -335,7 +335,11 @@ the board.
     plan this session has one, though no read lists it now, since no plan is ever deleted, and so
     does one that an earlier write of it on its way gives a plan, though no page shows the issue: a
     placement, a move, or an estimate or epic that sets a value, unless that write will not be
-    sent. Of the member's writes that ended, which the page keeps while a drag holds its view,
+    sent. A move gives its plan to the issue the newest read lists under its card's name, as the
+    server moves the issue of that name, or to the card the member moved when no read lists the
+    name, never to an issue a drop on its way was made beside under that name, which another
+    repository may have had then.
+    Of the member's writes that ended, which the page keeps while a drag holds its view,
     an estimate or epic moves no issue when it clears it or the server answered its issue with a plan this session,
     since the page cannot tell what the writes before it left. Each
     write to an end among those had its end found the same way, so the drop also rests on the writes
