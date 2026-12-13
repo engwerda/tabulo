@@ -11,7 +11,7 @@ import {
 import { fetchOrgs, fetchPlan, fetchSprints, RequestFailed } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import { refreshPlanPage, storeComment } from "../board/board-sync.ts"
-import { boardWriteKey, isAnswered, type ShownCard } from "../board/board-view.ts"
+import { boardWriteKey, cardMountKey, isAnswered, type ShownCard } from "../board/board-view.ts"
 import {
   BoardNotFound,
   EmptyBoard,
@@ -249,22 +249,22 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     const shown = shownPlan()
     if (shown === undefined || !isAnswered(item)) return
     const { fresh } = planLists(shown)
-    const hadFocus = rowOf(item.key)?.contains(document.activeElement) === true
+    const hadFocus = rowOf(item)?.contains(document.activeElement) === true
     const freshIndex = fresh.findIndex((other) => other.key === item.key)
     if (!startPlace({ key: item.key, toSprint, target: { _tag: "End", end } }, item)) return
-    setLanded(item.key)
+    setLanded(cardMountKey(item))
     if (freshIndex !== -1) {
       // Before the row leaves New, so focus never drops to the page.
       if (!hadFocus) return
       const nextNew = fresh.filter((other) => other.key !== item.key)
       const nextFocus = nextNew[Math.min(freshIndex, nextNew.length - 1)]
-      if (nextFocus !== undefined) focusRow(nextFocus.key)
+      if (nextFocus !== undefined) focusRow(nextFocus)
       else document.getElementById(`plan-${planSectionId("fresh")}-heading`)?.focus()
       return
     }
     requestAnimationFrame(() => {
-      rowOf(item.key)?.scrollIntoView({ block: "nearest", behavior: "smooth" })
-      if (hadFocus) focusRow(item.key)
+      rowOf(item)?.scrollIntoView({ block: "nearest", behavior: "smooth" })
+      if (hadFocus) focusRow(item)
     })
   }
 

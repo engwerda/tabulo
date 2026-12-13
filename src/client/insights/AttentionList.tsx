@@ -188,7 +188,7 @@ export const AttentionList = ({
     <div className="flex flex-col">
       <ul className="-mx-2 flex flex-col">
         {(expanded ? items : items.slice(0, LIMIT)).map((item) => (
-          <li key={`${item.kind}-${item.url}`}>
+          <li key={`${item.kind}-${item.repoId}-${item.url}`}>
             <Row item={item} boardHref={boardHref} />
           </li>
         ))}

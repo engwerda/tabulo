@@ -251,7 +251,8 @@ export const DashboardView = () => {
         key={key}
         {...shared}
         section={data[key]}
-        itemKey={itemRef}
+        // Another repository's issue that takes the name mounts afresh.
+        itemKey={(item) => `${item.repoId}:${itemRef(item)}`}
         renderItem={(item) => {
           const home = homes?.(item)
           return (

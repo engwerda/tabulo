@@ -62,13 +62,15 @@ export type RowSprints = ReadonlyArray<RowSprint>
 const LIST_ATTRIBUTE = "data-plan-list"
 const ROW_LINK = "a[data-row-link]"
 
-/** The row of the issue `key`, as the page finds it to scroll to or focus. */
-export const rowOf = (key: string) =>
-  document.querySelector<HTMLElement>(`[data-plan-key="${CSS.escape(key)}"]`)
+/**
+ * The row of `issue`, as the page finds it to scroll to or focus: by `cardMountKey`, so never
+ * another repository's issue that took its key.
+ */
+export const rowOf = (issue: Pick<ShownCard, "key" | "repoId">) =>
+  document.querySelector<HTMLElement>(`[data-plan-mount="${CSS.escape(cardMountKey(issue))}"]`)
 
-const rowLink = (key: string) => rowOf(key)?.querySelector<HTMLElement>(ROW_LINK) ?? null
-
-export const focusRow = (key: string) => rowLink(key)?.focus({ preventScroll: true })
+export const focusRow = (issue: Pick<ShownCard, "key" | "repoId">) =>
+  rowOf(issue)?.querySelector<HTMLElement>(ROW_LINK)?.focus({ preventScroll: true })
 
 /**
  * An issue that a refresh moves to the other list remounts, closing its menu; keyboard focus on

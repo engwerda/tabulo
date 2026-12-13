@@ -90,7 +90,7 @@ type PlanSectionsProps = {
   readonly saving: ReadonlySet<string>
   /** The sprints with a write on its way, which take no other until it ends. */
   readonly sprintsSaving: ReadonlySet<number>
-  /** The issue a menu just moved, which shows where it went. */
+  /** The issue a menu just moved, by `cardMountKey`, which shows where it went. */
   readonly landed: string | null
   /** The issue whose preview is open. */
   readonly selectedKey: string | null
@@ -440,7 +440,7 @@ export const PlanSections = ({
     onPlace({ key, toSprint: listSprint(land.list), target: dropPlace(neighbours) }, issue)
     // A row dropped into a long list stays in sight.
     requestAnimationFrame(() =>
-      rowOf(key)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+      rowOf(issue)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
     )
   }
 
@@ -472,7 +472,7 @@ export const PlanSections = ({
         sprints={rowSprints}
         selected={selectedKey === item.key}
         saving={saving.has(cardMountKey(item))}
-        landed={landed === item.key}
+        landed={landed === cardMountKey(item)}
         tabbable={stop === item.key}
         actions={actions}
       />

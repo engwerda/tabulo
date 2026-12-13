@@ -439,7 +439,9 @@ export const EpicCard = ({
               <IssueRow
                 org={org}
                 // An unavailable issue names nothing, so its place among the issues keys it.
-                key={issue._tag === "Issue" ? issue.key : `unavailable-${index}`}
+                key={
+                  issue._tag === "Issue" ? `${issue.repoId}:${issue.key}` : `unavailable-${index}`
+                }
                 issue={issue}
                 columns={columns}
                 onPreview={onPreview}
