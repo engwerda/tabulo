@@ -376,8 +376,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`clearSentDraft`, `onDraftSent`).
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=` names
   on the dashboard, the Plan page, and the Epics page: the address, the history entry, which keeps
-  the repository id of the row that opened it (`previewedRepoId`), the preview it holds when a
-  refresh no longer lists the issue, the notice for an address the page does not list, `O` and
+  the repository id of the row that opened it (`previewedRepoId`), the preview it holds with the
+  address it was found for (`HeldPreview`, `previewNow`), which keeps the address on that issue's
+  repository id through renames and shows it when a refresh no longer lists the issue, the notice for an address the page does not list, `O` and
   `Escape`, and where focus returns, to a row of the issue's repository id and number, whatever
   name it lists the issue under (`rowPreviews`). Its pure
   rules, `focusAfterPreview` among them, are in `src/client/issue/preview.ts`. Rows open a preview through `previewLink`, inside elements

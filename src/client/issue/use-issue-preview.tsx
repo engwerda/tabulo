@@ -9,7 +9,7 @@ import type { PanelIssue } from "./panel-issue.ts"
 import {
   closeMove,
   focusAfterPreview,
-  holdPreview,
+  type HeldPreview,
   issueRef,
   type MissNotice,
   openedEntry,
@@ -18,7 +18,7 @@ import {
   type PreviewRow,
   previewedRepoId,
   previewKeyAction,
-  previewRepoId,
+  previewNow,
   reopenedEntry,
   rowPreviews,
   withPreviewParam,
@@ -160,9 +160,8 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   // The history entry names the repository of the row that opened the preview, which another row of
   // the same name changes without changing the address.
   const entry = useHistoryState<unknown>()
-  const held = useRef<P | null>(null)
-  const repoId = previewRepoId(previewedRepoId(entry), held.current, ref)
-  const hold = holdPreview(held.current, ref === null ? undefined : find(ref, repoId), ref, repoId)
+  const held = useRef<HeldPreview<P> | null>(null)
+  const hold = previewNow(previewedRepoId(entry), held.current, ref, find)
   held.current = hold.held
   const shown = hold.shown
 

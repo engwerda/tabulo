@@ -166,7 +166,10 @@ Opening a preview marks nothing read. When the notifications section lists an un
 notification about the issue, the preview offers **Mark read**, which marks it read in Forgejo
 and drops it from the dashboard. A preview a row opened keeps its issue by the row's repository id
 and number, so once a refresh lists the issue only under its repository's new name, the preview
-shows it and its notification under that name. While a preview is open, `O` opens the issue in Forgejo and
+shows it and its notification under that name. A preview keeps the issue it first found for the
+address it was opened with, whatever name later reads give it: a link opened before a rename stays
+on that issue when another repository takes the name, and a preview whose issue a refresh no
+longer lists keeps showing it. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.
 
 | Endpoint | Result |

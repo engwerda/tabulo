@@ -6,8 +6,10 @@ import {
   itemRef,
   notificationRef,
   notificationState,
+  type Preview,
   withoutNotification,
 } from "../src/client/dashboard-preview.ts"
+import { type HeldPreview, previewNow } from "../src/client/issue/preview.ts"
 import type { Dashboard, DashboardItem, NotificationItem, Section } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
 
@@ -223,6 +225,53 @@ describe("findPreview", () => {
     expect(
       findPreview(dashboard({ notifications: loaded([unread]) }), "acme/web#9", opened.repoId + 1),
     ).toBeUndefined()
+  })
+
+  describe("as the page shows it over successive reads", () => {
+    /** What the page shows of the preview of `ref` for each read, as `useIssuePreview` does. */
+    const shownOver = (ref: string, entry: number | undefined, reads: ReadonlyArray<Dashboard>) => {
+      let held: HeldPreview<Preview> | null = null
+      return reads.map((data) => {
+        const now = previewNow(entry, held, ref, (wanted, repoId) =>
+          findPreview(data, wanted, repoId),
+        )
+        held = now.held
+        return now.shown && [now.shown.issue.key, now.shown.issue.repoId]
+      })
+    }
+    const web = item("acme/web", 9)
+    const renamed = { ...item("acme/site", 9), repoId: web.repoId }
+    const replacement = { ...item("acme/web", 9, { title: "New" }), repoId: web.repoId + 1 }
+
+    it("keeps a shared link's issue once its repository is renamed and another takes the name", () => {
+      expect(
+        shownOver("acme/web#9", undefined, [
+          dashboard({ assigned: loaded([web]) }),
+          dashboard({ assigned: loaded([renamed]) }),
+          dashboard({ assigned: loaded([renamed, replacement]) }),
+          dashboard({ assigned: loaded([replacement]) }),
+        ]),
+      ).toEqual([
+        ["acme/web#9", web.repoId],
+        ["acme/site#9", web.repoId],
+        ["acme/site#9", web.repoId],
+        ["acme/site#9", web.repoId],
+      ])
+    })
+
+    it("keeps showing a row's issue under its new name once a read no longer lists it", () => {
+      expect(
+        shownOver("acme/web#9", web.repoId, [
+          dashboard({ assigned: loaded([web]) }),
+          dashboard({ assigned: loaded([renamed]) }),
+          dashboard({ assigned: loaded([]) }),
+        ]),
+      ).toEqual([
+        ["acme/web#9", web.repoId],
+        ["acme/site#9", web.repoId],
+        ["acme/site#9", web.repoId],
+      ])
+    })
   })
 
   it("attaches the unread notification about the same issue", () => {

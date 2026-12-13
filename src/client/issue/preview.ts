@@ -65,40 +65,61 @@ export const closeMove = (state: unknown, search: string): "back" | "replace" =>
     : "replace"
 
 /**
+ * What a preview showed, and the address's reference it showed it for: the issue's own reference
+ * may differ, once its repository was renamed since and the page found it under its new name.
+ */
+export type HeldPreview<P> = { readonly ref: string; readonly preview: P }
+
+/**
  * The repository whose issue the preview of `ref` shows: the one its history entry names
- * (`previewedRepoId`), else, once the preview showed an issue of `ref`, that issue's
+ * (`previewedRepoId`), else, once the preview showed an issue for `ref`, that issue's
  * (`holdPreview`), so a refresh that lists another repository's issue under the name, as after
  * another repository took it, keeps showing the first, as an address a row opened does.
  */
 export const previewRepoId = (
   entry: number | undefined,
-  held: { readonly issue: PanelIssue } | null,
+  held: HeldPreview<{ readonly issue: PanelIssue }> | null,
   ref: string | null,
 ) =>
   entry ??
-  (held !== null && ref !== null && issueRef(held.issue).toLowerCase() === ref.toLowerCase()
-    ? held.issue.repoId
+  (held !== null && ref !== null && held.ref.toLowerCase() === ref.toLowerCase()
+    ? held.preview.issue.repoId
     : undefined)
 
 /**
  * What the preview of `ref` shows, and what to hold for the next render. A preview keeps what it
- * showed when a refetch no longer lists the issue, such as after Mark read, until it closes, while
- * it is of the repository `repoId` the preview names (`previewRepoId`); once no preview is open the
- * hold goes, so Forward finds nothing stale.
+ * showed for `ref` when a refetch no longer lists the issue, such as after Mark read, until it
+ * closes, while it is of the repository `repoId` the preview names (`previewRepoId`); once no
+ * preview is open the hold goes, so Forward finds nothing stale.
  */
 export const holdPreview = <P extends { readonly issue: PanelIssue }>(
-  held: P | null,
+  held: HeldPreview<P> | null,
   found: P | undefined,
   ref: string | null,
   repoId: number | undefined,
-): { readonly shown: P | undefined; readonly held: P | null } => {
+): { readonly shown: P | undefined; readonly held: HeldPreview<P> | null } => {
   if (ref === null) return { shown: undefined, held: null }
-  if (found !== undefined) return { shown: found, held: found }
+  if (found !== undefined) return { shown: found, held: { ref, preview: found } }
   const same =
     held !== null &&
-    issueRef(held.issue).toLowerCase() === ref.toLowerCase() &&
-    (repoId === undefined || held.issue.repoId === repoId)
-  return { shown: same ? held : undefined, held }
+    held.ref.toLowerCase() === ref.toLowerCase() &&
+    (repoId === undefined || held.preview.issue.repoId === repoId)
+  return { shown: same ? held.preview : undefined, held }
+}
+
+/**
+ * What the preview of `ref` shows now, and what to hold for the next render: what `find` finds of
+ * the repository the preview names (`previewRepoId`), or what it held (`holdPreview`). `entry` is
+ * the repository its history entry names.
+ */
+export const previewNow = <P extends { readonly issue: PanelIssue }>(
+  entry: number | undefined,
+  held: HeldPreview<P> | null,
+  ref: string | null,
+  find: (ref: string, repoId: number | undefined) => P | undefined,
+) => {
+  const repoId = previewRepoId(entry, held, ref)
+  return holdPreview(held, ref === null ? undefined : find(ref, repoId), ref, repoId)
 }
 
 /** The notice that closes a preview the page does not list. */
