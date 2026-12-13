@@ -1065,11 +1065,10 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
 /**
  * `view`, a plan as it shows, with each sprint's `unlisted` as the server will count it, which
  * counts every issue of the sprint that is no item. Where the board's newest settings, as a save on
- * its way or newer settings have them, read other repositories than its own `read`, or the view
- * lists an issue of a repository whose issues the read did not list (`nameReplaced`): the read
- * counted the issues of a repository the board reads anew without naming them, so the page cannot
- * tell which of them it lists now, and a sprint it counted any issue of leaves `unlisted` until a
- * read under these settings counts them, while one it counted none of still has none. Each issue
+ * its way or newer settings have them, read other repositories than its own `read`, or the page
+ * names an issue the read may have counted without naming it (`countedUnnamed`): the page cannot
+ * tell which of those issues it names now, and a sprint the read counted any issue of leaves
+ * `unlisted` until a read counts them again, while one it counted none of still has none. Each issue
  * the read lists that the view lists under no name counts in its sprint (`withLeftCounted`), as its
  * own plan has it (`planOf`), when the board no longer reads its repository, or when it is under
  * another key than the read's or none (`renamed`): a newer read lists it under its repository's new
@@ -1087,7 +1086,7 @@ const withUnlistedOff = (
   const enters =
     (!settled &&
       view.board.repos.some((repo) => readsRepo(view, repo) && !readsRepo(read, repo))) ||
-    nameReplaced(view, read)
+    countedUnnamed(view, read)
   const counted = enters
     ? {
         ...view,
@@ -1103,18 +1102,20 @@ const withUnlistedOff = (
 }
 
 /**
- * Whether `view` lists an issue with a plan of a repository whose issues `read` did not list
- * (`Plan.readRepos`), as once that repository took a name the read reads, or an answer stored on
- * the read put its issue there: the read counted that issue in its sprint without naming it. An
- * issue without a plan never had one, so the read counted it in no sprint.
+ * Whether the page names an issue with a plan of a repository whose issues `read` did not list
+ * (`Plan.readRepos`): one `view` lists, as once that repository took a name the read reads, one the
+ * read lists, which an answer stored on it put there, or one an answer took off it since
+ * (`CachedPlan.takenOff`). The read counted every sprint issue of such a repository without naming
+ * it, in the sprint it was in then, which the page cannot tell, so it cannot tell whether that
+ * count holds the issue, whatever happened since. An issue without a plan never had one, so the read
+ * counted it in no sprint.
  */
-const nameReplaced = (view: ShownPlan, read: CachedPlan) =>
-  view.items.some(
-    (item) =>
-      isAnswered(item) &&
-      item.plan !== null &&
-      !read.readRepos.some((each) => each.repoId === item.repoId),
+const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
+  const listed = new Set(read.readRepos.map(({ repoId }) => repoId))
+  return [...view.items, ...read.items, ...(read.takenOff ?? [])].some(
+    (item) => isAnswered(item) && item.plan !== null && !listed.has(item.repoId),
   )
+}
 
 /**
  * Every cached board and plan of the organization as it shows: `reads` with `queue`'s writes on

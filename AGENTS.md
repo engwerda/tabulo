@@ -262,9 +262,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     under no key (`renamedIn`, `newestPlans`, `withUnlistedOff`, `withLeftCounted`), and each
     issue a stored answer took off a plan (`CachedPlan.takenOff`) the same way. A plan read answers
     the repositories whose issues it listed, by name and id (`Plan.readRepos`, from `loadPlan`'s
-    loaded reads, never a failed one's), so `nameReplaced` drops the nonzero counts, as a save that adds a
-    repository does, once the view lists a planned issue of any other repository, which the read
-    counted unnamed, as once that repository took a name the board reads. The server
+    loaded reads, never a failed one's), so `countedUnnamed` drops the nonzero counts, as a save
+    that adds a repository does, while the page names a planned issue of any other repository,
+    which the read may have counted unnamed: one the view lists, as once that repository took a
+    name the board reads, one an answer stored on the read, or one in its `takenOff`. The rule reads
+    only the view and the read, so no later step clears it before a new read. The server
     answers every card with its `repoId`; only a new issue on its way, which the client shows before
     the answer, has none (`NewIssueCard`, `ShownCard`, `isAnswered` in `board-view.ts`).
   - Writes, in the order made: `withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`,

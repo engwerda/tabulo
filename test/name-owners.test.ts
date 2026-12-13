@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
+import { storeBoardCard } from "../src/client/board/board-sync.ts"
 import { ownerIds } from "../src/client/board/projection.ts"
 import { nameTaken } from "../src/client/issue/preview.ts"
 import { planLists, sprintIssues } from "../src/client/plan/plan-view.ts"
@@ -178,6 +179,56 @@ describe("a plan whose sprint issue's repository gave its name to another", () =
     expect(items?.map((item) => [item.key, item.repoId])).toEqual([["acme/api#8", SERVICE]])
     // api's #7 stays in the sprint under legacy, a name the board does not read.
     expect(counted(planned.id)).toBe(1)
+    await client.readPlan("default")
+    expect(counted(planned.id)).toBe(1)
+  })
+})
+
+describe("a plan that counted a repository's sprint issue without naming it", () => {
+  it("cannot count the sprint while an answer took that issue off it under another name", async () => {
+    let renaming = false
+    const setting = await setUp({
+      apiIssues: [boardIssue("api", 1)],
+      serviceIssues: [boardIssue("service", 5)],
+      intercept: (forgejo, method, path) => {
+        if (renaming && `${method} ${path}` === "PATCH /api/v1/repos/acme/api/issues/5") {
+          renaming = false
+          forgejo.renameRepo("acme", "api", "web")
+        }
+      },
+    })
+    const { forgejo, cookie, client, defaultRepos, board, sprint, place, assign, counted } = setting
+    await defaultRepos(cookie, ["api", "service"])
+    const other = await board("Other", ["api"])
+    const planned = await sprint("Sprint 1")
+    await place("service", SERVICE, 5, planned.id)
+    // The default board stops reading service, whose issue stays in the sprint.
+    await defaultRepos(cookie, ["api"])
+    const read = await client.readPlan("default")
+    expect(read.unlisted[planned.id]).toBe(1)
+    expect(counted(planned.id)).toBe(1)
+    // api takes another name and service takes api's, which Other reads.
+    forgejo.renameRepo("acme", "api", "core")
+    forgejo.renameRepo("acme", "service", "api")
+    await client.readBoard(other)
+    // An edit's answer goes on the default plan's read, which reads api by name.
+    storeBoardCard(client.queryClient, "acme", await assign("api", SERVICE, 5, true))
+    expect(issuesNumbered(5, client.views().plans.get("default")?.items)).toEqual([
+      ["acme/api#5", SERVICE],
+    ])
+    expect(counted(planned.id)).toBeNull()
+    // service takes the name web as the next edit writes, and its answer takes the issue off the
+    // default plan's read, which no read since has replaced.
+    renaming = true
+    const card = await assign("api", SERVICE, 5, false)
+    expect(renaming).toBe(false)
+    expect(card).toMatchObject({ key: "acme/web#5", repoId: SERVICE })
+
+    storeBoardCard(client.queryClient, "acme", card)
+
+    expect(issuesNumbered(5, client.views().plans.get("default")?.items)).toEqual([])
+    // The read counted the issue among those it leaves out, without naming it.
+    expect(counted(planned.id)).toBeNull()
     await client.readPlan("default")
     expect(counted(planned.id)).toBe(1)
   })
