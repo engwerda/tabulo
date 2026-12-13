@@ -48,9 +48,15 @@ export const importResultText = (result: ImportEpicsResult) => {
   return { title: `Added ${listed(added)}.`, detail: skipped }
 }
 
+/** What the import does with titles, whatever the dry run found: it reads them again. */
+const COPIES =
+  "The import reads these repositories again when it runs and copies the title of each epic it finds then, those of private repositories included, where everyone who can see the organization can read them."
+
 /**
  * What the dry run says above its list of titles, and the import it offers. It offers the import
  * with no new titles too, since the import also adds children to the epics it imported before.
+ * Every dry run says that the import copies the titles it finds when it runs, private ones
+ * included, since a title may be labeled or renamed after the check.
  */
 export const previewText = (preview: ImportEpicsPreview) => {
   const epics = preview.preview.length
@@ -60,13 +66,13 @@ export const previewText = (preview: ImportEpicsPreview) => {
     about:
       epics === 0
         ? "Tabulo found no epic in these repositories that it has not imported. Importing again adds back children removed from imported epics, and adds children listed since."
-        : "The import reads these repositories again when it runs, and adds the epics and children it finds then.",
-    privateNote:
+        : "The import adds these epics, with their children.",
+    privacyNote:
       privateTitles === 0
-        ? ""
+        ? COPIES
         : privateTitles === 1
-          ? "The title marked private comes from a private repository. Once imported, it is readable to everyone who can see the organization."
-          : `The ${privateTitles} titles marked private come from private repositories. Once imported, they are readable to everyone who can see the organization.`,
+          ? `The title marked private comes from a private repository. ${COPIES}`
+          : `The ${privateTitles} titles marked private come from private repositories. ${COPIES}`,
     unreadNote:
       preview.unread === 0
         ? ""

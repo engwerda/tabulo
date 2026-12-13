@@ -526,6 +526,9 @@ describe("epic record writes", () => {
 })
 
 describe("import from labels", () => {
+  const COPIES =
+    "The import reads these repositories again when it runs and copies the title of each epic it finds then, those of private repositories included, where everyone who can see the organization can read them."
+
   it("lists what the dry run would import, marks private titles, and says what it skips unread", () => {
     expect(
       previewText({
@@ -537,8 +540,7 @@ describe("import from labels", () => {
       }),
     ).toMatchObject({
       title: "2 epics to import",
-      privateNote:
-        "The title marked private comes from a private repository. Once imported, it is readable to everyone who can see the organization.",
+      privacyNote: `The title marked private comes from a private repository. ${COPIES}`,
       unreadNote:
         "Tabulo has no Forgejo requests left to look up 3 children, so the import skips them unread. Import fewer repositories at a time to read them.",
     })
@@ -552,8 +554,7 @@ describe("import from labels", () => {
       }),
     ).toMatchObject({
       title: "2 epics to import",
-      privateNote:
-        "The 2 titles marked private come from private repositories. Once imported, they are readable to everyone who can see the organization.",
+      privacyNote: `The 2 titles marked private come from private repositories. ${COPIES}`,
       unreadNote:
         "Tabulo has no Forgejo requests left to look up 1 child, so the import skips it unread. Import fewer repositories at a time to read it.",
     })
@@ -570,9 +571,18 @@ describe("import from labels", () => {
     ).toMatchObject({
       title: "1 epic to import",
       action: "Import 1 epic",
-      about:
-        "The import reads these repositories again when it runs, and adds the epics and children it finds then.",
+      about: "The import adds these epics, with their children.",
     })
+  })
+
+  it("says on every dry run that the import copies the titles it finds then, private ones too", () => {
+    // A title labeled after the check, in a private repository, is copied all the same.
+    for (const preview of [
+      { preview: [], unread: 0 },
+      { preview: [{ title: "Search", private: false }], unread: 0 },
+    ]) {
+      expect(previewText(preview).privacyNote).toBe(COPIES)
+    }
   })
 
   it("words the result for people, and says what a rerun added and skipped", () => {
