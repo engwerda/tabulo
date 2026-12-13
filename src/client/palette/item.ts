@@ -29,7 +29,7 @@ export type GlyphName =
   | "settings"
 
 export type RunContext = {
-  readonly navigate: (to: string) => void
+  readonly navigate: (to: string, options?: { readonly state?: unknown }) => void
   readonly openShortcuts: () => void
   /** Lists every item of one group, such as the board's labels, until the user goes back. */
   readonly browse: (group: string) => void

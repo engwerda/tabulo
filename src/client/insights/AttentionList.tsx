@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Link } from "wouter"
 import type { AttentionItem, AttentionKind } from "../../shared/api.ts"
+import type { CardLink } from "../board/board-view.ts"
 import { ShowAll } from "../charts/ShowAll.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { ExternalIcon } from "../ui/icons.tsx"
@@ -111,7 +112,11 @@ const LIMIT = 6
  * Where an item's board card is, when it has one: an idle issue in a chosen repository opens in
  * the board's side panel, as it would from the palette or an epic.
  */
-export type BoardHref = (repo: string, number: number) => string | null
+export type BoardHref = (issue: {
+  readonly repo: string
+  readonly repoId: number
+  readonly number: number
+}) => CardLink | null
 
 const rowClass =
   "flex min-w-0 flex-1 items-start gap-3 rounded-lg px-2 py-2 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-indigo-500 dark:hover:bg-zinc-800/60"
@@ -135,7 +140,7 @@ const Row = ({
   const number = item.url.match(ISSUE_URL)?.[1]
   const onBoard =
     item.kind === "stale_issue" && number !== undefined
-      ? boardHref(item.repo, Number(number))
+      ? boardHref({ repo: item.repo, repoId: item.repoId, number: Number(number) })
       : null
   if (onBoard === null) {
     return (
@@ -152,7 +157,7 @@ const Row = ({
     // Like an epic's child: the Forgejo link waits for hover or focus, so only rows that go to
     // Forgejo show a ↗ at rest.
     <div className="group/row flex items-start">
-      <Link href={onBoard} className={rowClass}>
+      <Link href={onBoard.href} state={onBoard.state} className={rowClass}>
         <KindIcon kind={item.kind} />
         <ItemText item={item} />
         <Age days={item.ageDays} />

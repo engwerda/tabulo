@@ -213,7 +213,7 @@ export const DashboardView = () => {
     homeSection: () => SECTIONS.notifications.id,
     render: (shown, { close, restoreFocus }) => (
       <DashboardPanel
-        key={shown.issue.key}
+        key={`${shown.issue.repoId}:${shown.issue.key}`}
         preview={shown}
         onMarkedRead={(id) => {
           void queryClient.cancelQueries({ queryKey: DASHBOARD }).then(() => {

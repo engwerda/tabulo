@@ -442,8 +442,9 @@ the board.
   their values. `sprint=all` shows every issue of a board with an active sprint (**Sprint**).
   `card=<repo>#<number>` opens that card's details. The history entry a click on a card adds
   keeps the Forgejo id of its repository, as does each entry a filter change adds or replaces while
-  the details show, and an address opened without one keeps the repository of the card it first
-  showed, so the details stay on that issue, after Back and Forward too. When the board then lists the
+  the details show and each link to a card from another page or the command palette, and an
+  address opened without one records the repository of the card it first showed, so the details
+  stay on that issue, after Back and Forward too. When the board then lists the
   name only as another repository's issue, as after a rename, the details close with a notice
   ("web#9 is now another issue"). Logins cannot contain `@`; a milestone titled `@none` cannot be
   chosen by name.

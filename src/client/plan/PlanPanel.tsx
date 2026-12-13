@@ -9,7 +9,7 @@ import {
 } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
-import type { ShownCard } from "../board/board-view.ts"
+import { type CardLink, panelEntry, type ShownCard } from "../board/board-view.ts"
 import type { ChosenEpic } from "../board/writes.ts"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
@@ -198,14 +198,17 @@ export const PlanPanel = ({
     listed &&
     !board.hidden.includes(item.column) &&
     board.repos.some((repo) => repo.toLowerCase() === item.repo.toLowerCase())
-  const onBoard = !onBoardShows
+  const onBoard: CardLink | null = !onBoardShows
     ? null
-    : boardViewHref(
-        "board",
-        issue.owner,
-        board.id,
-        new URLSearchParams({ card: `${item.repo}#${item.number}` }),
-      )
+    : {
+        href: boardViewHref(
+          "board",
+          issue.owner,
+          board.id,
+          new URLSearchParams({ card: `${item.repo}#${item.number}` }),
+        ),
+        state: panelEntry(item.repoId),
+      }
   return (
     <IssuePanel
       issue={issue}
@@ -257,7 +260,8 @@ export const PlanPanel = ({
               </span>
               {onBoard !== null && (
                 <Link
-                  href={onBoard}
+                  href={onBoard.href}
+                  state={onBoard.state}
                   className="rounded-sm text-xs font-medium text-indigo-700 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center dark:text-indigo-300"
                 >
                   Open on board

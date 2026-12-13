@@ -169,6 +169,7 @@ export type ForgejoRepo = typeof ForgejoRepo.Type
 // Insights and activity reads.
 
 export const ForgejoInsightRepo = Schema.Struct({
+  id: Schema.Number,
   ...repoFields,
   html_url: Schema.String,
   default_branch: Schema.String,

@@ -59,6 +59,7 @@ export type InsightsInput = {
 /** An issue or pull request with its times parsed to epoch milliseconds. */
 type Item = {
   readonly repo: string
+  readonly repoId: number
   readonly kind: "issue" | "pull"
   readonly number: number
   readonly title: string
@@ -130,9 +131,10 @@ const toPerson = ({ login, avatar_url }: { login: string; avatar_url: string }):
 })
 
 const toItem =
-  (repo: string) =>
+  ({ name: repo, id: repoId }: ForgejoInsightRepo) =>
   (issue: ForgejoInsightIssue): Item => ({
     repo,
+    repoId,
     kind: issue.pull_request == null ? "issue" : "pull",
     number: issue.number,
     title: issue.title,
@@ -340,6 +342,7 @@ const failingWorkflows = (repo: ForgejoInsightRepo, runs: ReadonlyArray<Run>, no
       {
         kind: "failing_ci",
         repo: repo.name,
+        repoId: repo.id,
         title: `${workflow} on ${repo.default_branch}`,
         url: latest.url,
         detail:
@@ -430,7 +433,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
 
   const repos = input.loaded.map((activity) => {
     const byNumber = new Map<number, Item>()
-    for (const item of [...activity.closed, ...activity.open].map(toItem(activity.repo.name))) {
+    for (const item of [...activity.closed, ...activity.open].map(toItem(activity.repo))) {
       byNumber.set(item.number, item)
     }
     const all = [...byNumber.values()]
@@ -595,6 +598,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
         (milestone): AttentionItem => ({
           kind: "overdue_milestone",
           repo: activity.repo.name,
+          repoId: activity.repo.id,
           title: milestone.title,
           url: `${activity.repo.html_url}/milestone/${milestone.id}`,
           detail: `${milestone.open_issues} of ${milestone.open_issues + milestone.closed_issues} issues open`,
@@ -605,6 +609,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
         (item): AttentionItem => ({
           kind: "stale_pull",
           repo: item.repo,
+          repoId: item.repoId,
           title: item.title,
           url: item.url,
           detail: `#${item.number} by @${item.author.login}`,
@@ -623,6 +628,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
           (item): AttentionItem => ({
             kind: "stale_issue",
             repo: item.repo,
+            repoId: item.repoId,
             title: item.title,
             url: item.url,
             detail: `#${item.number}, assigned to ${item.assignees.map((person) => `@${person.login}`).join(", ")}`,

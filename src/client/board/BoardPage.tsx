@@ -236,8 +236,6 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const searchText = useDeferredValue(filters.text)
   const boardFilters = { ...filters, text: searchText }
   const selectedRef = params.get(CARD_PARAM)
-  /** The reference and repository of the card the panel last showed (`panelCard`). */
-  const shownPanel = useRef<{ readonly ref: string; readonly repoId: number } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [dismissedFailures, setDismissedFailures] = useState<string | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -689,13 +687,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // board is judged by the read its cards came from.
   const unloaded = unloadedColumns(data, shownRead)
 
-  // The open card stays the issue it opened on: the repository its history entry records, else, for
-  // an address opened without one, the one it first showed.
-  const panelRepoId =
-    panelEntryRepoId(window.history.state) ??
-    (shownPanel.current !== null && shownPanel.current.ref === selectedRef?.toLowerCase()
-      ? shownPanel.current.repoId
-      : undefined)
+  // The open card stays the issue it opened on: the repository its history entry records, which an
+  // address opened without one records once it shows the card.
+  const panelRepoId = panelEntryRepoId(window.history.state)
   const { card: selectedCard, replaced: selectedReplaced } =
     selectedRef === null || data === undefined
       ? { card: undefined, replaced: false }
@@ -708,10 +702,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     const repoId = panelRepoId ?? selectedCard?.repoId
     setAddress(next, repoId === undefined ? options : { ...options, state: panelEntry(repoId) })
   }
-  if (selectedRef === null) shownPanel.current = null
-  else if (selectedCard !== undefined) {
-    shownPanel.current = { ref: selectedRef.toLowerCase(), repoId: selectedCard.repoId }
-  }
+  const shownRepoId = selectedCard?.repoId
+  useEffect(() => {
+    if (shownRepoId === undefined || panelEntryRepoId(window.history.state) !== undefined) return
+    window.history.replaceState({ ...window.history.state, ...panelEntry(shownRepoId) }, "")
+  }, [shownRepoId])
   const selectedColumn =
     selectedCard === undefined || data === undefined
       ? []

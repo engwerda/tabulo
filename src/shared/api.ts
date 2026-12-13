@@ -948,6 +948,8 @@ export type AttentionKind = typeof AttentionKind.Type
 export const AttentionItem = Schema.Struct({
   kind: AttentionKind,
   repo: Schema.String,
+  /** The repository's Forgejo id, which a link to the issue's card keeps (`panelEntry`). */
+  repoId: Schema.Number,
   title: Schema.String,
   url: Schema.String,
   detail: Schema.String,

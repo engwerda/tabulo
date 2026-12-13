@@ -15,11 +15,13 @@ import {
   type RepoFacts,
   repoHealth,
 } from "../src/worker/insights.ts"
+import { testRepoId } from "./fixtures.ts"
 
 // Saturday 7 November 2026, 09:00 UTC.
 const NOW = Date.UTC(2026, 10, 7, 9, 0)
 
 const repo = (name: string, fields: Partial<ForgejoInsightRepo> = {}): ForgejoInsightRepo => ({
+  id: testRepoId(name),
   name,
   full_name: `acme/${name}`,
   private: true,
@@ -289,6 +291,8 @@ describe("buildInsights", () => {
 
     const { attention } = insights(loaded)
 
+    // Each names its repository's Forgejo id, which a link to an issue's card keeps.
+    expect(new Set(attention.map((item) => item.repoId))).toEqual(new Set([testRepoId("api")]))
     expect(attention.map(({ kind, title, ageDays }) => [kind, title, ageDays])).toEqual([
       ["failing_ci", "ci on main", 2],
       ["overdue_milestone", "1.0", 6],
@@ -660,6 +664,7 @@ describe("byUrgency", () => {
     const item = (kind: AttentionItem["kind"], ageDays: number): AttentionItem => ({
       kind,
       repo: "api",
+      repoId: testRepoId("api"),
       title: `${kind} ${ageDays}`,
       url: "",
       detail: "",

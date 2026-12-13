@@ -41,6 +41,7 @@ const insights: Insights = {
     {
       kind: "failing_ci",
       repo: "api",
+      repoId: 1,
       title: "ci on main",
       url: "https://forgejo.example/acme/api/actions/runs/9",
       detail: "The latest run failed",

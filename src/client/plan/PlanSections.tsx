@@ -24,7 +24,7 @@ import {
 } from "@dnd-kit/sortable"
 import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "react"
 import type { BoardColumn } from "../../shared/api.ts"
-import { isNewIssue, type ShownCard } from "../board/board-view.ts"
+import { cardMountKey, isNewIssue, type ShownCard } from "../board/board-view.ts"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
@@ -460,7 +460,7 @@ export const PlanSections = ({
       />
     ) : (
       <SortableRow
-        key={item.key}
+        key={cardMountKey(item)}
         org={plan.org}
         item={item}
         list={list}

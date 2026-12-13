@@ -257,6 +257,12 @@ export const cardRef = (card: Pick<ShownCard, "repo" | "number">) => `${card.rep
 /** The history entry a click on a card adds: the repository id of the card it opened. */
 export const panelEntry = (repoId: number) => ({ cardRepoId: repoId })
 
+/**
+ * A link that opens a card's details on a board (`card=`), and the history entry that keeps them on
+ * the issue of the repository it names, whichever issue the board lists under its name by then.
+ */
+export type CardLink = { readonly href: string; readonly state: ReturnType<typeof panelEntry> }
+
 /** The repository id of the card the panel was opened on, as its history entry `state` has it. */
 export const panelEntryRepoId = (state: unknown): number | undefined =>
   typeof state === "object" &&
