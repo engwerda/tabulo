@@ -771,11 +771,13 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
     plan,
     givesRank(plans, item.key, beside) ? { rank: made } : {},
   )
-  // The issue moves in every write's copies too; an estimate or epic choice moves it nowhere, so it
-  // leaves each copy's list and rank as that copy has them.
+  // The issue moves in every write's copies too, but not another repository's issue a copy has
+  // under its key; an estimate or epic choice moves it nowhere, so it leaves each copy's list and
+  // rank as that copy has them.
   for (const each of projecting.kept.values()) {
     const keptCard = each.get(item.key)
-    if (keptCard !== undefined) each.set(item.key, { ...keptCard, plan })
+    if (keptCard !== undefined && sameIssue(keptCard, item))
+      each.set(item.key, { ...keptCard, plan })
   }
 }
 
@@ -932,7 +934,7 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   const movedTo = (issue: Pick<ShownCard, "state"> | undefined) =>
     rollover !== null && issue?.state !== "closed" ? rollover : null
   // A write's own copy is newer than any read and than the card the pages show, since a move of the
-  // issue drops it (`placeCard`), so it moves by its own state alone.
+  // issue updates it (`placeCard`), so it moves by its own state alone.
   for (const kept of projecting.kept.values()) {
     for (const [key, card] of kept) {
       if (card.plan?.sprint === known.id) {

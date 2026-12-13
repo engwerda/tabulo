@@ -1213,6 +1213,59 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
   })
 
+  it("keeps a drop's copy of the issue that took a name where it was when a placement of the issue that had the name follows", () => {
+    // The drop kept web#9 of the repository that took the name in Sprint 7; another board lists the
+    // first repository's web#9 in its backlog, which the member then placed at its top.
+    const taken = { ...web(planned("a1", { sprint: 7 })), repoId: testRepoId("site") }
+    const first = web(planned("a0"))
+    const listed = readOf(["web"], [first], 1)
+    const other = {
+      ...listed,
+      data: { ...listed.data, board: { ...listed.data.board, id: "other" } },
+    }
+    const placement = madePlacement(
+      {
+        org: "acme",
+        board: "other",
+        shown: first,
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: { key: "acme/web#9", toSprint: null, target: { _tag: "End", end: "top" } },
+      },
+      NOTHING_AHEAD,
+    )
+    const kept = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#2",
+          toSprint: 7,
+          target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+        },
+      },
+      { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: taken, readAt: 2 }]]) },
+    )
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map([
+          ["other", other],
+          ["default", readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 3)],
+        ]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      { ...NO_WRITES, pending: [placement, kept] },
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(kept)
+  })
+
   for (const nextNew of [false, true]) {
     it(`gives a drop's copy of a New issue its first plan from an estimate, though another drop's newer copy has the issue in a sprint${nextNew ? ", and ranks the next New issue an estimate plans after it" : ""}`, () => {
       // The first drop saw web#9 in New, and put api#2 after web#9, which the estimate ranks in the
