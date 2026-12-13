@@ -1699,9 +1699,14 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/move"])
   })
 
-  it.each(["the board", "the Plan page"] as const)(
-    "is sent beside an issue at an end, moved there on %s under its repository's new name, once the member's placement of it under the old name failed",
-    async (on) => {
+  it.each([
+    ["the board", "placement"],
+    ["the Plan page", "placement"],
+    ["the board", "move"],
+    ["the Plan page", "move"],
+  ] as const)(
+    "is sent beside an issue at an end, moved there on %s under its repository's new name, once the member's %s of it under the old name failed",
+    async (on, first) => {
       const { client, ok, order, forgejo } = await session([
         repo(
           "api",
@@ -1712,13 +1717,14 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       await order(backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`))
       const { board } = await client.readBoard("default")
       await client.readPlan("default")
-      // Offline, on the Plan page, api#3 goes to the top of the backlog; then someone renames api
-      // to service and puts service on the board, and the page reads it again.
-      client.place("default", {
-        key: "acme/api#3",
-        toSprint: null,
-        target: { _tag: "End", end: "top" },
-      })
+      // Offline, api#3 goes to the top of the backlog on the Plan page, or of Todo on the board;
+      // then someone renames api to service and puts service on the board, and both views read
+      // again, so no read lists api#3.
+      if (first === "placement") {
+        client.place("default", { key: "acme/api#3", toSprint: null, target: TOP_END })
+      } else {
+        client.move("default", toTop("acme/api#3", "todo"))
+      }
       forgejo.renameRepo("acme", "api", "service")
       await ok("/api/boards/update", {
         org: "acme",
@@ -1749,8 +1755,8 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       const seen = ["service#1", "service#2", "service#4", "service#5", "service#6", "service#3"]
       expect(column(client.views().boards.get("default"))).toEqual(seen)
 
-      // The server refuses the placement by the old name, which was of service#3 itself, so it
-      // decided no end of its list.
+      // The server refuses the write by the old name, which was of service#3 itself, so it decided
+      // no end of its list.
       expect(await client.step()).toMatchObject({
         status: "rejected",
         reason: { code: "off_board" },

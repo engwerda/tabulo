@@ -183,8 +183,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   drop rests on its neighbours' writes (`rests`), and, for each neighbour whose last one went to an
   end of a list, a placement that kept its rank (`kept`) among them, on the writes before it that
   may have decided that end, and before each of those to an end in turn (`atEnd`, `atEndOf`,
-  `decidedEnd`), but the issue's own, by its identity where both writes have one (`sameWritten`; a
-  move's as the newest read lists its key, a new issue on its way by its key), which each keeps
+  `decidedEnd`), but the issue's own, by its identity where both writes have one (`sameWritten`,
+  `writtenIssue`: a move's as the newest read lists its key, else `MoveWrite.repoId`; a new issue
+  on its way by its key), which each keeps
   (`AtEnd`'s `own`) so the notice names another issue's write before the issue's own and tells them
   apart (`NeighbourNotSaved.own`, `notSavedBeside`: another issue of the same name as "another
   issue previously named" it, or "another new issue" of that title), and a write that moves no
@@ -239,8 +240,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`kept` when a placement keeps the rank), and `movesNone`: the writes it leaves out as not sent
     (`refusal`), and the estimates and epic choices of an issue with a plan as the writes before
     them leave it, by its identity where nothing shows it, which each placement, move, and estimate
-    or epic choice of a value it will send gives, shown or not (`planned`, `plannedBy`; a move's
-    issue as the reads have its name, else `MoveWrite.repoId`), or as the server answered it this
+    or epic choice of a value it will send gives, shown or not (`planned`, `plannedBy`, by the issue
+    `writtenIssue` finds, as `sameWritten` does), or as the server answered it this
     session (`OrgReads.known`), or that clear their field (`fieldMovesNone`).
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.

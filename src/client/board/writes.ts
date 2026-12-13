@@ -219,27 +219,31 @@ const toEnd = (write: OrgWrite) =>
 
 /**
  * The issue `write` writes by its identity, where it has one: a placement's, estimate's, or epic
- * choice's, and a move's as `read`, the newest read of each issue, lists it under its key, since a
- * move names it by name. A new issue on its way has none.
+ * choice's, which name it so, and a move's, which names its card by name, so the server moves the
+ * issue of that name when the move comes: the issue `named` has under the card's key, or else, as
+ * once the reads list its repository under a new name, the card the member moved
+ * (`MoveWrite.repoId`). A new issue on its way has none.
  */
-const writtenIssue = (
+export const writtenIssue = (
   write: OrgWrite,
-  read: ReadonlyMap<string, SeenCard>,
+  named: (key: string) => IssueIdentity | undefined,
 ): IssueIdentity | undefined =>
   write._tag === "Place"
     ? write.shown
-    : isFieldWrite(write)
-      ? write
-      : write._tag === "Move"
-        ? read.get(write.cardMove.key)?.data
-        : undefined
+    : write._tag === "Move"
+      ? (named(write.cardMove.key) ?? write)
+      : write._tag === "Create"
+        ? undefined
+        : write
 
 /**
- * Whether `a` and `b` write the same issue: by its identity where both have one (`writtenIssue`),
- * whatever name its repository had for each, and by the key each shows it under otherwise.
+ * Whether `a` and `b` write the same issue: by its identity where both have one (`writtenIssue`,
+ * by `read`, the newest read of each issue), whatever name its repository had for each, and by the
+ * key each shows it under otherwise.
  */
 const sameWritten = (a: OrgWrite, b: OrgWrite, read: ReadonlyMap<string, SeenCard>) => {
-  const [issueA, issueB] = [writtenIssue(a, read), writtenIssue(b, read)]
+  const named = (key: string) => read.get(key)?.data
+  const [issueA, issueB] = [writtenIssue(a, named), writtenIssue(b, named)]
   return issueA !== undefined && issueB !== undefined
     ? sameIssue(issueA, issueB)
     : writtenKey(a) === writtenKey(b)

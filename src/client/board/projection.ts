@@ -60,6 +60,7 @@ import {
   type SprintEnd,
   type SprintWrite,
   withSavedKeys,
+  writtenIssue,
 } from "./writes.ts"
 
 /**
@@ -952,21 +953,17 @@ export const fieldMovesNone = (write: FieldWrite, planned: boolean) =>
 
 /**
  * The issue `write` gives a plan once the server saves it with its place, by its identity
- * (`identityOf`), whether or not any board or plan shows it: a placement's, and an estimate's or
- * epic choice's of a value, which name the issue by its identity, and a move's, which the server
- * ranks in its column. A move names its card by name, so that is the issue the reads have under
- * the name, or else the card the member moved (`MoveWrite.repoId`). None for a clear, which gives
- * no issue a plan, or a new issue on its way, which has no identity until the server answers it
- * with its plan (`OrgReads.known`).
+ * (`identityOf`), whether or not any board or plan shows it: the issue it writes (`writtenIssue`,
+ * a move's as the reads and kept neighbours have its card's name), which a placement and a move,
+ * which the server ranks in its column, give one, and so does an estimate or epic choice of a
+ * value. None for a clear, which gives no issue a plan, or a new issue on its way, which has no
+ * identity until the server answers it with its plan (`OrgReads.known`).
  */
-const plannedBy = ({ identities }: Projecting, write: OrgWrite) =>
-  write._tag === "Place"
-    ? identityOf(write.shown)
-    : write._tag === "Move"
-      ? identityOf(identities.get(write.cardMove.key) ?? write)
-      : isFieldWrite(write) && fieldValue(write) !== null
-        ? identityOf(write)
-        : undefined
+const plannedBy = ({ identities }: Projecting, write: OrgWrite) => {
+  if (isFieldWrite(write) && fieldValue(write) === null) return undefined
+  const issue = writtenIssue(write, (key) => identities.get(key))
+  return issue === undefined ? undefined : identityOf(issue)
+}
 
 /**
  * An estimate or an epic choice, on every plan and board as the server's answer will be: the
