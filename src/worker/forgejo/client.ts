@@ -653,8 +653,10 @@ export const makeForgejoClient = (
       api(token, repoPath(repo), {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
     repoById: (token, id) =>
       api(token, `/repositories/${id}`, {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
-    repoIssues: (token, repo, issues, budget = { remaining: MAX_PAGES }) =>
+    repoIssues: (token, repo, issues, pool) =>
+      // Each run takes its own 100 pages when no pool is given, and counts its own totals.
       Effect.suspend(() => {
+        const budget = pool ?? { remaining: MAX_PAGES }
         const query =
           issues.state === "open"
             ? { type: "issues", state: "open" }
