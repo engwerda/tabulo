@@ -329,9 +329,10 @@ the board.
     offline or with an answer of 500 and above, Tabulo's own among them, as when a gateway lost the
     answer, may have been saved, and someone may have moved the card back since, which a Retry would
     undo: its notice says the move could not be confirmed, such as "Could not confirm the move of
-    api#1. Upstream response lost. The board shows the issue as it is now.", and offers no Retry,
-    whatever code the answer carries. Retry sends a failed move or placement again as the member
-    made it, also when the board or plan no longer shows the issue, as after its repository failed
+    api#1. Upstream response lost. It may have been saved, so check the card before moving it
+    again.", and offers no Retry, whatever code the answer carries, since a gateway may answer any
+    status with any code; only `move_partly_applied` says instead that Forgejo applied the move in
+    part. Retry sends a failed move or placement again as the member made it, also when the board or plan no longer shows the issue, as after its repository failed
     to list, and the server decides. A move's Retry
     goes from the column the failed move went from, never the one the board shows now or one that a
     move of the card on its way takes it to, so the server refuses it when the card moved or closed

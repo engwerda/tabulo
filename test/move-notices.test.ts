@@ -112,12 +112,16 @@ describe("a move that may have been saved", () => {
       "a repository failed to list",
       refused("board_read_failed", "Forgejo did not list every repository of the board", 503),
     ],
+    [
+      "a gateway answered with a refusal's code",
+      refused("board_changed", "The board changed before the move could be saved", 502),
+    ],
     ["the network failed", new TypeError("Failed to fetch")],
   ])("says it could not be confirmed, without Retry, when %s", (_, error) => {
     expect(moveFailedNotice(error, moveOf("todo", "Status/Review"), columnTitle, retry)).toEqual({
       tone: "warning",
       title: { before: "Could not confirm the move of ", issue, after: "" },
-      detail: `${error.message}. The board shows the issue as it is now.`,
+      detail: `${error.message}. It may have been saved, so check the card before moving it again.`,
       key: "card:web#68",
     })
   })
@@ -162,7 +166,7 @@ describe("a move that was not sent after an earlier move of its card", () => {
       tone: "error",
       title: { before: "Could not move ", issue, after: "" },
       detail:
-        "Its move to Review could not be confirmed, so its move to Done was not sent. Forgejo answered 500. The board shows the issue as it is now.",
+        "Its move to Review could not be confirmed, so its move to Done was not sent. Forgejo answered 500.",
       key: "card:web#68",
     })
   })

@@ -674,16 +674,20 @@ describe("a move that failed", () => {
   const cards = [issue(81, "a1"), issue(82, "a2")]
   const board = fullBoard(cards)
 
-  /** Sends a move of #81 that fails with `error`, then a new issue behind it, and lists what happened in turn. */
-  const failThenCreate = async (error: unknown) => {
+  /**
+   * Sends a move of #81 that fails with `error`, then a new issue behind it. `happened` lists what
+   * happened in turn; a board read answers once `read` resolves.
+   */
+  const failThenCreate = (error: unknown) => {
     const queryClient = new QueryClient()
     syncBoardsWithWrites(queryClient)
     queryClient.setQueryData(boardQueryKey("acme", "default"), board)
     const happened: Array<string> = []
+    const read = deferred<Board>()
     const reads: BoardReads = {
       board: (org, id) => {
         happened.push(`read board ${org} ${id}`)
-        return Promise.resolve(board)
+        return read.promise
       },
       plan: (org, id) => {
         happened.push(`read plan ${org} ${id}`)
@@ -715,9 +719,7 @@ describe("a move that failed", () => {
         "2026-11-09T12:00:00Z",
       ),
     )
-    await move.catch(() => {})
-    await create
-    return happened
+    return { happened, read, done: Promise.allSettled([move, create]) }
   }
 
   it.each([
@@ -730,14 +732,23 @@ describe("a move that failed", () => {
   ])(
     "reads the board again before the write behind it when %s, since it may have been saved",
     async (_, error) => {
-      expect(await failThenCreate(error)).toEqual(["read board acme default", "create in todo"])
+      const { happened, read, done } = failThenCreate(error)
+      await vi.waitFor(() => expect(happened).toContain("read board acme default"))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(happened).toEqual(["read board acme default"])
+
+      read.resolve(board)
+      await done
+      expect(happened).toEqual(["read board acme default", "create in todo"])
     },
   )
 
   it("reads nothing again when the server refused it below 500", async () => {
     const refusal = new RequestFailed("Forgejo did not let you change this issue", 403, "forbidden")
 
-    expect(await failThenCreate(refusal)).toEqual(["create in todo"])
+    const { happened, done } = failThenCreate(refusal)
+    await done
+    expect(happened).toEqual(["create in todo"])
   })
 })
 

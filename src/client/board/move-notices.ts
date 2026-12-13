@@ -113,7 +113,7 @@ export const moveFailedNotice = (
         `${partly ? "was only partly applied" : unconfirmed ? "could not be confirmed" : "failed"},`,
         `so its move to ${columnTitle(write.cardMove.toColumn)} was not sent.`,
         sentence(reason.message),
-        ...(partly || unconfirmed ? ["The board shows the issue as it is now."] : []),
+        ...(partly ? ["The board shows the issue as it is now."] : []),
       ].join(" "),
       key,
       ...(partly || unconfirmed ? {} : { action: retry }),
@@ -123,6 +123,27 @@ export const moveFailedNotice = (
   // showed it, so it was not sent.
   if (error instanceof NeighbourNotSaved) {
     return { tone: "warning", title: didNotMove, detail: notSavedBeside(error), key }
+  }
+  // The move changed Forgejo in part. The boards were read again before the next write, so they
+  // show the issue as it is now.
+  if (refusedWith(error, "move_partly_applied")) {
+    return {
+      tone: "error",
+      title: "The move was only partly applied",
+      detail: `${sentence(error.message)} The board shows the issue as it is now.`,
+      key,
+    }
+  }
+  // Offline, or an answer of 500 and above, whatever its code, Tabulo's own among them, as when a
+  // gateway lost the answer: the move may have been saved. The boards were read again before the
+  // next write, unless that read failed too.
+  if (failedRequestAs(error) === "unknown") {
+    return {
+      tone: "warning",
+      title: { before: "Could not confirm the move of ", issue, after: "" },
+      detail: `${sentence(error.message)} It may have been saved, so check the card before moving it again.`,
+      key,
+    }
   }
   // A settings save took the card's repository or the column it goes to off the board after the
   // member made the move.
@@ -135,16 +156,6 @@ export const moveFailedNotice = (
       tone: "warning",
       title: didNotMove,
       detail: "Someone deleted this board meanwhile.",
-      key,
-    }
-  }
-  // The move changed Forgejo in part. The boards were read again before the next write, so they
-  // show the issue as it is now.
-  if (refusedWith(error, "move_partly_applied")) {
-    return {
-      tone: "error",
-      title: "The move was only partly applied",
-      detail: `${sentence(error.message)} The board shows the issue as it is now.`,
       key,
     }
   }
@@ -167,16 +178,6 @@ export const moveFailedNotice = (
       title: "The board changed before the move could be saved",
       detail:
         "The card or the cards around it changed since, so it did not move. The board reads them again to show them as they are now.",
-      key,
-    }
-  }
-  // Offline, or an answer of 500 and above, Tabulo's own among them, as when a gateway lost the
-  // answer: the move may have been saved. The boards were read again before the next write.
-  if (failedRequestAs(error) === "unknown") {
-    return {
-      tone: "warning",
-      title: { before: "Could not confirm the move of ", issue, after: "" },
-      detail: `${sentence(error.message)} The board shows the issue as it is now.`,
       key,
     }
   }
