@@ -786,6 +786,14 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
     revision: (plan?.revision ?? 0) + 1,
   }
   placePlan(projecting, card, fields, givesRank(plans, card.key, NOWHERE) ? { rank: write } : {})
+  // A copy without a plan gets the issue's first one, in the backlog; one with a plan stays in its
+  // list at its rank.
+  for (const each of projecting.kept.values()) {
+    const keptCard = each.get(card.key)
+    if (keptCard?.plan === null && sameIssue(keptCard, write)) {
+      each.set(card.key, { ...keptCard, plan: fields })
+    }
+  }
 }
 
 /**
