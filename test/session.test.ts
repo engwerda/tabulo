@@ -24,11 +24,30 @@ describe("Worker response headers", () => {
     ["an API response", "/api/me"],
     ["a sign-in redirect", "/auth/login"],
     ["a sign-in error", "/auth/callback?code=x&state=y"],
+    ["an API path Tabulo does not answer", "/api/nothing"],
   ])("forbid caching and MIME sniffing and require HTTPS on %s", async (_, path) => {
     const response = await tabulo(unreachableForgejo)(path)
 
     expect(response.headers.get("cache-control")).toBe("no-store")
     expect(response.headers.get("x-content-type-options")).toBe("nosniff")
     expect(response.headers.get("strict-transport-security")).toBe("max-age=31536000")
+  })
+})
+
+describe("a path the Worker does not answer", () => {
+  it("answers one under /api/ with JSON that says to reload the page, and any other as before", async () => {
+    const call = tabulo(unreachableForgejo)
+
+    const api = await call("/api/epics/import")
+    expect(api.status).toBe(404)
+    expect(api.headers.get("content-type")).toMatch(/^application\/json/)
+    expect(await api.json()).toEqual({
+      error: "This page is older than Tabulo; reload it to get the newest version",
+    })
+
+    const other = await call("/auth/nothing")
+    expect(other.status).toBe(404)
+    expect(other.headers.get("content-type")).toMatch(/^text\/plain/)
+    expect(await other.text()).toBe("404 Not Found")
   })
 })

@@ -315,6 +315,9 @@ describe("POST /api/epics/import", () => {
     })
 
     expect(response.status).toBe(404)
+    expect(await response.json()).toEqual({
+      error: "This page is older than Tabulo; reload it to get the newest version",
+    })
     expect(forgejo.requests).toEqual([])
     expect(await everyRow()).toEqual([[], [], []])
   })
