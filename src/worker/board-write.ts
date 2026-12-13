@@ -333,7 +333,9 @@ const columnWrites = (
       )
   // Adding a status label makes Forgejo drop the others only in its exclusive scope; a
   // repository's non-exclusive label with a column's name stays and is removed here. Forgejo
-  // answers the labels alone, so the issue is read back to learn whose issue took the label.
+  // answers the labels alone, so the issue is read back to learn whose issue took the label. A
+  // column label leaves only when both answers have it, and none once the label added is gone, so
+  // a change someone made between the two stays, and the move answers where the issue is.
   const addColumnLabel =
     (label: BoardLabel): IssueWrite =>
     (current) =>
@@ -343,19 +345,26 @@ const columnWrites = (
             forgejo.addIssueLabels(token, repo, current.number, [label.id]),
           ),
         ),
-        Effect.andThen(afterApplied(readBack(current.number))),
-        Effect.flatMap((after) => {
-          const leftovers = after.labels.filter(
-            (other) => layout.isColumnLabel(other) && other.name !== label.name,
-          )
-          return leftovers.length === 0
-            ? Effect.succeed(after)
-            : afterApplied(
-                Effect.forEach(leftovers, (other) => remove(current.number, other), {
-                  discard: true,
-                }).pipe(Effect.andThen(readBack(current.number))),
-              )
-        }),
+        Effect.flatMap((added) =>
+          afterApplied(readBack(current.number)).pipe(
+            Effect.flatMap((after) => {
+              const has = (id: number) => after.labels.some((other) => other.id === id)
+              const leftovers = has(label.id)
+                ? added.filter(
+                    (other) =>
+                      layout.isColumnLabel(other) && other.name !== label.name && has(other.id),
+                  )
+                : []
+              return leftovers.length === 0
+                ? Effect.succeed(after)
+                : afterApplied(
+                    Effect.forEach(leftovers, (other) => remove(current.number, other), {
+                      discard: true,
+                    }).pipe(Effect.andThen(readBack(current.number))),
+                  )
+            }),
+          ),
+        ),
       )
   if (target._tag === "Done") return [setState("closed")]
   const labelWrites: ReadonlyArray<IssueWrite> =

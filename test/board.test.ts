@@ -2955,6 +2955,36 @@ describe("a write to an issue whose repository's name another repository took si
     expect(await planRows()).toEqual([])
   })
 
+  it("keeps a status someone set between a move's label and its read back, and answers where the issue is", async () => {
+    let added = false
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [acme([boardRepo("web", { issues: [boardIssue("web", 9)] })])],
+      // Someone moves the issue to Review once Tabulo added In Progress, before its read back.
+      intercept: (method, path) => {
+        if (method === "POST" && path === "/api/v1/repos/acme/web/issues/9/labels") added = true
+        else if (added && method === "GET" && path === "/api/v1/repos/acme/web/issues/9") {
+          added = false
+          Object.assign(forgejo.issue("acme", "web", 9) ?? {}, { labels: [review] })
+        }
+        return undefined
+      },
+    })
+
+    const response = await move({
+      repo: "web",
+      repoId: actedOn("web"),
+      number: 9,
+      toColumn: "Status/In Progress",
+    })
+
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({ code: "move_partly_applied" })
+    expect(forgejo.issue("acme", "web", 9)?.labels.map((label) => label.name)).toEqual([
+      review.name,
+    ])
+    expect(await planRows()).toEqual([])
+  })
+
   it("refuses a move within its column when its repository is renamed while the server reads the column", async () => {
     let rename: (() => void) | undefined
     let webReads = 0

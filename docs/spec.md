@@ -563,7 +563,8 @@ The server makes every check before it writes anything:
    right before each of its Forgejo writes and, when it writes nothing in Forgejo because the card
    stays in its column, before it stores the plan. It checks that each answer and read back of the
    issue is of `repoId`, and reads the issue back after adding a label, since Forgejo answers that
-   write with the labels alone. When another repository took the name during the move, it answers
+   write with the labels alone. It then removes another column's label only when both answers have
+   it and the label added is still there, so a change someone made in between stays. When another repository took the name during the move, it answers
    `issue_replaced` before its first write, and when the repository was renamed or transferred,
    `off_board`; once Forgejo applied a write, either answers 502 `move_partly_applied`. Only the moment between such a read and the write stays open. Each such read is one
    Forgejo request a move makes beyond its reads of the board, the issue, and its neighbours. The
