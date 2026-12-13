@@ -325,7 +325,9 @@ the board.
     does when another repository took the name of one between its reads of the two: the word
     before it stands until a read or answer says which. The page keeps
     the newest word of each name, and of each repository's name, for the session, a read's as of
-    when it was sent and an answer's as of when it came, whichever read the answer goes on, also
+    when it was sent and an answer's as of when it came, not when the page stores it, so a read
+    sent after it came, as the reads the page makes when a deletion's answer leaves out an issue
+    of the sprint, is newer, whichever read the answer goes on, also
     once no read it keeps says so, as once a board's settings no longer read the name: only a newer
     word changes it, never a read sent before it, however late it lands. An issue shows under a
     name only while both words agree: once the server said its repository has a newer name, by a

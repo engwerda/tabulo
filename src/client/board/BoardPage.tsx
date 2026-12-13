@@ -424,7 +424,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     ...moveWrites(queryClient, org, moveCard, { board: fetchBoard, plan: fetchPlan }),
     onSuccess: (answer, write) => {
       const { card, was } = answer
-      storeBoardCard(queryClient, org, card)
+      storeBoardCard(queryClient, org, answer)
       // Undo puts the card back where the server says it was.
       const offered =
         write.origin === "undo"
@@ -632,9 +632,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const update = useMutation({
     mutationKey: [...writeKey, "update"],
     mutationFn: ({ run }: CardUpdate) => run(),
-    onSuccess: ({ card }, { done, issue, undo }) => {
+    onSuccess: (answer, { done, issue, undo }) => {
+      const { card } = answer
       // Every board and plan shows an issue as its newest read has it, so the answer goes on all.
-      storeBoardCard(queryClient, org, card)
+      storeBoardCard(queryClient, org, answer)
       toast({
         tone: "success",
         title: done,

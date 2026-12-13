@@ -98,7 +98,7 @@ export const useComposer = (org: string, board: string) => {
     ...createWrites(queryClient, org, createCard),
     onSuccess: (answer, write) => {
       const { card } = answer
-      storeBoardCard(queryClient, org, card)
+      storeBoardCard(queryClient, org, answer)
       const views = orgViews(queryClient, org)
       const all = page.current?.allIssues === true
       const now = sprintsNow(views.boards.get(write.board), views.plans.get(write.board), all)

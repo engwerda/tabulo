@@ -45,8 +45,10 @@ import {
   sameIssue,
 } from "../../shared/api.ts"
 import {
+  answeredAt,
   failedRequestAs,
   isNotFound,
+  keepAnswerTime,
   keepReadTimes,
   RequestFailed,
   readClock,
@@ -435,13 +437,16 @@ const learnNames = (
 }
 
 /**
- * Keeps the name of the repository of each issue a write's answer names (`answered`, each by its
- * `owner/name#number` and its repository's id), said now, as the answer came (`keepNameOwners`);
- * none of another organization (`cardOfOrg`), as after a transfer.
+ * Keeps the name of the repository of each issue `answer`, a write's answer, names (`answered`,
+ * each by its `owner/name#number` and its repository's id), said when the answer came
+ * (`answeredAt`), whatever was read since (`keepNameOwners`); none of another organization
+ * (`cardOfOrg`), as after a transfer. An answer no request dated, as one a test stores itself,
+ * came as it is stored.
  */
 const learnAnsweredNames = (
   queryClient: QueryClient,
   org: string,
+  answer: object,
   answered: Iterable<{ readonly key: string; readonly repoId: number }>,
 ) => {
   const named = [...answered].flatMap(({ key, repoId }) =>
@@ -449,7 +454,7 @@ const learnAnsweredNames = (
       ? [{ repo: key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")), repoId }]
       : [],
   )
-  if (named.length > 0) learnNames(queryClient, org, named, readClock())
+  if (named.length > 0) learnNames(queryClient, org, named, answeredAt(answer) ?? readClock())
 }
 
 /**
@@ -467,10 +472,11 @@ const knownOwners = (queryClient: QueryClient, org: string): NameOwners =>
  * listed by the name it read it under (`readRepos`), whatever columns it shows, said when the read
  * was sent (`readTimesOf`). A write's answer claims the name of the repository of each issue it
  * names, a card's (`storeBoardCard`), a plan's (`storePlan`), or a sprint's issue's
- * (`storeSprintEnded`), said when the answer came, whichever read the answer goes on: the server
- * read the name while it answered, so a board read sent before the answer came, which the write
- * stops if it is still on its way (`syncBoardsWithWrites`), says nothing newer, and only one sent
- * after it does. A claim keeps its name and its repository until a newer one: neither a read that
+ * (`storeSprintEnded`), said when the answer came (`sentWrite`), not when it is stored, whichever
+ * read the answer goes on: the server read the name while it answered, so a board read sent before
+ * the answer came, which the write stops if it is still on its way (`syncBoardsWithWrites`), says
+ * nothing newer, and only one sent after it does, as the reads a write makes once its answer came
+ * and before it is stored (`readBoardsAgain`). A claim keeps its name and its repository until a newer one: neither a read that
  * replaces the one that claimed it, nor one that no longer reads the name, nor a board that is
  * gone, gives the name back to a repository an older read listed under it, or a repository back a
  * name an older read listed it under, nor does a read sent before the claim, however late it
@@ -665,8 +671,9 @@ const editEveryCached = <A>(
 }
 
 /**
- * Shows a board move, new issue, or card edit as the server answered it on every cached plan and
- * board of the organization: in its column and at its rank on every board read that shows that
+ * Shows a board move, new issue, or card edit as the server answered it (`answer`'s card) on every
+ * cached plan and board of the organization, and learns its repository's name as of when the
+ * answer came (`learnAnsweredNames`): in its column and at its rank on every board read that shows that
  * column and its repository, by the settings it was listed under or by the board's newest
  * settings, and off every other. A read so keeps every card its own settings show, or the views
  * would take the card for one someone moved since (`project`), and a board whose newest settings
@@ -683,10 +690,15 @@ const editEveryCached = <A>(
  * and lets go of one it lists again; the views count each once in its sprint (`project`). The
  * plan's counts stay the server's, which its next read replaces with the record.
  */
-export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
+export const storeBoardCard = (
+  queryClient: QueryClient,
+  org: string,
+  answer: { readonly card: BoardCard },
+) => {
+  const { card } = answer
   const ours = cardOfOrg(org, card)
   if (ours) learnPlans(queryClient, org, [card])
-  learnAnsweredNames(queryClient, org, [card])
+  learnAnsweredNames(queryClient, org, answer, [card])
   /** The answer as a read that lists `cards` takes it, under whichever name it lists the issue. */
   const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {
     const cached = cards.find((each) => sameIssue(each, card))
@@ -774,7 +786,7 @@ export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: Sa
  */
 export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
   learnPlans(queryClient, org, [result])
-  learnAnsweredNames(queryClient, org, [result])
+  learnAnsweredNames(queryClient, org, result, [result])
   // A read that has a later plan of the issue than the answer was made after that save, and one
   // whose card of the key is another issue, of a repository renamed away since, lists none of it.
   const keeps = (cards: ReadonlyArray<BoardCard>) =>
@@ -894,7 +906,7 @@ export const storeSprintEnded = (
   sprintsTakenOff.set(queryClient, takenOff.set(sprint, readClock()))
   const answered = answer === undefined ? [] : movedBy(answer)
   learnPlans(queryClient, org, answered)
-  learnAnsweredNames(queryClient, org, answered)
+  if (answer !== undefined) learnAnsweredNames(queryClient, org, answer, answered)
   const rollover = ended._tag === "SprintClose" ? ended.rollover : null
   const unnamed =
     answer !== undefined && "rolledOver" in answer
@@ -1366,7 +1378,8 @@ export const moveWrites = (
     if (refused !== undefined) throw refused
     const request = sentMove(write, queue.created)
     try {
-      return { ...(await sendTo(queryClient, write, () => send(request))), request }
+      const answer = await sendTo(queryClient, write, () => send(request))
+      return keepAnswerTime(answer, { ...answer, request })
     } catch (error) {
       // Forgejo changed the issue under the name the move sent, or may have, which a read since may
       // list under its repository's new name, or another repository's issue may hold.

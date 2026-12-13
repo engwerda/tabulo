@@ -331,9 +331,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   cache holds lists it under the newer. Each board and plan read claims its
   `readRepos`, dated by when it was sent (`readTimesOf`); each write answer claims the name of each
   issue it names, by its key and `repoId` (`storeBoardCard`, `storePlan`, `storeSprintEnded`,
-  through `learnAnsweredNames`), dated by when the answer came (`readClock`), whichever read the
-  answer goes on. A read or answer that names two repositories under one name, or one repository
-  under two names, claims neither (`unambiguousClaims`), so a sprint deletion's answer that read
+  through `learnAnsweredNames`), dated by when the answer came (`sentWrite` in `src/client/api.ts`,
+  `answeredAt`, which the test client's writes use too), never when it is stored, so a read sent
+  after it came, as `readBoardsAgain` makes before a sprint deletion's answer is stored, is newer,
+  whichever read the answer goes on. Each store takes the server's answer, `storeBoardCard` a
+  move's, new issue's, or edit's with its `card`; an answer no request dated is dated as stored.
+  A read or answer that names two repositories under one name, or one repository under two names,
+  claims neither (`unambiguousClaims`), so a sprint deletion's answer that read
   a name before and after another repository took it leaves the claims kept. `storeSprintEnded`
   finds each issue it answers by its identity, never by its key. A claim stands until a newer one:
   a read that replaces the one that claimed it, or no longer reads the name, or was sent before it

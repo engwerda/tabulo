@@ -311,7 +311,7 @@ describe("a confirmed write of the one order", () => {
       mutationKey: [...boardWriteKey("acme"), "move"],
       scope: placeScope("acme"),
       mutationFn: () => moved.promise,
-      onSuccess: (card: BoardCard) => storeBoardCard(queryClient, "acme", card),
+      onSuccess: (card: BoardCard) => storeBoardCard(queryClient, "acme", { card }),
     }).mutate()
     const shown = new MutationObserver(queryClient, {
       mutationKey: placeMutationKey("acme"),
@@ -464,7 +464,7 @@ describe("a confirmed card move or new issue", () => {
         NO_READS,
       ),
       // As the board does, before the write behind it starts.
-      onSuccess: ({ card }) => storeBoardCard(queryClient, "acme", card),
+      onSuccess: (answer) => storeBoardCard(queryClient, "acme", answer),
     }).mutate(
       moveOn(boardOf(cards), {
         key: "acme/api#5",
@@ -533,9 +533,9 @@ describe("a confirmed card move or new issue", () => {
         .getQueryData<Board>(boardQueryKey("acme", board))
         ?.cards.map((card) => `${card.number} ${card.column}`)
 
-    storeBoardCard(queryClient, "acme", { ...issue(1, "a1"), column: "Status/Blocked" })
-    storeBoardCard(queryClient, "acme", { ...issue(5, "a5"), column: "todo" })
-    storeBoardCard(queryClient, "Acme", issue(9, "a0"))
+    storeBoardCard(queryClient, "acme", { card: { ...issue(1, "a1"), column: "Status/Blocked" } })
+    storeBoardCard(queryClient, "acme", { card: { ...issue(5, "a5"), column: "todo" } })
+    storeBoardCard(queryClient, "Acme", { card: issue(9, "a0") })
 
     expect(numbers("default")).toEqual(["1 Status/Blocked", "5 todo", "9 todo"])
     expect(numbers("hiding")).toEqual(["5 todo", "9 todo"])
@@ -556,7 +556,7 @@ describe("a confirmed card move or new issue", () => {
     queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf([held, other]))
     queryClient.setQueryData(planQueryKey("acme", "default"), planOf([held, other]))
 
-    storeBoardCard(queryClient, "acme", moved)
+    storeBoardCard(queryClient, "acme", { card: moved })
 
     expect(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards).toEqual([
       other,
@@ -582,7 +582,7 @@ describe("a confirmed card move or new issue", () => {
       unlisted: { 5: 0 },
     })
 
-    storeBoardCard(queryClient, "acme", renamed)
+    storeBoardCard(queryClient, "acme", { card: renamed })
 
     const stored = { ...renamed, plan: later }
     expect(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards).toEqual([
@@ -628,7 +628,7 @@ describe("a confirmed card move or new issue", () => {
       // api took another name, and another repository took api's, with an issue #1 of its own.
       const other = { ...issue(1, null), repoId: testRepoId("api") + 100, title: "Another" }
 
-      storeBoardCard(queryClient, "acme", other)
+      storeBoardCard(queryClient, "acme", { card: other })
 
       expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.items).toEqual([
         other,
@@ -1004,7 +1004,7 @@ describe("a move made on top of an earlier move of the same card", () => {
         },
         NO_READS,
       ),
-      onSuccess: ({ card }: MoveCardResult) => storeBoardCard(queryClient, "acme", card),
+      onSuccess: (answer: MoveCardResult) => storeBoardCard(queryClient, "acme", answer),
     }
     const results = writes.map((write) => new MutationObserver(queryClient, options).mutate(write))
     return { sent, results: Promise.allSettled(results) }
@@ -1090,7 +1090,7 @@ describe("a confirmed write", () => {
     queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf(cards), { updatedAt: 10 })
     queryClient.setQueryData(planQueryKey("acme", "default"), planOf(cards), { updatedAt: 20 })
 
-    storeBoardCard(queryClient, "acme", issue(1, "a3"))
+    storeBoardCard(queryClient, "acme", { card: issue(1, "a3") })
     storePlan(queryClient, "acme", {
       key: "acme/api#2",
       repoId: testRepoId("api"),

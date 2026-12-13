@@ -162,7 +162,7 @@ describe("a card edit answered under the name its repository took as it wrote", 
     expect(sevens(cached(both).board)).toEqual(["acme/api#7"])
 
     const card = await assign()
-    storeBoardCard(client.queryClient, "acme", card)
+    storeBoardCard(client.queryClient, "acme", { card })
 
     expect(card).toMatchObject({ key: "acme/service#7", repoId: API })
     const { board, plan } = cached(both)
@@ -180,7 +180,7 @@ describe("a card edit answered under the name its repository took as it wrote", 
     const { client, assign, cached, reading } = await setUp()
     expect(sevens(cached("default").board)).toEqual(["acme/api#7"])
 
-    storeBoardCard(client.queryClient, "acme", await assign())
+    storeBoardCard(client.queryClient, "acme", { card: await assign() })
     reading.fails = true
     const refreshed = await (await client.open({ kind: "board", board: "default" })).refetch()
 
@@ -202,7 +202,7 @@ describe("a card edit answered under the name its repository took as it wrote", 
       const { client, assign, cached, counted, reading } = await setUp(change)
       expect(counted()).toBe(1)
 
-      storeBoardCard(client.queryClient, "acme", await assign())
+      storeBoardCard(client.queryClient, "acme", { card: await assign() })
 
       expect(sevens(cached("default").plan)).toEqual([])
       expect(counted()).toBe(1)
@@ -227,7 +227,7 @@ describe("a card edit answered under the name its repository took as it wrote", 
     const { client, assign, counted, startWithNext } = await setUp(transfer)
     const { active, next } = await startWithNext()
     // The edit's answer names the issue under the organization its repository moved to.
-    storeBoardCard(client.queryClient, "acme", await assign())
+    storeBoardCard(client.queryClient, "acme", { card: await assign() })
     expect(counted(active)).toBe(1)
 
     client.changeSprint("default", active, { rollover: next })
@@ -242,10 +242,10 @@ describe("a card edit answered under the name its repository took as it wrote", 
     const { forgejo, client, both, assign, cached, counted, reading } = await setUp((forgejo) => {
       if (renames.next) renameApi(forgejo)
     })
-    storeBoardCard(client.queryClient, "acme", await assign())
+    storeBoardCard(client.queryClient, "acme", { card: await assign() })
     renames.next = false
     forgejo.renameRepo("acme", "service", "api")
-    storeBoardCard(client.queryClient, "acme", await assign())
+    storeBoardCard(client.queryClient, "acme", { card: await assign() })
     expect(sevens(cached("default").plan)).toEqual(["acme/api#7"])
 
     // api takes the name service again, which a read of Both lists the issue under.
@@ -261,7 +261,7 @@ describe("a card edit answered under the name its repository took as it wrote", 
     [
       "an edit's answer under that name",
       async ({ client, assign }: SetUp) =>
-        storeBoardCard(client.queryClient, "acme", await assign()),
+        storeBoardCard(client.queryClient, "acme", { card: await assign() }),
     ],
     [
       "a read of another board under that name",
@@ -279,7 +279,7 @@ describe("a card edit answered under the name its repository took as it wrote", 
         if (renames.next) renameApi(forgejo)
       })
       const { forgejo, client, assign, cached, counted, reading } = set
-      storeBoardCard(client.queryClient, "acme", await assign())
+      storeBoardCard(client.queryClient, "acme", { card: await assign() })
       reading.fails = true
       const plan = await client.open({ kind: "plan", board: "default" })
       expect((await plan.refetch()).isError).toBe(true)
@@ -294,7 +294,7 @@ describe("a card edit answered under the name its repository took as it wrote", 
       expect(counted()).toBe(1)
       // An edit's answer takes it off the plan again, under service, which api takes as it writes.
       renames.next = true
-      storeBoardCard(client.queryClient, "acme", await assign())
+      storeBoardCard(client.queryClient, "acme", { card: await assign() })
       expect(sevens(cached("default").plan)).toEqual([])
       expect(counted()).toBe(1)
     },
