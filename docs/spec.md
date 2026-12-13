@@ -366,7 +366,12 @@ the board.
     its card that failed, decides no end, since the server never gets it. This holds for each issue
     the drop names. When the server does not save one of those, or saves such a move without
     its place, the drop is not sent either, since the server may have found another end and the drop
-    would land beside the issue past issues nobody moved. A write
+    would land beside the issue past issues nobody moved. An issue the drop does not name decides
+    none of this, since the server ranks the drop directly beside the issues it names: when that
+    issue's own write to an end finds another end, as once a write that decided that end was not
+    saved, or once someone else changed the issue at that end, as by closing the card at the top of
+    the column a new issue goes to, it may land on the other side of the drop than the page showed
+    it, and the drop goes all the same. A write
     that failed before the member made the drop counts for nothing, since the board then showed the
     issue where the writes after it put it. The dropped card shows where
     it stays once the write it rests on ends, and a notice says it did not move, naming the issue

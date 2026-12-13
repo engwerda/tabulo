@@ -187,7 +187,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   earlier write of the issue of one of those, and, for each of those to an end, the writes that may
   have decided its own list's end in turn; every write when a settings save or sprint deletion or
   close made before that end is on its way, or the projection could not show the write or its
-  issue. It rests on none of the issue's own, by its identity where both writes have one
+  issue. It rests on no write that decided the end of an issue it does not name, which may land on
+  the other side of the drop. It rests on none of the issue's own, by its identity where both writes have one
   (`sameWritten`, `writtenIssue`: a move's as the newest read lists its key, else
   `MoveWrite.repoId`; a new issue on its way by its key), which each keeps
   (`AtEnd`'s `own`) so the notice names another issue's write before the issue's own and tells them
