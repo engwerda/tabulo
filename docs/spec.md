@@ -1217,7 +1217,8 @@ gives no advice on closing a sprint until a read answers.
   the issue as the user first, so a user plans only issues they can read.
 - **Address.** `/plan/<org>` opens the default board's plan and `/plan/<org>/<id>` another
   board's. `item=<owner>/<repo>#<number>` opens the issue's preview, as on the dashboard, of the
-  repository of the row that opened it, with
+  repository of the row that opened it, under its repository's new name once a read lists it so,
+  with
   where the plan has the issue, its list and place or New, its sprint, and its estimate, beside
   its description.
 

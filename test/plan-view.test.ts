@@ -1053,6 +1053,31 @@ describe("findPlanPreview and planPreviewMiss", () => {
     expect(findPlanPreview("acme", lists, "acme/api#2", shown.issue.repoId + 1)).toBeUndefined()
   })
 
+  it("finds the row's issue under its repository's new name once another took the old one", () => {
+    // A read after api was renamed core, and another repository took api's name, lists the issue
+    // as core#2 and the other's #2 as api#2.
+    const shown = findPlanPreview("acme", planLists(backlog), "acme/api#2")
+    if (shown === undefined) throw new Error("the plan does not list api#2")
+    const { repoId } = shown.issue
+    const read = {
+      ...backlog,
+      items: backlog.items.flatMap((each) =>
+        each.number === 2
+          ? [
+              { ...each, key: "acme/core#2", repo: "core" },
+              { ...each, key: "acme/api#2", repoId: repoId + 1, title: "Another" },
+            ]
+          : [each],
+      ),
+    }
+
+    const found = findPlanPreview("acme", planLists(read), "acme/api#2", repoId)
+    expect(found?.issue).toMatchObject({ key: "acme/core#2", repoId })
+    expect(found?.item.title).toBe(shown.item.title)
+    // A link, which names no row, finds the issue under the name.
+    expect(findPlanPreview("acme", planLists(read), "acme/api#2")?.item.title).toBe("Another")
+  })
+
   it("names the repository id of each issue it lists of a repository, whatever the case", () => {
     const shown = findPlanPreview("acme", planLists(backlog), "acme/api#2")
     const listed = planRepoIds(backlog, "ACME/Api")

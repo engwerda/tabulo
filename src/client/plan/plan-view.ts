@@ -612,11 +612,6 @@ export type PlanPreview = {
 export const planItemRef = (org: string, item: Pick<ShownCard, "repo" | "number">) =>
   `${org}/${item.repo}#${item.number}`
 
-/**
- * The preview of `ref` among the lists of `org`'s plan, matching without regard to case. A preview
- * a row opened is of that row's repository, `repoId`: a read after another repository took the
- * name lists another issue under `ref`.
- */
 /** The lists a preview finds its issue in. */
 const previewLists = (lists: PlanLists): ReadonlyArray<PlanListId> => [
   ...sprintLists(lists).map((each) => sprintListId(each.sprint.id)),
@@ -635,6 +630,12 @@ export const planRepoIds = (plan: ShownPlan, repo: string) => {
   )
 }
 
+/**
+ * The preview of `ref` among the lists of `org`'s plan, matching without regard to case. A preview
+ * a row opened is of that row's repository, `repoId`: a read after another repository took the
+ * name lists another issue under `ref`, and a read after its repository was renamed lists it under
+ * the new name only, where the preview finds it by that id and `ref`'s number.
+ */
 export const findPlanPreview = (
   org: string,
   lists: PlanLists,
@@ -642,31 +643,39 @@ export const findPlanPreview = (
   repoId?: number,
 ): PlanPreview | undefined => {
   const wanted = ref.toLowerCase()
-  for (const list of previewLists(lists)) {
-    const items = listItems(lists, list)
-    const index = items.findIndex(
-      (item) =>
-        isAnswered(item) &&
-        planItemRef(org, item).toLowerCase() === wanted &&
-        (repoId === undefined || item.repoId === repoId),
-    )
-    const item = items[index]
-    if (item !== undefined && isAnswered(item)) {
-      return {
-        issue: panelIssue(`${org}/${item.repo}`, item.repoId, item.number, {
-          kind: "issue",
-          title: item.title,
-          url: item.url,
-          closed: item.state === "closed",
-        }),
-        item,
-        list,
-        index,
-        count: items.length,
+  const number = Number(wanted.slice(wanted.lastIndexOf("#") + 1))
+  const found = (matches: (item: PlanItem) => boolean) => {
+    for (const list of previewLists(lists)) {
+      const items = listItems(lists, list)
+      const index = items.findIndex((item) => isAnswered(item) && matches(item))
+      const item = items[index]
+      if (item !== undefined && isAnswered(item)) {
+        return {
+          issue: panelIssue(`${org}/${item.repo}`, item.repoId, item.number, {
+            kind: "issue",
+            title: item.title,
+            url: item.url,
+            closed: item.state === "closed",
+          }),
+          item,
+          list,
+          index,
+          count: items.length,
+        }
       }
     }
+    return undefined
   }
-  return undefined
+  return (
+    found(
+      (item) =>
+        planItemRef(org, item).toLowerCase() === wanted &&
+        (repoId === undefined || item.repoId === repoId),
+    ) ??
+    (repoId === undefined
+      ? undefined
+      : found((item) => item.repoId === repoId && item.number === number))
+  )
 }
 
 /**

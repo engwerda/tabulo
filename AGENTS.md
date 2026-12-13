@@ -329,7 +329,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `sprintClosedNotice`), and of a lost answer nothing.
   - A close's preview (`closePreview`, `rolloverMayOverflow`) and `velocity`; `planPageReads`
     reads History with the plan (`historyView`).
-  - What `?item=` names (`findPlanPreview`); the estimate picker's rules (`COMMON_POINTS`,
+  - What `?item=` names (`findPlanPreview`, of the row's repository id, by its number under any
+    name when no list has the address's); the estimate picker's rules (`COMMON_POINTS`,
     `parsePoints`, `pointsStep`).
   - What a screen reader hears of an estimate in that issue's preview (`estimateSaid`): of a saved
     one only while the issue shows its points, and of a lost answer until a read shows them saved
