@@ -85,6 +85,7 @@ import {
 } from "./board-view.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
+  fieldMovesNone,
   identityOf,
   newestBoardSettings,
   newestCards,
@@ -1028,7 +1029,14 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
     writes: [...ended.writes, ...queue.pending],
     unconfirmed: ended.writes.length,
     placedBy: views.placedBy,
-    movesNone: views.movesNone,
+    // The projection runs only the writes on their way. Of those that ended, an estimate or epic
+    // choice moves no issue when it clears its field or the server answered its issue with a plan.
+    movesNone: new Set([
+      ...views.movesNone,
+      ...ended.writes.filter(
+        (write) => isFieldWrite(write) && fieldMovesNone(write, null, reads.known),
+      ),
+    ]),
     read: newestCards(reads),
     settings: new Map(
       [...views.boards, ...views.plans].map(([id, view]) => [id, view.board] as const),

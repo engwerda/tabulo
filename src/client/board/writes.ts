@@ -138,8 +138,9 @@ export type Ahead = {
   readonly unconfirmed: number
   readonly placedBy: ReadonlyMap<string, PlacedBy>
   /**
-   * The writes on their way that move no issue (`OrgViews.movesNone`): those that will not be
-   * sent, and some estimates and epic choices. One that ended may have moved one.
+   * The writes among `writes` that move no issue: those on their way that the projection found
+   * move none (`OrgViews.movesNone`), and those that ended that clear their field or whose issue
+   * the server answered with a plan (`fieldMovesNone`). Any other that ended may have moved one.
    */
   readonly movesNone: ReadonlySet<OrgWrite>
   readonly read: ReadonlyMap<string, SeenCard>

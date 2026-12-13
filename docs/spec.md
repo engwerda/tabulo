@@ -332,7 +332,10 @@ the board.
     that clears it, or one of an issue that has a plan as the writes before it leave it, however the
     page showed the issue when the member made it, since one made for an issue an earlier estimate
     gave a plan gives it its first once that earlier one fails. An issue the server answered with a
-    plan this session has one, though no read lists it now, since no plan is ever deleted. Each
+    plan this session has one, though no read lists it now, since no plan is ever deleted. Of the
+    member's writes that ended, which the page keeps while a drag holds its view, an estimate or
+    epic moves no issue when it clears it or the server answered its issue with a plan this session,
+    since the page cannot tell what the writes before it left. Each
     write to an end among those had its end found the same way, so the drop also rests on the writes
     made before it that may have decided that end, which may be the issue's own. A write on its way
     that will not be sent, since a write it rests on already was not saved, as a move after a move of

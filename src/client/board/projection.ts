@@ -935,6 +935,21 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
 }
 
 /**
+ * Whether the estimate or epic choice `write` moves no issue, with `plan` its issue's plan as the
+ * writes before it leave it. Only a value for an issue without a plan moves it: the server gives it
+ * its first, after every other. One the server answered with a plan this session (`known`) has one
+ * still, though no read lists it now, since no statement deletes a plan.
+ */
+export const fieldMovesNone = (
+  write: FieldWrite,
+  plan: CardPlan | null,
+  known: ReadonlyMap<string, CardPlan>,
+) =>
+  (write._tag === "Points" ? write.points : write.epic) === null ||
+  plan !== null ||
+  known.has(identityOf(write))
+
+/**
  * An estimate or an epic choice, on every plan and board as the server's answer will be: the
  * issue's plan as the writes before it leave it, with the estimate's points or the chosen epic, or
  * for an issue without a plan, a plan in the backlog ranked after every plan the client knows, as
@@ -949,12 +964,7 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
   const shows = known !== undefined && sameIssue(known, write)
   const plan = shows ? (plans.get(write.key) ?? null) : null
   const value = write._tag === "Points" ? write.points : write.epic
-  // Only a value for an issue without a plan moves it: the server gives it its first, after every
-  // other. One the server answered with a plan this session has one still, though no read lists it
-  // now, since no statement deletes a plan.
-  if (value === null || plan !== null || projecting.known.has(identityOf(write))) {
-    projecting.movesNone.add(write)
-  }
+  if (fieldMovesNone(write, plan, projecting.known)) projecting.movesNone.add(write)
   if (plan === null && value === null) return
   const withField = (on: CardPlan | null, at: string): CardPlan => ({
     rank: at,

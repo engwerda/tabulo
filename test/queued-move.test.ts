@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
 import { dropColumn } from "../src/client/board/board-settings.ts"
-import { storeSavedBoard } from "../src/client/board/board-sync.ts"
+import { holdForDrag, storeSavedBoard } from "../src/client/board/board-sync.ts"
 import {
   boardQueryKey,
   boardWriteKey,
@@ -23,7 +23,7 @@ import {
   sendingFrom,
   undoMove,
 } from "../src/client/board/writes.ts"
-import { planLists, type ShownPlan } from "../src/client/plan/plan-view.ts"
+import { planLists, planQueryKey, type ShownPlan } from "../src/client/plan/plan-view.ts"
 import type {
   Board,
   BoardCard,
@@ -1532,6 +1532,83 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     expect(await client.step()).toMatchObject(fulfilled)
     expect(await client.step()).toMatchObject(fulfilled)
     expect(layout(await client.fetchBoard("default"))).toEqual(seen)
+  })
+
+  it("is sent beside an issue at an end once an estimate of a planned issue made before that end was lost while a drag held the plan", async () => {
+    const { client, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5].map((n) => issue("api", n)),
+      ),
+    ])
+    await order(backlog(1, 2, 3, 4).map((key) => `acme/${key}`))
+    const plan = { kind: "plan", board: "default" } as const
+    await client.open(plan)
+    await client.landAll()
+    // Offline, on the Plan page, the planned api#1 gets an estimate, and api#2 goes to the bottom of
+    // the backlog, below api#4.
+    client.estimate("default", "acme/api#1", 3)
+    client.place("default", { key: "acme/api#2", toSprint: null, target: BOTTOM_END })
+    // The member starts a drag while the estimate goes, whose answer a gateway loses; the drag holds
+    // the plan from the read after it.
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    // The drag ends, and the page makes its drop: the New api#5 between api#4 and api#2.
+    end()
+    client.place("default", {
+      key: "acme/api#5",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#2" },
+    })
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(backlog(1, 3, 4, 5, 2))
+
+    // api#1 had a plan, so the estimate decided no end of a list.
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(backlog(1, 3, 4, 5, 2))
+    await client.landAll()
+    client.close(plan)
+  })
+
+  it("is not sent beside an issue at an end once an estimate of a New issue made before that end could not be confirmed while a drag held the plan", async () => {
+    const { client, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+    ])
+    await order(backlog(1, 2, 3, 4).map((key) => `acme/${key}`))
+    const plan = { kind: "plan", board: "default" } as const
+    await client.open(plan)
+    await client.landAll()
+    // As above, but the estimate is of the New api#5, which it gives a plan after every other, so
+    // api#2 goes below api#5; and the estimate is not saved, though the page cannot tell.
+    const estimate = client.estimate("default", "acme/api#5", 3)
+    const toEnd = client.place("default", { key: "acme/api#2", toSprint: null, target: BOTTOM_END })
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    end()
+    client.place("default", {
+      key: "acme/api#6",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#2" },
+    })
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: estimate, outcome: "unconfirmed", end: toEnd },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#2, whose place at the end of its list depended on the estimate of api#5, which could not be confirmed.",
+    )
+    await client.landAll()
+    client.close(plan)
   })
 })
 
