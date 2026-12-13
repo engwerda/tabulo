@@ -624,12 +624,12 @@ const previewLists = (lists: PlanLists): ReadonlyArray<PlanListId> => [
   "fresh",
 ]
 
-/** The repository ids of the issues the plan's lists hold under `ref`, without regard to case. */
-export const planRepoIds = (org: string, lists: PlanLists, ref: string) => {
-  const wanted = ref.toLowerCase()
+/** The repository ids of the issues the plan's lists hold of the repository `repo`, any case. */
+export const planRepoIds = (org: string, lists: PlanLists, repo: string) => {
+  const wanted = repo.toLowerCase()
   return previewLists(lists).flatMap((list) =>
     listItems(lists, list).flatMap((item) =>
-      isAnswered(item) && planItemRef(org, item).toLowerCase() === wanted ? [item.repoId] : [],
+      isAnswered(item) && `${org}/${item.repo}`.toLowerCase() === wanted ? [item.repoId] : [],
     ),
   )
 }

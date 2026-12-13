@@ -211,11 +211,13 @@ const epicRelations = (data: Epics, ref: string, repoId: number | undefined) => 
   return { member, link }
 }
 
-/** The repository ids of the issues every epic of the answer lists or is described by under `ref`. */
-export const epicRepoIds = (data: Epics, ref: string) =>
+/** The repository ids of the issues of `repo` that every epic of the answer lists or is described by. */
+export const epicRepoIds = (data: Epics, repo: string) =>
   data.epics.flatMap((epic) =>
     [...epic.issues, ...(epic.issue === null ? [] : [epic.issue])].flatMap((issue) =>
-      issue._tag === "Issue" && named(ref)(issue) ? [issue.repoId] : [],
+      issue._tag === "Issue" && issue.repo.toLowerCase() === repo.toLowerCase()
+        ? [issue.repoId]
+        : [],
     ),
   )
 

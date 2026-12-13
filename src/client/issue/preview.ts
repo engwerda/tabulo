@@ -124,12 +124,12 @@ export const previewNow = <P extends { readonly issue: PanelIssue }>(
 
 /**
  * Whether the page knows that another repository took the name `issue` was read under: it lists
- * another repository's issue under `issue`'s reference. `listed` answers the repository ids of the
- * issues the page lists under a reference. The issue's Forgejo address, by that name, may then
- * open the other one.
+ * another repository's issue, of any number, under that repository name. `listed` answers the
+ * repository ids of what the page lists of a repository, by its `owner/name`. The issue's Forgejo
+ * address, by that name, may then open the other repository's page.
  */
-export const nameTaken = (issue: PanelIssue, listed: (ref: string) => ReadonlyArray<number>) =>
-  listed(issueRef(issue)).some((repoId) => repoId !== issue.repoId)
+export const nameTaken = (issue: PanelIssue, listed: (repo: string) => ReadonlyArray<number>) =>
+  listed(`${issue.owner}/${issue.repo}`).some((repoId) => repoId !== issue.repoId)
 
 /** The notice that closes a preview the page does not list. */
 export type MissNotice = { readonly title: string; readonly detail: string }

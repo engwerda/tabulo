@@ -88,17 +88,13 @@ const notificationTargets = (data: Dashboard) =>
     (notification) => notificationTarget(notification) ?? [],
   )
 
-/** The repository ids of the items and notifications the dashboard lists under `ref`. */
-export const listedRepoIds = (data: Dashboard, ref: string) => {
-  const wanted = ref.toLowerCase()
+/** The repository ids of the items and notifications the dashboard lists of the repository `repo`. */
+export const listedRepoIds = (data: Dashboard, repo: string) => {
+  const wanted = repo.toLowerCase()
   return [
-    ...loadedItems(data)
-      .filter((item) => itemRef(item).toLowerCase() === wanted)
-      .map((item) => item.repoId),
-    ...notificationTargets(data)
-      .filter((target) => target.ref.toLowerCase() === wanted)
-      .map((target) => target.notification.repoId),
-  ]
+    ...loadedItems(data),
+    ...(data.notifications._tag === "Loaded" ? data.notifications.items : []),
+  ].flatMap((listed) => (listed.repo.toLowerCase() === wanted ? [listed.repoId] : []))
 }
 
 /**

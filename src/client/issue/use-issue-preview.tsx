@@ -133,10 +133,10 @@ export type PreviewSource<P extends { readonly issue: PanelIssue }> = {
    */
   readonly find: (ref: string, repoId: number | undefined) => P | undefined
   /**
-   * The repository ids of the issues the page lists under `ref`, in any of its loaded data,
-   * matching without regard to case (`nameTaken`).
+   * The repository ids of what the page lists of the repository `repo`, its `owner/name`, in any
+   * of its loaded data, matching without regard to case (`nameTaken`).
    */
-  readonly listed: (ref: string) => ReadonlyArray<number>
+  readonly listed: (repo: string) => ReadonlyArray<number>
   /** The page's last read succeeded and came after the page opened, so a miss is current. */
   readonly fresh: boolean
   /** The notice that closes a preview the page does not list; null keeps it in the address. */

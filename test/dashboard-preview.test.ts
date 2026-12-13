@@ -303,6 +303,18 @@ describe("findPreview", () => {
       expect(previews.map((now) => now.nameTaken)).toEqual([false, true])
     })
 
+    it("says another repository took the name once the page lists any issue of it under the name", () => {
+      const other = { ...item("acme/web", 10), repoId: replacement.repoId }
+
+      const previews = previewsOver("acme/web#9", web.repoId, [
+        dashboard({ assigned: loaded([web]) }),
+        dashboard({ assigned: loaded([other]) }),
+      ])
+
+      expect(previews.map((now) => now.shown?.issue.repoId)).toEqual([web.repoId, web.repoId])
+      expect(previews.map((now) => now.nameTaken)).toEqual([false, true])
+    })
+
     it("says nothing was taken of an issue it keeps under its own name or finds under a new one", () => {
       expect(
         previewsOver("acme/web#9", web.repoId, [

@@ -382,8 +382,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   the repository id of the row that opened it (`previewedRepoId`), the preview it holds with the
   address it was found for (`HeldPreview`, `previewNow`), which keeps the address on that issue's
   repository id through renames and shows it when a refresh no longer lists the issue, and whether
-  the page lists another repository's issue under the shown issue's name (`nameTaken`, by the
-  page's `listed`: `listedRepoIds`, `planRepoIds`, `epicRepoIds`), which `PreviewControls` passes
+  the page lists another repository's issue, of any number, under the shown issue's repository
+  name (`nameTaken`, by the page's `listed`: `listedRepoIds`, `planRepoIds`, `epicRepoIds`), which `PreviewControls` passes
   to `IssuePanel`, which then links nothing to Forgejo, the notice for an address the page does not list, `O` and
   `Escape`, and where focus returns, to a row of the issue's repository id and number, whatever
   name it lists the issue under (`rowPreviews`). Its pure

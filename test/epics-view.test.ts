@@ -235,7 +235,7 @@ describe("epic preview", () => {
     })
   })
 
-  it("names the repository of each issue under a reference, in an epic or describing one", () => {
+  it("names the repository id of each issue of a repository, in an epic or describing one", () => {
     const member = issue("acme/web", 9, { title: "Checkout form" })
     const replacement = read("acme/web", 9, { repoId: 99, title: "Replacement" })
     const data = answer([
@@ -243,8 +243,8 @@ describe("epic preview", () => {
       epic(2, 0, 0, { issue: replacement }),
     ])
 
-    expect(epicRepoIds(data, "ACME/web#9")).toEqual(["acme/web".length, 99])
-    expect(epicRepoIds(data, "acme/web#8")).toEqual([])
+    expect(epicRepoIds(data, "ACME/web")).toEqual(["acme/web".length, 99])
+    expect(epicRepoIds(data, "acme/we")).toEqual([])
   })
 
   it("finds the issue that describes an epic, and the epic the same issue is in", () => {
