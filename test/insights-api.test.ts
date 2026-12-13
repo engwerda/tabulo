@@ -230,6 +230,55 @@ describe("GET /api/insights", () => {
     expect(insights.ci).toBeNull()
   })
 
+  it("names a repository renamed while Tabulo read it, and links its pages, by its new name", async () => {
+    // api is renamed core after Tabulo listed it, as Tabulo reads it again; a stale assigned issue
+    // and a failing run link to their pages.
+    let reads = 0
+    const org = insightsOrg()
+    const api = org.repos[0]
+    if (api === undefined) throw new Error("no repository api")
+    org.repos[0] = {
+      ...api,
+      issues: [
+        ...api.issues,
+        boardIssue("api", 7, {
+          title: "Stale",
+          created_at: "2026-09-01T08:00:00Z",
+          updated_at: "2026-09-01T08:00:00Z",
+          assignees: [
+            { id: 9, login: "grace", full_name: "Grace Hopper", avatar_url: grace.avatar_url },
+          ],
+        }),
+      ],
+      actionRuns: [actionRun(5, "failure", "2026-11-07T07:00:00Z", 10), ...(api.actionRuns ?? [])],
+    }
+    const { forgejo, call, cookie } = await setup({
+      orgs: [org],
+      intercept: (method, path) => {
+        if (method === "GET" && path === "/api/v1/repos/acme/api" && ++reads === 2) {
+          forgejo.renameRepo("acme", "api", "core")
+        }
+        return undefined
+      },
+    })
+
+    const response = await call("/api/insights?org=acme&repos=api&days=30", {
+      headers: { cookie },
+    })
+
+    expect(reads).toBe(2)
+    const insights = (await response.json()) as Insights
+    expect(insights.failedRepos).toEqual([])
+    expect(insights.repoStats.map((repo) => repo.name)).toEqual(["core"])
+    expect(insights.attention.map((item) => `${item.kind} ${item.url}`)).toEqual(
+      expect.arrayContaining([
+        "failing_ci https://forgejo.example/acme/core/actions/runs/5",
+        "stale_issue https://forgejo.example/acme/core/issues/7",
+      ]),
+    )
+    expect(JSON.stringify(insights).toLowerCase()).not.toContain("forgejo.example/acme/api")
+  })
+
   it("reads a repository's languages of the repository its first read answered", async () => {
     // api's first read is held until its languages are read, if they are read meanwhile; then
     // api is renamed away and next takes its name before that read answers.

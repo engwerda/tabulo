@@ -1430,7 +1430,10 @@ its workflow runs created since then, its languages, and its open milestones. It
 repositories at a time. A repository that fails to load is listed in `failedRepos`, and the
 others still show. Languages, milestones, and runs do not name their repository, so Tabulo reads
 the repository before them and again after them, and lists one that answers another id the second
-time in `failedRepos`: it was renamed or replaced meanwhile, and those reads may be of either. Insights count each repository once, by its id, as two chosen names may
+time in `failedRepos`: it was renamed or replaced meanwhile, and those reads may be of either. One
+that answers its id under a new name was renamed meanwhile: it shows by that name, and its issues'
+and runs' pages that Tabulo listed under the old name link by the new one, since another
+repository may take the old name. Insights count each repository once, by its id, as two chosen names may
 answer as one repository once one was renamed to the other, and each issue and pull request once,
 by its repository's id and number, whichever read listed it, as a listing may answer from another
 repository that took the name since. An issue counts for its own repository when Tabulo read that

@@ -16,6 +16,11 @@ import {
   type ForgejoUnauthorized,
 } from "./errors.ts"
 import { type AccessToken, ForgejoClient, type PageBudget, sharePages } from "./forgejo/client.ts"
+import type {
+  ForgejoActionRun,
+  ForgejoInsightIssue,
+  ForgejoInsightRepo,
+} from "./forgejo/schemas.ts"
 import { buildInsights, insightPeriods, type RepoActivity } from "./insights.ts"
 import { isTimeZone } from "./time-zone.ts"
 
@@ -87,6 +92,23 @@ type RepoResult =
   | { readonly _tag: "Failed"; readonly repo: string; readonly message: string }
 
 /**
+ * The repository as its last read answered it, `again`, and its issues' and runs' addresses moved
+ * from its address as its first read answered it, `first`, to that one's: a rename between the two
+ * keeps its id, and left the reads before it with the old name, which another repository may take.
+ */
+const movedTo = (first: ForgejoInsightRepo, again: ForgejoInsightRepo) => {
+  const from = `${first.html_url.toLowerCase()}/`
+  const move = (url: string) =>
+    url.toLowerCase().startsWith(from) ? `${again.html_url}/${url.slice(from.length)}` : url
+  return {
+    repo: again,
+    issue: (issue: ForgejoInsightIssue) =>
+      issue.repository.id === again.id ? { ...issue, html_url: move(issue.html_url) } : issue,
+    run: (run: ForgejoActionRun) => ({ ...run, html_url: move(run.html_url) }),
+  }
+}
+
+/**
  * Reads the chosen repositories as the user who owns `token` and aggregates them. A repository
  * that fails to load is reported in `failedRepos`, and a listing cut short by the page budget in
  * `incomplete`; only an auth failure escapes.
@@ -108,7 +130,9 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
       // milestones, and runs do not name their repository, so one that answers another id the
       // second time was renamed or replaced meanwhile, and those reads may be of either. The first
       // read takes the repository's share too, so a repository that fails it still gives its
-      // pages back to the others.
+      // pages back to the others. A rename meanwhile keeps the id: the second read answers the new
+      // name, and the reads before it that answered the old one move to it (`movedTo`), since
+      // another repository may take the old name.
       return share((budget) =>
         Effect.flatMap(forgejo.insightRepo(token, ref), (repo) =>
           Effect.all(
@@ -128,7 +152,7 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
           ).pipe(
             Effect.flatMap((lists) =>
               Effect.map(forgejo.insightRepo(token, ref), (again) =>
-                again.id === repo.id ? { ...lists, repo } : undefined,
+                again.id === repo.id ? { ...lists, moved: movedTo(repo, again) } : undefined,
               ),
             ),
           ),
@@ -141,12 +165,12 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
               : {
                   _tag: "Loaded",
                   activity: {
-                    repo: lists.repo,
+                    repo: lists.moved.repo,
                     languages: lists.languages,
                     milestones: lists.milestones.items,
-                    open: lists.open.items,
-                    closed: lists.closed.items,
-                    runs: lists.runs?.items ?? null,
+                    open: lists.open.items.map(lists.moved.issue),
+                    closed: lists.closed.items.map(lists.moved.issue),
+                    runs: lists.runs?.items.map(lists.moved.run) ?? null,
                   },
                   incomplete: LISTINGS.filter((listing) => lists[listing]?.complete === false),
                 },
