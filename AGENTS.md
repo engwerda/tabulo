@@ -295,8 +295,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     under the key it names alone, so none once a newer read lists it under its repository's new
     name, `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`, a newer read as it has it,
-    `Listings.asRead`, and none once a read or answer names the issue otherwise than the drop,
-    `renamedFrom`, since the server takes a neighbour only under its repository's name), `placedBy` (`placedAt`: by
+    `Listings.asRead`, and none, copy or not, under a name its repository no longer has by the
+    newest read or any write's answer that named it, `OrgReads.owners`, or that an answer gave the
+    copy otherwise, `renamedFrom`, since the server takes a neighbour only under its repository's
+    name), `placedBy` (`placedAt`: by
     the key the write shows the issue under, its column, every move and placement since the last write that ranked it that kept the rank
     (`kept`),
     and its rank as `rankedBy` has it), `movesNone`: the writes it leaves out as not sent

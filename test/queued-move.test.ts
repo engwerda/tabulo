@@ -2602,6 +2602,137 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   })
 })
 
+describe("a drop beside an issue whose repository was renamed while the drop waits", () => {
+  it("shows where the server leaves the issue once a sprint deletion on its way answers the neighbour under its new name, while the read the drop saw still lists the old", async () => {
+    const { client, ok, order, forgejo } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 9)]),
+    ])
+    await order(["acme/api#2", "acme/web#9", "acme/api#1", "acme/api#3"])
+    const added: unknown = await ok("/api/sprints", { org: "acme", board: "default", ...FIELDS })
+    const { sprint } = added as { sprint: Sprint }
+    // web#9 goes to the empty sprint, which keeps its rank.
+    await ok("/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "web",
+      number: 9,
+      repoId: WEB,
+      from: [{ sprint: null, listChanges: 0 }],
+      toSprint: sprint.id,
+      place: BOTTOM_END,
+    })
+    const read = await client.readPlan("default")
+    const rankOf = (plan: Plan | ShownPlan | undefined, key: string) =>
+      plan?.items.find((item) => item.key === key)?.plan?.rank
+    const before = rankOf(read, "acme/api#3")
+    expect(backlogOf(read)).toEqual(["api#2", "api#1", "api#3"])
+    // Offline, on the Plan page, ada deletes the sprint, which returns web#9 to the backlog at its
+    // rank, and drops api#3 between web#9 and api#1.
+    client.changeSprint("default", sprint.id, "SprintDelete")
+    expect(backlogOf(client.views().plans.get("default"))).toEqual([
+      "api#2",
+      "web#9",
+      "api#1",
+      "api#3",
+    ])
+    client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+    })
+    expect(backlogOf(client.views().plans.get("default"))).toEqual([
+      "api#2",
+      "web#9",
+      "api#3",
+      "api#1",
+    ])
+
+    // web is renamed site before the deletion is saved, whose answer names the issue site#9.
+    forgejo.renameRepo("acme", "web", "site")
+    expect(await client.step()).toMatchObject(fulfilled)
+    // The page keeps the read the drop was made on, which lists the issue under its old name.
+    const kept = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+    expect(kept?.items.map((item) => item.key)).toContain("acme/web#9")
+    // The server takes a neighbour only by its repository's name now, so it refuses the drop:
+    // api#3 shows where it is, and no write on its way put it there.
+    const shown = client.views()
+    expect(rankOf(shown.plans.get("default"), "acme/api#3")).toBe(before)
+    expect(shown.placedBy.get("acme/api#3")).toBeUndefined()
+    expect(backlogOf(shown.plans.get("default"))).toEqual(["api#2", "api#1", "api#3"])
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "neighbour_moved" },
+    })
+    const server = await client.fetchPlan("default")
+    expect(rankOf(server, "acme/api#3")).toBe(before)
+    expect(backlogOf(server)).toEqual(["api#2", "api#1", "api#3"])
+  })
+
+  it("shows where the server leaves the issue once a read names the neighbour's repository by its new name, though the drop kept the neighbour as it saw it and that read lists none of its issues", async () => {
+    const { client, ok, order, forgejo, boardOver } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 9)]),
+    ])
+    await order(["acme/api#2", "acme/web#9", "acme/api#1", "acme/api#3"])
+    const read = await client.readPlan("default")
+    const rankOf = (plan: Plan | ShownPlan | undefined, key: string) =>
+      plan?.items.find((item) => item.key === key)?.plan?.rank
+    const before = rankOf(read, "acme/api#3")
+    // Offline, on the Plan page, api#3 goes between web#9 and api#1; then someone takes web off the
+    // board, and the page reads its plan again, so no read lists web#9: the drop keeps it as it saw
+    // it, and the server reads it wherever its repository is.
+    client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+    })
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: read.board.version,
+      name: read.board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readPlan("default")
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#2", "api#3", "api#1"])
+
+    // web is renamed site, and the page reads board B, over api and site with Todo hidden, which
+    // lists no issue of site but reads the name.
+    forgejo.renameRepo("acme", "web", "site")
+    const b = await boardOver("B", ["api", "site"], ["todo"])
+    const other = await client.readBoard(b)
+    expect(other.readRepos).toContainEqual({ repo: "site", repoId: WEB })
+    expect(other.cards.filter((card) => card.repoId === WEB)).toEqual([])
+    // The server takes a neighbour only by its repository's name now, so it refuses the drop:
+    // api#3 shows where it is, and no write on its way put it there.
+    const shown = client.views()
+    expect(rankOf(shown.plans.get("default"), "acme/api#3")).toBe(before)
+    expect(shown.placedBy.get("acme/api#3")).toBeUndefined()
+    expect(backlogOf(shown.plans.get("default"))).toEqual(["api#2", "api#1", "api#3"])
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "neighbour_moved" },
+    })
+    const server = await client.fetchPlan("default")
+    expect(rankOf(server, "acme/api#3")).toBe(before)
+    expect(backlogOf(server)).toEqual(["api#2", "api#1", "api#3"])
+  })
+})
+
 describe("Undo of a move", () => {
   const setUp = async () => {
     const all = await session([

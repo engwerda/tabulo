@@ -726,7 +726,9 @@ issue: a move rests on none of its moves, and the boards show no move of the fir
   of each neighbour as the board the member dropped on showed it, a held one included, and of a new
   issue once the server answered it; Retry names the ids the failed move named, and a Retry beside
   a new issue whose creation failed is not sent. While the move waits, the board shows it nowhere
-  when it has another repository's issue under a neighbour's key.
+  when it has another repository's issue under a neighbour's key, or when the newest word the page
+  has of a neighbour's repository's name, from any read or any write's answer, is another than the
+  key's, since the server takes a neighbour only by the name its repository has.
 - `{ _tag: "End", end }`: the `top` or `bottom` of the column's planned cards, which the server
   finds. A drop among the cards without a plan sends the bottom, and a drop at the top of the
   column with no planned card below it sends the top.
@@ -1317,8 +1319,13 @@ it in its own sprint, and the server's
 answer to any saved write of the member's of the issue with a later plan, a deletion or close of its sprint included, replaces a copy, so a drop does not show beside the issue
 as it was before that write. Each of these finds a copy by the issue's repository id and number, and a
 copy of another repository's issue under the name stays. The server takes a neighbour only under
-the name its repository has when the drop comes, so the drop shows nowhere once a newer read or one
-of these answers has the issue under another name, as once its repository was renamed. A read is
+the name its repository has when the drop comes, so the drop shows nowhere once the newest word the
+page has of that repository's name, from any read or any write's answer and whatever issues it came
+with, is another than the one the drop names the issue by, as once its repository was renamed,
+whether the page finds the issue in the drop's copy, the read the drop was made on, or a newer
+read; and also once one of these answers has the copy under another name, as one that names two
+repositories under one name, which says nothing of either, or one of the issue in another
+organization does. A read is
 newer than the drop's sight of an issue by the issue's identity too: the drop finds the issue as a
 newer read lists it under its name when a read on its way with that one lists another repository's
 issue there, and the answer to a write the drop rests on changes what that read says of it only with a

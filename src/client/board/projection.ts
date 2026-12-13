@@ -407,9 +407,10 @@ const renamedIn = (shown: ReadonlyMap<string, SeenCard>) => {
  * under (`Listings.byKey`), gives the copy as it has it, which an answer to a write the drop rests
  * on changes only when its plan is later than that read's (`Listings.asRead`), whatever plan the
  * session learnt since, which the copy takes only then (`planOf`), and never its name
- * (`sightedAs`), and one that lists only another repository's issue under the name does not. A copy
- * under another name than the drop's is lost (`renamedFrom`). A drop beside a new issue on its way
- * finds the saved issue so too, under the key the server answered.
+ * (`sightedAs`), and one that lists only another repository's issue under the name does not. A
+ * neighbour named by a name its repository no longer has is lost, copy or not (`renamedFrom`). A
+ * drop beside a new issue on its way finds the saved issue so too, under the key the server
+ * answered.
  */
 const keptNeighbours = (
   { pending, answers, endings }: OrgQueue,
@@ -699,13 +700,17 @@ const goneIssues = <L extends SeenCard & { readonly landedAt?: number; readonly 
 }
 
 /**
- * Whether the drop names its neighbour `kept`, which it kept under `key`, by a name its repository
- * no longer has: a read newer than the drop's sight of the issue, or the server's answer to a write
- * the drop rests on, has it under another name, as once its repository was renamed. The server takes
- * a neighbour only while its repository has the name the drop names it by (`readShownIssue`).
+ * Whether a drop names its neighbour `issue`, under `key`, by a name its repository no longer has,
+ * whatever gives the neighbour now: the read the drop saw it in, a newer read, or the drop's copy
+ * (`keptNeighbours`). The newest read or saved answer that named the repository or the name, of any
+ * write and whatever issues it listed, said otherwise (`hasName`, `OrgReads.owners`), or the drop's
+ * copy, which takes the server's answers by the issue's identity, has it under another name, as
+ * after an answer that claims no name (`withNameClaims`) or a transfer to another organization.
+ * The server takes a neighbour only while its repository has the name the drop names it by
+ * (`readShownIssue`).
  */
-const renamedFrom = (key: string, { data }: KeptCard) =>
-  data.key.toLowerCase() !== key.toLowerCase()
+const renamedFrom = (owners: NameOwners, key: string, issue: BoardCard) =>
+  issue.key.toLowerCase() !== key.toLowerCase() || !hasName(owners, issue.repo, issue.repoId)
 
 /**
  * Whether a read sent after the answer of the read that `kept` came from came leaves out its issue
@@ -945,8 +950,8 @@ type Projecting = {
   readonly kept: ReadonlyMap<OrgWrite, Map<string, BoardCard>>
   /**
    * The issues each write was dropped beside that it shows beside nowhere: the member lost access to
-   * their repository since the drop saw them, or a newer read left out the issue as the write kept it
-   * (`keptGone`).
+   * their repository since the drop saw them, their repository no longer has the name the drop names
+   * them by (`renamedFrom`), or a newer read left out the issue as the write kept it (`keptGone`).
    */
   readonly lost: ReadonlyMap<OrgWrite, ReadonlySet<string>>
   /** Each board's settings, as the saves so far leave them. */
@@ -1720,7 +1725,8 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   }
   const kept = new Map<OrgWrite, Map<string, BoardCard>>()
   // Each drop's neighbours whose repository the member can no longer read since the drop saw them,
-  // or whose copy a newer read left out, whatever read supplies them now.
+  // or no longer has the name the drop names them by, or whose copy a newer read left out, whatever
+  // read supplies them now.
   const lost = new Map<OrgWrite, Set<string>>()
   for (const by of queue.pending) {
     if (by._tag !== "Move" && by._tag !== "Place") continue
@@ -1733,12 +1739,19 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     })
     const gone = new Set(
       [...by.beside, ...created].flatMap((seen) =>
-        accessLost(reads, { ...seen, by }) ? [seen.data.key] : [],
+        renamedFrom(reads.owners, seen.data.key, seen.data) || accessLost(reads, { ...seen, by })
+          ? [seen.data.key]
+          : [],
       ),
     )
     for (const [key, card] of keptBy.get(by) ?? []) {
-      if (renamedFrom(key, card) || keptGone(reads, card) || accessLost(reads, card)) gone.add(key)
-      else own.set(key, card.data)
+      if (
+        renamedFrom(reads.owners, key, card.data) ||
+        keptGone(reads, card) ||
+        accessLost(reads, card)
+      ) {
+        gone.add(key)
+      } else own.set(key, card.data)
     }
     kept.set(by, own)
     if (gone.size > 0) lost.set(by, gone)
