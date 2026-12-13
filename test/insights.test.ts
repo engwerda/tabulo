@@ -305,17 +305,18 @@ describe("buildInsights", () => {
     expect(attention[1]?.url).toBe("https://forgejo.example/acme/api/milestone/8")
   })
 
-  it("names the repository an issue's listing answered from, though another took the name since", () => {
+  it("counts, but needs no attention to, an issue of a repository Tabulo did not read", () => {
     // The repository read answered api's id; its issues' listing came from the repository that
-    // took api's name meanwhile.
+    // took api's name meanwhile, whose name and pages Tabulo cannot know.
     const stale = issue(4, {
       repository: { id: 99 },
       updated_at: "2026-09-01T08:00:00Z",
       assignees: [person("grace")],
     })
-    const { attention } = insights([activity({ open: [stale] })])
+    const { attention, tiles } = insights([activity({ open: [stale] })])
 
-    expect(attention.map(({ kind, repoId }) => [kind, repoId])).toEqual([["stale_issue", 99]])
+    expect(attention).toEqual([])
+    expect(tiles.openIssues.value).toBe(1)
   })
 
   it("counts an issue of each repository its listings answered from, under one number", () => {

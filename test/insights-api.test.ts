@@ -449,6 +449,64 @@ describe("GET /api/insights", () => {
     expect(JSON.stringify(insights).toLowerCase()).not.toContain("forgejo.example/acme/api")
   })
 
+  it("counts but does not link an issue a listing answered of a repository that held the name between the reads", async () => {
+    // web takes api's name as Tabulo lists api's issues, and gives it back before api's last
+    // read; web's issue 9 is stale and assigned, and api has none.
+    let listed = false
+    let reads = 0
+    const org = insightsOrg()
+    const web = org.repos[1]
+    if (web === undefined) throw new Error("no repository web")
+    org.repos[1] = {
+      ...web,
+      issues: [
+        ...web.issues,
+        boardIssue("web", 9, {
+          title: "Stale",
+          created_at: "2026-09-01T08:00:00Z",
+          updated_at: "2026-09-01T08:00:00Z",
+          assignees: [
+            { id: 9, login: "grace", full_name: "Grace Hopper", avatar_url: grace.avatar_url },
+          ],
+        }),
+      ],
+    }
+    const { forgejo, call, cookie } = await setup({
+      orgs: [org],
+      intercept: (method, path) => {
+        if (method !== "GET") return undefined
+        if (path === "/api/v1/repos/acme/api/issues" && !listed) {
+          listed = true
+          forgejo.renameRepo("acme", "api", "moving")
+          forgejo.renameRepo("acme", "web", "api")
+        }
+        if (path === "/api/v1/repos/acme/api" && ++reads === 2) {
+          forgejo.renameRepo("acme", "api", "web")
+          forgejo.renameRepo("acme", "moving", "api")
+        }
+        return undefined
+      },
+    })
+    const apiId = forgejo.repoId("acme", "api")
+
+    const response = await call("/api/insights?org=acme&repos=api&days=30", {
+      headers: { cookie },
+    })
+
+    expect(listed).toBe(true)
+    expect(reads).toBe(2)
+    expect(forgejo.repoId("acme", "api")).toBe(apiId)
+    const insights = (await response.json()) as Insights
+    expect(insights.failedRepos).toEqual([])
+    expect(insights.repoStats.map((repo) => [repo.name, repo.repoId, repo.openIssues])).toEqual([
+      ["api", apiId, 2],
+    ])
+    expect(insights.attention.filter((item) => item.repoId !== apiId)).toEqual([])
+    expect(insights.attention.map((item) => item.url)).not.toContain(
+      "https://forgejo.example/acme/api/issues/9",
+    )
+  })
+
   it.each(["api,core", "core,api"])(
     "names a repository renamed between two chosen names' reads by its new name, chosen %s",
     async (repos) => {

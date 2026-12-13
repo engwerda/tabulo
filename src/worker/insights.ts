@@ -616,8 +616,12 @@ export const buildInsights = (input: InsightsInput): Insights => {
     !item.draft &&
     ageDays(item.updated) >= STALE_PULL_DAYS
 
-  const attention: Array<AttentionItem> = repos.flatMap(
-    ({ activity, involved: repoItems, failing }) => [
+  // An issue of a repository Tabulo did not read, which a listing answered once it took the name
+  // between the reads, counts for that listing's repository, but Tabulo can neither name nor link
+  // its own, so it needs no attention here.
+  const attention: Array<AttentionItem> = repos.flatMap(({ activity, involved, failing }) => {
+    const repoItems = involved.filter((item) => item.repoId === activity.repo.id)
+    return [
       ...failing,
       ...activity.milestones.filter(isOverdue).map(
         (milestone): AttentionItem => ({
@@ -660,8 +664,8 @@ export const buildInsights = (input: InsightsInput): Insights => {
             ageDays: ageDays(item.updated),
           }),
         ),
-    ],
-  )
+    ]
+  })
 
   const repoStats = repos.map((repo): RepoInsight => {
     const { activity, all, involved: repoItems, runs: repoRuns } = repo

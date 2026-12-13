@@ -1445,7 +1445,8 @@ renamed or replaced while read, rather than link to the other repository's pages
 answer as one repository once one was renamed to the other, and each issue and pull request once,
 by its repository's id and number, whichever read listed it, as a listing may answer from another
 repository that took the name since. An issue counts for its own repository when Tabulo read that
-one, and otherwise for the repository whose listing answered it.
+one, and otherwise for the repository whose listing answered it, but needs no attention: Tabulo
+knows neither the name nor the pages of its own repository, and its address may name another.
 
 Workers allow 1,000 subrequests per request, so the listing pages of one request share a
 budget of 800. The budget covers the whole request. When Forgejo rejects the token and Tabulo
