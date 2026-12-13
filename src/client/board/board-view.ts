@@ -13,6 +13,14 @@ import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/clo
  */
 export const orgKey = (org: string) => org.toLowerCase()
 
+/**
+ * Whether the server answered `card` as an issue of the organization `org`, by its key's owner: a
+ * card edit or new issue that Forgejo followed to a repository transferred since answers the card
+ * under the other organization.
+ */
+export const cardOfOrg = (org: string, card: Pick<BoardCard, "key">) =>
+  card.key.startsWith(`${orgKey(org)}/`)
+
 export const everyBoardQueryKey = (org: string) => ["board", orgKey(org)] as const
 
 export const boardQueryKey = (org: string, board: string) =>

@@ -720,7 +720,8 @@ server makes every check, and reads the column's top, before Forgejo creates the
    repository's issues; the card then lands in Todo. A Forgejo refusal answers with its status.
    Forgejo follows a rename or transfer of the repository since the checks to its new name and
    creates the issue there. The answer's card then names the issue there, which the board does not
-   show, and the issue gets no plan, with `orderSaved: false`.
+   show, and the issue gets no plan, with `orderSaved: false`; the page puts a card of another
+   organization on none of its boards and plans, as for a card edit.
 6. Gives the new issue a plan ranked directly before that card, so it shows first in its column.
    When the column has no planned card, or the issue landed in another column, it ranks after
    every other plan, which shows it first in a column without planned cards. With `sprint`, the
@@ -752,7 +753,12 @@ no card is answered. A label edit that adds a label reads the issue back, since 
 that write with the labels alone. A rename that keeps the repository's id changes nothing: Forgejo redirects
 the old name to the repository. A Forgejo refusal answers with its status. Forgejo ignores some writes without an error when the user may not make
 them; when the issue is still not as asked after the write, Tabulo answers 403. Every edit but
-`comment` answers with the card as the board shows it, with its plan.
+`comment` answers with the card as the board shows it, with its plan, named by the repository's
+full name in the issue Forgejo answered the write with: its key, `repo`, and `url` name the
+repository Forgejo wrote, also after a rename or transfer that kept its id in the moment before
+the write. The page puts a card answered under another organization, as after a transfer, on
+none of that organization's boards and plans, as a board read leaves out a repository that
+answers under another full name, and a card under a new name only on the boards that read it.
 
 - `assignees` takes `{ login, assigned }`. Forgejo has no endpoint that adds a single
   assignee, so Tabulo reads the assignees and writes the whole list with the login added or

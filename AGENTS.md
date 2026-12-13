@@ -144,6 +144,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) in `src/worker/board.ts` refuse
   an issue of another repository than the request's `repoId` (`refuseReplaced`, 409
   `issue_replaced`, as a move does) and archived repositories, and let Forgejo decide the rest.
+  An edit's card, and a new issue's that Forgejo created under another name, are named by the full
+  name of Forgejo's answer to the write (`toAnsweredCard`), a rename's or transfer's since.
 - `src/shared/card-order.ts` owns the order rules server and client share.
   `compareCardOrder` sorts a board column and a plan's lists. `rankBetween` and `rankSuffix` build
   a rank. `optimisticRank` ranks a drop on the client as `placementRank` ranks it on the server.
@@ -253,7 +255,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - The caches hold only what the server answered, each store run in `onSuccess` before the next write
   starts: `storeBoardCard`, `storePlan`, `storeComment`, `storeSprint`, `storeSprintEnded`,
   `storeEpic`, and `storeSavedBoard`, which keeps a save's answer apart from the board's read
-  (`savedBoardQueryKey`), so the read keeps the settings it was listed under. No store lowers a
+  (`savedBoardQueryKey`), so the read keeps the settings it was listed under. `storeBoardCard`
+  stores no card answered under another organization (`cardOfOrg`), as after a transfer. No store lowers a
   plan's revision (`laterPlan`), puts a plan or comment on another issue's card (`sameIssue`), or
   touches a board or plan that answered 404. Moves, new issues, placements, and estimates restart the reads in
   flight. A read is dated by when it was sent and when its answer came (`ReadTimes`, `sentRead` in

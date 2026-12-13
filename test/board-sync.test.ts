@@ -530,6 +530,26 @@ describe("a confirmed card move or new issue", () => {
     expect(numbers("web")).toEqual([])
   })
 
+  it("puts a card answered under the organization its repository went to on none of its boards or plans", () => {
+    const queryClient = new QueryClient()
+    const held = issue(1, "a1")
+    // An assignee edit Forgejo followed to api, transferred to globex as it wrote, answers the
+    // issue there; the boards and plans read api of acme.
+    const moved = {
+      ...held,
+      key: "globex/api#1",
+      url: "https://forgejo.example/globex/api/issues/1",
+      assignees: [{ login: "ada", avatarUrl: "" }],
+    }
+    queryClient.setQueryData(boardQueryKey("acme", "default"), boardOf([held]))
+    queryClient.setQueryData(planQueryKey("acme", "default"), planOf([held]))
+
+    storeBoardCard(queryClient, "acme", moved)
+
+    expect(queryClient.getQueryData<Board>(boardQueryKey("acme", "default"))?.cards).toEqual([held])
+    expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.items).toEqual([held])
+  })
+
   it("counts a comment on every cached board and plan, which show the newest read of an issue", () => {
     const queryClient = new QueryClient()
     const cards = [issue(1, "a1"), issue(2, null)]

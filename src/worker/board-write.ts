@@ -25,6 +25,7 @@ import {
   readShownIssue,
   type ShownIssue,
   shownSince,
+  toAnsweredCard,
   toBoardCard,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
@@ -649,9 +650,8 @@ export const createCard = (token: AccessToken, login: string, request: CreateCar
     // repository's new name, which the board does not read: the answer names the issue there and
     // stores no plan for it, as for any write the board does not take.
     if (!answersAs(created.repository.full_name, repoRef)) {
-      const [owner = org, name = repo.name] = created.repository.full_name.split("/")
       return {
-        card: { ...toBoardCard(opened.layout, owner, { ...repo, name }, created), plan: null },
+        card: { ...toAnsweredCard(opened.layout, repo, created), plan: null },
         orderSaved: false,
         planSaved: false,
         sprintState: null,

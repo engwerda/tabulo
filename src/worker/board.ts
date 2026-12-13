@@ -279,6 +279,20 @@ export const toBoardCard = (
   readOnlyReason: repo.archived ? "archived" : null,
 })
 
+/**
+ * A card's fields from the issue Forgejo answered a write with, without its plan: named by the
+ * repository's full name in that answer, which Forgejo writes by its name and follows to the
+ * repository's new name or owner after a rename or transfer since `repo` was read. A board reads
+ * a repository by its organization and name, so no board of the organization shows a card named
+ * under another owner.
+ */
+export const toAnsweredCard = (layout: BoardLayout, repo: ForgejoRepo, issue: ForgejoRepoIssue) => {
+  const { full_name } = issue.repository
+  const slash = full_name.indexOf("/")
+  const named = { ...repo, name: full_name.slice(slash + 1) }
+  return toBoardCard(layout, full_name.slice(0, slash), named, issue)
+}
+
 /** The issue's plan among `plans`, a `plansOf` answer, as a card shows it. */
 const cardPlanIn = (plans: ReadonlyMap<string, StoredPlan>, issue: ForgejoRepoIssue) =>
   plans.get(planKey(planIssueOf(issue))) ?? null
@@ -867,7 +881,7 @@ const editCard = <E>(
 
     const plans = yield* PlanStore.use((store) => store.plansOf(org, [planIssueOf(updated)]))
     return {
-      card: { ...toBoardCard(layout, org, repo, updated), plan: cardPlanIn(plans, updated) },
+      card: { ...toAnsweredCard(layout, repo, updated), plan: cardPlanIn(plans, updated) },
     } satisfies CardUpdateResult
   })
 

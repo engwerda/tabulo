@@ -69,6 +69,7 @@ import {
 import {
   boardQueryKey,
   boardWriteKey,
+  cardOfOrg,
   everyBoardOnly,
   everyBoardQueryKey,
   moveMutationKey,
@@ -570,16 +571,19 @@ const editEveryCached = <A>(
 }
 
 /**
- * Shows a board move or new issue as the server answered it on every cached plan and board of the
- * organization: in its column and at its rank on every board read that shows that column and its
- * repository, by the settings it was listed under or by the board's newest settings, and off every
- * other. A read so keeps every card its own settings show, or the views would take the card for one
- * someone moved since (`project`), and a board whose newest settings read a repository that its
- * read did not still holds the card, as a closed one that no plan lists. A read that has a later
- * plan of the issue than the answer (`laterPlan`) was made after it, and keeps its plan. A move on
- * its way shows on them by the same rules (`project`).
+ * Shows a board move, new issue, or card edit as the server answered it on every cached plan and
+ * board of the organization: in its column and at its rank on every board read that shows that
+ * column and its repository, by the settings it was listed under or by the board's newest
+ * settings, and off every other. A read so keeps every card its own settings show, or the views
+ * would take the card for one someone moved since (`project`), and a board whose newest settings
+ * read a repository that its read did not still holds the card, as a closed one that no plan
+ * lists. A read that has a later plan of the issue than the answer (`laterPlan`) was made after
+ * it, and keeps its plan. A move on its way shows on them by the same rules (`project`). A card
+ * answered under another organization (`cardOfOrg`), whose repository was transferred there, goes
+ * on none of them, as a board read leaves a transferred repository out.
  */
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
+  if (!cardOfOrg(org, card)) return
   learnPlans(queryClient, org, [card])
   /** The answer as a read that lists `cards` takes it. */
   const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {

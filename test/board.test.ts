@@ -2641,6 +2641,110 @@ describe("card edits", () => {
   )
 })
 
+describe("a card edit whose repository Forgejo moves as the edit writes", () => {
+  const edits = [
+    [
+      "an assignee",
+      "/api/board/assignees",
+      { login: "ada", assigned: true },
+      "PATCH /api/v1/repos/acme/web/issues/9",
+    ],
+    [
+      "a label",
+      "/api/board/labels",
+      { labelId: bug.id, present: true },
+      "POST /api/v1/repos/acme/web/issues/9/labels",
+    ],
+  ] as const
+
+  /**
+   * The default board over web with issue #9, whose repository `change` renames or transfers once
+   * an edit's write of it reaches Forgejo, after the edit read the repository right before it, and
+   * the id of the web the member acted on.
+   */
+  const movingAt = async (write: string) => {
+    let change: (() => void) | undefined
+    const context = await boardSession({
+      orgs: [
+        acme([boardRepo("web", { issues: [boardIssue("web", 9)] })]),
+        { ...acme([]), name: "globex", full_name: "Globex" },
+      ],
+      intercept: (method, path) => {
+        if (change !== undefined && `${method} ${path}` === write) {
+          change()
+          change = undefined
+        }
+        return undefined
+      },
+    })
+    const actedOn = context.actedOn("web")
+    const at = (next: () => void) => {
+      change = next
+    }
+    return { ...context, actedOn, at, changed: () => change === undefined }
+  }
+
+  it.each(edits)(
+    "answers %s edit under the repository's new name when it is renamed as the edit writes",
+    async (_what, path, fields, write) => {
+      const { forgejo, post, actedOn, at, changed } = await movingAt(write)
+      at(() => forgejo.renameRepo("acme", "web", "site"))
+
+      const response = await post(path, {
+        org: "acme",
+        repo: "web",
+        repoId: actedOn,
+        number: 9,
+        ...fields,
+      })
+
+      expect(changed()).toBe(true)
+      expect(response.status).toBe(200)
+      // Forgejo followed the rename, and the card names the issue where the edit wrote it.
+      expect((await response.json()) as CardResult).toMatchObject({
+        card: {
+          key: "acme/site#9",
+          repo: "site",
+          repoId: actedOn,
+          url: "https://forgejo.example/acme/site/issues/9",
+        },
+      })
+      expect(forgejo.issue("acme", "site", 9)).toMatchObject(
+        path === "/api/board/labels"
+          ? { labels: [expect.objectContaining({ id: bug.id })] }
+          : { assignees: [expect.objectContaining({ login: "ada" })] },
+      )
+    },
+  )
+
+  it.each(edits)(
+    "answers %s edit under the other organization when the repository is transferred as the edit writes",
+    async (_what, path, fields, write) => {
+      const { forgejo, post, actedOn, at, changed } = await movingAt(write)
+      at(() => forgejo.transferRepo("acme", "web", "globex"))
+
+      const response = await post(path, {
+        org: "acme",
+        repo: "web",
+        repoId: actedOn,
+        number: 9,
+        ...fields,
+      })
+
+      expect(changed()).toBe(true)
+      expect(response.status).toBe(200)
+      expect((await response.json()) as CardResult).toMatchObject({
+        card: {
+          key: "globex/web#9",
+          repo: "web",
+          repoId: actedOn,
+          url: "https://forgejo.example/globex/web/issues/9",
+        },
+      })
+    },
+  )
+})
+
 describe("GET /api/board/issue", () => {
   const detailOrg = () => {
     const org = boardOrg()
