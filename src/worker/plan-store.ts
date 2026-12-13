@@ -131,6 +131,23 @@ export type EpicFields = Pick<EpicRecord, "title" | "state">
 /** An epic at the version its writer read, which a write compares and swaps on (E4). */
 export type EpicVersion = Pick<EpicRecord, "id" | "version">
 
+/** An epic as the Epics page reads it: the record, when it closed and changed, and its issue. */
+export type ShownEpic = EpicRecord & {
+  /** When it closed, in epoch milliseconds; null while it is open. */
+  readonly closedAt: number | null
+  /** When a member last changed it, in epoch milliseconds. */
+  readonly updatedAt: number
+  /** The issue that describes it, which only the import sets. */
+  readonly issue: PlanIssue | null
+}
+
+/** An issue of a shown epic, with the parts of its plan the Epics page shows. */
+export type EpicMember = PlanIssue & {
+  readonly epic: EpicId
+  readonly rank: string
+  readonly points: number | null
+}
+
 /** A parsed epic as the import adds it: the issue that describes it, its title, and its state. */
 export type ImportedEpic = {
   readonly issue: PlanIssue
@@ -402,6 +419,17 @@ RETURNING rank, sprint_id, points, epic_id,
    WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
   list_changes, revision;`,
   "read-open-epics": `SELECT id, title FROM epics WHERE org = ?1 AND state = 'open';`,
+  "read-epics": `SELECT id, title, state, closed_at, issue_repo_id, issue_number, version, updated_at FROM epics
+WHERE org = ?1 AND state = 'open'
+UNION ALL
+SELECT id, title, state, closed_at, issue_repo_id, issue_number, version, updated_at FROM epics
+WHERE org = ?1 AND state = 'closed' AND closed_at >= ?2;`,
+  "read-epic-issues": `SELECT epic_id, repo_id, number, rank, points FROM issue_plans
+WHERE org = ?1
+  AND epic_id IN (SELECT id FROM epics WHERE org = ?1 AND state = 'open'
+                  UNION ALL
+                  SELECT id FROM epics WHERE org = ?1 AND state = 'closed' AND closed_at >= ?2)
+ORDER BY epic_id, rank;`,
   "epic-create": `INSERT INTO epics (org, title, state, closed_at, issue_repo_id, issue_number, version,
   updated_at, updated_by)
 SELECT ?1, ?2, 'open', NULL, NULL, NULL, 1, ?3, ?4
@@ -690,6 +718,18 @@ export class PlanStore extends Context.Service<
       issue: PlanIssue,
       updatedBy: string,
     ) => Effect.Effect<StoredPlan | null>
+    /**
+     * The organization's open epics and those closed since `closedSince`, in epoch milliseconds,
+     * and each one's issues in rank order: read-epics.sql and read-epic-issues.sql in one batch, so
+     * every issue shows under the epic it was in at that moment.
+     */
+    readonly shownEpics: (
+      org: string,
+      closedSince: number,
+    ) => Effect.Effect<{
+      readonly epics: ReadonlyArray<ShownEpic>
+      readonly issues: ReadonlyArray<EpicMember>
+    }>
     /** The organization's open epics, at most 100 (E2), in no order. */
     readonly openEpics: (
       org: string,
@@ -894,6 +934,50 @@ const EpicRow = Schema.Struct({
 const toEpicRecord = (row: unknown): EpicRecord => Schema.decodeUnknownSync(EpicRow)(row)
 
 const OpenEpicRow = Schema.Struct({ id: EpicIdNumber, title: Schema.String })
+
+const ShownEpicRow = Schema.Struct({
+  ...EpicRow.fields,
+  closed_at: Schema.NullOr(Schema.Int),
+  issue_repo_id: Schema.NullOr(RepoIdNumber),
+  issue_number: Schema.NullOr(Schema.Int),
+  updated_at: Schema.Int,
+})
+
+const toShownEpic = (row: unknown): ShownEpic => {
+  const epic = Schema.decodeUnknownSync(ShownEpicRow)(row)
+  return {
+    id: epic.id,
+    title: epic.title,
+    state: epic.state,
+    version: epic.version,
+    closedAt: epic.closed_at,
+    updatedAt: epic.updated_at,
+    // The table's CHECK sets both parts of the link or neither.
+    issue:
+      epic.issue_repo_id === null || epic.issue_number === null
+        ? null
+        : { repoId: epic.issue_repo_id, number: epic.issue_number },
+  }
+}
+
+const EpicMemberRow = Schema.Struct({
+  epic_id: EpicIdNumber,
+  repo_id: RepoIdNumber,
+  number: Schema.Int,
+  rank: Schema.String,
+  points: Points,
+})
+
+const toEpicMember = (row: unknown): EpicMember => {
+  const member = Schema.decodeUnknownSync(EpicMemberRow)(row)
+  return {
+    epic: member.epic_id,
+    repoId: member.repo_id,
+    number: member.number,
+    rank: member.rank,
+    points: member.points,
+  }
+}
 
 /** Why an epic write changed nothing, as epic-refusal reads it in the same batch. */
 const EpicRefusalRow = Schema.Struct({ version: Schema.NullOr(Schema.Int) })
@@ -1337,6 +1421,19 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
         )
         return row === null ? null : toStoredPlan(row)
       }),
+
+    shownEpics: (org, closedSince) =>
+      query(() =>
+        db.batch([
+          db.prepare(PLAN_SQL["read-epics"]).bind(org, closedSince),
+          db.prepare(PLAN_SQL["read-epic-issues"]).bind(org, closedSince),
+        ]),
+      ).pipe(
+        Effect.map(([epics, issues]) => ({
+          epics: (epics?.results ?? []).map(toShownEpic),
+          issues: (issues?.results ?? []).map(toEpicMember),
+        })),
+      ),
 
     openEpics: (org) =>
       query(() => db.prepare(PLAN_SQL["read-open-epics"]).bind(org).all()).pipe(

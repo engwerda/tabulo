@@ -1828,7 +1828,8 @@ INSERT INTO result SELECT 'R boardSprints, of closed sprints, leaves out planned
 
 -- Organization 'ep': Alpha (open), Beta (closed at 50), and Gamma (closed at 5, before the Done
 -- window starts at 10). Alpha holds 42#2 (rank a0, 5 points), 41#1 (a5, no estimate), and 41#3
--- (b0, 2 points), so key order is not rank order; Beta holds 41#9 (c0, 1 point).
+-- (b0, 2 points), so key order is not rank order; Beta holds 41#9 (c0, 1 point), and Gamma 41#10
+-- (d0, 3 points).
 INSERT INTO epics (org, title, state, closed_at, version, updated_at, updated_by)
 VALUES ('ep', 'Alpha', 'open', NULL, 1, 100, 'ada'), ('ep', 'Beta', 'closed', 50, 2, 200, 'ada'),
   ('ep', 'Gamma', 'closed', 5, 2, 300, 'ada');
@@ -1836,7 +1837,7 @@ INSERT INTO issue_plans (org, repo_id, number, rank, points, epic_id, updated_at
 SELECT 'ep', json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
   json_extract(value, '$[3]'),
   (SELECT id FROM epics WHERE org = 'ep' AND title = json_extract(value, '$[4]')), 0, 'ada'
-FROM json_each('[[42,2,"a0",5,"Alpha"],[41,1,"a5",null,"Alpha"],[41,3,"b0",2,"Alpha"],[41,9,"c0",1,"Beta"]]');
+FROM json_each('[[42,2,"a0",5,"Alpha"],[41,1,"a5",null,"Alpha"],[41,3,"b0",2,"Alpha"],[41,9,"c0",1,"Beta"],[41,10,"d0",3,"Gamma"]]');
 .parameter clear
 .parameter set ?1 "'ep'"
 .parameter set ?2 10
@@ -1848,11 +1849,10 @@ INSERT INTO result SELECT 'R shownEpics answers open epics and those closed sinc
     (SELECT id FROM epics WHERE org = 'ep' AND title = 'Alpha') || '|Alpha|open||||1|100' || char(10)
     || (SELECT id FROM epics WHERE org = 'ep' AND title = 'Beta') || '|Beta|closed|50|||2|200'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
-.parameter set ?2 "json_array((SELECT id FROM epics WHERE org = 'ep' AND title = 'Beta'), (SELECT id FROM epics WHERE org = 'ep' AND title = 'Alpha'))"
 .output epic-issues.tmp
 .read statements/read-epic-issues.sql
 .output stdout
-INSERT INTO result SELECT 'R epicIssues answers each epic''s issues in rank order, with their ranks and points',
+INSERT INTO result SELECT 'R shownEpics answers the issues of the epics it shows, each epic''s in rank order, with their ranks and points, and none of an epic closed before the Done window',
   trim(readfile('epic-issues.tmp'), char(10)) =
     (SELECT id || '|42|2|a0|5' || char(10) || id || '|41|1|a5|' || char(10) || id || '|41|3|b0|2'
      FROM epics WHERE org = 'ep' AND title = 'Alpha') || char(10)
