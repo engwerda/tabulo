@@ -265,7 +265,10 @@ the board.
     that lands last, which may be the one that reached the server first: when it says otherwise
     than the one before it of anything but the window it was read for, the page reads that view
     again, once. It reads none while a write of the member's waits, whose end
-    reads every board and plan again, and then such a view that no page shows any more too. So once every read has landed and no write waits, the page
+    reads every board and plan again, and then such a view that no page shows any more too. A drag
+    stops the reads of its page's view on their way, so none lands mid-drag; when it stopped one, the
+    view is read again as the drag ends, or at the end of the write its drop makes. So once every
+    read has landed and no write waits, the page
     shows each board and plan as the server has it.
   - **Newest settings.** A board and its plan show by the newest settings of the board that the page
     has read, on the board or on the Plan page: its repositories, its columns, and those it hides,

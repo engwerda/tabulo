@@ -128,6 +128,25 @@ export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
 
 /**
+ * Stops the reads of the view `queryKey` of `org` on their way as the member starts a drag on its
+ * page, since one that landed mid-drag would undo the drag on screen, and answers what the drag's
+ * end does: read the view again when the drag stopped a read, whose answer never landed, as a
+ * settling read's (`settleOverlappingReads`), unless a write of the organization is pending, whose
+ * end reads every board and plan again.
+ */
+export const holdForDrag = (queryClient: QueryClient, org: string, queryKey: QueryKey) => {
+  const stopped = queryClient
+    .getQueryCache()
+    .findAll({ queryKey })
+    .some((query) => query.state.fetchStatus !== "idle")
+  void queryClient.cancelQueries({ queryKey })
+  return () => {
+    if (!stopped || writingBoards(queryClient, org)) return
+    void queryClient.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
+  }
+}
+
+/**
  * The Plan page's refresh (R): reads the board's plan and its history again, each one the page has
  * read already only while no write of the organization is pending, whose end reads them again.
  */

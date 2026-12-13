@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers"
 import { onlineManager } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed, Unauthenticated } from "../src/client/api.ts"
+import { holdForDrag } from "../src/client/board/board-sync.ts"
 import {
   columnCards,
   isAnswered,
@@ -2990,6 +2991,35 @@ describe("two reads of one view on their way together", () => {
         client.close(plan)
       },
     )
+  }
+
+  for (const writes of [false, true]) {
+    it(`reads the view again when a drag stopped its settling read, ${writes ? "at the end of the write the drop makes" : "as it ends with no write"}`, async () => {
+      const { forgejo, cookies } = await session()
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      await client.open(plan)
+      Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+      await client.readPlan("default")
+      await client.land(plan)
+      expect(client.reading()).toEqual([plan])
+
+      const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+      expect(client.reading()).toEqual([])
+      if (writes) client.estimate("default", "acme/api#1", 3)
+      end()
+      if (writes) {
+        expect(client.reading()).toEqual([])
+        await client.step()
+      }
+
+      expect(client.reading()).toEqual([plan])
+      await client.landAll()
+      expect(titleOf(client, 1)).toBe("Renamed")
+      client.close(plan)
+    })
   }
 
   it("reads the view again once, though that read says the same as the earlier read", async () => {

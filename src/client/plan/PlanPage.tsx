@@ -10,7 +10,7 @@ import {
 } from "../../shared/api.ts"
 import { fetchOrgs, fetchPlan, fetchSprints, RequestFailed } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
-import { refreshPlanPage, storeComment } from "../board/board-sync.ts"
+import { holdForDrag, refreshPlanPage, storeComment } from "../board/board-sync.ts"
 import { boardWriteKey, isAnswered, type ShownCard } from "../board/board-view.ts"
 import {
   BoardNotFound,
@@ -202,6 +202,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   // Writes wait while the browser is offline; one notice says so and goes away once it is back.
   const dismissOffline = useRef<(() => void) | null>(null)
+  // What the end of the member's drag does (`holdForDrag`).
+  const dragEnd = useRef<(() => void) | null>(null)
   const offlineNotice = (detail: string) => {
     dismissOffline.current?.()
     dismissOffline.current = toast({ tone: "info", title: "You are offline", detail })
@@ -559,7 +561,8 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
                 onPlace={startPlace}
                 onDragChange={(isDragging) => {
                   setDragging(isDragging)
-                  if (isDragging) void queryClient.cancelQueries({ queryKey: planKey })
+                  dragEnd.current?.()
+                  dragEnd.current = isDragging ? holdForDrag(queryClient, org, planKey) : null
                 }}
               />
             </EpicTwinsProvider>

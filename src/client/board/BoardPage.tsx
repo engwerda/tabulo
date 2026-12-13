@@ -61,6 +61,7 @@ import {
 } from "./board-settings.ts"
 import { sprintBar } from "./board-sprint.ts"
 import {
+  holdForDrag,
   moveWrites,
   orgQueue,
   orgViews,
@@ -236,6 +237,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const boardFilters = { ...filters, text: searchText }
   const selectedRef = params.get(CARD_PARAM)
   const [dragging, setDragging] = useState(false)
+  // What the end of the member's drag does (`holdForDrag`).
+  const dragEnd = useRef<(() => void) | null>(null)
   const [dismissedFailures, setDismissedFailures] = useState<string | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settings, setSettings] = useState<SettingsMode | null>(null)
@@ -1355,7 +1358,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                   columnsLocked={savingSettings}
                   onDragChange={(isDragging) => {
                     setDragging(isDragging)
-                    if (isDragging) void queryClient.cancelQueries({ queryKey: boardKey })
+                    dragEnd.current?.()
+                    dragEnd.current = isDragging ? holdForDrag(queryClient, org, boardKey) : null
                   }}
                 />
               </EpicTwinsProvider>
