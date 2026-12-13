@@ -82,14 +82,14 @@ describe("orgViewHref", () => {
     expect(ORG_VIEWS.map((view) => view.id)).toEqual(["board", "plan", "insights", "epics"])
   })
 
-  it("opens an organization's board or plan, or its insights and epics with the chosen repositories", () => {
+  it("opens an organization's board or plan, its insights with the chosen repositories, or its epics", () => {
     const scope = { org: "acme", repos: ["api", "web"], board: "k3x9q2m7" }
     expect(orgViewHref("board", scope)).toBe("/board/acme/k3x9q2m7")
     expect(orgViewHref("board", { org: "acme" })).toBe("/board/acme")
     expect(orgViewHref("plan", { org: "acme", board: "team0001" })).toBe("/plan/acme/team0001")
     expect(orgViewHref("plan", { org: "acme" })).toBe("/plan/acme")
     expect(orgViewHref("insights", scope)).toBe("/insights/acme?repos=api%2Cweb")
-    expect(orgViewHref("epics", { org: "acme", repos: [] })).toBe("/epics/acme")
+    expect(orgViewHref("epics", scope)).toBe("/epics/acme")
   })
 
   it("opens a view's organization picker without a scope", () => {

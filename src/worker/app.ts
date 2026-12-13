@@ -43,7 +43,6 @@ import {
   parseCardQuery,
   parseName,
   parseRepoQuery,
-  parseReposQuery,
   setAssignee,
   setLabel,
   setMilestone,
@@ -54,7 +53,7 @@ import { createBoard, deleteBoard, listBoards, updateBoard } from "./boards.ts"
 import { loadConfig } from "./config.ts"
 import { loadDashboardSections } from "./dashboard.ts"
 import { importEpics } from "./epic-import.ts"
-import { createEpic, deleteEpic, listOpenEpics, updateEpic } from "./epics.ts"
+import { createEpic, deleteEpic, listOpenEpics, loadEpics, updateEpic } from "./epics.ts"
 import {
   type BoardChanged,
   type BoardHasSprints,
@@ -99,7 +98,7 @@ import {
 } from "./forgejo/client.ts"
 import { loadActivity, loadInsights, parseInsightsQuery, parseTimeZone } from "./load-insights.ts"
 import { markNotificationRead } from "./notifications.ts"
-import { EpicsConfig, loadEpics } from "./parsed-epics.ts"
+import { EpicsConfig } from "./parsed-epics.ts"
 import { loadPlan, placeIssue, setEpic, setPoints } from "./plan.ts"
 import { makePlanStore, PlanStore } from "./plan-store.ts"
 import { parseSearchQuery, searchItems } from "./search.ts"
@@ -561,17 +560,17 @@ export const createApp = (dependencies: Dependencies) => {
     ),
   )
 
-  app.get("/api/epics", (c) =>
-    run(
+  app.get("/api/epics", (c) => {
+    const pool: PageBudget = { remaining: PAGE_BUDGET }
+    return run(
       c,
-      Effect.flatMap(parseReposQuery(c.req.query("org"), c.req.query("repos")), (query) => {
-        const pool: PageBudget = { remaining: PAGE_BUDGET }
-        return withAccessToken(getCookie(c, SESSION_COOKIE), (token) =>
-          loadEpics(token, query, pool).pipe(Effect.map((epics) => c.json(epics))),
-        )
-      }),
-    ),
-  )
+      withAccessToken(getCookie(c, SESSION_COOKIE), (token) =>
+        loadEpics(token, { org: c.req.query("org") }, pool).pipe(
+          Effect.map((epics) => c.json(epics)),
+        ),
+      ),
+    )
+  })
 
   app.get("/api/epics/open", (c) =>
     run(

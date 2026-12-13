@@ -1118,7 +1118,91 @@ export const Activity = Schema.Struct({
 })
 export type Activity = typeof Activity.Type
 
-export const EpicChild = Schema.Union([
+/** An issue of the Epics page as the user reads it now. */
+const ReadIssueFields = {
+  /** `owner/repo#number`, lowercased, by the repository's current name (`cardKey`). */
+  key: Schema.String,
+  /** `owner/repo`, as Forgejo spells it now. */
+  repo: Schema.String,
+  /**
+   * The repository's Forgejo id, which a rename or a transfer keeps: with `number`, the issue's
+   * identity (`identityKey`).
+   */
+  repoId: Schema.Number,
+  number: Schema.Number,
+  title: Schema.String,
+  url: Schema.String,
+  state: Schema.Literals(["open", "closed"]),
+  /** The column of the default board's columns it is in; every closed issue is Done. */
+  column: Schema.String,
+  /** Every label except status labels. */
+  labels: Schema.Array(BoardLabel),
+  assignees: BoardCard.fields.assignees,
+}
+
+/**
+ * An issue of an epic: read, with the parts of its plan the page shows, or unavailable, an issue
+ * the user cannot read or one Tabulo did not read, which names nothing.
+ */
+export const EpicIssue = Schema.Union([
+  Schema.TaggedStruct("Issue", {
+    ...ReadIssueFields,
+    points: Schema.NullOr(Schema.Number),
+    /** Its place in the organization's one order; the answer lists an epic's issues by it. */
+    rank: Schema.String,
+  }),
+  Schema.TaggedStruct("Unavailable", {}),
+])
+export type EpicIssue = typeof EpicIssue.Type
+
+/** The issue that describes an imported epic, read or unavailable as an epic's issues are. */
+export const EpicLink = Schema.Union([
+  Schema.TaggedStruct("Issue", ReadIssueFields),
+  Schema.TaggedStruct("Unavailable", {}),
+])
+export type EpicLink = typeof EpicLink.Type
+
+/** An epic of the organization with its issues in plan order and its progress. */
+export const Epic = Schema.Struct({
+  id: Schema.Number,
+  title: Schema.String,
+  state: Schema.Literals(["open", "closed"]),
+  /** The version an update or deletion names. */
+  version: Schema.Number,
+  /** When a member last changed the epic itself. */
+  updatedAt: Schema.String,
+  /** The issue that describes it, which only the import sets; null without one. */
+  issue: Schema.NullOr(EpicLink),
+  progress: Schema.Struct({
+    /** Every issue, unavailable ones included. */
+    total: Schema.Number,
+    /** The issues in Done. */
+    done: Schema.Number,
+    /** The read issues in each column, by column key; an unavailable issue is in none. */
+    byColumn: Schema.Record(Schema.String, Schema.Number),
+    /** The sums of the estimates, of every issue and of those done. */
+    points: Schema.Struct({ total: Schema.Number, done: Schema.Number }),
+  }),
+  issues: Schema.Array(EpicIssue),
+})
+export type Epic = typeof Epic.Type
+
+/** The organization's open epics and those closed within the Done window. */
+export const Epics = Schema.Struct({
+  org: Schema.String,
+  /** The default board's columns, hidden ones included. */
+  columns: Schema.Array(BoardColumn),
+  epics: Schema.Array(Epic),
+  /** The repositories whose issue listing failed or was cut short, as the user reads them. */
+  failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
+  /** Issues Tabulo did not read, which show as unavailable. */
+  incomplete: Schema.Struct({ children: Schema.Number }),
+})
+export type Epics = typeof Epics.Type
+
+// The epics the parser finds in labeled issues, which only the import reads (#29 deletes them).
+
+export const ParsedEpicChild = Schema.Union([
   Schema.TaggedStruct("Issue", {
     key: Schema.String,
     repo: Schema.String,
@@ -1132,9 +1216,9 @@ export const EpicChild = Schema.Union([
   }),
   Schema.TaggedStruct("Unavailable", { ref: Schema.String }),
 ])
-export type EpicChild = typeof EpicChild.Type
+export type ParsedEpicChild = typeof ParsedEpicChild.Type
 
-export const Epic = Schema.Struct({
+export const ParsedEpic = Schema.Struct({
   key: Schema.String,
   repo: Schema.String,
   number: Schema.Number,
@@ -1151,9 +1235,9 @@ export const Epic = Schema.Struct({
     done: Schema.Number,
     byColumn: Schema.Record(Schema.String, Schema.Number),
   }),
-  children: Schema.Array(EpicChild),
+  children: Schema.Array(ParsedEpicChild),
 })
-export type Epic = typeof Epic.Type
+export type ParsedEpic = typeof ParsedEpic.Type
 
 /** An issue listing of a repository that the Epics page budget cut short. */
 export const IncompleteEpicListing = Schema.Struct({
@@ -1164,16 +1248,16 @@ export type IncompleteEpicListing = typeof IncompleteEpicListing.Type
 
 /** An epic whose timeline Tabulo did not read to its end. */
 export const IncompleteEpicBacklinks = Schema.Struct({
-  repo: Epic.fields.repo,
-  number: Epic.fields.number,
+  repo: ParsedEpic.fields.repo,
+  number: ParsedEpic.fields.number,
 })
 export type IncompleteEpicBacklinks = typeof IncompleteEpicBacklinks.Type
 
-export const Epics = Schema.Struct({
+export const ParsedEpics = Schema.Struct({
   org: Schema.String,
   repos: Schema.Array(Schema.String),
   columns: Schema.Array(BoardColumn),
-  epics: Schema.Array(Epic),
+  epics: Schema.Array(ParsedEpic),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
   incomplete: Schema.Struct({
     /** Epics in the unread part of these listings are missing. */
@@ -1184,7 +1268,7 @@ export const Epics = Schema.Struct({
     backlinks: Schema.Array(IncompleteEpicBacklinks),
   }),
 })
-export type Epics = typeof Epics.Type
+export type ParsedEpics = typeof ParsedEpics.Type
 /** Issues and pull requests matching a search, open ones first. */
 export const SearchResults = Schema.Struct({ items: Schema.Array(DashboardItem) })
 export type SearchResults = typeof SearchResults.Type

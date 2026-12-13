@@ -1,7 +1,20 @@
-import type { Epic, EpicChild, Epics } from "../../shared/api.ts"
+import type { Epic, EpicIssue, EpicLink, Epics } from "../../shared/api.ts"
+import { everyBoardQueryKey } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
 import { boardViewHref } from "../scope/views.ts"
+
+/**
+ * The Epics page's read (`GET /api/epics`), under the organization's board key so the writes' sync
+ * stops it when a write starts and reads it again once the last one ends, as it does the boards
+ * and plans. Its four parts keep it out of `everyBoardOnly`.
+ */
+export const epicsQueryKey = (org: string) =>
+  [...everyBoardQueryKey(org), "epics", "shown"] as const
+
+/** The open epics an epic picker offers (`GET /api/epics/open`), read again as the page's is. */
+export const openEpicsQueryKey = (org: string) =>
+  [...everyBoardQueryKey(org), "epics", "open"] as const
 
 /** A repository of the page's organization by its bare name, as the epic and the board name it. */
 export const shortRepo = (org: string, repo: string) =>
@@ -28,8 +41,8 @@ export const newestBoard = (reads: ReadonlyArray<BoardRead>): LinkedBoard | unde
 
 /**
  * The address that opens an open issue of the organization in `board`'s side panel, when that
- * board shows the issue's repository. A closed issue may have left the Done column and a pull
- * request is never a card, so neither has one. Without one the item links to Forgejo.
+ * board shows the issue's repository. A closed issue may have left the Done column, so it has
+ * none. Without one the item links to Forgejo.
  */
 export const boardCardHref = (
   org: string,
@@ -38,11 +51,10 @@ export const boardCardHref = (
     readonly repo: string
     readonly number: number
     readonly state: "open" | "closed"
-    readonly kind?: "issue" | "pull"
   },
 ): string | null => {
   const repo = shortRepo(org, issue.repo)
-  if (issue.state !== "open" || issue.kind === "pull" || repo.includes("/")) return null
+  if (issue.state !== "open" || repo.includes("/")) return null
   if (!board?.repos.some((shown) => shown.toLowerCase() === repo.toLowerCase())) return null
   return boardViewHref(
     "board",
@@ -55,56 +67,72 @@ export const boardCardHref = (
 export const completion = ({ total, done }: Pick<Epic["progress"], "total" | "done">) =>
   total === 0 ? 0 : Math.round((done / total) * 100)
 
+/** An issue of an epic that the user reads. */
+export type ReadEpicIssue = Extract<EpicIssue, { readonly _tag: "Issue" }>
+
+/** The issue that describes an epic, as the user reads it. */
+export type ReadEpicLink = Extract<EpicLink, { readonly _tag: "Issue" }>
+
+export type EpicSort = "updated" | "progress" | "issues"
+
 export const readEpicFilters = (params: URLSearchParams) => {
   const state = params.get("state")
   const sort = params.get("sort")
   return {
     text: params.get("q") ?? "",
     state: state === "open" || state === "closed" ? state : "",
-    assignee: params.get("assignee") ?? "",
-    sort: sort === "progress" || sort === "children" ? sort : "updated",
-  }
+    sort: (sort === "progress" || sort === "issues" ? sort : "updated") satisfies EpicSort,
+  } as const
 }
 
-/** The epics whose children show, kept in the address so Back brings them back. */
-export const readOpenEpics = (params: URLSearchParams): ReadonlySet<string> =>
-  new Set((params.get("open") ?? "").split(",").filter((key) => key !== ""))
+/** The section of the page an epic is, by its id. */
+export const epicSection = (epic: Pick<Epic, "id">) => `epic:${epic.id}`
 
-export const withEpicOpen = (params: URLSearchParams, key: string, open: boolean) => {
-  const keys = new Set(readOpenEpics(params))
-  if (open) keys.add(key)
-  else keys.delete(key)
+/** The epics whose issues show, by id, kept in the address so Back brings them back. */
+export const readOpenEpics = (params: URLSearchParams): ReadonlySet<string> =>
+  new Set((params.get("open") ?? "").split(",").filter((id) => id !== ""))
+
+export const withEpicOpen = (params: URLSearchParams, id: number, open: boolean) => {
+  const ids = new Set(readOpenEpics(params))
+  if (open) ids.add(String(id))
+  else ids.delete(String(id))
   const next = new URLSearchParams(params)
-  if (keys.size === 0) next.delete("open")
-  else next.set("open", [...keys].join(","))
+  if (ids.size === 0) next.delete("open")
+  else next.set("open", [...ids].join(","))
   return next
 }
 
+const share = ({ total, done }: Epic["progress"]) => (total === 0 ? 0 : done / total)
+
+/**
+ * The epics the filters show, in the order the sort gives, the epic changed last first among
+ * equals. Search matches the title, and the reference of the issue that describes an epic, without
+ * regard to case.
+ */
 export const visibleEpics = (epics: ReadonlyArray<Epic>, params: URLSearchParams) => {
   const filters = readEpicFilters(params)
   const text = filters.text.trim().toLowerCase()
+  const matches = (epic: Epic) =>
+    text === "" ||
+    epic.title.toLowerCase().includes(text) ||
+    (epic.issue?._tag === "Issue" && epic.issue.key.includes(text))
   return epics
-    .filter(
-      (epic) =>
-        (filters.state === "" || epic.state === filters.state) &&
-        (filters.assignee === "" ||
-          epic.assignees.some(({ login }) => login === filters.assignee)) &&
-        (text === "" ||
-          epic.title.toLowerCase().includes(text) ||
-          `${epic.repo}#${epic.number}`.toLowerCase().includes(text)),
-    )
-    .sort((a, b) => {
+    .filter((epic) => (filters.state === "" || epic.state === filters.state) && matches(epic))
+    .toSorted((a, b) => {
       const difference =
         filters.sort === "progress"
-          ? (b.progress.total === 0 ? 0 : b.progress.done / b.progress.total) -
-            (a.progress.total === 0 ? 0 : a.progress.done / a.progress.total)
-          : filters.sort === "children"
+          ? share(b.progress) - share(a.progress)
+          : filters.sort === "issues"
             ? b.progress.total - a.progress.total
             : 0
-      return difference || b.updatedAt.localeCompare(a.updatedAt) || a.key.localeCompare(b.key)
+      return difference || b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id
     })
 }
 
+/**
+ * What the summary says of `epics`: their issues, how many are done, and the open epics at risk,
+ * those with issues of which none is done.
+ */
 export const epicSummary = (epics: ReadonlyArray<Epic>) => {
   const total = epics.reduce((sum, epic) => sum + epic.progress.total, 0)
   const done = epics.reduce((sum, epic) => sum + epic.progress.done, 0)
@@ -112,112 +140,69 @@ export const epicSummary = (epics: ReadonlyArray<Epic>) => {
     total,
     done,
     percent: completion({ total, done }),
-    atRisk: epics.filter(
-      (epic) => epic.state === "open" && epic.progress.total > 0 && epic.progress.done === 0,
-    ).length,
+    atRisk: epics.filter(isAtRisk).length,
   }
 }
 
-const LISTING_LABELS = { open: "open issues", closed: "recently closed issues" } as const
-const NAMED_EPICS = 5
+/** An open epic with issues of which none is done. */
+export const isAtRisk = (epic: Epic) =>
+  epic.state === "open" && epic.progress.total > 0 && epic.progress.done === 0
 
-/**
- * What Tabulo did not read, as sentences; empty when it read everything. The epics whose linking
- * issues it did not read are named up to five.
- */
-export const incompleteNotice = ({ listings, children, backlinks }: Epics["incomplete"]) => {
-  const lookups =
-    children === 1
-      ? "did not look up 1 child, which shows as unavailable."
-      : `did not look up ${children} children, which show as unavailable.`
-  const limit = "Tabulo reached its limit of Forgejo requests and"
-  const partly =
-    listings.length === 0
-      ? ""
-      : `${limit} read only part of the ${listings
-          .map(({ repo, listing }) => `${LISTING_LABELS[listing]} of ${repo}`)
-          .join(", ")}, so some epics may be missing.`
-  const unlooked = children === 0 ? "" : partly === "" ? `${limit} ${lookups}` : `It ${lookups}`
-  const others = backlinks.length - NAMED_EPICS
-  const named = `${backlinks
-    .slice(0, NAMED_EPICS)
-    .map(({ repo, number }) => `${repo}#${number}`)
-    .join(", ")}${others > 0 ? ` and ${others} other ${others === 1 ? "epic" : "epics"}` : ""}`
-  const unlinked =
-    backlinks.length === 0
-      ? ""
-      : `Tabulo did not read every issue that links to ${named}, so some of ${
-          backlinks.length === 1 ? "its" : "their"
-        } children may be missing.`
-  return [partly, unlooked, unlinked].filter((sentence) => sentence !== "").join(" ")
-}
+/** What Tabulo did not read, as a sentence; empty when it read every issue. */
+export const incompleteNotice = ({ children }: Epics["incomplete"]) =>
+  children === 0
+    ? ""
+    : `Tabulo reached its limit of Forgejo requests and did not read ${
+        children === 1 ? "1 issue, which shows" : `${children} issues, which show`
+      } as unavailable. Refresh to read them again.`
 
-export const backlinksRead = (
-  incomplete: Epics["incomplete"],
-  epic: Pick<Epic, "repo" | "number">,
-) => !incomplete.backlinks.some(({ repo, number }) => repo === epic.repo && number === epic.number)
-
-export type EpicIssue = Extract<EpicChild, { readonly _tag: "Issue" }>
-
-/** `owner/repo#number` of an epic of the page's organization, as its title writes `?item=`. */
-export const epicRef = (org: string, epic: Pick<Epic, "repo" | "number">) =>
-  `${org}/${epic.repo}#${epic.number}`
-
-/**
- * `owner/repo#number` of a child by Forgejo's current name of its repository. Its `key` is the
- * reference as the epic wrote it, which can name the repository before a rename.
- */
-export const childRef = (child: Pick<EpicIssue, "repo" | "number">) =>
-  `${child.repo}#${child.number}`
-
-/** What the Epics page's preview shows: an epic or a child, and the epics that list it. */
+/** What the Epics page's preview shows: an issue, the epic it is in, and the epic it describes. */
 export type EpicPreview = {
   readonly issue: PanelIssue
-  readonly item:
-    | { readonly _tag: "Epic"; readonly epic: Epic; readonly backlinksRead: boolean }
-    | { readonly _tag: "Child"; readonly child: EpicIssue }
-  /** The epics that list it as a child, in the response's order, without itself. */
-  readonly parents: ReadonlyArray<Epic>
+  /** The issue as the epics read it. */
+  readonly read: ReadEpicIssue | ReadEpicLink
+  /** The epic it is in, if any. */
+  readonly epic: Epic | undefined
+  /** The epic it describes, if any. */
+  readonly describes: Epic | undefined
 }
 
+const named = (ref: string) => (issue: { readonly key: string }) => issue.key === ref.toLowerCase()
+
 /**
- * The preview of `ref` among every epic of the response, whatever the filters show, matching
- * without regard to case. An epic wins over a child with the same reference.
+ * The preview of `ref`, an issue's `owner/repo#number`, among every epic of the answer, whatever
+ * the filters show, matching without regard to case: an issue of an epic, or the issue that
+ * describes one. An issue shows under its repository's current name only.
  */
 export const findEpicPreview = (data: Epics, ref: string): EpicPreview | undefined => {
-  const wanted = ref.toLowerCase()
-  const names = (issue: string) => issue.toLowerCase() === wanted
-  const childOf = (epic: Epic) =>
-    epic.children.find(
-      (child): child is EpicIssue => child._tag === "Issue" && names(childRef(child)),
+  const isRef = named(ref)
+  let read: ReadEpicIssue | ReadEpicLink | undefined
+  let epic: Epic | undefined
+  let describes: Epic | undefined
+  for (const candidate of data.epics) {
+    const member = candidate.issues.find(
+      (issue): issue is ReadEpicIssue => issue._tag === "Issue" && isRef(issue),
     )
-  const epic = data.epics.find((candidate) => names(epicRef(data.org, candidate)))
-  const parents = data.epics.filter(
-    (candidate) => candidate !== epic && childOf(candidate) !== undefined,
-  )
-  if (epic !== undefined) {
-    return {
-      issue: panelIssue(`${data.org}/${epic.repo}`, epic.number, {
-        kind: "issue",
-        title: epic.title,
-        url: epic.url,
-        closed: epic.state === "closed",
-      }),
-      item: { _tag: "Epic", epic, backlinksRead: backlinksRead(data.incomplete, epic) },
-      parents,
+    if (member !== undefined && epic === undefined) {
+      epic = candidate
+      read = member
+    }
+    if (candidate.issue?._tag === "Issue" && isRef(candidate.issue) && describes === undefined) {
+      describes = candidate
+      read ??= candidate.issue
     }
   }
-  const child = parents[0] === undefined ? undefined : childOf(parents[0])
-  if (child === undefined) return undefined
+  if (read === undefined) return undefined
   return {
-    issue: panelIssue(child.repo, child.number, {
-      kind: child.kind,
-      title: child.title,
-      url: child.url,
-      closed: child.state === "closed",
+    issue: panelIssue(read.repo, read.number, {
+      kind: "issue",
+      title: read.title,
+      url: read.url,
+      closed: read.state === "closed",
     }),
-    item: { _tag: "Child", child },
-    parents,
+    read,
+    epic,
+    describes,
   }
 }
 
@@ -227,31 +212,22 @@ export const findEpicPreview = (data: Epics, ref: string): EpicPreview | undefin
  */
 export const epicPreviewMiss = (data: Epics, ref: string): MissNotice | null => {
   if (data.failedRepos.length > 0) return null
-  const { listings, children, backlinks } = data.incomplete
-  const unavailable = data.epics.some((epic) =>
-    epic.children.some(
-      (child) => child._tag === "Unavailable" && child.ref.toLowerCase() === ref.toLowerCase(),
-    ),
-  )
   return {
     title: `${ref} is not among these epics`,
-    detail: unavailable
-      ? children === 0
-        ? "It is not available to you, or not found in Forgejo."
-        : "Tabulo did not look up every child, so it may have skipped this one, or it is not available to you."
-      : listings.length > 0 || children > 0 || backlinks.length > 0
-        ? "Tabulo read only part of these repositories, so it may be missing."
-        : "It is not an epic or a child of one in the chosen repositories.",
+    detail:
+      data.incomplete.children > 0
+        ? "Tabulo did not read every issue of these epics, so it may be one of them, or it is not available to you."
+        : `It is in no epic of ${data.org}, or not available to you.`,
   }
 }
 
 /**
- * The card a preview belongs to when no row opened it, among the epics the page shows in its
- * order: the epic's own card, else the first card that lists the item; null when none shows.
+ * The epic a preview belongs to when no row opened it, among the epics the page shows: the epic
+ * its issue is in, else the one it describes; null when neither shows.
  */
 export const epicPreviewHome = (preview: EpicPreview, shown: ReadonlyArray<Epic>) => {
-  const own = preview.item._tag === "Epic" ? preview.item.epic.key : null
-  if (own !== null && shown.some(({ key }) => key === own)) return own
-  const parents = new Set(preview.parents.map(({ key }) => key))
-  return shown.find(({ key }) => parents.has(key))?.key ?? null
+  const home = [preview.epic, preview.describes].find(
+    (epic) => epic !== undefined && shown.some(({ id }) => id === epic.id),
+  )
+  return home === undefined ? null : epicSection(home)
 }
