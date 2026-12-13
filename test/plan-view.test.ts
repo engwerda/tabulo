@@ -887,6 +887,73 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#3")?.rank).toBe(second)
   })
 
+  it("rolls each drop's own copy of an issue over by its own state when a close comes between them", () => {
+    // No read lists web#9. The first drop kept it closed in Sprint 7 from a read sent later than the
+    // one the second drop kept it open from. A close of Sprint 7 into Sprint 8 comes between them,
+    // and the second drop goes into Sprint 8 beside web#9 as its own copy rolled over.
+    const next: Sprint = { ...SPRINT, id: 8, name: "Sprint 8", startsOn: "2026-11-16" }
+    const base = planOf([item(1, inSprint), item(2, planned("a3")), item(3, planned("a4"))])
+    const read = {
+      data: { ...base, sprints: [{ ...SPRINT, state: "active" as const }, next] },
+      readAt: 3,
+    }
+    const keptWeb = (state: "open" | "closed", readAt: number) =>
+      new Map([["acme/web#9", { data: { ...web(planned("a1", { sprint: 7 })), state }, readAt }]])
+    const place = (shown: PlanItem, toSprint: number) =>
+      madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown,
+          sprints: [],
+          from: [{ sprint: null, listChanges: 0 }],
+          placement: {
+            key: shown.key,
+            toSprint,
+            target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+          },
+        },
+        {
+          ...NOTHING_AHEAD,
+          read: keptWeb(toSprint === 7 ? "closed" : "open", toSprint === 7 ? 2 : 1),
+        },
+      )
+    const first = place(item(2, planned("a3")), 7)
+    const second = place(item(3, planned("a4")), 8)
+    const close: SprintClose = {
+      _tag: "SprintClose",
+      org: "acme",
+      board: "default",
+      sprint: 7,
+      version: 1,
+      rollover: 8,
+    }
+    const viewsWith = (pending: ReadonlyArray<OrgWrite>) =>
+      project(
+        {
+          boards: new Map(),
+          plans: new Map([["default", read]]),
+          saved: new Map(),
+          known: new Map(),
+        },
+        {
+          ...NO_WRITES,
+          pending,
+          changing: [{ _tag: "Sprint", write: close, after: pending.length - 1 }],
+        },
+      )
+
+    for (const views of [viewsWith([second]), viewsWith([first, second])]) {
+      const into = planLists(views.plans.get("default") as Plan).planned[0]
+      expect(into?.sprint.id).toBe(8)
+      expect(keys(into?.items ?? []).filter((key) => key !== "acme/api#2")).toEqual([
+        "acme/api#3",
+        "acme/api#1",
+      ])
+      expect(views.placedBy.get("acme/api#3")?.rank).toBe(second)
+    }
+  })
+
   it("resolves a board move beside the card as the move kept it", () => {
     const card = (number: number, rank: string, column: string): BoardCard => ({
       ...item(number, planned(rank)),
