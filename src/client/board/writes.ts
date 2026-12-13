@@ -219,28 +219,55 @@ const toEnd = (write: OrgWrite) =>
   (write._tag === "Place" && write.placement.target._tag === "End")
 
 /**
+ * The issue `write` writes by its identity, where it has one: a placement's, estimate's, or epic
+ * choice's, and a move's as `read`, the newest read of each issue, lists it under its key, since a
+ * move names it by name. A new issue on its way has none.
+ */
+const writtenIssue = (
+  write: OrgWrite,
+  read: ReadonlyMap<string, SeenCard>,
+): IssueIdentity | undefined =>
+  write._tag === "Place"
+    ? write.shown
+    : isFieldWrite(write)
+      ? write
+      : write._tag === "Move"
+        ? read.get(write.cardMove.key)?.data
+        : undefined
+
+/**
+ * Whether `a` and `b` write the same issue: by its identity where both have one (`writtenIssue`),
+ * whatever name its repository had for each, and by the key each shows it under otherwise.
+ */
+const sameWritten = (a: OrgWrite, b: OrgWrite, read: ReadonlyMap<string, SeenCard>) => {
+  const [issueA, issueB] = [writtenIssue(a, read), writtenIssue(b, read)]
+  return issueA !== undefined && issueB !== undefined
+    ? sameIssue(issueA, issueB)
+    : writtenKey(a) === writtenKey(b)
+}
+
+/**
  * The writes among `before`, made before `end`, a write to an end of a list, that may have decided
  * where that end was, in the order made. The server finds the end among the other issues of the
- * list when the write comes, so the issue's own writes decide none of it, and neither does an
- * estimate or epic choice that moves no issue as the writes before it leave it (`movesNone`),
- * however the page showed its issue when the member made it: one made for an issue an earlier
- * write gave a plan gives it its first once that one failed. Any other write may have. A write to
- * an end among those had its own end found the same way, by the writes before it, the issue's of
- * `end` among them, as one that put that issue at the end the other went to.
+ * list when the write comes, so the issue's own writes decide none of it (`sameWritten`), and
+ * neither does an estimate or epic choice that moves no issue as the writes before it leave it
+ * (`movesNone`), however the page showed its issue when the member made it: one made for an issue
+ * an earlier write gave a plan gives it its first once that one failed. Any other write may have.
+ * A write to an end among those had its own end found the same way, by the writes before it, the
+ * issue's of `end` among them, as one that put that issue at the end the other went to.
  */
 const decidedEnd = (
   before: ReadonlyArray<OrgWrite>,
   end: OrgWrite,
-  movesNone: ReadonlySet<OrgWrite>,
+  { movesNone, read }: Pick<Ahead, "movesNone" | "read">,
 ): ReadonlyArray<OrgWrite> => {
-  // The issues of `end` and of the writes to an end found to decide it so far: a write may have
-  // decided the end of every one of them but its own.
-  const ends = new Set([writtenKey(end)])
+  // `end` and the writes to an end found to decide it so far: a write may have decided the end of
+  // every one of their issues but its own.
+  const ends = [end]
   const decided = before.toReversed().filter((earlier) => {
-    const key = writtenKey(earlier)
     if (movesNone.has(earlier)) return false
-    if (![...ends].some((each) => each !== key)) return false
-    if (toEnd(earlier)) ends.add(key)
+    if (ends.every((each) => sameWritten(each, earlier, read))) return false
+    if (toEnd(earlier)) ends.push(earlier)
     return true
   })
   return decided.toReversed()
@@ -266,7 +293,7 @@ const atEndOf = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<
         )
         const write = ahead.writes[at]
         if (write === undefined || !toEnd(write)) return []
-        const after = decidedEnd(ahead.writes.slice(0, at), write, ahead.movesNone)
+        const after = decidedEnd(ahead.writes.slice(0, at), write, ahead)
         return after.length === 0 ? [] : [{ write, after }]
       })
 

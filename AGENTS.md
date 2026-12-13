@@ -183,12 +183,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   drop rests on its neighbours' writes (`rests`), and, for each neighbour whose last one went to an
   end of a list, a placement that kept its rank (`kept`) among them, on the writes before it that
   may have decided that end, and before each of those to an end in turn (`atEnd`, `atEndOf`,
-  `decidedEnd`), but an estimate or epic choice the projection found moves no issue (`movesNone`),
-  which `fromNew` cannot tell once an earlier one failed. A move names where it goes from
-  (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove` of `was`,
-  `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only from its composer
-  (`sendingFrom`, `draftAfterCreate`). Sprint and epic record writes wait as settings saves do
-  (`sprintSaving`, `epicSaving`) and are never sent again (`sprintFailedNotice`).
+  `decidedEnd`), but the issue's own, by its identity where both writes have one (`sameWritten`; a
+  move's as the newest read lists its key, a new issue on its way by its key), and an estimate or
+  epic choice the projection found moves no issue (`movesNone`), which `fromNew` cannot tell once an
+  earlier one failed. A move names where it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry
+  build only from their notice (`undoMove` of `was`, `IssueMove`, `IssuePlacement`, `retryMove`); a
+  new issue goes again only from its composer (`sendingFrom`, `draftAfterCreate`). Sprint and epic
+  record writes wait as settings saves do (`sprintSaving`, `epicSaving`) and are never sent again
+  (`sprintFailedNotice`).
 - `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
   turn comes, by how the member's writes before it ended (`before`, `endedAs`, `Ended`,
   `namedLists`, `MAX_FROM_LISTS`); its doc comment gives the rules. `orgQueue` keeps each ended

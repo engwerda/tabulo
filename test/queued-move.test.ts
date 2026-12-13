@@ -144,6 +144,7 @@ const session = async (
       .bind(repoId, number, rank)
       .run()
   return {
+    forgejo,
     call,
     cookie,
     ok,
@@ -1435,6 +1436,68 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     expect(await client.step()).toMatchObject(fulfilled)
     expect(column(await client.fetchBoard("default"))).toEqual(seen)
   })
+
+  it.each(["the board", "the Plan page"] as const)(
+    "is sent beside an issue at an end, moved there on %s under its repository's new name, once the member's placement of it under the old name failed",
+    async (on) => {
+      const { client, ok, order, forgejo } = await session([
+        repo(
+          "api",
+          API,
+          [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+        ),
+      ])
+      await order(backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`))
+      const { board } = await client.readBoard("default")
+      await client.readPlan("default")
+      // Offline, on the Plan page, api#3 goes to the top of the backlog; then someone renames api
+      // to service and puts service on the board, and the page reads it again.
+      client.place("default", {
+        key: "acme/api#3",
+        toSprint: null,
+        target: { _tag: "End", end: "top" },
+      })
+      forgejo.renameRepo("acme", "api", "service")
+      await ok("/api/boards/update", {
+        org: "acme",
+        board: "default",
+        version: board.version,
+        name: board.name,
+        repos: ["service"],
+        columns: [],
+        hidden: [],
+        dropUnreadable: false,
+      })
+      await client.readBoard("default")
+      await client.readPlan("default")
+      // The same issue, service#3, goes to the bottom of Todo or of the backlog, and then, on the
+      // board, service#6 directly above it.
+      const bottom = { _tag: "End", end: "bottom" } as const
+      if (on === "the board") {
+        client.move("default", { key: "acme/service#3", toColumn: "todo", target: bottom })
+      } else {
+        client.place("default", { key: "acme/service#3", toSprint: null, target: bottom })
+      }
+      client.drop("default", {
+        key: "acme/service#6",
+        toColumn: "todo",
+        afterKey: "acme/service#5",
+        beforeKey: "acme/service#3",
+      })
+      const seen = ["service#1", "service#2", "service#4", "service#5", "service#6", "service#3"]
+      expect(column(client.views().boards.get("default"))).toEqual(seen)
+
+      // The server refuses the placement by the old name, which was of service#3 itself, so it
+      // decided no end of its list.
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { code: "off_board" },
+      })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(column(await client.fetchBoard("default"))).toEqual(seen)
+    },
+  )
 })
 
 describe("Undo of a move", () => {
