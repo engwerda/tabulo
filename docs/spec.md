@@ -1485,10 +1485,11 @@ it was copied from an issue they cannot read.
   with a modifier key or the middle button opens Forgejo in a new tab, and an unavailable issue
   has no link. `findEpicPreview` looks the address up among every epic in the answer, whatever the
   filters show, by its repository's current name and its number, and, for a preview a row opened,
-  by the id of that row's repository, as on the dashboard. An address that the epics do not
-  list once a read since the page opened has succeeded closes with a notice that says which epics
-  the page lists, the open ones and those closed in the last `closedDays` days, however old the
-  answer, unless a repository failed to load. Its title says only that the page cannot show the
+  by the id of that row's repository, as on the dashboard. The epic the issue is in and the one
+  it describes come from issues of the repository of the issue it found. An address that the
+  epics do not list once a read since the page opened has succeeded closes with a notice that says
+  which epics the page lists, the open ones and those closed in the last `closedDays` days, however
+  old the answer, unless a repository failed to load. Its title says only that the page cannot show the
   address, which may name an issue shown under its repository's new name. When Tabulo could not
   read every issue, the notice says it may be one of them; otherwise, when an epic holds one not
   available to the member, it says so, and that it may be one of them. A preview keeps showing its

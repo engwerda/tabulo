@@ -6,6 +6,7 @@ import {
   holdPreview,
   issueRef,
   openedEntry,
+  type PreviewRow,
   previewedRepoId,
   previewKeyAction,
   reopenedEntry,
@@ -151,8 +152,11 @@ describe("previewKeyAction", () => {
 })
 
 describe("focusAfterPreview", () => {
-  const page = (sections: Record<string, ReadonlyArray<string | null>>) =>
-    Object.entries(sections).map(([section, refs]) => ({ section, refs }))
+  const page = (sections: Record<string, ReadonlyArray<string | PreviewRow | null>>) =>
+    Object.entries(sections).map(([section, rows]) => ({
+      section,
+      rows: rows.map((row) => (typeof row === "string" ? { ref: row } : row)),
+    }))
 
   it("goes back to the opener when its row still lists the issue", () => {
     const sections = page({
@@ -163,10 +167,25 @@ describe("focusAfterPreview", () => {
     expect(
       focusAfterPreview(
         sections,
-        "acme/web#2",
+        { ref: "acme/web#2" },
         { section: "mentioned", index: 0 },
         "notifications",
       ),
+    ).toEqual({ section: "mentioned", row: 0 })
+  })
+
+  it("goes back to the row of the issue's own repository, not another's issue under its name", () => {
+    // A section read after another repository took web's name lists that repository's #9.
+    const sections = page({
+      assigned: [{ ref: "acme/web#9", repoId: 2 }],
+      mentioned: [{ ref: "acme/web#9", repoId: 1 }, "acme/api#3"],
+    })
+
+    expect(focusAfterPreview(sections, { ref: "acme/web#9", repoId: 1 }, null, "assigned")).toEqual(
+      { section: "mentioned", row: 0 },
+    )
+    expect(
+      focusAfterPreview(sections, { ref: "acme/web#9" }, { section: "mentioned", index: 1 }, "x"),
     ).toEqual({ section: "mentioned", row: 0 })
   })
 
@@ -174,7 +193,12 @@ describe("focusAfterPreview", () => {
     const sections = page({ assigned: ["acme/web#1", "ACME/Web#2"], notifications: ["acme/api#3"] })
 
     expect(
-      focusAfterPreview(sections, "acme/web#2", { section: "notifications", index: 1 }, "x"),
+      focusAfterPreview(
+        sections,
+        { ref: "acme/web#2" },
+        { section: "notifications", index: 1 },
+        "x",
+      ),
     ).toEqual({ section: "assigned", row: 1 })
   })
 
@@ -182,10 +206,20 @@ describe("focusAfterPreview", () => {
     const sections = page({ notifications: ["acme/api#3", null, "acme/api#5"] })
 
     expect(
-      focusAfterPreview(sections, "acme/web#2", { section: "notifications", index: 1 }, "x"),
+      focusAfterPreview(
+        sections,
+        { ref: "acme/web#2" },
+        { section: "notifications", index: 1 },
+        "x",
+      ),
     ).toEqual({ section: "notifications", row: 1 })
     expect(
-      focusAfterPreview(sections, "acme/web#2", { section: "notifications", index: 3 }, "x"),
+      focusAfterPreview(
+        sections,
+        { ref: "acme/web#2" },
+        { section: "notifications", index: 3 },
+        "x",
+      ),
     ).toEqual({ section: "notifications", row: 2 })
   })
 
@@ -193,7 +227,12 @@ describe("focusAfterPreview", () => {
     const sections = page({ assigned: ["acme/web#1"], notifications: [] })
 
     expect(
-      focusAfterPreview(sections, "acme/web#2", { section: "notifications", index: 0 }, "x"),
+      focusAfterPreview(
+        sections,
+        { ref: "acme/web#2" },
+        { section: "notifications", index: 0 },
+        "x",
+      ),
     ).toEqual({ section: "notifications", row: "heading" })
   })
 
@@ -201,7 +240,7 @@ describe("focusAfterPreview", () => {
     expect(
       focusAfterPreview(
         page({ assigned: ["acme/web#1"], notifications: ["acme/api#3"] }),
-        "acme/web#2",
+        { ref: "acme/web#2" },
         null,
         "notifications",
       ),
@@ -209,7 +248,7 @@ describe("focusAfterPreview", () => {
     expect(
       focusAfterPreview(
         page({ assigned: ["acme/web#1"], notifications: [] }),
-        "acme/web#2",
+        { ref: "acme/web#2" },
         null,
         "notifications",
       ),
@@ -219,11 +258,13 @@ describe("focusAfterPreview", () => {
   it("finds the issue's row after a reload while the dashboard lists it", () => {
     const sections = page({ assigned: ["acme/web#1"], notifications: ["acme/web#1"] })
 
-    expect(focusAfterPreview(sections, "acme/web#1", null, "notifications")).toEqual({
+    expect(focusAfterPreview(sections, { ref: "acme/web#1" }, null, "notifications")).toEqual({
       section: "notifications",
       row: 0,
     })
-    expect(focusAfterPreview(page({ assigned: ["acme/web#1"] }), "acme/web#1", null, "x")).toEqual({
+    expect(
+      focusAfterPreview(page({ assigned: ["acme/web#1"] }), { ref: "acme/web#1" }, null, "x"),
+    ).toEqual({
       section: "assigned",
       row: 0,
     })
@@ -231,7 +272,7 @@ describe("focusAfterPreview", () => {
 
   it("has nowhere to go when neither the issue nor the section to fall back on is on the page", () => {
     expect(
-      focusAfterPreview(page({ assigned: [] }), "acme/web#2", null, "notifications"),
+      focusAfterPreview(page({ assigned: [] }), { ref: "acme/web#2" }, null, "notifications"),
     ).toBeNull()
   })
 
@@ -241,11 +282,11 @@ describe("focusAfterPreview", () => {
       "acme/api#2": ["acme/api#2", "acme/web#3"],
     })
 
-    expect(focusAfterPreview(sections, "acme/web#3", null, null)).toEqual({
+    expect(focusAfterPreview(sections, { ref: "acme/web#3" }, null, null)).toEqual({
       section: "acme/api#2",
       row: 1,
     })
-    expect(focusAfterPreview(sections, "acme/web#4", null, null)).toBeNull()
+    expect(focusAfterPreview(sections, { ref: "acme/web#4" }, null, null)).toBeNull()
   })
 
   it("falls back on the fallback section's first row when a refresh took the opener's section away", () => {
@@ -255,7 +296,12 @@ describe("focusAfterPreview", () => {
     })
 
     expect(
-      focusAfterPreview(sections, "acme/web#5", { section: "acme/api#2", index: 4 }, "acme/api#3"),
+      focusAfterPreview(
+        sections,
+        { ref: "acme/web#5" },
+        { section: "acme/api#2", index: 4 },
+        "acme/api#3",
+      ),
     ).toEqual({ section: "acme/api#3", row: 0 })
   })
 })

@@ -109,11 +109,26 @@ export const previewKeyAction = (
 /** Where a preview was opened from: a section, by its id, and the row's place in it. */
 export type PreviewOrigin = { readonly section: string; readonly index: number }
 
-/** A section of the page as focus sees it: the preview reference of each row link, in order. */
+/**
+ * The issue a row link previews: its `owner/repo#number`, and its repository's id when the row
+ * names one.
+ */
+export type PreviewRow = { readonly ref: string; readonly repoId?: number | undefined }
+
+/**
+ * Whether `row` previews `issue`: the same reference, without regard to case, and the same
+ * repository when both name one, since another repository may have taken the name.
+ */
+export const rowPreviews = (row: PreviewRow | null, issue: PreviewRow) =>
+  row !== null &&
+  row.ref.toLowerCase() === issue.ref.toLowerCase() &&
+  (row.repoId === undefined || issue.repoId === undefined || row.repoId === issue.repoId)
+
+/** A section of the page as focus sees it: the issue each row link previews, in order. */
 export type SectionRows = {
   readonly section: string
   /** Null for a row whose link opens Forgejo rather than a preview. */
-  readonly refs: ReadonlyArray<string | null>
+  readonly rows: ReadonlyArray<PreviewRow | null>
 }
 
 /** A row link to focus, by its place in its section, or the section's heading. */
@@ -122,35 +137,33 @@ export type FocusTarget =
   | { readonly section: string; readonly row: "heading" }
 
 /**
- * Where focus goes when the preview of `ref` closes: the issue's row in the section it was opened
- * from, else its first row on the page, else the row now in the opener's place, else that
- * section's heading. Without an origin, or when a refresh took the origin's section off the page,
+ * Where focus goes when the preview of `issue` closes: the issue's row (`rowPreviews`) in the
+ * section it was opened from, else its first row on the page, else the row now in the opener's
+ * place, else that section's heading. Without an origin, or when a refresh took the origin's section off the page,
  * it counts as opened from the first row of `fallback`, the section the page names for it, such
  * as the one that Mark read takes rows from. `sections` come in page order; null when neither the
  * issue nor the section to fall back on is on the page.
  */
 export const focusAfterPreview = (
   sections: ReadonlyArray<SectionRows>,
-  ref: string,
+  issue: PreviewRow,
   origin: PreviewOrigin | null,
   fallback: string | null,
 ): FocusTarget | null => {
-  const wanted = ref.toLowerCase()
-  const isIssue = (row: string | null) => row?.toLowerCase() === wanted
   const opened =
     origin === null ? undefined : sections.find((rows) => rows.section === origin.section)
   const home = opened ?? sections.find((rows) => rows.section === fallback)
   for (const rows of home === undefined ? sections : [home, ...sections]) {
-    const row = rows.refs.findIndex(isIssue)
+    const row = rows.rows.findIndex((each) => rowPreviews(each, issue))
     if (row !== -1) return { section: rows.section, row }
   }
   if (home === undefined) return null
-  if (home.refs.length === 0) return { section: home.section, row: "heading" }
+  if (home.rows.length === 0) return { section: home.section, row: "heading" }
   return {
     section: home.section,
     row: Math.min(
       Math.max(opened === undefined ? 0 : (origin?.index ?? 0), 0),
-      home.refs.length - 1,
+      home.rows.length - 1,
     ),
   }
 }

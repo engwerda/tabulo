@@ -14,9 +14,11 @@ import {
   openedEntry,
   PREVIEW_PARAM,
   type PreviewOrigin,
+  type PreviewRow,
   previewedRepoId,
   previewKeyAction,
   reopenedEntry,
+  rowPreviews,
   withPreviewParam,
 } from "./preview.ts"
 
@@ -86,7 +88,23 @@ const rowsOf = ({ element }: PageSection) =>
     (row) => row.getClientRects().length > 0,
   )
 
-const rowRef = (row: HTMLElement) => row.dataset.previewRow || null
+/** The repository id a row link names (`previewLink`), if any. */
+const linkRepoId = (link: HTMLElement) => {
+  const linked = Number(link.dataset.previewRepoId)
+  return Number.isInteger(linked) && linked > 0 ? linked : undefined
+}
+
+/** The issue a row link previews; null for one that opens Forgejo. */
+const rowOf = (row: HTMLElement): PreviewRow | null => {
+  const ref = row.dataset.previewRow
+  return ref ? { ref, repoId: linkRepoId(row) } : null
+}
+
+/** The issue `issue` as a row that previews it names it (`rowPreviews`). */
+const previewRowOf = (issue: PanelIssue): PreviewRow => ({
+  ref: issueRef(issue),
+  repoId: issue.repoId,
+})
 
 const pageSections = () =>
   [...document.querySelectorAll<HTMLElement>("[data-preview-section]")].map(sectionOf)
@@ -152,9 +170,9 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   useEffect(() => {
     if (ref === null) opener.current = null
     else if (shown !== undefined && opener.current === null) {
-      const wanted = issueRef(shown.issue).toLowerCase()
+      const wanted = previewRowOf(shown.issue)
       for (const section of pageSections()) {
-        const index = rowsOf(section).findIndex((row) => rowRef(row)?.toLowerCase() === wanted)
+        const index = rowsOf(section).findIndex((row) => rowPreviews(rowOf(row), wanted))
         if (index !== -1) {
           opener.current = { section: section.id, index }
           break
@@ -165,8 +183,7 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   const open: OpenPreview = (next, link) => {
     // A link in the panel itself switches the preview and keeps the row that opened the first.
     opener.current = originOf(link) ?? opener.current
-    const linked = Number(link.dataset.previewRepoId)
-    const repoId = Number.isInteger(linked) && linked > 0 ? linked : undefined
+    const repoId = linkRepoId(link)
     setRef(
       next,
       ref === null
@@ -187,8 +204,8 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
     if (shown === undefined || !mounted.current) return
     const sections = pageSections().map((section) => ({ ...section, rows: rowsOf(section) }))
     const target = focusAfterPreview(
-      sections.map(({ id, rows }) => ({ section: id, refs: rows.map(rowRef) })),
-      issueRef(shown.issue),
+      sections.map(({ id, rows }) => ({ section: id, rows: rows.map(rowOf) })),
+      previewRowOf(shown.issue),
       opener.current,
       homeSection(shown),
     )
