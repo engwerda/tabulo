@@ -248,13 +248,16 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     write that shows had its issue in, just before and after it, on each board whose settings read
     its repository (`listedOn`, of the issue `writtenCard` finds under the write's key or by its
     identity).
+  - `Projecting.plans` keeps each issue's plan so far by `rankRef` (`PlannedAs`, with the key it
+    last showed under), so a write under one name plans the issue that a later write under another,
+    after a rename, ranks around and keeps (`projectedRank`, `projectField`).
   - `Projecting.rankedBy` alone says whether an issue has a plan so far and which write gave it the
     rank it has, by its identity (`rankRef`; a new issue on its way by its key), whatever name a
     page shows it under or whether one does: a read or the server's answer this session
     (`OrgReads.known`), a write that shows and ranks it (`givesRank`), or the first that will be
     sent and gives it a plan, shown or not (`plannedBy`, by the issue `writtenIssue` finds in the
     newest reads, `Projecting.read`, as `sameWritten` does, never in a drop's kept neighbours, which
-    `identities` holds only to tell whose plan `plans` has). A write that ranks nothing leaves the
+    `identities` holds only to tell whose a key's neighbour or plan is). A write that ranks nothing leaves the
     rank to that one, so a drop beside the issue rests on it.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.

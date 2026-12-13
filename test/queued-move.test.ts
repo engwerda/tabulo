@@ -694,8 +694,9 @@ describe("a write dropped beside an issue whose own write failed", () => {
 
   /**
    * Offline, on the Plan page, the New web#1 gets an estimate. Someone renames web to legacy and has
-   * the board read it, and the page reads again, so it lists legacy#1, New; the member estimates it
-   * again, and drops api#3 directly above it in the backlog.
+   * the board read it, and the page reads again, so it lists legacy#1, which the estimate on its way
+   * plans after every other; the member estimates it again, and drops api#3 directly above it in the
+   * backlog.
    */
   const estimatedUnderBothNames = async () => {
     const { client, forgejo, ok, order } = await session([
@@ -724,7 +725,7 @@ describe("a write dropped beside an issue whose own write failed", () => {
     })
     await client.readBoard("default")
     await client.readPlan("default")
-    expect(client.estimate("default", "acme/legacy#1", 5)).toMatchObject({ fromNew: true })
+    expect(client.estimate("default", "acme/legacy#1", 5)).toMatchObject({ fromNew: false })
     client.place("default", {
       key: "acme/api#3",
       toSprint: null,
@@ -763,6 +764,65 @@ describe("a write dropped beside an issue whose own write failed", () => {
       reason: { neighbour: first, outcome: "failed", end: undefined },
     })
     expect(client.sent).toEqual([])
+  })
+
+  it("ranks an estimate of a New issue made between two estimates of an issue renamed meanwhile after the first", async () => {
+    const { client, forgejo, ok, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/api#1", "acme/api#2"])
+    const { board } = await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the Plan page, the New web#1 gets an estimate. Someone renames web to legacy and
+    // has the board read it, and the page reads again; the member estimates the New api#4, then
+    // legacy#1 again, and drops api#3 between the two.
+    client.estimate("default", "acme/web#1", 3)
+    forgejo.renameRepo("acme", "web", "legacy")
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: board.version,
+      name: board.name,
+      repos: ["api", "legacy"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.estimate("default", "acme/api#4", 2)
+    client.estimate("default", "acme/legacy#1", 5)
+    // The first estimate gives the issue its plan after every other, whatever name it has since,
+    // and api#4 gets its own after that one.
+    expect(backlogOf(client.views().plans.get("default"))).toEqual([
+      "api#1",
+      "api#2",
+      "legacy#1",
+      "api#4",
+    ])
+    client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/legacy#1", beforeKey: "acme/api#4" },
+    })
+
+    // web has its old name while the first estimate goes, and legacy again after.
+    forgejo.renameRepo("acme", "legacy", "web")
+    expect(await client.step()).toMatchObject(fulfilled)
+    forgejo.renameRepo("acme", "web", "legacy")
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled, fulfilled])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual([
+      "api#1",
+      "api#2",
+      "legacy#1",
+      "api#3",
+      "api#4",
+    ])
   })
 })
 
