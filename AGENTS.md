@@ -236,15 +236,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - Writes, in the order made: `withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`,
     `projectField`, `projectSprint` (`ending`), a placement by `placedFrom` and `endsAs` (once
     per run, `known`), `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
-    `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`), and `placedBy` with `givesRank`
-    (`kept` when a placement keeps the rank), and `movesNone`: the writes it leaves out as not sent
+    `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`), `placedBy` (`placedAt`: by
+    the key the write shows the issue under, its column and `kept` when a placement keeps the rank,
+    and its rank as `rankedBy` has it), and `movesNone`: the writes it leaves out as not sent
     (`refusal`), and the estimates and epic choices of an issue with a plan as the writes before
-    them leave it, by its identity where nothing shows it, which each placement, move, and estimate
-    or epic choice of a value it will send gives, shown or not (`planned`, `plannedBy`, by the issue
-    `writtenIssue` finds in the newest reads, `Projecting.read`, as `sameWritten` does, never in a
-    drop's kept neighbours, which `identities` holds only to tell whose plan `plans` has), or as the
-    server answered it this session (`OrgReads.known`), or that clear their field
-    (`fieldMovesNone`).
+    them leave it, or that clear their field (`fieldMovesNone`).
+  - `Projecting.rankedBy` alone says whether an issue has a plan so far and which write gave it the
+    rank it has, by its identity (`rankRef`; a new issue on its way by its key), whatever name a
+    page shows it under or whether one does: a read or the server's answer this session
+    (`OrgReads.known`), a write that shows and ranks it (`givesRank`), or the first that will be
+    sent and gives it a plan, shown or not (`plannedBy`, by the issue `writtenIssue` finds in the
+    newest reads, `Projecting.read`, as `sameWritten` does, never in a drop's kept neighbours, which
+    `identities` holds only to tell whose plan `plans` has). A write that ranks nothing leaves the
+    rank to that one, so a drop beside the issue rests on it.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

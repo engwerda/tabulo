@@ -320,11 +320,14 @@ the board.
     its place in the order. When the server does not save one of those, or saves such a move without
     its place in the order, the drop is not sent, since the issue may not be where the board showed
     it. A placement or an estimate rests a drop on the issue's place only, since it does not set the
-    column, and an estimate of a planned issue leaves its place to the writes before it. If the
-    issue already had a plan, a write to an end counts as its place only when the page showed
-    another planned issue at that end, since the server otherwise keeps the issue's rank, as long
-    as it finds no other issue at that end either. The server finds that end among the list's other
-    issues when the write comes, so where it puts the issue depends on the writes made before it:
+    column, and an estimate of a planned issue leaves its place to the writes before it: the drop
+    rests on the one that gave the issue the rank it has, whatever name its repository had for that
+    write, and also when the page could not show it, as an estimate made under a name the page no
+    longer lists that gave the issue its first plan. If the issue already had a plan, a write to an
+    end counts as its place only when the page showed another planned issue at that end, since the
+    server otherwise keeps the issue's rank, as long as it finds no other issue at that end either.
+    The server finds that end among the list's other issues when the write comes, so where it puts
+    the issue depends on the writes made before it:
     when the latest of the issue's two writes above, or of a later placement of it that kept its
     rank, went to an end, as a move or placement to an end or a new issue does, the drop also rests
     on each of the member's writes on their way then that they made before that one, but the issue's
