@@ -183,8 +183,8 @@ version no longer reads epic labels. If your deployment has not run that import,
 commit first (`git checkout 3ede9ce`, then the steps above from `npm ci`), have a member of each
 organization import its labeled epics there, as its README says, and then come back with
 `git checkout main` and the steps above; otherwise Tabulo loses those epics. The labels and issues
-in Forgejo stay as they are. An `EPIC_LABEL` left in `wrangler.deploy.jsonc` or `.dev.vars` does
-nothing, and you can remove it.
+in Forgejo stay as they are. Once that import has run, an `EPIC_LABEL` left in
+`wrangler.deploy.jsonc` or `.dev.vars` does nothing, and you can remove it.
 
 After you change `wrangler.deploy.jsonc`, run `npm run deploy` to apply it. Always deploy with
 `npm run deploy`, which builds first. `npx wrangler deploy` on its own deploys the last build.
