@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import type { CardDetail, CardPullRequest } from "../../shared/api.ts"
+import type { AddCommentRequest, CardDetail, CardPullRequest } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { addComment, fetchCardDetail, fetchCardPullRequests } from "../api.ts"
 import { boardWriteKey } from "../board/board-view.ts"
@@ -185,8 +185,9 @@ const CommentBox = ({
   onCommented,
 }: {
   /**
-   * The issue the comment goes to. The panel keys the box by it, so a comment still pending when
-   * the panel steps to another issue goes to, and shows on, the one it was written for.
+   * The issue the comment goes to. The panel keys the box by it, its repository's id included, so
+   * a comment still pending when the panel steps to another issue, or another repository takes the
+   * name of its repository's, goes to, and shows on, the one it was written for.
    */
   issue: PanelIssue
   /** False until the comments have loaded, so a new one cannot land before the ones it follows. */
@@ -195,17 +196,12 @@ const CommentBox = ({
 }) => {
   const queryClient = useQueryClient()
   const toast = useToast()
-  // A comment changes the comment count that boards show, so it is a board write.
+  // A comment changes the comment count that boards show, so it is a board write. It names the
+  // issue as the member wrote it for, which a comment waiting to be sent keeps whatever the box
+  // shows by then.
   const comment = useMutation({
     mutationKey: [...boardWriteKey(issue.owner), "comment"],
-    mutationFn: (body: string) =>
-      addComment({
-        org: issue.owner,
-        repo: issue.repo,
-        repoId: issue.repoId,
-        number: issue.number,
-        body,
-      }),
+    mutationFn: addComment,
     onMutate: () => {
       if (!navigator.onLine) {
         toast({
@@ -245,7 +241,13 @@ const CommentBox = ({
     if (trimmed === "" || pending || !ready) return
     setPending(true)
     comment
-      .mutateAsync(trimmed)
+      .mutateAsync({
+        org: issue.owner,
+        repo: issue.repo,
+        repoId: issue.repoId,
+        number: issue.number,
+        body: trimmed,
+      } satisfies AddCommentRequest)
       .then(() => setBody(""))
       .catch(() => {})
       .finally(() => setPending(false))
@@ -715,7 +717,7 @@ export const IssuePanel = ({
                   {canComment && (
                     <div className="mt-4">
                       <CommentBox
-                        key={issue.key}
+                        key={`${issue.repoId}:${issue.key}`}
                         issue={issue}
                         ready={detail.data !== undefined}
                         onCommented={onCommented}

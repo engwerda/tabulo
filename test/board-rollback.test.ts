@@ -22,6 +22,7 @@ import {
   NOTHING_AHEAD,
   type OrgWrite,
   refusal,
+  seenFrom,
   sentCreate,
   sentMove,
   undoMove,
@@ -248,6 +249,21 @@ const toTop = (number: number, toColumn: string): CardMove => ({
 const newIssue = { repo: "api", title: "New", column: "todo" }
 
 describe("what a queued move or new issue sends", () => {
+  it("names the issue the board as the member sees it shows, once another took its name", () => {
+    // A hold keeps api#3 as the member saw it; meanwhile another repository took api's name.
+    const replaced = replaceCard(loaded, "acme/api#3", (each) => ({
+      ...each,
+      repoId: testRepoId("api") + 1,
+    }))
+    const move = boardMove(replaced, toTop(3, "todo"))
+    if (move === undefined) throw new Error("the board does not show api#3")
+
+    expect(seenFrom(move, loaded)).toMatchObject({
+      repoId: testRepoId("api"),
+      fromColumn: "Status/Review",
+    })
+  })
+
   it("is what the member made, with an end of a column as an end, and no cache to read", () => {
     // Made offline: #3 to the top of Todo, and a new issue at the top of Todo.
     const write = writeOn(loaded, toTop(3, "todo"))

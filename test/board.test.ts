@@ -2465,10 +2465,6 @@ describe("a write to an issue whose repository's name another repository took si
     expect(await response.json()).toMatchObject({ code: "issue_replaced" })
     expect(writes(forgejo)).toEqual([])
     expect(await planRows()).toEqual(before)
-    // The repository and issue reads every move makes decide it; no other read is added.
-    expect(forgejo.requests.slice(asked).map(({ path }) => path)).not.toContain(
-      "/api/v1/repos/acme/legacy",
-    )
   })
 
   it.each([
@@ -2491,6 +2487,92 @@ describe("a write to an issue whose repository's name another repository took si
     expect(await response.json()).toMatchObject({ code: "issue_replaced" })
     expect(writes(forgejo)).toEqual([])
   })
+
+  it.each([
+    [
+      "a move",
+      "/api/board/move",
+      {
+        board: "default",
+        fromColumn: "todo",
+        toColumn: "Status/In Progress",
+        place: { _tag: "End", end: "top" },
+      },
+      [
+        "GET /api/v1/orgs/acme",
+        "GET /api/v1/orgs/acme/repos",
+        "GET /api/v1/orgs/acme/labels",
+        "GET /api/v1/user/orgs",
+        "GET /api/v1/repos/acme/web",
+        "GET /api/v1/repos/acme/web/issues/9",
+        "GET /api/v1/repos/acme/web",
+        "GET /api/v1/repos/acme/web/issues",
+        "POST /api/v1/repos/acme/web/issues/9/labels",
+      ],
+    ],
+    [
+      "an assignee",
+      "/api/board/assignees",
+      { login: "ada", assigned: true },
+      [
+        "GET /api/v1/repos/acme/web",
+        "GET /api/v1/repos/acme/web/issues/9",
+        "GET /api/v1/orgs/acme/labels",
+        "PATCH /api/v1/repos/acme/web/issues/9",
+      ],
+    ],
+    [
+      "a label",
+      "/api/board/labels",
+      { labelId: bug.id, present: true },
+      [
+        "GET /api/v1/repos/acme/web",
+        "GET /api/v1/repos/acme/web/issues/9",
+        "GET /api/v1/orgs/acme/labels",
+        "POST /api/v1/repos/acme/web/issues/9/labels",
+      ],
+    ],
+    [
+      "a milestone",
+      "/api/board/milestone",
+      { milestoneId: null },
+      [
+        "GET /api/v1/repos/acme/web",
+        "GET /api/v1/repos/acme/web/issues/9",
+        "GET /api/v1/orgs/acme/labels",
+      ],
+    ],
+    [
+      "a comment",
+      "/api/board/comment",
+      { body: "Same as ever" },
+      [
+        "GET /api/v1/repos/acme/web",
+        "POST /api/v1/repos/acme/web/issues/9/comments",
+        "POST /api/v1/markdown",
+      ],
+    ],
+  ])(
+    "makes %s no rename hit with the Forgejo requests it always made",
+    async (_, path, fields, made) => {
+      const { forgejo, post, actedOn } = await boardSession({
+        orgs: [acme([boardRepo("web", { issues: [boardIssue("web", 9)] })])],
+      })
+      const asked = forgejo.requests.length
+
+      const response = await post(path, {
+        org: "acme",
+        repo: "web",
+        repoId: actedOn("web"),
+        number: 9,
+        ...fields,
+      })
+
+      expect(response.status).toBe(200)
+      const requests = forgejo.requests.slice(asked).map(({ method, path }) => `${method} ${path}`)
+      expect(requests.sort()).toEqual([...made].sort())
+    },
+  )
 
   it("lets a card edit through when the name moved with the repository the member acted on", async () => {
     const { forgejo, post, actedOn } = await boardSession({

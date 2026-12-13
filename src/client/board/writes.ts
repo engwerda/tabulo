@@ -288,15 +288,19 @@ export const boardMove = (board: ShownBoard, cardMove: CardMove): IssueMove | un
 }
 
 /**
- * A move the member makes on the board, from the column `shown`, the board as the member sees it,
- * has the card in. A hold may keep that board from before someone else moved the card, so the
- * server refuses a move made on a layout that is out of date. Undo and Retry never go through it:
- * they go from the column their notice names (`undoMove`, `retryMove`), so the server refuses them
- * when someone moved or closed the card since.
+ * A move the member makes on the board, of the issue `shown`, the board as the member sees it,
+ * shows, from the column it has the card in. A hold may keep that board from before someone else
+ * moved the card, or before another repository took the name of the card's, so the server refuses a
+ * move made on a layout that is out of date, or of an issue that is now another. Undo and Retry
+ * never go through it: they go from the column their notice names (`undoMove`, `retryMove`), so the
+ * server refuses them when someone moved or closed the card since.
  */
 export const seenFrom = (move: IssueMove, shown: ShownBoard | undefined): IssueMove => {
   const card = shown?.cards.find((each) => each.key === move.cardMove.key)
-  return card === undefined ? move : { ...move, fromColumn: card.column }
+  if (card === undefined) return move
+  return isAnswered(card)
+    ? { ...move, repoId: card.repoId, fromColumn: card.column }
+    : { ...move, fromColumn: card.column }
 }
 
 /** The move a member makes while the organization's writes `ahead` are on their way. */
