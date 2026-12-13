@@ -225,6 +225,28 @@ export const isAnswered = (card: ShownCard): card is BoardCard => card.repoId !=
 export const cardMountKey = (card: ShownCard) =>
   isAnswered(card) ? `${card.repoId}:${card.key}` : card.key
 
+/**
+ * The card a drag picked up: its key, and its repository's id as the board showed the card at the
+ * press, which the drop sends (`seenFrom`), since a read before the drag starts or during it may
+ * put another repository's issue under the same key.
+ */
+export type DragPick = { readonly key: string; readonly repoId: number | undefined }
+
+/**
+ * The pick once the member presses `key`, or a drag of it starts, on a board that shows `cards`:
+ * the one already made of that key, or else the card the board shows under it now. A press that
+ * never starts a drag, and a drag that ends, let the pick go.
+ */
+export const pickCard = (
+  picked: DragPick | null,
+  key: string,
+  cards: ReadonlyArray<ShownCard>,
+): DragPick => {
+  if (picked?.key === key) return picked
+  const card = cards.find((each) => each.key === key)
+  return { key, repoId: card !== undefined && isAnswered(card) ? card.repoId : undefined }
+}
+
 /** How screen readers and notices name a card: by number, or a new issue on its way by title. */
 export const cardName = (card: Pick<ShownCard, "key" | "repo" | "number" | "title">) =>
   isNewIssue(card.key) ? `the new issue “${card.title}”` : `${card.repo}#${card.number}`

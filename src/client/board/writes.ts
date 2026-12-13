@@ -332,16 +332,19 @@ export const madeMove = (
 })
 
 /**
- * The member's moves of the same card that were on their way when `write` was made on the board,
- * which showed the card where they put it. Undo and Retry rest on none: they go from the column
- * their notice names, whatever moves of the card wait before them.
+ * The member's moves of the same issue that were on their way when `write` was made on the board,
+ * which showed the card where they put it: of its key and its repository's id, since an issue of
+ * another repository that took the name since shows under the same key. Undo and Retry rest on
+ * none: they go from the column their notice names, whatever moves of the card wait before them.
  */
 const earlierMoves = (write: MoveWrite) =>
   write.origin !== "board"
     ? []
     : write.ahead.filter(
         (earlier): earlier is MoveWrite =>
-          earlier._tag === "Move" && earlier.cardMove.key === write.cardMove.key,
+          earlier._tag === "Move" &&
+          earlier.cardMove.key === write.cardMove.key &&
+          earlier.repoId === write.repoId,
       )
 
 /**

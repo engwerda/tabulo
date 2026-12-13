@@ -57,14 +57,15 @@ import {
   cardName,
   columnCards,
   columnItems,
+  type DragPick,
   type DragPreview,
   type DropMove,
   dragLandings,
-  isAnswered,
   isDivider,
   isNewIssue,
   type Landing,
   landingSlot,
+  pickCard,
   previewKeys,
   type ShownBoard,
   type ShownCard,
@@ -348,16 +349,9 @@ export const BoardColumns = ({
   const showRepo = board.board.repos.length > 1
 
   const cardsByKey = new Map(board.cards.map((card) => [card.key, card] as const))
-  // The repository of the card a drag picked up, from the press on, since a read before the drag
-  // starts or during it may put another repository's issue under the same key.
-  const picked = useRef<{ readonly key: string; readonly repoId: number | undefined } | null>(null)
+  const picked = useRef<DragPick | null>(null)
   const pickUp = (key: string) => {
-    if (picked.current?.key === key) return
-    const card = cardsByKey.get(key)
-    picked.current = {
-      key,
-      repoId: card !== undefined && isAnswered(card) ? card.repoId : undefined,
-    }
+    picked.current = pickCard(picked.current, key, board.cards)
   }
   const shownKeys = (column: string) =>
     columnCards(board.cards, column)

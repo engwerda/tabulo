@@ -5,6 +5,7 @@ import {
   cardLanding,
   columnCards,
   isAnswered,
+  pickCard,
   replaceCard,
   type ShownBoard,
   type ShownCard,
@@ -264,17 +265,27 @@ describe("what a queued move or new issue sends", () => {
     })
   })
 
-  it("names the issue a drag picked up, once a read during the drag put another under its key", () => {
-    const replaced = replaceCard(loaded, "acme/api#3", (each) => ({
-      ...each,
-      repoId: testRepoId("api") + 1,
-    }))
+  it("names the issue a drag picked up at the press, once a read put another under its key", () => {
+    const other = testRepoId("api") + 1
+    const replaced = replaceCard(loaded, "acme/api#3", (each) => ({ ...each, repoId: other }))
     const move = boardMove(replaced, toTop(3, "todo"))
     if (move === undefined) throw new Error("the board does not show api#3")
+    // The member presses api#3; a read replaces it before the pointer moves far enough to start
+    // the drag, and again during it; then the member drops it.
+    const pressed = pickCard(null, "acme/api#3", loaded.cards)
+    const started = pickCard(pressed, "acme/api#3", replaced.cards)
+    const dropped = pickCard(started, "acme/api#3", replaced.cards)
 
-    expect(seenFrom(move, replaced, testRepoId("api"))).toMatchObject({
+    expect(seenFrom(move, replaced, dropped.repoId)).toMatchObject({
       repoId: testRepoId("api"),
       fromColumn: "Status/Review",
+    })
+    // A press that started no drag let its pick go, so the next press picks up the card shown now,
+    // as does a press of another card.
+    expect(pickCard(null, "acme/api#3", replaced.cards).repoId).toBe(other)
+    expect(pickCard(pressed, "acme/api#2", replaced.cards)).toEqual({
+      key: "acme/api#2",
+      repoId: testRepoId("api"),
     })
   })
 
@@ -388,6 +399,30 @@ describe("a move made on top of the member's earlier moves of the card", () => {
     expect(movedAgain(toDone, [toDone, back])).toBe(true)
     expect(movedAgain(toDone, [toDone, other])).toBe(false)
     expect(movedAgain(back, [toReview, toDone, back])).toBe(false)
+  })
+})
+
+describe("a move of an issue that another repository's issue replaced under its key", () => {
+  // The member moved api#1 to Review; then a read showed, under api#1 in Todo, the issue of another
+  // repository that took api's name.
+  const toReview = writeOn(loaded, toTop(1, "Status/Review"))
+  const other = testRepoId("api") + 1
+  const replaced = replaceCard(loaded, "acme/api#1", (each) => ({ ...each, repoId: other }))
+
+  it("does not show an earlier move of the first issue on it", () => {
+    const shown = shownWith(replaced, [toReview])?.cards.find((each) => each.key === "acme/api#1")
+
+    expect(shown).toMatchObject({ repoId: other, column: "todo" })
+  })
+
+  it("rests on no move of the first issue", () => {
+    const toDone = writeOn(replaced, toTop(1, "done"), { ahead: [toReview] })
+    const failed = new Map([[toReview as OrgWrite, new Error("Forgejo answered 500")]])
+
+    expect(toDone.repoId).toBe(other)
+    expect(sentMove(toDone, new Map()).fromColumn).toBe("todo")
+    expect(refusal(toDone, { ...NO_WRITES, failed })).toBeUndefined()
+    expect(movedAgain(toReview, [toReview, toDone])).toBe(false)
   })
 })
 

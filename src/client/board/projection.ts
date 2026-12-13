@@ -27,6 +27,7 @@ import {
 } from "../plan/plan-view.ts"
 import { columnsInOrder } from "./board-settings.ts"
 import {
+  isAnswered,
   type MovePlacement,
   movedCard,
   moveNeighbours,
@@ -546,6 +547,8 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) =
   const madeOn = boards.get(write.board)
   const card = cards.get(write.cardMove.key)
   if (madeOn === undefined || card === undefined || !readsRepo(madeOn, card.repo)) return
+  // An issue of another repository that took the name since: the server refuses the move.
+  if (isAnswered(card) && card.repoId !== write.repoId) return
   if (!showsColumn(madeOn, write.cardMove.toColumn)) return
   if (write.origin !== "board" && write.fromColumn !== card.column) return
   const place = moveNeighbours(madeOn.cards, write.cardMove, (key) => neighbourOf(projecting, key))
