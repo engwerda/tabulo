@@ -46,6 +46,13 @@ const NO_SHORTCUTS: ReadonlyArray<ShortcutSection> = []
 export const previewSection = (id: string) => ({ "data-preview-section": id })
 
 /**
+ * Whether a click on a link to an issue opens its preview: a plain primary click. A click with a
+ * modifier key or the middle button opens the link's address, Forgejo, as the browser does.
+ */
+export const opensPreview = (event: MouseEvent<HTMLAnchorElement>) =>
+  event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+
+/**
  * A row link's props. A plain primary click, or Enter, opens the preview of `ref`. The link keeps
  * Forgejo's address, so a click with a modifier key or the middle button still opens Forgejo in a
  * new tab. A row whose link opens only Forgejo passes null, so it keeps its place among the rows.
@@ -56,15 +63,7 @@ export const previewLink = (ref: string | null, onPreview: OpenPreview) =>
     : {
         "data-preview-row": ref,
         onClick: (event: MouseEvent<HTMLAnchorElement>) => {
-          if (
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.shiftKey ||
-            event.altKey
-          ) {
-            return
-          }
+          if (!opensPreview(event)) return
           event.preventDefault()
           onPreview(ref, event.currentTarget)
         },

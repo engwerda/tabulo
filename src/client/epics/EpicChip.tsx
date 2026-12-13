@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import {
   createContext,
+  type MouseEvent,
   type ReactNode,
   useCallback,
   useContext,
@@ -63,32 +64,40 @@ export const EpicTwinsProvider = ({
 }
 
 /**
+ * Where a chip above a row's link goes, as the link does: the issue's address, which a click with a
+ * modifier key or the middle button opens, and the link's own plain click.
+ */
+export type ChipLink = {
+  readonly href: string
+  readonly onClick?: ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined
+}
+
+const chipClass =
+  "inline-flex h-4.5 min-w-0 items-center gap-1 rounded-md bg-zinc-100 px-1.5 text-2xs font-medium text-zinc-600 ring-1 ring-zinc-200/80 ring-inset dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/70"
+
+/**
  * An issue's epic as a quiet chip on a board card or a plan row: its title, which a long one
  * truncates, whole in the tooltip, and its id when another epic the page knows of has its title.
- * On a row whose link covers it, `onClick` lifts it above the link, so a pointer finds its tooltip,
- * and sends a click on it where the link goes; the link stays the row's one keyboard stop.
+ * On a row whose link covers it, `link` makes it a link above the row's, so a pointer finds its
+ * tooltip, and a click with any button or modifier key goes where a click on the row's link goes.
+ * That link is outside the Tab order and hidden from screen readers, which hear the epic beside it:
+ * the row's link stays the row's one keyboard stop and the one link a screen reader finds.
  */
 export const EpicChip = ({
   epic,
   className = "",
-  onClick,
+  link,
 }: {
   epic: ChipEpic
   className?: string
-  onClick?: (() => void) | undefined
+  link?: ChipLink | undefined
 }) => {
   const twin = useContext(EpicTwins).has(epic.id)
   const text = epicChipText(epic, twin)
-  return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: the row's link, which the click follows, is its keyboard path
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the row's link, which the click follows, is its keyboard path
-    <span
-      title={text.tooltip}
-      onClick={onClick}
-      className={`inline-flex h-4.5 min-w-0 items-center gap-1 rounded-md bg-zinc-100 px-1.5 text-2xs font-medium text-zinc-600 ring-1 ring-zinc-200/80 ring-inset dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/70 ${onClick === undefined ? "" : "relative z-10 cursor-pointer"} ${className}`}
-    >
+  // What a pointer sees; screen readers hear `label` in its place.
+  const face = (
+    <>
       <Glyph name="epics" className="size-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
-      <span className="sr-only">{text.label}</span>
       <span aria-hidden="true" className="truncate">
         {epic.title}
       </span>
@@ -97,6 +106,31 @@ export const EpicChip = ({
           #{epic.id}
         </span>
       )}
+    </>
+  )
+  const label = <span className="sr-only">{text.label}</span>
+  return link === undefined ? (
+    <span title={text.tooltip} className={`${chipClass} ${className}`}>
+      {label}
+      {face}
     </span>
+  ) : (
+    <>
+      {/* biome-ignore lint/a11y/useAnchorContent: a redundant link to the row's issue, which the row's link names; the label beside it reads the epic */}
+      <a
+        href={link.href}
+        target="_blank"
+        rel="noreferrer"
+        tabIndex={-1}
+        aria-hidden="true"
+        draggable={false}
+        title={text.tooltip}
+        onClick={link.onClick}
+        className={`${chipClass} relative z-10 ${className}`}
+      >
+        {face}
+      </a>
+      {label}
+    </>
   )
 }

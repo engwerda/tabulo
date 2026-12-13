@@ -13,9 +13,9 @@ import type { BoardColumn } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
 import type { ShownCard } from "../board/board-view.ts"
-import { EpicChip } from "../epics/EpicChip.tsx"
+import { type ChipLink, EpicChip } from "../epics/EpicChip.tsx"
 import { absoluteTime, shortAge } from "../format.ts"
-import { type OpenPreview, previewLink } from "../issue/use-issue-preview.tsx"
+import { type OpenPreview, opensPreview, previewLink } from "../issue/use-issue-preview.tsx"
 import {
   ArchiveIcon,
   ArrowDownIcon,
@@ -316,7 +316,7 @@ const RowFace = ({
   glyph,
   title,
   tools,
-  openRow,
+  chipLink,
 }: {
   item: ShownCard
   column: BoardColumn | undefined
@@ -325,8 +325,8 @@ const RowFace = ({
   title: ReactNode
   /** Controls after the assignees, such as the row's menu. */
   tools?: ReactNode
-  /** Follows the row's link, as a click on a part above it does. */
-  openRow?: (() => void) | undefined
+  /** Where the epic chip, above the row's link, goes: where the row's link goes. */
+  chipLink?: ChipLink | undefined
 }) => (
   <>
     {glyph}
@@ -373,7 +373,7 @@ const RowFace = ({
         )}
         {item.plan?.epic != null && (
           <MetaPart>
-            <EpicChip epic={item.plan.epic} onClick={openRow} className="max-w-48" />
+            <EpicChip epic={item.plan.epic} link={chipLink} className="max-w-48" />
           </MetaPart>
         )}
         {item.labels.length > 0 && (
@@ -512,7 +512,18 @@ const RowContents = memo(function RowContents({
       item={item}
       column={column}
       showRepo={showRepo}
-      openRow={() => link.current?.click()}
+      chipLink={{
+        href: item.url,
+        // A plain click opens the row's preview, from the row's link, as a click on the link does.
+        onClick:
+          ref === null
+            ? undefined
+            : (event) => {
+                if (!opensPreview(event) || link.current === null) return
+                event.preventDefault()
+                actions.preview(ref, link.current)
+              },
+      }}
       glyph={<RowGlyph item={item} arrangeable={arrangeable} movable={movable} />}
       title={
         <a
