@@ -113,13 +113,15 @@ export type SeenCard = {
  * and an estimate that gave the issue its plan. A write gives a rank when the server ranks the
  * issue by it: beside a neighbour, at the rank an Undo names, or after every plan for an issue
  * without one. One to an end of a list where no other issue is planned keeps the issue's rank, so
- * the write before it that gave that rank stays the one that ranked it. A plan lists only open
- * issues, and the move that took the issue out of a closed column, which put it on the plans, set
- * its column too. None when a read put it there.
+ * the write before it that gave that rank stays the one that ranked it, and the last placement that
+ * kept it so is `kept`: the server keeps the rank only when it finds that end empty as well, which
+ * the writes before it decide. A plan lists only open issues, and the move that took the issue out
+ * of a closed column, which put it on the plans, set its column too. None when a read put it there.
  */
 export type PlacedBy = {
   readonly column?: OrgWrite
   readonly rank?: OrgWrite
+  readonly kept?: OrgWrite
 }
 
 /**
@@ -234,7 +236,7 @@ const decidedEnd = (before: ReadonlyArray<OrgWrite>, end: OrgWrite): ReadonlyArr
 
 /**
  * For each issue a drop names (`target`), the last write among `ahead` that put it where the page
- * showed it, the later of its `PlacedBy` writes, when that one went to an end of a list (`toEnd`),
+ * showed it, the latest of its `PlacedBy` writes, when that one went to an end of a list (`toEnd`),
  * with the writes made before it that may have decided where that end was (`decidedEnd`). The
  * server finds that end when the write comes, so when one of those is not saved, it may find
  * another and put the issue elsewhere in the order than the page showed it. A write that ranked
@@ -246,7 +248,7 @@ const atEndOf = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<
     : [target.afterKey, target.beforeKey].flatMap((key) => {
         const by = key === null ? undefined : ahead.placedBy.get(key)
         const at = Math.max(
-          ...[by?.column, by?.rank].map((write) =>
+          ...[by?.column, by?.rank, by?.kept].map((write) =>
             write === undefined ? -1 : ahead.writes.indexOf(write),
           ),
         )
@@ -1136,12 +1138,13 @@ export const mayHaveSaved = (error: Error) =>
  * page showed it as the member made the drop (`rests`) failed or was saved without its place,
  * since the issue may not be there (`NeighbourNotSaved`): the last move or new issue that put it
  * in its column, and the last write that ranked it there, on a board and a plan alike. When the
- * later of those went to an end of a list, the drop also rests on the writes made before that one
- * that may have decided that end (`atEnd`), since the server finds it when the write comes. When an
- * earlier write of the issue failed before the drop, the page showed the issue where the writes
- * after it put it, so the drop rests on those. A write to an end, a new issue, an estimate, and an
- * epic choice name no neighbour, so they always go. The projection leaves out what this refuses, so
- * a refused write shows where it stays as soon as the write it rests on ends.
+ * latest of those, or a later placement that kept its rank, went to an end of a list, the drop also
+ * rests on the writes made before that one that may have decided that end (`atEnd`), since the
+ * server finds it when the write comes. When an earlier write of the issue failed before the drop,
+ * the page showed the issue where the writes after it put it, so the drop rests on those. A write
+ * to an end, a new issue, an estimate, and an epic choice name no neighbour, so they always go. The
+ * projection leaves out what this refuses, so a refused write shows where it stays as soon as the
+ * write it rests on ends.
  */
 export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
   if (write._tag === "Create" || isFieldWrite(write)) return undefined

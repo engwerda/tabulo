@@ -841,13 +841,14 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
 
 /**
  * Puts the plan of `card` on every plan and board as the server's answer will (`placedPlan`,
- * `withCardPlan`), which `by.rank`, when given, ranked, and an earlier write or a read otherwise.
+ * `withCardPlan`), which `by.rank`, when given, ranked, and an earlier write or a read otherwise,
+ * and `by.kept`, when given, left at that rank.
  */
 const placePlan = (
   { plans, cards, boards, lists, placedBy }: Projecting,
   card: ShownCard,
   plan: CardPlan | null,
-  by: Pick<PlacedBy, "rank">,
+  by: Pick<PlacedBy, "rank" | "kept">,
 ) => {
   placedBy.set(card.key, { ...placedBy.get(card.key), ...by })
   plans.set(card.key, plan)
@@ -905,7 +906,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
     projecting,
     cards.get(item.key) ?? item,
     plan,
-    givesRank(plans, item.key, beside) ? { rank: made } : {},
+    givesRank(plans, item.key, beside) ? { rank: made } : { kept: made },
   )
   // The issue moves in every write's copies too, but not another repository's issue a copy has
   // under its key; an estimate or epic choice moves it nowhere, so it leaves each copy's list and

@@ -181,12 +181,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   request from the write and the numbers new issues got, never from a cache, board, or plan.
   `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`): a drop rests on
   its neighbours' writes (`rests`), and, for each neighbour whose last one went to an end of a list,
-  on the writes before it that may have decided that end, and before each of those to an end in
-  turn (`atEnd`, `atEndOf`, `decidedEnd`). A move names where
-  it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove`
-  of `was`, `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only from its
-  composer (`sendingFrom`, `draftAfterCreate`). Sprint and epic record writes wait as settings saves
-  do (`sprintSaving`, `epicSaving`) and are never sent again (`sprintFailedNotice`).
+  a placement that kept its rank (`kept`) among them, on the writes before it that may have decided
+  that end, and before each of those to an end in turn (`atEnd`, `atEndOf`, `decidedEnd`). A move
+  names where it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice
+  (`undoMove` of `was`, `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only
+  from its composer (`sendingFrom`, `draftAfterCreate`). Sprint and epic record writes wait as
+  settings saves do (`sprintSaving`, `epicSaving`) and are never sent again (`sprintFailedNotice`).
 - `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
   turn comes, by how the member's writes before it ended (`before`, `endedAs`, `Ended`,
   `namedLists`, `MAX_FROM_LISTS`); its doc comment gives the rules. `orgQueue` keeps each ended
@@ -226,7 +226,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - Writes, in the order made: `withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`,
     `projectField`, `projectSprint` (`ending`), a placement by `placedFrom` and `endsAs` (once
     per run, `known`), `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
-    `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`), and `placedBy` with `givesRank`.
+    `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`), and `placedBy` with `givesRank`
+    (`kept` when a placement keeps the rank).
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

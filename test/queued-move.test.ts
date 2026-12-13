@@ -1192,6 +1192,79 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       "api#5",
     ])
   })
+
+  it("is not sent beside an issue placed into a sprint that an earlier placement emptied", async () => {
+    const { client, ok, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+    ])
+    await order(backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`))
+    const sprint = await addSprint(ok)
+    await ok("/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number: 1,
+      repoId: API,
+      from: [{ sprint: null, listChanges: 0 }],
+      toSprint: sprint.id,
+      place: { _tag: "End", end: "bottom" },
+    })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the Plan page, api#1 leaves the sprint for the top of the backlog, and api#4 goes
+    // to the bottom of the sprint the page shows empty, which keeps its rank; then, on the board,
+    // api#6 goes between api#4 and api#5.
+    const first = client.place("default", {
+      key: "acme/api#1",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
+    const toEnd = client.place("default", {
+      key: "acme/api#4",
+      toSprint: sprint.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    client.drop("default", {
+      key: "acme/api#6",
+      toColumn: "todo",
+      afterKey: "acme/api#4",
+      beforeKey: "acme/api#5",
+    })
+    expect(column(client.views().boards.get("default"))).toEqual([
+      "api#1",
+      "api#2",
+      "api#3",
+      "api#4",
+      "api#6",
+      "api#5",
+    ])
+
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    // api#1 is still in the sprint on the server, so api#4 goes directly below it, above api#2, and
+    // api#6 would land above api#2 and api#3.
+    expect(await client.step()).toMatchObject(fulfilled)
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: first, outcome: "failed", end: toEnd },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#4, whose place at the end of its list depended on the move of api#1, which could not be saved.",
+    )
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/place"])
+    expect(column(await client.fetchBoard("default"))).toEqual([
+      "api#1",
+      "api#4",
+      "api#2",
+      "api#3",
+      "api#5",
+      "api#6",
+    ])
+  })
 })
 
 describe("Undo of a move", () => {
