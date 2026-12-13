@@ -144,7 +144,12 @@ export const EpicDialog = ({
           <button type="button" onClick={close} className={buttonClass.secondary}>
             Cancel
           </button>
-          <button type="submit" aria-disabled={!sends || undefined} className={buttonClass.primary}>
+          {/* While it cannot send, Rename looks disabled and stays focusable, so its reason reads. */}
+          <button
+            type="submit"
+            aria-disabled={!sends || undefined}
+            className={`${buttonClass.primary} aria-disabled:cursor-not-allowed aria-disabled:opacity-60 aria-disabled:hover:bg-indigo-600 aria-disabled:active:bg-indigo-600`}
+          >
             {renaming === undefined ? "Add epic" : "Rename"}
           </button>
         </div>
