@@ -269,7 +269,7 @@ describe("epic preview", () => {
 
   it("closes an address it does not list saying which epics the page lists, as an issue of an epic closed before may be", () => {
     expect(epicPreviewMiss(answer([]), "ACME/web#5")).toEqual({
-      title: "ACME/web#5 is not among these epics",
+      title: "This page cannot show ACME/web#5",
       detail: "The page lists open epics and those closed in the last 14 days.",
     })
     expect(epicPreviewMiss(answer([], { incomplete: { children: 2 } }), "acme/web#5")).toEqual({
@@ -306,12 +306,15 @@ describe("epic preview", () => {
       epicPreviewMiss({ ...hidden([UNAVAILABLE]), incomplete: { children: 1 } }, "acme/secret#5")
         ?.detail,
     ).toBe(
-      "Tabulo could not read every issue of these epics, and some are not available to you, so it may be one of them. The page lists open epics and those closed in the last 14 days.",
+      // An unread issue is Unavailable too, so an incomplete read claims nothing of access.
+      "Tabulo could not read every issue of these epics, so it may be one of them. The page lists open epics and those closed in the last 14 days.",
     )
-    // Every issue read, and none unavailable: the epics the page lists do not hold it.
-    expect(epicPreviewMiss(hidden([issue("acme/api", 1)]), "acme/secret#5")?.title).toBe(
-      "acme/secret#5 is not among these epics",
-    )
+    // Every issue read, and none unavailable: an old address of a renamed repository may still
+    // name an issue shown under its new name, so the title claims nothing either.
+    expect(epicPreviewMiss(hidden([issue("acme/api", 1)]), "acme/secret#5")).toEqual({
+      title: "This page cannot show acme/secret#5",
+      detail: "The page lists open epics and those closed in the last 14 days.",
+    })
   })
 
   it("belongs to the epic it is in, else the one it describes, among the epics shown", () => {
@@ -594,7 +597,7 @@ describe("epic record writes", () => {
     expect(ending([saved, closed, failed])).toBe(again)
     // A fast refusal may come before the dialog's element says it closed.
     expect(ending([saved, failed, closed])).toBe(again)
-    // A dialog the member dismissed closes, and a failed write's dialog waits while another shows.
+    // A dialog the member dismissed closes, and a failed write leaves another open dialog as it is.
     expect(ending([{ _tag: "Closed", saved: false }])).toBeNull()
     expect(nextDialog({ _tag: "Import" }, failed)).toEqual({ _tag: "Import" })
   })

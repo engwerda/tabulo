@@ -360,6 +360,13 @@ describe("GET /api/epics?org=", () => {
     expect(
       data.epics.flatMap((epic) => epic.issues).filter(({ _tag }) => _tag === "Unavailable"),
     ).toHaveLength(1)
+    // The unread issue is Unavailable too, though the member can read it: the notice says only
+    // that Tabulo could not read every issue, never that one is not available to the member.
+    expect(epicPreviewMiss(data, "acme/api#299")).toEqual({
+      title: "This page cannot show acme/api#299",
+      detail:
+        "Tabulo could not read every issue of these epics, so it may be one of them. The page lists open epics and those closed in the last 14 days.",
+    })
     expect(data.epics.flatMap((epic) => epic.progress.total)).toEqual([1, 200])
   })
 
