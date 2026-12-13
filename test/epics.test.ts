@@ -413,6 +413,37 @@ describe("GET /api/epics?org=", () => {
     },
   )
 
+  it("reads no issue alone of a repository whose issue listing Forgejo denies, as for a hidden one, on every read", async () => {
+    const org = planOrg()
+    org.repos[0]?.issues.push(closedLongAgo("api", 7))
+    const numbers = Array.from({ length: 200 }, (_, i) => 100 + i)
+    const secret = org.repos[2]
+    if (secret === undefined) throw new Error("no secret")
+    // Grace sees the repository, but not its issues, as a team with only the code unit.
+    secret.hiddenFrom = []
+    secret.issuesHiddenFrom = ["grace"]
+    secret.issues.push(...numbers.map((number) => boardIssue("secret", number)))
+    const { forgejo, addEpic, readEpics, cookies } = await setup({ orgs: [org, globex()] })
+    await fillEpic(PLAN_REPO_IDS.api ?? 0, (await addEpic("Visible")).id, [7])
+    await fillEpic(PLAN_REPO_IDS.secret ?? 0, (await addEpic("Restricted")).id, numbers)
+
+    for (const _ of [1, 2]) {
+      forgejo.requests.length = 0
+      const { data, text } = await readEpics(cookies.grace)
+
+      expect(issueKeys(epicTitled(data, "Visible"))).toEqual(["acme/api#7"])
+      expect(epicTitled(data, "Visible").progress.done).toBe(1)
+      expect(issueKeys(epicTitled(data, "Restricted"))).toEqual(numbers.map(() => "Unavailable"))
+      expect(data.incomplete).toEqual({ children: 0 })
+      // The denial is the user's access, not a failure to read again.
+      expect(data.failedRepos).toEqual([])
+      expect(issueReads(forgejo).map(({ path }) => path)).toEqual([
+        "/api/v1/repos/acme/api/issues/7",
+      ])
+      expect(text).not.toMatch(/secret|"number":1\d\d|Acquisition/i)
+    }
+  })
+
   it("names a repository whose listing fails, and reads its issues on their own", async () => {
     const org = planOrg()
     const web = org.repos.find(({ name }) => name === "web")

@@ -25,6 +25,11 @@ export type RepoIssues =
       readonly message: string
       /** Whether it failed because a listing needs more than 100 pages, or more than `pool`. */
       readonly cutShort: boolean
+      /**
+       * Whether Forgejo denied a listing (403 or 404) of a repository whose own read answered, as
+       * for a team without the issues unit: the user cannot read its issues.
+       */
+      readonly denied: boolean
     }
   | { readonly _tag: "Unreadable" }
 
@@ -36,6 +41,7 @@ type RepoRead =
       readonly repo: ForgejoRepo
       readonly message: string
       readonly cutShort: boolean
+      readonly denied: boolean
     }
   | { readonly _tag: "AccessUnknown"; readonly name: string; readonly message: string }
 
@@ -80,6 +86,10 @@ const eachOnce = <E>(
     }),
   )
 }
+
+/** Whether Forgejo refused a read as one the user may not make, rather than failing it. */
+const isDenial = (failure: ForgejoError) =>
+  failure._tag === "ForgejoNotFound" || failure._tag === "ForgejoForbidden"
 
 const isIssueOf = (repo: ForgejoRepo, issue: ForgejoRepoIssue) =>
   issue.repository.id === repo.id &&
@@ -145,6 +155,7 @@ export const readBoardRepos = (
                 repo: forgejoRepo,
                 message: openIssues.complete ? TOO_MANY_CLOSED : TOO_MANY_OPEN,
                 cutShort: true,
+                denied: false,
               })
             }
             // A read of an issue that fails fails the listing, as a listing that fails does.
@@ -156,6 +167,7 @@ export const readBoardRepos = (
                     repo: forgejoRepo,
                     message: NO_PAGES_LEFT,
                     cutShort: true,
+                    denied: false,
                   }
                 }
                 return each.some((issue) => !isIssueOf(forgejoRepo, issue))
@@ -170,6 +182,7 @@ export const readBoardRepos = (
                     repo: forgejoRepo,
                     message: describeForgejoError(failure),
                     cutShort: false,
+                    denied: false,
                   }
                 }),
               ),
@@ -178,18 +191,18 @@ export const readBoardRepos = (
           const failure = reads.failure
           // A 404 or 403 on the repository's own read means the user cannot read it. A listing
           // refused after that read succeeded, as for a team without the issues unit, is a named
-          // failure.
-          if (
-            Result.isFailure(repo) &&
-            (repo.failure._tag === "ForgejoNotFound" || repo.failure._tag === "ForgejoForbidden")
-          ) {
+          // failure, which says that Forgejo denied it.
+          if (Result.isFailure(repo) && isDenial(repo.failure)) {
             return Effect.succeed({ _tag: "Unreadable" })
           }
+          const denied = [open, closed].some(
+            (read) => Result.isFailure(read) && isDenial(read.failure),
+          )
           return Effect.sync((): RepoRead => {
             console.warn(`Board repository ${org}/${name} failed`, failure)
             const message = describeForgejoError(failure)
             return Result.isSuccess(repo)
-              ? { _tag: "ListingFailed", repo: repo.success, message, cutShort: false }
+              ? { _tag: "ListingFailed", repo: repo.success, message, cutShort: false, denied }
               : { _tag: "AccessUnknown", name, message }
           })
         }),
@@ -221,12 +234,19 @@ export const readBoardRepos = (
           name: read.repo.name,
           message: read.message,
           cutShort: read.cutShort,
+          denied: read.denied,
         }
       }
       if (read._tag !== "AccessUnknown") return read
       const shown = visible.find((repo) => repo.name.toLowerCase() === read.name)
       return shown === undefined
         ? { _tag: "Unreadable" }
-        : { _tag: "Failed", name: shown.name, message: read.message, cutShort: false }
+        : {
+            _tag: "Failed",
+            name: shown.name,
+            message: read.message,
+            cutShort: false,
+            denied: false,
+          }
     })
   })

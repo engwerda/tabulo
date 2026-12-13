@@ -225,7 +225,11 @@ export const loadEpics = (
     const failedRepos: Array<Epics["failedRepos"][number]> = []
     toList.forEach((repo, index) => {
       const result = results[index]
-      if (result?._tag === "Failed") {
+      if (result?._tag === "Failed" && result.denied) {
+        // Forgejo denied the listing of a repository the user sees, as it denies each of its
+        // issues: they are unavailable, and take no read alone, as for a hidden repository.
+        places.set(repo.id, { _tag: "Unreadable" })
+      } else if (result?._tag === "Failed") {
         failedRepos.push({ repo: result.name, message: result.message })
       } else if (result?._tag === "Loaded" && result.repo.id === repo.id) {
         places.set(repo.id, {

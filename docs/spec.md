@@ -1359,24 +1359,27 @@ issue they cannot read.
 - **Reads.** The endpoint reads the organization's open epics and those closed within
   `BOARD_DONE_DAYS`, their issues' plans, and the default board's columns from D1, then the
   organization's labels and repositories. For the 20 repositories that hold the most of these
-  issues, it reads the open issues and the issues closed within `BOARD_DONE_DAYS`, as a board
-  reads them. A repository of the other issues that the organization's listing does not show, or
-  whose name names another repository by the time it is listed, is read by its id first, each
-  once and at most 200 of them, so an issue of a renamed or transferred repository still shows
-  under its new name when the user can read it. Then it reads each other issue of a repository
-  the user can read on its own, at most four at once and 200 per attempt, the issues that
-  describe the shown epics included, those of the epics changed last first. An issue of a
-  repository the user cannot read takes no read and is unavailable. An issue whose read answers
-  another repository is not shown under that name. Labels, listings, repositories read by id, and
-  issues read on their own share the 800-page budget, in that order, and so does a listing's read
-  of an issue that its two listings answer in different states in the same second. A refused
-  token is refreshed once, and the read starts again on the pages the budget has left. A read so
-  makes at most 1,043 Forgejo requests: twice the organization, its repository listing of at most
-  100 pages, and the 20 listed repositories' own reads, plus the 800 pages and the refresh,
-  besides the redirects Forgejo answers for a renamed repository's old name. An issue that is not
-  read, because the limits ran out or its read failed, counts in `incomplete.children` and shows
-  as unavailable. A repository whose listing fails or is cut short is named in `failedRepos`. The
-  endpoint writes nothing.
+  issues, it reads the open issues and the issues closed within `BOARD_DONE_DAYS`, as a board reads
+  them. A repository of the other issues that the organization's listing does not show, or whose
+  name names another repository by the time it is listed, is read by its id first, each once and at
+  most 200 of them, so an issue of a renamed or transferred repository still shows under its new
+  name when the user can read it. Then it reads each other issue of a repository the user can read
+  on its own, at most four at once and 200 per attempt, the issues that describe the shown epics
+  included, those of the epics changed last first. An issue of a repository the user cannot read
+  takes no read and is unavailable, and so is an issue of a repository whose issue listing Forgejo
+  denies (403 or 404 after the repository's own read answered, as for a team without the issues
+  unit), since Forgejo denies each of its issues alike; `failedRepos` does not name that one, since
+  the denial is the user's access. An issue whose read answers another repository is not shown under
+  that name. Labels, listings, repositories read by id, and issues read on their own share the
+  800-page budget, in that order, and so does a listing's read of an issue that its two listings
+  answer in different states in the same second. A refused token is refreshed once, and the read
+  starts again on the pages the budget has left. A read so makes at most 1,043 Forgejo requests:
+  twice the organization, its repository listing of at most 100 pages, and the 20 listed
+  repositories' own reads, plus the 800 pages and the refresh, besides the redirects Forgejo answers
+  for a renamed repository's old name. An issue that is not read, because the limits ran out or its
+  read failed, counts in `incomplete.children` and shows as unavailable. A repository whose listing
+  fails otherwise or is cut short is named in `failedRepos`, and its issues are read on their own.
+  The endpoint writes nothing.
 - **Display.** Each epic shows its title, state, progress segments and legend, completion
   percentage, points, and an expandable list of its issues in plan order. Search (`q`, which matches
   the title and the reference of the issue that describes the epic), state (`state`: `open` or
