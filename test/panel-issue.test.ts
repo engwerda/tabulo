@@ -338,6 +338,65 @@ describe("an issue's Forgejo address", () => {
     expect(forgejoUrl(queryClient, web)).toBeNull()
   })
 
+  it("stays none through an answer of the issue whose read was sent before the answer that another repository took the name", async () => {
+    // Round 20: the detail read of api#1 waited for its Markdown while the pulls read answered
+    // that the repository 20 took api; the detail's answer then cleared the name, and cached
+    // api#2 of the repository 10 linked to 20's issue again.
+    const queryClient = sessionClient()
+    const first = issue("acme/api", 10, 1)
+    const second = issue("acme/api", 10, 2)
+    const tree = forgejoPage("acme/api", {
+      repoId: 10,
+      number: null,
+      url: "https://forgejo.example/acme/api/src/branch/main",
+    })
+    queryClient.setQueryData(issueQueryKey("issue-detail", second), detail(second.key, []))
+    let land: (answer: CardDetail) => void = () => {}
+    const detailRead = queryClient.fetchQuery(
+      panelQuery(
+        queryClient,
+        "issue-detail",
+        first,
+        () => new Promise<CardDetail>((done) => (land = done)),
+      ),
+    )
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-pulls", first, () =>
+          Promise.reject(
+            new RequestFailed("acme/api#1 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+    expect(forgejoUrl(queryClient, second)).toBeNull()
+
+    land(detail(first.key, []))
+    await detailRead
+
+    expect(forgejoUrl(queryClient, second)).toBeNull()
+    expect(forgejoUrl(queryClient, tree)).toBeNull()
+    expect(forgejoUrl(queryClient, first)).toBeNull()
+    // The member closes the panel, and the cache lets its reads go.
+    queryClient.removeQueries({ queryKey: issueQueryKey("issue-pulls", first) })
+    queryClient.removeQueries({ queryKey: issueQueryKey("issue-detail", first) })
+    expect(forgejoUrl(queryClient, first)).toBeNull()
+    expect(forgejoUrl(queryClient, second)).toBeNull()
+
+    // A read sent since, of the same answer as the cache has, says the name is 10's again.
+    await queryClient.fetchQuery({
+      ...panelQuery(queryClient, "issue-detail", second, () =>
+        Promise.resolve(detail(second.key, [])),
+      ),
+      staleTime: 0,
+    })
+    expect(forgejoUrl(queryClient, second)).toBe("https://forgejo.example/acme/api/issues/2")
+    expect(forgejoUrl(queryClient, tree)).toBe("https://forgejo.example/acme/api/src/branch/main")
+    // api#1's own pulls read still answers `Replaced` until a read of it answers the issue.
+    expect(forgejoUrl(queryClient, first)).toBeNull()
+  })
+
   it("is none while the page lists another repository's issue under the name, whatever the case", () => {
     const queryClient = sessionClient()
     const taken = takenAmong([

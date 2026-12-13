@@ -82,7 +82,9 @@ browser; a tab whose session changes to another user reloads.
   issue panel's read of any issue of the repository under that name answered 409 `issue_replaced`,
   since the server answers so when its read of the repository by that name answers another one:
   this holds for the session, for the issue read until a read answers it, and for the name until a
-  panel's read of any issue of the repository under it answers that issue. A comment saved on an
+  panel's read of any issue of the repository under it answers that issue. Only a read sent after
+  that answer came counts: one sent before, as a description that took long to render, read the
+  repository as it was then, however late its answer comes. A comment saved on an
   issue whose read answered so is no read: it neither tells the page the name was taken nor that
   it is the repository's again. It knows so too while it
   lists another repository's issue, of any number, under the name: the board as read now, the dashboard's sections, the plan with other boards' sprints, the
@@ -199,8 +201,8 @@ description and comments to pages of its repository by that name, `O` does nothi
 preview says why. A pull request that references the issue links nothing either while the page
 lists another repository under its own repository's name. Every issue panel, the board's included, does the same once its read of the
 issue's description or pull requests answers 409 `issue_replaced`, and shows that answer in place
-of the description, the comments, and the comment box, with Retry for that read, until a later
-read answers the issue: a read on its way, a failed read, a comment saved meanwhile, and a panel
+of the description, the comments, and the comment box, with Retry for that read, until a read
+sent after that answer came answers the issue: a read on its way, a failed read, a comment saved meanwhile, and a panel
 closed and opened on the issue again change nothing for the session. Another
 status that names `issue_replaced`, as a gateway may answer, is a failed read. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.

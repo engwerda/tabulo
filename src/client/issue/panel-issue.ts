@@ -1,6 +1,6 @@
-import { hashKey, type Query, type QueryClient } from "@tanstack/react-query"
+import { hashKey, type Query, type QueryClient, replaceEqualDeep } from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
-import { RequestFailed } from "../api.ts"
+import { keepReadTimes, RequestFailed, readClock, readTimesOf, sentRead } from "../api.ts"
 
 /** What the issue panel needs to know about the issue or pull request it shows. */
 export type PanelIssue = {
@@ -70,17 +70,20 @@ export const isReplaced = (answer: unknown): answer is Replaced =>
 
 /**
  * A panel's read of the issue (`issueQueryKey`), which answers `Replaced` for 409 `issue_replaced`
- * only: a gateway may answer another status with any body.
+ * only: a gateway may answer another status with any body. Its answer keeps when the read was sent
+ * (`sentRead`), which tells whether it read the issue after a `Replaced` answer came
+ * (`keepReplacedReads`).
  */
-export const panelRead = async <A>(read: () => Promise<A>): Promise<A | Replaced> => {
-  try {
-    return await read()
-  } catch (error) {
-    if (!(error instanceof RequestFailed) || error.status !== 409) throw error
-    if (error.code !== "issue_replaced") throw error
-    return { _tag: "Replaced", message: error.message }
-  }
-}
+export const panelRead = <A extends object>(read: () => Promise<A>): Promise<A | Replaced> =>
+  sentRead(async (): Promise<A | Replaced> => {
+    try {
+      return await read()
+    } catch (error) {
+      if (!(error instanceof RequestFailed) || error.status !== 409) throw error
+      if (error.code !== "issue_replaced") throw error
+      return { _tag: "Replaced", message: error.message }
+    }
+  })
 
 /**
  * Whether `href`, a link in the issue's rendered text, opens a page of the issue's repository by
@@ -114,36 +117,50 @@ const pathSegments = (url: URL) =>
     .filter((segment) => segment !== "")
     .map((segment) => decodeURIComponent(segment).toLowerCase())
 
+/** A `Replaced` answer the session keeps, and when it came, on the clock that dates reads. */
+type KeptAnswer = { readonly answer: Replaced; readonly landedAt: number }
+
 /**
  * What the session keeps of the panel reads' `Replaced` answers (`keepReplacedReads`). Replaced,
  * never changed, so a page can tell it changed.
  */
 type KeptReplaced = {
   /** The `Replaced` answer of each panel read (`issueQueryKey`, by its hash) whose last answer it was. */
-  readonly reads: ReadonlyMap<string, Replaced>
+  readonly reads: ReadonlyMap<string, KeptAnswer>
   /**
    * Each repository, by its id and the name a panel read named it by (`takenNameKey`), whose name
-   * that read answered that another repository took: whatever the issue's number, the server
-   * answers `Replaced` once the repository read by that name is another one.
+   * that read answered that another repository took, with when the last such answer came:
+   * whatever the issue's number, the server answers `Replaced` once the repository read by that
+   * name is another one.
    */
-  readonly names: ReadonlySet<string>
+  readonly names: ReadonlyMap<string, number>
 }
 
 /** By query client, what the session keeps of the panel reads' `Replaced` answers. */
 const replacedReads = new WeakMap<QueryClient, KeptReplaced>()
 
-const NOTHING_REPLACED: KeptReplaced = { reads: new Map(), names: new Set() }
+const NOTHING_REPLACED: KeptReplaced = { reads: new Map(), names: new Map() }
 
 /** A repository by its `owner/name`, whatever the case, and its id, as `KeptReplaced.names` keeps it. */
 const takenNameKey = (fullName: string, repoId: number) => `${repoId}:${fullName.toLowerCase()}`
+
+/** `map` with `key` set to `value`, or without it for undefined, as a new map. */
+const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undefined) => {
+  const next = new Map(map)
+  if (value === undefined) next.delete(key)
+  else next.set(key, value)
+  return next
+}
 
 /**
  * Keeps for the session each panel read's `Replaced` answer, also once the cache lets the read go,
  * until a read of it answers the issue; a refusal or a failure leaves it. Keeps too the name and
  * id of the repository each such read named, until a panel read of any issue under that name and
- * id answers it, which says the name is the repository's again. An answer the cache is given
- * rather than read (`manual`), as a comment stored on a read (`storeDetailComment`), which writes
- * back a `Replaced` answer unchanged, is no read: it neither keeps nor clears either.
+ * id answers it, which says the name is the repository's again. Only an answer whose read was sent
+ * after the `Replaced` answer came clears either (`panelRead`): one sent before read the server as
+ * it was before, however late it comes. An answer the cache is given rather than read (`manual`),
+ * as a comment stored on a read (`storeDetailComment`), which writes back a `Replaced` answer
+ * unchanged, is no read: it neither keeps nor clears either.
  */
 export const keepReplacedReads = (queryClient: QueryClient) => {
   replacedReads.set(queryClient, NOTHING_REPLACED)
@@ -155,22 +172,23 @@ export const keepReplacedReads = (queryClient: QueryClient) => {
     const kept = replacedReadsOf(queryClient)
     const { queryHash } = event.query
     const answer = event.query.state.data
+    const landedAt = readClock()
     const replaced = isReplaced(answer)
+    const sentAt =
+      !replaced && typeof answer === "object" && answer !== null
+        ? readTimesOf(answer)?.sentAt
+        : undefined
+    const sentSince = (came: number | undefined) =>
+      came !== undefined && sentAt !== undefined && sentAt > came
     let { reads, names } = kept
-    if (replaced ? reads.get(queryHash) !== answer : reads.has(queryHash)) {
-      const next = new Map(reads)
-      if (replaced) next.set(queryHash, answer)
-      else next.delete(queryHash)
-      reads = next
+    if (replaced) reads = withEntry(reads, queryHash, { answer, landedAt })
+    else if (sentSince(reads.get(queryHash)?.landedAt)) {
+      reads = withEntry(reads, queryHash, undefined)
     }
     if (typeof repoId === "number" && typeof owner === "string" && typeof repo === "string") {
       const name = takenNameKey(`${owner}/${repo}`, repoId)
-      if (replaced ? !names.has(name) : names.has(name)) {
-        const next = new Set(names)
-        if (replaced) next.add(name)
-        else next.delete(name)
-        names = next
-      }
+      if (replaced) names = withEntry(names, name, landedAt)
+      else if (sentSince(names.get(name))) names = withEntry(names, name, undefined)
     }
     if (reads !== kept.reads || names !== kept.names)
       replacedReads.set(queryClient, { reads, names })
@@ -190,14 +208,27 @@ export const nameReplaced = (queryClient: QueryClient, fullName: string, repoId:
   replacedReadsOf(queryClient).names.has(takenNameKey(fullName, repoId))
 
 const replacedAnswer = (queryClient: QueryClient, what: IssueRead, issue: QueriedIssue) =>
-  replacedReadsOf(queryClient).reads.get(hashKey(issueQueryKey(what, issue)))
+  replacedReadsOf(queryClient).reads.get(hashKey(issueQueryKey(what, issue)))?.answer
+
+/**
+ * TanStack Query's structural sharing, which dates what it keeps by the read of `next`
+ * (`readTimesOf`): `previous` itself, when the answers are equal, is now the newer read's, so an
+ * unchanged answer read after a `Replaced` one still says the name is the repository's again.
+ */
+const sharedAsRead = (previous: unknown, next: unknown) => {
+  const shared = replaceEqualDeep(previous, next)
+  if (typeof next === "object" && next !== null && typeof shared === "object" && shared !== null) {
+    keepReadTimes(next, shared)
+  }
+  return shared
+}
 
 /**
  * The options of a panel's `what` read of `issue` (`issueQueryKey`, `panelRead`). One the cache
  * let go after it answered `Replaced` starts from that answer, stale (`keepReplacedReads`), so the
  * panel links nothing to Forgejo while it reads the issue again, nor once that read fails.
  */
-export const panelQuery = <A>(
+export const panelQuery = <A extends object>(
   queryClient: QueryClient,
   what: IssueRead,
   issue: QueriedIssue,
@@ -205,6 +236,7 @@ export const panelQuery = <A>(
 ) => ({
   queryKey: issueQueryKey(what, issue),
   queryFn: () => panelRead(read),
+  structuralSharing: sharedAsRead,
   staleTime: 30_000,
   initialData: (): A | Replaced | undefined => replacedAnswer(queryClient, what, issue),
   initialDataUpdatedAt: 0,

@@ -148,10 +148,11 @@ export const fetchOrgRepos = async (org: string): Promise<ReadonlyArray<OrgRepo>
   decodeOrgRepos(await requestJson(`/api/orgs/${encodeURIComponent(org)}/repos`))
 
 /**
- * When the page sent a read of a board or plan (`sentAt`) and when its answer came (`landedAt`),
- * on one clock that never goes back. The server read what it answered in between, so a read sent
- * after another's answer came says what the server had later, and two reads on their way together
- * may have reached the server in either order (`orgReads`).
+ * When the page sent a read of a board, a plan, or an issue panel's issue (`sentAt`) and when its
+ * answer came (`landedAt`), on one clock that never goes back. The server read what it answered in
+ * between, so a read sent after another's answer came says what the server had later, and two
+ * reads on their way together may have reached the server in either order (`orgReads`,
+ * `keepReplacedReads`).
  */
 export type ReadTimes = { readonly sentAt: number; readonly landedAt: number }
 

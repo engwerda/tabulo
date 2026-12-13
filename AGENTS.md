@@ -425,9 +425,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   four share the `issue-detail` and `issue-pulls` queries (`issueQueryKey`), which name the issue's
   repository id (`IssueRef` in `src/client/api.ts`) so the server refuses another repository's issue
   under the name, and once either answers so (`panelRead` makes 409 `issue_replaced` the read's
-  answer, `Replaced`, which stays until a read answers the issue, for the session once the cache
-  lets the read go, a panel's reads starting from it: `keepReplacedReads`, installed in `main.tsx`,
-  `panelQuery`, `readAsReplaced`), the panel and `O` link nothing to Forgejo, nor its text's links into the repository by that name
+  answer, `Replaced`, which stays until a read sent after it came answers the issue, for the session
+  once the cache lets the read go, a panel's reads starting from it: `keepReplacedReads`, installed
+  in `main.tsx`, `panelQuery`, `readAsReplaced`; each answer keeps when its read was sent,
+  `sentRead`, through structural sharing, `sharedAsRead`), the panel and `O` link nothing to Forgejo, nor its text's links into the repository by that name
   (`linksIntoRepo`); and the comment draft, kept by the issue's repository id and number
   (`commentDraftKey`). A saved comment shows on every detail read of the issue, whatever name it was
   read under, a read of one on its way going again after it (`storeDetailComment`), and empties every box of the issue that still shows its text
@@ -435,8 +436,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `forgejoUrl` in `src/client/issue/preview.ts` alone decides a Forgejo address, which names an
   issue's, a pull request's, or another page's repository by name: the address, or null once a
   panel's read of any issue of the repository under that name answered `Replaced`, which
-  `keepReplacedReads` keeps by the name and repository id until a panel read under them answers an
-  issue (`nameReplaced`; an answer the cache is given, `manual`, as a stored comment's, neither
+  `keepReplacedReads` keeps by the name and repository id until a panel read under them, sent after
+  that answer came, answers an issue (`nameReplaced`; a read sent before answers the server as it
+  was, however late it comes; an answer the cache is given, `manual`, as a stored comment's, neither
   keeps nor clears it), or a read of this issue did (`readAsReplaced`), or the page's `NameTaken`
   lists another repository's issue under the name. Components ask through `useForgejoLinks(taken)` in
   `src/client/issue/use-forgejo-links.ts`, which subscribes to `replacedReadsOf`, so the page
