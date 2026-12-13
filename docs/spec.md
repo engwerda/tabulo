@@ -973,6 +973,8 @@ Upstream response lost. Refreshing the plan…" It says so whatever code the ans
 gateway may answer any status with any code. As for sprint writes, the notice closes once a read of
 the plan it was made on shows the issue where the member put it: in the list, at the end or between
 the issues it was dropped between where the read lists them there, written since the member saw it.
+Each of those is the issue of the repository id the drop named, under any name, and a new issue the
+key and id it got, so neither a rename nor another repository's issue under the name misleads it.
 None shows when the plan, read again as the placement ended, shows it so already. The server refuses
 a Retry when the issue is in none of the lists it names, as once someone else moved it. A placement
 the server refused with `plan_changed` offers no Retry, since it would be refused again, and neither

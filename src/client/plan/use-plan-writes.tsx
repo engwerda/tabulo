@@ -164,9 +164,9 @@ export const usePlanWrites = (
     onError: (error, write) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
-      const queue = orgQueue(queryClient, org)
+      const outcome = placementOutcome({ write, error }, orgQueue(queryClient, org))
       const told = placementFailedNotice(
-        placementOutcome({ write, error }, queue),
+        outcome,
         shownPlan()?.sprints ?? [],
         sprintNow(queryClient, org),
         // The plan read itself again before the write ended, and may show it saved.
@@ -183,7 +183,7 @@ export const usePlanWrites = (
             ? {}
             : { action: { label: "Retry", run: () => retryPlacementNow(retry, write) } }),
         },
-        { write, error },
+        outcome,
       )
     },
   })

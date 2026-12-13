@@ -49,6 +49,11 @@ const FINAL_REFUSALS: ReadonlySet<string | undefined> = new Set([
 export type PlacementOutcome = FailedPlacement & {
   readonly earlier: EarlierFailure | undefined
   readonly retry: IssuePlacement | undefined
+  /**
+   * `write` as the server took it, with the keys and repository ids the new issues it was dropped
+   * beside got (`savedPlacement`), by which a read shows where it put its issue (`placedAsRead`).
+   */
+  readonly saved: PlaceWrite
 }
 
 /**
@@ -78,11 +83,13 @@ export const placementOutcome = (
           notSaved: changedNothing(earlierError),
         }
   const code = error instanceof RequestFailed ? error.code : undefined
-  const { org, board, shown, sprints, placement } = savedPlacement(write, queue.created)
+  const saved = savedPlacement(write, queue.created)
+  const { org, board, shown, sprints, placement } = saved
   return {
     write,
     error,
     earlier,
+    saved,
     retry:
       failedRequestAs(error) === "notSaved" && !FINAL_REFUSALS.has(code)
         ? {

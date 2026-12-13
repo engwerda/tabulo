@@ -216,7 +216,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     its Retry by the issue's identity (`identityKey` in `src/shared/api.ts`, `placedIssue`), never
     its key: a new placement of the issue takes them back as `placeWrites` makes it (`onMutate`); a
     read of a plan closes one that could not be confirmed once it shows the issue where the member
-    put it (`readPlansInto`, `placedAsRead`), and `placementFailedNotice` shows none when the read
+    put it (`readPlansInto`, `placedAsRead`, its neighbours by repository id and number, as the
+    server took it, with the keys and ids new issues got, `PlacementOutcome.saved`), and `placementFailedNotice` shows none when the read
     as it ended shows it so; a toast that leaves runs `onDismiss`, which lets it go.
   - `placementFailedNotice` words each code as the server means it: of `plan_changed`, neither who
     moved the issue nor when.

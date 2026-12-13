@@ -616,7 +616,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       const read = queryClient.getQueryData<Plan>(planQueryKey(org, write.board))
       const outcome = placementOutcome({ write, error }, queue)
       const notice = placementFailedNotice(outcome, sprints, now, read)
-      if (notice !== undefined) placeNotices.shown(placedIssue(write), notice, { write, error })
+      if (notice !== undefined) placeNotices.shown(placedIssue(write), notice, outcome)
     },
   }
   const estimates = {

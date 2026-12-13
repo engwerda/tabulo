@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
+import { NEW_ISSUE_PREFIX } from "../src/client/board/board-view.ts"
 import { type Ended, namedLists, placedFrom } from "../src/client/board/placed-from.ts"
 import {
   placementOutcome,
@@ -1184,7 +1185,7 @@ describe("placementNotices", () => {
   it("takes back an issue's notice and its Retry once the member places the issue again", () => {
     const { dismissed, shown } = notices()
     const failed = placing(null, 1)
-    shown.shown(NOTICE_KEY, "failed", { write: failed, error: refused })
+    shown.shown(NOTICE_KEY, "failed", { write: failed, error: refused, saved: failed })
 
     expect(shown.retries(failed)).toBe("failed")
     shown.close(NOTICE_KEY)
@@ -1197,8 +1198,8 @@ describe("placementNotices", () => {
     const { dismissed, shown } = notices()
     const first = placing(null, 1)
     const second = placing(null, 2)
-    shown.shown(NOTICE_KEY, "first", { write: first, error: refused })
-    shown.shown(NOTICE_KEY, "second", { write: second, error: refused })
+    shown.shown(NOTICE_KEY, "first", { write: first, error: refused, saved: first })
+    shown.shown(NOTICE_KEY, "second", { write: second, error: refused, saved: second })
 
     expect(dismissed).toEqual(["first"])
     expect([shown.retries(first), shown.retries(second)]).toEqual([undefined, "second"])
@@ -1294,6 +1295,38 @@ describe("placedAsRead", () => {
     expect(read(issueAt(3, null, "a0"), issueAt(2, null, "a1"), issueAt(4, 1, "a2"))).toBe(true)
     expect(read(issueAt(2, null, "a1"))).toBe(true)
   })
+
+  it("finds a neighbour of the repository the drop names under its new name, never another's under its key", () => {
+    // The drop named api's id for api#3 and api#4; api was renamed core, and another repository
+    // took api's name.
+    const named: PlaceWrite = {
+      ...between,
+      placement: {
+        ...between.placement,
+        target: {
+          _tag: "Between",
+          afterKey: "acme/api#3",
+          beforeKey: "acme/api#4",
+          afterRepoId: testRepoId("api"),
+          beforeRepoId: testRepoId("api"),
+        },
+      },
+    }
+    const renamed = (number: number, rank: string): PlanItem => ({
+      ...issueAt(number, null, rank),
+      key: `acme/core#${number}`,
+      repo: "core",
+    })
+    const other = (number: number, rank: string): PlanItem => ({
+      ...issueAt(number, null, rank),
+      repoId: testRepoId("web"),
+    })
+    const read = (...items: ReadonlyArray<PlanItem>) => placedAsRead(named, readOf(items))
+
+    expect(read(renamed(3, "a0"), issueAt(2, null, "a1"), renamed(4, "a2"))).toBe(true)
+    expect(read(issueAt(2, null, "a0"), renamed(3, "a1"), renamed(4, "a2"))).toBe(false)
+    expect(read(other(3, "a0"), issueAt(2, null, "a1"), renamed(3, "a2"))).toBe(false)
+  })
 })
 
 describe("a placement that may have been saved, once a read shows its issue where the member put it", () => {
@@ -1321,11 +1354,41 @@ describe("a placement that may have been saved, once a read shows its issue wher
     expect(told(refused, there)?.title).toMatchObject({ before: "Could not move " })
   })
 
+  it("reads a drop beside a new issue by the key and id that issue got", () => {
+    // api#2 was dropped under a new issue on its way, which Forgejo created as api#7.
+    const fresh = `${NEW_ISSUE_PREFIX}1`
+    const besideNew: PlaceWrite = {
+      ...write,
+      placement: {
+        ...write.placement,
+        target: { _tag: "Between", afterKey: fresh, beforeKey: null },
+      },
+    }
+    const queue = {
+      ...queueWith(),
+      created: new Map([[fresh, { key: "acme/api#7", repoId: testRepoId("api") }]]),
+    }
+    const outcome = placementOutcome({ write: besideNew, error: gateway }, queue)
+    // The read lists api#7 below api#2: not where the member put it.
+    const above = readOf([issueAt(2, 2, "a0"), issueAt(7, 2, "a1")])
+
+    expect(placementFailedNotice(outcome, SPRINTS, () => "listed", above)?.title).toMatchObject({
+      before: "Could not confirm the move of ",
+    })
+    const dismissed: Array<string> = []
+    const notices = placementNotices<string>((notice) => dismissed.push(notice))
+    notices.shown(NOTICE_KEY, "lost", outcome)
+    notices.read(above)
+    expect(dismissed).toEqual([])
+    notices.read(readOf([issueAt(7, 2, "a0"), issueAt(2, 2, "a1")]))
+    expect(dismissed).toEqual(["lost"])
+  })
+
   it("closes its notice once a later read shows it so, and no notice of a refused one", () => {
     for (const error of [gateway, forgejo]) {
       const dismissed: Array<string> = []
       const notices = placementNotices<string>((notice) => dismissed.push(notice))
-      notices.shown(NOTICE_KEY, "lost", { write, error })
+      notices.shown(NOTICE_KEY, "lost", { write, error, saved: write })
       notices.read(notThere)
       expect(dismissed).toEqual([])
       notices.read(there)
@@ -1334,7 +1397,7 @@ describe("a placement that may have been saved, once a read shows its issue wher
     }
     const dismissed: Array<string> = []
     const notices = placementNotices<string>((notice) => dismissed.push(notice))
-    notices.shown(NOTICE_KEY, "refused", { write, error: refused })
+    notices.shown(NOTICE_KEY, "refused", { write, error: refused, saved: write })
     notices.read(there)
     expect(dismissed).toEqual([])
     expect(notices.retries(write)).toBe("refused")

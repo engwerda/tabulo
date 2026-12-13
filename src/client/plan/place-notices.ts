@@ -187,7 +187,7 @@ export const placementFailedNotice = (
   now: (sprint: number) => SprintNow,
   read: ShownPlan | undefined,
 ): PlacementNotice | undefined => {
-  if (lostPlacement(outcome.error) && read !== undefined && placedAsRead(outcome.write, read)) {
+  if (lostPlacement(outcome.error) && read !== undefined && placedAsRead(outcome.saved, read)) {
     return undefined
   }
   const { retry } = outcome
@@ -210,7 +210,11 @@ const lostPlacement = (error: Error) =>
  * Whether `read`, a read of the plan `write` was made on, shows its issue where the member put it:
  * in the list it names, at the end it names or below the issue it was dropped under and above the
  * one it was dropped over, where the read lists them there, with a plan written since the member
- * saw it (`CardPlan.revision`). A sprint the read does not list holds nothing.
+ * saw it (`CardPlan.revision`). A sprint the read does not list holds nothing. A neighbour the drop
+ * names the repository id of is that repository's issue of its number, under any name, as a read
+ * may list it under its repository's new name and another repository's issue under its key; so
+ * `write` is the placement as the server took it, with the keys and ids new issues got
+ * (`PlacementOutcome.saved`).
  */
 export const placedAsRead = (write: PlaceWrite, read: ShownPlan) => {
   if (read.board.id !== write.board) return false
@@ -220,8 +224,15 @@ export const placedAsRead = (write: PlaceWrite, read: ShownPlan) => {
   const plan = list[at]?.plan
   if (plan == null || plan.revision <= (write.shown.plan?.revision ?? 0)) return false
   if (target._tag === "End") return at === (target.end === "top" ? 0 : list.length - 1)
-  const above = list.findIndex((item) => item.key === target.afterKey)
-  const below = list.findIndex((item) => item.key === target.beforeKey)
+  const indexOf = (key: string | null, repoId: number | undefined) => {
+    if (key === null) return -1
+    const number = Number(key.slice(key.lastIndexOf("#") + 1))
+    return list.findIndex((item) =>
+      repoId === undefined ? item.key === key : item.repoId === repoId && item.number === number,
+    )
+  }
+  const above = indexOf(target.afterKey, target.afterRepoId)
+  const below = indexOf(target.beforeKey, target.beforeRepoId)
   return above < at && (below === -1 || at < below)
 }
 
@@ -480,7 +491,7 @@ export const placementNotices = <N>(dismiss: (notice: N) => void): PlacementNoti
     read: (read) => {
       for (const [key, { failed }] of live) {
         if (failed === undefined || !lostPlacement(failed.error)) continue
-        if (placedAsRead(failed.write, read)) close(key)
+        if (placedAsRead(failed.saved, read)) close(key)
       }
     },
     gone: (key, notice) => {
@@ -513,8 +524,11 @@ export const readPlansInto = (
 export const placedIssue = (write: Pick<PlaceWrite, "org" | "shown">) =>
   identityKey(write.org, write.shown)
 
-/** A placement that failed, and how. */
-export type FailedPlacement = { readonly write: PlaceWrite; readonly error: Error }
+/**
+ * A placement that failed, and how, and as the server took it, with the keys and repository ids
+ * new issues got (`PlacementOutcome.saved`).
+ */
+export type FailedPlacement = Pick<PlacementOutcome, "write" | "error" | "saved">
 
 /** The notices about the member's placements that show (`placementNotices`). */
 export type PlacementNotices<N> = {
