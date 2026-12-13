@@ -399,7 +399,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   Forgejo link, Copy issue link, Open in Forgejo, and `O` takes its address from it: the board
   (`boardRepoIds`), the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
   `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, by the
-  item's `fullName`, no `taken`), and the palette (`takenAmong` its cards, work, and search results). A memoized row takes
+  item's `fullName`, no `taken`), and the palette (`takenAmong` its repositories, by `OrgRepo.repoId`,
+  cards, work, and search results), its repository commands included (`repositoryLinks` in
+  `src/client/palette/repositories.ts`, a repository's address with no number). A memoized row takes
   the address as a `string | null` prop, never the function. Each `NameTaken` looks a name up in
   an index of the listing's repository ids by name, each id once (`repoIdsByName` in
   `src/client/issue/repo-ids.ts`), which `boardRepoIds`, `planRepoIds`, `listedRepoIds`, and

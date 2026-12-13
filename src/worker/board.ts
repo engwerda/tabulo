@@ -562,6 +562,7 @@ export const listOrgRepos = (token: AccessToken, org: string) =>
           (repo): OrgRepo => ({
             name: repo.name,
             fullName: repo.full_name,
+            repoId: repo.id,
             private: repo.private,
             archived: repo.archived,
           }),

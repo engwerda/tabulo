@@ -40,6 +40,7 @@ import type { GlyphName, PaletteItem } from "./item.ts"
 import { isMac } from "./keys.tsx"
 import { pageSlot } from "./page-slot.ts"
 import type { GroupSpec } from "./rank.ts"
+import { repositoryLinks } from "./repositories.ts"
 import { type ShortcutId, shortcutKeys } from "./shortcuts.ts"
 
 export type SearchStatus = "idle" | "loading" | "error" | "done"
@@ -246,11 +247,13 @@ export const usePaletteGroups = (query: string, active: boolean) => {
 
   const pageGroups = pageCommands.useValue()
 
-  // The issues the palette lists tell it when another repository took a name one of them has, and
-  // a panel's answer that it did reaches an open palette.
+  // The repositories and issues the palette lists tell it when another repository took a name one
+  // of them has, and a panel's answer that it did reaches an open palette.
+  const repoList = repos.data
   const listedTaken = useMemo(
     () =>
       takenAmong([
+        ...(repoList ?? []).map((repo) => ({ repo: repo.fullName, repoId: repo.repoId })),
         ...(boardData?.cards ?? []).map((card) => ({ repo: cardRepo(card), repoId: card.repoId })),
         ...WORK_SECTIONS.flatMap(({ key }) => {
           const section = dashboardData?.[key]
@@ -258,7 +261,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
         }),
         ...(searchItems ?? []),
       ]),
-    [boardData, dashboardData, searchItems],
+    [repoList, boardData, dashboardData, searchItems],
   )
   const forgejoLink = useForgejoLinks(listedTaken)
 
@@ -328,12 +331,10 @@ export const usePaletteGroups = (query: string, active: boolean) => {
             run: ({ navigate }) => navigate(boardViewHref(shownView, org, board.id)),
           }))
 
-    const repositories: Array<PaletteItem> = []
-    if (org !== undefined) {
-      const active = (repos.data ?? []).filter((repo) => !repo.archived)
-      if (forgejoUrl !== undefined) {
-        for (const repo of active) {
-          repositories.push({
+    const repositories: ReadonlyArray<PaletteItem> =
+      org === undefined || forgejoUrl === undefined
+        ? []
+        : repositoryLinks(repoList ?? [], forgejoUrl, forgejoLink).map(({ repo, url }) => ({
             id: `repo:forgejo:${repo.fullName}`,
             title: repo.name,
             subtitle: "Open in Forgejo",
@@ -341,11 +342,8 @@ export const usePaletteGroups = (query: string, active: boolean) => {
             icon: "external",
             external: true,
             remember: true,
-            run: () => openExternal(`${forgejoUrl}/${repo.fullName}`),
-          })
-        }
-      }
-    }
+            run: () => openExternal(url),
+          }))
 
     // The board's own cards, matched with no request; an issue that is also your work or a
     // search result shows once, as its card.
@@ -498,7 +496,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
     viewOrg,
     shownView,
     shownBoard,
-    repos.data,
+    repoList,
     forgejoUrl,
     dashboardData,
     searchItems,

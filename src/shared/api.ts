@@ -69,6 +69,11 @@ export type Org = typeof Org.Type
 export const OrgRepo = Schema.Struct({
   name: Schema.String,
   fullName: Schema.String,
+  /**
+   * The repository's Forgejo id, which a rename keeps, by which a page tells it from another
+   * repository that took its name since the listing was read (`forgejoUrl`).
+   */
+  repoId: Schema.Number,
   private: Schema.Boolean,
   archived: Schema.Boolean,
 })

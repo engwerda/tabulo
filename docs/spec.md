@@ -82,8 +82,10 @@ browser; a tab whose session changes to another user reloads.
   issue panel's read of the issue answered 409 `issue_replaced`, which holds for the session until
   a read answers the issue, or while it lists another repository's issue, of any number, under the
   name: the board as read now, the dashboard's sections, the plan with other boards' sprints, the
-  Epics page's issues, or the command palette's cards, work, and search results. It then neither
-  links, copies, nor opens the issue's address, nor another page of its repository by that name.
+  Epics page's issues, or the command palette's cards, work, and search results; the palette also
+  while the organization's repository listing names another repository by it (`repoId`). It then
+  neither links, copies, nor opens the issue's address, nor another page of its repository by that
+  name, and the palette offers no command that opens that repository in Forgejo.
   The board, the dashboard, the Plan and Epics pages, insights' attention list and copied summary,
   every issue panel, and the palette follow it, an open menu or palette too, as soon as a panel
   answers. A menu or palette item then offers neither Copy issue link nor Open in Forgejo, a row or
@@ -520,7 +522,7 @@ the board.
 | Endpoint | Result |
 |---|---|
 | `GET /api/orgs` | The organizations the user belongs to. |
-| `GET /api/orgs/:org/repos` | The organization's repositories the user can see, with `archived`. |
+| `GET /api/orgs/:org/repos` | The organization's repositories the user can see, each with its Forgejo id, `repoId`, which a rename keeps, and `archived`. |
 | `GET /api/boards?org=` | The organization's boards, `{ boards }`, each with `id` and `name`, the default board first and the others by name. |
 | `POST /api/boards` | Adds a board and answers with `{ board }`. |
 | `POST /api/boards/update` | Changes a board and answers with `{ board }`. |

@@ -858,9 +858,26 @@ describe("GET /api/orgs", () => {
         avatarUrl: "https://forgejo.example/avatars/acme",
       },
     ])
+    const repoId = (name: string) => forgejo.repoId("acme", name)
     expect(await repos.json()).toEqual([
-      { name: "api", fullName: "acme/api", private: true, archived: false },
-      { name: "web", fullName: "acme/web", private: true, archived: false },
+      { name: "api", fullName: "acme/api", repoId: repoId("api"), private: true, archived: false },
+      { name: "web", fullName: "acme/web", repoId: repoId("web"), private: true, archived: false },
+    ])
+  })
+
+  it("names each repository by the id a rename keeps", async () => {
+    const forgejo = createFakeForgejo({ orgs: [boardOrg()] })
+    const call = tabulo(forgejo.fetch)
+    const cookie = await signIn(call, forgejo)
+    const api = forgejo.repoId("acme", "api")
+    forgejo.renameRepo("acme", "api", "service")
+
+    const repos = await call("/api/orgs/acme/repos", { headers: { cookie } })
+
+    expect(api).toEqual(expect.any(Number))
+    expect(await repos.json()).toEqual([
+      expect.objectContaining({ name: "service", fullName: "acme/service", repoId: api }),
+      expect.objectContaining({ name: "web", repoId: forgejo.repoId("acme", "web") }),
     ])
   })
 })
