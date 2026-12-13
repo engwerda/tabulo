@@ -4,7 +4,7 @@ import {
   MAX_OPEN_EPICS,
   MAX_OPEN_SPRINTS,
   MAX_SPRINT_ISSUES,
-  type MovePlace,
+  type MoveCardRequest,
 } from "../shared/api.ts"
 import { compareRanks, type RankedKey, rankBetween, rankSuffix } from "../shared/card-order.ts"
 import { type BoardId, BoardIdText } from "./board-store.ts"
@@ -1394,7 +1394,7 @@ export type RankedNeighbour = RankedIssue & RankedKey
  * it, which is undefined for one that is no longer where the drop saw it. A rank names none.
  */
 export const placeBounds = <N>(
-  place: MovePlace,
+  place: MoveCardRequest["place"],
   end: RankedNeighbour | null,
   around: { readonly after: N | null; readonly before: N | null },
   ranked: (neighbour: N) => RankedNeighbour | undefined,

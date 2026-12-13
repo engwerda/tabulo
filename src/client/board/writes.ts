@@ -9,6 +9,7 @@ import {
   type MoveCardResult,
   type MovedIssue,
   type MovePlace,
+  type NamedBetween,
   type PlaceIssueRequest,
   type PlanItem,
   planList,
@@ -234,6 +235,37 @@ const savedNeighbours = <T extends Extract<MovePlace, { readonly _tag: "Between"
 }
 
 /**
+ * A drop's neighbours as its request names them, each with the repository id the member saw it
+ * with (`seenBeside`) or a new issue's answer gave it (`savedNeighbours`). A drop names only issues
+ * the page showed, each answered with its id but a new issue on its way, which goes ahead of the
+ * write and whose answer gives the id or whose failure keeps the write from going (`refusal`). Only
+ * a Retry, which rests on no write, can name one whose creation failed: it fails unsent
+ * (`NeighbourUnknown`), since a request names every neighbour's id. The projection, which shows
+ * what `refusal` refuses, shows it until then.
+ */
+const namedBetween = (drop: Extract<MovePlace, { readonly _tag: "Between" }>): NamedBetween => {
+  const { afterKey, beforeKey } = drop
+  const id = (key: string, repoId: number | undefined) => {
+    if (repoId === undefined) throw new NeighbourUnknown(key)
+    return repoId
+  }
+  if (afterKey === null) {
+    if (beforeKey === null) throw new Error("A drop between cards names at least one")
+    return { _tag: "Between", afterKey, beforeKey, beforeRepoId: id(beforeKey, drop.beforeRepoId) }
+  }
+  const afterRepoId = id(afterKey, drop.afterRepoId)
+  return beforeKey === null
+    ? { _tag: "Between", afterKey, afterRepoId, beforeKey }
+    : {
+        _tag: "Between",
+        afterKey,
+        afterRepoId,
+        beforeKey,
+        beforeRepoId: id(beforeKey, drop.beforeRepoId),
+      }
+}
+
+/**
  * The move that puts a card back where a move's answer says it was (`was`): a planned card at its
  * rank, which takes it back among the plans of other columns and the backlog too. Nothing takes an
  * issue back out of the plan, so one that had no plan lands at the bottom of its column, as a drop
@@ -412,6 +444,13 @@ const savedMove = (write: MoveWrite, created: Created): MoveWrite => {
 }
 
 /**
+ * The column a move goes from when its turn comes: the one the member's last earlier move of the
+ * card put it in, or else the one it names.
+ */
+const sentFrom = (write: MoveWrite) =>
+  earlierMoves(write).at(-1)?.cardMove.toColumn ?? write.fromColumn
+
+/**
  * What a move sends when its turn comes: the member's move, naming the keys new issues got
  * (`created`), from the column the member's last earlier move of the card put it in, or else the
  * column it names: the one the member saw the card in, or for Undo and Retry the one their notice
@@ -425,9 +464,9 @@ export const sentMove = (write: MoveWrite, created: Created): MoveCardRequest =>
     repo: write.repo,
     repoId: write.repoId,
     number: write.number,
-    fromColumn: earlierMoves(write).at(-1)?.cardMove.toColumn ?? write.fromColumn,
+    fromColumn: sentFrom(write),
     toColumn: cardMove.toColumn,
-    place: cardMove.target,
+    place: cardMove.target._tag === "Between" ? namedBetween(cardMove.target) : cardMove.target,
   }
 }
 
@@ -702,12 +741,15 @@ const NOT_SAVED: Ended = { _tag: "notSaved" }
 const UNKNOWN: Ended = { _tag: "unknown" }
 
 /**
- * Whether a failed placement, deletion, or close surely changed nothing: never sent (`NeighbourNotSaved`),
- * or refused below 500 (`failedRequestAs`). Any other failure may follow a saved write. The one
- * rule for a failed write's end (`endedAs`), its notice, and its Retry (`placementOutcome`).
+ * Whether a failed placement, deletion, or close surely changed nothing: never sent (`NeighbourNotSaved`,
+ * `NeighbourUnknown`), or refused below 500 (`failedRequestAs`). Any other failure may follow a
+ * saved write. The one rule for a failed write's end (`endedAs`), its notice, and its Retry
+ * (`placementOutcome`).
  */
 export const changedNothing = (error: Error) =>
-  error instanceof NeighbourNotSaved || failedRequestAs(error) === "notSaved"
+  error instanceof NeighbourNotSaved ||
+  error instanceof NeighbourUnknown ||
+  failedRequestAs(error) === "notSaved"
 
 /**
  * How the member's write `earlier`, a placement or a deletion or close of a sprint, ended for
@@ -769,7 +811,7 @@ export const sentPlacement = (
     repoId: shown.repoId,
     from: namedLists(placedFrom(write, endedAs(queue))),
     toSprint: placement.toSprint,
-    place: placement.target,
+    place: placement.target._tag === "Between" ? namedBetween(placement.target) : placement.target,
   }
 }
 
@@ -781,7 +823,7 @@ export const sentPlacement = (
  */
 export const retryMove = (write: MoveWrite, error: Error, created: Created): IssueMove => {
   const { org, board, repo, repoId, number, cardMove } = savedMove(write, created)
-  const from = sentMove(error instanceof MoveSkipped ? error.after : write, created).fromColumn
+  const from = sentFrom(error instanceof MoveSkipped ? error.after : write)
   return { org, board, repo, repoId, number, fromColumn: from, cardMove }
 }
 
@@ -1097,10 +1139,11 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
 /**
  * Whether a write of the member's that failed with `error` may have been saved: it was sent, and
  * its answer does not say the server refused it (`failedRequestAs`). One not sent, beside a write
- * not saved or after a move of its card not saved, was not.
+ * not saved or an issue never created, or after a move of its card not saved, was not.
  */
 export const mayHaveSaved = (error: Error) =>
   !(error instanceof NeighbourNotSaved) &&
+  !(error instanceof NeighbourUnknown) &&
   !(error instanceof MoveSkipped) &&
   failedRequestAs(error) === "unknown"
 
@@ -1139,6 +1182,21 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
     neighbour,
     reason === undefined ? "unplaced" : mayHaveSaved(reason) ? "unconfirmed" : "failed",
   )
+}
+
+/**
+ * A move or placement that was not sent because it names a neighbour the page knows no repository
+ * id of: a new issue whose creation failed, which only a Retry of a write made beside it names
+ * (`namedBetween`).
+ */
+export class NeighbourUnknown extends Error {
+  /** The key the neighbour showed under. */
+  readonly key: string
+
+  constructor(key: string) {
+    super("It was placed next to a new issue that was not created.")
+    this.key = key
+  }
 }
 
 /**

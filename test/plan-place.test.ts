@@ -28,8 +28,9 @@ type Placed = {
 }
 
 /**
- * A placement's fields: between `afterKey` and `beforeKey` when it names either, otherwise at
- * `end` of the backlog, its bottom unless it says otherwise.
+ * A placement's fields: between `afterKey` and `beforeKey` when it names either, each with the
+ * repository id `shownWith` gives it, otherwise at `end` of the backlog, its bottom unless it says
+ * otherwise.
  */
 type PlaceFields = Partial<Omit<PlaceIssueRequest, "place">> & {
   readonly afterKey?: string
@@ -37,11 +38,20 @@ type PlaceFields = Partial<Omit<PlaceIssueRequest, "place">> & {
   readonly end?: "top" | "bottom"
 }
 
-const placeOf = ({ afterKey, beforeKey, end, ...fields }: PlaceFields) => ({
+const placeOf = (
+  { afterKey, beforeKey, end, ...fields }: PlaceFields,
+  shownWith: (key: string) => number | undefined,
+) => ({
   ...fields,
   place:
     afterKey !== undefined || beforeKey !== undefined
-      ? { _tag: "Between", afterKey: afterKey ?? null, beforeKey: beforeKey ?? null }
+      ? {
+          _tag: "Between",
+          afterKey: afterKey ?? null,
+          beforeKey: beforeKey ?? null,
+          ...(afterKey === undefined ? {} : { afterRepoId: shownWith(afterKey) }),
+          ...(beforeKey === undefined ? {} : { beforeRepoId: shownWith(beforeKey) }),
+        }
       : { _tag: "End", end: end ?? "bottom" },
 })
 
@@ -56,6 +66,8 @@ const placing = async (issues: ReadonlyArray<FakeIssue> = []) => {
     org.repos.find((repo) => repo.name === issue.repository.name)?.issues.push(issue)
   }
   const context = await session({ orgs: [org] })
+  // planOrg's repository, or the id Forgejo gave one a test added.
+  const repoIdOf = (repo: string) => PLAN_REPO_IDS[repo] ?? context.forgejo.repoId("acme", repo)
   const place = (
     repo: string,
     number: number,
@@ -66,9 +78,8 @@ const placing = async (issues: ReadonlyArray<FakeIssue> = []) => {
       "/api/plan/place",
       {
         ...backlogPlacement(repo, number),
-        // planOrg's repository, or the id Forgejo gave one a test added.
-        repoId: PLAN_REPO_IDS[repo] ?? context.forgejo.issue("acme", repo, number)?.repository.id,
-        ...placeOf(fields),
+        repoId: repoIdOf(repo),
+        ...placeOf(fields, (key) => repoIdOf(key.slice(key.indexOf("/") + 1, key.indexOf("#")))),
       },
       cookie,
     )
@@ -350,13 +361,18 @@ describe("POST /api/plan/place", () => {
         issues: [boardIssue("flaky", 1, { title: "Unreadable today" })],
       }),
     )
-    const { post } = await session({ orgs: [org] })
+    const { post, forgejo } = await session({ orgs: [org] })
     const before = await storedRows()
 
     const response = await post("/api/plan/place", {
       ...backlogPlacement("web", 9),
       toSprint: 1,
-      place: { _tag: "Between", afterKey: "acme/flaky#1", beforeKey: null },
+      place: {
+        _tag: "Between",
+        afterKey: "acme/flaky#1",
+        afterRepoId: forgejo.repoId("acme", "flaky"),
+        beforeKey: null,
+      },
     })
 
     expect(response.status).toBe(409)
@@ -380,7 +396,12 @@ describe("POST /api/plan/place", () => {
       "/api/plan/place",
       {
         ...backlogPlacement("api", 1),
-        place: { _tag: "Between", afterKey: "acme/flaky#1", beforeKey: null },
+        place: {
+          _tag: "Between",
+          afterKey: "acme/flaky#1",
+          afterRepoId: forgejo.repoId("acme", "flaky"),
+          beforeKey: null,
+        },
       },
       cookies.linus,
     )
@@ -509,6 +530,41 @@ describe("POST /api/plan/place of an issue whose repository's name another repos
     expect(await response.json()).toMatchObject({ code: "neighbour_moved" })
     expect(await storedRows()).toEqual(before)
   })
+
+  it.each([
+    ["afterKey", { afterKey: "acme/web#9", beforeKey: null }],
+    ["beforeKey", { afterKey: null, beforeKey: "acme/web#9" }],
+  ])(
+    "answers 400 to a drop whose %s names no repository id, so it never lands beside another repository's issue under the key",
+    async (_, neighbours) => {
+      const org = planOrg()
+      org.repos.push(
+        boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+      )
+      const { post, forgejo } = await session({ orgs: [org] })
+      const nextId = forgejo.issue("acme", "next", 9)?.repository.id
+      // The member saw web's #9 in the backlog; next's #9, there too, takes its key.
+      for (const [name, repoId] of [
+        ["web", PLAN_REPO_IDS.web],
+        ["next", nextId],
+      ] as const) {
+        expect(
+          (await post("/api/plan/place", sprintPlacement(name, 9, null, { repoId }))).status,
+        ).toBe(200)
+      }
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+      const before = await storedRows()
+
+      const response = await post(
+        "/api/plan/place",
+        sprintPlacement("api", 1, null, { place: { _tag: "Between", ...neighbours } }),
+      )
+
+      expect(response.status).toBe(400)
+      expect(await storedRows()).toEqual(before)
+    },
+  )
 
   it("answers 409 issue_replaced, not 404, when the repository that took the name has no such issue", async () => {
     const org = planOrg()

@@ -7,6 +7,7 @@ import {
   MoveSkipped,
   madeMove,
   NeighbourNotSaved,
+  NeighbourUnknown,
   NOTHING_AHEAD,
 } from "../src/client/board/writes.ts"
 import type { BoardCard } from "../src/shared/api.ts"
@@ -253,6 +254,17 @@ describe("a move that was not sent after an earlier move of its card", () => {
       tone: "warning",
       title: { before: "", issue, after: " did not move" },
       detail: "It was placed next to web#68, which could not be saved.",
+      key: WEB_68,
+    })
+  })
+
+  it("offers nothing when a Retry was dropped beside a new issue that was never created", () => {
+    const beside = new NeighbourUnknown("new:00000000-0000-4000-8000-000000000001")
+
+    expect(moveFailedNotice(beside, later, columnTitle, retry)).toEqual({
+      tone: "warning",
+      title: { before: "", issue, after: " did not move" },
+      detail: "It was placed next to a new issue that was not created.",
       key: WEB_68,
     })
   })

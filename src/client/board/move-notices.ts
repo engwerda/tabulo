@@ -7,6 +7,7 @@ import {
   type MoveWrite,
   mayHaveSaved,
   NeighbourNotSaved,
+  NeighbourUnknown,
   notSavedBeside,
 } from "./writes.ts"
 
@@ -154,6 +155,10 @@ export const moveFailedNotice = (
   // showed it, so it was not sent.
   if (error instanceof NeighbourNotSaved) {
     return { tone: "warning", title: didNotMove, detail: notSavedBeside(error), key }
+  }
+  // A Retry dropped beside a new issue that was never created: no Retry lands it there.
+  if (error instanceof NeighbourUnknown) {
+    return { tone: "warning", title: didNotMove, detail: error.message, key }
   }
   // Offline, or an answer of 500 and above, whatever its code, Tabulo's own among them, as when a
   // gateway lost the answer or Forgejo applied the move in part (`move_partly_applied`): the move

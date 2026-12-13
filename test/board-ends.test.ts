@@ -59,6 +59,8 @@ type Place =
       readonly _tag: "Between"
       readonly afterKey: string | null
       readonly beforeKey: string | null
+      readonly afterRepoId?: number | undefined
+      readonly beforeRepoId?: number | undefined
     }
   | { readonly _tag: "Rank"; readonly rank: string }
 
@@ -663,7 +665,13 @@ describe("an end the server cannot find", () => {
         repo: "api",
         number: 2,
         toColumn: "todo",
-        place: { _tag: "Between", afterKey: "acme/web#1", beforeKey: "acme/api#1" },
+        place: {
+          _tag: "Between",
+          afterKey: "acme/web#1",
+          afterRepoId: forgejo.repoId("acme", "web"),
+          beforeKey: "acme/api#1",
+          beforeRepoId: forgejo.repoId("acme", "api"),
+        },
       }),
     )
   })
@@ -697,7 +705,14 @@ describe("a request whose place is malformed", () => {
     ["between no cards", { _tag: "Between", afterKey: null, beforeKey: null }],
     [
       "between a card and itself",
-      { _tag: "Between", afterKey: "acme/web#1", beforeKey: "acme/web#1" },
+      // Of one repository id as well as one key, so the request is well formed but for that.
+      {
+        _tag: "Between",
+        afterKey: "acme/web#1",
+        afterRepoId: 2,
+        beforeKey: "acme/web#1",
+        beforeRepoId: 2,
+      },
     ],
     ["an end in the middle", { _tag: "End", end: "middle" }],
     ["an unknown kind", { _tag: "Near", key: "acme/web#1" }],

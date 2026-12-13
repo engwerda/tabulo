@@ -12,10 +12,10 @@ import {
   answersAs,
   boardRepos,
   cardKey,
-  NO_NEIGHBOURS,
+  type Neighbour,
   openBoard,
   parseName,
-  parsePlace,
+  parseNeighbours,
   planIssueOf,
   plannedCards,
   readShownIssue,
@@ -222,13 +222,8 @@ const planTarget = (
  * cannot hold it: the backlog, `closedSince` null, holds only open issues, and a sprint also those
  * closed since its board's `sprintWindowStart`, as the plan lists them.
  */
-const readNeighbour = (
-  token: AccessToken,
-  key: string,
-  repoId: number | undefined,
-  closedSince: number | null,
-) =>
-  Effect.map(readShownIssue(token, key, repoId), (shown) =>
+const readNeighbour = (token: AccessToken, named: Neighbour, closedSince: number | null) =>
+  Effect.map(readShownIssue(token, named), (shown) =>
     shown !== undefined &&
     (shown.issue.state === "open" || (closedSince !== null && shownSince(closedSince)(shown.issue)))
       ? shown
@@ -277,7 +272,8 @@ const sprintListedSince = (org: string, sprint: SprintRecord) =>
 export const placeIssue = (token: AccessToken, login: string, request: PlaceIssueRequest) =>
   Effect.gen(function* () {
     const org = yield* parseName("org", request.org)
-    const place = yield* parsePlace(org, cardKey(org, request.repo, request.number), request.place)
+    const { place } = request
+    const around = yield* parseNeighbours(org, cardKey(org, request.repo, request.number), place)
     const target = yield* planTarget(token, request)
     // The page listed the issue open, and someone closed it since: a plan places open issues.
     if (!target.open) return yield* new IssueClosed({ issue: `${request.repo}#${request.number}` })
@@ -286,18 +282,13 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
     const into =
       sprint === null ? null : { sprint, closedSince: yield* sprintListedSince(org, sprint) }
 
-    const neighbour = (key: string | null, repoId: number | undefined) =>
-      key === null
+    const neighbour = (named: Neighbour | null) =>
+      named === null
         ? Effect.succeed(null)
-        : readNeighbour(token, key, repoId, into === null ? null : into.closedSince)
-    const between = place._tag === "Between" ? place : NO_NEIGHBOURS
-    const [after, before] = yield* Effect.all(
-      [
-        neighbour(between.afterKey, between.afterRepoId),
-        neighbour(between.beforeKey, between.beforeRepoId),
-      ],
-      { concurrency: "unbounded" },
-    )
+        : readNeighbour(token, named, into === null ? null : into.closedSince)
+    const [after, before] = yield* Effect.all([neighbour(around.after), neighbour(around.before)], {
+      concurrency: "unbounded",
+    })
     if (after === undefined || before === undefined) return yield* new NeighbourMoved()
     if (sprint !== null) yield* sprintTakes(token, org, target.opened, sprint, request.repo)
     const end =

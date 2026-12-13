@@ -618,7 +618,7 @@ const moveBody = (
   place:
     afterKey === null
       ? { _tag: "End", end: "bottom" }
-      : { _tag: "Between", afterKey, beforeKey: null },
+      : { _tag: "Between", afterKey, afterRepoId: API_ID, beforeKey: null },
 })
 
 describe("GET /api/board", () => {
@@ -1061,7 +1061,7 @@ describe("across boards", () => {
 
     const reordered = await post("/api/board/move", {
       ...moveBody("api", 1, inProgress, inProgress, null, apiOnly.id),
-      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#2" },
+      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#2", beforeRepoId: API_ID },
     })
 
     expect(reordered.status).toBe(200)

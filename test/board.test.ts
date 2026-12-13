@@ -907,7 +907,10 @@ type MoveBody = {
   /** Between these planned cards; with neither, `end` or `rank` names the place. */
   afterKey?: string | null
   beforeKey?: string | null
-  /** The repository id the member saw each neighbour with; none by default. */
+  /**
+   * The repository id the member saw each neighbour with; by default the one that has its key's
+   * repository name now.
+   */
   afterRepoId?: number
   beforeRepoId?: number
   /** An end of the column; the bottom when nothing else names the place. */
@@ -915,19 +918,24 @@ type MoveBody = {
   rank?: string
 }
 
-/** The place a move body names, as the request carries it. */
-const placeOf = ({
-  afterKey = null,
-  beforeKey = null,
-  afterRepoId,
-  beforeRepoId,
-  end,
-  rank,
-}: MoveBody) =>
+/**
+ * The place a move body names, as the request carries it, each neighbour with its repository id or
+ * else the one `shownWith` gives its key.
+ */
+const placeOf = (
+  { afterKey = null, beforeKey = null, afterRepoId, beforeRepoId, end, rank }: MoveBody,
+  shownWith: (key: string) => number,
+) =>
   rank !== undefined
     ? { _tag: "Rank", rank }
     : afterKey !== null || beforeKey !== null
-      ? { _tag: "Between", afterKey, beforeKey, afterRepoId, beforeRepoId }
+      ? {
+          _tag: "Between",
+          afterKey,
+          beforeKey,
+          ...(afterKey === null ? {} : { afterRepoId: afterRepoId ?? shownWith(afterKey) }),
+          ...(beforeKey === null ? {} : { beforeRepoId: beforeRepoId ?? shownWith(beforeKey) }),
+        }
       : { _tag: "End", end: end ?? "bottom" }
 
 const boardSession = async (
@@ -967,7 +975,7 @@ const boardSession = async (
         number: body.number,
         fromColumn: body.fromColumn ?? columnInForgejo(body.repo, body.number),
         toColumn: body.toColumn,
-        place: placeOf(body),
+        place: placeOf(body, (key) => actedOn(key.slice(key.indexOf("/") + 1, key.indexOf("#")))),
       }),
     })
   const setRepos = defaultBoardRepos(call, "acme")
@@ -3430,6 +3438,56 @@ describe("a write to an issue whose repository's name another repository took si
     expect(writes(forgejo)).toHaveLength(written)
     expect(await planRows()).toEqual(before)
   })
+
+  it.each([
+    ["afterKey", { afterKey: "acme/web#9", beforeKey: null }],
+    ["beforeKey", { afterKey: null, beforeKey: "acme/web#9" }],
+  ])(
+    "answers 400 to a move whose %s names no repository id, so it never lands beside another repository's issue under the key",
+    async (_, neighbours) => {
+      const { forgejo, post, actedOn } = await boardSession({
+        orgs: [
+          acme([
+            boardRepo("api", { issues: [boardIssue("api", 3)] }),
+            boardRepo("web", { issues: [boardIssue("web", 9)] }),
+            boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+          ]),
+        ],
+      })
+      // The member saw web's #9 planned in Todo; next's #9, planned there too, takes its key.
+      for (const repo of ["web", "next"]) {
+        const planned = await post("/api/board/move", {
+          org: "acme",
+          board: "default",
+          repo,
+          repoId: actedOn(repo),
+          number: 9,
+          fromColumn: "todo",
+          toColumn: "todo",
+          place: { _tag: "End", end: "top" },
+        })
+        expect(planned.status).toBe(200)
+      }
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+      const [before, written] = [await planRows(), writes(forgejo).length]
+
+      const response = await post("/api/board/move", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        repoId: actedOn("api"),
+        number: 3,
+        fromColumn: "todo",
+        toColumn: "todo",
+        place: { _tag: "Between", ...neighbours },
+      })
+
+      expect(response.status).toBe(400)
+      expect(writes(forgejo)).toHaveLength(written)
+      expect(await planRows()).toEqual(before)
+    },
+  )
 
   it("stops a move between its Forgejo writes when the names swap after the first", async () => {
     let swap: (() => void) | undefined

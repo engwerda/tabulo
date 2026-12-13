@@ -15,10 +15,10 @@ import {
   DONE,
   findBoard,
   labelIdentifier,
-  NO_NEIGHBOURS,
+  type Neighbour,
   type OpenedBoard,
   parseName,
-  parsePlace,
+  parseNeighbours,
   planIssueOf,
   readBoardCards,
   readBoardRecord,
@@ -434,7 +434,8 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     const org = yield* parseName("org", request.org)
     const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
     const movedKey = cardKey(org, repoRef.name, request.number)
-    const place = yield* parsePlace(org, movedKey, request.place)
+    const { place } = request
+    const around = yield* parseNeighbours(org, movedKey, place)
 
     const forgejo = yield* ForgejoClient
     const laidOut = yield* openBoardToWrite(
@@ -443,17 +444,16 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       request.board,
       `Only members of ${org} can arrange its board`,
     )
-    const neighbour = (key: string | null, repoId: number | undefined) =>
-      key === null ? Effect.succeed(null) : readShownIssue(token, key, repoId)
-    const between = place._tag === "Between" ? place : NO_NEIGHBOURS
+    const neighbour = (named: Neighbour | null) =>
+      named === null ? Effect.succeed(null) : readShownIssue(token, named)
     // The other reads' failures wait for the repository's identity, which decides the answer
     // first: a repository that took the name may not have the issue at all.
     const [repo, issueRead, afterRead, beforeRead] = yield* Effect.all(
       [
         forgejo.repo(token, repoRef),
         Effect.exit(forgejo.issue(token, repoRef, request.number)),
-        Effect.exit(neighbour(between.afterKey, between.afterRepoId)),
-        Effect.exit(neighbour(between.beforeKey, between.beforeRepoId)),
+        Effect.exit(neighbour(around.after)),
+        Effect.exit(neighbour(around.before)),
       ],
       { concurrency: "unbounded" },
     )

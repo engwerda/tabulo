@@ -311,29 +311,51 @@ export const Board = Schema.Struct({
 })
 export type Board = typeof Board.Type
 
+/** A repository's Forgejo id in a request. */
+const RepoId = Schema.Int.check(Schema.isGreaterThan(0))
+
 /**
- * Between the planned cards shown directly above and below a drop: card keys, at least one, and the
- * repository id each showed with, which a request names so the server refuses another repository's
- * issue that took the key since. The page's own drops name keys only, and the request adds the ids.
+ * Between the planned cards shown directly above and below a drop, as the page makes it: card keys,
+ * at least one, and the repository id each showed with once the page adds it (`seenBeside`). The
+ * page's own drops name keys only; a request names every neighbour's id (`NamedBetween`).
  */
 const Between = Schema.TaggedStruct("Between", {
   afterKey: Schema.NullOr(Schema.String),
   beforeKey: Schema.NullOr(Schema.String),
-  afterRepoId: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-  beforeRepoId: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  afterRepoId: Schema.optionalKey(RepoId),
+  beforeRepoId: Schema.optionalKey(RepoId),
 })
+
+const After = { afterKey: Schema.String, afterRepoId: RepoId }
+const Before = { beforeKey: Schema.String, beforeRepoId: RepoId }
+
+/**
+ * Between the planned cards shown directly above and below a drop, as a request names them: card
+ * keys, at least one, each with the repository id the page showed it with, so the server takes no
+ * issue of another repository that took the key since for a neighbour. A neighbour without its id
+ * is no request.
+ */
+const NamedBetween = Schema.Union([
+  Schema.TaggedStruct("Between", { ...After, ...Before }),
+  Schema.TaggedStruct("Between", { ...After, beforeKey: Schema.Null }),
+  Schema.TaggedStruct("Between", { afterKey: Schema.Null, ...Before }),
+])
+export type NamedBetween = typeof NamedBetween.Type
 
 /**
  * The top or the bottom of a list of planned cards, which the server finds when the write comes.
  */
 const End = Schema.TaggedStruct("End", { end: Schema.Literals(["top", "bottom"]) })
 
+const RankPlace = Schema.TaggedStruct("Rank", { rank: Rank })
+
 /**
- * Where a move puts a card in its column on the board it names: between two planned cards, at an
- * end of the column's planned cards as the server reads the board, or, for Undo, where a rank the
- * card had sorts among the other plans.
+ * Where a move puts a card in its column on the board it names, as the page makes it: between two
+ * planned cards, at an end of the column's planned cards as the server reads the board, or, for
+ * Undo, where a rank the card had sorts among the other plans. Its request names the neighbours'
+ * ids (`MoveCardRequest.place`).
  */
-export const MovePlace = Schema.Union([Between, End, Schema.TaggedStruct("Rank", { rank: Rank })])
+export const MovePlace = Schema.Union([Between, End, RankPlace])
 export type MovePlace = typeof MovePlace.Type
 
 export const MoveCardRequest = Schema.Struct({
@@ -347,7 +369,7 @@ export const MoveCardRequest = Schema.Struct({
   /** The column the client showed the card in; a mismatch with Forgejo answers 409. */
   fromColumn: Schema.String,
   toColumn: Schema.String,
-  place: MovePlace,
+  place: Schema.Union([NamedBetween, End, RankPlace]),
 })
 export type MoveCardRequest = typeof MoveCardRequest.Type
 
@@ -821,7 +843,10 @@ export const listMoved = (from: InList, toSprint: number | null): InList =>
  */
 export const MAX_FROM_LISTS = 128
 
-/** Where a placement puts an issue in its target list: the backlog or a sprint. */
+/**
+ * Where a placement puts an issue in its target list, the backlog or a sprint, as the page makes
+ * it. Its request names the neighbours' ids (`PlaceIssueRequest.place`).
+ */
 export const BacklogPlace = Schema.Union([Between, End])
 export type BacklogPlace = typeof BacklogPlace.Type
 
@@ -838,7 +863,7 @@ export const PlaceIssueRequest = Schema.Struct({
   from: Schema.Array(InList).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_FROM_LISTS)),
   /** The planned or active sprint to put it in, or null for the backlog. */
   toSprint: Schema.NullOr(PlanId),
-  place: BacklogPlace,
+  place: Schema.Union([NamedBetween, End]),
 })
 export type PlaceIssueRequest = typeof PlaceIssueRequest.Type
 

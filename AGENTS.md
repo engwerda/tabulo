@@ -94,7 +94,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - `placementRank` in `src/worker/plan-store.ts` alone ranks a drop, for plan placements and board
     moves alike; `readShownIssue` in `src/worker/board.ts` alone reads a drop's neighbour, and
     refuses another repository's issue than the id the request names for it (`afterRepoId`,
-    `beforeRepoId`).
+    `beforeRepoId`). A request names an id for every neighbour key (`NamedBetween` in
+    `src/shared/api.ts`, 400 otherwise), which `parseNeighbours` reads for moves and placements
+    alike.
 - `src/worker/sprints.ts` holds the sprint writes: add, update, start, close, and delete;
   `src/worker/epics.ts` the epic records' writes. Each checks its fields, then the organization and
   membership (`requireVisibleMember`), and makes one `PlanStore` write, whose statement decides the
@@ -197,7 +199,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   member saw showed it (`seenBeside`, by `seenFrom` and `planPlacement`), or the new issue's
   answer had it (`savedNeighbours`), and the projection shows it nowhere beside another
   repository's issue under the key (`neighbourOf`).
-  `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`). A move names where
+  `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`), but for a Retry
+  beside a new issue whose creation failed, which fails unsent as its request is built, since a
+  request names every neighbour's repository id (`namedBetween`, `NeighbourUnknown`). A move names where
   it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove`
   of `was`, `IssueMove`, `IssuePlacement`, `retryMove`) and rest on no write on its way (`rests`);
   a new issue goes again only from its

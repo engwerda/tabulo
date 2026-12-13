@@ -20,7 +20,9 @@ import {
   type MoveWrite,
   madeCreate,
   madeMove,
+  mayHaveSaved,
   movedAgain,
+  NeighbourUnknown,
   NOTHING_AHEAD,
   type OrgWrite,
   refusal,
@@ -328,7 +330,12 @@ describe("what a queued move or new issue sends", () => {
     const write = writeOn(loaded, {
       key: "acme/api#3",
       toColumn: "todo",
-      target: { _tag: "Between", afterKey: created.key, beforeKey: "acme/api#1" },
+      target: {
+        _tag: "Between",
+        afterKey: created.key,
+        beforeKey: "acme/api#1",
+        beforeRepoId: testRepoId("api"),
+      },
     })
 
     const saved = { key: "acme/api#7", repoId: testRepoId("api") }
@@ -338,6 +345,34 @@ describe("what a queued move or new issue sends", () => {
       afterKey: "acme/api#7",
       afterRepoId: testRepoId("api"),
       beforeKey: "acme/api#1",
+      beforeRepoId: testRepoId("api"),
+    })
+  })
+
+  it("makes a Retry beside a new issue whose creation failed, which fails unsent since it knows no repository of it", () => {
+    // Made on top of an earlier move of #3 the server refused, beside a new issue whose creation
+    // failed too: the earlier move's failure decides first, and its notice offers Retry.
+    const created = madeCreate({ org: "acme", board: loaded.board.id }, newIssue, NOW)
+    const write = writeOn(loaded, {
+      key: "acme/api#3",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: created.key, beforeKey: null },
+    })
+    const retry = madeMove(
+      retryMove(write, new RequestFailed("The board changed", 409, "board_changed"), new Map()),
+      { ahead: NOTHING_AHEAD, origin: "retry", madeAt: NOW },
+    )
+
+    expect(retry.fromColumn).toBe("Status/Review")
+    expect(() => sentMove(retry, new Map())).toThrow(NeighbourUnknown)
+    expect(mayHaveSaved(new NeighbourUnknown(created.key))).toBe(false)
+    // Once the server answered the new issue, the Retry goes beside it.
+    const saved = { key: "acme/api#7", repoId: testRepoId("api") }
+    expect(sentMove(retry, new Map([[created.key, saved]])).place).toEqual({
+      _tag: "Between",
+      afterKey: "acme/api#7",
+      afterRepoId: testRepoId("api"),
+      beforeKey: null,
     })
   })
 

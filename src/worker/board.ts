@@ -12,7 +12,7 @@ import type {
   CardPullRequests,
   CardUpdateResult,
   IssueOptions,
-  MovePlace,
+  MoveCardRequest,
   Org,
   OrgRepo,
   SetAssigneeRequest,
@@ -337,9 +337,8 @@ const cardIssue = (key: string) => {
     : undefined
 }
 
-/** A card key of `org` from a request, lowercased, or null when the request names none. */
-export const parseCardKey = (org: string, what: string, value: string | null) => {
-  if (value === null) return Effect.succeed(null)
+/** A card key of `org` from a request, lowercased. */
+const parseCardKey = (org: string, what: string, value: string) => {
   const key = value.toLowerCase()
   return key.length <= MAX_CARD_KEY_LENGTH &&
     cardIssue(key) !== undefined &&
@@ -349,34 +348,43 @@ export const parseCardKey = (org: string, what: string, value: string | null) =>
 }
 
 /**
- * A request's place with its card keys parsed: a place between cards names at least one other
- * card, and two different ones. An end or a rank passes as it is.
+ * A planned issue a drop names as its neighbour: its card key, lowercased, and the Forgejo id of
+ * the repository the page showed it with, which `readShownIssue` checks the key still names.
  */
-export const parsePlace = <P extends MovePlace>(org: string, movedKey: string, place: P) =>
+export type Neighbour = { readonly key: string; readonly repoId: number }
+
+/** The neighbours a place names directly above and below the drop; an end or a rank names none. */
+export type Neighbours = { readonly after: Neighbour | null; readonly before: Neighbour | null }
+
+const NO_NEIGHBOURS: Neighbours = { after: null, before: null }
+
+/**
+ * The neighbours a request's place names, their keys parsed: a place between cards names at least
+ * one other card, which the request's schema requires, and two different ones, each with its
+ * repository id.
+ */
+export const parseNeighbours = (org: string, movedKey: string, place: MoveCardRequest["place"]) =>
   Effect.gen(function* () {
-    if (place._tag !== "Between") return place
-    const afterKey = yield* parseCardKey(org, "afterKey", place.afterKey)
-    const beforeKey = yield* parseCardKey(org, "beforeKey", place.beforeKey)
-    if (afterKey === null && beforeKey === null) {
-      return yield* new BoardRequestInvalid({
-        message: "A place between cards names afterKey, beforeKey, or both",
-      })
-    }
-    if (afterKey === movedKey || beforeKey === movedKey || afterKey === beforeKey) {
+    if (place._tag !== "Between") return NO_NEIGHBOURS
+    const after =
+      place.afterKey === null
+        ? null
+        : { key: yield* parseCardKey(org, "afterKey", place.afterKey), repoId: place.afterRepoId }
+    const before =
+      place.beforeKey === null
+        ? null
+        : {
+            key: yield* parseCardKey(org, "beforeKey", place.beforeKey),
+            repoId: place.beforeRepoId,
+          }
+    const keys = [after?.key, before?.key]
+    if (keys.includes(movedKey) || (after !== null && after.key === before?.key)) {
       return yield* new BoardRequestInvalid({
         message: "afterKey and beforeKey must name two other cards",
       })
     }
-    return { ...place, afterKey, beforeKey }
+    return { after, before } satisfies Neighbours
   })
-
-/** The neighbours of a place at an end or a rank, which names none. */
-export const NO_NEIGHBOURS = {
-  afterKey: null,
-  beforeKey: null,
-  afterRepoId: undefined,
-  beforeRepoId: undefined,
-} as const
 
 /** An issue that a drop names as its neighbour, as the user reads it now. */
 export type ShownIssue = {
@@ -394,12 +402,12 @@ export const answersAs = (fullName: string, ref: RepoRef) =>
   fullName.toLowerCase() === `${ref.owner}/${ref.name}`.toLowerCase()
 
 /**
- * The issue a card key names, as the user reads it now, or undefined when the user cannot read
- * it, it is a pull request, its repository answers under another name, or it is of another
+ * The issue a neighbour's key names, as the user reads it now, or undefined when the user cannot
+ * read it, it is a pull request, its repository answers under another name, or it is of another
  * repository than the one the drop showed it with (`repoId`), which took the name since: none of
  * those is a card or plan item the user was shown.
  */
-export const readShownIssue = (token: AccessToken, key: string, repoId: number | undefined) =>
+export const readShownIssue = (token: AccessToken, { key, repoId }: Neighbour) =>
   Effect.gen(function* () {
     const named = cardIssue(key)
     if (named === undefined) return undefined
@@ -412,7 +420,7 @@ export const readShownIssue = (token: AccessToken, key: string, repoId: number |
       issue === undefined ||
       issue.pull_request != null ||
       !answersAs(issue.repository.full_name, named.repo) ||
-      (repoId !== undefined && issue.repository.id !== repoId)
+      issue.repository.id !== repoId
     ) {
       return undefined
     }

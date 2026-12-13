@@ -1183,7 +1183,12 @@ describe("an issue's epic", () => {
       number: 1,
       fromColumn: "todo",
       toColumn: "Status/In Progress",
-      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#2" },
+      place: {
+        _tag: "Between",
+        afterKey: null,
+        beforeKey: "acme/api#2",
+        beforeRepoId: forgejo.repoId("acme", "api"),
+      },
     })
 
     expect(moved.status).toBe(200)

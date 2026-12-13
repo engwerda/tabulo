@@ -634,14 +634,16 @@ drag whose board shows another repository's issue under the key by the drop, the
 showed the pressed card in. An issue of another repository that a read shows under the same key since is another
 issue: a move rests on none of its moves, and the boards show no move of the first issue on it. Undo and Retry send the column their notice names. `place` is one of:
 
-- `{ _tag: "Between", afterKey, beforeKey, afterRepoId?, beforeRepoId? }`: the planned cards
+- `{ _tag: "Between", afterKey, afterRepoId, beforeKey, beforeRepoId }`: the planned cards
   shown directly above and below the drop. Either key may be null, not both. Keys are
-  `owner/repo#number`, lowercased, in the request's organization, at most 200 characters. Each id
-  is the repository id the page showed that neighbour with; the server takes an issue of another
-  repository under the key as a neighbour that is no longer there. The page names the id of each
-  neighbour as the board the member dropped on showed it, a held one included, and of a new issue
-  once the server answered it; Retry names the ids the failed move named. While the move waits, the
-  board shows it nowhere when it has another repository's issue under a neighbour's key.
+  `owner/repo#number`, lowercased, in the request's organization, at most 200 characters. Each key
+  that is not null comes with its id, the repository id the page showed that neighbour with, and a
+  null key with none; the server answers 400 to a neighbour without its id, and takes an issue of
+  another repository under the key as a neighbour that is no longer there. The page names the id
+  of each neighbour as the board the member dropped on showed it, a held one included, and of a new
+  issue once the server answered it; Retry names the ids the failed move named, and a Retry beside
+  a new issue whose creation failed is not sent. While the move waits, the board shows it nowhere
+  when it has another repository's issue under a neighbour's key.
 - `{ _tag: "End", end }`: the `top` or `bottom` of the column's planned cards, which the server
   finds. A drop among the cards without a plan sends the bottom, and a drop at the top of the
   column with no planned card below it sends the top.
@@ -651,7 +653,8 @@ issue: a move rests on none of its moves, and the boards show no move of the fir
 
 The server makes every check before it writes anything:
 
-1. Answers 400 to an invalid name, key, rank, or place, 404 with the code `board_not_found` when
+1. Answers 400 to an invalid name, key, rank, or place, a neighbour without its repository id
+   among them, 404 with the code `board_not_found` when
    the organization has no such board, and 403 unless the user is a member of the organization or
    if the repository is archived.
 2. Answers 409 with the code `off_board` when the board does not read the card's repository, as
@@ -1405,14 +1408,16 @@ in, as 1 to 128 pairs `{ sprint, listChanges }`: `sprint` is a planned or active
 the backlog and New, and `listChanges` the issue's count of list changes there, 0 for an issue
 without a plan. An issue without a plan is in the backlog at 0. `toSprint` is a planned or
 active sprint of the organization, or null for the backlog. `place` is
-`{ _tag: "Between", afterKey, beforeKey, afterRepoId?, beforeRepoId? }`, the card keys of the
+`{ _tag: "Between", afterKey, afterRepoId, beforeKey, beforeRepoId }`, the card keys of the
 issues shown directly above and below the drop in the target list, either of which may be null but
-not both, each with the repository id the page showed it with, as for a move, or
+not both, each key that is not null with the repository id the page showed it with, as for a move,
+or
 `{ _tag: "End", end }`, the `top` or `bottom` of the target list on the board's plan, which the
 server finds. A drop into an empty list sends the bottom. The server makes every check before it
 writes:
 
-1. Answers 400 to an invalid key or place, a key of another organization, a neighbour that is the
+1. Answers 400 to an invalid key or place, a neighbour without its repository id among them, a key
+   of another organization, a neighbour that is the
    issue itself, or a pull request, 404 with the code `board_not_found` when the organization has
    no such board, and 403 unless the user is a member of the organization or when the repository
    is archived. Forgejo answers 404 for an issue the user cannot read. So does an issue read that

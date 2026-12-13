@@ -984,7 +984,12 @@ describe("sentPlacement", () => {
     const write = placeWrite("default", {
       key: "acme/api#3",
       toSprint: null,
-      target: { _tag: "Between", afterKey: "new:1", beforeKey: "acme/api#1" },
+      target: {
+        _tag: "Between",
+        afterKey: "new:1",
+        beforeKey: "acme/api#1",
+        beforeRepoId: testRepoId("api"),
+      },
     })
 
     expect(
@@ -997,6 +1002,7 @@ describe("sentPlacement", () => {
       afterKey: "acme/api#9",
       afterRepoId: testRepoId("api"),
       beforeKey: "acme/api#1",
+      beforeRepoId: testRepoId("api"),
     })
   })
 })
@@ -1449,10 +1455,17 @@ describe("sprints on the Plan page", () => {
 
     const shown = queuedPlans(plans, [placeWrite("default", between)]).get("default") as Plan
     expect(numbers(planLists(shown).active?.items ?? [])).toEqual([7, 3, 1])
-    expect(sentPlacement(placeWrite("default", between), NO_WRITES)).toMatchObject({
+    const named = into({
+      _tag: "Between",
+      afterKey: "acme/api#7",
+      afterRepoId: testRepoId("api"),
+      beforeKey: "acme/api#1",
+      beforeRepoId: testRepoId("api"),
+    })
+    expect(sentPlacement(placeWrite("default", named), NO_WRITES)).toMatchObject({
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: 1,
-      place: { _tag: "Between", afterKey: "acme/api#7", beforeKey: "acme/api#1" },
+      place: named.target,
     })
   })
 

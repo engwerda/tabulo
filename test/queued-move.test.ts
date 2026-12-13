@@ -29,6 +29,7 @@ import type {
   BoardCard,
   MoveCardRequest,
   MoveCardResult,
+  MovePlace,
   Plan,
   SavedBoard,
 } from "../src/shared/api.ts"
@@ -109,7 +110,7 @@ const session = async (
   const idOf = (name: string) => repos.find((each) => each.name === name)?.id
   /** Gives the issues `keys` plans in this order, one directly after another. */
   const order = async (keys: ReadonlyArray<string>) => {
-    let afterKey: string | null = null
+    let after: { readonly afterKey: string; readonly afterRepoId: number | undefined } | null = null
     for (const key of keys) {
       const [name = "", number = ""] = key.replace("acme/", "").split("#")
       await ok("/api/plan/place", {
@@ -121,11 +122,11 @@ const session = async (
         from: [{ sprint: null, listChanges: 0 }],
         toSprint: null,
         place:
-          afterKey === null
+          after === null
             ? { _tag: "End", end: "bottom" }
-            : { _tag: "Between", afterKey, beforeKey: null },
+            : { _tag: "Between", ...after, beforeKey: null },
       })
-      afterKey = key
+      after = { afterKey: key, afterRepoId: idOf(name) }
     }
   }
   /**
@@ -205,7 +206,13 @@ describe("a move on its way on another board", () => {
       number: 54,
       fromColumn: "todo",
       toColumn: "todo",
-      place: { _tag: "Between", afterKey: "acme/api#70", beforeKey: "acme/web#57" },
+      place: {
+        _tag: "Between",
+        afterKey: "acme/api#70",
+        afterRepoId: API,
+        beforeKey: "acme/web#57",
+        beforeRepoId: WEB,
+      },
     })
     const web = await boardOver("Web", ["web"])
     await client.readBoard("default")
@@ -1146,7 +1153,7 @@ describe("a write sent after two reads disagree", () => {
       repoId: API,
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
-      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#66" },
+      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#66", beforeRepoId: API },
     })
     await read(older === "board" ? "plan" : "board")
     expect(column(client.views().boards.get("default"))).toEqual(["api#70", "api#66", "api#72"])
@@ -1422,8 +1429,7 @@ describe("the ranks a projection gives", () => {
       return was?.rank == null ? [] : [was.rank]
     })
     expect(undos).toHaveLength(2)
-    const rankOf = (place: MoveCardRequest["place"] | undefined) =>
-      place?._tag === "Rank" ? place.rank : null
+    const rankOf = (place: MovePlace | undefined) => (place?._tag === "Rank" ? place.rank : null)
     const sentRanks = [
       ...writes.map((write) => (write?._tag === "Move" ? rankOf(write.cardMove.target) : null)),
       ...client.sent.map(({ body }) => rankOf((body as Partial<MoveCardRequest>).place)),
@@ -2283,7 +2289,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
       repoId: WEB,
       from: [{ sprint: null, listChanges: 0 }],
       toSprint: null,
-      place: { _tag: "Between", afterKey: null, beforeKey: "acme/web#59" },
+      place: { _tag: "Between", afterKey: null, beforeKey: "acme/web#59", beforeRepoId: WEB },
     })
     client.saveSettings(narrow, { repos: ["mobile", "web"] })
     client.create(narrow, { repo: "mobile", title: "First on the wider board", column: "todo" })
@@ -2318,7 +2324,12 @@ describe("a write made on a board whose listing leaves out what its newest setti
         place:
           beforeKey === null
             ? { _tag: "End", end: "bottom" }
-            : { _tag: "Between", afterKey: null, beforeKey },
+            : {
+                _tag: "Between",
+                afterKey: null,
+                beforeKey,
+                beforeRepoId: idOf(/^acme\/(.+)#/.exec(beforeKey)?.[1] ?? ""),
+              },
       })
     await rankInDone("mobile", 51, null)
     await rankInDone("web", 54, "acme/mobile#51")
@@ -2416,7 +2427,12 @@ describe("a write made on a board whose listing leaves out what its newest setti
         place:
           beforeKey === null
             ? { _tag: "End", end: "bottom" }
-            : { _tag: "Between", afterKey: null, beforeKey },
+            : {
+                _tag: "Between",
+                afterKey: null,
+                beforeKey,
+                beforeRepoId: idOf(/^acme\/(.+)#/.exec(beforeKey)?.[1] ?? ""),
+              },
       })
     await rankInDone("mobile", 51, null)
     await rankInDone("web", 54, "acme/mobile#51")
