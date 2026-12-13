@@ -1118,7 +1118,11 @@ issues there at once. One that puts a repository on the board lists at once thos
 another board's read lists, and the others once the plan reads itself again. The plan counted that
 repository's issues without naming them, so until that read a sprint it counted any issues of shows
 no count of those it leaves out, and its deletion's confirmation says its issues go back to the
-backlog without a number. A sprint write goes in turn with the organization's other writes. When the
+backlog without a number. A plan names its board's repositories by name only, so the same holds once
+another repository may have taken a name the board reads: a newer read lists under that name an
+issue with a plan that the plan's read did not list, of another repository than the plan's read
+lists under the name, or of any when it lists none there, or an answer puts issues of two
+repositories under one name on the plan. A sprint write goes in turn with the organization's other writes. When the
 server refuses one, as after someone deleted or changed the sprint, or started another sprint of the
 board, or changed the sprint a close's issues were to roll over to, a notice says what happened and
 the plan shows the sprint as it is now; the page never sends the write again. No sprint write's

@@ -254,7 +254,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     drops every other key of it from each board and plan before `withCards` places it,
     counting it in a plan's sprint that no longer lists it by its own newest plan, also when it is
     under no key (`renamedIn`, `newestPlans`, `withUnlistedOff`, `withLeftCounted`), and each
-    issue a stored answer took off a plan (`CachedPlan.takenOff`) the same way. The server
+    issue a stored answer took off a plan (`CachedPlan.takenOff`) the same way. A plan read names
+    its board's repositories by name only, so `nameReplaced` takes a name it reads as one the board
+    reads anew, dropping the nonzero counts as a save that adds a repository does, once the view
+    lists under it a planned issue the read lists under no name, of a repository id the read lists
+    none of under the name (`repoIdsByName` of its items and `takenOff`), or the read holds two ids
+    under one name. The server
     answers every card with its `repoId`; only a new issue on its way, which the client shows before
     the answer, has none (`NewIssueCard`, `ShownCard`, `isAnswered` in `board-view.ts`).
   - Writes, in the order made: `withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`,
