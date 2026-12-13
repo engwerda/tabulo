@@ -326,11 +326,24 @@ the board.
     longer lists that gave the issue its first plan. If the issue already had a plan, a write to an
     end counts as its place only when the page showed another planned issue at that end, since the
     server otherwise keeps the issue's rank, as long as it finds no other issue at that end either.
-    The server finds that end among the list's other issues when the write comes, so where it puts
-    the issue depends on the writes made before it:
+    The server finds that end among the list's other planned issues when the write comes, so where it
+    puts the issue depends on the writes made before it:
     when the latest of the issue's two writes above, or of a later placement of it that kept its
     rank, went to an end, as a move or placement to an end or a new issue does, the drop also rests
-    on each of the member's writes on their way then that they made before that one, but the issue's
+    on each of the member's writes on their way then that they made before that one whose issue may
+    be in that list when it comes: one the page showed, just before or just after the write, in that
+    column, or in that sprint or the backlog of the plan, of the board the write to an end was made
+    on, as an issue of a repository the board's settings read, planned or New, whether or not a read
+    of the board lists it. Ranks are shared by every list, so a placement or an estimate of an issue
+    in that column counts as well, and an estimate that gives a New issue its first plan puts it among
+    the planned issues of its column and of the backlog. So does every earlier write of an issue one
+    of those writes is of, since had that one failed, the issue would be elsewhere, and a later write
+    of it that kept its rank keeps the rank the earlier one gave. A write the page could not show, or
+    of an issue it showed nowhere, as one that ended while a drag held the view, may be in any list,
+    and so may every write while a save of a board's settings or a deletion or close of a sprint that
+    the member made before that end is on its way, since those put issues in a list or take them out
+    with no write of theirs, or when the page does not show the board of that end. Of those, it rests
+    on none of the issue's
     own, whatever name its repository had for each, and an estimate or epic that moves no issue: one
     that clears it, or one of an issue that has a plan as the writes before it leave it, however the
     page showed the issue when the member made it, since one made for an issue an earlier write
@@ -345,8 +358,10 @@ the board.
     Of the member's writes that ended, which the page keeps while a drag holds its view,
     an estimate or epic moves no issue when it clears it or the server answered its issue with a plan this session,
     since the page cannot tell what the writes before it left. Each
-    write to an end among those had its end found the same way, so the drop also rests on the writes
-    made before it that may have decided that end, which may be the issue's own. A write on its way
+    write to an end among those had its end found the same way, in its own list, so the drop also
+    rests on the writes made before it that may have decided that end, which may be the issue's own.
+    A write of another issue that the page showed in none of those lists, as a reorder within
+    another column, decides none of them, so its failure leaves the drop to go. A write on its way
     that will not be sent, since a write it rests on already was not saved, as a move after a move of
     its card that failed, decides no end, since the server never gets it. This holds for each issue
     the drop names. When the server does not save one of those, or saves such a move without

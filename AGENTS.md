@@ -182,10 +182,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   board, or plan. `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`): a
   drop rests on its neighbours' writes (`rests`), and, for each neighbour whose last one went to an
   end of a list, a placement that kept its rank (`kept`) among them, on the writes before it that
-  may have decided that end, and before each of those to an end in turn (`atEnd`, `atEndOf`,
-  `decidedEnd`), but the issue's own, by its identity where both writes have one (`sameWritten`,
-  `writtenIssue`: a move's as the newest read lists its key, else `MoveWrite.repoId`; a new issue
-  on its way by its key), which each keeps
+  may have decided that end (`atEnd`, `atEndOf`, `decidedEnd`): each whose issue the projection
+  showed in that list just before or after it (`OrgViews.listedIn`, `listOn`, `endList`), each
+  earlier write of the issue of one of those, and, for each of those to an end, the writes that may
+  have decided its own list's end in turn; every write when a settings save or sprint deletion or
+  close made before that end is on its way, or the projection could not show the write or its
+  issue. It rests on none of the issue's own, by its identity where both writes have one
+  (`sameWritten`, `writtenIssue`: a move's as the newest read lists its key, else
+  `MoveWrite.repoId`; a new issue on its way by its key), which each keeps
   (`AtEnd`'s `own`) so the notice names another issue's write before the issue's own and tells them
   apart (`NeighbourNotSaved.own`, `notSavedBeside`: another issue of the same name as "another
   issue previously named" it, or "another new issue" of that title), and a write that moves no
@@ -238,9 +242,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     per run, `known`), `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`), `placedBy` (`placedAt`: by
     the key the write shows the issue under, its column and `kept` when a placement keeps the rank,
-    and its rank as `rankedBy` has it), and `movesNone`: the writes it leaves out as not sent
+    and its rank as `rankedBy` has it), `movesNone`: the writes it leaves out as not sent
     (`refusal`), and the estimates and epic choices of an issue with a plan as the writes before
-    them leave it, or that clear their field (`fieldMovesNone`).
+    them leave it, or that clear their field (`fieldMovesNone`), and `listedIn`: the lists each
+    write that shows had its issue in, just before and after it, on each board whose settings read
+    its repository (`listedOn`, of the issue `writtenCard` finds under the write's key or by its
+    identity).
   - `Projecting.rankedBy` alone says whether an issue has a plan so far and which write gave it the
     rank it has, by its identity (`rankRef`; a new issue on its way by its key), whatever name a
     page shows it under or whether one does: a read or the server's answer this session

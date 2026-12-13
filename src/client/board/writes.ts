@@ -140,6 +140,12 @@ export type Ahead = {
    * the server answered with a plan (`fieldMovesNone`). Any other that ended may have moved one.
    */
   readonly movesNone: ReadonlySet<OrgWrite>
+  /**
+   * The lists each write among `writes` on its way had its issue in just before or just after it,
+   * as the projection showed it (`OrgViews.listedIn`); none for one it could not show, or that
+   * ended, which may have had its issue in any list.
+   */
+  readonly listedIn: ReadonlyMap<OrgWrite, ReadonlySet<string>>
   readonly read: ReadonlyMap<string, SeenCard>
   /** Each board's settings as the pages show them, by board id. */
   readonly settings: ReadonlyMap<string, SeenSettings>
@@ -160,6 +166,7 @@ export const NOTHING_AHEAD: Ahead = {
   unconfirmed: 0,
   placedBy: new Map(),
   movesNone: new Set(),
+  listedIn: new Map(),
   read: new Map(),
   settings: new Map(),
   changing: [],
@@ -221,6 +228,29 @@ const toEnd = (write: OrgWrite) =>
   (write._tag === "Place" && write.placement.target._tag === "End")
 
 /**
+ * A list of `board` that the server finds an end of (`endList`): one of its columns, or a sprint
+ * or the backlog of its plan, where an issue without a plan counts as the backlog's.
+ */
+export const listOn = (
+  board: string,
+  list: { readonly column: string } | { readonly sprint: number | null },
+) => JSON.stringify([board, list])
+
+/**
+ * The list whose end `write`, a write to an end (`toEnd`), goes to, by `listOn`: a move's or new
+ * issue's column of its board, or a placement's sprint or backlog of its board's plan. Undefined
+ * for a write that names no board, or one on a board the pages do not show (`shown`).
+ */
+const endList = (write: OrgWrite, shown: ReadonlyMap<string, unknown>) => {
+  if (isFieldWrite(write) || !shown.has(write.board)) return undefined
+  return write._tag === "Place"
+    ? listOn(write.board, { sprint: write.placement.toSprint })
+    : listOn(write.board, {
+        column: write._tag === "Move" ? write.cardMove.toColumn : write.column,
+      })
+}
+
+/**
  * The issue `write` writes by its identity, where it has one: a placement's, estimate's, or epic
  * choice's, which name it so, and a move's, which names its card by name, so the server moves the
  * issue of that name when the move comes: the issue `read`, the newest read of each issue by key
@@ -254,31 +284,52 @@ const sameWritten = (a: OrgWrite, b: OrgWrite, read: ReadonlyMap<string, SeenCar
 
 /**
  * The writes among `before`, made before `end`, a write to an end of a list, that may have decided
- * where that end was, in the order made. The server finds the end among the other issues of the
- * list when the write comes, so the issue's own writes decide none of it (`sameWritten`), and
- * neither does a write that moves no issue (`movesNone`): one that will not be sent, since a write
- * it rests on already ended without being saved, and an estimate or epic choice that moves none as
- * the writes before it leave it, however the page showed its issue when the member made it: one
- * made for an issue an earlier write gave a plan gives it its first once that one failed. Any other
- * write may have.
+ * where that end was, in the order made. The server finds the end among the other planned issues of
+ * the list when the write comes, by their ranks, which every list shares, so a write may have
+ * decided it only when its issue may be in that list then: the projection had its issue there just
+ * before or just after it (`Ahead.listedIn`), or could not tell, as for a write it could not show.
+ * The issue's own writes decide none of it (`sameWritten`), and neither does a write that moves no
+ * issue (`movesNone`): one that will not be sent, since a write it rests on already ended without
+ * being saved, and an estimate or epic choice that moves none as the writes before it leave it,
+ * however the page showed its issue when the member made it: one made for an issue an earlier write
+ * gave a plan gives it its first once that one failed.
+ * Every earlier write of an issue whose write may have decided it may have too: its issue may have
+ * been elsewhere had that one failed, and a later write that kept its rank keeps the rank it gave.
  * A write to an end among those had its own end found the same way, by the writes before it, the
- * issue's of `end` among them, as one that put that issue at the end the other went to.
+ * issue's of `end` among them, as one that put that issue at the end the other went to. A save of a
+ * board's settings or a deletion or close of a sprint on its way before `end` puts issues in lists
+ * or takes them out with no write of theirs, so then any write may have decided it, as may one
+ * whose list is on a board the pages do not show.
  */
 const decidedEnd = (
   before: ReadonlyArray<OrgWrite>,
   end: OrgWrite,
-  { movesNone, read }: Pick<Ahead, "movesNone" | "read">,
+  { movesNone, listedIn, read, settings, changing }: Ahead,
 ): AtEnd["after"] => {
-  // `end` and the writes to an end found to decide it so far: a write may have decided the end of
-  // every one of their issues but its own.
-  const ends = [end]
-  const decided = before.toReversed().flatMap((earlier) => {
-    if (movesNone.has(earlier)) return []
-    if (ends.every((each) => sameWritten(each, earlier, read))) return []
-    if (toEnd(earlier)) ends.push(earlier)
-    return [{ write: earlier, own: sameWritten(end, earlier, read) }]
+  const listsChange = changing.some(
+    (change) =>
+      change.after <= before.length && (change._tag === "Settings" || endsSprint(change.write)),
+  )
+  const endOf = (write: OrgWrite) => ({
+    write,
+    list: listsChange ? undefined : endList(write, settings),
   })
-  return decided.toReversed()
+  // `end` and the writes to an end found to decide it so far, each with its list: a write may have
+  // decided the end of every one of their issues but its own.
+  const ends = [endOf(end)]
+  const inList = (write: OrgWrite, list: string | undefined) =>
+    list === undefined || (listedIn.get(write)?.has(list) ?? true)
+  const decided: Array<OrgWrite> = []
+  for (const earlier of before.toReversed()) {
+    if (movesNone.has(earlier)) continue
+    const decides =
+      ends.some((each) => !sameWritten(each.write, earlier, read) && inList(earlier, each.list)) ||
+      decided.some((later) => sameWritten(later, earlier, read))
+    if (!decides) continue
+    decided.push(earlier)
+    if (toEnd(earlier)) ends.push(endOf(earlier))
+  }
+  return decided.toReversed().map((write) => ({ write, own: sameWritten(end, write, read) }))
 }
 
 /**

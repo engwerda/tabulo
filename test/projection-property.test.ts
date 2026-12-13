@@ -393,6 +393,19 @@ const savedOrder = async (client: OrgClient, view: ViewId, key: string) => {
         .map((card) => card.key)
 }
 
+/**
+ * The list a write puts its issue in or ranks it in: a move's or new issue's column of its board,
+ * or a placement's sprint or backlog; none for an estimate or epic choice, which names no board.
+ */
+const targetList = (write: OrgWrite): ReadonlyArray<string> =>
+  write._tag === "Move"
+    ? [`${write.board} column ${write.cardMove.toColumn}`]
+    : write._tag === "Create"
+      ? [`${write.board} column ${write.column}`]
+      : write._tag === "Place"
+        ? [`${write.board} plan ${write.placement.toSprint}`]
+        : []
+
 /** The end of its list a write goes to: a new issue's top, or an end it names. */
 const endOf = (write: OrgWrite): "top" | "bottom" | undefined => {
   if (write._tag === "Create") return "top"
@@ -803,6 +816,7 @@ type EventKind =
   | "epic saved"
   | "epic refused"
   | "epic gone"
+  | "end after two lists"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -1561,9 +1575,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * Whether `end`, a write to an end on its way when `write` was made, got a rank the page `write`
    * was made on could not know: the server ranks it beside the end of its own list as it has it, a
    * column of its board or the backlog of its plan, and a write made before it, still on its way
-   * then, ended without being saved or was saved without its place, so that end was another issue
-   * than the page showed, or was a write to an end that landed elsewhere, so that end had another
-   * rank. A write to an end where neither the page nor the server had another planned issue kept
+   * then, was a write to an end that landed elsewhere, so that end had another rank. A write of the
+   * member's that ended without being saved or was saved without its place may have made that end
+   * another issue than the page showed, which the client knows: a drop beside the issue rests on
+   * each that may have, so one the client sent never had such a write, but a Retry, which rests on
+   * none. A write to an end where neither the page nor the server had another planned issue kept
    * its issue's rank, so where the page showed the issue rests on the writes before it, not on an
    * end.
    */
@@ -1577,10 +1593,12 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     // rank the writes before it gave it, which the checks of those writes cover.
     if (endsWhenMade.get(write)?.get(end) === null && endFound.get(end) === null) return false
     const ahead = aheadOf.get(write) ?? []
+    const restsOnNone = retryOf.has(write)
     return (aheadOf.get(end) ?? []).some(
       (earlier) =>
         ahead.includes(earlier) &&
-        (rejected.has(earlier) || unplaced.has(earlier) || endedElsewhere.has(earlier)),
+        (endedElsewhere.has(earlier) ||
+          (restsOnNone && (rejected.has(earlier) || unplaced.has(earlier)))),
     )
   }
 
@@ -1722,6 +1740,14 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     madeAt.set(write, event)
     forgottenWhenMade.set(write, new Set(forgottenNow()))
     endsWhenMade.set(write, endsRanked(ahead))
+    // A drop beside the issue of a write to an end, made after writes on their way to two lists.
+    const named = besideOf(write)
+    const acrossLists = ahead.some((end) => {
+      if (endOf(end) === undefined || !named.includes(writtenKey(end))) return false
+      const before = (aheadOf.get(end) ?? []).filter((each) => ahead.includes(each))
+      return new Set(before.flatMap(targetList)).size >= 2
+    })
+    if (acrossLists) count("end after two lists")
   }
 
   /**
@@ -2225,12 +2251,14 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             plans: new Map([[write.board, await client.fetchPlan(write.board)]]),
             placedBy: new Map(),
             movesNone: new Set<OrgWrite>(),
+            listedIn: new Map(),
           }
         : {
             boards: new Map([[write.board, await client.fetchBoard(write.board)]]),
             plans: new Map<string, Plan>(),
             placedBy: new Map(),
             movesNone: new Set<OrgWrite>(),
+            listedIn: new Map(),
           }
     return {
       shown: endNeighbour(shown, write, writtenKey(write), end),
@@ -4109,6 +4137,7 @@ describe("the projection of an organization's writes on their way", () => {
       "epic saved",
       "epic refused",
       "epic gone",
+      "end after two lists",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   }, 320_000)

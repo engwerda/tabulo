@@ -1037,6 +1037,7 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
         (write) => isFieldWrite(write) && fieldMovesNone(write, reads.known.has(identityOf(write))),
       ),
     ]),
+    listedIn: views.listedIn,
     read: newestCards(reads),
     settings: new Map(
       [...views.boards, ...views.plans].map(([id, view]) => [id, view.board] as const),
