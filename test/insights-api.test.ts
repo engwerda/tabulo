@@ -329,6 +329,30 @@ describe("GET /api/insights", () => {
     expect(listingPages).toHaveLength(800)
   })
 
+  it("gives the pages of a repository that failed its first read to the others", async () => {
+    // 700 runs at two a page take 350 pages: more than a third of the 800, less than half.
+    const manyRuns = Array.from({ length: 700 }, (_, index) =>
+      actionRun(
+        700 - index,
+        "success",
+        new Date(Date.UTC(2026, 10, 7, 8, 0) - index * 60_000).toISOString(),
+        1,
+      ),
+    )
+    const { call, cookie } = await setup({
+      orgs: [acme([boardRepo("api", { actionRuns: manyRuns })])],
+    })
+
+    const response = await call("/api/insights?org=acme&repos=gone,lost,api&days=30&tz=UTC", {
+      headers: { cookie },
+    })
+
+    const insights = (await response.json()) as Insights
+    expect(insights.failedRepos.map((failed) => failed.repo)).toEqual(["gone", "lost"])
+    expect(insights.incomplete).toEqual([])
+    expect(insights.ci?.runs).toBe(700)
+  })
+
   it("keeps one page budget when a late 401 refreshes the token", async () => {
     const manyRuns = Array.from({ length: 1000 }, (_, index) =>
       actionRun(

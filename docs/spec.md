@@ -1432,7 +1432,7 @@ Workers allow 1,000 subrequests per request, so the listing pages of one request
 budget of 800. The budget covers the whole request. When Forgejo rejects the token and Tabulo
 refreshes it and reads again, the second attempt reads only the pages the first left. A
 repository takes an equal share of the pages left when it starts and gives back what it does
-not use. A listing that runs out of pages is named in `incomplete`, and the page and the
+not use, a repository that fails its first read included. A listing that runs out of pages is named in `incomplete`, and the page and the
 copied summary say which numbers are too low.
 
 - **Backlog.** An issue is open at a time when it was created before it and not closed by it.

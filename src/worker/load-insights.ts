@@ -106,9 +106,11 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
       const ref = { owner: query.org, name }
       // The repository is read before its other reads and again after them: languages,
       // milestones, and runs do not name their repository, so one that answers another id the
-      // second time was renamed or replaced meanwhile, and those reads may be of either.
-      return Effect.flatMap(forgejo.insightRepo(token, ref), (repo) =>
-        share((budget) =>
+      // second time was renamed or replaced meanwhile, and those reads may be of either. The first
+      // read takes the repository's share too, so a repository that fails it still gives its
+      // pages back to the others.
+      return share((budget) =>
+        Effect.flatMap(forgejo.insightRepo(token, ref), (repo) =>
           Effect.all(
             {
               languages: forgejo.repoLanguages(token, ref),
@@ -123,11 +125,11 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
               runs: forgejo.actionRuns(token, ref, since, budget),
             },
             { concurrency: READS_PER_REPO },
-          ),
-        ).pipe(
-          Effect.flatMap((lists) =>
-            Effect.map(forgejo.insightRepo(token, ref), (again) =>
-              again.id === repo.id ? { ...lists, repo } : undefined,
+          ).pipe(
+            Effect.flatMap((lists) =>
+              Effect.map(forgejo.insightRepo(token, ref), (again) =>
+                again.id === repo.id ? { ...lists, repo } : undefined,
+              ),
             ),
           ),
         ),
