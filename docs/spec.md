@@ -552,9 +552,9 @@ The server makes every check before it writes anything:
    issue. Forgejo writes an issue by its repository's name, so a move reads the repository again
    right before each of its Forgejo writes and, when it writes nothing in Forgejo because the card
    stays in its column, before it stores the plan. It checks that each answer and read back of the
-   issue is of `repoId`: when another repository took the name during the move, it answers
-   `issue_replaced` before its first write, and 502 `move_partly_applied` once Forgejo applied a
-   write. Only the moment between such a read and the write stays open. Each such read is one
+   issue is of `repoId`. When another repository took the name during the move, it answers
+   `issue_replaced` before its first write, and when the repository was renamed or transferred,
+   `off_board`; once Forgejo applied a write, either answers 502 `move_partly_applied`. Only the moment between such a read and the write stays open. Each such read is one
    Forgejo request a move makes beyond its reads of the board, the issue, and its neighbours. The
    server checks the repository's name and id before whether the issue is a pull request or the
    repository is archived, as a placement does.
@@ -638,17 +638,18 @@ server makes every check, and reads the column's top, before Forgejo creates the
 The card edits `POST /api/board/assignees`, `labels`, `milestone`, and `comment` take
 `{ org, repo, repoId, number }` and their own fields, where `repoId` is the Forgejo id of the
 repository the member saw the issue in. Each answers 400 to an invalid name, number, or field,
-409 with the code `issue_replaced` when the repository's read, or, except `comment`, the issue's
-answers another repository id than `repoId`, also when the issue read fails after the repository's
-answered another id, or when the repository, read again right before the write, does, and, except
-`comment`, 400 to a pull request, and 403
-if the repository is archived, before it writes. That read is one Forgejo request each edit makes
-beyond its reads of the repository and the issue. An edit also answers 409 `issue_replaced` when
-the issue Forgejo answers to its write, or reads back after it, is of another repository: another
-repository took the name in the moment between that read and the write, so the write may have
-changed that repository's issue, and no card is answered. A rename that keeps the repository's id changes
-nothing: Forgejo redirects the old name to the repository. A Forgejo refusal answers with its status. An edit that finds the issue already as
-asked writes nothing. Forgejo ignores some writes without an error when the user may not make
+409 with the code `issue_replaced` when the repository's read answers another repository id than
+`repoId`, and 403 if the repository is archived, before it writes. A comment reads the repository
+right before its write. The assignee, label, and milestone edits also read the issue, and answer
+409 `issue_replaced` when it is of another repository, also when the issue read fails after the
+repository's answered another id, and 400 to a pull request. Such an edit that finds the issue
+already as asked writes nothing. One that writes reads the repository once more right before its
+write, one Forgejo request beyond its reads of the repository and the issue, and answers 409
+`issue_replaced` when that read answers another id, or when the issue Forgejo answers to its
+write, or reads back after it, is of another repository: another repository took the name in the
+moment between that read and the write, so the write may have changed that repository's issue, and
+no card is answered. A rename that keeps the repository's id changes nothing: Forgejo redirects
+the old name to the repository. A Forgejo refusal answers with its status. Forgejo ignores some writes without an error when the user may not make
 them; when the issue is still not as asked after the write, Tabulo answers 403. Every edit but
 `comment` answers with the card as the board shows it, with its plan.
 

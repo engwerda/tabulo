@@ -2735,6 +2735,81 @@ describe("a write to an issue whose repository's name another repository took si
     expect(forgejo.issue("acme", "web", 9)?.state).toBe("closed")
   })
 
+  it("refuses a move within its column when its repository is renamed while the server reads the column", async () => {
+    let rename: (() => void) | undefined
+    let webReads = 0
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [acme([boardRepo("web", { issues: [boardIssue("web", 9)] })])],
+      // The move's own read of web comes first, then the read of the column for its end.
+      intercept: (method, path) => {
+        if (rename !== undefined && method === "GET" && path === "/api/v1/repos/acme/web") {
+          webReads += 1
+          if (webReads === 2) {
+            rename()
+            rename = undefined
+          }
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    rename = () => forgejo.renameRepo("acme", "web", "legacy")
+    const before = await planRows()
+
+    const response = await move({
+      repo: "web",
+      repoId: id,
+      number: 9,
+      fromColumn: "todo",
+      toColumn: "todo",
+      end: "top",
+    })
+
+    expect(rename).toBeUndefined()
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "off_board" })
+    expect(writes(forgejo)).toEqual([])
+    expect(await planRows()).toEqual(before)
+  })
+
+  it("stops a move between its Forgejo writes when its repository is renamed after the first", async () => {
+    let rename: (() => void) | undefined
+    let webReads = 0
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", {
+            issues: [boardIssue("web", 9, { state: "closed", labels: [review] })],
+          }),
+        ]),
+      ],
+      // The move reads web, again to list the column's top, before removing the label, and before
+      // reopening.
+      intercept: (method, path) => {
+        if (rename !== undefined && method === "GET" && path === "/api/v1/repos/acme/web") {
+          webReads += 1
+          if (webReads === 4) {
+            rename()
+            rename = undefined
+          }
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    rename = () => forgejo.renameRepo("acme", "web", "legacy")
+
+    const response = await move({ repo: "web", repoId: id, number: 9, toColumn: "todo" })
+
+    expect(rename).toBeUndefined()
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({ code: "move_partly_applied" })
+    expect(writes(forgejo).map(({ method, path }) => `${method} ${path}`)).toEqual([
+      `DELETE /api/v1/repos/acme/web/issues/9/labels/${encodeURIComponent(review.name)}`,
+    ])
+    expect(forgejo.issue("acme", "legacy", 9)?.state).toBe("closed")
+  })
+
   it("refuses to answer a label removal with the issue of the repository that took the name", async () => {
     let swap: (() => void) | undefined
     let issueReads = 0

@@ -231,41 +231,44 @@ type IssueWrite = (
   issue: ForgejoRepoIssue,
 ) => Effect.Effect<
   ForgejoRepoIssue,
-  ForgejoError | ForgejoMovePartlyApplied | IssueReplaced,
+  ForgejoError | ForgejoMovePartlyApplied | IssueReplaced | OffBoard,
   ForgejoClient
 >
 
 /** Why a step of a move failed, for the notice of a move left half done. */
-const describeStepError = (error: ForgejoError | IssueReplaced) =>
+const describeStepError = (error: ForgejoError | IssueReplaced | OffBoard) =>
   error._tag === "IssueReplaced"
     ? "another repository took its repository's name meanwhile"
-    : describeForgejoError(error)
+    : error._tag === "OffBoard"
+      ? "its repository was renamed meanwhile"
+      : describeForgejoError(error)
 
 /**
  * A step that runs after a write Forgejo already applied: its failure leaves the move half done.
  */
-const afterApplied = <A, R>(step: Effect.Effect<A, ForgejoError | IssueReplaced, R>) =>
+const afterApplied = <A, R>(step: Effect.Effect<A, ForgejoError | IssueReplaced | OffBoard, R>) =>
   step.pipe(
     Effect.mapError((error) => new ForgejoMovePartlyApplied({ reason: describeStepError(error) })),
   )
 
 /**
- * Fails with IssueReplaced unless `repo` still names the repository the member acted on,
- * `moved.repoId`. Forgejo writes an issue by its repository's name, so a move reads its repository
- * right before each write, its plan's included: another repository may have taken the name during
- * the reads before, or between two writes. Only the moment between this read and the write stays
- * open, since Forgejo writes by no id.
+ * Fails unless `repo` still names the repository the member acted on, `moved.repoId`, under that
+ * name: with OffBoard when it was renamed or transferred, as the move's first read answers, and
+ * with IssueReplaced when another repository took the name. Forgejo writes an issue by its
+ * repository's name, so a move reads its repository right before each write, its plan's included:
+ * the name may have changed during the reads before, or between two writes. Only the moment
+ * between this read and the write stays open, since Forgejo writes by no id.
  */
 const stillNamed = (
   token: AccessToken,
   repo: RepoRef,
   moved: { readonly repoId: number; readonly key: string },
 ) =>
-  ForgejoClient.use((forgejo) => forgejo.repo(token, repo)).pipe(
-    Effect.flatMap((now) =>
-      now.id === moved.repoId ? Effect.void : Effect.fail(new IssueReplaced({ issue: moved.key })),
-    ),
-  )
+  Effect.gen(function* () {
+    const now = yield* ForgejoClient.use((forgejo) => forgejo.repo(token, repo))
+    if (!answersAs(now.full_name, repo)) return yield* new OffBoard({ repo: repo.name })
+    if (now.id !== moved.repoId) return yield* new IssueReplaced({ issue: moved.key })
+  })
 
 /**
  * The Forgejo writes that put the issue in `target`. Labels are added or removed one at a time,
