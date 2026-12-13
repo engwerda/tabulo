@@ -358,12 +358,22 @@ export const settleOverlappingReads = (queryClient: QueryClient) => {
         if (writingBoards(queryClient, org)) break
         const query = cache.find({ queryKey, exact: true })
         if (query?.options.queryFn === undefined) continue
-        await queryClient.refetchQueries({ queryKey, exact: true, type: "all" })
+        // A read on its way, as the one a write's end starts, serves.
+        await queryClient.refetchQueries(
+          { queryKey, exact: true, type: "all" },
+          { cancelRefetch: false },
+        )
       }
     } finally {
       settling.delete(org)
     }
-    await settle(org)
+    if (!writingBoards(queryClient, org)) return settle(org)
+    // A write that started meanwhile stopped the reads on their way; its end settles again each
+    // view whose read did not land.
+    for (const [hash, { queryKey, sentAt }] of views) {
+      const data = cache.find({ queryKey, exact: true })?.state.data
+      if (isAnswer(data) && readTimesOf(data)?.sentAt === sentAt) settled.delete(hash)
+    }
   }
   const reads = queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return

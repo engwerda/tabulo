@@ -3026,7 +3026,39 @@ describe("two reads of one view on their way together", () => {
     await client.step()
 
     expect(client.reading()).toEqual([plan])
+    // Another estimate stops that read; its end reads the view again.
+    client.estimate("default", "acme/api#1", 5)
+    expect(client.reading()).toEqual([])
+    await client.step()
+
+    expect(client.reading()).toEqual([plan])
     await client.land(plan)
     expect(titleOf(client, 1)).toBe("Renamed")
+  })
+
+  it("reads a view a page shows once when the write on its way ends", async () => {
+    const { forgejo, cookies } = await session()
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    let planReads = 0
+    const client = orgClient((path, init) => {
+      if (path.startsWith("/api/plan?")) planReads += 1
+      return worker(path, init)
+    }, cookies.ada)
+    await client.open(plan)
+    await client.land(plan)
+    client.estimate("default", "acme/api#1", 3)
+    await client.refresh(plan)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    await client.readPlan("default")
+    await client.land(plan)
+    const before = planReads
+
+    await client.step()
+
+    expect(client.reading()).toEqual([plan])
+    expect(planReads).toBe(before + 1)
+    await client.landAll()
+    expect(titleOf(client, 1)).toBe("Renamed")
+    client.close(plan)
   })
 })
