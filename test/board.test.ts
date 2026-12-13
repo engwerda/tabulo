@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { Board, type CardPlan, type Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { createFakeForgejo } from "./fake-forgejo.ts"
+import { createFakeForgejo, type FakeForgejoFixtures, type FakeRepo } from "./fake-forgejo.ts"
 import {
   acme,
   ada,
@@ -22,7 +22,7 @@ import {
   retired,
   review,
 } from "./fixtures.ts"
-import { defaultBoardRepos, signIn, tabulo } from "./harness.ts"
+import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
 
 type Card = {
   key: string
@@ -227,6 +227,421 @@ describe("GET /api/board", () => {
       "acme/api#6",
       "acme/web#9",
     ])
+  })
+
+  describe("when an issue changes state between two pages of a listing", () => {
+    const listingRead = (
+      method: string,
+      path: string,
+      query: URLSearchParams,
+      state: string,
+      page: number,
+    ) =>
+      method === "GET" &&
+      path === "/api/v1/repos/acme/api/issues" &&
+      query.get("state") === state &&
+      query.get("page") === String(page)
+
+    /**
+     * `count` issues of `api`, of which `closed` are closed, and the repositories `others`, on
+     * pages of `pageSize`. Each read of page `changeAt` of api's `state` listing first runs the
+     * next of `changes`.
+     */
+    const shiftingBoard = async ({
+      closed = [],
+      state = "open",
+      count = 5,
+      pageSize = 2,
+      changeAt = 2,
+      omitTotalCount = false,
+      others = [],
+      intercept = () => undefined,
+    }: {
+      readonly closed?: ReadonlyArray<number>
+      readonly state?: "open" | "closed"
+      readonly count?: number
+      readonly pageSize?: number
+      readonly changeAt?: number
+      readonly omitTotalCount?: boolean
+      readonly others?: ReadonlyArray<FakeRepo>
+      readonly intercept?: FakeForgejoFixtures["intercept"]
+    }) => {
+      const issues = Array.from({ length: count }, (_, index) => index + 1).map((number) =>
+        boardIssue(
+          "api",
+          number,
+          closed.includes(number)
+            ? {
+                state: "closed",
+                closed_at: "2026-11-06T09:00:00Z",
+                updated_at: "2026-11-06T09:00:00Z",
+              }
+            : {},
+        ),
+      )
+      const changes: Array<() => void> = []
+      const forgejo = createFakeForgejo({
+        orgs: [acme([boardRepo("api", { issues }), ...others])],
+        maxPageSize: pageSize,
+        omitTotalCount,
+        intercept: (method, path, query) => {
+          if (listingRead(method, path, query, state, changeAt)) changes.shift()?.()
+          return intercept(method, path, query)
+        },
+      })
+      const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+      const cookie = await signIn(call, forgejo)
+      const read = async (board?: string) => {
+        const query = board === undefined ? "" : `&board=${board}`
+        const response = await call(`/api/board?org=acme${query}`, { headers: { cookie } })
+        expect(response.status).toBe(200)
+        return (await response.json()) as BoardBody
+      }
+      const save = async (repos: ReadonlyArray<string>) => {
+        const response = await postJson(call, cookie, "/api/boards", {
+          org: "acme",
+          name: "Saved",
+          repos,
+        })
+        expect(response.status).toBe(200)
+        return ((await response.json()) as { board: { id: string } }).board.id
+      }
+      return { forgejo, changes, read, save }
+    }
+
+    const setState =
+      (issue: { state: string; closed_at: string | null; updated_at: string }) =>
+      (state: "open" | "closed") => {
+        issue.state = state
+        issue.closed_at = state === "closed" ? "2026-11-07T09:00:00Z" : null
+        issue.updated_at = "2026-11-07T09:00:00Z"
+      }
+
+    it("lists each issue that stays open when an earlier one closes", async () => {
+      const { forgejo, changes, read } = await shiftingBoard({})
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("closed"))
+
+      const board = await read()
+
+      expect(board.failedRepos).toEqual([])
+      expect(board.cards.map((card) => [card.key, card.column])).toEqual(
+        expect.arrayContaining([
+          ["acme/api#2", "todo"],
+          ["acme/api#3", "todo"],
+          ["acme/api#4", "todo"],
+          ["acme/api#5", "todo"],
+        ]),
+      )
+      expect(board.cards.find((card) => card.key === "acme/api#1")?.column).toBe("done")
+      expect(board.cards).toHaveLength(5)
+    })
+
+    it.each([
+      { header: "with X-Total-Count", omitTotalCount: false },
+      // Only the issue that the second page repeats shows that the pages shifted.
+      { header: "without X-Total-Count", omitTotalCount: true },
+    ])("lists each issue once when an earlier one reopens, $header", async ({ omitTotalCount }) => {
+      const { forgejo, changes, read } = await shiftingBoard({ closed: [1], omitTotalCount })
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("open"))
+
+      const board = await read()
+
+      expect(board.failedRepos).toEqual([])
+      expect(board.cards.map((card) => card.key).sort()).toEqual([
+        "acme/api#1",
+        "acme/api#2",
+        "acme/api#3",
+        "acme/api#4",
+        "acme/api#5",
+      ])
+      expect(board.cards.every((card) => card.column === "todo")).toBe(true)
+    })
+
+    it("gives the second read of a listing its own 100 pages", async () => {
+      // One issue a page: the first read takes 50 pages before the change shows, and the second 51,
+      // more than 100 together.
+      const { forgejo, changes, read } = await shiftingBoard({
+        count: 52,
+        pageSize: 1,
+        changeAt: 50,
+      })
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("closed"))
+
+      const board = await read()
+
+      expect(board.failedRepos).toEqual([])
+      expect(board.cards.filter((card) => card.column === "todo")).toHaveLength(51)
+      expect(board.cards.find((card) => card.key === "acme/api#1")?.column).toBe("done")
+    })
+
+    it("stops reading a listing at the page that shows it changed", async () => {
+      // On Workers Free a request takes one of 50 subrequests, which the second read needs.
+      const { forgejo, changes, read } = await shiftingBoard({ count: 25, pageSize: 1 })
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("closed"))
+      const asked = forgejo.requests.length
+
+      const board = await read()
+
+      expect(board.cards.filter((card) => card.column === "todo")).toHaveLength(24)
+      const pages = forgejo.requests
+        .slice(asked)
+        .filter(
+          ({ path, query }) =>
+            path === "/api/v1/repos/acme/api/issues" && query.get("state") === "open",
+        )
+        .map(({ query }) => Number(query.get("page")))
+      expect(pages).toEqual([1, 2, ...Array.from({ length: 24 }, (_, index) => index + 1)])
+    })
+
+    it("stops reading the other listing too once one shows a change", async () => {
+      // Three open issues, 25 closed in the Done window, and #29, closed before it, which reopens:
+      // only the open listing changes, and the closed one's other pages would be read for nothing.
+      const { forgejo, changes, read } = await shiftingBoard({
+        count: 29,
+        closed: Array.from({ length: 25 }, (_, index) => index + 4),
+        pageSize: 1,
+      })
+      const old = forgejo.issue("acme", "api", 29)
+      if (old === undefined) throw new Error("no api#29")
+      old.state = "closed"
+      old.closed_at = "2025-01-06T09:00:00Z"
+      old.updated_at = "2025-01-06T09:00:00Z"
+      changes.push(() => setState(old)("open"))
+      const asked = forgejo.requests.length
+
+      const board = await read()
+
+      expect(board.failedRepos).toEqual([])
+      expect(board.cards.filter((card) => card.column === "todo")).toHaveLength(4)
+      expect(board.cards.filter((card) => card.column === "done")).toHaveLength(25)
+      const listings = forgejo.requests
+        .slice(asked)
+        .filter(({ path }) => path === "/api/v1/repos/acme/api/issues")
+      const reads = listings.flatMap(({ query }, index) =>
+        query.get("state") === "open" && query.get("page") === "1" ? [index] : [],
+      )
+      expect(reads).toHaveLength(2)
+      const firstClosedPages = listings
+        .slice(0, reads[1])
+        .filter(({ query }) => query.get("state") === "closed")
+      expect(firstClosedPages.length).toBeLessThanOrEqual(3)
+    })
+
+    it("lists each closed issue once when one reopens between the closed listing's pages", async () => {
+      const { forgejo, changes, read } = await shiftingBoard({
+        closed: [1, 2, 3, 4, 5],
+        state: "closed",
+      })
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("open"))
+
+      const board = await read()
+
+      expect(board.failedRepos).toEqual([])
+      expect(board.cards.map((card) => [card.key, card.column]).sort()).toEqual([
+        ["acme/api#1", "todo"],
+        ["acme/api#2", "done"],
+        ["acme/api#3", "done"],
+        ["acme/api#4", "done"],
+        ["acme/api#5", "done"],
+      ])
+    })
+
+    it("fails the repository when its issues change again while Tabulo reads them again", async () => {
+      const { forgejo, changes, read } = await shiftingBoard({})
+      const [first, second] = [1, 2].map((number) => forgejo.issue("acme", "api", number))
+      if (first === undefined || second === undefined) throw new Error("no api#1 or api#2")
+      changes.push(
+        () => setState(first)("closed"),
+        () => setState(second)("closed"),
+      )
+
+      const board = await read()
+
+      expect(board.failedRepos).toEqual([
+        expect.objectContaining({ repo: "api", message: expect.stringContaining("changed") }),
+      ])
+      expect(board.cards).toEqual([])
+    })
+
+    it("reads a repository whose issues changed again only after the board's others", async () => {
+      // The second read cannot then take the Forgejo requests another repository's read needs.
+      const web = boardRepo("web", {
+        issues: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((number) => boardIssue("web", number)),
+      })
+      const { forgejo, changes, read } = await shiftingBoard({ others: [web] })
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("closed"))
+      const asked = forgejo.requests.length
+
+      const board = await read()
+
+      expect(board.failedRepos).toEqual([])
+      expect(board.cards.filter((card) => card.key.startsWith("acme/web#"))).toHaveLength(9)
+      const requests = forgejo.requests.slice(asked)
+      const openListings = requests.flatMap(({ path, query }, index) =>
+        path === "/api/v1/repos/acme/api/issues" &&
+        query.get("state") === "open" &&
+        query.get("page") === "1"
+          ? [index]
+          : [],
+      )
+      expect(openListings).toHaveLength(2)
+      expect(
+        requests.findLastIndex(({ path }) => path.startsWith("/api/v1/repos/acme/web")),
+      ).toBeLessThan(openListings[1] ?? -1)
+      // The second read takes the repository's own read from the first.
+      expect(requests.filter(({ path }) => path === "/api/v1/repos/acme/api")).toHaveLength(1)
+    })
+
+    it("reads the organization's repositories before a changed repository's second read", async () => {
+      // web's own read fails, so whether the user can read it takes the organization's listing,
+      // which the second read must not take the requests of.
+      const web = boardRepo("web", { issues: [boardIssue("web", 1)] })
+      const { forgejo, changes, read, save } = await shiftingBoard({
+        others: [web],
+        intercept: (method, path) =>
+          method === "GET" && path === "/api/v1/repos/acme/web"
+            ? new Response("{}", { status: 500 })
+            : undefined,
+      })
+      const board = await save(["api", "web"])
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("closed"))
+      const asked = forgejo.requests.length
+
+      const answer = await read(board)
+
+      expect(answer.failedRepos).toEqual([expect.objectContaining({ repo: "web" })])
+      expect(answer.cards.filter((card) => card.column === "todo")).toHaveLength(4)
+      const requests = forgejo.requests.slice(asked)
+      const orgListing = requests.findIndex(({ path }) => path === "/api/v1/orgs/acme/repos")
+      const secondRead = requests.findLastIndex(
+        ({ path, query }) =>
+          path === "/api/v1/repos/acme/api/issues" &&
+          query.get("state") === "open" &&
+          query.get("page") === "1",
+      )
+      expect(orgListing).toBeGreaterThan(-1)
+      expect(orgListing).toBeLessThan(secondRead)
+    })
+
+    it("fails only the changed repository when its second read fails", async () => {
+      // Every request from api's second read on fails, as on Workers once the subrequests run out.
+      // A saved board reads the organization's repositories only when a repository's own read
+      // fails, and the second read must not make that read, whose failure fails the board.
+      const web = boardRepo("web", { issues: [boardIssue("web", 1)] })
+      let reading = false
+      const apiReads = { repo: 0, openFirstPage: 0 }
+      const { forgejo, changes, read, save } = await shiftingBoard({
+        others: [web],
+        intercept: (method, path, query) => {
+          if (!reading || method !== "GET") return undefined
+          if (path === "/api/v1/repos/acme/api") apiReads.repo += 1
+          if (
+            path === "/api/v1/repos/acme/api/issues" &&
+            query.get("state") === "open" &&
+            query.get("page") === "1"
+          ) {
+            apiReads.openFirstPage += 1
+          }
+          return apiReads.repo > 1 || apiReads.openFirstPage > 1
+            ? new Response("{}", { status: 500 })
+            : undefined
+        },
+      })
+      const board = await save(["api", "web"])
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("closed"))
+      const asked = forgejo.requests.length
+      reading = true
+
+      const answer = await read(board)
+
+      expect(answer.failedRepos).toEqual([expect.objectContaining({ repo: "api" })])
+      expect(answer.cards.map((card) => card.key)).toEqual(["acme/web#1"])
+      expect(apiReads.openFirstPage).toBe(2)
+      expect(forgejo.requests.slice(asked).map(({ path }) => path)).not.toContain(
+        "/api/v1/orgs/acme/repos",
+      )
+    })
+
+    it("leaves out a repository renamed while its listing was read, and the name it took", async () => {
+      // big keeps the second of two reads at a time busy until api's read has ended, so web is
+      // read after the renames, which come between two pages of api's open listing.
+      const big = boardRepo("big", {
+        issues: Array.from({ length: 12 }, (_, index) => boardIssue("big", index + 1)),
+      })
+      const web = boardRepo("web", { issues: [boardIssue("web", 1)] })
+      const { forgejo, changes, read, save } = await shiftingBoard({ others: [big, web] })
+      const board = await save(["api", "big", "web"])
+      changes.push(() => {
+        forgejo.renameRepo("acme", "web", "legacy")
+        forgejo.renameRepo("acme", "api", "web")
+      })
+
+      const answer = await read(board)
+
+      expect(changes).toEqual([])
+      expect(answer.failedRepos).toEqual([])
+      expect(answer.cards.map((card) => card.key.split("#")[0])).toEqual(Array(12).fill("acme/big"))
+    })
+
+    it("leaves out a changed repository and another name that its own read answered once renamed", async () => {
+      // big keeps the second of two reads at a time busy until api's first read has ended, so web
+      // is read after the renames and api only again after that.
+      const big = boardRepo("big", {
+        issues: Array.from({ length: 12 }, (_, index) => boardIssue("big", index + 1)),
+      })
+      const web = boardRepo("web", { issues: [boardIssue("web", 1)] })
+      let renames = () => {}
+      const { forgejo, changes, read, save } = await shiftingBoard({
+        others: [big, web],
+        intercept: (method, path) => {
+          if (method === "GET" && path === "/api/v1/repos/acme/web") renames()
+          return undefined
+        },
+      })
+      const board = await save(["api", "big", "web"])
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => {
+        setState(first)("closed")
+        renames = () => {
+          renames = () => {}
+          forgejo.renameRepo("acme", "web", "legacy")
+          forgejo.renameRepo("acme", "api", "web")
+        }
+      })
+      const asked = forgejo.requests.length
+
+      const answer = await read(board)
+
+      expect(answer.failedRepos).toEqual([])
+      expect(answer.cards.map((card) => card.key.split("#")[0])).toEqual(Array(12).fill("acme/big"))
+      // Left out either way, api is not read again, which would take requests others may need.
+      const apiFirstPages = forgejo.requests
+        .slice(asked)
+        .filter(
+          ({ path, query }) =>
+            path === "/api/v1/repos/acme/api/issues" &&
+            query.get("state") === "open" &&
+            query.get("page") === "1",
+        )
+      expect(apiFirstPages).toHaveLength(1)
+    })
   })
 
   it("answers 503 rather than build columns from part of the labels", async () => {

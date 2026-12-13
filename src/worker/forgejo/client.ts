@@ -93,6 +93,18 @@ export const sharePages = (pool: PageBudget, readers: number) => {
 /** A listing, and whether Tabulo read it to its end. */
 export type Listing<A> = { readonly items: ReadonlyArray<A>; readonly complete: boolean }
 
+/**
+ * One read of a repository's issue listings, and whether a page of one showed that the issues
+ * changed while Tabulo read them: it counted a different total than another page, or repeated an
+ * issue. Forgejo pages by position, so an issue that closes or reopens moves the issues after it to
+ * another page, and one is then missed or read twice. Once a page shows that, no listing of the
+ * read reads another page, since the read must be made again whole.
+ */
+export type IssuesRead = { changed: boolean }
+
+/** An issue listing, and whether its read (`IssuesRead`) saw the issues change. */
+export type IssueListingRead = Listing<ForgejoRepoIssue> & { readonly changed: boolean }
+
 export type IssueSearch = "review_requested" | "assigned" | "mentioned" | "created"
 
 /** A repository by owner and name, both already validated as path segments. */
@@ -170,8 +182,9 @@ export class ForgejoClient extends Context.Service<
       token: AccessToken,
       repo: RepoRef,
       listing: IssueListing,
+      read: IssuesRead,
       budget?: PageBudget,
-    ) => Effect.Effect<Listing<ForgejoRepoIssue>, ForgejoError>
+    ) => Effect.Effect<IssueListingRead, ForgejoError>
     readonly issue: (
       token: AccessToken,
       repo: RepoRef,
@@ -494,15 +507,12 @@ export const makeForgejoClient = (
     budget: PageBudget,
     isLast?: (batch: ReadonlyArray<A>) => boolean,
     pageSize = PAGE_SIZE,
-    maxPages?: number,
   ) =>
     paginate(
       budget,
       (number) =>
         page(token, path, { ...query, limit: String(pageSize), page: String(number) }, item),
       isLast,
-      "total",
-      maxPages,
     )
 
   /** Every item of a paginated list up to MAX_PAGES pages, or its first `max`. */
@@ -649,19 +659,44 @@ export const makeForgejoClient = (
       api(token, repoPath(repo), {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
     repoById: (token, id) =>
       api(token, `/repositories/${id}`, {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
-    repoIssues: (token, repo, issues, budget = { remaining: MAX_PAGES }) =>
-      listing(
-        token,
-        `${repoPath(repo)}/issues`,
-        issues.state === "open"
-          ? { type: "issues", state: "open" }
-          : { type: "issues", state: "closed", since: issues.updatedSince },
-        ForgejoRepoIssue,
-        budget,
-        undefined,
-        PAGE_SIZE,
-        MAX_PAGES,
-      ),
+    repoIssues: (token, repo, issues, read, pool) =>
+      // Each run takes its own 100 pages when no pool is given, and counts its own totals.
+      Effect.suspend(() => {
+        const budget = pool ?? { remaining: MAX_PAGES }
+        const query =
+          issues.state === "open"
+            ? { type: "issues", state: "open" }
+            : { type: "issues", state: "closed", since: issues.updatedSince }
+        const totals = new Set<number>()
+        const numbers = new Set<number>()
+        return paginate(
+          budget,
+          (number) =>
+            page(
+              token,
+              `${repoPath(repo)}/issues`,
+              { ...query, limit: String(PAGE_SIZE), page: String(number) },
+              ForgejoRepoIssue,
+            ).pipe(
+              Effect.map((listed) => {
+                if (listed.total !== undefined) totals.add(listed.total)
+                for (const issue of listed.items) {
+                  if (numbers.has(issue.number)) read.changed = true
+                  numbers.add(issue.number)
+                }
+                if (totals.size > 1) read.changed = true
+                return listed
+              }),
+            ),
+          () => read.changed,
+          "total",
+          MAX_PAGES,
+        ).pipe(
+          Effect.map(
+            ({ items, complete }): IssueListingRead => ({ items, complete, changed: read.changed }),
+          ),
+        )
+      }),
     issue: (token, repo, number) =>
       api(token, `${repoPath(repo)}/issues/${number}`, {}, ForgejoRepoIssue).pipe(
         Effect.map(({ body }) => body),

@@ -74,6 +74,7 @@ describe("the fake Forgejo's repository ids", () => {
             token,
             { owner: "acme", name: "web" },
             { state: "open" },
+            { changed: false },
           ),
         }
       }),

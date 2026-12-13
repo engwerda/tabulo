@@ -117,7 +117,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `readBoardRepos` in `src/worker/board-read.ts` a board's per-repository reads, so every reader of
   a board treats renamed, unreadable, and failed repositories alike. A listing cut short by the page
   budget, its tie rereads included, fails its repository, since the client takes a read to list
-  every issue it would show (`goneIssues`).
+  every issue it would show (`goneIssues`). A listing whose pages changed while it was read
+  (`IssueListingRead.changed`) is read again with the other listing once, after the board's other
+  repositories, and fails its repository when they change again.
 - The writes that change the one order live in `src/worker/board-write.ts`. A move, new issue, or
   placement names the board it was made on, and sends an end of a list as an end. `openBoardToWrite`
   opens that board (404 `board_not_found`, 403 for a non-member) and `boardTakes` refuses a
