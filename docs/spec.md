@@ -151,7 +151,8 @@ keeps showing its issue when a refresh no longer lists it, until it closes.
 
 The preview reads the description, comments, and referencing pull requests through
 `GET /api/board/issue` and `GET /api/board/issue-pulls`, with `org` set to the repository's
-owner; both serve any repository the user can read. It shows the item's labels, author, and
+owner and `repoId` to the id of the repository of the row; both serve any repository the user can
+read. It shows the item's labels, author, and
 update time, and comments through `POST /api/board/comment`. It does not change assignees,
 labels, or the milestone. A pull request shows its description and conversation comments, but
 not the pull requests that reference it, and links to Forgejo for its files, review comments,
@@ -453,8 +454,8 @@ the board.
 | `POST /api/board/labels` | Adds or removes one label and answers with `{ card }`. |
 | `POST /api/board/milestone` | Sets or clears the milestone and answers with `{ card }`. |
 | `POST /api/board/comment` | Comments on the issue and answers with `{ comment }`. |
-| `GET /api/board/issue?org=&repo=&number=` | The card's description and latest 20 comments as HTML, `{ key, bodyHtml, comments, commentCount }`. |
-| `GET /api/board/issue-pulls?org=&repo=&number=` | The pull requests that reference the card's issue, `{ key, pullRequests, complete }`. |
+| `GET /api/board/issue?org=&repo=&repoId=&number=` | The card's description and latest 20 comments as HTML, `{ key, bodyHtml, comments, commentCount }`. |
+| `GET /api/board/issue-pulls?org=&repo=&repoId=&number=` | The pull requests that reference the card's issue, `{ key, pullRequests, complete }`. |
 | `GET /api/board/issue-options?org=&repo=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. |
 
 A board in an answer is `{ id, name, repos, unreadableRepos, columns, hidden, version }`.
@@ -668,6 +669,14 @@ them; when the issue is still not as asked after the write, Tabulo answers 403. 
   comment is posted, the answer carries the comment's text as escaped HTML instead, so that a
   token refresh does not post it twice. Anyone who can read the repository
   may comment unless Forgejo has locked the issue.
+
+`GET /api/board/issue` and `GET /api/board/issue-pulls` take `repoId`, the Forgejo id of the
+repository the member saw the issue in, and answer 400 without it. Forgejo reads an issue by its
+repository's name, so each reads the issue's id after the rest: `issue` reads the comments, then
+the issue, and `issue-pulls` reads the timeline, then the repository. Each answers 409 with the code
+`issue_replaced` when that read answers another repository id than `repoId`, since another
+repository took the name and the number names another issue. Only a name that moved away and back
+between the two reads goes unseen.
 
 `GET /api/board/issue` reads the issue's description and its comments and has Forgejo render
 them (`POST /api/v1/markdown` in `comment` mode, as Forgejo shows an issue), at most four at

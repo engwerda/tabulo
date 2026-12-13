@@ -131,7 +131,11 @@ export const ForgejoTimelineEvent = Schema.Struct({
 })
 
 /** The description of an issue, which only a card's detail reads. */
-export const ForgejoIssueBody = Schema.Struct({ body: Schema.String })
+export const ForgejoIssueBody = Schema.Struct({
+  body: Schema.String,
+  repository: Schema.Struct({ id: Schema.Number }),
+})
+export type ForgejoIssueBody = typeof ForgejoIssueBody.Type
 
 export const ForgejoComment = Schema.Struct({
   id: Schema.Number,

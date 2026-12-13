@@ -360,7 +360,7 @@ const pullRepo = (issue: PanelIssue, repo: string) => {
 const PullRequestList = ({ issue }: { issue: PanelIssue }) => {
   const pulls = useQuery({
     queryKey: issueQueryKey("issue-pulls", issue),
-    queryFn: () => fetchCardPullRequests(issue.owner, issue.repo, issue.number),
+    queryFn: () => fetchCardPullRequests(issue),
     staleTime: 30_000,
   })
   const data = pulls.data
@@ -492,7 +492,7 @@ export const IssuePanel = ({
   const toast = useToast()
   const detail = useQuery({
     queryKey: issueQueryKey("issue-detail", issue),
-    queryFn: () => fetchCardDetail(issue.owner, issue.repo, issue.number),
+    queryFn: () => fetchCardDetail(issue),
     staleTime: 30_000,
   })
   const heading = useRef<HTMLHeadingElement>(null)

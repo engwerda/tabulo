@@ -21,6 +21,7 @@ import {
   repoLabel,
   retired,
   review,
+  testRepoId,
 } from "./fixtures.ts"
 import { defaultBoardRepos, signIn, tabulo } from "./harness.ts"
 
@@ -2034,9 +2035,12 @@ describe("POST /api/board/comment", () => {
     expect(markdownRenders(forgejo)).toEqual([
       { Mode: "comment", Context: "https://forgejo.example/acme/api", Text: "Looks <fine>\nto me" },
     ])
-    const detail = await call("/api/board/issue?org=acme&repo=api&number=1", {
-      headers: { cookie },
-    })
+    const detail = await call(
+      `/api/board/issue?org=acme&repo=api&repoId=${forgejo.repoId("acme", "api")}&number=1`,
+      {
+        headers: { cookie },
+      },
+    )
     expect(await detail.json()).toMatchObject({ comments: [comment], commentCount: 1 })
     expect(forgejo.issue("acme", "api", 1)?.comments).toBe(1)
   })
@@ -2227,12 +2231,18 @@ describe("GET /api/board/issue", () => {
     const { forgejo, call, cookie } = await boardSession({ orgs: [detailOrg()] })
     const outsiderCookie = await signIn(call, forgejo, "linus")
 
-    const member = await call("/api/board/issue?org=acme&repo=api&number=7", {
-      headers: { cookie },
-    })
-    const outsider = await call("/api/board/issue?org=ACME&repo=API&number=7", {
-      headers: { cookie: outsiderCookie },
-    })
+    const member = await call(
+      `/api/board/issue?org=acme&repo=api&repoId=${forgejo.repoId("acme", "api")}&number=7`,
+      {
+        headers: { cookie },
+      },
+    )
+    const outsider = await call(
+      `/api/board/issue?org=ACME&repo=API&repoId=${forgejo.repoId("acme", "api")}&number=7`,
+      {
+        headers: { cookie: outsiderCookie },
+      },
+    )
 
     const detail = {
       key: "acme/api#7",
@@ -2250,12 +2260,51 @@ describe("GET /api/board/issue", () => {
     })
   })
 
+  it("refuses to answer the issue of a repository that took the name of the one the member saw", async () => {
+    // Before the request, or while the server reads the comments, web is renamed away and next,
+    // whose #9 is another issue, takes its name.
+    for (const swapAt of ["before", "comments"] as const) {
+      let swap: (() => void) | undefined
+      const { forgejo, call, cookie } = await boardSession({
+        orgs: [
+          acme([
+            boardRepo("web", { issues: [boardIssue("web", 9, { body: "The web issue" })] }),
+            boardRepo("next", { issues: [boardIssue("next", 9, { body: "Another issue" })] }),
+          ]),
+        ],
+        intercept: (method, path) => {
+          if (method === "GET" && path === "/api/v1/repos/acme/web/issues/9/comments") swap?.()
+          return undefined
+        },
+      })
+      const web = forgejo.repoId("acme", "web")
+      swap = () => {
+        forgejo.renameRepo("acme", "web", "legacy")
+        forgejo.renameRepo("acme", "next", "web")
+        swap = undefined
+      }
+      if (swapAt === "before") swap()
+
+      const response = await call(`/api/board/issue?org=acme&repo=web&repoId=${web}&number=9`, {
+        headers: { cookie },
+      })
+
+      expect(swap, swapAt).toBeUndefined()
+      expect(response.status, swapAt).toBe(409)
+      expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+      expect(markdownRenders(forgejo), swapAt).toEqual([])
+    }
+  })
+
   it("answers an empty description without asking Forgejo to render it", async () => {
     const { forgejo, call, cookie } = await boardSession()
 
-    const response = await call("/api/board/issue?org=acme&repo=api&number=1", {
-      headers: { cookie },
-    })
+    const response = await call(
+      `/api/board/issue?org=acme&repo=api&repoId=${forgejo.repoId("acme", "api")}&number=1`,
+      {
+        headers: { cookie },
+      },
+    )
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
@@ -2282,9 +2331,12 @@ describe("GET /api/board/issue", () => {
     org.repos[0]?.issues.push(boardIssue("api", 7, { commentRecords }))
     const { forgejo, call, cookie } = await boardSession({ orgs: [org] })
 
-    const response = await call("/api/board/issue?org=acme&repo=api&number=7", {
-      headers: { cookie },
-    })
+    const response = await call(
+      `/api/board/issue?org=acme&repo=api&repoId=${forgejo.repoId("acme", "api")}&number=7`,
+      {
+        headers: { cookie },
+      },
+    )
 
     expect(response.status).toBe(200)
     const detail = (await response.json()) as {
@@ -2339,9 +2391,12 @@ describe("GET /api/board/issue", () => {
     })
     const cookie = await signIn(call, forgejo)
 
-    const response = await call("/api/board/issue?org=acme&repo=api&number=7", {
-      headers: { cookie },
-    })
+    const response = await call(
+      `/api/board/issue?org=acme&repo=api&repoId=${forgejo.repoId("acme", "api")}&number=7`,
+      {
+        headers: { cookie },
+      },
+    )
 
     expect(response.status).toBe(200)
     expect(markdownRenders(forgejo)).toHaveLength(21)
@@ -2349,10 +2404,16 @@ describe("GET /api/board/issue", () => {
   })
 
   it.each([
-    ["no number", "/api/board/issue?org=acme&repo=api", 400],
-    ["number zero", "/api/board/issue?org=acme&repo=api&number=0", 400],
-    ["a path in the repository", "/api/board/issue?org=acme&repo=..&number=1", 400],
-    ["an issue Forgejo does not have", "/api/board/issue?org=acme&repo=api&number=99", 404],
+    ["no number", `/api/board/issue?org=acme&repo=api&repoId=${testRepoId("api")}`, 400],
+    ["no repository id", "/api/board/issue?org=acme&repo=api&number=1", 400],
+    ["repository id zero", "/api/board/issue?org=acme&repo=api&repoId=0&number=1", 400],
+    ["number zero", `/api/board/issue?org=acme&repo=api&repoId=${testRepoId("api")}&number=0`, 400],
+    ["a path in the repository", `/api/board/issue?org=acme&repo=..&repoId=1&number=1`, 400],
+    [
+      "an issue Forgejo does not have",
+      `/api/board/issue?org=acme&repo=api&repoId=${testRepoId("api")}&number=99`,
+      404,
+    ],
   ])("answers %s with HTTP %i", async (_, path, status) => {
     const { call, cookie } = await boardSession()
 

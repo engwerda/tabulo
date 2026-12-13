@@ -238,27 +238,31 @@ export const fetchIssueOptions = async (org: string, repo: string): Promise<Issu
     await requestJson(`/api/board/issue-options?${new URLSearchParams({ org, repo })}`),
   )
 
-export const fetchCardDetail = async (
-  org: string,
-  repo: string,
-  number: number,
-): Promise<CardDetail> =>
-  decodeCardDetail(
-    await requestJson(
-      `/api/board/issue?${new URLSearchParams({ org, repo, number: String(number) })}`,
-    ),
-  )
+/**
+ * An issue a panel reads: by its repository's name and its number, and the Forgejo id of the
+ * repository the member saw it in, so the server refuses (409 `issue_replaced`) an issue of
+ * another repository that took the name since.
+ */
+export type IssueRef = {
+  readonly owner: string
+  readonly repo: string
+  readonly repoId: number
+  readonly number: number
+}
 
-export const fetchCardPullRequests = async (
-  org: string,
-  repo: string,
-  number: number,
-): Promise<CardPullRequests> =>
-  decodeCardPullRequests(
-    await requestJson(
-      `/api/board/issue-pulls?${new URLSearchParams({ org, repo, number: String(number) })}`,
-    ),
-  )
+const issueQuery = (issue: IssueRef) =>
+  new URLSearchParams({
+    org: issue.owner,
+    repo: issue.repo,
+    repoId: String(issue.repoId),
+    number: String(issue.number),
+  })
+
+export const fetchCardDetail = async (issue: IssueRef): Promise<CardDetail> =>
+  decodeCardDetail(await requestJson(`/api/board/issue?${issueQuery(issue)}`))
+
+export const fetchCardPullRequests = async (issue: IssueRef): Promise<CardPullRequests> =>
+  decodeCardPullRequests(await requestJson(`/api/board/issue-pulls?${issueQuery(issue)}`))
 
 export const fetchPlan = (org: string, board = DEFAULT_BOARD_ID): Promise<Plan> =>
   sentRead(async () =>

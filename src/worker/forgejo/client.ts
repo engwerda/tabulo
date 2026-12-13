@@ -190,11 +190,12 @@ export class ForgejoClient extends Context.Service<
       budget: PageBudget,
     ) => Effect.Effect<Listing<PullReference>, ForgejoError>
     /** The issue's description as Markdown, empty when it has none. */
+    /** The issue's description, and the id of the repository Forgejo answered it of. */
     readonly issueBody: (
       token: AccessToken,
       repo: RepoRef,
       number: number,
-    ) => Effect.Effect<string, ForgejoError>
+    ) => Effect.Effect<ForgejoIssueBody, ForgejoError>
     /** Every comment of the issue, oldest first. Forgejo does not page this list. */
     readonly issueComments: (
       token: AccessToken,
@@ -679,7 +680,7 @@ export const makeForgejoClient = (
       ),
     issueBody: (token, repo, number) =>
       api(token, `${repoPath(repo)}/issues/${number}`, {}, ForgejoIssueBody).pipe(
-        Effect.map(({ body }) => body.body),
+        Effect.map(({ body }) => body),
       ),
     issueComments: (token, repo, number) =>
       api(

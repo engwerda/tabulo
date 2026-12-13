@@ -8,7 +8,7 @@ import {
   type FakeOrg,
   type FakeTimelineEvent,
 } from "./fake-forgejo.ts"
-import { acme, boardIssue, boardRepo, grace, outsider } from "./fixtures.ts"
+import { acme, boardIssue, boardRepo, grace, outsider, testRepoId } from "./fixtures.ts"
 import { signIn, tabulo } from "./harness.ts"
 
 beforeEach(async () => {
@@ -55,9 +55,16 @@ const cardOrgs = (
   more: { web?: Array<FakeIssue>; hidden?: Array<FakeIssue>; sdk?: Array<FakeIssue> } = {},
 ): Array<FakeOrg> => [
   acme([
-    boardRepo("api", { issues: [boardIssue("api", 1, { timeline }), ...api] }),
-    boardRepo("web", { issues: more.web ?? [] }),
-    boardRepo("hidden", { issues: more.hidden ?? [], hiddenFrom: ["ada", "linus"] }),
+    boardRepo("api", {
+      id: testRepoId("api"),
+      issues: [boardIssue("api", 1, { timeline }), ...api],
+    }),
+    boardRepo("web", { id: testRepoId("web"), issues: more.web ?? [] }),
+    boardRepo("hidden", {
+      id: testRepoId("hidden"),
+      issues: more.hidden ?? [],
+      hiddenFrom: ["ada", "linus"],
+    }),
   ]),
   {
     name: "partners",
@@ -65,11 +72,11 @@ const cardOrgs = (
     avatar_url: "https://forgejo.example/avatars/partners",
     members: ["grace"],
     labels: [],
-    repos: [boardRepo("sdk", { private: false, issues: more.sdk ?? [] })],
+    repos: [boardRepo("sdk", { id: testRepoId("sdk"), private: false, issues: more.sdk ?? [] })],
   },
 ]
 
-const PULLS = "/api/board/issue-pulls?org=acme&repo=api&number=1"
+const PULLS = `/api/board/issue-pulls?org=acme&repo=api&repoId=${testRepoId("api")}&number=1`
 
 const session = async (overrides: Partial<FakeForgejoFixtures>) => {
   const forgejo = createFakeForgejo({ otherUsers: [grace, outsider], ...overrides })
@@ -269,15 +276,52 @@ describe("GET /api/board/issue-pulls", () => {
     ).toHaveLength(4)
   })
 
+  it("refuses to answer the pull requests of a repository that took the name of the one the member saw", async () => {
+    // Before the request, or while the server reads the timeline, api is renamed away and web,
+    // whose #1 is another issue, takes its name.
+    for (const swapAt of ["before", "timeline"] as const) {
+      let swap: (() => void) | undefined
+      const { forgejo, call, cookie } = await session({
+        orgs: cardOrgs([], [], { web: [boardIssue("web", 1)] }),
+        intercept: (method, path) => {
+          if (method === "GET" && path === "/api/v1/repos/acme/api/issues/1/timeline") swap?.()
+          return undefined
+        },
+      })
+      swap = () => {
+        forgejo.renameRepo("acme", "api", "legacy")
+        forgejo.renameRepo("acme", "web", "api")
+        swap = undefined
+      }
+      if (swapAt === "before") swap()
+
+      const response = await call(PULLS, { headers: { cookie } })
+
+      expect(swap, swapAt).toBeUndefined()
+      expect(response.status, swapAt).toBe(409)
+      expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    }
+  })
+
   it.each([
-    ["no number", 400, "/api/board/issue-pulls?org=acme&repo=api"],
-    ["number zero", 400, "/api/board/issue-pulls?org=acme&repo=api&number=0"],
-    ["a path in the repository", 400, "/api/board/issue-pulls?org=acme&repo=..&number=1"],
-    ["an issue Forgejo does not have", 404, "/api/board/issue-pulls?org=acme&repo=api&number=99"],
+    ["no number", 400, `/api/board/issue-pulls?org=acme&repo=api&repoId=${testRepoId("api")}`],
+    ["no repository id", 400, "/api/board/issue-pulls?org=acme&repo=api&number=1"],
+    ["repository id zero", 400, "/api/board/issue-pulls?org=acme&repo=api&repoId=0&number=1"],
+    [
+      "number zero",
+      400,
+      `/api/board/issue-pulls?org=acme&repo=api&repoId=${testRepoId("api")}&number=0`,
+    ],
+    ["a path in the repository", 400, `/api/board/issue-pulls?org=acme&repo=..&repoId=1&number=1`],
+    [
+      "an issue Forgejo does not have",
+      404,
+      `/api/board/issue-pulls?org=acme&repo=api&repoId=${testRepoId("api")}&number=99`,
+    ],
     [
       "an issue of a repository the user cannot read",
       404,
-      "/api/board/issue-pulls?org=acme&repo=hidden&number=1",
+      `/api/board/issue-pulls?org=acme&repo=hidden&repoId=${testRepoId("hidden")}&number=1`,
     ],
   ])("answers %s with HTTP %i", async (_, status, path) => {
     const { call, cookie } = await session({

@@ -549,7 +549,12 @@ export const createApp = (dependencies: Dependencies) => {
     run(
       c,
       Effect.flatMap(
-        parseCardQuery(c.req.query("org"), c.req.query("repo"), c.req.query("number")),
+        parseCardQuery(
+          c.req.query("org"),
+          c.req.query("repo"),
+          c.req.query("repoId"),
+          c.req.query("number"),
+        ),
         (query) =>
           withAccessToken(getCookie(c, SESSION_COOKIE), (token) =>
             cardDetail(token, query).pipe(Effect.map((detail) => c.json(detail))),
@@ -562,7 +567,12 @@ export const createApp = (dependencies: Dependencies) => {
     run(
       c,
       Effect.flatMap(
-        parseCardQuery(c.req.query("org"), c.req.query("repo"), c.req.query("number")),
+        parseCardQuery(
+          c.req.query("org"),
+          c.req.query("repo"),
+          c.req.query("repoId"),
+          c.req.query("number"),
+        ),
         (query) => {
           const pool: PageBudget = { remaining: PAGE_BUDGET }
           return withAccessToken(getCookie(c, SESSION_COOKIE), (token) =>

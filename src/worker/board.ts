@@ -405,6 +405,7 @@ const parseLogin = (value: string) =>
     : Effect.fail(new BoardRequestInvalid({ message: "login is not a valid login" }))
 
 const ISSUE_NUMBER = /^[1-9][0-9]{0,9}$/
+const REPO_ID = /^[1-9][0-9]{0,14}$/
 
 /** The repository a request names. */
 export const parseRepoQuery = (org: string | undefined, repo: string | undefined) =>
@@ -413,9 +414,20 @@ export const parseRepoQuery = (org: string | undefined, repo: string | undefined
   })
 
 /** The issue a card detail request names. */
+/**
+ * An issue a panel reads: by its repository's name and its number, and the Forgejo id of the
+ * repository the member saw it in, `repoId`, since another repository may have taken the name.
+ */
+export type CardQuery = {
+  readonly repo: RepoRef
+  readonly repoId: number
+  readonly number: number
+}
+
 export const parseCardQuery = (
   org: string | undefined,
   repo: string | undefined,
+  repoId: string | undefined,
   number: string | undefined,
 ) =>
   Effect.gen(function* () {
@@ -423,7 +435,10 @@ export const parseCardQuery = (
     if (number === undefined || !ISSUE_NUMBER.test(number)) {
       return yield* new BoardRequestInvalid({ message: "number is not an issue number" })
     }
-    return { repo: ref, number: Number(number) }
+    if (repoId === undefined || !REPO_ID.test(repoId)) {
+      return yield* new BoardRequestInvalid({ message: "repoId is not a repository id" })
+    }
+    return { repo: ref, repoId: Number(repoId), number: Number(number) } satisfies CardQuery
   })
 
 export const parseBoardQuery = (org: string | undefined, board: string | undefined) =>
@@ -931,19 +946,17 @@ const RENDER_CONCURRENCY = 4
  * `token` can read them. The HTML comes from Forgejo's sanitizing renderer; Tabulo passes it on
  * without reading it. Forgejo does not page an issue's comments, so this reads them all.
  */
-export const cardDetail = (
-  token: AccessToken,
-  query: { readonly repo: RepoRef; readonly number: number },
-) =>
+export const cardDetail = (token: AccessToken, query: CardQuery) =>
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
-    const [body, comments] = yield* Effect.all(
-      [
-        forgejo.issueBody(token, query.repo, query.number),
-        forgejo.issueComments(token, query.repo, query.number),
-      ],
-      { concurrency: "unbounded" },
-    )
+    const key = cardKey(query.repo.owner, query.repo.name, query.number)
+    // Forgejo reads an issue by its repository's name, which another repository may have taken
+    // since the member saw the issue. The issue is read after its comments, so its repository's id
+    // tells that both are of `repoId`, unless the name moved away and back between the two.
+    const comments = yield* forgejo.issueComments(token, query.repo, query.number)
+    const issue = yield* forgejo.issueBody(token, query.repo, query.number)
+    if (issue.repository.id !== query.repoId) return yield* new IssueReplaced({ issue: key })
+    const body = issue.body
     const latest = comments.slice(-MAX_DETAIL_COMMENTS)
     const [bodyHtml, cardComments] = yield* Effect.all(
       [
@@ -960,7 +973,7 @@ export const cardDetail = (
       { concurrency: "unbounded" },
     )
     return {
-      key: cardKey(query.repo.owner, query.repo.name, query.number),
+      key,
       bodyHtml,
       comments: cardComments,
       commentCount: comments.length,
@@ -1015,19 +1028,20 @@ const toCardPullRequests = (key: string, references: Listing<PullReference>): Ca
   }
 }
 
-/** The pull requests that reference the issue, as the user who owns `token` can read them. */
-export const cardPullRequests = (
-  token: AccessToken,
-  query: { readonly repo: RepoRef; readonly number: number },
-  budget: PageBudget,
-) =>
-  ForgejoClient.use((forgejo) =>
-    forgejo.referencingPulls(token, query.repo, query.number, budget),
-  ).pipe(
-    Effect.map((references) =>
-      toCardPullRequests(cardKey(query.repo.owner, query.repo.name, query.number), references),
-    ),
-  )
+/**
+ * The pull requests that reference the issue, as the user who owns `token` can read them. Forgejo
+ * reads the timeline by the repository's name, so the repository is read after it, and its id
+ * tells that the timeline is of `repoId`, unless the name moved away and back between the two.
+ */
+export const cardPullRequests = (token: AccessToken, query: CardQuery, budget: PageBudget) =>
+  Effect.gen(function* () {
+    const forgejo = yield* ForgejoClient
+    const key = cardKey(query.repo.owner, query.repo.name, query.number)
+    const references = yield* forgejo.referencingPulls(token, query.repo, query.number, budget)
+    const repo = yield* forgejo.repo(token, query.repo)
+    if (repo.id !== query.repoId) return yield* new IssueReplaced({ issue: key })
+    return toCardPullRequests(key, references)
+  })
 
 /**
  * What a card's labels, milestone, and assignees can be set to in the repository: its labels
