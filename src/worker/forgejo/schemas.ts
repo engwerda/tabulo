@@ -94,21 +94,16 @@ export const ForgejoRepoIssue = Schema.Struct({
 })
 export type ForgejoRepoIssue = typeof ForgejoRepoIssue.Type
 
-export const ForgejoEpicIssue = Schema.Struct({
-  ...ForgejoRepoIssue.fields,
-  body: Schema.NullOr(Schema.String),
-})
-export type ForgejoEpicIssue = typeof ForgejoEpicIssue.Type
-
 /**
- * An issue as a timeline's reference event carries it, loaded when the timeline is read, so its
- * description, state, and labels are current. `repository` resolves the references in its
- * description.
+ * An issue or pull request as a timeline's reference event carries it, loaded when the timeline is
+ * read, so its state is current. A card's pull requests read only pull requests.
  */
 export const ForgejoReferringIssue = Schema.Struct({
-  ...ForgejoEpicIssue.fields,
+  number: ForgejoRepoIssue.fields.number,
+  title: ForgejoRepoIssue.fields.title,
+  html_url: ForgejoRepoIssue.fields.html_url,
+  state: ForgejoRepoIssue.fields.state,
   repository: Schema.Struct({
-    id: Schema.Number,
     owner: Schema.String,
     name: Schema.String,
     full_name: Schema.String,
