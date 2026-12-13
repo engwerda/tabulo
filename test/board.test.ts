@@ -3041,37 +3041,43 @@ describe("a write to an issue whose repository's name another repository took si
     expect(writes(forgejo)).toEqual([])
   })
 
-  it("refuses a move of another repository's issue though the organization's labels fail to load", async () => {
-    let swapped = false
-    const { forgejo, move, actedOn } = await boardSession({
-      orgs: [
-        acme([
-          boardRepo("web", { issues: [boardIssue("web", 9)] }),
-          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
-        ]),
-      ],
-      intercept: (method, path) =>
-        swapped && method === "GET" && path === "/api/v1/orgs/acme/labels"
-          ? Response.json({ message: "Not Found" }, { status: 404 })
-          : undefined,
-    })
-    const id = actedOn("web")
-    forgejo.renameRepo("acme", "web", "legacy")
-    forgejo.renameRepo("acme", "next", "web")
-    swapped = true
+  it.each([
+    ["labels", "/api/v1/orgs/acme/labels", 404],
+    ["repositories, which the unchanged default board lists,", "/api/v1/orgs/acme/repos", 500],
+  ])(
+    "refuses a move of another repository's issue though the organization's %s fail to load",
+    async (_, failing, status) => {
+      let swapped = false
+      const { forgejo, move, actedOn } = await boardSession({
+        orgs: [
+          acme([
+            boardRepo("web", { issues: [boardIssue("web", 9)] }),
+            boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+          ]),
+        ],
+        intercept: (method, path) =>
+          swapped && method === "GET" && path === failing
+            ? Response.json({ message: "Failed" }, { status })
+            : undefined,
+      })
+      const id = actedOn("web")
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+      swapped = true
 
-    const response = await move({
-      repo: "web",
-      repoId: id,
-      number: 9,
-      fromColumn: "todo",
-      toColumn: "done",
-    })
+      const response = await move({
+        repo: "web",
+        repoId: id,
+        number: 9,
+        fromColumn: "todo",
+        toColumn: "done",
+      })
 
-    expect(response.status).toBe(409)
-    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
-    expect(writes(forgejo)).toEqual([])
-  })
+      expect(response.status).toBe(409)
+      expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+      expect(writes(forgejo)).toEqual([])
+    },
+  )
 
   it("refuses a card edit of another repository's issue though the organization's labels fail to load", async () => {
     let swapped = false

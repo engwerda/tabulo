@@ -570,7 +570,8 @@ export const openBoard = (
 /**
  * The reads `openBoard` makes, answering whether the viewer may arrange the board before its
  * columns: `laidOut` is the board as `openBoard` answers it, or the failure of the organization's
- * labels, which a write answers only once it decided by the issue's identity.
+ * labels or, for the unchanged default board, of its repositories' listing, which a write answers
+ * only once it decided by the issue's identity.
  */
 export const findBoard = (
   token: AccessToken,
@@ -583,28 +584,31 @@ export const findBoard = (
     const stored =
       id === null ? undefined : yield* BoardStore.use((boards) => boards.find(query.org, id))
     const unchanged = stored === undefined && id === DEFAULT_BOARD
-    const [, orgRepos, labelsRead, viewerCanArrange] = yield* Effect.all(
+    const [, reposRead, labelsRead, viewerCanArrange] = yield* Effect.all(
       [
         requireOrgVisible(token, query.org),
-        unchanged ? forgejo.orgRepos(token, query.org) : Effect.succeed([]),
+        Effect.exit(unchanged ? forgejo.orgRepos(token, query.org) : Effect.succeed([])),
         Effect.exit(readOrgLabels(token, query.org)),
         isOrgMember(token, query.org),
       ],
       { concurrency: "unbounded" },
     )
-    const board =
-      stored ??
-      (unchanged ? unchangedDefault(settings.defaultColumns, orgRepos) : yield* new BoardNotFound())
+    if (stored === undefined && !unchanged) return yield* new BoardNotFound()
     return {
       viewerCanArrange,
-      laidOut: Effect.map(labelsRead, (orgLabels) => ({
-        board,
-        layout: boardLayout(settings.statusScope, orgLabels, board),
-        orgLabels,
-        viewerCanArrange,
-        /** The organization's listing, already read for the unchanged default board. */
-        listed: unchanged ? orgRepos : undefined,
-      })),
+      laidOut: Effect.gen(function* () {
+        const orgRepos = yield* reposRead
+        const orgLabels = yield* labelsRead
+        const board = stored ?? unchangedDefault(settings.defaultColumns, orgRepos)
+        return {
+          board,
+          layout: boardLayout(settings.statusScope, orgLabels, board),
+          orgLabels,
+          viewerCanArrange,
+          /** The organization's listing, already read for the unchanged default board. */
+          listed: unchanged ? orgRepos : undefined,
+        }
+      }),
     }
   })
 
