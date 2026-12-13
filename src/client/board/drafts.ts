@@ -30,3 +30,12 @@ export const columnDraftKey = (org: string, column: string) =>
  */
 export const commentDraftKey = ({ repoId, number }: IssueIdentity) =>
   `tabulo.board.comment-v2.${repoId}#${number}`
+
+/**
+ * Lets go of the draft under `key` once the comment made of its text `sent` was saved, unless the
+ * member typed since, in that panel or in another of the issue's, such as one opened under its
+ * repository's new name.
+ */
+export const clearSentDraft = (key: string, sent: string) => {
+  if (drafts.read(key) === sent) drafts.write(key, "")
+}

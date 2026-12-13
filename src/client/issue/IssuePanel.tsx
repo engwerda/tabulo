@@ -12,7 +12,7 @@ import type { AddCommentRequest, CardDetail, CardPullRequest } from "../../share
 import { Avatar } from "../Avatar.tsx"
 import { addComment, fetchCardDetail, fetchCardPullRequests } from "../api.ts"
 import { boardWriteKey } from "../board/board-view.ts"
-import { commentDraftKey, drafts } from "../board/drafts.ts"
+import { clearSentDraft, commentDraftKey, drafts } from "../board/drafts.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
@@ -232,7 +232,10 @@ const CommentBox = ({
   // Where the unsent text is kept, so closing the panel or stepping to another card keeps it.
   const draftKey = commentDraftKey(issue)
   const [body, setBodyState] = useState(() => drafts.read(draftKey))
+  // The text in the box now, which a comment's answer compares with the text it sent.
+  const bodyNow = useRef(body)
   const setBody = (next: string) => {
+    bodyNow.current = next
     setBodyState(next)
     drafts.write(draftKey, next)
   }
@@ -240,7 +243,9 @@ const CommentBox = ({
   const input = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const submit = () => {
-    const trimmed = body.trim()
+    const sent = body
+    const sentKey = draftKey
+    const trimmed = sent.trim()
     if (trimmed === "" || pending || !ready) return
     setPending(true)
     comment
@@ -251,7 +256,13 @@ const CommentBox = ({
         number: issue.number,
         body: trimmed,
       } satisfies AddCommentRequest)
-      .then(() => setBody(""))
+      .then(() => {
+        if (bodyNow.current === sent) {
+          bodyNow.current = ""
+          setBodyState("")
+        }
+        clearSentDraft(sentKey, sent)
+      })
       .catch(() => {})
       .finally(() => setPending(false))
   }
