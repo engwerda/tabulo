@@ -1,5 +1,5 @@
 import type { MoveCardRequest } from "../../shared/api.ts"
-import { RequestFailed } from "../api.ts"
+import { failedRequestAs, RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import type { ShownCard } from "./board-view.ts"
 import { MoveSkipped, type MoveWrite, NeighbourNotSaved, notSavedBeside } from "./writes.ts"
@@ -84,8 +84,10 @@ const refusedWith = (error: Error, code: string) =>
 
 /**
  * What the board says about a move that ended without being saved, with `retry` to make it again
- * where that can work. A failed move leaves the queue, so the board shows the card where the
- * server has it once it reads the board again.
+ * where that can work: only after the server refused it below 500 (`failedRequestAs`). One that
+ * failed any other way may have been saved, and someone may have moved the card back since, which
+ * a Retry would undo, so its notice says it could not be confirmed. A failed move leaves the queue,
+ * so the board shows the card where the server has it once it reads the board again.
  */
 export const moveFailedNotice = (
   error: Error,
@@ -102,18 +104,19 @@ export const moveFailedNotice = (
   if (error instanceof MoveSkipped) {
     const { reason } = error
     const partly = refusedWith(reason, "move_partly_applied")
+    const unconfirmed = !partly && failedRequestAs(reason) === "unknown"
     return {
       tone: "error",
       title: couldNotMove,
       detail: [
         `Its move to ${columnTitle(error.after.cardMove.toColumn)}`,
-        `${partly ? "was only partly applied" : "failed"},`,
+        `${partly ? "was only partly applied" : unconfirmed ? "could not be confirmed" : "failed"},`,
         `so its move to ${columnTitle(write.cardMove.toColumn)} was not sent.`,
         sentence(reason.message),
-        ...(partly ? ["The board shows the issue as it is now."] : []),
+        ...(partly || unconfirmed ? ["The board shows the issue as it is now."] : []),
       ].join(" "),
       key,
-      ...(partly ? {} : { action: retry }),
+      ...(partly || unconfirmed ? {} : { action: retry }),
     }
   }
   // Dropped beside a card whose own write was not saved, the card would not land where the board
@@ -164,6 +167,16 @@ export const moveFailedNotice = (
       title: "The board changed before the move could be saved",
       detail:
         "The card or the cards around it changed since, so it did not move. The board reads them again to show them as they are now.",
+      key,
+    }
+  }
+  // Offline, or an answer of 500 and above, Tabulo's own among them, as when a gateway lost the
+  // answer: the move may have been saved. The boards were read again before the next write.
+  if (failedRequestAs(error) === "unknown") {
+    return {
+      tone: "warning",
+      title: { before: "Could not confirm the move of ", issue, after: "" },
+      detail: `${sentence(error.message)} The board shows the issue as it is now.`,
       key,
     }
   }

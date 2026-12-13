@@ -259,15 +259,16 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   writes on their way, and each `OrgWrite` and sprint deletion and close, kept with how it ended
   until no write of the organization is pending (`KEPT_WRITES`), however long a write waits;
   `syncBoardsWithWrites` then lets them go. Undo and its Retry start only once no write is pending
-  (`undoWhenSaved`). After a move that Forgejo applied in part, a plan or sprint write that may have
-  been saved (`failedRequestAs`, `readAgainUnlessNotSaved`), an epic rename or deletion
+  (`undoWhenSaved`). After a move, plan, or sprint write that may have been saved
+  (`failedRequestAs`, `readAgainUnlessNotSaved`), a move Forgejo applied in part among them, an epic
+  rename or deletion
   (`changesChips`), or a saved deletion or close whose answer leaves out an issue a cache has in its
   sprint (`leftOut`), `readBoardsAgain` reads again before the next write, `READS_AT_ONCE` at a
   time, each cached board and plan a page shows, that a write on its way was made on, or that lists
   an issue the write may have changed. A read that fails leaves its board or plan as it was. The
   others read themselves when a page shows them.
-- `src/client/board/move-notices.ts` words a saved or failed move;
-  `card-notices.tsx` toasts it.
+- `src/client/board/move-notices.ts` words a saved or failed move, and offers Retry only after a
+  refusal below 500 (`failedRequestAs`); `card-notices.tsx` toasts it.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
   the titles typed, by board and column (`composerTitles`, `columnDraftKey`), the notices of new
   issues that failed (`createFailedNotice`, `keepCreateFailure`), and Edit, which reopens a failed

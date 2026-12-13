@@ -932,7 +932,8 @@ const inEnded = (queryClient: QueryClient, org: string, ended: SprintEnd) => (ca
  * saved (`MoveSkipped`), or when it was dropped beside an issue whose move or placement made
  * before it was not saved (`NeighbourNotSaved`). `send` makes the request; its answer comes back
  * with the request, and says where the card was, which the move's Undo puts it back to. A move
- * that Forgejo applied only in part changed the issue in ways the client cannot tell, so every
+ * that Forgejo applied only in part changed the issue in ways the client cannot tell, and one that
+ * failed any other way but a refusal below 500 may have been saved (`failedRequestAs`), so every
  * cached board and plan of the organization that a page shows or a write on its way was made on is
  * read again with `reads` before the write queued behind it starts.
  */
@@ -953,8 +954,8 @@ export const moveWrites = (
     try {
       return { ...(await sendTo(queryClient, write, () => send(request))), request }
     } catch (error) {
-      // Forgejo changed the issue under the name the move sent.
-      if (error instanceof RequestFailed && error.code === "move_partly_applied") {
+      // Forgejo changed the issue under the name the move sent, or may have.
+      if (failedRequestAs(error) === "unknown") {
         await readBoardsAgain(queryClient, org, reads, (card) => card.key === write.cardMove.key)
       }
       throw error

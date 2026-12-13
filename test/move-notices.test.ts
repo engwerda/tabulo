@@ -104,19 +104,66 @@ describe("a move the server refused", () => {
   })
 })
 
+describe("a move that may have been saved", () => {
+  it.each([
+    ["a gateway lost the answer", new RequestFailed("Upstream response lost", 502, undefined)],
+    ["Tabulo answered with its own code", refused("forgejo", "Forgejo answered 500", 502)],
+    [
+      "a repository failed to list",
+      refused("board_read_failed", "Forgejo did not list every repository of the board", 503),
+    ],
+    ["the network failed", new TypeError("Failed to fetch")],
+  ])("says it could not be confirmed, without Retry, when %s", (_, error) => {
+    expect(moveFailedNotice(error, moveOf("todo", "Status/Review"), columnTitle, retry)).toEqual({
+      tone: "warning",
+      title: { before: "Could not confirm the move of ", issue, after: "" },
+      detail: `${error.message}. The board shows the issue as it is now.`,
+      key: "card:web#68",
+    })
+  })
+
+  it("offers Retry once the server refused it below 500", () => {
+    const refusal = refused("forbidden", "Forgejo did not let you change this issue", 403)
+
+    expect(moveFailedNotice(refusal, moveOf("todo", "Status/Review"), columnTitle, retry)).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: "" },
+      detail: "Forgejo did not let you change this issue",
+      key: "card:web#68",
+      action: retry,
+    })
+  })
+})
+
 describe("a move that was not sent after an earlier move of its card", () => {
   const earlier = moveOf("todo", "Status/Review")
   const later = moveOf("Status/Review", "done")
 
-  it("offers Retry after the earlier move failed", () => {
-    const failed = new MoveSkipped(earlier, refused("forgejo", "Forgejo answered 500", 502))
+  it("offers Retry after the server refused the earlier move", () => {
+    const failed = new MoveSkipped(
+      earlier,
+      refused("forbidden", "Forgejo did not let you change this issue", 403),
+    )
 
     expect(moveFailedNotice(failed, later, columnTitle, retry)).toEqual({
       tone: "error",
       title: { before: "Could not move ", issue, after: "" },
-      detail: "Its move to Review failed, so its move to Done was not sent. Forgejo answered 500.",
+      detail:
+        "Its move to Review failed, so its move to Done was not sent. Forgejo did not let you change this issue.",
       key: "card:web#68",
       action: retry,
+    })
+  })
+
+  it("offers no Retry after the earlier move may have been saved", () => {
+    const lost = new MoveSkipped(earlier, refused("forgejo", "Forgejo answered 500", 502))
+
+    expect(moveFailedNotice(lost, later, columnTitle, retry)).toEqual({
+      tone: "error",
+      title: { before: "Could not move ", issue, after: "" },
+      detail:
+        "Its move to Review could not be confirmed, so its move to Done was not sent. Forgejo answered 500. The board shows the issue as it is now.",
+      key: "card:web#68",
     })
   })
 
