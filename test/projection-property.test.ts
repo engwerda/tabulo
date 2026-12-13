@@ -706,10 +706,20 @@ const CLOSE_SEEDS = [
 const EPIC_SEEDS = Array.from({ length: 16 }, (_, index) => index * 4001 + 53)
 
 /**
+ * Seeds whose member also moves the issue they placed last, often while that placement waits, to a
+ * lone end, then another issue to the bottom of that column, directly below it, and then places a
+ * third beside that one on the Plan page, with rolls of their own above the epics', so a drop rests
+ * on the placement that gave the first issue the rank that decided where the bottom of the column
+ * was. They start with epics, as the epic seeds do.
+ */
+const DECIDED_SEEDS = Array.from({ length: 8 }, (_, index) => index * 3001 + 71)
+
+/**
  * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
  * estimates, then writing an issue again, then moving it to a lone end, then planning sprints, then
- * someone else moving an issue to another list of a plan, then closing sprints, then epics. Each
- * adds rolls of its own at the top, so the seeds of a narrower range keep their events.
+ * someone else moving an issue to another list of a plan, then closing sprints, then epics, then
+ * deciding an end. Each adds rolls of its own at the top, so the seeds of a narrower range keep
+ * their events.
  */
 const ROLLS = {
   moves: 112,
@@ -721,6 +731,7 @@ const ROLLS = {
   lists: 208,
   closes: 256,
   epics: 272,
+  decided: 280,
 } as const
 type Rolls = keyof typeof ROLLS
 
@@ -746,6 +757,8 @@ const ROLL = {
   foreignSettings: 105,
   again: 136,
   alone: 148,
+  decided: 272,
+  bottom: 276,
 } as const
 const EVENTS = 56
 /** Longer than TanStack Query keeps a write that ended, or a read, once no page observes it. */
@@ -817,6 +830,8 @@ type EventKind =
   | "epic refused"
   | "epic gone"
   | "end after two lists"
+  | "decided end"
+  | "bottom"
 
 /** How often each kind of event happened across the suite's seeds. */
 const seen = new Map<EventKind, number>()
@@ -1065,7 +1080,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
   // The first epic's id, from which a transcript counts the epics, whose ids differ by run.
   let firstEpic = 0
-  if (rolls === "epics") {
+  if (rolls === "epics" || rolls === "decided") {
     for (const title of ["Checkout", "Search", "Onboarding"]) {
       const { epic } = (await ok("/api/epics", { org: "acme", title })) as unknown as {
         epic: { id: number }
@@ -2798,7 +2813,10 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return write === undefined ? undefined : card.key
   }
 
-  const toTop = (board: string) => {
+  const toTop = (board: string) => toColumnEnd(board, "top")
+
+  /** A move on `board` of a card from another column to `end` of a column, often `followColumn`. */
+  const toColumnEnd = (board: string, end: "top" | "bottom") => {
     const shown = client.views().boards.get(board)
     const column = columnFor(shown?.columns ?? [])
     const card = pick(
@@ -2810,7 +2828,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       client.move(board, {
         key: card.key,
         toColumn: column,
-        target: { _tag: "End", end: "top" },
+        target: { _tag: "End", end },
       }),
     )
     madeOn(write, { kind: "board", board }, card.key)
@@ -3421,6 +3439,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       } else if (rolls === "ends" && placing && random(2) === 0) {
         followUps.push(ROLL.alone)
         followBoard = board
+      } else if (rolls === "decided" && kind === "place" && random(2) === 0) {
+        followUps.push(ROLL.decided)
+        followBoard = board
       } else if (rolls === "lost" && writing && random(4) === 0) {
         // Someone else then takes the repository of an issue the drop names off the default board,
         // and the reads after a lost answer of a write ahead of it no longer list that issue.
@@ -3675,6 +3696,26 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       }
     } else if (roll < 109) {
       if (await deleteOne(board)) except = null
+    } else if (roll >= ROLL.bottom) {
+      // A card goes to the bottom of a column, as the card menu does not offer.
+      moved(toColumnEnd(board, "bottom"), "bottom")
+    } else if (roll >= ROLLS.epics) {
+      // The member moves the issue they wrote last to a lone end, then another issue to the bottom
+      // of that column, directly below it, whose place there the first one's rank decides, and then
+      // places a third beside that one on the Plan page.
+      const key =
+        lastWritten === null || isNewIssue(lastWritten) ? undefined : toLoneEnd(board, lastWritten)
+      moved(key, "lone end")
+      const column = client
+        .views()
+        .boards.get(board)
+        ?.cards.find((each) => each.key === key)?.column
+      if (key !== undefined && column !== undefined) {
+        count("decided end")
+        followUps.push(ROLL.bottom, ROLL.place)
+        followColumn = column
+        followBoard = board
+      }
     } else if (roll >= ROLLS.closes) {
       // The member chooses an issue's epic in its preview, or renames, deletes, or adds an epic.
       if (roll < 265) {
@@ -4003,6 +4044,7 @@ const SEED_GROUPS = [
   [LIST_SEEDS, "lists"],
   [CLOSE_SEEDS, "closes"],
   [EPIC_SEEDS, "epics"],
+  [DECIDED_SEEDS, "decided"],
 ] as const
 
 describe("the projection of an organization's writes on their way", () => {
@@ -4057,6 +4099,12 @@ describe("the projection of an organization's writes on their way", () => {
   it.each(EPIC_SEEDS)(
     "matches the server at every step when epics are chosen, renamed, and deleted, whatever the caches hold (seed %i)",
     checkSeed("epics"),
+    SEED_TIMEOUT,
+  )
+
+  it.each(DECIDED_SEEDS)(
+    "matches the server at every step when another issue goes to an end beside one moved to a lone end, whatever the caches hold (seed %i)",
+    checkSeed("decided"),
     SEED_TIMEOUT,
   )
 
@@ -4138,6 +4186,8 @@ describe("the projection of an organization's writes on their way", () => {
       "epic refused",
       "epic gone",
       "end after two lists",
+      "decided end",
+      "bottom",
     ]
     for (const kind of kinds) expect(seen.get(kind) ?? 0, kind).toBeGreaterThan(0)
   }, 320_000)
