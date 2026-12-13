@@ -496,7 +496,11 @@ repositories still show. So is a repository whose open issues, or issues closed 
 of the Done window, need more than 100 pages, with the message "Too many open issues for Tabulo
 to read in one request" or "Too many recently closed issues for Tabulo to read in one request",
 and none of its issues is a card, because part of them would show the others as moved or
-closed. When the repository's own read fails, the user can read it only if the organization's
+closed. Forgejo pages a listing by position, so an issue that closes or reopens while Tabulo reads
+the pages moves the issues after it: one is then missed or read twice. When a page counts a
+different total than another or repeats an issue, Tabulo reads both listings again once; when they
+change again, the repository is listed with the message "The repository's issues changed while
+Tabulo read them", and none of its issues is a card. When the repository's own read fails, the user can read it only if the organization's
 repository listing shows it. If that listing fails too, the board answers with
 the listing's error instead of guessing. The columns depend on every label, so when the labels
 need more than 100 pages, the board and `POST /api/board/move` answer HTTP 503 with
@@ -1063,8 +1067,8 @@ gives no advice on closing a sprint until a read answers.
   Forgejo has it closed. Tabulo
   reads the open issues of the board's repositories as the closer, as the board does, and then
   reads each issue of the sprint that the listing does not hold, as the closer, by its repository's
-  name: a listing's pages shift when someone closes an issue meanwhile, so it can leave out an open
-  one. An issue is finished when that read answers it closed, as an issue of that repository and
+  name: a listing's pages can shift unnoticed when issues close and reopen meanwhile, or when
+  Forgejo sends no total, so it can leave out an open one. An issue is finished when that read answers it closed, as an issue of that repository and
   not a pull request. Every other issue moves on, also one that read answers open, one it cannot
   find or read, one of a repository the board does not list or the closer cannot read, because
   Tabulo cannot show that it is closed.

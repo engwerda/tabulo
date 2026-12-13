@@ -93,6 +93,13 @@ export const sharePages = (pool: PageBudget, readers: number) => {
 /** A listing, and whether Tabulo read it to its end. */
 export type Listing<A> = { readonly items: ReadonlyArray<A>; readonly complete: boolean }
 
+/**
+ * An issue listing, and whether it changed while Tabulo read its pages: a page counted a different
+ * total than another, or repeated an issue. Forgejo pages by position, so an issue that closes or
+ * reopens moves the issues after it to another page, and one is then missed or read twice.
+ */
+export type IssueListingRead = Listing<ForgejoRepoIssue> & { readonly changed: boolean }
+
 export type IssueSearch = "review_requested" | "assigned" | "mentioned" | "created"
 
 /** A repository by owner and name, both already validated as path segments. */
@@ -171,7 +178,7 @@ export class ForgejoClient extends Context.Service<
       repo: RepoRef,
       listing: IssueListing,
       budget?: PageBudget,
-    ) => Effect.Effect<Listing<ForgejoRepoIssue>, ForgejoError>
+    ) => Effect.Effect<IssueListingRead, ForgejoError>
     readonly issue: (
       token: AccessToken,
       repo: RepoRef,
@@ -494,15 +501,12 @@ export const makeForgejoClient = (
     budget: PageBudget,
     isLast?: (batch: ReadonlyArray<A>) => boolean,
     pageSize = PAGE_SIZE,
-    maxPages?: number,
   ) =>
     paginate(
       budget,
       (number) =>
         page(token, path, { ...query, limit: String(pageSize), page: String(number) }, item),
       isLast,
-      "total",
-      maxPages,
     )
 
   /** Every item of a paginated list up to MAX_PAGES pages, or its first `max`. */
@@ -650,18 +654,40 @@ export const makeForgejoClient = (
     repoById: (token, id) =>
       api(token, `/repositories/${id}`, {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
     repoIssues: (token, repo, issues, budget = { remaining: MAX_PAGES }) =>
-      listing(
-        token,
-        `${repoPath(repo)}/issues`,
-        issues.state === "open"
-          ? { type: "issues", state: "open" }
-          : { type: "issues", state: "closed", since: issues.updatedSince },
-        ForgejoRepoIssue,
-        budget,
-        undefined,
-        PAGE_SIZE,
-        MAX_PAGES,
-      ),
+      Effect.suspend(() => {
+        const query =
+          issues.state === "open"
+            ? { type: "issues", state: "open" }
+            : { type: "issues", state: "closed", since: issues.updatedSince }
+        const totals = new Set<number>()
+        return paginate(
+          budget,
+          (number) =>
+            page(
+              token,
+              `${repoPath(repo)}/issues`,
+              { ...query, limit: String(PAGE_SIZE), page: String(number) },
+              ForgejoRepoIssue,
+            ).pipe(
+              Effect.map((read) => {
+                if (read.total !== undefined) totals.add(read.total)
+                return read
+              }),
+            ),
+          undefined,
+          "total",
+          MAX_PAGES,
+        ).pipe(
+          Effect.map(
+            ({ items, complete }): IssueListingRead => ({
+              items,
+              complete,
+              changed:
+                totals.size > 1 || new Set(items.map((issue) => issue.number)).size < items.length,
+            }),
+          ),
+        )
+      }),
     issue: (token, repo, number) =>
       api(token, `${repoPath(repo)}/issues/${number}`, {}, ForgejoRepoIssue).pipe(
         Effect.map(({ body }) => body),
