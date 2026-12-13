@@ -578,6 +578,27 @@ describe("GET /api/board", () => {
       )
     })
 
+    it("leaves out a repository renamed while its listing was read, and the name it took", async () => {
+      // big keeps the second of two reads at a time busy until api's read has ended, so web is
+      // read after the renames, which come between two pages of api's open listing.
+      const big = boardRepo("big", {
+        issues: Array.from({ length: 12 }, (_, index) => boardIssue("big", index + 1)),
+      })
+      const web = boardRepo("web", { issues: [boardIssue("web", 1)] })
+      const { forgejo, changes, read, save } = await shiftingBoard({ others: [big, web] })
+      const board = await save(["api", "big", "web"])
+      changes.push(() => {
+        forgejo.renameRepo("acme", "web", "legacy")
+        forgejo.renameRepo("acme", "api", "web")
+      })
+
+      const answer = await read(board)
+
+      expect(changes).toEqual([])
+      expect(answer.failedRepos).toEqual([])
+      expect(answer.cards.map((card) => card.key.split("#")[0])).toEqual(Array(12).fill("acme/big"))
+    })
+
     it("leaves out a changed repository and another name that its own read answered once renamed", async () => {
       // big keeps the second of two reads at a time busy until api's first read has ended, so web
       // is read after the renames and api only again after that.

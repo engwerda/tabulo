@@ -52,6 +52,12 @@ type RepoRead =
   | { readonly _tag: "AccessUnknown"; readonly name: string; readonly message: string }
   /** A repository whose issues changed while its listings were read. */
   | { readonly _tag: "Changed"; readonly repo: ForgejoRepo }
+  /**
+   * A repository whose own read answered under the name, but whose listings or issue reads then
+   * answered another repository: a rename moved the name while it was read. The name is unreadable,
+   * and the repository counts as one it answered.
+   */
+  | { readonly _tag: "NameMoved"; readonly repo: ForgejoRepo }
 
 const NO_ISSUES: IssueListingRead = { items: [], complete: true, changed: false }
 
@@ -168,7 +174,7 @@ export const readBoardRepos = (
             // A listing read after a rename lists the issues of whichever repository holds the
             // name by then, which the repository's own read does not describe.
             if (issues.some((issue) => !isIssueOf(forgejoRepo, issue))) {
-              return Effect.succeed({ _tag: "Unreadable" })
+              return Effect.succeed({ _tag: "NameMoved", repo: forgejoRepo })
             }
             // Part of a repository's issues would show its others as moved or closed on every
             // page, so a repository whose listing needs more than 100 pages fails on its own.
@@ -199,7 +205,7 @@ export const readBoardRepos = (
                   }
                 }
                 return each.some((issue) => !isIssueOf(forgejoRepo, issue))
-                  ? { _tag: "Unreadable" }
+                  ? { _tag: "NameMoved", repo: forgejoRepo }
                   : { _tag: "Loaded", repo: forgejoRepo, issues: each }
               }),
               Effect.catchTag(FORGEJO_READ_ERRORS, (failure) =>
@@ -278,6 +284,7 @@ export const readBoardRepos = (
     const readIds = firstReads.flatMap((read) => ("repo" in read ? [read.repo.id] : []))
     const shared = new Set(readIds.filter((id, index) => readIds.indexOf(id) !== index))
     return reads.map((read): RepoIssues => {
+      if (read._tag === "NameMoved") return { _tag: "Unreadable" }
       if ((read._tag === "Loaded" || read._tag === "ListingFailed") && shared.has(read.repo.id)) {
         return { _tag: "Unreadable" }
       }

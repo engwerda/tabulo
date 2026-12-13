@@ -361,6 +361,9 @@ describe("a repository renamed between a board's reads", () => {
   })
 
   it("lists no issue twice on the plan when two repositories swap names", async () => {
+    // web's own read answers the first repository, and its listing, read after the swap, the
+    // second; next's read answers the first under its new name. Both names answered the first, so
+    // neither can be trusted.
     const { post, get, rename } = await renamedBetweenReads("/api/v1/repos/acme/web/issues", [
       ["web", "swap"],
       ["next", "web"],
@@ -371,11 +374,10 @@ describe("a repository renamed between a board's reads", () => {
 
     const answer = await plan(await get("/api/plan?org=acme"))
 
-    expect(answer.board).toMatchObject({ repos: ["api", "next"], unreadableRepos: 1 })
+    expect(answer.board).toMatchObject({ repos: ["api"], unreadableRepos: 2 })
     expect(answer.items.map((item) => [item.key, item.title])).toEqual([
       ["acme/api#1", "Plain open issue"],
       ["acme/api#2", "Retry failed webhooks"],
-      ["acme/next#9", "Dark mode toggle"],
     ])
   })
 
