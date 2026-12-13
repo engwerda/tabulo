@@ -234,13 +234,15 @@ const keptNeighbours = (
       }
       const key = "card" in answer ? answer.card.key : answer.key
       const listed = newest.get(key)
+      const sighting = "card" in answer ? sighted.get(identityOf(answer.card)) : undefined
       if (
         copies.length === 0 &&
         "card" in answer &&
         !kept.has(key) &&
-        (listed === undefined || !sameIssue(listed.data, answer.card))
+        (listed === undefined ||
+          !sameIssue(listed.data, answer.card) ||
+          (sighting !== undefined && sighting.data.key !== key))
       ) {
-        const sighting = sighted.get(identityOf(answer.card))
         kept.set(
           key,
           sighting === undefined

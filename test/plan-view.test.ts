@@ -1126,6 +1126,79 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(replaced.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
+  it("takes a new issue the drop rests on as a newer board lists it under its repository's new name, though an older plan lists it under the name it was saved under", () => {
+    // The member dropped api#2 in the backlog below a new issue on its way, saved as web#9. The
+    // plan, read before web was renamed site, lists it open; another board, read since, lists it
+    // closed at the same revision.
+    const create = madeCreate(
+      { org: "acme", board: "default" },
+      { repo: "web", title: "New", column: "todo" },
+      "2026-11-09T12:00:00Z",
+    )
+    const resting = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#2",
+          toSprint: null,
+          target: { _tag: "Between", afterKey: create.key, beforeKey: "acme/api#4" },
+        },
+      },
+      {
+        ...NOTHING_AHEAD,
+        writes: [create],
+        placedBy: new Map([[create.key, { column: create, rank: create }]]),
+      },
+    )
+    const closed = {
+      ...siteOf(planned("a1")),
+      state: "closed" as const,
+      closedAt: "2026-11-10T09:00:00Z",
+    }
+    const board: Board = {
+      org: "acme",
+      board: { ...backlog.board, id: "other", repos: ["site"] },
+      viewerCanArrange: true,
+      columns: backlog.columns,
+      allColumns: backlog.columns,
+      cards: [closed],
+      failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: null,
+      sprintSince: null,
+      sprintLimit: "2026-08-09T09:00:00.000Z",
+    }
+    const views = project(
+      {
+        boards: new Map([["other", { data: board, readAt: 2 }]]),
+        plans: new Map([
+          [
+            "default",
+            readOf(
+              ["api", "web"],
+              [web(planned("a1")), item(2, planned("a3")), item(4, planned("a7"))],
+              1,
+            ),
+          ],
+        ]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      {
+        ...NO_WRITES,
+        pending: [resting],
+        answers: new Map([[create, { card: web(planned("a1")) }]]),
+        created: new Map([[create.key, "acme/web#9"]]),
+      },
+    )
+
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
   it("takes the issue as a newer read lists it under its repository's new name, though a later read lists another repository's issue under that name", () => {
     // web was renamed site; another board's plan lists the issue back in the backlog, and the
     // drop's board's later plan lists the issue of a repository that took the name site since.
