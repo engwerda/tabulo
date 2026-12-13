@@ -257,6 +257,7 @@ describe("what a queued move or new issue sends", () => {
       org: "acme",
       board: "k3x9q2m7",
       repo: "api",
+      repoId: testRepoId("api"),
       number: 3,
       fromColumn: "Status/Review",
       toColumn: "todo",

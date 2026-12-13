@@ -72,7 +72,7 @@ export const findPreview = (data: Dashboard, ref: string): Preview | undefined =
   if (item !== undefined) {
     return {
       ref: itemRef(item),
-      issue: panelIssue(item.repo, item.number, {
+      issue: panelIssue(item.repo, item.repoId, item.number, {
         kind: item.kind,
         title: item.title,
         url: item.url,
@@ -85,7 +85,7 @@ export const findPreview = (data: Dashboard, ref: string): Preview | undefined =
   if (about === null) return undefined
   return {
     ref: about.ref,
-    issue: panelIssue(about.notification.repo, about.number, {
+    issue: panelIssue(about.notification.repo, about.notification.repoId, about.number, {
       kind: about.kind,
       title: about.notification.title,
       url: about.notification.url,

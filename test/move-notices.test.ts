@@ -27,7 +27,7 @@ const moveOf = (from: string, to: string, origin: MoveOrigin = "board") =>
   madeMove(
     issueMove(
       { org: "acme", board: "default" },
-      { ...issue, column: from },
+      { ...issue, repoId: testRepoId("web"), column: from },
       {
         key: "acme/web#68",
         toColumn: to,
@@ -80,11 +80,15 @@ describe("a move the server refused", () => {
     },
   )
 
-  it("says the same of a column the board hides since as of a repository it no longer reads", () => {
+  it("says the same of a column the board hides since, a repository it no longer reads, and a name another repository took", () => {
     const write = moveOf("todo", "Status/Blocked")
     const notices = [
       refused("off_board", "The board no longer shows web"),
       refused("column_hidden", "The board no longer shows the Blocked column"),
+      refused(
+        "issue_replaced",
+        "acme/web#68 is now another issue: its repository was renamed or replaced meanwhile",
+      ),
     ].map((error) => moveFailedNotice(error, write, columnTitle, retry))
 
     expect(notices).toEqual([
@@ -98,6 +102,13 @@ describe("a move the server refused", () => {
         tone: "warning",
         title: { before: "", issue, after: " did not move" },
         detail: "The board no longer shows the Blocked column.",
+        key: "card:web#68",
+      },
+      {
+        tone: "warning",
+        title: { before: "", issue, after: " did not move" },
+        detail:
+          "acme/web#68 is now another issue: its repository was renamed or replaced meanwhile.",
         key: "card:web#68",
       },
     ])
@@ -180,6 +191,7 @@ describe("a saved move's notice", () => {
     org: "acme",
     board: "default",
     repo: "web",
+    repoId: testRepoId("web"),
     number: 68,
     fromColumn,
     toColumn,

@@ -855,6 +855,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         org: "acme",
         board: "default",
         repo: "api",
+        repoId: testRepoId("api"),
         number: 3,
         fromColumn: "done",
         cardMove: {

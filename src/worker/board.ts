@@ -40,6 +40,7 @@ import {
   BoardWriteForbidden,
   type ForgejoError,
   ForgejoForbidden,
+  IssueReplaced,
   PageBudgetExhausted,
 } from "./errors.ts"
 import {
@@ -694,7 +695,26 @@ export const labelIdentifier = (orgLabels: ReadonlyArray<ForgejoLabel>, label: F
 
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-type IssueRequest = { readonly org: string; readonly repo: string; readonly number: number }
+type IssueRequest = {
+  readonly org: string
+  readonly repo: string
+  readonly repoId: number
+  readonly number: number
+}
+
+/**
+ * Refuses a write to the issue `request` names when a read by its repository's name answered
+ * another repository, `repoId`, than the one the member acted on: it took the name of one renamed
+ * away.
+ */
+const refuseReplaced = (repoId: number, request: IssueRequest) =>
+  repoId === request.repoId
+    ? Effect.void
+    : Effect.fail(
+        new IssueReplaced({
+          issue: cardKey(request.org.toLowerCase(), request.repo.toLowerCase(), request.number),
+        }),
+      )
 
 /** Refuses a write to an archived repository, which Forgejo answers 423 to. */
 export const refuseArchived = (repo: ForgejoRepo) =>
@@ -707,16 +727,19 @@ export const refuseArchived = (repo: ForgejoRepo) =>
     : Effect.void
 
 /**
- * Reads the repository and issue a card edit names. Refuses a pull request and an issue of an
- * archived repository before anything is written.
+ * Reads the repository and issue a card edit names. Refuses an issue of another repository than
+ * the one the member acted on, a pull request, and an issue of an archived repository before
+ * anything is written.
  */
-const editableIssue = (token: AccessToken, repoRef: RepoRef, number: number) =>
+const editableIssue = (token: AccessToken, repoRef: RepoRef, request: IssueRequest) =>
   Effect.gen(function* () {
     const forgejo = yield* ForgejoClient
     const [repo, issue] = yield* Effect.all(
-      [forgejo.repo(token, repoRef), forgejo.issue(token, repoRef, number)],
+      [forgejo.repo(token, repoRef), forgejo.issue(token, repoRef, request.number)],
       { concurrency: "unbounded" },
     )
+    yield* refuseReplaced(repo.id, request)
+    yield* refuseReplaced(issue.repository.id, request)
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests are not on the board" })
     }
@@ -755,7 +778,7 @@ const editCard = <E>(
     const org = repoRef.owner
     const settings = yield* BoardConfig
     const [{ repo, issue }, orgLabels] = yield* Effect.all(
-      [editableIssue(token, repoRef, request.number), readOrgLabels(token, org)],
+      [editableIssue(token, repoRef, request), readOrgLabels(token, org)],
       { concurrency: "unbounded" },
     )
     const layout = boardLayout(settings.statusScope, orgLabels, UNORDERED)
@@ -864,14 +887,16 @@ const plainHtml = (text: string) =>
   `<p>${text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\n", "<br>\n")}</p>`
 
 /**
- * Comments on an issue or pull request as the user who owns `token`; Forgejo decides who may
- * comment.
+ * Comments on an issue or pull request as the user who owns `token`, unless its repository's name
+ * now names another repository than the one the member acted on; Forgejo decides who may comment.
  */
 export const addComment = (token: AccessToken, _login: string, request: AddCommentRequest) =>
   Effect.gen(function* () {
     const repoRef = yield* parseRepoQuery(request.org, request.repo)
     const forgejo = yield* ForgejoClient
-    yield* refuseArchived(yield* forgejo.repo(token, repoRef))
+    const repo = yield* forgejo.repo(token, repoRef)
+    yield* refuseReplaced(repo.id, request)
+    yield* refuseArchived(repo)
     const comment = yield* forgejo.createComment(token, repoRef, request.number, request.body)
     const bodyHtml = yield* renderIssueMarkdown(token, repoRef, comment.body).pipe(
       Effect.catch((error) =>

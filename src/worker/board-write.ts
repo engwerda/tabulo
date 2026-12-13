@@ -38,6 +38,7 @@ import {
   type ForgejoError,
   ForgejoForbidden,
   ForgejoMovePartlyApplied,
+  IssueReplaced,
   OffBoard,
   PlanChanged,
 } from "./errors.ts"
@@ -372,6 +373,9 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     if (!answersAs(repo.full_name, repoRef) || !answersAs(issue.repository.full_name, repoRef)) {
       return yield* new OffBoard({ repo: request.repo })
     }
+    // A repository that took the name of the one the member acted on since holds another issue.
+    // The issue read answering another repository than this read is a stale board (below).
+    if (repo.id !== request.repoId) return yield* new IssueReplaced({ issue: movedKey })
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests are not on the board" })
     }

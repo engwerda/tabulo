@@ -147,6 +147,7 @@ const session = async (
     boardOver,
     order,
     seed,
+    idOf,
     /** Makes the server store no plan for the next write, as when the plan changed meanwhile. */
     refusePlacement: d1.arm,
     client: orgClient(call, cookie),
@@ -181,7 +182,7 @@ const fulfilled = { status: "fulfilled" }
 
 describe("a move on its way on another board", () => {
   it("shows two moves to the top of a narrow board where the server puts them on a wider one", async () => {
-    const { client, ok, boardOver, seed } = await session([
+    const { client, ok, boardOver, seed, idOf } = await session([
       repo("api", API, [issue("api", 70), issue("api", 66)]),
       repo("mobile", MOBILE, [issue("mobile", 54)]),
       repo("web", WEB, [
@@ -199,6 +200,7 @@ describe("a move on its way on another board", () => {
       org: "acme",
       board: "default",
       repo: "mobile",
+      repoId: idOf("mobile"),
       number: 54,
       fromColumn: "todo",
       toColumn: "todo",
@@ -1471,7 +1473,7 @@ describe("an issue that a newer read shows elsewhere", () => {
   it("moves on every board, so a new issue goes first in the column the member saw", async () => {
     // Round 9: the Plan page read that someone moved api#1 from Todo to Review; the board kept it
     // in Todo and named it as the new issue's neighbour, and the new issue landed second.
-    const { client, order, ok } = await session([
+    const { client, order, ok, idOf } = await session([
       repo("api", API, [issue("api", 1), issue("api", 2)]),
     ])
     await order(["acme/api#1", "acme/api#2"])
@@ -1480,6 +1482,7 @@ describe("an issue that a newer read shows elsewhere", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: idOf("api"),
       number: 1,
       fromColumn: "todo",
       toColumn: REVIEW,
@@ -1500,7 +1503,7 @@ describe("an issue that a newer read shows elsewhere", () => {
   it("leaves every board when a newer read that would show it leaves it out", async () => {
     // A board over api that hides Review reads after someone moved api#1 there; the default board,
     // read before, cannot tell where api#1 went, so it shows it nowhere and names api#2 instead.
-    const { client, order, ok, boardOver } = await session([
+    const { client, order, ok, boardOver, idOf } = await session([
       repo("api", API, [issue("api", 1), issue("api", 2)]),
     ])
     await order(["acme/api#1", "acme/api#2"])
@@ -1510,6 +1513,7 @@ describe("an issue that a newer read shows elsewhere", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: idOf("api"),
       number: 1,
       fromColumn: "todo",
       toColumn: REVIEW,
@@ -1531,7 +1535,7 @@ describe("an issue that a newer read shows elsewhere", () => {
   })
 
   it("leaves every board and plan once a newer plan read leaves it out as closed", async () => {
-    const { client, order, ok } = await session([
+    const { client, order, ok, idOf } = await session([
       repo("api", API, [issue("api", 1), issue("api", 2)]),
     ])
     await order(["acme/api#1", "acme/api#2"])
@@ -1540,6 +1544,7 @@ describe("an issue that a newer read shows elsewhere", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: idOf("api"),
       number: 1,
       fromColumn: "todo",
       toColumn: "done",
@@ -1580,7 +1585,7 @@ describe("a newer read on a page the member left", () => {
   })
 
   it("still shows a closed issue nowhere after TanStack Query would let go of it", async () => {
-    const { client, order, ok } = await session([
+    const { client, order, ok, idOf } = await session([
       repo("api", API, [issue("api", 1), issue("api", 2)]),
     ])
     await order(["acme/api#1", "acme/api#2"])
@@ -1590,6 +1595,7 @@ describe("a newer read on a page the member left", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: idOf("api"),
       number: 1,
       fromColumn: "todo",
       toColumn: "done",
@@ -1778,6 +1784,7 @@ describe("Retry and Undo of a card someone changed since", () => {
         org: "acme",
         board: "default",
         repo: "web",
+        repoId: all.idOf("web"),
         number,
         fromColumn,
         toColumn: "done",
@@ -2259,7 +2266,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
     // Round 12: the Plan page read a board that now also covers web, whose recently closed issues
     // only a board read lists. Back on the board offline, the card menu moved mobile#45 to the top
     // of Done, which sent mobile#51 as its neighbour, behind web#54.
-    const { client, boardOver, ok } = await session([
+    const { client, boardOver, ok, idOf } = await session([
       repo("mobile", MOBILE, [issue("mobile", 45), issue("mobile", 51, "done")]),
       repo("web", WEB, [issue("web", 5), issue("web", 54, "done")]),
     ])
@@ -2269,6 +2276,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
         org: "acme",
         board: "default",
         repo: name,
+        repoId: idOf(name),
         number,
         fromColumn: "done",
         toColumn: "done",
@@ -2350,7 +2358,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
     // yet. Forgejo then let them, and the Plan page's read at the same version listed both. Moving
     // mobile#45 to the top of Done sent mobile#51 as its neighbour, behind web#54.
     let webReadable = true
-    const { client, boardOver, ok } = await session(
+    const { client, boardOver, ok, idOf } = await session(
       [
         repo("mobile", MOBILE, [issue("mobile", 45), issue("mobile", 51, "done")]),
         repo("web", WEB, [issue("web", 5), issue("web", 54, "done")]),
@@ -2366,6 +2374,7 @@ describe("a write made on a board whose listing leaves out what its newest setti
         org: "acme",
         board: "default",
         repo: name,
+        repoId: idOf(name),
         number,
         fromColumn: "done",
         toColumn: "done",

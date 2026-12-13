@@ -9,9 +9,10 @@ import {
   previewKeyAction,
   withPreviewParam,
 } from "../src/client/issue/preview.ts"
+import { testRepoId } from "./fixtures.ts"
 
 const preview = (fullName: string, number: number, title = `Issue ${number}`) => ({
-  issue: panelIssue(fullName, number, {
+  issue: panelIssue(fullName, testRepoId(fullName), number, {
     kind: "issue",
     title,
     url: `https://forgejo.example/${fullName}/issues/${number}`,

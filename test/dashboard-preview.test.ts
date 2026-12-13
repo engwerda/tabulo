@@ -8,6 +8,7 @@ import {
   withoutNotification,
 } from "../src/client/dashboard-preview.ts"
 import type { Dashboard, DashboardItem, NotificationItem, Section } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 
 const item = (
   repo: string,
@@ -16,6 +17,7 @@ const item = (
 ): DashboardItem => ({
   kind: "issue",
   repo,
+  repoId: testRepoId(repo),
   number,
   title: `Issue ${number}`,
   url: `https://forgejo.example/${repo}/issues/${number}`,
@@ -33,7 +35,15 @@ const notification = (
   repo: string,
   url: string,
   title = `Notification ${id}`,
-): NotificationItem => ({ id, title, subjectType, repo, url, updatedAt: "2026-11-07T08:00:00Z" })
+): NotificationItem => ({
+  id,
+  title,
+  subjectType,
+  repo,
+  repoId: testRepoId(repo),
+  url,
+  updatedAt: "2026-11-07T08:00:00Z",
+})
 
 const loaded = <A>(items: ReadonlyArray<A>): Section<A> => ({
   _tag: "Loaded",
@@ -88,6 +98,7 @@ describe("findPreview", () => {
         key: "acme/web#8",
         owner: "acme",
         repo: "web",
+        repoId: found.repoId,
         number: 8,
         kind: "issue",
         title: "Document the release process",
@@ -150,6 +161,7 @@ describe("findPreview", () => {
         key: "acme/web#9",
         owner: "acme",
         repo: "web",
+        repoId: alone.repoId,
         number: 9,
         kind,
         title: "Translate the sign-in page",

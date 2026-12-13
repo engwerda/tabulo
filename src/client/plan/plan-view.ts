@@ -617,7 +617,7 @@ export const findPlanPreview = (
     const item = items[index]
     if (item !== undefined && isAnswered(item)) {
       return {
-        issue: panelIssue(`${org}/${item.repo}`, item.number, {
+        issue: panelIssue(`${org}/${item.repo}`, item.repoId, item.number, {
           kind: "issue",
           title: item.title,
           url: item.url,

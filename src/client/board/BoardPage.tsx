@@ -79,7 +79,6 @@ import {
   FILTER_PARAMS,
   isAnswered,
   isFiltered,
-  isNewIssue,
   ME,
   matchesFilters,
   panelCards,
@@ -629,9 +628,18 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   })
 
   const toggleAssigned = (card: ShownCard) => {
+    // A new issue on its way shows no assign action.
+    if (!isAnswered(card)) return
     const assigned = card.assignees.some((assignee) => assignee.login === viewer.login)
     const set = (to: boolean) => () =>
-      setAssignee({ org, repo: card.repo, number: card.number, login: viewer.login, assigned: to })
+      setAssignee({
+        org,
+        repo: card.repo,
+        repoId: card.repoId,
+        number: card.number,
+        login: viewer.login,
+        assigned: to,
+      })
     update.mutate({
       run: set(!assigned),
       undo: {
@@ -677,8 +685,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     selectedRef === null || data === undefined
       ? undefined
       : data.cards.find(
-          (card) =>
-            !isNewIssue(card.key) && cardRef(card).toLowerCase() === selectedRef.toLowerCase(),
+          (card): card is BoardCard =>
+            isAnswered(card) && cardRef(card).toLowerCase() === selectedRef.toLowerCase(),
         )
   const selectedColumn =
     selectedCard === undefined || data === undefined
@@ -1374,7 +1382,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                 count: selectedColumn.length,
                 hidden: selectedHidden,
               }}
-              plan={isAnswered(selectedCard) ? planRows(selectedCard) : null}
+              plan={planRows(selectedCard)}
               onStep={step}
               onMoveTo={(column) => moveToTop(selectedCard, column)}
               onToggleAssigned={() => toggleAssigned(selectedCard)}

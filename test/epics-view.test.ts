@@ -189,6 +189,7 @@ describe("epic preview", () => {
         key: "acme/web#9",
         owner: "acme",
         repo: "Web",
+        repoId: "acme/Web".length,
         number: 9,
         kind: "issue",
         title: "Checkout form",

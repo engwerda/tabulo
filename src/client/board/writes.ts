@@ -29,13 +29,7 @@ import {
   resolvePlace,
   type ShownPlan,
 } from "../plan/plan-view.ts"
-import {
-  type CardMove,
-  isAnswered,
-  isNewIssue,
-  NEW_ISSUE_PREFIX,
-  type ShownBoard,
-} from "./board-view.ts"
+import { type CardMove, isAnswered, NEW_ISSUE_PREFIX, type ShownBoard } from "./board-view.ts"
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 
 // A write on its way, from when the member makes it to what it sends when its turn comes: card
@@ -230,6 +224,8 @@ export type MoveWrite = {
   /** The board it was made on. */
   readonly board: string
   readonly repo: string
+  /** The Forgejo id of the card's repository, which the server checks `repo` still names. */
+  readonly repoId: number
   readonly number: number
   /** The column the member saw the card in, which the server checks Forgejo still has. */
   readonly fromColumn: string
@@ -263,18 +259,19 @@ export type MoveWrite = {
  */
 export type IssueMove = Pick<
   MoveWrite,
-  "org" | "board" | "repo" | "number" | "fromColumn" | "cardMove"
+  "org" | "board" | "repo" | "repoId" | "number" | "fromColumn" | "cardMove"
 >
 
 /** The move `cardMove` of `card` on the board `on`, from the column `card` is in. */
 export const issueMove = (
   on: { readonly org: string; readonly board: string },
-  card: Pick<BoardCard, "repo" | "number" | "column">,
+  card: Pick<BoardCard, "repo" | "repoId" | "number" | "column">,
   cardMove: CardMove,
 ): IssueMove => ({
   org: on.org,
   board: on.board,
   repo: card.repo,
+  repoId: card.repoId,
   number: card.number,
   fromColumn: card.column,
   cardMove,
@@ -286,7 +283,7 @@ export const issueMove = (
  */
 export const boardMove = (board: ShownBoard, cardMove: CardMove): IssueMove | undefined => {
   const card = board.cards.find((each) => each.key === cardMove.key)
-  if (card === undefined || isNewIssue(card.key)) return undefined
+  if (card === undefined || !isAnswered(card)) return undefined
   return issueMove({ org: board.org, board: board.board.id }, card, cardMove)
 }
 
@@ -363,6 +360,7 @@ export const sentMove = (
     org: write.org,
     board: write.board,
     repo: write.repo,
+    repoId: write.repoId,
     number: write.number,
     fromColumn: earlierMoves(write).at(-1)?.cardMove.toColumn ?? write.fromColumn,
     toColumn: cardMove.toColumn,
@@ -711,9 +709,9 @@ export const retryMove = (
   error: Error,
   created: ReadonlyMap<string, string>,
 ): IssueMove => {
-  const { org, board, repo, number, cardMove } = savedMove(write, created)
+  const { org, board, repo, repoId, number, cardMove } = savedMove(write, created)
   const from = sentMove(error instanceof MoveSkipped ? error.after : write, created).fromColumn
-  return { org, board, repo, number, fromColumn: from, cardMove }
+  return { org, board, repo, repoId, number, fromColumn: from, cardMove }
 }
 
 /** A sprint's name and days. */

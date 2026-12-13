@@ -24,9 +24,13 @@ beforeEach(async () => {
   ])
 })
 
+/** The Forgejo id of api, which every move of these tests names. */
+const API_ID = 1
+
 const boardsOrg = (): FakeOrg =>
   acme([
     boardRepo("api", {
+      id: API_ID,
       issues: [boardIssue("api", 1), boardIssue("api", 2, { labels: [inProgress] })],
     }),
     boardRepo("Web", { issues: [boardIssue("Web", 3, { labels: [backlog] })] }),
@@ -597,7 +601,7 @@ const planRows = async () =>
   ).results
 
 const moveBody = (
-  repo: string,
+  repo: "api",
   number: number,
   fromColumn: string,
   toColumn: string,
@@ -607,6 +611,7 @@ const moveBody = (
   org: "acme",
   board,
   repo,
+  repoId: API_ID,
   number,
   fromColumn,
   toColumn,

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { type ReactNode, useState } from "react"
-import type { BoardColumn, IssueOptions } from "../../shared/api.ts"
+import type { BoardCard, BoardColumn, IssueOptions } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { fetchIssueOptions, setAssignee, setLabel, setMilestone } from "../api.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
@@ -13,7 +13,6 @@ import { SearchField } from "../ui/SearchField.tsx"
 import { ColumnDot, LabelName, RepoIssueRef } from "./BoardCardView.tsx"
 import type { CardsHidden } from "./BoardColumnView.tsx"
 import type { CardUpdate } from "./BoardPage.tsx"
-import type { ShownCard } from "./board-view.ts"
 
 type Choice = {
   readonly value: string
@@ -155,7 +154,7 @@ const Picker = ({
 
 type CardPanelProps = {
   readonly org: string
-  readonly card: ShownCard
+  readonly card: BoardCard
   readonly columns: ReadonlyArray<BoardColumn>
   readonly viewer: string
   readonly movable: boolean
@@ -220,7 +219,7 @@ export const CardPanel = ({
   const column = columns.find((candidate) => candidate.key === card.column)
   const assigned = card.assignees.some((assignee) => assignee.login === viewer)
   const closed = card.state === "closed"
-  const ref = { org, repo: card.repo, number: card.number }
+  const ref = { org, repo: card.repo, repoId: card.repoId, number: card.number }
   const name = `${card.repo}#${card.number}`
 
   const choicesFrom = (build: (data: IssueOptions) => ReadonlyArray<Choice>): Choices =>
@@ -280,6 +279,7 @@ export const CardPanel = ({
         key: card.key,
         owner: org,
         repo: card.repo,
+        repoId: card.repoId,
         number: card.number,
         kind: "issue",
         title: card.title,

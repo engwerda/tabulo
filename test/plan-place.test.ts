@@ -835,7 +835,7 @@ describe("POST /api/plan/place into a sprint", () => {
   })
 
   it("keeps an issue's sprint when its points are set or its card moves on the board", async () => {
-    const { post, place, placed, sprint } = await sprinting()
+    const { post, place, placed, sprint, forgejo } = await sprinting()
     await placed(await place("api", 1, { toSprint: sprint.id }))
 
     const estimated = await post("/api/plan/points", {
@@ -849,6 +849,7 @@ describe("POST /api/plan/place into a sprint", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: forgejo.repoId("acme", "api"),
       number: 1,
       fromColumn: "todo",
       toColumn: "Status/Review",

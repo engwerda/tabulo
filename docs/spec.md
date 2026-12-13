@@ -72,7 +72,8 @@ browser; a tab whose session changes to another user reloads.
   another repository takes the name of one renamed away, the key names another issue, which never
   shows the first one's plan. The page also matches the member's placements and estimates of an
   issue, their answers, and the issues a deletion of a sprint answers by it, and a placement or
-  estimate names it to the server, which refuses one whose name now names another issue. A new
+  estimate, a card's move or edit, and a comment name it to the server, which refuses one whose
+  name now names another issue. A new
   issue on its way has no repository id until the server answers it, so it is no issue a plan
   names. A transfer to another organization leaves the plan with the old
   organization, and the receiving organization plans the issue afresh. Pull requests have no plan.
@@ -512,8 +513,9 @@ board read writes nothing, and hiding a column changes no plan.
 Moves and new issues name the board they were made on; card edits do not. A move changes the
 issue's column on every board.
 
-`POST /api/board/move` takes `{ org, board, repo, number, fromColumn, toColumn, place }`. `board` is
-the board the move was made on. `fromColumn` is the column the client showed the card in, or, for a
+`POST /api/board/move` takes `{ org, board, repo, repoId, number, fromColumn, toColumn, place }`.
+`board` is the board the move was made on, and `repoId` the Forgejo id of the card's repository as
+the member saw it (`repoId` of the card). `fromColumn` is the column the client showed the card in, or, for a
 move made on the board while the member's earlier moves of the card were on their way, the column
 the last of them moves it to. Undo and Retry send the column their notice names. `place` is one of:
 
@@ -537,9 +539,11 @@ The server makes every check before it writes anything:
    another full name, because it was renamed or transferred, so the board no longer shows it under
    that name, and 409 with the code `column_hidden` when the board hides `toColumn`. The name
    counts in the read of the repository and in the read of the issue, which a rename between the
-   two gives the new name. The message names the repository or the column. The server checks the
-   repository's name before whether the issue is a pull request or the repository is archived, as
-   a placement does.
+   two gives the new name. The message names the repository or the column. It answers 409 with
+   the code `issue_replaced` when the repository read answers another id than `repoId`: the
+   repository the member saw was renamed away and another took its name, so the number names
+   another issue. The server checks the repository's name and id before whether the issue is a
+   pull request or the repository is archived, as a placement does.
 3. Checks that the user's board is current. If the issue read names another repository id than
    the repository read, because another repository was renamed into the name between the two
    reads, if Forgejo has the card in another column than `fromColumn`, if `afterKey` or
@@ -618,9 +622,12 @@ server makes every check, and reads the column's top, before Forgejo creates the
    board had none or no write of the plan answered.
 
 The card edits `POST /api/board/assignees`, `labels`, `milestone`, and `comment` take
-`{ org, repo, number }` and their own fields. Each answers 400 to an invalid name, number, or
-field and, except `comment`, to a pull request, and 403 if the repository is archived, before
-it writes. A Forgejo refusal answers with its status. An edit that finds the issue already as
+`{ org, repo, repoId, number }` and their own fields, where `repoId` is the Forgejo id of the
+repository the member saw the issue in. Each answers 400 to an invalid name, number, or field,
+409 with the code `issue_replaced` when the repository's read, or, except `comment`, the issue's
+answers another repository id than `repoId`, and, except `comment`, 400 to a pull request, and 403
+if the repository is archived, before it writes. A rename that keeps the repository's id changes
+nothing: Forgejo redirects the old name to the repository. A Forgejo refusal answers with its status. An edit that finds the issue already as
 asked writes nothing. Forgejo ignores some writes without an error when the user may not make
 them; when the issue is still not as asked after the write, Tabulo answers 403. Every edit but
 `comment` answers with the card as the board shows it, with its plan.

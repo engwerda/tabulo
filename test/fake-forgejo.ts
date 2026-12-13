@@ -1054,6 +1054,14 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     /** The current state of an issue, after any writes. */
     issue: (owner: string, repo: string, number: number) =>
       findRepo(owner, repo)?.issues.find((issue) => issue.number === number),
+    /**
+     * The Forgejo id of the repository that has the name now, or that the fake gave a repository
+     * only the dashboard's fixtures name; undefined when none has it.
+     */
+    repoId: (owner: string, name: string) => {
+      const repo = findRepo(owner, name)
+      return repo === undefined ? namedRepoIds.get(`${owner}/${name}`.toLowerCase()) : repoId(repo)
+    },
     /** The repository as the fake holds it now, which a test changes as an admin would. */
     repo: (owner: string, name: string) => {
       const repo = findRepo(owner, name)

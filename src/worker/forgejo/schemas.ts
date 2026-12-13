@@ -21,7 +21,7 @@ export const ForgejoIssue = Schema.Struct({
   user: Schema.Struct({ login: Schema.String }),
   updated_at: Schema.String,
   comments: Schema.Number,
-  repository: Schema.Struct({ full_name: Schema.String }),
+  repository: Schema.Struct({ id: Schema.Number, full_name: Schema.String }),
   pull_request: Schema.optionalKey(Schema.NullOr(Schema.Struct({}))),
 })
 export type ForgejoIssue = typeof ForgejoIssue.Type
@@ -33,7 +33,7 @@ export const ForgejoNotification = Schema.Struct({
     type: Schema.String,
     html_url: Schema.String,
   }),
-  repository: Schema.Struct({ full_name: Schema.String }),
+  repository: Schema.Struct({ id: Schema.Number, full_name: Schema.String }),
   updated_at: Schema.String,
 })
 export type ForgejoNotification = typeof ForgejoNotification.Type

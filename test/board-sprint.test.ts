@@ -306,6 +306,7 @@ describe("the top of Done", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: forgejo.repoId("acme", "api"),
       number: 2,
       fromColumn: "Status/In Progress",
       toColumn: "done",

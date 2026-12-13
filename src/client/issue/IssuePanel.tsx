@@ -199,7 +199,13 @@ const CommentBox = ({
   const comment = useMutation({
     mutationKey: [...boardWriteKey(issue.owner), "comment"],
     mutationFn: (body: string) =>
-      addComment({ org: issue.owner, repo: issue.repo, number: issue.number, body }),
+      addComment({
+        org: issue.owner,
+        repo: issue.repo,
+        repoId: issue.repoId,
+        number: issue.number,
+        body,
+      }),
     onMutate: () => {
       if (!navigator.onLine) {
         toast({

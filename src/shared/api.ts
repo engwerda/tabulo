@@ -5,6 +5,8 @@ export const Label = Schema.Struct({ id: Schema.Number, name: Schema.String, col
 export const DashboardItem = Schema.Struct({
   kind: Schema.Literals(["issue", "pull"]),
   repo: Schema.String,
+  /** The repository's Forgejo id, which a comment on the item names (`IssueRef`). */
+  repoId: Schema.Number,
   number: Schema.Number,
   title: Schema.String,
   url: Schema.String,
@@ -21,6 +23,8 @@ export const NotificationItem = Schema.Struct({
   title: Schema.String,
   subjectType: Schema.String,
   repo: Schema.String,
+  /** The repository's Forgejo id, which a comment on the notification's issue names. */
+  repoId: Schema.Number,
   url: Schema.String,
   updatedAt: Schema.String,
 })
@@ -326,6 +330,8 @@ export const MoveCardRequest = Schema.Struct({
   /** The board the move was made on, which must read the card's repository and show the column. */
   board: Schema.String,
   repo: Schema.String,
+  /** The repository's Forgejo id the member acted on (`BoardCard.repoId`), as in `IssueRef`. */
+  repoId: Schema.Int.check(Schema.isGreaterThan(0)),
   number: Schema.Int.check(Schema.isGreaterThan(0)),
   /** The column the client showed the card in; a mismatch with Forgejo answers 409. */
   fromColumn: Schema.String,
@@ -443,9 +449,16 @@ export const IssueOptions = Schema.Struct({
 })
 export type IssueOptions = typeof IssueOptions.Type
 
+/**
+ * The issue a write names: by the repository's name, which the server reads it by, and by the
+ * repository's Forgejo id the member acted on (`BoardCard.repoId`). The server writes nothing when
+ * the name now names another repository's issue (409 `issue_replaced`), as once a repository took
+ * the name of one renamed away.
+ */
 const IssueRef = {
   org: Schema.String,
   repo: Schema.String,
+  repoId: Schema.Int.check(Schema.isGreaterThan(0)),
   number: Schema.Int.check(Schema.isGreaterThan(0)),
 }
 
@@ -794,16 +807,8 @@ export const MAX_FROM_LISTS = 128
 export const BacklogPlace = Schema.Union([Between, End])
 export type BacklogPlace = typeof BacklogPlace.Type
 
-/**
- * The issue a plan write names: by the repository's name, which the server reads it by, and by the
- * repository's Forgejo id the member acted on (`BoardCard.repoId`). The server writes nothing when
- * the name now names another repository's issue (409 `issue_replaced`), as once a repository took
- * the name of one renamed away.
- */
-const PlannedIssueRef = { ...IssueRef, repoId: Schema.Int.check(Schema.isGreaterThan(0)) }
-
 export const PlaceIssueRequest = Schema.Struct({
-  ...PlannedIssueRef,
+  ...IssueRef,
   /** The board whose plan the placement was made on, which must read the issue's repository. */
   board: Schema.String,
   /**
@@ -830,7 +835,7 @@ export const Points = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: M
  * after every other plan of the organization.
  */
 export const SetPointsRequest = Schema.Struct({
-  ...PlannedIssueRef,
+  ...IssueRef,
   points: Schema.NullOr(Points),
 })
 export type SetPointsRequest = typeof SetPointsRequest.Type
@@ -841,7 +846,7 @@ export type SetPointsRequest = typeof SetPointsRequest.Type
  * organization; taking it out changes only a plan it has.
  */
 export const SetEpicRequest = Schema.Struct({
-  ...PlannedIssueRef,
+  ...IssueRef,
   epic: Schema.NullOr(PlanId),
 })
 export type SetEpicRequest = typeof SetEpicRequest.Type

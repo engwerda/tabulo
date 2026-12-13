@@ -231,7 +231,7 @@ describe("POST /api/plan/points", () => {
 
 describe("an estimate and the board", () => {
   it("keeps its points when the card moves on the board", async () => {
-    const { estimate, answered, placed, post, get } = await estimating()
+    const { estimate, answered, placed, post, get, forgejo } = await estimating()
     await placed("api", 2)
     await answered(await estimate("api", 1, 3))
 
@@ -239,6 +239,7 @@ describe("an estimate and the board", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: forgejo.repoId("acme", "api"),
       number: 1,
       fromColumn: "todo",
       toColumn: "Status/In Progress",

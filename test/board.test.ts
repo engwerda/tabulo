@@ -465,6 +465,8 @@ const BOARD_COLUMN_LABELS = [backlog.name, inProgress.name, review.name]
 
 type MoveBody = {
   repo: string
+  /** The repository's Forgejo id; by default the one that has the name now. */
+  repoId?: number
   number: number
   fromColumn?: string
   toColumn: string
@@ -503,6 +505,9 @@ const boardSession = async (
     if (issue === undefined || issue.state === "closed") return "done"
     return issue.labels.find((label) => BOARD_COLUMN_LABELS.includes(label.name))?.name ?? "todo"
   }
+  // Unless a test says otherwise, the client acted on the repository that has the name now; a name
+  // no repository has gets an id no repository has.
+  const actedOn = (repo: string) => forgejo.repoId("acme", repo) ?? 999_999
   const move = (body: MoveBody, as = cookie) =>
     call("/api/board/move", {
       method: "POST",
@@ -515,6 +520,7 @@ const boardSession = async (
         org: "acme",
         board: body.board ?? "default",
         repo: body.repo,
+        repoId: body.repoId ?? actedOn(body.repo),
         number: body.number,
         fromColumn: body.fromColumn ?? columnInForgejo(body.repo, body.number),
         toColumn: body.toColumn,
@@ -540,10 +546,25 @@ const boardSession = async (
         origin: "https://tabulo.example",
         "content-type": "application/json",
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(withRepoId(path, body)),
     })
-  return { forgejo, clock, call, cookie, move, board, post }
+  /** A card edit or comment names the repository's id the client acted on, unless it says one. */
+  const withRepoId = (path: string, body: unknown) => {
+    if (!CARD_EDITS.has(path) || typeof body !== "object" || body === null) return body
+    const fields = body as { repo?: unknown; repoId?: unknown }
+    return "repoId" in fields || typeof fields.repo !== "string"
+      ? body
+      : { ...body, repoId: actedOn(fields.repo) }
+  }
+  return { forgejo, clock, call, cookie, move, board, post, actedOn }
 }
+
+const CARD_EDITS = new Set([
+  "/api/board/assignees",
+  "/api/board/labels",
+  "/api/board/milestone",
+  "/api/board/comment",
+])
 
 const labelNames = (issue: { labels: ReadonlyArray<{ name: string }> } | undefined) =>
   issue?.labels.map((label) => label.name).sort()
@@ -2405,5 +2426,90 @@ describe("GET /api/board/issue-options", () => {
     const response = await call(path, { headers: { cookie } })
 
     expect(response.status).toBe(status)
+  })
+})
+
+describe("a write to an issue whose repository's name another repository took since", () => {
+  /**
+   * The default board over web and next, each with an issue #9, after web became legacy and next
+   * took its name, and the id of the web the member acted on.
+   */
+  const swapped = async () => {
+    const context = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+        ]),
+      ],
+    })
+    const actedOn = context.actedOn("web")
+    context.forgejo.renameRepo("acme", "web", "legacy")
+    context.forgejo.renameRepo("acme", "next", "web")
+    return { ...context, actedOn, asked: context.forgejo.requests.length }
+  }
+
+  it("refuses a move with 409 issue_replaced and writes nothing", async () => {
+    const { forgejo, move, actedOn, asked } = await swapped()
+    const before = await planRows()
+
+    const response = await move({
+      repo: "web",
+      repoId: actedOn,
+      number: 9,
+      fromColumn: "todo",
+      toColumn: "Status/In Progress",
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(writes(forgejo)).toEqual([])
+    expect(await planRows()).toEqual(before)
+    // The repository and issue reads every move makes decide it; no other read is added.
+    expect(forgejo.requests.slice(asked).map(({ path }) => path)).not.toContain(
+      "/api/v1/repos/acme/legacy",
+    )
+  })
+
+  it.each([
+    ["/api/board/assignees", { login: "ada", assigned: true }],
+    ["/api/board/labels", { labelId: review.id, present: true }],
+    ["/api/board/milestone", { milestoneId: null }],
+    ["/api/board/comment", { body: "Meant for the old web" }],
+  ])("refuses %s with 409 issue_replaced and writes nothing", async (path, fields) => {
+    const { forgejo, post, actedOn } = await swapped()
+
+    const response = await post(path, {
+      org: "acme",
+      repo: "web",
+      repoId: actedOn,
+      number: 9,
+      ...fields,
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(writes(forgejo)).toEqual([])
+  })
+
+  it("lets a card edit through when the name moved with the repository the member acted on", async () => {
+    const { forgejo, post, actedOn } = await boardSession({
+      orgs: [acme([boardRepo("web", { issues: [boardIssue("web", 9)] })])],
+    })
+    const id = actedOn("web")
+    forgejo.renameRepo("acme", "web", "site")
+
+    const response = await post("/api/board/comment", {
+      org: "acme",
+      repo: "web",
+      repoId: id,
+      number: 9,
+      body: "Still the same issue",
+    })
+
+    expect(response.status).toBe(200)
+    expect(writes(forgejo).map(({ path }) => path)).toContain(
+      "/api/v1/repos/acme/site/issues/9/comments",
+    )
   })
 })

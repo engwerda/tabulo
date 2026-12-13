@@ -5,6 +5,8 @@ export type PanelIssue = {
   readonly owner: string
   /** The repository name without its owner. */
   readonly repo: string
+  /** The repository's Forgejo id, which a comment names besides its name. */
+  readonly repoId: number
   readonly number: number
   readonly kind: "issue" | "pull"
   readonly title: string
@@ -12,9 +14,10 @@ export type PanelIssue = {
   readonly closed: boolean
 }
 
-/** The panel's issue from Forgejo's `owner/repo` full name and the issue's number. */
+/** The panel's issue from Forgejo's `owner/repo` full name, the repository's id, and the number. */
 export const panelIssue = (
   fullName: string,
+  repoId: number,
   number: number,
   rest: Pick<PanelIssue, "kind" | "title" | "url" | "closed">,
 ): PanelIssue => {
@@ -23,6 +26,7 @@ export const panelIssue = (
     key: `${fullName}#${number}`.toLowerCase(),
     owner: fullName.slice(0, slash),
     repo: fullName.slice(slash + 1),
+    repoId,
     number,
     ...rest,
   }

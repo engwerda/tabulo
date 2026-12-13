@@ -122,8 +122,12 @@ export const moveFailedNotice = (
     return { tone: "warning", title: didNotMove, detail: notSavedBeside(error), key }
   }
   // A settings save took the card's repository or the column it goes to off the board after the
-  // member made the move.
-  if (refusedWith(error, "off_board") || refusedWith(error, "column_hidden")) {
+  // member made the move, or another repository took the name of the card's.
+  if (
+    refusedWith(error, "off_board") ||
+    refusedWith(error, "column_hidden") ||
+    refusedWith(error, "issue_replaced")
+  ) {
     return { tone: "warning", title: didNotMove, detail: sentence(error.message), key }
   }
   // Someone deleted the board after the member made the move.

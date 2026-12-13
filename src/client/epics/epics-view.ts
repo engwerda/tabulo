@@ -218,7 +218,7 @@ export const findEpicPreview = (data: Epics, ref: string): EpicPreview | undefin
   if (read === undefined) return undefined
   const ownEpic = member?.epic ?? link?.read.epic ?? null
   return {
-    issue: panelIssue(read.repo, read.number, {
+    issue: panelIssue(read.repo, read.repoId, read.number, {
       kind: "issue",
       title: read.title,
       url: read.url,

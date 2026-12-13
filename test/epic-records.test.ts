@@ -1155,7 +1155,7 @@ describe("an issue's epic", () => {
   })
 
   it("stays when the card moves on the board", async () => {
-    const { post, join, answered, placed, read } = await epics()
+    const { post, join, answered, placed, read, forgejo } = await epics()
     const epic = await addEpic(post)
     await placed("api", 2)
     await answered(await join("api", 1, epic.id))
@@ -1164,6 +1164,7 @@ describe("an issue's epic", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: forgejo.repoId("acme", "api"),
       number: 1,
       fromColumn: "todo",
       toColumn: "Status/In Progress",

@@ -134,7 +134,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository (`sprintTakes`), before Forgejo creates the issue; a sprint gone, closed, or full gives
   a backlog plan (`planSaved`), and a plan saved meanwhile stays (`PlanStore.create`). The card
   edits (`setAssignee`, `setLabel`, `setMilestone`, `addComment`) in `src/worker/board.ts` refuse
-  archived repositories and let Forgejo decide the rest.
+  an issue of another repository than the request's `repoId` (`refuseReplaced`, 409
+  `issue_replaced`, as a move does) and archived repositories, and let Forgejo decide the rest.
 - `src/shared/card-order.ts` owns the order rules server and client share.
   `compareCardOrder` sorts a board column and a plan's lists. `rankBetween` and `rankSuffix` build
   a rank. `optimisticRank` ranks a drop on the client as `placementRank` ranks it on the server.
