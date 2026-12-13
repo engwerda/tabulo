@@ -1,9 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query"
 import { lazy, type ReactNode, useEffect } from "react"
 import { useSearchParams } from "wouter"
 import type { Epic } from "../../shared/api.ts"
 import { fetchEpics, fetchOrgs } from "../api.ts"
 import { writingBoards } from "../board/board-sync.ts"
+import { boardWriteKey } from "../board/board-view.ts"
 import { useLastBoard } from "../board/use-last-board.ts"
 import { useIssuePreview } from "../issue/use-issue-preview.tsx"
 import { Glyph } from "../palette/icons.tsx"
@@ -268,6 +269,9 @@ export const EpicsPage = ({ org }: { org: string }) => {
     : undefined
   const dialog = writes.dialog
   const closeDialog = () => writes.setDialog(null)
+  // Once no write is on its way, the read that every write's end starts has landed or failed.
+  const writing = useIsMutating({ mutationKey: boardWriteKey(org) }) > 0
+  const readFailed = epics.isError && !epics.isFetching && !writing
   // After the epic changed since the page read it, a rename's dialog takes the epic as the page's
   // next read that lists it shows it, once.
   const { setDialog } = writes
@@ -467,7 +471,8 @@ export const EpicsPage = ({ org }: { org: string }) => {
           orgName={orgName}
           renaming={dialog.seen.title}
           draft={dialog.draft}
-          {...renameNotice(dialog)}
+          {...renameNotice(dialog, readFailed)}
+          onReadAgain={() => void epics.refetch()}
           onSave={(title) => writes.update(dialog.seen, { title })}
           onClose={closeDialog}
         />

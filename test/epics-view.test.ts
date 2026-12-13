@@ -437,6 +437,24 @@ describe("epic record writes", () => {
     })
   })
 
+  it("says when the read after a conflict failed, and offers to read again, keeping the draft", () => {
+    const refused = epicFailedOutcome(rename, new RequestFailed("Conflict", 409, "plan_changed"))
+      .again as Extract<EpicDialogState, { _tag: "Rename" }>
+
+    expect(renameNotice(refused, true)).toEqual({
+      message:
+        "The epic changed since the page last read it, and Tabulo could not read it again. Read again to see what it is now; your title stays here.",
+      sends: false,
+      readAgain: true,
+    })
+    expect(refused.draft).toBe("Search v2")
+    // A read that succeeds then names what the epic is now, as without the failure.
+    const now = epic(4, 0, 0, { title: "Other member", version: 3 })
+    const rebased = rebaseRename(refused, [now]) as Extract<EpicDialogState, { _tag: "Rename" }>
+    expect(renameNotice(rebased, true)).toMatchObject({ sends: true })
+    expect(renameNotice(rebased, true).readAgain).toBeUndefined()
+  })
+
   it("waits while the page's read lists the epic no longer, which does not tell a deletion from an older close", () => {
     const refused = epicFailedOutcome(rename, new RequestFailed("Conflict", 409, "plan_changed"))
       .again as Extract<EpicDialogState, { _tag: "Rename" }>

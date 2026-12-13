@@ -225,16 +225,29 @@ export const rebaseRename = (
 /**
  * What a rename's dialog says above the title, and whether it sends: why the member's last save
  * failed, or, after the epic changed since the page read it, that the page reads it again, then
- * what it is now.
+ * what it is now. `readFailed` says that the page's read since failed, while no write is on its
+ * way, so no read is coming until the page's next refresh: the dialog says so and offers to read
+ * again (`readAgain`), keeping the draft.
  */
 export const renameNotice = (
   dialog: Extract<EpicDialogState, { _tag: "Rename" }>,
-): { readonly message: string | undefined; readonly sends: boolean } => {
+  readFailed = false,
+): {
+  readonly message: string | undefined
+  readonly sends: boolean
+  readonly readAgain?: true
+} => {
   switch (dialog.conflict?._tag) {
     case undefined:
       return { message: dialog.error, sends: true }
     case "Reading":
-      return { message: `${CHANGED}. Tabulo reads it again…`, sends: false }
+      return readFailed
+        ? {
+            message: `${CHANGED}, and Tabulo could not read it again. Read again to see what it is now; your title stays here.`,
+            sends: false,
+            readAgain: true,
+          }
+        : { message: `${CHANGED}. Tabulo reads it again…`, sends: false }
     case "Unlisted":
       return {
         message: `${CHANGED}, and the page lists it no longer: it may be deleted, or closed longer ago than the page lists closed epics. Rename waits until the page lists it again.`,

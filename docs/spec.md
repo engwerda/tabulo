@@ -1400,7 +1400,8 @@ issue they cannot read.
   page shows each answer at once, so a write made right after names the version the server has.
   When the epic changed since the page read it, the rename's dialog keeps the title the member
   typed and, once the page has read the epic again, says what it is now; Rename then sends against
-  that version. A notice names nobody, since the member's own write whose answer was lost may have
+  that version. When that read fails, the dialog says so and offers to read again, keeping the
+  title. A notice names nobody, since the member's own write whose answer was lost may have
   changed the epic. A read that lists the epic no longer cannot tell a deletion from a close older
   than the days the page lists, so the dialog says it may be either and sends nothing until a read
   lists the epic again; only a refusal `epic_not_found` says the epic was deleted. A write whose

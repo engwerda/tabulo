@@ -16,6 +16,8 @@ export const EpicDialog = ({
   draft,
   message,
   sends,
+  readAgain = false,
+  onReadAgain,
   onSave,
   onClose,
 }: {
@@ -28,6 +30,9 @@ export const EpicDialog = ({
   readonly message: string | undefined
   /** Whether a save sends the title now. */
   readonly sends: boolean
+  /** Whether the page's read failed, so the message offers to read again (`onReadAgain`). */
+  readonly readAgain?: boolean | undefined
+  readonly onReadAgain?: (() => void) | undefined
   readonly onSave: (title: string) => void
   readonly onClose: () => void
 }) => {
@@ -83,12 +88,21 @@ export const EpicDialog = ({
         </div>
         <div className="grid gap-1.5 px-5 py-4">
           {message !== undefined && (
-            <p
+            <div
               role="alert"
-              className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-pretty text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
+              className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
             >
-              {message}
-            </p>
+              <p className="min-w-0 flex-1 basis-48 text-pretty">{message}</p>
+              {readAgain && onReadAgain !== undefined && (
+                <button
+                  type="button"
+                  onClick={onReadAgain}
+                  className="-my-0.5 rounded-md px-1.5 py-0.5 font-semibold text-amber-950 underline underline-offset-2 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-600 dark:text-amber-100 dark:hover:bg-amber-500/15"
+                >
+                  Read again
+                </button>
+              )}
+            </div>
           )}
           <label
             htmlFor={`${id}-input`}
