@@ -1082,6 +1082,12 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
         issue.repository = { ...issue.repository, name: to, full_name: `${owner}/${to}` }
         issue.html_url = issue.html_url.replace(issuePath, `/${owner}/${to}/`)
       }
+      if (repo.actionRuns !== undefined) {
+        repo.actionRuns = repo.actionRuns.map((run) => ({
+          ...run,
+          html_url: run.html_url.replace(issuePath, `/${owner}/${to}/`),
+        }))
+      }
     },
     /** Moves `owner/name` to the organization `to`, keeping its id, as an admin's transfer does. */
     transferRepo: (owner: string, name: string, to: string) => {
@@ -1107,6 +1113,12 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
           full_name: `${target.name}/${repo.name}`,
         }
         issue.html_url = issue.html_url.replace(issuePath, `/${target.name}/${repo.name}/`)
+      }
+      if (repo.actionRuns !== undefined) {
+        repo.actionRuns = repo.actionRuns.map((run) => ({
+          ...run,
+          html_url: run.html_url.replace(issuePath, `/${target.name}/${repo.name}/`),
+        }))
       }
     },
     renameUser: (from: string, to: string) => {

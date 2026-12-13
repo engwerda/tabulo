@@ -16,11 +16,7 @@ import {
   type ForgejoUnauthorized,
 } from "./errors.ts"
 import { type AccessToken, ForgejoClient, type PageBudget, sharePages } from "./forgejo/client.ts"
-import type {
-  ForgejoActionRun,
-  ForgejoInsightIssue,
-  ForgejoInsightRepo,
-} from "./forgejo/schemas.ts"
+import type { ForgejoInsightIssue } from "./forgejo/schemas.ts"
 import { buildInsights, insightPeriods, type RepoActivity } from "./insights.ts"
 import { isTimeZone } from "./time-zone.ts"
 
@@ -83,29 +79,60 @@ export const parseInsightsQuery = (query: {
     user: parseUser(query.user),
   }).pipe(Effect.map(({ scope, days, tz, user }): InsightsQuery => ({ ...scope, days, tz, user })))
 
+type Loaded = {
+  readonly _tag: "Loaded"
+  /** The repository as its last read answered it, and its listings as Forgejo answered them. */
+  readonly activity: RepoActivity
+  /** Its addresses as its first and last reads answered them. */
+  readonly addresses: ReadonlyArray<string>
+  /** When its last read answered, among the others': a later one answers the newer name. */
+  readonly answered: number
+  readonly incomplete: ReadonlyArray<IncompleteListing["listing"]>
+}
+
 type RepoResult =
-  | {
-      readonly _tag: "Loaded"
-      readonly activity: RepoActivity
-      readonly incomplete: ReadonlyArray<IncompleteListing["listing"]>
-    }
+  | Loaded
   | { readonly _tag: "Failed"; readonly repo: string; readonly message: string }
 
 /**
- * The repository as its last read answered it, `again`, and its issues' and runs' addresses moved
- * from its address as its first read answered it, `first`, to that one's: a rename between the two
- * keeps its id, and left the reads before it with the old name, which another repository may take.
+ * Each loaded repository as the last of its reads to answer, in any chosen name, answered it, and
+ * its issues' and runs' addresses moved there from any address a read of it answered: a rename
+ * keeps the id, and leaves the reads before it with the old name, which another repository may
+ * take.
  */
-const movedTo = (first: ForgejoInsightRepo, again: ForgejoInsightRepo) => {
-  const from = `${first.html_url.toLowerCase()}/`
-  const move = (url: string) =>
-    url.toLowerCase().startsWith(from) ? `${again.html_url}/${url.slice(from.length)}` : url
-  return {
-    repo: again,
-    issue: (issue: ForgejoInsightIssue) =>
-      issue.repository.id === again.id ? { ...issue, html_url: move(issue.html_url) } : issue,
-    run: (run: ForgejoActionRun) => ({ ...run, html_url: move(run.html_url) }),
+const asLastRead = (loaded: ReadonlyArray<Loaded>): ReadonlyArray<Loaded> => {
+  const byId = new Map<number, { readonly last: Loaded; readonly from: ReadonlyArray<string> }>()
+  for (const each of loaded) {
+    const known = byId.get(each.activity.repo.id)
+    byId.set(each.activity.repo.id, {
+      last: known === undefined || each.answered > known.last.answered ? each : known.last,
+      from: [...(known?.from ?? []), ...each.addresses.map((url) => `${url.toLowerCase()}/`)],
+    })
   }
+  const lastRead = (id: number) => byId.get(id)?.last.activity.repo
+  const moved = (id: number, url: string) => {
+    const to = lastRead(id)
+    const from = byId.get(id)?.from.find((prefix) => url.toLowerCase().startsWith(prefix))
+    return to === undefined || from === undefined ? url : `${to.html_url}/${url.slice(from.length)}`
+  }
+  const issue = (each: ForgejoInsightIssue) => ({
+    ...each,
+    html_url: moved(each.repository.id, each.html_url),
+  })
+  return loaded.map(({ activity, ...each }) => ({
+    ...each,
+    activity: {
+      ...activity,
+      repo: lastRead(activity.repo.id) ?? activity.repo,
+      open: activity.open.map(issue),
+      closed: activity.closed.map(issue),
+      runs:
+        activity.runs?.map((run) => ({
+          ...run,
+          html_url: moved(activity.repo.id, run.html_url),
+        })) ?? null,
+    },
+  }))
 }
 
 /**
@@ -123,6 +150,7 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
     const updatedSince = new Date(since).toISOString()
 
     const share = sharePages(pool, query.repos.length)
+    let answered = 0
 
     const readRepo = (name: string): Effect.Effect<RepoResult, ForgejoUnauthorized> => {
       const ref = { owner: query.org, name }
@@ -130,9 +158,9 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
       // milestones, and runs do not name their repository, so one that answers another id the
       // second time was renamed or replaced meanwhile, and those reads may be of either. The first
       // read takes the repository's share too, so a repository that fails it still gives its
-      // pages back to the others. A rename meanwhile keeps the id: the second read answers the new
-      // name, and the reads before it that answered the old one move to it (`movedTo`), since
-      // another repository may take the old name.
+      // pages back to the others. A rename meanwhile keeps the id: the last read of the
+      // repository to answer, in any chosen name, has its newest name, and the reads that answered
+      // an old one move to it (`asLastRead`), since another repository may take the old name.
       return share((budget) =>
         Effect.flatMap(forgejo.insightRepo(token, ref), (repo) =>
           Effect.all(
@@ -151,8 +179,12 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
             { concurrency: READS_PER_REPO },
           ).pipe(
             Effect.flatMap((lists) =>
-              Effect.map(forgejo.insightRepo(token, ref), (again) =>
-                again.id === repo.id ? { ...lists, moved: movedTo(repo, again) } : undefined,
+              Effect.flatMap(forgejo.insightRepo(token, ref), (again) =>
+                Effect.sync(() =>
+                  again.id === repo.id
+                    ? { ...lists, first: repo, again, answered: answered++ }
+                    : undefined,
+                ),
               ),
             ),
           ),
@@ -165,13 +197,15 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
               : {
                   _tag: "Loaded",
                   activity: {
-                    repo: lists.moved.repo,
+                    repo: lists.again,
                     languages: lists.languages,
                     milestones: lists.milestones.items,
-                    open: lists.open.items.map(lists.moved.issue),
-                    closed: lists.closed.items.map(lists.moved.issue),
-                    runs: lists.runs?.items.map(lists.moved.run) ?? null,
+                    open: lists.open.items,
+                    closed: lists.closed.items,
+                    runs: lists.runs?.items ?? null,
                   },
+                  addresses: [lists.first.html_url, lists.again.html_url],
+                  answered: lists.answered,
                   incomplete: LISTINGS.filter((listing) => lists[listing]?.complete === false),
                 },
         ),
@@ -187,18 +221,19 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
     const results = yield* Effect.forEach(query.repos, readRepo, {
       concurrency: REPO_CONCURRENCY,
     })
+    const loaded = asLastRead(
+      results.flatMap((result) => (result._tag === "Loaded" ? [result] : [])),
+    )
     return buildInsights({
       ...query,
       now,
       statusScope,
-      loaded: results.flatMap((result) => (result._tag === "Loaded" ? [result.activity] : [])),
+      loaded: loaded.map((each) => each.activity),
       failedRepos: results.flatMap((result) =>
         result._tag === "Failed" ? [{ repo: result.repo, message: result.message }] : [],
       ),
-      incomplete: results.flatMap((result) =>
-        result._tag === "Loaded"
-          ? result.incomplete.map((listing) => ({ repo: result.activity.repo.name, listing }))
-          : [],
+      incomplete: loaded.flatMap((each) =>
+        each.incomplete.map((listing) => ({ repo: each.activity.repo.name, listing })),
       ),
     }) satisfies Insights
   })
