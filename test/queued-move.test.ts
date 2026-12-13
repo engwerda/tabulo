@@ -2314,6 +2314,45 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/issues"])
   })
 
+  it("is sent beside issues no write on its way placed, though a failed placement decided the end that an issue shown above it went to", async () => {
+    const { client, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 7].map((n) => issue("api", n)).concat(issue("api", 6, REVIEW)),
+      ),
+    ])
+    await order(backlog(1, 2, 3, 4, 5, 6).map((key) => `acme/${key}`))
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the Plan page, api#6 of Review goes between api#1 and api#2; then, on the board,
+    // api#5 goes to the bottom of Review, directly below it; then, on the Plan page, the New api#7
+    // goes between api#3 and api#4, which no write on its way placed.
+    client.place("default", {
+      key: "acme/api#6",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+    })
+    client.move("default", { key: "acme/api#5", toColumn: REVIEW, target: BOTTOM_END })
+    client.place("default", {
+      key: "acme/api#7",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#4" },
+    })
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(backlog(1, 6, 5, 2, 3, 7, 4))
+
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    // api#6 keeps its rank at the end, so api#5 goes below it there, past api#7's drop; the drop
+    // names neither, so it goes, and lands between the issues it names.
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      number: 7,
+      place: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#4" },
+    })
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(backlog(1, 2, 3, 7, 4, 6, 5))
+  })
+
   it("is sent beside issues no write on its way placed, though someone else closed the card at the top of the column a new issue shown above it went to", async () => {
     const { client, forgejo, order } = await session([
       repo("api", API, [issue("api", 1)].concat([2, 3, 4].map((n) => issue("api", n, REVIEW)))),

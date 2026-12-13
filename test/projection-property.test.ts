@@ -718,6 +718,9 @@ const DECIDED_SEEDS = [
   // the member placed an issue beside two others below it; the server then ranks the new issue
   // after every plan, between the two, and the placement lands above it.
   103624663,
+  // A placement whose rank decided the bottom of a column fails, so the issue the member then moved
+  // to that bottom goes elsewhere, past a drop on the Plan page beside two issues no write placed.
+  104363735,
 ]
 
 /**
@@ -1599,14 +1602,15 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * then, was a write to an end that landed elsewhere, so that end had another rank. A write of the
    * member's that ended without being saved or was saved without its place may have made that end
    * another issue than the page showed, which the client knows: a drop beside the issue rests on
-   * each that may have, so one the client sent never had such a write, but a Retry, which rests on
-   * none. Someone else may have changed the issue the page showed at that end then, or the one the
-   * server found there, as by closing the card at the top of the column a new issue goes to, which
-   * the page could not know either (`changedFor`). A write to an end where neither the page nor the
-   * server had another planned issue kept its issue's rank, so where the page showed the issue
-   * rests on the writes before it, not on an end.
+   * each that may have, so one the client sent never had such a write, but a Retry and a drop that
+   * does not name the issue, which rest on none (`restsOnNone`). Someone else may have changed the
+   * issue the page showed at that end then, or the one the server found there, as by closing the
+   * card at the top of the column a new issue goes to, which the page could not know either
+   * (`changedFor`). A write to an end where neither the page nor the server had another planned
+   * issue kept its issue's rank, so where the page showed the issue rests on the writes before it,
+   * not on an end.
    */
-  const endRankUnknown = (write: OrgWrite, end: OrgWrite) => {
+  const endRankUnknown = (write: OrgWrite, end: OrgWrite, restsOnNone = retryOf.has(write)) => {
     if (isFieldWrite(end)) return false
     // A new issue goes to the top of its column.
     const target =
@@ -1621,7 +1625,6 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     // rank the writes before it gave it, which the checks of those writes cover.
     if (seen === null && found === null) return false
     const ahead = aheadOf.get(write) ?? []
-    const restsOnNone = retryOf.has(write)
     return (aheadOf.get(end) ?? []).some(
       (earlier) =>
         ahead.includes(earlier) &&
@@ -1632,17 +1635,18 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
 
   /**
    * Whether `key` is the issue of a write to an end, on its way when `write` was made, whose rank
-   * the page `write` was made on could not know (`endRankUnknown`). The end of its own list holds
-   * it alike; every other list, as a plan for a new issue or a move to a column's top, shows it
-   * among other lists' issues by that rank.
+   * the page `write` was made on could not know (`endRankUnknown`), for a write that rests on none
+   * of the writes that decided that end when `restsOnNone`. The end of its own list holds it alike;
+   * every other list, as a plan for a new issue or a move to a column's top, shows it among other
+   * lists' issues by that rank.
    */
-  const endUnknown = (write: OrgWrite, key: string) => {
+  const endUnknown = (write: OrgWrite, key: string, restsOnNone?: boolean) => {
     const view = seenAt.get(write)?.view
     return (aheadOf.get(write) ?? []).some((end) => {
       if (isFieldWrite(end) || keyOf(end) !== key) return false
       const own = end._tag === "Place" ? "plan" : "board"
       if (view?.kind === own && view.board === end.board) return false
-      return endRankUnknown(write, end)
+      return endRankUnknown(write, end, restsOnNone)
     })
   }
 
@@ -2056,12 +2060,14 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * beside the issues it names, so it stays on the side the member saw of every issue they saw
    * around it, unless the run explains why the page showed that issue where the server does not
    * have it: the client could not know its place (`placeUnknown`), or its own write made before the
-   * drop failed or was saved without its place, or the page could not know on which side of an
-   * issue the drop names it was (`rankedAgainstUnknownEnd`). A drop the client sent beside such an
-   * issue lands where the member saw it only when a later write of the issue put it back there, so
-   * this judges which drops the client may send. Where the client could not know where a neighbour
-   * the drop names is, or the page showed a Retry nowhere, only `expectBesideNamed` judges it. A
-   * write to an end, or an estimate, is checked against the issues directly around it.
+   * drop failed or was saved without its place, or, of an issue the drop does not name, a write
+   * that decided the end its own write went to did (`endUnknown`), or the page could not know on
+   * which side of an issue the drop names it was (`rankedAgainstUnknownEnd`). A drop the client
+   * sent beside such an issue lands where the member saw it only when a later write of the issue
+   * put it back there, so this judges which drops the client may send. Where the client could not
+   * know where a neighbour the drop names is, or the page showed a Retry nowhere, only
+   * `expectBesideNamed` judges it. A write to an end, or an estimate, is checked against the issues
+   * directly around it.
    */
   /**
    * Whether the server has `key` in a sprint whose deletion by the member was on its way when they
@@ -2114,6 +2120,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
           notSavedAhead(write, neighbour) ||
           // Only an issue the write does not name: the server ranks it beside the ones it names.
           (!named.includes(neighbour) && movedUnderOtherSettings(write, neighbour)) ||
+          // A drop rests on the writes that decided an end only for the issues it names.
+          (!named.includes(neighbour) && endUnknown(write, neighbour, true)) ||
           named.some((each) => rankedAgainstUnknownEnd(write, neighbour, each)) ||
           !order.includes(neighbour)
         ) {
