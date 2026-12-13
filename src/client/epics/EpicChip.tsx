@@ -1,12 +1,34 @@
-import { useQuery } from "@tanstack/react-query"
-import { createContext, type ReactNode, useContext, useMemo } from "react"
-import { fetchOpenEpics } from "../api.ts"
+import { useQueryClient } from "@tanstack/react-query"
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+  useSyncExternalStore,
+} from "react"
+import type { OpenEpics } from "../../shared/api.ts"
 import { Glyph } from "../palette/icons.tsx"
 import { epicChipText, knownTwins, openEpicsQueryKey } from "./epics-view.ts"
 
 type ChipEpic = { readonly id: number; readonly title: string }
 
 const EpicTwins = createContext<ReadonlySet<number>>(new Set())
+
+/**
+ * The open epics a picker last read, as the cache holds them. It reads nothing and adds no query to
+ * the cache, since a query added while the page renders changes the cache the page's views read.
+ */
+const useCachedOpenEpics = (org: string) => {
+  const queryClient = useQueryClient()
+  const subscribe = useCallback(
+    (changed: () => void) => queryClient.getQueryCache().subscribe(changed),
+    [queryClient],
+  )
+  return useSyncExternalStore(subscribe, () =>
+    queryClient.getQueryData<OpenEpics>(openEpicsQueryKey(org)),
+  )
+}
 
 /**
  * Tells the chips inside it which epics to show by id too (`knownTwins`): among `epics`, those on
@@ -22,15 +44,8 @@ export const EpicTwinsProvider = ({
   epics: ReadonlyArray<ChipEpic | null | undefined>
   children: ReactNode
 }) => {
-  const open = useQuery({
-    queryKey: openEpicsQueryKey(org),
-    queryFn: () => fetchOpenEpics(org),
-    enabled: false,
-  })
-  const twins = useMemo(
-    () => knownTwins([...epics, ...(open.data?.epics ?? [])]),
-    [epics, open.data],
-  )
+  const open = useCachedOpenEpics(org)
+  const twins = useMemo(() => knownTwins([...epics, ...(open?.epics ?? [])]), [epics, open])
   return <EpicTwins.Provider value={twins}>{children}</EpicTwins.Provider>
 }
 
