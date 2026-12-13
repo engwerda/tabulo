@@ -604,23 +604,27 @@ describe("a confirmed card move or new issue", () => {
       keepNewestPlans(queryClient)
       const held = { ...issue(1, null), plan: read }
       if (later !== undefined) {
-        queryClient.setQueryData(planQueryKey("acme", "other"), {
-          ...planOf([{ ...held, plan: later }]),
-          board: { ...SAVED, id: "other" },
-        })
+        queryClient.setQueryData(
+          planQueryKey("acme", "other"),
+          { ...planOf([{ ...held, plan: later }]), board: { ...SAVED, id: "other" } },
+          { updatedAt: 1 },
+        )
       }
-      queryClient.setQueryData(planQueryKey("acme", "default"), {
-        ...planOf([held]),
-        unlisted: { 5: 0 },
-      })
+      queryClient.setQueryData(
+        planQueryKey("acme", "default"),
+        { ...planOf([held]), unlisted: { 5: 0 } },
+        { updatedAt: 2 },
+      )
       // api took another name, and another repository took api's, with an issue #1 of its own.
       const other = { ...issue(1, null), repoId: testRepoId("api") + 100, title: "Another" }
 
       storeBoardCard(queryClient, "acme", other)
 
-      const plan = queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
-      expect(plan?.items).toEqual([other])
-      expect(plan?.unlisted).toEqual({ 5: 1 })
+      expect(queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.items).toEqual([
+        other,
+      ])
+      const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
+      expect(shown?.unlisted).toEqual({ 5: 1 })
     },
   )
 

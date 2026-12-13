@@ -8,7 +8,6 @@ import {
   laterPlan,
   listMoved,
   type MovePlace,
-  type Plan,
   planList,
   type SavedBoard,
   type Sprint,
@@ -18,6 +17,7 @@ import {
 } from "../../shared/api.ts"
 import { optimisticRank, rankOrder } from "../../shared/card-order.ts"
 import {
+  type CachedPlan,
   compareSprints,
   listsCard,
   placedPlan,
@@ -93,7 +93,7 @@ export type Overlap = {
  */
 export type OrgReads = {
   readonly boards: ReadonlyMap<string, Read<Board>>
-  readonly plans: ReadonlyMap<string, Read<Plan>>
+  readonly plans: ReadonlyMap<string, Read<CachedPlan>>
   readonly saved: ReadonlyMap<string, Read<SavedBoard>>
   readonly known: ReadonlyMap<string, CardPlan>
 }
@@ -158,10 +158,11 @@ export const newestCards = (reads: OrgReads, plans = newestPlans(reads)) =>
   resolveListings(reads, plans).shown
 
 /**
- * Each issue's plan of the highest revision that any read that lists it has (`laterPlan`), or the
- * server answered this session (`OrgReads.known`) when that is later still, by its identity
- * (`identityOf`), whatever order the reads reached the server in, also of an issue no read lists
- * under a key any more (`newestListings`).
+ * Each issue's plan of the highest revision that any read that lists it has (`laterPlan`), or a
+ * cached plan keeps of it as taken off (`CachedPlan.takenOff`), or the server answered this session
+ * (`OrgReads.known`) when that is later still, by its identity (`identityOf`), whatever order the
+ * reads reached the server in, also of an issue no read lists under a key any more
+ * (`newestListings`).
  */
 export const newestPlans = (reads: OrgReads): ReadonlyMap<string, CardPlan | null> => {
   const plans = new Map<string, CardPlan | null>()
@@ -174,7 +175,10 @@ export const newestPlans = (reads: OrgReads): ReadonlyMap<string, CardPlan | nul
     }
   }
   for (const { data } of reads.boards.values()) take(data.cards)
-  for (const { data } of reads.plans.values()) take(data.items)
+  for (const { data } of reads.plans.values()) {
+    take(data.items)
+    take(data.takenOff ?? [])
+  }
   for (const [id, known] of reads.known) {
     if (laterPlan(known, plans.get(id) ?? null)) plans.set(id, known)
   }
@@ -982,11 +986,13 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
  * the read lists that the view lists under no name counts in its sprint (`withLeftCounted`), as its
  * own plan has it (`planOf`), when the board no longer reads its repository, or when it is under
  * another key than the read's or none (`renamed`): a newer read lists it under its repository's new
- * name, or another repository's issue under the key.
+ * name, or another repository's issue under the key. So does each issue an answer took off the
+ * read (`CachedPlan.takenOff`), which the read's counts do not count, once, and none the view lists
+ * again, as once its repository took its old name back.
  */
 const withUnlistedOff = (
   view: ShownPlan,
-  read: Plan,
+  read: CachedPlan,
   planOf: (card: BoardCard) => CardPlan | null | undefined,
   renamed: (card: BoardCard) => string | undefined,
 ): ShownPlan => {
@@ -1004,7 +1010,7 @@ const withUnlistedOff = (
   const left = read.items.filter(
     (item) => renamed(item) !== item.key || (!settled && !readsRepo(view, item.repo)),
   )
-  return withLeftCounted(counted, left, planOf)
+  return withLeftCounted(counted, [...left, ...(read.takenOff ?? [])], planOf)
 }
 
 /**
@@ -1137,11 +1143,21 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   }
   changeBefore(queue.pending.length)
   const renamed = renamedIn(newest)
+  const ends = [...ending.keys()]
   // An issue under a key has its plan as the writes on their way leave it; one under none, its
-  // newest, which no write on its way changes, since none shows it.
+  // newest, which only the deletions and closes of sprints on their way change, since they move
+  // every issue of their sprint: to a close's rollover unless the issue is closed as the newest
+  // read has it, else to the backlog.
   const planOf = (card: BoardCard) => {
     const key = renamed(card)
-    return key === undefined ? newestPlanned.get(identityOf(card)) : plans.get(key)
+    if (key !== undefined) return plans.get(key)
+    let plan = newestPlanned.get(identityOf(card))
+    for (const end of ends) {
+      if (plan == null || plan.sprint !== end.sprint) continue
+      const open = end._tag === "SprintClose" && card.state !== "closed"
+      plan = { ...plan, ...listMoved(plan, open ? end.rollover : null) }
+    }
+    return plan
   }
   for (const [id, view] of projecting.lists) {
     const read = reads.plans.get(id)

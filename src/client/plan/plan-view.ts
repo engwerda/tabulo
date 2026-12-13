@@ -130,6 +130,14 @@ export const placeScope = (org: string) => ({ id: placeMutationKey(org).join(":"
 /** A plan as a page shows it, with the new issues on their way among its items. */
 export type ShownPlan = Omit<Plan, "items"> & { readonly items: ReadonlyArray<ShownCard> }
 
+/**
+ * A plan as the cache holds it: the server's answer, with its counts (`unlisted`), and the issues
+ * that answers stored since took off its items under every name (`takenOff`), each with its own
+ * plan then, at most once each, which the views count in their sprints (`withLeftCounted`). A
+ * read of the plan has none, and its counts count them.
+ */
+export type CachedPlan = Plan & { readonly takenOff?: ReadonlyArray<BoardCard> }
+
 /** An issue with a plan, which has a place in the organization's one order. */
 type PlannedItem = ShownCard & { readonly plan: CardPlan }
 
@@ -620,6 +628,32 @@ export const withLeftCounted = <P extends ShownPlan>(
     unlisted[sprint] = (unlisted[sprint] ?? 0) + 1
   }
   return unlisted === undefined ? plan : { ...plan, unlisted }
+}
+
+/**
+ * `plan`, a cached plan with an answer stored, with the issues of `before`, its items before, that
+ * it lists under no name now (`sameIssue`) kept among those taken off it (`CachedPlan.takenOff`),
+ * each with its own plan (`planOf`), in place of what it kept of them before; and without one it
+ * lists again. So an issue an answer takes off counts once in its sprint, however often it leaves
+ * and comes back, by its plan now (`withUnlistedOff`). `plan` itself when it keeps none.
+ */
+export const withTakenOff = (
+  plan: CachedPlan,
+  before: ReadonlyArray<BoardCard>,
+  planOf: (issue: BoardCard) => CardPlan | null,
+): CachedPlan => {
+  const listed = (issue: BoardCard) => plan.items.some((each) => sameIssue(each, issue))
+  const left = before.filter((issue) => !listed(issue))
+  const earlier = (plan.takenOff ?? []).filter(
+    (issue) => !listed(issue) && !left.some((each) => sameIssue(each, issue)),
+  )
+  if (left.length === 0 && earlier.length === 0) {
+    if (plan.takenOff === undefined) return plan
+    const { takenOff: _, ...listing } = plan
+    return listing
+  }
+  const takenOff = [...earlier, ...left].map((issue) => ({ ...issue, plan: planOf(issue) }))
+  return { ...plan, takenOff }
 }
 
 /** The issue a preview shows, and where the page lists it. */

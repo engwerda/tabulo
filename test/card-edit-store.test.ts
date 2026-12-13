@@ -2,12 +2,7 @@ import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { storeBoardCard } from "../src/client/board/board-sync.ts"
 import { boardQueryKey, type ShownCard } from "../src/client/board/board-view.ts"
-import {
-  planLists,
-  planQueryKey,
-  type ShownPlan,
-  sprintIssues,
-} from "../src/client/plan/plan-view.ts"
+import { planLists, planQueryKey, sprintIssues } from "../src/client/plan/plan-view.ts"
 import {
   type Board,
   CardUpdateResult,
@@ -32,6 +27,9 @@ type FakeForgejo = ReturnType<typeof createFakeForgejo>
 /** api takes the name service, which service gave up. */
 const renameApi = (forgejo: FakeForgejo) => forgejo.renameRepo("acme", "api", "service")
 
+/** api moves to the organization globex, which no board of acme reads. */
+const transfer = (forgejo: FakeForgejo) => forgejo.transferRepo("acme", "api", "globex")
+
 /** The Forgejo ids of acme/api, whose issue #7 the member assigns, and of acme/service. */
 const API = 11
 const SERVICE = 12
@@ -39,8 +37,9 @@ const SERVICE = 12
 /**
  * A member of acme whose default board reads api, with api#7 in its sprint, and whose board Both
  * reads api and service, each read with its plan into the client's caches. Then service takes
- * another name, and `assign` assigns api#7 to the member, whose repository Forgejo changes with
- * `change` as the edit writes it: renames it to service unless told otherwise. `reading.fails`
+ * another name, and `assign` assigns api#7 to the member, then unassigns them, and so on, whose
+ * repository Forgejo changes with `change` as each edit writes it: renames it to service unless told
+ * otherwise. `reading.fails`
  * makes a gateway fail every read the client sends.
  */
 const setUp = async (change: (forgejo: FakeForgejo) => void = renameApi) => {
@@ -104,7 +103,9 @@ const setUp = async (change: (forgejo: FakeForgejo) => void = renameApi) => {
     await client.readPlan(board)
   }
   forgejo.renameRepo("acme", "service", "legacy")
+  let assigned = false
   const assign = async () => {
+    assigned = !assigned
     renaming = true
     const response = await postJson(call, cookie, "/api/board/assignees", {
       org: "acme",
@@ -112,7 +113,7 @@ const setUp = async (change: (forgejo: FakeForgejo) => void = renameApi) => {
       repoId: API,
       number: 7,
       login: "ada",
-      assigned: true,
+      assigned,
     })
     expect(renaming).toBe(false)
     expect(response.status).toBe(200)
@@ -122,17 +123,34 @@ const setUp = async (change: (forgejo: FakeForgejo) => void = renameApi) => {
     board: client.queryClient.getQueryData<Board>(boardQueryKey("acme", board))?.cards,
     plan: client.queryClient.getQueryData<Plan>(planQueryKey("acme", board))?.items,
   })
-  /** How many issues the cached plan of the default board and the page show in its sprint. */
-  const counted = () => {
-    const plan = (shown: ShownPlan | undefined) =>
-      shown === undefined ? undefined : sprintIssues(planLists(shown), sprint.id)
-    return {
-      cached: plan(client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))),
-      shown: plan(client.views().plans.get("default")),
-    }
+  /** How many issues the page shows in the default board's sprint, or in `id`, listed or not. */
+  const counted = (id = sprint.id) => {
+    const shown = client.views().plans.get("default")
+    return shown === undefined ? undefined : sprintIssues(planLists(shown), id)
   }
-  return { client, both, assign, cached, counted, reading }
+  /** Starts the default board's sprint, and adds a planned one after it, which the plan reads. */
+  const startWithNext = async () => {
+    const started = await postJson(call, cookie, "/api/sprints/start", {
+      org: "acme",
+      sprint: sprint.id,
+      version: sprint.version,
+    })
+    expect(started.status).toBe(200)
+    const next = await postJson(call, cookie, "/api/sprints", {
+      org: "acme",
+      board: "default",
+      name: "Sprint 2",
+      startsOn: "2026-12-15",
+      endsOn: "2026-12-28",
+    })
+    expect(next.status).toBe(200)
+    await client.readPlan("default")
+    return { active: sprint.id, next: ((await next.json()) as { sprint: Sprint }).sprint.id }
+  }
+  return { forgejo, client, both, assign, cached, counted, reading, startWithNext }
 }
+
+type SetUp = Awaited<ReturnType<typeof setUp>>
 
 /** The keys of the cards of issue #7 among `cards`. */
 const sevens = (cards: ReadonlyArray<ShownCard> | undefined) =>
@@ -177,24 +195,21 @@ describe("a card edit answered under the name its repository took as it wrote", 
 
   it.each([
     ["renamed to a name the plan does not read", renameApi],
-    [
-      "transferred to another organization",
-      (forgejo: FakeForgejo) => forgejo.transferRepo("acme", "api", "globex"),
-    ],
+    ["transferred to another organization", transfer],
   ])(
     "still counts the issue in its sprint on a plan that lists it no more, its repository %s, while its refresh fails",
     async (_, change) => {
       const { client, assign, cached, counted, reading } = await setUp(change)
-      expect(counted()).toEqual({ cached: 1, shown: 1 })
+      expect(counted()).toBe(1)
 
       storeBoardCard(client.queryClient, "acme", await assign())
 
       expect(sevens(cached("default").plan)).toEqual([])
-      expect(counted()).toEqual({ cached: 1, shown: 1 })
+      expect(counted()).toBe(1)
       reading.fails = true
       const plan = await client.open({ kind: "plan", board: "default" })
       expect((await plan.refetch()).isError).toBe(true)
-      expect(counted()).toEqual({ cached: 1, shown: 1 })
+      expect(counted()).toBe(1)
 
       // A read of the plan answers its own counts.
       reading.fails = false
@@ -204,7 +219,84 @@ describe("a card edit answered under the name its repository took as it wrote", 
       expect(client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.unlisted).toBe(
         read.unlisted,
       )
-      expect(counted()).toEqual({ cached: 1, shown: 1 })
+      expect(counted()).toBe(1)
+    },
+  )
+
+  it("counts the issue in the sprint a close on its way rolls it over to, once no read lists it", async () => {
+    const { client, assign, counted, startWithNext } = await setUp(transfer)
+    const { active, next } = await startWithNext()
+    // The edit's answer names the issue under the organization its repository moved to.
+    storeBoardCard(client.queryClient, "acme", await assign())
+    expect(counted(active)).toBe(1)
+
+    client.changeSprint("default", active, { rollover: next })
+
+    // The close rolls the open issue over, which the plan lists nowhere.
+    expect(counted(next)).toBe(1)
+  })
+
+  it("counts the issue once once an answer put it back and a newer read takes it off again", async () => {
+    // An edit renames api to service as it writes while `renames.next` says so.
+    const renames = { next: true }
+    const { forgejo, client, both, assign, cached, counted, reading } = await setUp((forgejo) => {
+      if (renames.next) renameApi(forgejo)
+    })
+    storeBoardCard(client.queryClient, "acme", await assign())
+    renames.next = false
+    forgejo.renameRepo("acme", "service", "api")
+    storeBoardCard(client.queryClient, "acme", await assign())
+    expect(sevens(cached("default").plan)).toEqual(["acme/api#7"])
+
+    // api takes the name service again, which a read of Both lists the issue under.
+    renameApi(forgejo)
+    reading.fails = false
+    await client.readBoard(both)
+
+    expect(sevens(client.views().plans.get("default")?.items)).toEqual([])
+    expect(counted()).toBe(1)
+  })
+
+  it.each([
+    [
+      "an edit's answer under that name",
+      async ({ client, assign }: SetUp) =>
+        storeBoardCard(client.queryClient, "acme", await assign()),
+    ],
+    [
+      "a read of another board under that name",
+      async ({ client, both, reading }: SetUp) => {
+        reading.fails = false
+        await client.readBoard(both)
+      },
+    ],
+  ])(
+    "counts the issue once in its sprint once its repository takes the old name back, by %s",
+    async (_, back) => {
+      // An edit renames api to service as it writes while `renames.next` says so.
+      const renames = { next: true }
+      const set = await setUp((forgejo) => {
+        if (renames.next) renameApi(forgejo)
+      })
+      const { forgejo, client, assign, cached, counted, reading } = set
+      storeBoardCard(client.queryClient, "acme", await assign())
+      reading.fails = true
+      const plan = await client.open({ kind: "plan", board: "default" })
+      expect((await plan.refetch()).isError).toBe(true)
+      expect(counted()).toBe(1)
+
+      // api takes its name back, under which the page then has the issue again.
+      renames.next = false
+      forgejo.renameRepo("acme", "service", "api")
+      await back(set)
+
+      expect(sevens(client.views().plans.get("default")?.items)).toEqual(["acme/api#7"])
+      expect(counted()).toBe(1)
+      // An edit's answer takes it off the plan again, under service, which api takes as it writes.
+      renames.next = true
+      storeBoardCard(client.queryClient, "acme", await assign())
+      expect(sevens(cached("default").plan)).toEqual([])
+      expect(counted()).toBe(1)
     },
   )
 })

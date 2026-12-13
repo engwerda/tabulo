@@ -54,6 +54,7 @@ import {
 import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../epics/epics-view.ts"
 import {
+  type CachedPlan,
   compareSprints,
   everyPlanQueryKey,
   historyQueryKey,
@@ -65,7 +66,7 @@ import {
   sprintMutationKey,
   withBoardCard,
   withBoardCards,
-  withLeftCounted,
+  withTakenOff,
 } from "../plan/plan-view.ts"
 import {
   boardQueryKey,
@@ -584,9 +585,11 @@ const editEveryCached = <A>(
  * on none of them, as a board read leaves a transferred repository out. Either way the issue
  * leaves every read that lists it under another name (`withoutOtherNames`), which a rename or
  * transfer that the answer follows took from it, so no read shows it twice, and one that reads only
- * that name shows it no longer, as its next read would. A plan that then lists it nowhere counts it
- * in its sprint among those it leaves out, and so another repository's issue that it listed under
- * the answer's key, which the answer takes, each by its own plan (`withLeftCounted`, `newestOf`).
+ * that name shows it no longer, as its next read would. A plan that then lists it nowhere keeps it
+ * among the issues answers took off it, and so another repository's issue that it listed under
+ * the answer's key, which the answer takes, each with its own plan (`withTakenOff`, `newestOf`),
+ * and lets go of one it lists again; the views count each once in its sprint (`project`). The
+ * plan's counts stay the server's, which its next read replaces with the record.
  */
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
   const ours = cardOfOrg(org, card)
@@ -599,12 +602,12 @@ export const storeBoardCard = (queryClient: QueryClient, org: string, card: Boar
       : card
   }
   const known = knownPlans(queryClient, org)
-  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
+  editEveryCached<CachedPlan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
     const items = withoutOtherNames(plan.items, card)
     const listed = items === plan.items ? plan : { ...plan, items }
     const kept = keepingLaterPlan(plan.items)
     const stored = ours ? withBoardCard(listed, kept) : listed
-    return withLeftCounted(stored, plan.items, newestOf(kept, known))
+    return withTakenOff(stored, plan.items, newestOf(kept, known))
   })
   const newest = newestBoardSettings(orgReads(queryClient, org))
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
@@ -868,7 +871,7 @@ const readAgainInFlight = (queryClient: QueryClient, org: string) => {
  */
 export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
   const boards = new Map<string, Read<Board>>()
-  const plans = new Map<string, Read<Plan>>()
+  const plans = new Map<string, Read<CachedPlan>>()
   const saved = new Map<string, Read<SavedBoard>>()
   for (const { queryKey, queryHash, state } of queryClient
     .getQueryCache()
@@ -883,7 +886,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     if (queryHash === hashKey(boardQueryKey(org, id))) {
       boards.set(id, { data: state.data as Board, ...read })
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
-      plans.set(id, { data: state.data as Plan, ...read })
+      plans.set(id, { data: state.data as CachedPlan, ...read })
     } else if (queryHash === hashKey(savedBoardQueryKey(org, id))) {
       saved.set(id, { data: state.data as SavedBoard, ...read })
     }

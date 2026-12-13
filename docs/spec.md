@@ -784,7 +784,10 @@ name shows it no more, as its next read would, also while that read fails. A pla
 the issue nowhere, while it is in one of the board's sprints, counts it among that sprint's issues
 the plan leaves out (`unlisted`), as the server does, until the plan's next read counts them. So
 does a plan that listed another repository's issue under the card's name, which the card takes:
-each issue counts by its own newest plan, never by the plan of the issue that took its name.
+each issue counts by its own newest plan, never by the plan of the issue that took its name. It
+counts once however often answers take it off and put it back, none while the plan lists it again
+under any name, as once its repository took its old name back, and in the sprint its plan has now,
+also the one a deletion or close of its sprint on its way moves it to.
 
 - `assignees` takes `{ login, assigned }`. Forgejo has no endpoint that adds a single
   assignee, so Tabulo reads the assignees and writes the whole list with the login added or
