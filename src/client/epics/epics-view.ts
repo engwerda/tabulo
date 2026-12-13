@@ -192,11 +192,23 @@ const named = (ref: string) => (issue: { readonly key: string }) => issue.key ==
 
 /**
  * The first epic that holds the issue `ref`, of the repository `repoId` when given, and the first
- * epic that issue describes.
+ * epic that issue describes. With `repoId`, when the answer has neither under `ref`'s name, they are
+ * of that repository's issue of `ref`'s number under any name, as after its repository was renamed.
  */
 const epicRelations = (data: Epics, ref: string, repoId: number | undefined) => {
-  const isRef = (issue: ReadEpicIssue | ReadEpicLink) =>
-    named(ref)(issue) && (repoId === undefined || issue.repoId === repoId)
+  const byName = relationsOf(
+    data,
+    (issue) => named(ref)(issue) && (repoId === undefined || issue.repoId === repoId),
+  )
+  if (byName.member !== undefined || byName.link !== undefined || repoId === undefined) {
+    return byName
+  }
+  const number = Number(ref.slice(ref.lastIndexOf("#") + 1))
+  return relationsOf(data, (issue) => issue.repoId === repoId && issue.number === number)
+}
+
+/** The first epic that holds an issue `isRef` takes, and the first epic that issue describes. */
+const relationsOf = (data: Epics, isRef: (issue: ReadEpicIssue | ReadEpicLink) => boolean) => {
   let member: { readonly read: ReadEpicIssue; readonly epic: Epic } | undefined
   let link: { readonly read: ReadEpicLink; readonly describes: Epic } | undefined
   for (const candidate of data.epics) {

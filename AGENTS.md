@@ -404,9 +404,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   any name by that id and number when no section lists it under the address's name, and
   its item and notification by that issue's repository id and number, `notificationRef` decides which notifications open a preview, `notificationState` says
   whether Mark read applies, and `homeSections` which section shows an item in full, by its
-  repository's id and number. `findEpicPreview`,
-  `epicPreviewMiss`, and `epicPreviewHome` in `src/client/epics/epics-view.ts` are the Epics
-  page's side. `epic-writes.ts` holds the epic record writes and a rename's rebase after a 409
+  repository's id and number. `findEpicPreview` (of the row's repository id, by its number under
+  any name when the answer has the address's name nowhere), `epicPreviewMiss`, and
+  `epicPreviewHome` in `src/client/epics/epics-view.ts` are the Epics page's side. `epic-writes.ts` holds the epic record writes and a rename's rebase after a 409
   (`rebaseRename`), and `useEpicWrites` their mutation and dialogs.
   `PanelIssue` and `panelIssue` live in `src/client/issue/panel-issue.ts`, so the worker tsconfig,
   which includes the client's pure modules for tests, compiles them without React.

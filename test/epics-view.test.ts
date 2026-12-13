@@ -214,6 +214,28 @@ describe("epic preview", () => {
     expect(findEpicPreview(data, "acme/web#9")?.read).toBe(replacement)
   })
 
+  it("finds the row's issue under its repository's new name once another took the old one", () => {
+    // A read after web was renamed site, and another repository took web's name, lists the row's
+    // issue as site#9, in an epic and describing another, and the other's #9 as web#9.
+    const id = "acme/web".length
+    const member = issue("acme/site", 9, { repoId: id, title: "Checkout form" })
+    const describing = read("acme/site", 9, { repoId: id, title: "Checkout form" })
+    const replacement = issue("acme/web", 9, { repoId: 99, title: "Replacement" })
+    const checkout = epic(1, 1, 0, { title: "Checkout", issues: [member] })
+    const payments = epic(2, 0, 0, { title: "Payments", issue: describing })
+    const other = epic(3, 1, 0, { title: "Other", issues: [replacement] })
+    const data = answer([other, checkout, payments])
+
+    expect(findEpicPreview(data, "acme/web#9", id)).toMatchObject({
+      issue: { key: "acme/site#9", repoId: id },
+      read: member,
+      epic: { id: 1 },
+      describes: payments,
+    })
+    // A link, which names no row, finds the issue under the name.
+    expect(findEpicPreview(data, "acme/web#9")?.read).toBe(replacement)
+  })
+
   it("joins an issue only to the epic an issue of its own repository describes", () => {
     // The epic's issue was read before another repository took web's name, its describing issue
     // after.

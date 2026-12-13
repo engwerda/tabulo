@@ -1604,7 +1604,9 @@ it was copied from an issue they cannot read.
   with a modifier key or the middle button opens Forgejo in a new tab, and an unavailable issue
   has no link. `findEpicPreview` looks the address up among every epic in the answer, whatever the
   filters show, by its repository's current name and its number, and, for a preview a row opened,
-  by the id of that row's repository, as on the dashboard. The epic the issue is in and the one
+  by the id of that row's repository, as on the dashboard, which finds the row's issue by that id
+  and its number under any name when the answer has it under the address's name nowhere, as once
+  its repository was renamed. The epic the issue is in and the one
   it describes come from issues of the repository of the issue it found. An address that the
   epics do not list once a read since the page opened has succeeded closes with a notice that says
   which epics the page lists, the open ones and those closed in the last `closedDays` days, however
