@@ -301,6 +301,9 @@ the board.
     number, has: a board or plan whose read lists it under the name its repository had before a
     rename or transfer shows it there no more, and under the new name only where it reads that name,
     and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out.
+    When a newer read lists another repository's issue under that name, which a rename gave it
+    since, the issue shows under no name until a read lists it under its repository's name now,
+    never again under a name its repository had before.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import type { ShownCard } from "../src/client/board/board-view.ts"
+import { newestListings } from "../src/client/board/projection.ts"
 import { planLists, sprintIssues } from "../src/client/plan/plan-view.ts"
 import type { SavedBoardResult, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -81,7 +82,22 @@ const setUp = async () => {
   /** How many issues the plan of `board` shows in `sprint`, listed or not. */
   const counted = (board: string, sprint: number) =>
     sprintIssues(planLists(client.views().plans.get(board) ?? EMPTY), sprint)
-  return { client, both, service, sprints, readService, counted }
+  /**
+   * The repository named `name` now, api's, takes the name `to`, and service, as legacy, takes
+   * `name`, with an open issue #7 of its own that no plan has.
+   */
+  const legacyTakes = (name: string, to: string) => {
+    forgejo.renameRepo("acme", name, to)
+    forgejo.renameRepo("acme", "legacy", name)
+    forgejo.repo("acme", name).issues.push(
+      boardIssue(name, 7, {
+        id: 2007,
+        title: `Issue 7 in ${name}, which was service`,
+        repository: { id: SERVICE, name, owner: "acme", full_name: `acme/${name}` },
+      }),
+    )
+  }
+  return { client, both, service, sprints, readService, counted, legacyTakes }
 }
 
 const EMPTY = { items: [], sprints: [], unlisted: {} }
@@ -120,5 +136,46 @@ describe("an issue a later read of another board lists under its repository's ne
     expect(sevens(views.boards.get("default")?.cards)).toEqual([])
     expect(sevens(views.plans.get("default")?.items)).toEqual([])
     expect(counted("default", sprints.own)).toBe(1)
+  })
+})
+
+describe("an issue whose newest read lists it under a name another repository took since", () => {
+  it("shows under no name, not the one its repository had before", async () => {
+    const { client, service, readService, legacyTakes } = await setUp()
+    await readService()
+    // api, renamed service, takes the name core, and the first service takes back its own name.
+    legacyTakes("service", "core")
+
+    await client.readBoard(service)
+
+    const views = client.views()
+    // The default board's read, older than the Service plan's, lists api's issue as api#7.
+    expect(sevens(views.boards.get("default")?.cards)).toEqual([])
+    expect(sevens(views.plans.get("default")?.items)).toEqual([])
+    const shown = views.boards.get(service)?.cards.filter((card) => card.number === 7)
+    expect(shown?.map((card) => [card.key, card.repoId])).toEqual([["acme/service#7", SERVICE]])
+  })
+})
+
+describe("newestListings", () => {
+  const listing = (key: string, repoId: number, readAt: number) => ({
+    data: { key, repoId, number: 7 },
+    readAt,
+  })
+  // api's #7 under its first name, then under service, the name api took; then the first service's
+  // #7, once it took its name back from api, renamed again.
+  const first = listing("acme/api#7", API, 1)
+  const renamed = listing("acme/service#7", API, 2)
+  const replaced = listing("acme/service#7", SERVICE, 3)
+
+  it.each([
+    ["in the order they were sent", [first, renamed, replaced]],
+    ["in another order", [replaced, first, renamed]],
+  ])("keeps an issue under no key a newer listing of another took, %s", (_, listings) => {
+    expect(newestListings(listings)).toEqual(new Map([["acme/service#7", replaced]]))
+  })
+
+  it("keeps an issue under the key of its newest listing", () => {
+    expect(newestListings([renamed, first])).toEqual(new Map([["acme/service#7", renamed]]))
   })
 })

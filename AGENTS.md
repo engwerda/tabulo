@@ -233,7 +233,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - Settings: `newestSettings`, `projectSave`, `unloadedColumns`, `withUnlistedOff`.
   - Issues: `withCards`, `withBoardCards`, and `newestCards` by `laterPlan`, matched by `sameIssue`
     and never by key, as a write's issue is (`PlaceWrite.shown`), and `goneIssues`. `newestCards`
-    keeps each issue under the one key the newest read that lists it has, by its identity, and
+    keeps each issue under the one key the newest read that lists it has, by its identity, unless a
+    newer read lists another issue under that key, which leaves it under none (`newestListings`:
+    each issue's newest listing first, then the newest of those that share a key), and
     `project` drops every other key of it from each board and plan before `withCards` places it,
     counting it in a plan's sprint that no longer lists it (`renamedIn`, `withUnlistedOff`). The server
     answers every card with its `repoId`; only a new issue on its way, which the client shows before

@@ -126,48 +126,80 @@ export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${nu
  * Each issue as the newest read that lists it has it, and when; a tie keeps the read met first. A
  * read sent later may still reach the server first, so that order decides only Forgejo's facts of
  * the issue, the name it is under among them, and which reads leave it out (`goneIssues`). An
- * issue is under one key only: the one the newest read that lists it, by its identity, has, never
- * the name a read from before a rename or transfer of its repository lists it under (`renamedIn`).
- * Its plan is the one of the highest revision that any read that lists the same issue has
- * (`laterPlan`), or the server answered this session (`OrgReads.known`) when that is later still,
- * whatever order the reads reached the server in. Plans are compared by the issue's identity, never
- * by its key, which names another issue once a repository takes the name of one renamed away.
+ * issue is under one key at most, the one the newest read that lists it, by its identity, has
+ * (`newestListings`), never the name a read from before a rename or transfer of its repository
+ * lists it under (`renamedIn`). Its plan is its newest by its identity (`newestPlans`), whatever
+ * order the reads reached the server in. Plans are compared by the issue's identity, never by its
+ * key, which names another issue once a repository takes the name of one renamed away.
  */
 export const newestCards = (reads: OrgReads) => {
-  const newest = new Map<string, NewestCard>()
-  const plans = new Map<string, CardPlan | null>()
+  const plans = newestPlans(reads)
+  const listings: Array<NewestCard> = []
   const take = (cards: ReadonlyArray<BoardCard>, from: ReadRef, read: Read<unknown>) => {
     const { readAt, landedAt = readAt } = read
+    for (const card of cards) listings.push({ data: card, readAt, landedAt, from })
+  }
+  for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
+  for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
+  const newest = newestListings(listings)
+  for (const [key, seen] of newest) {
+    const plan = plans.get(identityOf(seen.data)) ?? null
+    if (plan !== seen.data.plan) newest.set(key, { ...seen, data: { ...seen.data, plan } })
+  }
+  return newest
+}
+
+/**
+ * Each issue's plan of the highest revision that any read that lists it has (`laterPlan`), or the
+ * server answered this session (`OrgReads.known`) when that is later still, by its identity
+ * (`identityOf`), whatever order the reads reached the server in, also of an issue no read lists
+ * under a key any more (`newestListings`).
+ */
+const newestPlans = (reads: OrgReads): ReadonlyMap<string, CardPlan | null> => {
+  const plans = new Map<string, CardPlan | null>()
+  const take = (cards: ReadonlyArray<BoardCard>) => {
     for (const card of cards) {
-      const known = newest.get(card.key)
-      if (known === undefined || readAt > known.readAt) {
-        newest.set(card.key, { data: card, readAt, landedAt, from })
-      }
       const planned = plans.get(identityOf(card))
       if (planned === undefined || laterPlan(card.plan, planned)) {
         plans.set(identityOf(card), card.plan)
       }
     }
   }
-  for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
-  for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
-  const named = new Map<string, NewestCard>()
-  for (const seen of newest.values()) {
-    const known = named.get(identityOf(seen.data))
-    if (known === undefined || seen.readAt > known.readAt) named.set(identityOf(seen.data), seen)
+  for (const { data } of reads.boards.values()) take(data.cards)
+  for (const { data } of reads.plans.values()) take(data.items)
+  for (const [id, known] of reads.known) {
+    if (laterPlan(known, plans.get(id) ?? null)) plans.set(id, known)
   }
-  for (const [key, seen] of newest) {
-    const id = identityOf(seen.data)
-    if (named.get(id) !== seen) {
-      newest.delete(key)
-      continue
+  return plans
+}
+
+/**
+ * Of `listings`, the issues the reads list, each as the newest listing of it has it, by key: first
+ * each issue's newest listing by its identity, whatever key it has; then, of those that share a
+ * key, the newest, since a repository took the name of another renamed away. Each other issue is
+ * under no key: the newest read that lists it lists it under a name a newer read gives another
+ * repository's issue, and no read lists it under the name its repository has now. Either tie keeps
+ * the listing met first.
+ */
+export const newestListings = <
+  L extends { readonly data: IssueIdentity & { readonly key: string }; readonly readAt: number },
+>(
+  listings: ReadonlyArray<L>,
+): Map<string, L> => {
+  const byIssue = new Map<string, L>()
+  for (const listing of listings) {
+    const known = byIssue.get(identityOf(listing.data))
+    if (known === undefined || listing.readAt > known.readAt) {
+      byIssue.set(identityOf(listing.data), listing)
     }
-    const read = plans.get(id) ?? null
-    const known = reads.known.get(id) ?? null
-    const plan = laterPlan(known, read) ? known : read
-    if (plan !== seen.data.plan) newest.set(key, { ...seen, data: { ...seen.data, plan } })
   }
-  return newest
+  const byKey = new Map<string, L>()
+  for (const listing of listings) {
+    if (byIssue.get(identityOf(listing.data)) !== listing) continue
+    const known = byKey.get(listing.data.key)
+    if (known === undefined || listing.readAt > known.readAt) byKey.set(listing.data.key, listing)
+  }
+  return byKey
 }
 
 /**
@@ -178,7 +210,8 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
 /**
  * The key each issue is under in `newest` (`newestCards`), by its identity, for a card a read
  * lists: another key than the card's once a newer read lists the issue under its repository's new
- * name; undefined once a newer read lists another issue under every key the issue had.
+ * name; undefined once it is under none, as when a newer read lists another issue under the key
+ * the newest read that lists it has (`newestListings`).
  */
 const renamedIn = (newest: ReadonlyMap<string, SeenCard>) => {
   const keys = new Map([...newest.values()].map(({ data }) => [identityOf(data), data.key]))
