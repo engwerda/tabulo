@@ -7,6 +7,7 @@ import {
   type FakeIssue,
   type FakeOrg,
   type FakeTimelineEvent,
+  FORGEJO_URL,
 } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo, grace, outsider, testRepoId } from "./fixtures.ts"
 import { signIn, tabulo } from "./harness.ts"
@@ -21,8 +22,14 @@ beforeEach(async () => {
 type PullState = "open" | "draft" | "merged" | "closed"
 type Action = NonNullable<Extract<FakeTimelineEvent, { from: unknown }>["action"]>
 
-const pull = (repo: string, number: number, state: PullState, owner = "acme"): FakeIssue => {
-  const html_url = `https://forgejo.example/${owner}/${repo}/pulls/${number}`
+const pull = (
+  repo: string,
+  number: number,
+  state: PullState,
+  owner = "acme",
+  base = FORGEJO_URL,
+): FakeIssue => {
+  const html_url = `${base}/${owner}/${repo}/pulls/${number}`
   const ended = state === "merged" || state === "closed"
   return boardIssue(repo, number, {
     title: `Pull ${number} in ${repo}`,
@@ -354,6 +361,93 @@ describe("GET /api/board/issue-pulls", () => {
       expect(body.complete).toBe(!hidden)
     })
   }
+
+  for (const base of [FORGEJO_URL, `${FORGEJO_URL}/acme/web`]) {
+    it(`names each pull request as its repository is named now, though a closing reference named it first under another name${base === FORGEJO_URL ? "" : ", where Forgejo is served under a path that holds the name"}`, async () => {
+      // Page one references web#9 and closes next#9. web is renamed site, and next takes its name,
+      // before page two, which references web#9 again: next's now.
+      const first = pull("web", 9, "merged", "acme", base)
+      const taken = pull("next", 9, "open", "acme", base)
+      const orgs = cardOrgs(
+        [
+          reference(first),
+          reference(taken, "closes"),
+          ...Array.from({ length: 48 }, () => LABELLED),
+          reference(first),
+        ],
+        [],
+        { web: [first] },
+      )
+      orgs[0]?.repos.push(boardRepo("next", { id: testRepoId("next"), issues: [taken] }))
+      let pages = 0
+      const { forgejo, call, cookie } = await session({
+        orgs,
+        intercept: (method, path) => {
+          if (method === "GET" && path === "/api/v1/repos/acme/api/issues/1/timeline") {
+            pages += 1
+            if (pages === 2) {
+              forgejo.renameRepo("acme", "web", "site")
+              forgejo.renameRepo("acme", "next", "web")
+            }
+          }
+          return undefined
+        },
+      })
+
+      const response = await call(PULLS, { headers: { cookie } })
+
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as {
+        complete: boolean
+        pullRequests: Array<{ key: string; repoId: number; url: string; reference: string }>
+      }
+      expect(
+        body.pullRequests.map(({ key, repoId, url, reference }) => [key, repoId, url, reference]),
+      ).toEqual([
+        ["acme/web#9", testRepoId("next"), `${base}/acme/web/pulls/9`, "closes"],
+        ["acme/site#9", testRepoId("web"), `${base}/acme/site/pulls/9`, "mentions"],
+      ])
+      expect(body.complete).toBe(true)
+    })
+  }
+
+  it("reads repositories by id only as far as the 20 reads the timeline leaves, and says Forgejo may list more", async () => {
+    // web is renamed site, and next takes its name, after the first of 19 timeline pages.
+    const first = pull("web", 9, "merged")
+    const taken = pull("next", 9, "open")
+    const orgs = cardOrgs(
+      [reference(first, "closes"), ...Array.from({ length: 34 }, () => LABELLED), reference(first)],
+      [],
+      { web: [first] },
+    )
+    orgs[0]?.repos.push(boardRepo("next", { id: testRepoId("next"), issues: [taken] }))
+    let pages = 0
+    const { forgejo, call, cookie } = await session({
+      orgs,
+      maxPageSize: 2,
+      intercept: (method, path) => {
+        if (method === "GET" && path === "/api/v1/repos/acme/api/issues/1/timeline") {
+          pages += 1
+          if (pages === 2) {
+            forgejo.renameRepo("acme", "web", "site")
+            forgejo.renameRepo("acme", "next", "web")
+          }
+        }
+        return undefined
+      },
+    })
+
+    const response = await call(PULLS, { headers: { cookie } })
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { complete: boolean; pullRequests: Array<unknown> }
+    expect(pages, "18 full pages and the empty one").toBe(19)
+    expect(
+      forgejo.requests.filter(({ path }) => path.startsWith("/api/v1/repositories/")),
+    ).toHaveLength(1)
+    expect(body.pullRequests).toHaveLength(1)
+    expect(body.complete).toBe(false)
+  })
 
   it("refuses to answer the pull requests of a repository that took the name of the one the member saw", async () => {
     // Before the request, or while the server reads the timeline, api is renamed away and web,

@@ -726,16 +726,18 @@ see. Each entry of `pullRequests` is `{ key, repo, repoId, number, title, url, s
   request per pull request, so `closes` says only that the keyword is there.
 - A reference that a later edit removed is neutered in Forgejo and does not count. A pull
   request that references the issue more than once has one entry, `closes` if any of its
-  references closes. Entries are told apart by `repoId` and number, so the pull requests of two
-  repositories that held one name while the timeline was read keep one entry each. Tabulo then
-  reads each of those repositories by its id and names its pull requests, key and link, as the
-  repository is named now; one whose repository that read does not answer leaves the list, and
-  `complete` is false.
+  references closes, and otherwise as its latest reference has it. Entries are told apart by
+  `repoId` and number, so the pull requests of two repositories that held one name while the
+  timeline was read, in any of its references, a removed one included, keep one entry each.
+  Tabulo then reads each of those repositories by its id and names its pull requests, key and
+  link, as the repository is named now, changing only the repository's name before `/pulls/` in
+  the link. A pull request whose repository Tabulo did not read, or that read does not answer,
+  leaves the list, and `complete` is false.
 - Open pull requests come first, then drafts, merged, and closed ones, each by repository
   and number.
 
-Tabulo reads at most 20 timeline pages (1,000 events) and then the repository, so with one token
-refresh a request makes at most 44 Forgejo requests. `complete` is false when Tabulo stops at the 20th page before the
+Tabulo reads at most 20 timeline pages (1,000 events) and repositories by id, together, and the
+repository once, so with one token refresh a request makes at most 44 Forgejo requests. `complete` is false when Tabulo stops at the 20th page before the
 timeline's end, so Forgejo may list more pull requests. Forgejo drops references the user cannot
 read after it cuts a page, so a page made only of such references comes back empty and ends the
 read early, and `complete` does not say so. The panel

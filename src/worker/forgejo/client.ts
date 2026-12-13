@@ -363,7 +363,7 @@ const knownTotal = <A>(page: {
 const PAGE_SIZE = 50
 const MAX_PAGES = 100
 // One long timeline must not spend the whole page budget.
-const TIMELINE_PAGES = 20
+export const TIMELINE_PAGES = 20
 
 /**
  * How a listing shows its end. "total": its X-Total-Count, or without one a short page.
