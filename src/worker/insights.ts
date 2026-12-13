@@ -431,21 +431,31 @@ export const buildInsights = (input: InsightsInput): Insights => {
     user === null ||
     [item.author, ...item.assignees].some((person) => person.login.toLowerCase() === user)
 
-  // Each repository once, by its id, and each issue once, by its repository's id and number: two
-  // chosen names may answer as one repository once one was renamed to the other, and a
-  // repository's listings may answer from another repository, once it took the name between them.
-  const readRepos = new Set<number>()
-  const readIssues = new Set<string>()
-  const repos = input.loaded.flatMap((activity) => {
-    if (readRepos.has(activity.repo.id)) return []
-    readRepos.add(activity.repo.id)
-    const byIssue = new Map<string, Item>()
-    for (const item of [...activity.closed, ...activity.open].map(toItem(activity.repo.name))) {
-      const key = `${item.repoId}#${item.number}`
-      if (!readIssues.has(key)) byIssue.set(key, item)
+  // Each repository once, by its id: two chosen names may answer as one repository once one was
+  // renamed to the other.
+  const read: Array<RepoActivity> = []
+  for (const activity of input.loaded) {
+    if (!read.some((each) => each.repo.id === activity.repo.id)) read.push(activity)
+  }
+  const readAs = (id: number) => read.find((each) => each.repo.id === id)
+  // Each issue and pull request once, by its repository's id and number, whichever listing
+  // answered it, and an open listing's over a closed one's: a listing may answer from another
+  // repository, once it took the name between the reads. It counts for its own repository when
+  // Tabulo read that one, and otherwise for the one whose listing answered it.
+  const byIssue = new Map<string, { readonly item: Item; readonly of: RepoActivity }>()
+  for (const state of ["closed", "open"] as const) {
+    for (const lister of input.loaded) {
+      for (const issue of lister[state]) {
+        const of = readAs(issue.repository.id) ?? readAs(lister.repo.id) ?? lister
+        const item = toItem(of.repo.name)(issue)
+        byIssue.set(`${item.repoId}#${item.number}`, { item, of })
+      }
     }
-    for (const key of byIssue.keys()) readIssues.add(key)
-    const all = [...byIssue.values()]
+  }
+  const issuesOf = (activity: RepoActivity) =>
+    [...byIssue.values()].flatMap(({ item, of }) => (of === activity ? [item] : []))
+  const repos = read.map((activity) => {
+    const all = issuesOf(activity)
     const runs = activity.runs?.map(toRun(activity.repo.name)) ?? null
     return {
       activity,

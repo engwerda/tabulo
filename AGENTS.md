@@ -406,7 +406,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   it before first paint with the same storage key.
 - `buildInsights` in `src/worker/insights.ts` computes every insights aggregate from decoded
   Forgejo data, with no Effect services, each repository once by its id and each issue once by
-  its repository's id and number; `src/worker/load-insights.ts` only reads. The client's
+  its repository's id and number, for its own repository when read; `src/worker/load-insights.ts`
+  only reads. The client's
   charts in `src/client/charts/` are hand-built SVG colored by the `--chart-*` properties in
   `src/client/styles.css`.
 - `src/shared/api.ts` holds the API payload schemas the client decodes responses with.

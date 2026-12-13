@@ -334,19 +334,44 @@ describe("buildInsights", () => {
     expect(tiles.issuesOpened.value).toBe(2)
   })
 
-  it("counts an issue once when the listing of another chosen repository answered it too", () => {
-    // web's listing, read after api took web's name, answered api's stale #4.
-    const stale = issue(4, { updated_at: "2026-09-01T08:00:00Z", assignees: [person("grace")] })
+  it.each([
+    ["first", false],
+    ["last", true],
+  ])(
+    "counts an issue for its own repository, though the listing of another chosen repository answered it %s",
+    (_, reversed) => {
+      // web's listing, read after frontend took web's name, answered frontend's stale #4.
+      const stale = issue(4, {
+        repository: { id: testRepoId("frontend") },
+        updated_at: "2026-09-01T08:00:00Z",
+        assignees: [person("grace")],
+      })
+      const loaded = [
+        activity({ repo: repo("web"), open: [stale] }),
+        activity({ repo: repo("frontend"), open: [stale] }),
+      ]
 
-    const { tiles, attention } = insights([
-      activity({ open: [stale] }),
-      activity({ repo: repo("web"), open: [stale] }),
+      const { tiles, attention, repoStats } = insights(reversed ? loaded.reverse() : loaded)
+
+      expect(tiles.openIssues.value).toBe(1)
+      expect(Object.fromEntries(repoStats.map((each) => [each.name, each.openIssues]))).toEqual({
+        web: 0,
+        frontend: 1,
+      })
+      expect(attention.map(({ kind, repo, repoId }) => [kind, repo, repoId])).toEqual([
+        ["stale_issue", "frontend", testRepoId("frontend")],
+      ])
+    },
+  )
+
+  it("counts a repository once, and every issue its reads listed, when two chosen names answer as it", () => {
+    const { tiles, repoStats } = insights([
+      activity({ open: [issue(1)] }),
+      activity({ open: [issue(2)] }),
     ])
 
-    expect(tiles.openIssues.value).toBe(1)
-    expect(attention.map(({ kind, repoId }) => [kind, repoId])).toEqual([
-      ["stale_issue", testRepoId("api")],
-    ])
+    expect(tiles.openIssues.value).toBe(2)
+    expect(repoStats.map((each) => [each.name, each.openIssues])).toEqual([["api", 2]])
   })
 
   it("reads failing CI from the latest finished run of each workflow on the default branch", () => {
