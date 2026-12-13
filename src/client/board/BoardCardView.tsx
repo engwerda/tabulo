@@ -43,6 +43,11 @@ export type CardActions = {
   readonly moveTo: (card: ShownCard, column: string) => void
   readonly toggleAssigned: (card: ShownCard) => void
   readonly copyLink: (card: ShownCard) => void
+  /**
+   * Whether the card's Forgejo address opens its issue: not once the page knows another repository
+   * took the name the card shows, as a held board may show it.
+   */
+  readonly linked: (card: ShownCard) => boolean
 }
 
 /** An issue's reference after its repository's color mark. */
@@ -134,29 +139,37 @@ const CardMenu = ({
             {assigned ? "Unassign me" : "Assign to me"}
           </button>
         )}
-        <button
-          type="button"
-          role="menuitem"
-          className={menuItemClass}
-          onClick={() => {
-            close()
-            actions.copyLink(card)
-          }}
-        >
-          <LinkIcon className="size-4 text-zinc-400" />
-          Copy issue link
-        </button>
-        <a
-          role="menuitem"
-          href={card.url}
-          target="_blank"
-          rel="noreferrer"
-          className={menuItemClass}
-          onClick={close}
-        >
-          <ExternalIcon className="size-4 text-zinc-400" />
-          Open in Forgejo
-        </a>
+        {actions.linked(card) && (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItemClass}
+              onClick={() => {
+                close()
+                actions.copyLink(card)
+              }}
+            >
+              <LinkIcon className="size-4 text-zinc-400" />
+              Copy issue link
+            </button>
+            <a
+              role="menuitem"
+              href={card.url}
+              target="_blank"
+              rel="noreferrer"
+              className={menuItemClass}
+              onClick={(event) => {
+                close()
+                // The page may have learned meanwhile that another repository took the name.
+                if (!actions.linked(card)) event.preventDefault()
+              }}
+            >
+              <ExternalIcon className="size-4 text-zinc-400" />
+              Open in Forgejo
+            </a>
+          </>
+        )}
         {movable && (
           <>
             <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />

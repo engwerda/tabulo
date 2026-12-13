@@ -689,8 +689,6 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       return next
     })
 
-  const copyLink = (card: ShownCard) => copyIssueLink(toast, card.url, "issue")
-
   const archived = new Set(
     (repos.data ?? []).filter((repo) => repo.archived).map((repo) => repo.name),
   )
@@ -717,6 +715,20 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // A held board may show the open card under a name the board as read now lists another
   // repository's issue under: its Forgejo address by that name would open the other one.
   const taken = nameTaken((repo) => boardRepoIds(org, live, repo))
+  // Whether a card's Forgejo address opens its issue: not once the panel's read answered, or the
+  // board as read now lists, that another repository took the card's name.
+  const linked = (card: ShownCard) =>
+    isAnswered(card) &&
+    !taken(`${org}/${card.repo}`, card.repoId) &&
+    !readAsReplaced(queryClient, {
+      owner: org,
+      repo: card.repo,
+      repoId: card.repoId,
+      number: card.number,
+    })
+  const copyLink = (card: ShownCard) => {
+    if (linked(card)) copyIssueLink(toast, card.url, "issue")
+  }
   // When the address came to name its card, by the clock reads are dated by: only a board read
   // sent since says the board does not have the issue, so a link to an issue the cached board does
   // not list as that issue waits for the board's next read.
@@ -907,15 +919,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     } else if (selectedCard !== undefined && (key === "j" || key === "J")) step(1)
     else if (selectedCard !== undefined && (key === "k" || key === "K")) step(-1)
     else if (selectedCard !== undefined && (key === "o" || key === "O")) {
-      // Not once the panel's read answered, or the board as read now lists, that another
-      // repository took the card's name.
-      const { repo, repoId, number } = selectedCard
-      if (
-        !taken(`${org}/${repo}`, repoId) &&
-        !readAsReplaced(queryClient, { owner: org, repo, repoId, number })
-      ) {
-        window.open(selectedCard.url, "_blank", "noreferrer")
-      }
+      if (linked(selectedCard)) window.open(selectedCard.url, "_blank", "noreferrer")
     } else if (
       selectedCard !== undefined &&
       (key === "a" || key === "A") &&
@@ -940,6 +944,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     moveTo: moveToTop,
     toggleAssigned,
     copyLink,
+    linked,
   }
   const actions = useMemo<CardActions>(
     () => ({
@@ -947,6 +952,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       moveTo: (card, column) => latestActions.current?.moveTo(card, column),
       toggleAssigned: (card) => latestActions.current?.toggleAssigned(card),
       copyLink: (card) => latestActions.current?.copyLink(card),
+      linked: (card) => latestActions.current?.linked(card) ?? false,
     }),
     [],
   )

@@ -370,7 +370,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   adds the status menu, the pickers, `PlanProperties` as the plan now lists the issue, under any
   name by its identity (`cardPlan`: another board's sprint by `otherSprints`, else unavailable),
   previous and next, and the board as read now's `nameTaken` (`boardRepoIds`), for a held board
-  that shows the card under a name another repository's issue has now; the
+  that shows the card under a name another repository's issue has now, which the card menu's
+  links and `O` follow too (`CardActions.linked`); the
   dashboard's `DashboardPanel` read-only properties and Mark read; the Epics page's `EpicPanel`
   read-only properties, Epic, Describes, and Open on board; the Plan page's `PlanPanel` the issue's
   place in the plan, Add to backlog, `PlanProperties`, read-only properties, and Open on board. All
