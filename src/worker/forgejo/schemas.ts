@@ -180,6 +180,8 @@ export type ForgejoInsightRepo = typeof ForgejoInsightRepo.Type
 /** An issue or pull request from a repository listing without a `type` filter. */
 export const ForgejoInsightIssue = Schema.Struct({
   number: Schema.Number,
+  /** The repository the listing answered from, which may have taken another's name since. */
+  repository: Schema.Struct({ id: Schema.Number }),
   title: Schema.String,
   html_url: Schema.String,
   state: Schema.Literals(["open", "closed"]),

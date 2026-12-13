@@ -79,7 +79,10 @@ const openExternal = (url: string) => window.open(url, "_blank", "noopener,noref
 
 type IssueBoardLink = (item: DashboardItem) => CardLink | null
 
-/** What makes a row the same issue whichever group lists it: its repository's Forgejo id and number. */
+/**
+ * What makes a row the same issue whichever group lists it, and names its command: its repository's
+ * Forgejo id and number, never its name, which another repository's issue may take.
+ */
 const issueKey = ({ repoId, number }: { readonly repoId: number; readonly number: number }) =>
   `${repoId}#${number}`
 
@@ -324,7 +327,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
             const column = boardData.columns.find(({ key }) => key === card.column)
             const link = cardLink(card)
             return {
-              id: `card:${card.key}`,
+              id: `card:${issueKey(card)}`,
               title: card.title,
               subtitle: `${card.repo}#${card.number}`,
               ...issueNames(card.key.slice(0, card.key.lastIndexOf("#")), card.repoId, card.number),
@@ -347,7 +350,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
         if (seen.has(issueKey(item))) continue
         seen.add(issueKey(item))
         work.push(
-          issueItem(item, `work:${item.url}`, issueBoardLink, {
+          issueItem(item, `work:${issueKey(item)}`, issueBoardLink, {
             keywords: label,
             hint: label,
             remember: true,
@@ -405,7 +408,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
     ]
 
     const issues: ReadonlyArray<PaletteItem> = (searchItems ?? []).map((item) =>
-      issueItem(item, `issue:${item.url}`, issueBoardLink, { remember: false }),
+      issueItem(item, `issue:${issueKey(item)}`, issueBoardLink, { remember: false }),
     )
 
     return [

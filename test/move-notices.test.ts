@@ -21,6 +21,8 @@ const TITLES: Record<string, string> = {
 const columnTitle = (key: string) => TITLES[key] ?? key
 const retry = { label: "Retry", run: () => {} }
 const issue = { repo: "web", number: 68 }
+/** The notices' key: web#68 by its repository's id, so one about another repository's web#68 differs. */
+const WEB_68 = `card:${testRepoId("web")}#68`
 
 /** A move of web#68 from `from` to the top of `to`, made by `origin`. */
 const moveOf = (from: string, to: string, origin: MoveOrigin = "board") =>
@@ -54,7 +56,7 @@ describe("a move the server refused", () => {
       title: { before: "", issue, after: " did not move back" },
       detail:
         "It was moved or closed since the move it undoes. The board reads it again to show it as it is now.",
-      key: "card:web#68",
+      key: WEB_68,
     })
   })
 
@@ -75,7 +77,7 @@ describe("a move the server refused", () => {
         title: "The board changed before the move could be saved",
         detail:
           "The card or the cards around it changed since, so it did not move. The board reads them again to show them as they are now.",
-        key: "card:web#68",
+        key: WEB_68,
       })
     },
   )
@@ -96,20 +98,20 @@ describe("a move the server refused", () => {
         tone: "warning",
         title: { before: "", issue, after: " did not move" },
         detail: "The board no longer shows web.",
-        key: "card:web#68",
+        key: WEB_68,
       },
       {
         tone: "warning",
         title: { before: "", issue, after: " did not move" },
         detail: "The board no longer shows the Blocked column.",
-        key: "card:web#68",
+        key: WEB_68,
       },
       {
         tone: "warning",
         title: { before: "", issue, after: " did not move" },
         detail:
           "acme/web#68 is now another issue: its repository was renamed or replaced meanwhile.",
-        key: "card:web#68",
+        key: WEB_68,
       },
     ])
   })
@@ -126,7 +128,7 @@ describe("a move that was not sent after an earlier move of its card", () => {
       tone: "error",
       title: { before: "Could not move ", issue, after: "" },
       detail: "Its move to Review failed, so its move to Done was not sent. Forgejo answered 500.",
-      key: "card:web#68",
+      key: WEB_68,
       action: retry,
     })
   })
@@ -142,7 +144,7 @@ describe("a move that was not sent after an earlier move of its card", () => {
       title: { before: "Could not move ", issue, after: "" },
       detail:
         "Its move to Review was only partly applied, so its move to Done was not sent. Forgejo applied part of the move. The board shows the issue as it is now.",
-      key: "card:web#68",
+      key: WEB_68,
     })
     expect(
       moveFailedNotice(
@@ -161,7 +163,7 @@ describe("a move that was not sent after an earlier move of its card", () => {
       tone: "warning",
       title: { before: "", issue, after: " did not move" },
       detail: "It was placed next to web#68, which could not be saved.",
-      key: "card:web#68",
+      key: WEB_68,
     })
   })
 })
@@ -206,7 +208,7 @@ describe("a saved move's notice", () => {
       tone: "success",
       title: { before: "Moved ", issue: card, after: " to Todo" },
       detail: "Fix the login",
-      key: "card:web#68",
+      key: WEB_68,
       action: undo,
     })
     expect(
@@ -234,7 +236,7 @@ describe("a saved move's notice", () => {
       tone: "success",
       title: { before: "Moved ", issue: card, after: " back to Todo" },
       detail: "It stays in the plan, below the column's planned cards.",
-      key: "card:web#68",
+      key: WEB_68,
     })
   })
 
@@ -249,7 +251,7 @@ describe("a saved move's notice", () => {
         after: ", but its place in the column was not saved",
       },
       detail: "Others may see the card elsewhere in the column.",
-      key: "card:web#68",
+      key: WEB_68,
     })
   })
 })

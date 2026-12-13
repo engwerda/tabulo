@@ -131,10 +131,10 @@ const toPerson = ({ login, avatar_url }: { login: string; avatar_url: string }):
 })
 
 const toItem =
-  ({ name: repo, id: repoId }: ForgejoInsightRepo) =>
+  (repo: string) =>
   (issue: ForgejoInsightIssue): Item => ({
     repo,
-    repoId,
+    repoId: issue.repository.id,
     kind: issue.pull_request == null ? "issue" : "pull",
     number: issue.number,
     title: issue.title,
@@ -433,7 +433,7 @@ export const buildInsights = (input: InsightsInput): Insights => {
 
   const repos = input.loaded.map((activity) => {
     const byNumber = new Map<number, Item>()
-    for (const item of [...activity.closed, ...activity.open].map(toItem(activity.repo))) {
+    for (const item of [...activity.closed, ...activity.open].map(toItem(activity.repo.name))) {
       byNumber.set(item.number, item)
     }
     const all = [...byNumber.values()]

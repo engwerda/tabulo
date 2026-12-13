@@ -403,7 +403,7 @@ export const CardPanel = ({
                           ? `Assigned ${login} to ${name}`
                           : `Unassigned ${login} from ${name}`,
                       },
-                      issue: name,
+                      issue: card,
                       done: on
                         ? `Unassigned ${login} from ${name}`
                         : `Assigned ${login} to ${name}`,
@@ -474,7 +474,7 @@ export const CardPanel = ({
                         ? `Added ${labelName} to ${name}`
                         : `Removed ${labelName} from ${name}`,
                     },
-                    issue: name,
+                    issue: card,
                     done: on
                       ? `Removed ${labelName} from ${name}`
                       : `Added ${labelName} to ${name}`,
@@ -528,7 +528,7 @@ export const CardPanel = ({
                                 : `Set ${name}'s milestone back to ${backTitle}`,
                           },
                         }),
-                    issue: name,
+                    issue: card,
                     done:
                       title === undefined
                         ? `Cleared the milestone of ${name}`

@@ -148,7 +148,7 @@ const afterPaletteCloses = (run: () => void) => () => void window.setTimeout(run
 export type CardUpdate = {
   readonly run: () => Promise<CardUpdateResult>
   readonly done: string
-  readonly issue: string
+  readonly issue: Pick<BoardCard, "repo" | "repoId" | "number">
   /** Reverses the change, and says what that did ("Removed Kind/Bug from api#3"). */
   readonly undo?: { readonly run: () => Promise<CardUpdateResult>; readonly done: string }
 }
@@ -626,8 +626,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     onError: (error, variables) =>
       toast({
         tone: "error",
-        title: `Could not change ${variables.issue}`,
-        key: `card:${variables.issue}`,
+        title: `Could not change ${cardRef(variables.issue)}`,
+        key: aboutCard(variables.issue),
         detail: error.message,
         action: { label: "Retry", run: () => update.mutate(variables) },
       }),
@@ -654,7 +654,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           ? `Assigned ${card.repo}#${card.number} to you`
           : `Unassigned you from ${card.repo}#${card.number}`,
       },
-      issue: `${card.repo}#${card.number}`,
+      issue: card,
       done: assigned
         ? `Unassigned you from ${card.repo}#${card.number}`
         : `Assigned ${card.repo}#${card.number} to you`,

@@ -39,6 +39,7 @@ const person = (login: string) => ({
 
 const issue = (number: number, fields: Partial<ForgejoInsightIssue> = {}): ForgejoInsightIssue => ({
   number,
+  repository: { id: testRepoId("api") },
   title: `Issue ${number}`,
   html_url: `https://forgejo.example/acme/api/issues/${number}`,
   state: fields.closed_at == null ? "open" : "closed",
@@ -302,6 +303,19 @@ describe("buildInsights", () => {
     ])
     expect(attention[0]?.detail).toBe("The last 2 runs failed")
     expect(attention[1]?.url).toBe("https://forgejo.example/acme/api/milestone/8")
+  })
+
+  it("names the repository an issue's listing answered from, though another took the name since", () => {
+    // The repository read answered api's id; its issues' listing came from the repository that
+    // took api's name meanwhile.
+    const stale = issue(4, {
+      repository: { id: 99 },
+      updated_at: "2026-09-01T08:00:00Z",
+      assignees: [person("grace")],
+    })
+    const { attention } = insights([activity({ open: [stale] })])
+
+    expect(attention.map(({ kind, repoId }) => [kind, repoId])).toEqual([["stale_issue", 99]])
   })
 
   it("reads failing CI from the latest finished run of each workflow on the default branch", () => {
