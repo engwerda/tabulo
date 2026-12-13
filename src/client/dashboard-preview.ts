@@ -1,9 +1,21 @@
 import type { Dashboard, DashboardItem, NotificationItem } from "../shared/api.ts"
 import { type PanelIssue, panelIssue } from "./issue/panel-issue.ts"
 
+/** The dashboard's sections in page order: what waits on the user first. */
+export const SECTION_ORDER = [
+  "reviewRequests",
+  "assigned",
+  "notifications",
+  "mentioned",
+  "created",
+] as const
+export type SectionKey = (typeof SECTION_ORDER)[number]
+export type ItemSection = Exclude<SectionKey, "notifications">
+
 /** The dashboard's item sections in page order. */
-export const ITEM_SECTIONS = ["reviewRequests", "assigned", "mentioned", "created"] as const
-export type ItemSection = (typeof ITEM_SECTIONS)[number]
+export const ITEM_SECTIONS = SECTION_ORDER.filter(
+  (key): key is ItemSection => key !== "notifications",
+)
 
 /**
  * What the dashboard's preview shows: the issue, the dashboard item that lists it, and the user's
@@ -103,8 +115,9 @@ export const listedRepoIds = (data: Dashboard, repo: string) => {
  * repositories under one name, after another repository took the name, and one issue under two
  * names, after its repository was renamed. So a preview opened from a row of the repository
  * `repoId` shows that one, under the name a section lists it by now when none lists it under
- * `ref`'s, and its item and notification are those of the same repository id and number, whatever
- * name each section lists it under.
+ * `ref`'s, and one opened without a row shows the first the page lists, in page order; its item
+ * and notification are those of the same repository id and number, whatever name each section
+ * lists it under.
  */
 export const findPreview = (data: Dashboard, ref: string, repoId?: number): Preview | undefined => {
   const wanted = ref.toLowerCase()
@@ -141,25 +154,37 @@ export const findPreview = (data: Dashboard, ref: string, repoId?: number): Prev
       ) ?? null,
     notification,
   })
-  const item = items.find(
-    (candidate) => itemRef(candidate).toLowerCase() === wanted && ofRepo(candidate.repoId),
+  // The first row in page order of the issue `listed` matches by its repository's id, name, and
+  // number.
+  const firstListed = (listed: (repoId: number, ref: string, number: number) => boolean) => {
+    for (const key of SECTION_ORDER) {
+      if (key === "notifications") {
+        const about = targets.find((target) =>
+          listed(target.notification.repoId, target.ref, target.number),
+        )
+        if (about !== undefined) return fromNotification(about)
+        continue
+      }
+      const section = data[key]
+      const item =
+        section._tag === "Loaded"
+          ? section.items.find((candidate) =>
+              listed(candidate.repoId, itemRef(candidate), candidate.number),
+            )
+          : undefined
+      if (item !== undefined) return fromItem(item)
+    }
+    return undefined
+  }
+  const named = firstListed(
+    (candidate, candidateRef) => candidateRef.toLowerCase() === wanted && ofRepo(candidate),
   )
-  if (item !== undefined) return fromItem(item)
-  const about = targets.find(
-    (target) => target.ref.toLowerCase() === wanted && ofRepo(target.notification.repoId),
-  )
-  if (about !== undefined) return fromNotification(about)
+  if (named !== undefined || repoId === undefined) return named
   // The issue the row opened under another name, as once its repository was renamed since.
-  if (repoId === undefined) return undefined
   const number = Number(wanted.slice(wanted.lastIndexOf("#") + 1))
-  const renamed = items.find(
-    (candidate) => candidate.repoId === repoId && candidate.number === number,
+  return firstListed(
+    (candidate, _, candidateNumber) => candidate === repoId && candidateNumber === number,
   )
-  if (renamed !== undefined) return fromItem(renamed)
-  const renamedAbout = targets.find(
-    (target) => target.notification.repoId === repoId && target.number === number,
-  )
-  return renamedAbout === undefined ? undefined : fromNotification(renamedAbout)
 }
 
 /**

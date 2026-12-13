@@ -9,6 +9,8 @@ import {
   type ItemSection,
   itemRef,
   listedRepoIds,
+  SECTION_ORDER,
+  type SectionKey,
   withoutNotification,
 } from "./dashboard-preview.ts"
 import { relativeTime } from "./format.ts"
@@ -26,8 +28,6 @@ export const DASHBOARD = ["dashboard"] as const
 const DashboardPanel = lazy(() =>
   import("./DashboardPanel.tsx").then((m) => ({ default: m.DashboardPanel })),
 )
-
-type SectionKey = ItemSection | "notifications"
 
 type SectionMeta = {
   readonly id: string
@@ -74,8 +74,8 @@ const SECTIONS: Record<SectionKey, SectionMeta> = {
  * the left column and the rest the right, so a phone's single column reads in the same order.
  */
 const COLUMNS: ReadonlyArray<ReadonlyArray<SectionKey>> = [
-  ["reviewRequests", "assigned"],
-  ["notifications", "mentioned", "created"],
+  SECTION_ORDER.slice(0, 2),
+  SECTION_ORDER.slice(2),
 ]
 /** A section's name in "Also in …" on an item that a section above it shows in full. */
 const SHORT_TITLES: Record<ItemSection, string> = {

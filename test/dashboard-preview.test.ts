@@ -183,6 +183,23 @@ describe("findPreview", () => {
     expect(findPreview(data, "acme/web#9")?.notification).toBeNull()
   })
 
+  it("previews, from a link, the issue the page lists first under its name, in page order", () => {
+    // The notifications were read before another repository took web's name, the mentions after;
+    // Unread notifications come before Mentions on the page, and Assigned before both.
+    const first = notification(56, "Issue", "acme/web", "https://forgejo.example/acme/web/issues/9")
+    const replacement = item("acme/web", 9, { repoId: testRepoId("acme/web") + 1, title: "New" })
+    const data = dashboard({ notifications: loaded([first]), mentioned: loaded([replacement]) })
+
+    const fromLink = findPreview(data, "acme/web#9")
+    expect(fromLink?.issue.repoId).toBe(first.repoId)
+    expect(fromLink?.notification).toBe(first)
+    expect(fromLink?.item).toBeNull()
+    const assigned = { ...replacement, title: "Assigned" }
+    expect(findPreview({ ...data, assigned: loaded([assigned]) }, "acme/web#9")?.issue.repoId).toBe(
+      replacement.repoId,
+    )
+  })
+
   it("attaches the item and notification of the issue a section lists under its repository's other name", () => {
     // The assigned section was read before web was renamed site, the notifications after.
     const before = item("acme/web", 9)
