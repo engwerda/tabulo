@@ -27,7 +27,7 @@ const moveOf = (from: string, to: string, origin: MoveOrigin = "board") =>
   madeMove(
     issueMove(
       { org: "acme", board: "default" },
-      { ...issue, column: from },
+      { ...issue, repoId: testRepoId("web"), column: from },
       {
         key: "acme/web#68",
         toColumn: to,
@@ -209,7 +209,7 @@ describe("a move that was not sent after an earlier move of its card", () => {
     const neighbour = madeMove(
       issueMove(
         { org: "acme", board: "default" },
-        { repo: "web", number: 70, column: "todo" },
+        { repo: "web", repoId: testRepoId("web"), number: 70, column: "todo" },
         { key: "acme/web#70", toColumn: "Status/Review", target: { _tag: "End", end: "top" } },
       ),
       { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
