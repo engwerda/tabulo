@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { clearSentDraft, commentDraftKey, drafts } from "../src/client/board/drafts.ts"
+import { clearSentDraft, commentDraftKey, drafts, onDraftSent } from "../src/client/board/drafts.ts"
 
 describe("the key a comment draft is kept under", () => {
   it("is one of its own per issue, by its repository's id and number, which no draft kept by card key had", () => {
@@ -47,6 +47,18 @@ describe("a comment draft once its comment is saved", () => {
       clearSentDraft(key, "Looks good")
       expect(drafts.read(key)).toBe("")
     })
+  })
+
+  it("tells each box of the issue open now the text sent, until it closes", () => {
+    const told: Array<string> = []
+    const close = onDraftSent(key, (sent) => told.push(sent))
+    onDraftSent(commentDraftKey({ repoId: 13, number: 9 }), (sent) => told.push(`other: ${sent}`))
+
+    clearSentDraft(key, "Looks good")
+    close()
+    clearSentDraft(key, "Ship it")
+
+    expect(told).toEqual(["Looks good"])
   })
 
   it("stays when the member typed another since, as in a panel opened under the repository's new name", () => {

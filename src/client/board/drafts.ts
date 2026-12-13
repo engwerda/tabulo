@@ -31,11 +31,30 @@ export const columnDraftKey = (org: string, column: string) =>
 export const commentDraftKey = ({ repoId, number }: IssueIdentity) =>
   `tabulo.board.comment-v2.${repoId}#${number}`
 
+/** The comment boxes open, by their draft's key, each told the text of a comment saved from it. */
+const sentListeners = new Map<string, Set<(sent: string) => void>>()
+
+/**
+ * Tells `listener` the text of each comment saved from the draft under `key`, until the returned
+ * function stops it: a box of the issue opened while the comment was on its way, under its
+ * repository's new name too, started from that text.
+ */
+export const onDraftSent = (key: string, listener: (sent: string) => void) => {
+  const listeners = sentListeners.get(key) ?? new Set()
+  sentListeners.set(key, listeners.add(listener))
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) sentListeners.delete(key)
+  }
+}
+
 /**
  * Lets go of the draft under `key` once the comment made of its text `sent` was saved, unless the
  * member typed since, in that panel or in another of the issue's, such as one opened under its
- * repository's new name.
+ * repository's new name; and tells each box of the issue open now (`onDraftSent`), which empties
+ * itself while it still shows that text.
  */
 export const clearSentDraft = (key: string, sent: string) => {
   if (drafts.read(key) === sent) drafts.write(key, "")
+  for (const listener of [...(sentListeners.get(key) ?? [])]) listener(sent)
 }

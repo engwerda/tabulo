@@ -361,9 +361,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   dashboard's `DashboardPanel` read-only properties and Mark read; the Epics page's `EpicPanel`
   read-only properties, Epic, Describes, and Open on board; the Plan page's `PlanPanel` the issue's
   place in the plan, Add to backlog, `PlanProperties`, read-only properties, and Open on board. All
-  four share the `issue-detail` and `issue-pulls` queries, which name the issue's repository id
-  (`IssueRef` in `src/client/api.ts`) so the server refuses another repository's issue under the
-  name, and the comment draft, kept by the issue's repository id and number (`commentDraftKey`).
+  four share the `issue-detail` and `issue-pulls` queries (`issueQueryKey`), which name the issue's
+  repository id (`IssueRef` in `src/client/api.ts`) so the server refuses another repository's issue
+  under the name, and the comment draft, kept by the issue's repository id and number
+  (`commentDraftKey`). A saved comment shows on every detail read of the issue, whatever name it was
+  read under (`storeDetailComment`), and empties every box of the issue that still shows its text
+  (`clearSentDraft`, `onDraftSent`).
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=` names
   on the dashboard, the Plan page, and the Epics page: the address, the history entry, which keeps
   the repository id of the row that opened it (`previewedRepoId`), the preview it holds when a

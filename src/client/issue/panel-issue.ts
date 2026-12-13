@@ -1,3 +1,6 @@
+import type { QueryClient } from "@tanstack/react-query"
+import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
+
 /** What the issue panel needs to know about the issue or pull request it shows. */
 export type PanelIssue = {
   /** Lowercased `owner/repo#number`, as `cardKey` writes it; keys the comment draft. */
@@ -31,3 +34,34 @@ export const panelIssue = (
     ...rest,
   }
 }
+
+/**
+ * The key of a panel's read of `issue`: its repository's id and name, so the server refuses another
+ * repository's issue under the name, and its number.
+ */
+export const issueQueryKey = (what: "issue-detail" | "issue-pulls", issue: PanelIssue) =>
+  [what, issue.repoId, issue.owner.toLowerCase(), issue.repo.toLowerCase(), issue.number] as const
+
+/**
+ * Adds the comment the member made on `issue` to every cached detail of the issue, by its
+ * repository's id and number, whatever name a panel read it under, once.
+ */
+export const storeDetailComment = (
+  queryClient: QueryClient,
+  issue: IssueIdentity,
+  added: CardComment,
+) =>
+  queryClient.setQueriesData<CardDetail>(
+    {
+      queryKey: ["issue-detail", issue.repoId],
+      predicate: (query) => query.queryKey[4] === issue.number,
+    },
+    (current) =>
+      current === undefined || current.comments.some((each) => each.id === added.id)
+        ? current
+        : {
+            ...current,
+            comments: [...current.comments, added],
+            commentCount: current.commentCount + 1,
+          },
+  )

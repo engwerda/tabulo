@@ -8,11 +8,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import type { AddCommentRequest, CardDetail, CardPullRequest } from "../../shared/api.ts"
+import type { AddCommentRequest, CardPullRequest } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { addComment, fetchCardDetail, fetchCardPullRequests } from "../api.ts"
 import { boardWriteKey } from "../board/board-view.ts"
-import { clearSentDraft, commentDraftKey, drafts } from "../board/drafts.ts"
+import { clearSentDraft, commentDraftKey, drafts, onDraftSent } from "../board/drafts.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
@@ -20,15 +20,12 @@ import { ExternalIcon, IssueClosedIcon, LinkIcon, XIcon } from "../ui/icons.tsx"
 import { buttonClass, Kbd } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
 import { copyIssueLink } from "./copy-link.ts"
-import type { PanelIssue } from "./panel-issue.ts"
+import { issueQueryKey, type PanelIssue, storeDetailComment } from "./panel-issue.ts"
 
 /**
  * The board and the dashboard read the same issue under the same key; Forgejo ignores case. The
  * repository's id keeps an issue of another repository that took the name apart.
  */
-const issueQueryKey = (what: "issue-detail" | "issue-pulls", issue: PanelIssue) =>
-  [what, issue.repoId, issue.owner.toLowerCase(), issue.repo.toLowerCase(), issue.number] as const
-
 const FORM_TAGS = ["button", "dialog", "form", "option", "select", "textarea"]
 const FORM_ATTRIBUTES = ["action", "formaction", "popover", "popovertarget"]
 
@@ -215,15 +212,7 @@ const CommentBox = ({
       }
     },
     onSuccess: ({ comment: added }) => {
-      queryClient.setQueryData<CardDetail>(issueQueryKey("issue-detail", issue), (current) =>
-        current === undefined
-          ? current
-          : {
-              ...current,
-              comments: [...current.comments, added],
-              commentCount: current.commentCount + 1,
-            },
-      )
+      storeDetailComment(queryClient, issue, added)
       onCommented(issue)
     },
     onError: (error) =>
@@ -239,6 +228,17 @@ const CommentBox = ({
     setBodyState(next)
     drafts.write(draftKey, next)
   }
+  // A comment saved from this issue's draft, here or in a box since closed, empties this box while
+  // it still shows the text sent.
+  useEffect(
+    () =>
+      onDraftSent(draftKey, (sent) => {
+        if (bodyNow.current !== sent) return
+        bodyNow.current = ""
+        setBodyState("")
+      }),
+    [draftKey],
+  )
   const [pending, setPending] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
@@ -256,13 +256,7 @@ const CommentBox = ({
         number: issue.number,
         body: trimmed,
       } satisfies AddCommentRequest)
-      .then(() => {
-        if (bodyNow.current === sent) {
-          bodyNow.current = ""
-          setBodyState("")
-        }
-        clearSentDraft(sentKey, sent)
-      })
+      .then(() => clearSentDraft(sentKey, sent))
       .catch(() => {})
       .finally(() => setPending(false))
   }
