@@ -39,6 +39,23 @@ describe("zonedTime", () => {
     expect(startOfDay("Asia/Kathmandu")("2026-11-08")).toBe(Date.UTC(2026, 10, 7, 18, 15))
   })
 
+  it("starts a day whose midnight daylight saving skips when the clock jumps", () => {
+    // Havana's clock jumps from 00:00 to 01:00 (UTC-04:00) on 8 March 2026.
+    expect(startOfDay("America/Havana")("2026-03-08")).toBe(Date.UTC(2026, 2, 8, 5))
+    // Santiago's clock jumps from 00:00 to 01:00 (UTC-03:00) on 6 September 2026.
+    expect(startOfDay("America/Santiago")("2026-09-06")).toBe(Date.UTC(2026, 8, 6, 4))
+    // Monrovia's clock jumped from 00:00 (UTC-00:44:30) to 00:44:30 (UTC) on 7 January 1972.
+    expect(startOfDay("Africa/Monrovia")("1972-01-07")).toBe(Date.UTC(1972, 0, 7, 0, 44, 30))
+  })
+
+  it("starts a day whose midnight comes twice at the first one", () => {
+    // Havana's clock goes back from 01:00 (UTC-04:00) to 00:00 (UTC-05:00) on 1 November 2026.
+    expect(startOfDay("America/Havana")("2026-11-01")).toBe(Date.UTC(2026, 10, 1, 4))
+    // São Paulo's clock went back from 00:00 (UTC-02:00) to 23:00 the day before on 18 February
+    // 2018, so 18 February started at the midnight after the change.
+    expect(startOfDay("America/Sao_Paulo")("2018-02-18")).toBe(Date.UTC(2018, 1, 18, 3))
+  })
+
   it("handles offsets that are not whole hours", () => {
     // Kathmandu is UTC+05:45.
     expect(zonedTime("Asia/Kathmandu")(Date.UTC(2026, 10, 7, 18, 15))).toEqual({

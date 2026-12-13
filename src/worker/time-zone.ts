@@ -20,7 +20,10 @@ export const isTimeZone = (name: string) => {
   }
 }
 
-/** Reads `timeZone`'s UTC offset, in milliseconds, at an instant (epoch milliseconds). */
+/**
+ * Reads `timeZone`'s UTC offset, in milliseconds, at an instant (epoch milliseconds), to the
+ * second: offsets before 1972 can have seconds.
+ */
 const offsetReader = (timeZone: string) => {
   const format = new Intl.DateTimeFormat("en-US", {
     timeZone,
@@ -29,6 +32,7 @@ const offsetReader = (timeZone: string) => {
     day: "numeric",
     hour: "numeric",
     minute: "numeric",
+    second: "numeric",
     hourCycle: "h23",
   })
   return (millis: number) => {
@@ -41,18 +45,38 @@ const offsetReader = (timeZone: string) => {
       parts.day ?? 1,
       parts.hour ?? 0,
       parts.minute ?? 0,
+      parts.second ?? 0,
     )
-    return local - Math.floor(millis / 60_000) * 60_000
+    return local - Math.floor(millis / 1000) * 1000
   }
 }
 
-/** Reads the instant (epoch milliseconds) that a date (`YYYY-MM-DD`) starts in `timeZone`. */
+/**
+ * Reads the instant (epoch milliseconds) that a date (`YYYY-MM-DD`) starts in `timeZone`: its
+ * first local midnight, or, when daylight saving skips midnight, the instant the clock jumps past
+ * it. An offset changes at most once in the two days around a date.
+ */
 export const startOfDay = (timeZone: string) => {
   const offsetAt = offsetReader(timeZone)
   return (date: string) => {
     const midnight = Date.parse(`${date}T00:00:00Z`)
-    // The offset at midnight UTC can differ from the one at local midnight; the second read fixes it.
-    return midnight - offsetAt(midnight - offsetAt(midnight))
+    const before = offsetAt(midnight - DAY_MS)
+    const after = offsetAt(midnight + DAY_MS)
+    if (before === after) return midnight - before
+    const midnights = [midnight - before, midnight - after].filter(
+      (instant) => offsetAt(instant) === midnight - instant,
+    )
+    if (midnights.length > 0) return Math.min(...midnights)
+    // Midnight falls in the hour the clock skips: the change is after the instant that reads it
+    // at the later offset and no later than the one that reads it at the earlier offset.
+    let early = midnight - after
+    let late = midnight - before
+    while (late - early > 1) {
+      const middle = Math.floor((early + late) / 2)
+      if (offsetAt(middle) === before) early = middle
+      else late = middle
+    }
+    return late
   }
 }
 
