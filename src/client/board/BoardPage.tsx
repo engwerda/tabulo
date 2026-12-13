@@ -691,10 +691,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // The open card stays the issue of the repository the address names, which an address that names
   // none gets once it shows the card.
   const panelRepoId = cardRepoId(params)
-  const { card: selectedCard, replaced: selectedReplaced } =
+  const selectedCard =
     selectedRef === null || data === undefined
-      ? { card: undefined, replaced: false }
-      : panelCard(data.cards, selectedRef, panelRepoId)
+      ? undefined
+      : panelCard(data.cards, selectedRef, panelRepoId).card
   const shownRepoId = selectedCard?.repoId
   // When the address came to name its card, by the clock reads are dated by: only a board read
   // sent since says the board does not have the issue, so a link to an issue the cached board does
@@ -816,9 +816,12 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (selectedCard !== undefined) focusCardOrBoard(selectedCard, selectedCard.column)
   }
 
-  // A card in the address that the board does not have, such as a closed issue's old link.
+  // A card in the address that the board does not have, such as a closed issue's old link. The
+  // board as it is now decides, not as the page holds it while the member uses it, and only once a
+  // read sent since the address named the card lists it. A write on its way, whose end reads the
+  // board again, may still change what the board shows.
   useEffect(() => {
-    if (selectedRef === null || data === undefined || selectedCard !== undefined) return
+    if (selectedRef === null || live === undefined || selectedCard !== undefined || moving) return
     const read = board.data === undefined ? undefined : readTimesOf(board.data)
     if (read === undefined || read.sentAt < asked.current.at) {
       if (!asked.current.readAgain && !board.isFetching) {
@@ -827,7 +830,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       }
       return
     }
-    if (selectedReplaced) {
+    const now = panelCard(live.cards, selectedRef, panelRepoId)
+    if (now.card !== undefined) return
+    if (now.replaced) {
       toast({
         tone: "warning",
         title: `${selectedRef} is now another issue`,
@@ -838,7 +843,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     }
     // A repository that failed to load this time keeps its card open until it loads again.
     const repo = selectedRef.split("#")[0]?.toLowerCase()
-    if (data.failedRepos.some((failure) => failure.repo.toLowerCase() === repo)) return
+    if (live.failedRepos.some((failure) => failure.repo.toLowerCase() === repo)) return
     toast({
       tone: "warning",
       title: `${selectedRef} is not on this board`,
