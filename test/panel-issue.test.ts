@@ -4,8 +4,10 @@ import { RequestFailed } from "../src/client/api.ts"
 import {
   isReplaced,
   issueQueryKey,
+  keepReplacedReads,
   linksIntoRepo,
   panelIssue,
+  panelQuery,
   panelRead,
   readAsReplaced,
   storeDetailComment,
@@ -163,6 +165,35 @@ describe("a panel's read that another repository's issue now has the name", () =
       detail(web.key, [comment(1)]),
     )
     expect(queryClient.getQueryState(issueQueryKey("issue-detail", web))?.status).toBe("error")
+  })
+
+  it("stays for the session once the cache lets it go, until a read answers the issue", async () => {
+    const queryClient = new QueryClient()
+    keepReplacedReads(queryClient)
+    const key = issueQueryKey("issue-detail", web)
+    const panelReads = (answer: () => Promise<CardDetail>) =>
+      queryClient
+        .fetchQuery({ ...panelQuery(queryClient, "issue-detail", web, answer), retry: false })
+        .catch(() => undefined)
+    await read(queryClient, "issue-detail", () => Promise.reject(replaced()))
+    // The member closes the panel, and the cache lets its read go.
+    queryClient.removeQueries({ queryKey: key })
+    expect(readAsReplaced(queryClient, web)).toBe(true)
+    expect(readAsReplaced(queryClient, issue("acme/web", 13, 9))).toBe(false)
+
+    // A panel opened on the issue again starts from the answer, while its read is on its way and
+    // once it fails.
+    let fail: (error: Error) => void = () => {}
+    const failing = panelReads(() => new Promise((_, reject) => (fail = reject)))
+    expect(isReplaced(queryClient.getQueryData(key))).toBe(true)
+    fail(new RequestFailed("Bad gateway", 502, undefined))
+    await failing
+    expect(isReplaced(queryClient.getQueryData(key))).toBe(true)
+    expect(readAsReplaced(queryClient, web)).toBe(true)
+
+    await panelReads(() => Promise.resolve(detail(web.key, [])))
+    queryClient.removeQueries({ queryKey: key })
+    expect(readAsReplaced(queryClient, web)).toBe(false)
   })
 
   it("reaches a panel that shows only the answer, after an answer of the issue", async () => {

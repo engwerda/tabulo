@@ -22,11 +22,10 @@ import { useToast } from "../ui/toast.tsx"
 import { copyIssueLink } from "./copy-link.ts"
 import {
   isReplaced,
-  issueQueryKey,
   linksIntoRepo,
   type PanelIssue,
   panelMountKey,
-  panelRead,
+  panelQuery,
   type Replaced,
   storeDetailComment,
 } from "./panel-issue.ts"
@@ -567,18 +566,15 @@ export const IssuePanel = ({
   nameTaken = NOTHING_TAKEN,
 }: IssuePanelProps) => {
   const toast = useToast()
+  const queryClient = useQueryClient()
   // An issue's pull requests are read with it, so either answering `Replaced` hides the links.
   const pulls = useQuery({
-    queryKey: issueQueryKey("issue-pulls", issue),
-    queryFn: () => panelRead(() => fetchCardPullRequests(issue)),
-    staleTime: 30_000,
+    ...panelQuery(queryClient, "issue-pulls", issue, () => fetchCardPullRequests(issue)),
     enabled: issue.kind === "issue",
   })
-  const detail = useQuery({
-    queryKey: issueQueryKey("issue-detail", issue),
-    queryFn: () => panelRead(() => fetchCardDetail(issue)),
-    staleTime: 30_000,
-  })
+  const detail = useQuery(
+    panelQuery(queryClient, "issue-detail", issue, () => fetchCardDetail(issue)),
+  )
   // The read that answered that another repository's issue has the name, which Retry reads again.
   const replacedBy = [detail, pulls].find((read) => isReplaced(read.data))
   const replaced = replacedBy?.data

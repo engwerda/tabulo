@@ -1,4 +1,4 @@
-import type { Query, QueryClient } from "@tanstack/react-query"
+import { hashKey, type Query, type QueryClient } from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 
@@ -48,8 +48,11 @@ export const panelMountKey = ({ repoId, number }: Pick<PanelIssue, "repoId" | "n
  * The key of a panel's read of `issue`: its repository's id and name, so the server refuses another
  * repository's issue under the name, and its number.
  */
-export const issueQueryKey = (what: "issue-detail" | "issue-pulls", issue: QueriedIssue) =>
+export const issueQueryKey = (what: IssueRead, issue: QueriedIssue) =>
   [what, issue.repoId, issue.owner.toLowerCase(), issue.repo.toLowerCase(), issue.number] as const
+
+/** A panel's reads of an issue: its detail, and the pull requests that reference it. */
+type IssueRead = "issue-detail" | "issue-pulls"
 
 /** What a panel's reads name of the issue (`issueQueryKey`). */
 type QueriedIssue = Pick<PanelIssue, "owner" | "repo" | "repoId" | "number">
@@ -111,10 +114,69 @@ const pathSegments = (url: URL) =>
     .filter((segment) => segment !== "")
     .map((segment) => decodeURIComponent(segment).toLowerCase())
 
-/** Whether a panel's read of `issue`, of its detail or its pull requests, answered `Replaced`. */
+/**
+ * By query client, the `Replaced` answer of each panel read (`issueQueryKey`, by its hash) whose
+ * last answer it was (`keepReplacedReads`). Replaced, never changed, so a page can tell it changed.
+ */
+const replacedReads = new WeakMap<QueryClient, ReadonlyMap<string, Replaced>>()
+
+const NOTHING_REPLACED: ReadonlyMap<string, Replaced> = new Map()
+
+/**
+ * Keeps for the session each panel read's `Replaced` answer, also once the cache lets the read go,
+ * until a read of it answers the issue; a refusal or a failure leaves it.
+ */
+export const keepReplacedReads = (queryClient: QueryClient) => {
+  replacedReads.set(queryClient, NOTHING_REPLACED)
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return
+    const [what] = event.query.queryKey
+    if (what !== "issue-detail" && what !== "issue-pulls") return
+    const kept = replacedReadsOf(queryClient)
+    const { queryHash } = event.query
+    const answer = event.query.state.data
+    if (isReplaced(answer) ? kept.get(queryHash) === answer : !kept.has(queryHash)) return
+    const next = new Map(kept)
+    if (isReplaced(answer)) next.set(queryHash, answer)
+    else next.delete(queryHash)
+    replacedReads.set(queryClient, next)
+  })
+}
+
+/** The panel reads' `Replaced` answers kept now (`keepReplacedReads`), which a page subscribes to. */
+export const replacedReadsOf = (queryClient: QueryClient) =>
+  replacedReads.get(queryClient) ?? NOTHING_REPLACED
+
+const replacedAnswer = (queryClient: QueryClient, what: IssueRead, issue: QueriedIssue) =>
+  replacedReadsOf(queryClient).get(hashKey(issueQueryKey(what, issue)))
+
+/**
+ * The options of a panel's `what` read of `issue` (`issueQueryKey`, `panelRead`). One the cache
+ * let go after it answered `Replaced` starts from that answer, stale (`keepReplacedReads`), so the
+ * panel links nothing to Forgejo while it reads the issue again, nor once that read fails.
+ */
+export const panelQuery = <A>(
+  queryClient: QueryClient,
+  what: IssueRead,
+  issue: QueriedIssue,
+  read: () => Promise<A>,
+) => ({
+  queryKey: issueQueryKey(what, issue),
+  queryFn: () => panelRead(read),
+  staleTime: 30_000,
+  initialData: (): A | Replaced | undefined => replacedAnswer(queryClient, what, issue),
+  initialDataUpdatedAt: 0,
+})
+
+/**
+ * Whether a panel's read of `issue`, of its detail or its pull requests, answered `Replaced`, as
+ * the cache has it or, once it let the read go, as the session keeps it (`keepReplacedReads`).
+ */
 export const readAsReplaced = (queryClient: QueryClient, issue: QueriedIssue) =>
-  (["issue-detail", "issue-pulls"] as const).some((what) =>
-    isReplaced(queryClient.getQueryData(issueQueryKey(what, issue))),
+  (["issue-detail", "issue-pulls"] as const).some(
+    (what) =>
+      isReplaced(queryClient.getQueryData(issueQueryKey(what, issue))) ||
+      replacedAnswer(queryClient, what, issue) !== undefined,
   )
 
 /**

@@ -378,8 +378,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   four share the `issue-detail` and `issue-pulls` queries (`issueQueryKey`), which name the issue's
   repository id (`IssueRef` in `src/client/api.ts`) so the server refuses another repository's issue
   under the name, and once either answers so (`panelRead` makes 409 `issue_replaced` the read's
-  answer, `Replaced`, which stays until a read answers the issue; `readAsReplaced`), the panel and
-  `O` link nothing to Forgejo, nor its text's links into the repository by that name
+  answer, `Replaced`, which stays until a read answers the issue, for the session once the cache
+  lets the read go, a panel's reads starting from it: `keepReplacedReads`, installed in `main.tsx`,
+  `panelQuery`, `readAsReplaced`), the panel and `O` link nothing to Forgejo, nor its text's links into the repository by that name
   (`linksIntoRepo`); and the comment draft, kept by the issue's repository id and number
   (`commentDraftKey`). A saved comment shows on every detail read of the issue, whatever name it was
   read under, a read of one on its way going again after it (`storeDetailComment`), and empties every box of the issue that still shows its text

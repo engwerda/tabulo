@@ -181,7 +181,8 @@ preview says why. A pull request that references the issue links nothing either 
 lists another repository under its own repository's name. Every issue panel, the board's included, does the same once its read of the
 issue's description or pull requests answers 409 `issue_replaced`, and shows that answer in place
 of the description, the comments, and the comment box, with Retry for that read, until a later
-read answers the issue: a read on its way or a comment saved meanwhile changes nothing. Another
+read answers the issue: a read on its way, a failed read, a comment saved meanwhile, and a panel
+closed and opened on the issue again change nothing for the session. Another
 status that names `issue_replaced`, as a gateway may answer, is a failed read. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.
 
