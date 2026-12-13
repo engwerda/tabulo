@@ -19,6 +19,7 @@ import {
   nextSeen,
   panelCard,
   type ShownBoard,
+  type ShownCard,
   shownSprint,
   shownThrough,
   type VisibleOn,
@@ -727,6 +728,31 @@ describe("the card the board's panel shows", () => {
     expect(taken([renamed])).toBe(false)
     expect(taken([card(2, "todo", "a1")])).toBe(false)
     expect(nameTaken((repo) => boardRepoIds("acme", undefined, repo))("acme/api", 1)).toBe(false)
+  })
+
+  it("names each repository's id once among the cards under a name, whatever the case", () => {
+    // Thousands of cards of api, one of a repository that took api's name since, a new issue on its
+    // way, and a card of web.
+    const cards: ReadonlyArray<ShownCard> = [
+      ...Array.from({ length: 5000 }, (_, index) => card(index + 1, "todo", "a1")),
+      { ...card(9, "todo", "a1"), repo: "API", repoId: 77 },
+      { ...card(1, "todo", "a1"), key: "new:1", repoId: null },
+      { ...card(3, "todo", "a1"), key: "acme/web#3", repo: "web", repoId: 78 },
+    ]
+
+    expect(boardRepoIds("acme", { cards }, "ACME/api")).toEqual([testRepoId("api"), 77])
+    expect(boardRepoIds("Acme", { cards }, "acme/web")).toEqual([78])
+    expect(boardRepoIds("acme", { cards }, "globex/api")).toEqual([])
+    expect(boardRepoIds("acme", { cards }, "acme/ap")).toEqual([])
+  })
+
+  it("names the ids of the cards a read lists now, not of the cards an earlier read listed", () => {
+    const first = { cards: [card(1, "todo", "a1")] }
+    const next = { cards: [...first.cards, { ...card(2, "todo", "a2"), repoId: 77 }] }
+
+    expect(boardRepoIds("acme", first, "acme/api")).toEqual([testRepoId("api")])
+    expect(boardRepoIds("acme", next, "acme/api")).toEqual([testRepoId("api"), 77])
+    expect(boardRepoIds("acme", first, "acme/api")).toEqual([testRepoId("api")])
   })
 
   it("names the card's repository in the address, which a new tab, Back, and Forward keep", () => {

@@ -29,6 +29,7 @@ import {
   boardWriteKey,
   everyBoardQueryKey,
   isAnswered,
+  orgCardRepoIds,
   readsRepo,
   type ShownCard,
   withAnswers,
@@ -620,15 +621,11 @@ const previewLists = (lists: PlanLists): ReadonlyArray<PlanListId> => [
 ]
 
 /**
- * The repository ids of the issues the plan lists of the repository `repo`, whatever the case, in
- * any list, another board's sprint included.
+ * The ids of the repositories the plan lists issues of under `repo`, an `owner/name`, whatever the
+ * case, in any list, another board's sprint included (`orgCardRepoIds`).
  */
-export const planRepoIds = (plan: ShownPlan, repo: string) => {
-  const wanted = repo.toLowerCase()
-  return plan.items.flatMap((item) =>
-    isAnswered(item) && `${plan.org}/${item.repo}`.toLowerCase() === wanted ? [item.repoId] : [],
-  )
-}
+export const planRepoIds = (plan: ShownPlan, repo: string) =>
+  orgCardRepoIds(plan.org, plan.items, repo)
 
 /**
  * The preview of `ref` among the lists of `org`'s plan, matching without regard to case. A preview

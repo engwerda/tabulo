@@ -1,5 +1,6 @@
 import type { Dashboard, DashboardItem, NotificationItem } from "../shared/api.ts"
 import { type PanelIssue, panelIssue } from "./issue/panel-issue.ts"
+import { indexedRepoIds } from "./issue/repo-ids.ts"
 
 /** The dashboard's sections in page order: what waits on the user first. */
 export const SECTION_ORDER = [
@@ -100,14 +101,14 @@ const notificationTargets = (data: Dashboard) =>
     (notification) => notificationTarget(notification) ?? [],
   )
 
-/** The repository ids of the items and notifications the dashboard lists of the repository `repo`. */
-export const listedRepoIds = (data: Dashboard, repo: string) => {
-  const wanted = repo.toLowerCase()
-  return [
-    ...loadedItems(data),
-    ...(data.notifications._tag === "Loaded" ? data.notifications.items : []),
-  ].flatMap((listed) => (listed.repo.toLowerCase() === wanted ? [listed.repoId] : []))
-}
+/**
+ * The ids of the repositories the dashboard lists items and notifications of under `repo`, an
+ * `owner/name`, whatever the case (`indexedRepoIds`).
+ */
+export const listedRepoIds = indexedRepoIds((data: Dashboard) => [
+  ...loadedItems(data),
+  ...(data.notifications._tag === "Loaded" ? data.notifications.items : []),
+])
 
 /**
  * The preview of `ref` from the loaded sections, matching without regard to case as Forgejo's

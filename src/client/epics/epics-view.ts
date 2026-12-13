@@ -8,6 +8,7 @@ import {
 import { everyBoardQueryKey, withCardParams } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
+import { indexedRepoIds } from "../issue/repo-ids.ts"
 import { boardViewHref } from "../scope/views.ts"
 
 /**
@@ -223,15 +224,17 @@ const relationsOf = (data: Epics, isRef: (issue: ReadEpicIssue | ReadEpicLink) =
   return { member, link }
 }
 
-/** The repository ids of the issues of `repo` that every epic of the answer lists or is described by. */
-export const epicRepoIds = (data: Epics, repo: string) =>
+/**
+ * The ids of the repositories whose issues every epic of the answer lists or is described by under
+ * `repo`, an `owner/name`, whatever the case (`indexedRepoIds`).
+ */
+export const epicRepoIds = indexedRepoIds((data: Epics) =>
   data.epics.flatMap((epic) =>
     [...epic.issues, ...(epic.issue === null ? [] : [epic.issue])].flatMap((issue) =>
-      issue._tag === "Issue" && issue.repo.toLowerCase() === repo.toLowerCase()
-        ? [issue.repoId]
-        : [],
+      issue._tag === "Issue" ? [issue] : [],
     ),
-  )
+  ),
+)
 
 /**
  * The preview of `ref`, an issue's `owner/repo#number`, among every epic of the answer, whatever

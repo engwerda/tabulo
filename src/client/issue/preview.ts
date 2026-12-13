@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { type PanelIssue, readAsReplaced } from "./panel-issue.ts"
+import { repoIdsByName } from "./repo-ids.ts"
 
 /** The address parameter that names the previewed issue as `owner/repo#12`, percent-encoded. */
 export const PREVIEW_PARAM = "item"
@@ -148,11 +149,7 @@ export const issueNameTaken = (issue: PanelIssue, taken: NameTaken) =>
 export const takenAmong = (
   listed: Iterable<{ readonly repo: string; readonly repoId: number }>,
 ): NameTaken => {
-  const ids = new Map<string, Array<number>>()
-  for (const { repo, repoId } of listed) {
-    const name = repo.toLowerCase()
-    ids.set(name, [...(ids.get(name) ?? []), repoId])
-  }
+  const ids = repoIdsByName(listed)
   return nameTaken((repo) => ids.get(repo.toLowerCase()) ?? [])
 }
 

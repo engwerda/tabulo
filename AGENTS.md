@@ -398,7 +398,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`boardRepoIds`), the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
   `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, by the
   item's `fullName`, no `taken`), and the palette (`takenAmong` its cards, work, and search results). A memoized row takes
-  the address as a `string | null` prop, never the function. Without one, a menu or palette item
+  the address as a `string | null` prop, never the function. Each `NameTaken` looks a name up in
+  an index of the listing's repository ids by name, each id once (`repoIdsByName` in
+  `src/client/issue/repo-ids.ts`), which `boardRepoIds`, `planRepoIds`, `listedRepoIds`, and
+  `epicRepoIds` build once per listing (`indexedRepoIds`), never a scan of the listing per row. Without one, a menu or palette item
   offers no Forgejo action, a row or palette item that only opened Forgejo links or lists nothing,
   and a row link that opens a preview links the page itself (`href=""`).
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=` names

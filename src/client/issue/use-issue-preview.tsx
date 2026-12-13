@@ -136,8 +136,9 @@ export type PreviewSource<P extends { readonly issue: PanelIssue }> = {
    */
   readonly find: (ref: string, repoId: number | undefined) => P | undefined
   /**
-   * The repository ids of what the page lists of the repository `repo`, its `owner/name`, in any
-   * of its loaded data, matching without regard to case (`nameTaken`).
+   * The ids of the repositories the page lists issues of under `repo`, an `owner/name`, in any of
+   * its loaded data, matching without regard to case, each once (`nameTaken`): a lookup in an index
+   * of the listing (`indexedRepoIds`), since every row the page shows asks it.
    */
   readonly listed: (repo: string) => ReadonlyArray<number>
   /** The page's last read succeeded and came after the page opened, so a miss is current. */

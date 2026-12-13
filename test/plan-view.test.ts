@@ -1078,12 +1078,11 @@ describe("findPlanPreview and planPreviewMiss", () => {
     expect(findPlanPreview("acme", planLists(read), "acme/api#2")?.item.title).toBe("Another")
   })
 
-  it("names the repository id of each issue it lists of a repository, whatever the case", () => {
+  it("names the id of each repository it lists issues of under a name, once, whatever the case", () => {
     const shown = findPlanPreview("acme", planLists(backlog), "acme/api#2")
-    const listed = planRepoIds(backlog, "ACME/Api")
 
-    expect(listed.length).toBeGreaterThan(1)
-    expect(new Set(listed)).toEqual(new Set([shown?.issue.repoId]))
+    expect(backlog.items.filter((item) => item.repo === "api").length).toBeGreaterThan(1)
+    expect(planRepoIds(backlog, "ACME/Api")).toEqual([shown?.issue.repoId])
     expect(planRepoIds(backlog, "acme/ap")).toEqual([])
   })
 
