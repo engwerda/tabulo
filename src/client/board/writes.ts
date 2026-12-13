@@ -289,18 +289,27 @@ export const boardMove = (board: ShownBoard, cardMove: CardMove): IssueMove | un
 
 /**
  * A move the member makes on the board, of the issue `shown`, the board as the member sees it,
- * shows, from the column it has the card in. A hold may keep that board from before someone else
- * moved the card, or before another repository took the name of the card's, so the server refuses a
- * move made on a layout that is out of date, or of an issue that is now another. Undo and Retry
- * never go through it: they go from the column their notice names (`undoMove`, `retryMove`), so the
- * server refuses them when someone moved or closed the card since.
+ * shows, from the column it has the card in, or of the repository `picked` when the member picked
+ * the card up there at a drag's start. A hold may keep that board from before someone else moved
+ * the card, and a read may put another repository's issue under its key, during the drag or after
+ * someone renamed the repository and another took its name, so the server refuses a move made on a
+ * layout that is out of date, or of an issue that is now another. Undo and Retry never go through
+ * it: they go from the column their notice names (`undoMove`, `retryMove`), so the server refuses
+ * them when someone moved or closed the card since.
  */
-export const seenFrom = (move: IssueMove, shown: ShownBoard | undefined): IssueMove => {
+export const seenFrom = (
+  move: IssueMove,
+  shown: ShownBoard | undefined,
+  picked?: number,
+): IssueMove => {
   const card = shown?.cards.find((each) => each.key === move.cardMove.key)
-  if (card === undefined) return move
-  return isAnswered(card)
-    ? { ...move, repoId: card.repoId, fromColumn: card.column }
-    : { ...move, fromColumn: card.column }
+  const seen =
+    card === undefined
+      ? move
+      : isAnswered(card)
+        ? { ...move, repoId: card.repoId, fromColumn: card.column }
+        : { ...move, fromColumn: card.column }
+  return picked === undefined ? seen : { ...seen, repoId: picked }
 }
 
 /** The move a member makes while the organization's writes `ahead` are on their way. */

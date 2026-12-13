@@ -282,8 +282,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   empty and missing states, the options menu, `useNow`, and `useOnline`. `BoardSwitcher` takes the
   view its links open, so switching boards stays on the page.
 - `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. Writes build from the
-  projection (`orgViews`), not a held board, but a move's `fromColumn` from the shown board, so the
-  server refuses a move made on a stale layout.
+  projection (`orgViews`), not a held board, but a move's `fromColumn` and `repoId` from the shown
+  board, and a drag's `repoId` from the card it picked up (`seenFrom`), so the server refuses a move
+  made on a stale layout or of an issue another repository's replaced under its key. Cards and the
+  card panel mount by `cardMountKey`, so a replacement closes a menu or picker opened on the first.
 - `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, which must
   wrap every column, each kind's handling an entry of `Record<DragKind, DragBehaviour>`. While a
   card is held, the columns are not drop targets. Each column's sorting strategy opens the gap at

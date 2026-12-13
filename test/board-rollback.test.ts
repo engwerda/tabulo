@@ -264,6 +264,20 @@ describe("what a queued move or new issue sends", () => {
     })
   })
 
+  it("names the issue a drag picked up, once a read during the drag put another under its key", () => {
+    const replaced = replaceCard(loaded, "acme/api#3", (each) => ({
+      ...each,
+      repoId: testRepoId("api") + 1,
+    }))
+    const move = boardMove(replaced, toTop(3, "todo"))
+    if (move === undefined) throw new Error("the board does not show api#3")
+
+    expect(seenFrom(move, replaced, testRepoId("api"))).toMatchObject({
+      repoId: testRepoId("api"),
+      fromColumn: "Status/Review",
+    })
+  })
+
   it("is what the member made, with an end of a column as an end, and no cache to read", () => {
     // Made offline: #3 to the top of Todo, and a new issue at the top of Todo.
     const write = writeOn(loaded, toTop(3, "todo"))

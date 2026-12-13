@@ -76,6 +76,7 @@ import {
   boardQueryKey,
   boardWriteKey,
   type CardMove,
+  cardMountKey,
   FILTER_PARAMS,
   isAnswered,
   isFiltered,
@@ -423,8 +424,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     },
   })
 
-  /** Moves a card the board shows, from a drag, its menu, or its panel. */
-  const startMove = (cardMove: CardMove) => {
+  /**
+   * Moves a card the board shows, from a drag, its menu, or its panel; a drag names the repository
+   * of the card it picked up (`picked`).
+   */
+  const startMove = (cardMove: CardMove, picked?: number) => {
     const current = boardNow()
     const made = current === undefined ? undefined : boardMove(current, cardMove)
     if (made === undefined) {
@@ -446,7 +450,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     }
     // From the column the member sees the card in, so the server refuses a move made on a held
     // layout that is out of date.
-    sendMove(seenFrom(made, shownBoard.current), "board")
+    sendMove(seenFrom(made, shownBoard.current, picked), "board")
   }
 
   /**
@@ -1356,7 +1360,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                   composer={composerView}
                   actions={actions}
                   hrefBase={hrefBase}
-                  onMove={(cardMove) => startMove(cardMove)}
+                  onMove={(cardMove, picked) => startMove(cardMove, picked)}
                   onArrange={(key, overKey) =>
                     arrangeColumns(key, (draft) => dropColumn(draft, key, overKey), "move", "Retry")
                   }
@@ -1372,6 +1376,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
           {data !== undefined && selectedCard !== undefined && (
             <CardPanel
+              key={cardMountKey(selectedCard)}
               org={data.org}
               card={selectedCard}
               columns={data.columns}

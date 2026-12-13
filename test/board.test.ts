@@ -2446,11 +2446,11 @@ describe("a write to an issue whose repository's name another repository took si
     const actedOn = context.actedOn("web")
     context.forgejo.renameRepo("acme", "web", "legacy")
     context.forgejo.renameRepo("acme", "next", "web")
-    return { ...context, actedOn, asked: context.forgejo.requests.length }
+    return { ...context, actedOn }
   }
 
   it("refuses a move with 409 issue_replaced and writes nothing", async () => {
-    const { forgejo, move, actedOn, asked } = await swapped()
+    const { forgejo, move, actedOn } = await swapped()
     const before = await planRows()
 
     const response = await move({
@@ -2535,11 +2535,12 @@ describe("a write to an issue whose repository's name another repository took si
     [
       "a milestone",
       "/api/board/milestone",
-      { milestoneId: null },
+      { milestoneId: 3 },
       [
         "GET /api/v1/repos/acme/web",
         "GET /api/v1/repos/acme/web/issues/9",
         "GET /api/v1/orgs/acme/labels",
+        "PATCH /api/v1/repos/acme/web/issues/9",
       ],
     ],
     [
@@ -2555,9 +2556,11 @@ describe("a write to an issue whose repository's name another repository took si
   ])(
     "makes %s no rename hit with the Forgejo requests it always made",
     async (_, path, fields, made) => {
-      const { forgejo, post, actedOn } = await boardSession({
-        orgs: [acme([boardRepo("web", { issues: [boardIssue("web", 9)] })])],
+      const web = boardRepo("web", {
+        issues: [boardIssue("web", 9)],
+        milestones: [milestone(3, "1.0")],
       })
+      const { forgejo, post, actedOn } = await boardSession({ orgs: [acme([web])] })
       const asked = forgejo.requests.length
 
       const response = await post(path, {

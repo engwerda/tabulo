@@ -53,12 +53,14 @@ import {
   type Announcement,
   type CardMove,
   cardLanding,
+  cardMountKey,
   cardName,
   columnCards,
   columnItems,
   type DragPreview,
   type DropMove,
   dragLandings,
+  isAnswered,
   isDivider,
   isNewIssue,
   type Landing,
@@ -293,7 +295,8 @@ type BoardColumnsProps = {
   readonly saving: ReadonlySet<string>
   /** The details panel covers the right of the board, so the board leaves room for it. */
   readonly panelOpen: boolean
-  readonly onMove: (move: CardMove) => void
+  /** A drop's move, and the repository id of the card the drag picked up at its start. */
+  readonly onMove: (move: CardMove, picked: number | undefined) => void
   readonly onArrange: (key: string, overKey: string) => void
   readonly columnsLocked: boolean
   readonly onDragChange: (dragging: boolean) => void
@@ -345,6 +348,9 @@ export const BoardColumns = ({
   const showRepo = board.board.repos.length > 1
 
   const cardsByKey = new Map(board.cards.map((card) => [card.key, card] as const))
+  // The repository of the card a drag picked up, which a read during the drag may replace under
+  // the same key.
+  const picked = useRef<number | undefined>(undefined)
   const shownKeys = (column: string) =>
     columnCards(board.cards, column)
       .filter(visible)
@@ -532,7 +538,7 @@ export const BoardColumns = ({
     finish()
     if (landing?.move == null) return
     const toColumn = landing.move.toColumn
-    onMove(landing.move)
+    onMove(landing.move, picked.current)
     requestAnimationFrame(() => {
       if (collapsed.has(toColumn)) {
         // The card is hidden in the collapsed column, so the keyboard lands on its rail.
@@ -726,6 +732,8 @@ export const BoardColumns = ({
       // Near an edge the board scrolls gently, so a held card does not race past columns.
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
       onDragStart={({ active }) => {
+        const card = cardsByKey.get(String(active.id))
+        picked.current = card !== undefined && isAnswered(card) ? card.repoId : undefined
         setActiveId(String(active.id))
         onDragChange(true)
       }}
@@ -853,7 +861,7 @@ export const BoardColumns = ({
                         <NewIssueCard key={card.key} card={card} showRepo={showRepo} />
                       ) : (
                         <SortableCard
-                          key={card.key}
+                          key={cardMountKey(card)}
                           tabbable={card.key === cards.find((each) => !isNewIssue(each.key))?.key}
                           card={card}
                           columns={board.columns}

@@ -217,6 +217,14 @@ export type ShownBoard = Omit<Board, "cards"> & { readonly cards: ReadonlyArray<
 /** Whether `card` is one the server answered, not a new issue on its way. */
 export const isAnswered = (card: ShownCard): card is BoardCard => card.repoId !== null
 
+/**
+ * The React key of a card or its panel: its repository's id with its key, so another repository's
+ * issue that a read puts under the same key mounts afresh, closing a menu or picker opened on the
+ * first, whose choices would otherwise act on the second.
+ */
+export const cardMountKey = (card: ShownCard) =>
+  isAnswered(card) ? `${card.repoId}:${card.key}` : card.key
+
 /** How screen readers and notices name a card: by number, or a new issue on its way by title. */
 export const cardName = (card: Pick<ShownCard, "key" | "repo" | "number" | "title">) =>
   isNewIssue(card.key) ? `the new issue “${card.title}”` : `${card.repo}#${card.number}`
