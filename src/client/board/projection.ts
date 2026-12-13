@@ -131,15 +131,21 @@ export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${nu
  * in. Plans are compared by the issue's identity, never by its key, which names another issue once
  * a repository takes the name of one renamed away.
  */
-export const newestCards = (reads: OrgReads) => {
+export const newestCards = (reads: OrgReads) => newestBy(reads, (card) => card.key)
+
+/**
+ * Each issue as the newest read that lists it has it, as `newestCards`, by `keyOf`: by its key, or
+ * by its identity (`identityOf`), whatever name each read lists it under.
+ */
+const newestBy = (reads: OrgReads, keyOf: (card: BoardCard) => string) => {
   const newest = new Map<string, NewestCard>()
   const plans = new Map<string, CardPlan | null>()
   const take = (cards: ReadonlyArray<BoardCard>, from: ReadRef, read: Read<unknown>) => {
     const { readAt, landedAt = readAt } = read
     for (const card of cards) {
-      const known = newest.get(card.key)
+      const known = newest.get(keyOf(card))
       if (known === undefined || readAt > known.readAt) {
-        newest.set(card.key, { data: card, readAt, landedAt, from })
+        newest.set(keyOf(card), { data: card, readAt, landedAt, from })
       }
       const planned = plans.get(identityOf(card))
       if (planned === undefined || laterPlan(card.plan, planned)) {
@@ -182,13 +188,8 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
 const keptNeighbours = (
   { pending, answers, endings }: OrgQueue,
   newest: ReadonlyMap<string, NewestCard>,
+  sighted: ReadonlyMap<string, NewestCard>,
 ) => {
-  // Each issue as the newest read that lists it has it, by identity, under whatever name.
-  const sighted = new Map<string, NewestCard>()
-  for (const card of newest.values()) {
-    const had = sighted.get(identityOf(card.data))
-    if (had === undefined || had.readAt < card.readAt) sighted.set(identityOf(card.data), card)
-  }
   const keptBy = new Map<OrgWrite, Map<string, KeptCard>>()
   for (const by of pending) {
     if (by._tag !== "Move" && by._tag !== "Place") continue
@@ -211,7 +212,12 @@ const keptNeighbours = (
       const issue = answer === undefined ? undefined : answeredIssue(rest, answer)
       if (answer === undefined || issue === undefined) continue
       const copies = [...kept].filter(([, known]) => sameIssue(known.data, issue))
-      for (const [at, known] of copies) kept.set(at, { ...known, data: answered(known, answer) })
+      const plan = "card" in answer ? answer.card.plan : answer.plan
+      for (const [at, known] of copies) {
+        // A copy from a newer read than the answer stays as that read has it.
+        if (!laterPlan(known.data.plan, plan))
+          kept.set(at, { ...known, data: answered(known, answer) })
+      }
       const key = "card" in answer ? answer.card.key : answer.key
       if (copies.length === 0 && "card" in answer && !kept.has(key) && !newest.has(key)) {
         kept.set(key, { data: answer.card, readAt: 0, by })
@@ -1096,7 +1102,7 @@ const withUnlistedOff = (
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newest = newestCards(reads)
-  const keptBy = keptNeighbours(queue, newest)
+  const keptBy = keptNeighbours(queue, newest, newestBy(reads, identityOf))
   const keptRead = newestKept(keptBy)
   const { gone } = goneIssues(reads, newest)
   const shown = new Map(
