@@ -850,4 +850,38 @@ describe("an open epic picker", () => {
     expect(picker.titles()).toEqual(["Later", "Search"])
     picker.close()
   })
+
+  it.each([
+    ["for the first time", false],
+    ["again, with the open epics it read before", true],
+  ] as const)(
+    "reads nothing as it opens %s while a write of the organization is on its way, and reads once it ends",
+    async (_, before) => {
+      const { client, epic, post } = await session([1])
+      const checkout = epic(0)
+      if (before) (await client.openEpicPicker()).close()
+      client.chooseEpic("default", "acme/api#2", { id: checkout.id, title: checkout.title })
+      const renamed = await post("/api/epics/update", {
+        org: "acme",
+        epic: checkout.id,
+        version: 1,
+        title: "Later",
+        state: "open",
+      })
+      expect(renamed.status).toBe(200)
+
+      const picker = await client.openEpicPicker()
+      expect(picker.reads()).toBe(0)
+      expect(picker.titles()).toEqual(before ? ["Checkout", "Search"] : undefined)
+      client.passTime(PLAN_REFRESH_MS)
+      await picker.settle()
+      expect(picker.reads()).toBe(0)
+
+      expect(await client.step()).toMatchObject(fulfilled)
+      await picker.settle()
+      expect(picker.reads()).toBe(1)
+      expect(picker.titles()).toEqual(["Later", "Search"])
+      picker.close()
+    },
+  )
 })

@@ -57,6 +57,7 @@ import {
   compareSprints,
   everyPlanQueryKey,
   historyQueryKey,
+  openEpicsRead,
   placedPlan,
   placeMutationKey,
   placeScope,
@@ -136,6 +137,22 @@ export const refreshPlanPage = (queryClient: QueryClient, org: string, board: st
       void queryClient.refetchQueries({ queryKey, exact: true })
     }
   }
+}
+
+/**
+ * Enters the open epics an epic picker offers (`openEpicsRead`) in the cache as the picker opens,
+ * on the click: a query that enters the cache while a page renders changes the cache that the
+ * page's views follow in the middle of its render. It reads them only while no write of the
+ * organization is pending; otherwise the picker's read waits for the write's end.
+ */
+export const enterOpenEpics = <E>(
+  queryClient: QueryClient,
+  org: string,
+  read: () => Promise<E>,
+) => {
+  const options = openEpicsRead(org, !writingBoards(queryClient, org), read)
+  if (options.enabled) void queryClient.prefetchQuery(options)
+  else queryClient.getQueryCache().build(queryClient, options)
 }
 
 const isAnswer = (data: unknown): data is object => typeof data === "object" && data !== null

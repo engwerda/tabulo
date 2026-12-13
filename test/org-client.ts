@@ -22,6 +22,7 @@ import {
   boardDeletes,
   createWrites,
   dropBoardReads,
+  enterOpenEpics,
   epicRecordWrites,
   epicWrites,
   keepBoardReads,
@@ -392,6 +393,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       reads += 1
       return get(`/api/epics/open?${new URLSearchParams({ org })}`, OpenEpics)
     }
+    // The picker's click enters its query, as the page's does, before its observer mounts.
+    enterOpenEpics(queryClient, org, read)
     const options = () => openEpicsRead(org, !writingBoards(queryClient, org), read)
     const observer = new QueryObserver(queryClient, options())
     const unsubscribe = observer.subscribe(() => {})

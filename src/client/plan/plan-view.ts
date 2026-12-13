@@ -102,11 +102,13 @@ export const planPageReads = <P, H>(
  * The open epics an issue's epic picker offers while it is open (`GET /api/epics/open`), which
  * `read` makes. It refreshes as the Plan page's reads do (`planPageRefresh`), so the epic the
  * picker checks keeps the title the issue's plan shows, and reads nothing while a write of the
- * organization is pending (`settled` false), whose end reads it again (`syncBoardsWithWrites`).
+ * organization is pending (`settled` false), not even a first read, but waits for the write's end
+ * (`enabled`).
  */
 export const openEpicsRead = <E>(org: string, settled: boolean, read: () => Promise<E>) => ({
   queryKey: openEpicsQueryKey(org),
   queryFn: read,
+  enabled: settled,
   ...planPageRefresh(settled),
 })
 

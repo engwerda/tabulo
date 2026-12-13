@@ -3,6 +3,7 @@ import { type KeyboardEvent, useId, useRef, useState } from "react"
 import { Link } from "wouter"
 import { MAX_POINTS, type PlanItem, type Sprint } from "../../shared/api.ts"
 import { fetchOpenEpics } from "../api.ts"
+import { enterOpenEpics } from "../board/board-sync.ts"
 import { boardWriteKey } from "../board/board-view.ts"
 import type { IssueSprint } from "../board/card-plan.ts"
 import type { ChosenEpic } from "../board/writes.ts"
@@ -415,7 +416,8 @@ const openEpicsQuery = (org: string, settled: boolean) =>
 /**
  * The epic the issue is in, as a picker that reads as its value: none, or one of the
  * organization's open epics (`GET /api/epics/open`), read when it opens and as its page refreshes
- * while it is open, which the search narrows by title. Choosing one puts the issue in it, which
+ * while it is open, or once the organization's write on its way ends (`enterOpenEpics`), which the
+ * search narrows by title. Choosing one puts the issue in it, which
  * takes it out of any other; None takes it out.
  */
 const EpicPicker = ({
@@ -450,9 +452,7 @@ const EpicPicker = ({
       <Popover
         open={open}
         onOpenChange={(next) => {
-          // The read enters the cache on the click: entering it while a board renders would change
-          // the cache that the board's views follow in the middle of its render.
-          if (next) void queryClient.prefetchQuery(openEpicsQuery(org, true))
+          if (next) enterOpenEpics(queryClient, org, () => fetchOpenEpics(org))
           setOpen(next)
           if (!next) setSearch("")
         }}
