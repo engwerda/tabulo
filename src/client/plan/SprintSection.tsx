@@ -13,6 +13,7 @@ import {
   sprintFullNote,
   sprintListId,
   sprintProgress,
+  unestimatedNote,
 } from "./plan-view.ts"
 
 /** What a member does with the board's sprints from the Plan page. */
@@ -80,10 +81,15 @@ const StateBadge = ({ sprint }: { sprint: Sprint }) =>
     </span>
   )
 
-/** The active sprint's progress: its listed issues done, and their points when it has some. */
+/**
+ * The active sprint's progress: its listed issues done, and their points when it has some, with how
+ * many issues those leave out for having no estimate.
+ */
 const Progress = ({ list }: { list: SprintList }) => {
-  const { issues, points } = sprintProgress(list.items)
+  const counts = sprintProgress(list.items)
+  const { issues, points } = counts
   const byPoints = points.total > 0
+  const note = unestimatedNote(counts)
   const share = byPoints ? points.done / points.total : issues.done / Math.max(issues.total, 1)
   return (
     <div className="border-b border-zinc-100 px-4 py-2.5 dark:border-zinc-800">
@@ -98,6 +104,7 @@ const Progress = ({ list }: { list: SprintList }) => {
         {byPoints && (
           <span className="tabular-nums">
             {points.done} of {pointsLabel(points.total)}
+            {note !== null && `, ${note}`}
           </span>
         )}
       </div>

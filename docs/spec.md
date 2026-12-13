@@ -344,7 +344,8 @@ the board.
     those are.
 - **Sprint.** While the board has an active sprint, it shows only that sprint's issues, unless
   the address has `sprint=all`. Above the columns, the board names the sprint, its days, and its
-  days left, with a bar of its issues on the board done, by points when they have estimates and by
+  days left, with a bar of its issues on the board done, by points when they have estimates, with
+  how many have none, such as "3 of 8 points done and 2 issues not estimated on this board", and by
   count otherwise, and a switch between "Sprint" and "All issues", which adds an address entry, so
   Back goes back to the other; Clear keeps the choice. While a repository's read failed or was cut
   short, in the board's read or a newer read of its plan, a column the board shows has not
@@ -852,7 +853,8 @@ A sprint's header names it, says whether it is active or planned, and gives its 
 – 24, with the years only when they are not all this year's, and its days left, such as 13 days
 left, Starts in 14 days, Last day, or Ended 2 days ago, counted from the browser's date. A planned
 sprint's header adds its points, and an active sprint with issues shows its progress below the
-header: its listed issues done and in all, and their points. A closed issue in a sprint shows as
+header: its listed issues done and in all, and their points, with how many issues have no estimate,
+such as 2 issues not estimated, while some have points. A closed issue in a sprint shows as
 done and keeps its place: it neither drags nor moves from its menu, and a drop beside it counts it
 as a neighbour. A member adds a sprint with New sprint in the backlog's header, which a board with
 20 planned or active sprints no longer offers, saying why. Whatever else the page shows, it shows
@@ -1068,7 +1070,8 @@ gives no advice on closing a sprint until a read answers.
   board deletes it. The Plan page shows the board's latest closed sprints with these totals, so a
   team sees its velocity.
 - **Estimates.** An estimate is a whole number of points from 0 to 100, or none. A sprint's
-  progress counts its listed issues and their points, done and in all.
+  progress counts its listed issues and their points, done and in all, and, while some have points,
+  the listed issues without an estimate.
 - **Who plans.** Anyone who can see the organization in Forgejo can read its plans. Only its
   members, as `/user/orgs` lists them for the user's token, can change them. A plan write reads
   the issue as the user first, so a user plans only issues they can read.

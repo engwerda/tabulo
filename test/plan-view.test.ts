@@ -79,6 +79,7 @@ import {
   startsLater,
   tabStop,
   unconfirmedAdd,
+  unestimatedNote,
   velocity,
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
@@ -1668,6 +1669,27 @@ describe("sprints on the Plan page", () => {
       unestimated: 0,
     })
     expect(sprintProgress([item(1, planned("a1"))])).toMatchObject({ unestimated: 1 })
+  })
+
+  it("says how many listed issues the points leave out, only while some have points and some none", () => {
+    const note = (...items: Parameters<typeof sprintProgress>[0]) =>
+      unestimatedNote(sprintProgress(items))
+    const estimated = item(1, planned("a1", { sprint: 1, points: 3 }))
+    expect(note(estimated, item(2, planned("a2", { sprint: 1 })))).toBe("1 issue not estimated")
+    expect(
+      note(
+        estimated,
+        item(2, planned("a2", { sprint: 1 })),
+        closed(7, planned("a0", { sprint: 1 })),
+      ),
+    ).toBe("2 issues not estimated")
+    // Every issue has an estimate.
+    expect(note(...(planLists(sprinted).active?.items ?? []))).toBeNull()
+    // No issue has points, so progress counts issues and leaves none out.
+    expect(
+      note(item(2, planned("a2", { sprint: 1 })), item(3, planned("a3", { sprint: 1, points: 0 }))),
+    ).toBeNull()
+    expect(note()).toBeNull()
   })
 
   it("counts days left from the browser's date, the last day being 0", () => {

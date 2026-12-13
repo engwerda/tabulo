@@ -799,6 +799,15 @@ export const sprintProgress = (items: ReadonlyArray<ShownCard>) => {
   }
 }
 
+/**
+ * How many listed issues a sprint's points leave out for having no estimate, such as "2 issues not
+ * estimated", or null while it has none of them or counts no points, as with no issue estimated.
+ */
+export const unestimatedNote = ({ points, unestimated }: ReturnType<typeof sprintProgress>) =>
+  points.total > 0 && unestimated > 0
+    ? `${unestimated} ${unestimated === 1 ? "issue" : "issues"} not estimated`
+    : null
+
 const DAY_MS = 86_400_000
 
 /** A calendar day as `YYYY-MM-DD`, or undefined for text that is not one, such as 2026-02-30. */
