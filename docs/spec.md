@@ -1409,8 +1409,9 @@ issue they cannot read.
   than the days the page lists, so the dialog says it may be either and sends nothing until a read
   lists the epic again; only a refusal `epic_not_found` says the epic was deleted. A write whose
   answer may follow a save says it could not be confirmed and quotes no answer, which a gateway
-  may have written. These writes wait for the organization's writes before them, are never sent again, and
-  after each the page, the plans, and the boards read again. In an issue's preview on the board and the Plan page, the **Epic** picker
+  may have written. These writes wait for the organization's writes before them, are never sent
+  again, and after each the page, the plans, and the boards read again. In an issue's preview on
+  the board and the Plan page, the **Epic** picker
   lists the open epics by title and None. A choice is a plan write that waits like a placement and
   shows on the issue's cards and rows at once. A refused choice says why it was not saved, a
   closed or deleted epic, and nothing of where the issue is now. Choosing an epic for a New issue
