@@ -13,6 +13,7 @@ import type { BoardColumn } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
 import type { ShownCard } from "../board/board-view.ts"
+import { EpicChip } from "../epics/EpicChip.tsx"
 import { absoluteTime, shortAge } from "../format.ts"
 import { type OpenPreview, previewLink } from "../issue/use-issue-preview.tsx"
 import {
@@ -305,8 +306,8 @@ const pointsWords = (plan: ShownCard["plan"]) =>
 
 /**
  * The row's face, shared by the sortable row and the drag overlay: a glyph, the title, then the
- * quiet line of the reference, the status unless it is Todo, the age, the comments, and the
- * labels, with the assignees, the estimate, and the tools at the end.
+ * quiet line of the reference, the status unless it is Todo, the age, the comments, the epic, and
+ * the labels, with the assignees, the estimate, and the tools at the end.
  */
 const RowFace = ({
   item,
@@ -365,6 +366,11 @@ const RowFace = ({
             <CommentIcon className="size-3.5" />
             {item.comments}
             <span className="sr-only">{item.comments === 1 ? " comment" : " comments"}</span>
+          </MetaPart>
+        )}
+        {item.plan?.epic != null && (
+          <MetaPart>
+            <EpicChip title={item.plan.epic.title} className="max-w-48" />
           </MetaPart>
         )}
         {item.labels.length > 0 && (
