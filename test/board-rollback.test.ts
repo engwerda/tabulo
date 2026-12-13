@@ -433,6 +433,32 @@ describe("a move of an issue that another repository's issue replaced under its 
   })
 })
 
+describe("a move of an issue whose repository was renamed since the member's earlier move of it", () => {
+  // The member moved api#1 to Review; then api was renamed core, and a read showed the issue as
+  // core#1, still in Todo, where the member moved it to Done.
+  const toReview = writeOn(loaded, toTop(1, "Status/Review"))
+  const renamed = replaceCard(loaded, "acme/api#1", (each) => ({
+    ...each,
+    key: "acme/core#1",
+    repo: "core",
+  }))
+  const toDone = writeOn(
+    renamed,
+    { key: "acme/core#1", toColumn: "done", target: { _tag: "End", end: "top" } },
+    { ahead: [toReview] },
+  )
+
+  it("rests on that move, by the issue's repository id and number", () => {
+    const failed = new Map([[toReview as OrgWrite, new Error("Forgejo answered 500")]])
+
+    expect(sentMove(toDone, new Map()).fromColumn).toBe("Status/Review")
+    expect((refusal(toDone, { ...NO_WRITES, failed }) as MoveSkipped | undefined)?.after).toBe(
+      toReview,
+    )
+    expect(movedAgain(toReview, [toReview, toDone])).toBe(true)
+  })
+})
+
 describe("Undo and Retry made while a move of their card waits", () => {
   // Round 17: Retry of a failed Todo -> Blocked went from Done, where a reorder made after someone
   // closed the issue was taking it, and reopened the issue.
