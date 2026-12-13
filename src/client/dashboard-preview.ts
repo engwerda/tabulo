@@ -25,6 +25,24 @@ export type Preview = {
 /** `owner/repo#number` of a dashboard item. */
 export const itemRef = (item: DashboardItem) => `${item.repo}#${item.number}`
 
+/**
+ * For each item, the first section in page order that lists it: the one that shows it in full.
+ * Sections read apart may list issues of two repositories under one name, after another repository
+ * took the name, so an item is the same as another only by its repository's id and number.
+ */
+export const homeSections = (data: Dashboard) => {
+  const identity = (item: DashboardItem) => `${item.repoId}#${item.number}`
+  const homes = new Map<string, ItemSection>()
+  for (const key of ITEM_SECTIONS) {
+    const section = data[key]
+    if (section._tag !== "Loaded") continue
+    for (const item of section.items) {
+      if (!homes.has(identity(item))) homes.set(identity(item), key)
+    }
+  }
+  return (item: DashboardItem): ItemSection | undefined => homes.get(identity(item))
+}
+
 /** A notification names no number, but an issue's or pull request's address ends in one. */
 export const numberIn = (url: string) => {
   const match = /\/(?:issues|pulls)\/(\d+)(?:[/?#]|$)/.exec(url)

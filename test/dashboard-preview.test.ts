@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   findPreview,
+  homeSections,
   type ItemSection,
   itemRef,
   notificationRef,
@@ -132,6 +133,23 @@ describe("findPreview", () => {
 
     expect(findPreview(data, "acme/web#7")?.item).toBe(earlier)
     expect(findPreview(data, "acme/web#7")?.issue.title).toBe("Earlier")
+  })
+
+  it("tells an item listed higher apart from another repository's issue under its name", () => {
+    // The assigned section was read before another repository took web's name, the mentions after.
+    const first = item("acme/web", 9)
+    const replacement = item("acme/web", 9, { repoId: testRepoId("acme/web") + 1, title: "New" })
+    const mentionedAgain = item("acme/api", 4)
+    const data = dashboard({
+      assigned: loaded([first, item("acme/api", 4)]),
+      mentioned: loaded([replacement, mentionedAgain]),
+    })
+
+    const home = homeSections(data)
+
+    expect(home(first)).toBe("assigned")
+    expect(home(replacement)).toBe("mentioned")
+    expect(home(mentionedAgain)).toBe("assigned")
   })
 
   it("previews the issue of the row's repository when sections list another under its name", () => {

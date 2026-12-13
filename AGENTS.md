@@ -365,8 +365,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   marked with `previewSection`. The board keeps its own `?card=` history.
 - `src/client/dashboard-preview.ts` owns the dashboard's side of the preview: `findPreview` finds
   what `?item=` names in the loaded sections, of that repository id when the entry has one,
-  `notificationRef` decides which notifications open a preview, and `notificationState` says
-  whether Mark read applies. `findEpicPreview`,
+  `notificationRef` decides which notifications open a preview, `notificationState` says
+  whether Mark read applies, and `homeSections` which section shows an item in full, by its
+  repository's id and number. `findEpicPreview`,
   `epicPreviewMiss`, and `epicPreviewHome` in `src/client/epics/epics-view.ts` are the Epics
   page's side. `epic-writes.ts` holds the epic record writes and a rename's rebase after a 409
   (`rebaseRename`), and `useEpicWrites` their mutation and dialogs.

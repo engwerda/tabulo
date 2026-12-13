@@ -5,7 +5,7 @@ import { ACTIVITY, ActivityCard } from "./ActivityCard.tsx"
 import { fetchDashboard } from "./api.ts"
 import {
   findPreview,
-  ITEM_SECTIONS,
+  homeSections,
   type ItemSection,
   itemRef,
   withoutNotification,
@@ -90,19 +90,6 @@ const SUMMARY: ReadonlyArray<readonly [SectionKey, string, string]> = [
   ["notifications", "unread", "unread"],
   ["mentioned", "mention", "mentions"],
 ]
-
-/** For each item, the first section in page order that lists it: the one that shows it in full. */
-const homeSections = (data: Dashboard) => {
-  const homes = new Map<string, ItemSection>()
-  for (const key of ITEM_SECTIONS) {
-    const section = data[key]
-    if (section._tag !== "Loaded") continue
-    for (const item of section.items) {
-      if (!homes.has(itemRef(item))) homes.set(itemRef(item), key)
-    }
-  }
-  return homes
-}
 
 const greeting = (hour: number) =>
   hour < 5
@@ -266,7 +253,7 @@ export const DashboardView = () => {
         section={data[key]}
         itemKey={itemRef}
         renderItem={(item) => {
-          const home = homes?.get(itemRef(item))
+          const home = homes?.(item)
           return (
             <ItemRow
               item={item}
