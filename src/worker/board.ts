@@ -910,10 +910,12 @@ export const setLabel = (token: AccessToken, _login: string, request: SetLabelRe
       return {
         isApplied: (current) => current.labels.some(byId) === request.present,
         write: (current) => {
+          // Forgejo answers an addition with the labels alone, so the issue is read back to learn
+          // whose issue took the label.
           if (request.present) {
             return forgejo
               .addIssueLabels(token, repoRef, request.number, [request.labelId])
-              .pipe(Effect.map((labels) => ({ ...current, labels })))
+              .pipe(Effect.andThen(forgejo.issue(token, repoRef, request.number)))
           }
           const present = current.labels.find(byId)
           if (present === undefined) return Effect.succeed(current)

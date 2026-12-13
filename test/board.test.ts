@@ -2886,6 +2886,44 @@ describe("a write to an issue whose repository's name another repository took si
     expect(forgejo.issue("acme", "web", 9)?.state).toBe("closed")
   })
 
+  it("stops a move whose status label lands on the issue of the repository that took the name, and plans nothing", async () => {
+    let swap: (() => void) | undefined
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+        ]),
+      ],
+      // Another repository takes the name between the read of the repository right before the
+      // label's write and the write, which Forgejo answers with the labels alone.
+      intercept: (method, path) => {
+        if (
+          swap !== undefined &&
+          method === "POST" &&
+          path === "/api/v1/repos/acme/web/issues/9/labels"
+        ) {
+          swap()
+          swap = undefined
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    swap = () => {
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+    }
+
+    const response = await move({ repo: "web", repoId: id, number: 9, toColumn: "Status/Review" })
+
+    expect(swap).toBeUndefined()
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({ code: "move_partly_applied" })
+    expect(forgejo.issue("acme", "legacy", 9)?.labels).toEqual([])
+    expect(await planRows()).toEqual([])
+  })
+
   it("refuses a move within its column when its repository is renamed while the server reads the column", async () => {
     let rename: (() => void) | undefined
     let webReads = 0
@@ -3155,6 +3193,50 @@ describe("a write to an issue whose repository's name another repository took si
     expect(forgejo.issue("acme", "legacy", 9)?.labels).toEqual([])
   })
 
+  it("refuses to answer a label addition with the issue of the repository that took the name", async () => {
+    let swap: (() => void) | undefined
+    const { forgejo, post, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+        ]),
+      ],
+      // Another repository takes the name between the read of the repository right before the
+      // label's write and the write, which Forgejo answers with the labels alone.
+      intercept: (method, path) => {
+        if (
+          swap !== undefined &&
+          method === "POST" &&
+          path === "/api/v1/repos/acme/web/issues/9/labels"
+        ) {
+          swap()
+          swap = undefined
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    swap = () => {
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+    }
+
+    const response = await post("/api/board/labels", {
+      org: "acme",
+      repo: "web",
+      repoId: id,
+      number: 9,
+      labelId: bug.id,
+      present: true,
+    })
+
+    expect(swap).toBeUndefined()
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(forgejo.issue("acme", "legacy", 9)?.labels).toEqual([])
+  })
+
   it("refuses a card edit when the names swap while the server reads what it needs", async () => {
     let swap: (() => void) | undefined
     const own = repoLabel("web", 40, "Needs design", "aa00ff", false)
@@ -3280,6 +3362,8 @@ describe("a write to an issue whose repository's name another repository took si
         // The read of the repository right before the write.
         "GET /api/v1/repos/acme/web",
         "POST /api/v1/repos/acme/web/issues/9/labels",
+        // Forgejo answers the labels alone; the issue read back says whose issue took them.
+        "GET /api/v1/repos/acme/web/issues/9",
       ],
     ],
     [
@@ -3306,6 +3390,8 @@ describe("a write to an issue whose repository's name another repository took si
         // The read of the repository right before the write.
         "GET /api/v1/repos/acme/web",
         "POST /api/v1/repos/acme/web/issues/9/labels",
+        // Forgejo answers the labels alone; the issue read back says whose issue took them.
+        "GET /api/v1/repos/acme/web/issues/9",
       ],
     ],
     [

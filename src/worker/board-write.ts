@@ -326,7 +326,8 @@ const columnWrites = (
         ),
       )
   // Adding a status label makes Forgejo drop the others only in its exclusive scope; a
-  // repository's non-exclusive label with a column's name stays and is removed here.
+  // repository's non-exclusive label with a column's name stays and is removed here. Forgejo
+  // answers the labels alone, so the issue is read back to learn whose issue took the label.
   const addColumnLabel =
     (label: BoardLabel): IssueWrite =>
     (current) =>
@@ -336,12 +337,13 @@ const columnWrites = (
             forgejo.addIssueLabels(token, repo, current.number, [label.id]),
           ),
         ),
-        Effect.flatMap((labels) => {
-          const leftovers = labels.filter(
+        Effect.andThen(afterApplied(readBack(current.number))),
+        Effect.flatMap((after) => {
+          const leftovers = after.labels.filter(
             (other) => layout.isColumnLabel(other) && other.name !== label.name,
           )
           return leftovers.length === 0
-            ? Effect.succeed({ ...current, labels })
+            ? Effect.succeed(after)
             : afterApplied(
                 Effect.forEach(leftovers, (other) => remove(current.number, other), {
                   discard: true,

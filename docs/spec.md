@@ -562,7 +562,8 @@ The server makes every check before it writes anything:
    not have the issue. Forgejo writes an issue by its repository's name, so a move reads the repository again
    right before each of its Forgejo writes and, when it writes nothing in Forgejo because the card
    stays in its column, before it stores the plan. It checks that each answer and read back of the
-   issue is of `repoId`. When another repository took the name during the move, it answers
+   issue is of `repoId`, and reads the issue back after adding a label, since Forgejo answers that
+   write with the labels alone. When another repository took the name during the move, it answers
    `issue_replaced` before its first write, and when the repository was renamed or transferred,
    `off_board`; once Forgejo applied a write, either answers 502 `move_partly_applied`. Only the moment between such a read and the write stays open. Each such read is one
    Forgejo request a move makes beyond its reads of the board, the issue, and its neighbours. The
@@ -661,7 +662,8 @@ write, one Forgejo request beyond its reads of the repository and the issue, and
 `issue_replaced` when that read answers another id, or when the issue Forgejo answers to its
 write, or reads back after it, is of another repository: another repository took the name in the
 moment between that read and the write, so the write may have changed that repository's issue, and
-no card is answered. A rename that keeps the repository's id changes nothing: Forgejo redirects
+no card is answered. A label edit that adds a label reads the issue back, since Forgejo answers
+that write with the labels alone. A rename that keeps the repository's id changes nothing: Forgejo redirects
 the old name to the repository. A Forgejo refusal answers with its status. Forgejo ignores some writes without an error when the user may not make
 them; when the issue is still not as asked after the write, Tabulo answers 403. Every edit but
 `comment` answers with the card as the board shows it, with its plan.
