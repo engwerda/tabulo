@@ -771,12 +771,13 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
  * a plan changes nothing, and an issue that shows nowhere shows nowhere still.
  */
 const projectField = (projecting: Projecting, write: FieldWrite) => {
-  const { plans, cards } = projecting
-  const card = cards.get(write.key)
-  if (card === undefined || !sameIssue(card, write)) return
-  const plan = plans.get(card.key) ?? null
+  const { plans, cards, identities } = projecting
+  // The issue as it shows, or as only the drops beside it kept it.
+  const known = cards.get(write.key) ?? identities.get(write.key)
+  if (known === undefined || !sameIssue(known, write)) return
+  const plan = plans.get(write.key) ?? null
   if (plan === null && (write._tag === "Points" ? write.points : write.epic) === null) return
-  const rank = projectedRank(plans, card.key, NOWHERE)
+  const rank = projectedRank(plans, write.key, NOWHERE)
   if (rank === undefined) return
   const fields = {
     rank,
@@ -785,13 +786,19 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
     epic: write._tag === "Epic" ? write.epic : (plan?.epic ?? null),
     revision: (plan?.revision ?? 0) + 1,
   }
-  placePlan(projecting, card, fields, givesRank(plans, card.key, NOWHERE) ? { rank: write } : {})
+  const card = cards.get(write.key)
+  if (card !== undefined) {
+    placePlan(projecting, card, fields, givesRank(plans, write.key, NOWHERE) ? { rank: write } : {})
+  } else {
+    // It shows nowhere still; later writes rank among its plan.
+    plans.set(write.key, fields)
+  }
   // A copy without a plan gets the issue's first one, in the backlog; one with a plan stays in its
   // list at its rank.
   for (const each of projecting.kept.values()) {
-    const keptCard = each.get(card.key)
+    const keptCard = each.get(write.key)
     if (keptCard?.plan === null && sameIssue(keptCard, write)) {
-      each.set(card.key, { ...keptCard, plan: fields })
+      each.set(write.key, { ...keptCard, plan: fields })
     }
   }
 }
@@ -1038,15 +1045,14 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       return [by, new Map(shownBeside)] as const
     }),
   )
-  // Each drop's neighbours as it kept them, else as the newest read has them, whose repository the
-  // member can no longer read.
+  // Each drop's neighbours whose repository the member can no longer read since the drop saw them,
+  // whatever read supplies them now.
   const unreadable = new Map(
     queue.pending.flatMap((by) => {
       if (by._tag !== "Move" && by._tag !== "Place") return []
-      const lost = by.beside.flatMap(({ data: { key } }) => {
-        const known = keptBy.get(by)?.get(key) ?? newest.get(key)
-        return known !== undefined && accessLost(reads, { ...known, by }) ? [key] : []
-      })
+      const lost = by.beside.flatMap((seen) =>
+        accessLost(reads, { ...seen, by }) ? [seen.data.key] : [],
+      )
       return lost.length === 0 ? [] : [[by as OrgWrite, new Set(lost)] as const]
     }),
   )

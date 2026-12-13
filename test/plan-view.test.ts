@@ -1076,64 +1076,66 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
   })
 
-  it("shows a drop beside a New issue an estimate on its way ranked, though a settings save took the issue's repository off the drop's board", () => {
-    // Another board's older read lists web#9 in New; the drop's board listed it when the member
-    // dropped api#2 out of Sprint 7 between api#1 and web#9, which the estimate put in the backlog.
-    const listed = readOf(["api", "web"], [web(null)], 1)
-    const other = {
-      ...listed,
-      data: { ...listed.data, board: { ...listed.data.board, id: "other" } },
-    }
-    const estimate = madeEstimate(itemEstimate("acme", web(null), 5))
-    const drop = madePlacement(
-      {
-        org: "acme",
-        board: "default",
-        shown: item(2, inSprint),
-        sprints: [],
-        from: [{ sprint: 7, listChanges: 1 }],
-        placement: {
-          key: "acme/api#2",
-          toSprint: null,
-          target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+  for (const otherLists of [true, false]) {
+    it(`shows a drop beside a New issue an estimate on its way ranked, though a settings save took the issue's repository off the drop's board${otherLists ? " and another board's older read lists it" : " and no read lists it"}`, () => {
+      // The drop's board listed web#9 in New when the member dropped api#2 out of Sprint 7 between
+      // api#1 and web#9, which the estimate put in the backlog.
+      const listed = readOf(["api", "web"], [web(null)], 1)
+      const other = {
+        ...listed,
+        data: { ...listed.data, board: { ...listed.data.board, id: "other" } },
+      }
+      const estimate = madeEstimate(itemEstimate("acme", web(null), 5))
+      const drop = madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: item(2, inSprint),
+          sprints: [],
+          from: [{ sprint: 7, listChanges: 1 }],
+          placement: {
+            key: "acme/api#2",
+            toSprint: null,
+            target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+          },
         },
-      },
-      {
-        ...NOTHING_AHEAD,
-        read: new Map([["acme/web#9", { data: web(null), readAt: 2 }]]),
-        settings: new Map([["default", { version: 1, repos: ["api", "web"] }]]),
-      },
-    )
-    // A save took web off the drop's board; its read since names api alone.
-    const saved = readOf(["api"], [item(1, planned("a1")), item(2, inSprint)], 3)
-    const read = {
-      ...saved,
-      data: { ...saved.data, board: { ...saved.data.board, version: 2 } },
-    }
-    const views = project(
-      {
-        boards: new Map(),
-        plans: new Map([
-          ["other", other],
-          ["default", read],
-        ]),
-        saved: new Map(),
-        known: new Map(),
-      },
-      { ...NO_WRITES, pending: [estimate, drop] },
-    )
+        {
+          ...NOTHING_AHEAD,
+          read: new Map([["acme/web#9", { data: web(null), readAt: 2 }]]),
+          settings: new Map([["default", { version: 1, repos: ["api", "web"] }]]),
+        },
+      )
+      // A save took web off the drop's board; its read since names api alone.
+      const saved = readOf(["api"], [item(1, planned("a1")), item(2, inSprint)], 3)
+      const read = {
+        ...saved,
+        data: { ...saved.data, board: { ...saved.data.board, version: 2 } },
+      }
+      const views = project(
+        {
+          boards: new Map(),
+          plans: new Map([...(otherLists ? [["other", other] as const] : []), ["default", read]]),
+          saved: new Map(),
+          known: new Map(),
+        },
+        { ...NO_WRITES, pending: [estimate, drop] },
+      )
 
-    expect(keys(planLists(views.plans.get("default") as Plan).backlog)).toEqual([
-      "acme/api#1",
-      "acme/api#2",
-    ])
-    expect(sprintOf(views)).toEqual([])
-    expect(views.placedBy.get("acme/api#2")?.rank).toBe(drop)
-  })
+      expect(keys(planLists(views.plans.get("default") as Plan).backlog)).toEqual([
+        "acme/api#1",
+        "acme/api#2",
+      ])
+      expect(sprintOf(views)).toEqual([])
+      expect(views.placedBy.get("acme/api#2")?.rank).toBe(drop)
+      // The estimate shows the issue on no plan.
+      expect(views.plans.get("default")?.items.map((each) => each.key)).not.toContain("acme/web#9")
+    })
+  }
 
-  for (const otherAt of [1, 3]) {
-    it(`shows nowhere a drop beside an issue of a repository the member can no longer read, though another board's ${otherAt === 1 ? "older read than the drop's copy" : "read newer than the drop's copy"} lists it`, () => {
-      const listed = readOf(["api", "web"], [web(planned("a1", { sprint: 7 }))], otherAt)
+  for (const otherAt of [1, 3, 5]) {
+    it(`shows nowhere a drop beside an issue of a repository the member can no longer read, though another board's ${otherAt === 1 ? "older read than the drop's copy" : otherAt === 3 ? "read newer than the drop's copy" : "read newer than the drop's board's that left it out"} lists it`, () => {
+      // The other board reads web alone, so it says nothing of the api issues.
+      const listed = readOf(["web"], [web(planned("a1", { sprint: 7 }))], otherAt)
       const other = {
         ...listed,
         data: { ...listed.data, board: { ...listed.data.board, id: "other" } },
