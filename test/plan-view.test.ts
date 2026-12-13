@@ -823,6 +823,36 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
+  for (const back of [true, false]) {
+    it(`takes the issue as a newer read lists it under the name its repository took since, ${back ? "back in the backlog" : "still in the sprint"}`, () => {
+      // web was renamed site; someone put web#9 back in the backlog since the drop, or did not.
+      const site = {
+        ...web(back ? planned("a1") : planned("a1", { sprint: 7 })),
+        key: "acme/site#9",
+        repo: "site",
+        url: "https://forgejo.example/acme/site/issues/9",
+      }
+      const views = viewsOf(
+        readOf(["api", "site"], [site, item(1, inSprint), item(2, planned("a3"))], 2),
+      )
+
+      expect(sprintOf(views)).toEqual(
+        back ? ["acme/api#1"] : ["acme/site#9", "acme/api#2", "acme/api#1"],
+      )
+      expect(views.placedBy.get("acme/api#2")?.rank).toBe(back ? undefined : drop)
+    })
+  }
+
+  it("shows it nowhere once a newer read lists another repository's issue under the name the drop kept", () => {
+    const taken = { ...web(planned("a1", { sprint: 7 })), repoId: testRepoId("site") }
+    const views = viewsOf(
+      readOf(["api", "web"], [taken, item(1, inSprint), item(2, planned("a3"))], 2),
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/web#9", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
   it("takes the issue as a read that lists it has it over what the drop kept", () => {
     // The member saw web#9 in the backlog; a read since lists it in the sprint.
     const before = readOf(

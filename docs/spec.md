@@ -1018,7 +1018,10 @@ it in its own sprint, and the server's
 answer to any saved write of the member's of the issue with a later plan, a deletion or close of its sprint included, replaces a copy, so a drop does not show beside the issue
 as it was before that write. Each of these finds a copy by the issue's repository id and number, so
 one under the name the drop sent still changes once the repository was renamed, and a copy of
-another repository's issue under the name stays. So does a newer read that would show the issue: it
+another repository's issue under the name stays. A read is newer than the drop's sight of an issue
+by the issue's identity too: the drop finds the issue as a newer read lists it under the name its
+repository took since, and a newer read that lists only another repository's issue under the name
+leaves the issue out. So does a newer read that would show the issue: it
 leaves the issue out, so the drop shows nowhere, whatever an older read lists, only when it lists
 no issue of that repository id and number, under whatever name. A write's projected rank leaves out
 only its own issue, by repository id and number where both are known, so a copy of another

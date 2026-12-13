@@ -175,20 +175,34 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
  * repository is, so the drop still finds its place beside them. They show on no board or plan, and
  * each write's copies place that write alone: a copy from a read older than another write's own
  * knowledge of the issue never moves that write. A copy stays under the key the drop names, and an
- * answer, which names the issue as it is now, updates it by the issue's identity.
+ * answer, which names the issue as it is now, updates it by the issue's identity. A read is newer
+ * by the issue's identity too: one that lists it under the name its repository took since gives the
+ * copy as it has it, and one that lists only another repository's issue under the name does not.
  */
 const keptNeighbours = (
   { pending, answers, endings }: OrgQueue,
-  newest: ReadonlyMap<string, SeenCard>,
+  newest: ReadonlyMap<string, NewestCard>,
 ) => {
+  // Each issue as the newest read that lists it has it, by identity, under whatever name.
+  const sighted = new Map<string, NewestCard>()
+  for (const card of newest.values()) {
+    const had = sighted.get(identityOf(card.data))
+    if (had === undefined || had.readAt < card.readAt) sighted.set(identityOf(card.data), card)
+  }
   const keptBy = new Map<OrgWrite, Map<string, KeptCard>>()
   for (const by of pending) {
     if (by._tag !== "Move" && by._tag !== "Place") continue
     const kept = new Map<string, KeptCard>()
     for (const seen of by.beside) {
       const { key } = seen.data
-      const known = kept.get(key) ?? newest.get(key)
+      const sighting = sighted.get(identityOf(seen.data))
+      const known = kept.get(key) ?? sighting
       if (known === undefined || known.readAt < seen.readAt) kept.set(key, { ...seen, by })
+      else if (sighting !== undefined && sighting.data.key !== key && !kept.has(key)) {
+        // A newer read lists the issue under the name its repository took since; the drop finds
+        // it there, as that read has it, which is gone once a read sent after it came leaves it out.
+        kept.set(key, { data: sighting.data, readAt: sighting.landedAt, by })
+      }
     }
     const answered = (known: KeptCard, answer: SavedAnswer): BoardCard =>
       "card" in answer ? answer.card : { ...known.data, plan: answer.plan }
