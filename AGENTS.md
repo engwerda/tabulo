@@ -263,7 +263,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     answers every card with its `repoId`; only a new issue on its way, which the client shows before
     the answer, has none (`NewIssueCard`, `ShownCard`, `isAnswered` in `board-view.ts`).
   - Writes, in the order made: `withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`,
-    `projectField`, `projectSprint` (`ending`), a placement by `placedFrom` and `endsAs` (once
+    `projectField`, `projectSprint` (`ending`; a close finishes only an issue closed under a name
+    its board reads, `movedTo`, and rolls every other over, one under no key among them, as the
+    server does), a placement by `placedFrom` and `endsAs` (once
     per run, `known`), `keptNeighbours` (`beside`, `OrgQueue.answers`, `seenOn`, `accessLost`), and
     `placedBy` with `givesRank`.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board

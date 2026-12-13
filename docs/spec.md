@@ -1103,10 +1103,12 @@ close that would pass 200 issues there. Once closed,
 a notice says how many unfinished issues moved and where, and what the sprint finished, such as
 "Closed Sprint 1. 2 unfinished issues moved to Sprint 2. It finished 1 issue for 3 points, which
 History keeps.", or, when its answer was lost, only that it closed. A close on its way shows at
-once: the sprint leaves the plan, and its issues show in the list each goes to, the open ones in the
-sprint they roll over to and the closed ones off the plan, open or closed as the member's moves on
-their way before it leave them, since the server reads
-Forgejo after those, and otherwise as the newest read has them. A new sprint shows at once, marked Saving, and takes no issues until
+once: the sprint leaves the plan, and its issues show in the list each goes to, the closed ones
+under a name the board reads off the plan and every other in the sprint they roll over to, open or
+closed as the member's moves on their way before it leave them, since the server reads
+Forgejo after those, and otherwise as the newest read has them. The server finishes only the closed
+issues of the repositories it reads under the board's names, so a closed issue whose repository took
+a name the board does not read rolls over, and so does one the page shows under no name. A new sprint shows at once, marked Saving, and takes no issues until
 the server answers; a change, start, or deletion of a sprint shows at once too, and while it is on
 its way the sprint is marked Saving and its menu offers no other change. Focus stays on the sprint's
 menu after a start or a save, and on New sprint after an add; after a deletion it goes to the

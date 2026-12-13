@@ -943,15 +943,18 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   const moves = new Map<string, InList>()
   projecting.ending.set(write, moves)
   /**
-   * Where the write moves an issue of the sprint: open or closed as the writes so far leave the
-   * card the pages show, so a move into or out of Done before the close counts, else as the newest
-   * read has it, else as a write kept it (`kept`).
+   * Where the write moves an issue of the sprint: a deletion, and a close without a rollover, to
+   * the backlog. A close finishes, to the backlog, only an issue closed under a name the board
+   * reads (`readsRepo`), as the server finishes only the closed issues of the repositories it reads
+   * under the board's names, and rolls every other over, closed or not. The issue is as the writes
+   * so far leave the card the pages show, so a move into or out of Done before the close counts,
+   * else as the newest read has it, else as a write kept it (`kept`).
    */
-  const movedTo = (key: string, kept: BoardCard | undefined) =>
-    rollover !== null &&
-    (cards.get(key) ?? projecting.identities.get(key) ?? kept)?.state !== "closed"
-      ? rollover
-      : null
+  const movedTo = (key: string, kept: BoardCard | undefined) => {
+    const issue = cards.get(key) ?? projecting.identities.get(key) ?? kept
+    const finished = issue?.state === "closed" && readsRepo(plan, issue.repo)
+    return rollover !== null && !finished ? rollover : null
+  }
   for (const [key, card] of projecting.kept) {
     if (card.plan?.sprint === known.id) {
       const to = movedTo(key, card)
@@ -1174,16 +1177,16 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const ends = [...ending.keys()]
   // An issue under a key has its plan as the writes on their way leave it; one under none, its
   // newest, which only the deletions and closes of sprints on their way change, since they move
-  // every issue of their sprint: to a close's rollover unless the issue is closed as the newest
-  // read has it, else to the backlog.
+  // every issue of their sprint: a deletion to the backlog, and a close to its rollover, closed or
+  // not, since the issue is under none of the names the board reads, and the server finishes only
+  // the closed issues of the repositories it reads under them (`movedTo` in `projectSprint`).
   const planOf = (card: BoardCard) => {
     const key = renamed(card)
     if (key !== undefined) return plans.get(key)
     let plan = newestPlanned.get(identityOf(card))
     for (const end of ends) {
       if (plan == null || plan.sprint !== end.sprint) continue
-      const open = end._tag === "SprintClose" && card.state !== "closed"
-      plan = { ...plan, ...listMoved(plan, open ? end.rollover : null) }
+      plan = { ...plan, ...listMoved(plan, end._tag === "SprintClose" ? end.rollover : null) }
     }
     return plan
   }

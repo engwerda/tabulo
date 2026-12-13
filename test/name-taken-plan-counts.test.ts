@@ -189,6 +189,115 @@ describe("a plan whose sprint holds an issue of a repository its board does not 
   })
 })
 
+/** Closes the fake's first issue of `repo` on 6 November. */
+const closeFirstIssue = (forgejo: ReturnType<typeof createFakeForgejo>, repo: string) =>
+  Object.assign(forgejo.repo("acme", repo).issues[0] ?? {}, {
+    state: "closed",
+    closed_at: "2026-11-06T08:00:00Z",
+    updated_at: "2026-11-06T08:00:00Z",
+  })
+
+/**
+ * The default board, which reads api, with api's issue #7 in its active sprint, a planned sprint
+ * to roll over into, and its plan read, which lists #7 closed when `closedFirst`; then api takes
+ * the name service, which the board Other reads, and #7 is closed, which Other's read lists.
+ */
+const closedUnderService = async (closedFirst = false) => {
+  const setting = await setUp({
+    other: "service",
+    apiIssues: [boardIssue("api", 7)],
+    otherIssues: [],
+    repos: ["api"],
+    otherRepos: ["service"],
+  })
+  const { forgejo, client, other, sprint, place, start, counted } = setting
+  const active = await sprint("Sprint 1", "2026-11-02", "2026-11-13")
+  const rollover = await sprint("Sprint 2", "2026-11-16", "2026-11-27")
+  await place("api", API, 7, active.id)
+  await start(active)
+  if (closedFirst) closeFirstIssue(forgejo, "api")
+  await client.readPlan("default")
+  expect(
+    client
+      .views()
+      .plans.get("default")
+      ?.items.map((item) => item.state),
+  ).toEqual([closedFirst ? "closed" : "open"])
+  expect(counted("default", active.id)).toBe(1)
+  forgejo.renameRepo("acme", "service", "legacy")
+  forgejo.renameRepo("acme", "api", "service")
+  closeFirstIssue(forgejo, "service")
+  await client.readBoard(other)
+  expect(
+    client
+      .views()
+      .boards.get(other)
+      ?.cards.map((card) => [card.key, card.repoId, card.state]),
+  ).toEqual([["acme/service#7", API, "closed"]])
+  return { ...setting, active, rollover }
+}
+
 /** The repository ids of the issues #7 among `cards`. */
 const sevens = (cards: ReadonlyArray<{ number: number; repoId: number | null }> | undefined) =>
   cards?.filter((card) => card.number === 7).map((card) => card.repoId)
+
+describe("a close on its way of a sprint whose closed issue's repository its board no longer reads", () => {
+  it("rolls the issue over, as the server does, though a read shows it closed", async () => {
+    const { client, active, rollover, counted } = await closedUnderService()
+    // The default board reads api, which names no repository now.
+    expect(sevens(client.views().plans.get("default")?.items)).toEqual([])
+    expect(counted("default", active.id)).toBe(1)
+    expect(counted("default", rollover.id)).toBe(0)
+
+    client.changeSprint("default", active.id, { rollover: rollover.id })
+
+    expect(counted("default", rollover.id)).toBe(1)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect((await client.fetchPlan("default")).unlisted[rollover.id]).toBe(1)
+  })
+
+  it.each([
+    ["open", false],
+    ["closed", true],
+  ])(
+    "rolls the issue over, as the server does, once it shows under no name, the plan's older read listing it %s",
+    async (_, closedFirst) => {
+      const { forgejo, client, other, active, rollover, counted } =
+        await closedUnderService(closedFirst)
+      // The first service takes its name back, with an open issue #7 of its own, which Other's plan
+      // lists: api's issue shows under no name.
+      forgejo.renameRepo("acme", "service", "core")
+      forgejo.renameRepo("acme", "legacy", "service")
+      forgejo.repo("acme", "service").issues.push(
+        boardIssue("service", 7, {
+          id: 2007,
+          repository: { id: OTHER, name: "service", owner: "acme", full_name: "acme/service" },
+        }),
+      )
+      await client.readPlan(other)
+      expect(sevens(client.views().plans.get("default")?.items)).toEqual([])
+      expect(sevens(client.views().plans.get(other)?.items)).toEqual([OTHER])
+      expect(counted("default", active.id)).toBe(1)
+      expect(counted("default", rollover.id)).toBe(0)
+
+      client.changeSprint("default", active.id, { rollover: rollover.id })
+
+      expect(counted("default", rollover.id)).toBe(1)
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect((await client.fetchPlan("default")).unlisted[rollover.id]).toBe(1)
+    },
+  )
+
+  it("finishes the issue, as the server does, once the board reads its repository under its name", async () => {
+    const { client, cookie, defaultRepos, active, rollover, counted } = await closedUnderService()
+    await defaultRepos(cookie, ["service"])
+    await client.readBoard("default")
+    expect(sevens(client.views().plans.get("default")?.items)).toEqual([API])
+
+    client.changeSprint("default", active.id, { rollover: rollover.id })
+
+    expect(counted("default", rollover.id)).toBe(0)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect((await client.fetchPlan("default")).unlisted[rollover.id]).toBe(0)
+  })
+})
