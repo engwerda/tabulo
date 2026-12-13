@@ -500,12 +500,12 @@ const projectedRank = (
 ) => {
   const named = new Set([place.after?.key, place.before?.key])
   const { repoId, number } = moving
+  // By identity where both have one, since a drop may keep another repository's issue under the
+  // name; by name otherwise.
   const isMoving = (key: string, issue: IssueIdentity | undefined) =>
-    key === moving.key ||
-    (issue !== undefined &&
-      repoId !== undefined &&
-      number !== undefined &&
-      sameIssue(issue, { repoId, number }))
+    issue !== undefined && repoId != null && number !== undefined && issue.repoId !== null
+      ? sameIssue(issue, { repoId, number })
+      : key === moving.key
   const known = new Map<string, RankedKey>()
   const add = (key: string, issue: IssueIdentity | undefined, plan: CardPlan | null) => {
     if (plan === null || isMoving(key, issue)) return
@@ -529,8 +529,12 @@ type Projecting = {
    * far leave them, which show nowhere.
    */
   readonly kept: ReadonlyMap<OrgWrite, Map<string, BoardCard>>
-  /** The issues each write was dropped beside whose repository the member lost access to since. */
-  readonly unreadable: ReadonlyMap<OrgWrite, ReadonlySet<string>>
+  /**
+   * The issues each write was dropped beside that it shows beside nowhere: the member lost access to
+   * their repository since the drop saw them, or a newer read left out the issue as the write kept it
+   * (`keptGone`).
+   */
+  readonly lost: ReadonlyMap<OrgWrite, ReadonlySet<string>>
   /** Each board's settings, as the saves so far leave them. */
   readonly settings: Map<string, Settings>
   readonly boards: Map<string, ShownBoard>
@@ -559,15 +563,15 @@ type Projecting = {
 
 /**
  * An issue `by` names as a neighbour: as `by` kept it (`keptNeighbours`), which is newer than any
- * read that lists it, or else as it shows, as the writes so far leave it; none once the member can
- * no longer read its repository (`unreadable`), whatever older read lists it.
+ * read that lists it, or else as it shows, as the writes so far leave it; none once `by` lost it
+ * (`lost`), whatever older read lists it.
  */
 const neighbourOf = (
-  { cards, kept, unreadable }: Projecting,
+  { cards, kept, lost }: Projecting,
   by: OrgWrite,
   key: string,
 ): ShownCard | undefined =>
-  unreadable.get(by)?.has(key) === true ? undefined : (kept.get(by)?.get(key) ?? cards.get(key))
+  lost.get(by)?.has(key) === true ? undefined : (kept.get(by)?.get(key) ?? cards.get(key))
 
 /**
  * The neighbour `key` of `by` with its rank, as the projection has it so far; undefined without
@@ -1102,25 +1106,23 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       ([key, { data }]) => [key, data.plan] as const,
     ),
   )
-  const kept = new Map(
-    [...keptBy].map(([by, own]) => {
-      const shownBeside = [...own].flatMap(([key, card]) =>
-        keptGone(reads, card) || accessLost(reads, card) ? [] : [[key, card.data] as const],
-      )
-      return [by, new Map(shownBeside)] as const
-    }),
-  )
+  const kept = new Map<OrgWrite, Map<string, BoardCard>>()
   // Each drop's neighbours whose repository the member can no longer read since the drop saw them,
-  // whatever read supplies them now.
-  const unreadable = new Map(
-    queue.pending.flatMap((by) => {
-      if (by._tag !== "Move" && by._tag !== "Place") return []
-      const lost = by.beside.flatMap((seen) =>
-        accessLost(reads, { ...seen, by }) ? [seen.data.key] : [],
-      )
-      return lost.length === 0 ? [] : [[by as OrgWrite, new Set(lost)] as const]
-    }),
-  )
+  // or whose copy a newer read left out, whatever read supplies them now.
+  const lost = new Map<OrgWrite, Set<string>>()
+  for (const by of queue.pending) {
+    if (by._tag !== "Move" && by._tag !== "Place") continue
+    const own = new Map<string, BoardCard>()
+    const gone = new Set(
+      by.beside.flatMap((seen) => (accessLost(reads, { ...seen, by }) ? [seen.data.key] : [])),
+    )
+    for (const [key, card] of keptBy.get(by) ?? []) {
+      if (keptGone(reads, card) || accessLost(reads, card)) gone.add(key)
+      else own.set(key, card.data)
+    }
+    kept.set(by, own)
+    if (gone.size > 0) lost.set(by, gone)
+  }
   const onTheirWay = new Set<OrgWrite | SprintWrite>([
     ...queue.pending,
     ...queue.changing.flatMap((change) => (change._tag === "Sprint" ? [change.write] : [])),
@@ -1132,7 +1134,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     plans,
     cards: new Map(shown),
     kept,
-    unreadable,
+    lost,
     settings,
     boards,
     lists,

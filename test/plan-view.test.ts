@@ -787,6 +787,42 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
+  it("shows it nowhere once a newer board leaves out the issue as the drop kept it, though an older read lists it in a column that board hides", () => {
+    // Another board's plan, read before the drop, has web#9 in Review; the drop kept it in Todo.
+    const review = { ...web(planned("a1", { sprint: 7 })), column: "Status/Review" }
+    const older = readOf(["api", "web"], [review], 0)
+    const other = { ...older, data: { ...older.data, board: { ...older.data.board, id: "other" } } }
+    // The drop's board, read since, shows Todo and hides Review, and lists no web#9.
+    const board: Board = {
+      org: "acme",
+      board: { ...backlog.board, repos: ["api", "web"] },
+      viewerCanArrange: true,
+      columns: [{ _tag: "Todo", key: "todo", title: "Todo" }],
+      allColumns: backlog.columns,
+      cards: [item(1, inSprint), item(2, planned("a3"))],
+      failedRepos: [],
+      closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: null,
+      sprintSince: null,
+      sprintLimit: "2026-08-09T09:00:00.000Z",
+    }
+    const views = project(
+      {
+        boards: new Map([["default", { data: board, readAt: 2 }]]),
+        plans: new Map([
+          ["other", other],
+          ["default", readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 1)],
+        ]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      { ...NO_WRITES, pending: [drop] },
+    )
+
+    expect(sprintOf(views)).not.toContain("acme/api#2")
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
   it("takes the issue as a read that lists it has it over what the drop kept", () => {
     // The member saw web#9 in the backlog; a read since lists it in the sprint.
     const before = readOf(
@@ -1147,6 +1183,43 @@ describe("a drop beside an issue that no read lists any more", () => {
       }
     })
   }
+
+  it("gives a New issue an estimate on its way ranks after every plan, a drop's copy of another repository's issue under its key included", () => {
+    // A drop kept web#9 of the repository that took the name since, at a9.
+    const taken = { ...web(planned("a9")), repoId: testRepoId("site") }
+    const estimate = madeEstimate(itemEstimate("acme", web(null), 5))
+    const drop = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#2",
+          toSprint: null,
+          target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+        },
+      },
+      { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: taken, readAt: 2 }]]) },
+    )
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map([
+          [
+            "default",
+            readOf(["api", "web"], [item(1, planned("a1")), item(2, planned("a3")), web(null)], 1),
+          ],
+        ]),
+        saved: new Map(),
+        known: new Map(),
+      },
+      { ...NO_WRITES, pending: [estimate, drop] },
+    )
+
+    expect((rankOf(views.plans.get("default") as ShownPlan, 9) ?? "") > "a9").toBe(true)
+  })
 
   it("keeps a drop's own copy of an issue where a close rolled it over when a board move of the issue follows", () => {
     // Another board's older read has web#9 closed in Sprint 7; the drop kept it open from a later
