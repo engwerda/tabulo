@@ -9,12 +9,14 @@ import {
   type ItemSection,
   itemRef,
   listedRepoIds,
+  numberIn,
   SECTION_ORDER,
   type SectionKey,
   withoutNotification,
 } from "./dashboard-preview.ts"
 import { relativeTime } from "./format.ts"
 import { panelMountKey } from "./issue/panel-issue.ts"
+import { forgejoPage } from "./issue/preview.ts"
 import { useIssuePreview } from "./issue/use-issue-preview.tsx"
 import { ItemRow, NotificationRow } from "./rows.tsx"
 import { SectionCard } from "./SectionCard.tsx"
@@ -245,7 +247,17 @@ export const DashboardView = () => {
           section={data.notifications}
           itemKey={(notification) => notification.id}
           renderItem={(notification) => (
-            <NotificationRow notification={notification} onPreview={preview.open} />
+            <NotificationRow
+              notification={notification}
+              url={preview.forgejoLink(
+                forgejoPage(notification.repo, {
+                  repoId: notification.repoId,
+                  number: numberIn(notification.url),
+                  url: notification.url,
+                }),
+              )}
+              onPreview={preview.open}
+            />
           )}
         />
       )
@@ -262,6 +274,7 @@ export const DashboardView = () => {
           return (
             <ItemRow
               item={item}
+              url={preview.forgejoLink(forgejoPage(item.repo, item))}
               alsoIn={home === undefined || home === key ? undefined : SHORT_TITLES[home]}
               onPreview={preview.open}
             />
