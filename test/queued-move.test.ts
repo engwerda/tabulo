@@ -2313,6 +2313,44 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     )
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/issues"])
   })
+
+  it("is sent beside issues no write on its way placed, though someone else closed the card at the top of the column a new issue shown above it went to", async () => {
+    const { client, forgejo, order } = await session([
+      repo("api", API, [issue("api", 1)].concat([2, 3, 4].map((n) => issue("api", n, REVIEW)))),
+    ])
+    await order(backlog(1, 2, 3).map((key) => `acme/${key}`))
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the board, a new issue goes to the top of Todo, directly above api#1; then, on the
+    // Plan page, the New api#4 gets an estimate, which plans it after every other issue, and api#2
+    // goes between api#3 and api#4.
+    const created = client.create("default", { repo: "api", title: "Fresh", column: "todo" })
+    client.estimate("default", "acme/api#4", 3)
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#4" },
+    })
+    expect(backlogOf(client.views().plans.get("default"))).toEqual([
+      created.key,
+      ...backlog(1, 3, 2, 4),
+    ])
+    // Someone else closes api#1, so no planned card is left in Todo for the new issue to go above.
+    const closed = forgejo.issue("acme", "api", 1)
+    if (closed === undefined) throw new Error("acme/api#1 is not in the fake")
+    closed.state = "closed"
+    closed.closed_at = "2026-11-07T08:00:00Z"
+    closed.updated_at = "2026-11-07T08:00:00Z"
+
+    // The new issue goes after every plan, and api#4 after it; api#2 lands between the issues it
+    // names all the same, above the new issue the page showed at the top.
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled, fulfilled])
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      number: 2,
+      place: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#4" },
+    })
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(backlog(3, 2, 5, 4))
+  })
 })
 
 describe("Undo of a move", () => {

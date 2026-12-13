@@ -712,7 +712,13 @@ const EPIC_SEEDS = Array.from({ length: 16 }, (_, index) => index * 4001 + 53)
  * on the placement that gave the first issue the rank that decided where the bottom of the column
  * was. They start with epics, as the epic seeds do.
  */
-const DECIDED_SEEDS = Array.from({ length: 8 }, (_, index) => index * 3001 + 71)
+const DECIDED_SEEDS = [
+  ...Array.from({ length: 8 }, (_, index) => index * 3001 + 71),
+  // Someone else closes the card at the top of the column a new issue on its way goes to, after
+  // the member placed an issue beside two others below it; the server then ranks the new issue
+  // after every plan, between the two, and the placement lands above it.
+  103624663,
+]
 
 /**
  * How many rolls a seed draws each event from: the moves, placements, reads, and changes, then the
@@ -1594,9 +1600,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * member's that ended without being saved or was saved without its place may have made that end
    * another issue than the page showed, which the client knows: a drop beside the issue rests on
    * each that may have, so one the client sent never had such a write, but a Retry, which rests on
-   * none. A write to an end where neither the page nor the server had another planned issue kept
-   * its issue's rank, so where the page showed the issue rests on the writes before it, not on an
-   * end.
+   * none. Someone else may have changed the issue the page showed at that end then, or the one the
+   * server found there, as by closing the card at the top of the column a new issue goes to, which
+   * the page could not know either (`changedFor`). A write to an end where neither the page nor the
+   * server had another planned issue kept its issue's rank, so where the page showed the issue
+   * rests on the writes before it, not on an end.
    */
   const endRankUnknown = (write: OrgWrite, end: OrgWrite) => {
     if (isFieldWrite(end)) return false
@@ -1604,9 +1612,14 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const target =
       end._tag === "Move" ? end.cardMove.target : end._tag === "Place" ? end.placement.target : null
     if (target !== null && target._tag !== "End") return false
+    const seen = endsWhenMade.get(write)?.get(end)
+    const found = endFound.get(end)
+    if ([seen, found].some((key) => key != null && changedFor(write, saved.get(key) ?? key))) {
+      return true
+    }
     // With no other planned issue at that end on the page or on the server, the issue kept the
     // rank the writes before it gave it, which the checks of those writes cover.
-    if (endsWhenMade.get(write)?.get(end) === null && endFound.get(end) === null) return false
+    if (seen === null && found === null) return false
     const ahead = aheadOf.get(write) ?? []
     const restsOnNone = retryOf.has(write)
     return (aheadOf.get(end) ?? []).some(
