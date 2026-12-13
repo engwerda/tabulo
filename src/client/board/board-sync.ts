@@ -153,24 +153,33 @@ const owedReads = new WeakMap<QueryClient, Map<string, OwedRead>>()
 
 /**
  * Reads the view `owed` names through its query, also when no page shows it or every page that
- * keeps it has it disabled, which `refetchQueries` skips; a read on its way serves. The view owes
- * nothing once the read lands or fails, or the cache no longer holds it.
+ * keeps it has it disabled, which `refetchQueries` skips; a read on its way serves, and so does one
+ * that replaces it, as the member's refresh. The view owes nothing once the read lands or fails, or
+ * the cache no longer holds it. A write that starts stops the read, and its end reads the view.
  */
 const readOwed = async (queryClient: QueryClient, hash: string, owed: OwedRead) => {
+  const org = String(owed.queryKey[1])
   const query = queryClient.getQueryCache().find({ queryKey: owed.queryKey, exact: true })
-  const before = query?.state
-  const sentAt = isAnswer(before?.data) ? readTimesOf(before.data)?.sentAt : undefined
-  await query?.fetch(undefined, { cancelRefetch: false }).catch(() => undefined)
-  const now = query?.state
-  const stopped =
-    now !== undefined &&
-    query?.options.queryFn !== undefined &&
-    now.errorUpdateCount === before?.errorUpdateCount &&
-    (!isAnswer(now.data) || readTimesOf(now.data)?.sentAt === sentAt)
-  const owing = owedReads.get(queryClient)
-  if (stopped || owing?.get(hash) !== owed) return
-  owing.delete(hash)
-  letGoOfEnded(queryClient, String(owed.queryKey[1]))
+  for (;;) {
+    const before = query?.state
+    const sentAt = isAnswer(before?.data) ? readTimesOf(before.data)?.sentAt : undefined
+    // A read this joined that another replaces rejects, though the replacement goes on.
+    await query?.fetch(undefined, { cancelRefetch: false }).catch(() => undefined)
+    const now = query?.state
+    const stopped =
+      now !== undefined &&
+      query?.options.queryFn !== undefined &&
+      now.errorUpdateCount === before?.errorUpdateCount &&
+      (!isAnswer(now.data) || readTimesOf(now.data)?.sentAt === sentAt)
+    const owing = owedReads.get(queryClient)
+    if (owing?.get(hash) !== owed || writingBoards(queryClient, org)) return
+    if (!stopped) {
+      owing.delete(hash)
+      letGoOfEnded(queryClient, org)
+      return
+    }
+    if (now?.fetchStatus !== "fetching") return
+  }
 }
 
 /**
