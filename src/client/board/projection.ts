@@ -211,7 +211,7 @@ const keptNeighbours = (
         // A newer read lists the issue under the name its repository took since, or a read newer
         // still lists another repository's issue under its name; the drop finds the issue as the
         // newer read has it, which is gone once a read sent after it came leaves it out.
-        kept.set(key, { data: sighting.data, readAt: sighting.landedAt, by, sighted: true })
+        kept.set(key, { ...sighting, by, sighted: true })
       }
     }
     const answered = (known: KeptCard, answer: SavedAnswer): BoardCard =>
@@ -303,14 +303,14 @@ type KeptCard = SeenCard & {
 
 /**
  * Whether the member lost read access to the repository of the issue `kept` since its write kept
- * it: a read of the board the write was made on, or of its plan, newer than the issue's, under the
- * settings version the page showed then (`seenOn`), no longer names the repository, which those
+ * it: a read of the board the write was made on, or of its plan, sent after the issue's read came,
+ * under the settings version the page showed then (`seenOn`), no longer names the repository, which those
  * settings named. A save that took the repository off the board changes the version, and the server
  * still reads the issue then. This decides only whether the drop shows while it waits: the server
  * may still take a drop beside an issue of a repository a board whose settings were never saved no
  * longer names, as an archived one, and no write names a list by whether its drop showed.
  */
-const accessLost = (reads: OrgReads, { data, readAt, by }: KeptCard) => {
+const accessLost = (reads: OrgReads, { data, readAt, landedAt = readAt, by }: KeptCard) => {
   const seen = by.seenOn
   const repo = data.repo.toLowerCase()
   const names = (repos: ReadonlyArray<string>) => repos.some((each) => each.toLowerCase() === repo)
@@ -318,7 +318,7 @@ const accessLost = (reads: OrgReads, { data, readAt, by }: KeptCard) => {
   return [reads.boards.get(by.board), reads.plans.get(by.board)].some(
     (read) =>
       read !== undefined &&
-      read.readAt > readAt &&
+      read.readAt > landedAt &&
       read.data.board.version === seen.version &&
       !names(read.data.board.repos),
   )
@@ -399,17 +399,18 @@ const goneIssues = (reads: OrgReads, newest: ReadonlyMap<string, NewestCard>) =>
 }
 
 /**
- * Whether a read sent after the read that `kept` came from leaves out its issue although it would
- * show it as the copy has it: someone moved or closed it since, and no read has shown where it went
- * (`goneIssues`). A read lists the issue by its identity, under whatever name the drop kept it.
+ * Whether a read sent after the answer of the read that `kept` came from came leaves out its issue
+ * although it would show it as the copy has it: someone moved or closed it since, and no read has
+ * shown where it went (`goneIssues`). One on its way with that read may have reached the server
+ * first. A read lists the issue by its identity, under whatever name the drop kept it.
  */
-const keptGone = (reads: OrgReads, { data, readAt }: KeptCard) => {
+const keptGone = (reads: OrgReads, { data, readAt, landedAt = readAt }: KeptCard) => {
   const omits = <A>(
     read: Read<A>,
     cards: ReadonlyArray<BoardCard>,
     shows: (data: A, card: BoardCard) => boolean,
   ) =>
-    read.readAt > readAt && shows(read.data, data) && !cards.some((card) => sameIssue(card, data))
+    read.readAt > landedAt && shows(read.data, data) && !cards.some((card) => sameIssue(card, data))
   return (
     [...reads.boards.values()].some((read) => omits(read, read.data.cards, showsCard)) ||
     [...reads.plans.values()].some((read) => omits(read, read.data.items, listsCard))

@@ -738,7 +738,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     [web(planned("a1", { sprint: 7 })), item(1, inSprint), item(2, planned("a3"))],
     1,
   )
-  const dropBy = (read: typeof seen) =>
+  const dropBy = (read: typeof seen, landedAt = read.readAt) =>
     madePlacement(
       {
         org: "acme",
@@ -755,7 +755,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       {
         ...NOTHING_AHEAD,
         read: new Map(
-          read.data.items.map((each) => [each.key, { data: each, readAt: read.readAt }]),
+          read.data.items.map((each) => [each.key, { data: each, readAt: read.readAt, landedAt }]),
         ),
       },
     )
@@ -785,6 +785,19 @@ describe("a drop beside an issue that no read lists any more", () => {
     const views = viewsOf(readOf(["api", "web"], [item(1, inSprint), item(2, planned("a3"))], 2))
     expect(sprintOf(views)).toEqual(["acme/api#1"])
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
+  it("shows it beside the issue as the drop kept it, though a read on its way with the drop's own leaves the issue out", () => {
+    // The read the drop saw web#9 in was sent at 1 and came at 3; the plan's read, sent at 2, reads
+    // web and lists no web#9, but may have reached the server first.
+    const overlapped = dropBy(seen, 3)
+    const views = viewsOf(
+      readOf(["api", "web"], [item(1, inSprint), item(2, planned("a3"))], 2),
+      overlapped,
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(overlapped)
   })
 
   it("shows it nowhere once a newer board leaves out the issue as the drop kept it, though an older read lists it in a column that board hides", () => {

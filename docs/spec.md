@@ -1023,12 +1023,13 @@ by the issue's identity too: the drop finds the issue as a newer read lists it u
 repository took since, or under its name when a read newer still lists another repository's issue
 there, and the answer to a write the drop rests on changes what that read says of it only with a
 later plan; a newer read that lists only another repository's issue under the name leaves the
-issue out. So does a newer read that would show the issue: it
-leaves the issue out, so the drop shows nowhere, whatever an older read lists, only when it lists
-no issue of that repository id and number, under whatever name. A write's projected rank leaves out
+issue out. So does a newer read that would show the issue, one sent after the answer of the read
+the drop's copy came from came, since one on its way with that read may have reached the server
+first: it leaves the issue out, so the drop shows nowhere, whatever an older read lists, only when
+it lists no issue of that repository id and number, under whatever name. A write's projected rank leaves out
 only its own issue, by repository id and number where both are known, so a copy of another
 repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, each
-drop's copies' included, each issue once at each rank whatever name a copy has it under. A read of the drop's board newer than the drop's own sight of the issue, under the settings the page showed then, that no longer names the
+drop's copies' included, each issue once at each rank whatever name a copy has it under. A read of the drop's board sent after the answer of the drop's own sight of the issue came, under the settings the page showed then, that no longer names the
 issue's repository says the member can no longer read it, so the drop shows nowhere, whatever another
 board's read lists. These rules decide only
 what the page shows while a drop waits, never what a later placement of its issue names. Reads may
