@@ -74,7 +74,8 @@ export const panelRead = async <A>(read: () => Promise<A>): Promise<A | Replaced
 /**
  * Whether `href`, a link in the issue's rendered text, opens a page of the issue's repository by
  * the name its address has, which another repository may have taken: a page of its Forgejo
- * address up to its number, whatever the case. An address of another form counts every link.
+ * address up to its number, whatever the case or percent-encoding. An address of another form,
+ * and a link to Forgejo whose path does not decode, count as such a page.
  */
 export const linksIntoRepo = (href: string, issue: Pick<PanelIssue, "kind" | "url">) => {
   const at = issue.url.lastIndexOf(issue.kind === "pull" ? "/pulls/" : "/issues/")
@@ -86,10 +87,21 @@ export const linksIntoRepo = (href: string, issue: Pick<PanelIssue, "kind" | "ur
     return false
   }
   const repo = new URL(issue.url.slice(0, at))
-  const path = target.pathname.toLowerCase()
-  const base = repo.pathname.toLowerCase()
-  return target.origin === repo.origin && (path === base || path.startsWith(`${base}/`))
+  if (target.origin !== repo.origin) return false
+  try {
+    const path = pathSegments(target)
+    return pathSegments(repo).every((segment, index) => path[index] === segment)
+  } catch {
+    return true
+  }
 }
+
+/** A URL's path, segment by segment, decoded and lowercased; throws on a malformed escape. */
+const pathSegments = (url: URL) =>
+  url.pathname
+    .split("/")
+    .filter((segment) => segment !== "")
+    .map((segment) => decodeURIComponent(segment).toLowerCase())
 
 /** Whether a panel's read of `issue`, of its detail or its pull requests, answered `Replaced`. */
 export const readAsReplaced = (queryClient: QueryClient, issue: QueriedIssue) =>

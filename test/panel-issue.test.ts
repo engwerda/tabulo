@@ -195,6 +195,9 @@ describe("linksIntoRepo", () => {
     ["a repository whose name starts with its name", "https://forgejo.example/acme/website", false],
     ["another repository", "https://forgejo.example/acme/api/issues/1", false],
     ["another host", "https://example.com/acme/web/issues/9", false],
+    ["it under an escaped name", "https://forgejo.example/acme/%77eb/issues/10", true],
+    ["another repository under an escaped name", "https://forgejo.example/acme/%61pi", false],
+    ["a path on its host that does not decode", "https://forgejo.example/acme/%E0%A4%A", true],
   ])("tells whether a link to %s opens a page of the repository", (_, href, into) => {
     expect(linksIntoRepo(href, web)).toBe(into)
   })
