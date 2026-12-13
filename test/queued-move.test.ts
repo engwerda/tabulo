@@ -2036,6 +2036,54 @@ describe("a drop beside a card whose move was saved without its place", () => {
       [REVIEW]: ["api#1", "api#9"],
     })
   })
+
+  it("is not sent beside a card whose move to an end of a column came after that move", async () => {
+    const { client, order, refusePlacement } = await session([
+      repo("api", API, [1, 2, 3, 4].map((n) => issue("api", n)).concat(issue("api", 8, REVIEW))),
+    ])
+    await order(["acme/api#1", "acme/api#2", "acme/api#3", "acme/api#4", "acme/api#8"])
+    await client.readBoard("default")
+    // Offline: api#1 goes below api#8 in Review, then api#3 to the top of Review, directly above
+    // api#8, then api#4 between api#3 and api#8.
+    const first = client.drop("default", {
+      key: "acme/api#1",
+      toColumn: REVIEW,
+      afterKey: "acme/api#8",
+      beforeKey: null,
+    })
+    const toEnd = client.move("default", toTop("acme/api#3", REVIEW))
+    client.drop("default", {
+      key: "acme/api#4",
+      toColumn: REVIEW,
+      afterKey: "acme/api#3",
+      beforeKey: "acme/api#8",
+    })
+    expect(column(client.views().boards.get("default"), REVIEW)).toEqual([
+      "api#3",
+      "api#4",
+      "api#8",
+      "api#1",
+    ])
+
+    refusePlacement()
+    expect(await client.step()).toMatchObject({ status: "fulfilled", value: { orderSaved: false } })
+    // api#1 is in Review at the rank it had, the top, so api#3 goes directly above it, and api#4
+    // would land between api#3 and api#1.
+    expect(await client.step()).toMatchObject({ status: "fulfilled", value: { orderSaved: true } })
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: first, outcome: "unplaced", end: toEnd, own: false },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#3, whose place at the end of its column depended on the move of api#1, which was saved without its place in the column.",
+    )
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/move", "/api/board/move"])
+    expect(layout(await client.fetchBoard("default"))).toEqual({
+      todo: ["api#2", "api#4"],
+      [REVIEW]: ["api#3", "api#1", "api#8"],
+    })
+  })
 })
 
 describe("a read that started before a write was stored", () => {
