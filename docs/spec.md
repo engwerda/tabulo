@@ -1434,9 +1434,12 @@ others still show. Languages, milestones, and runs do not name their repository,
 the repository before them and again after them, and lists one that answers another id the second
 time in `failedRepos`: it was renamed or replaced meanwhile, and those reads may be of either. A
 repository whose id answers under a new name was renamed meanwhile, during its own reads or
-between those of two chosen names: it shows by the name of the last of its reads to answer, and its
-issues' and runs' pages link by that one whatever name Tabulo listed them under, also one it had
-only between those reads, since another repository may take an earlier name. Insights count each repository once, by its id, as two chosen names may
+between those of two chosen names: it shows by the name of the last of its reads to answer, a read
+of a chosen name that then failed included, and its issues' and runs' pages link by that one
+whatever name Tabulo listed them under, also one it had only between those reads, since another
+repository may take an earlier name. One whose name a later read answered as another repository
+was renamed after Tabulo read it, to a name Tabulo did not read: it is listed in `failedRepos` as
+renamed or replaced while read, rather than link to the other repository's pages. Insights count each repository once, by its id, as two chosen names may
 answer as one repository once one was renamed to the other, and each issue and pull request once,
 by its repository's id and number, whichever read listed it, as a listing may answer from another
 repository that took the name since. An issue counts for its own repository when Tabulo read that

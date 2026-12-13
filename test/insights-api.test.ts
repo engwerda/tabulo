@@ -337,6 +337,118 @@ describe("GET /api/insights", () => {
     expect(answer).not.toContain("forgejo.example/acme/core")
   })
 
+  it("fails a repository whose name another took after Tabulo read it, rather than link to the other's issues", async () => {
+    // api loads in full, then is renamed legacy and web takes its name before web's first read;
+    // both have an issue 7, and api's is stale and assigned.
+    let apiReads = 0
+    let swapped = false
+    let readApiAgain = () => {}
+    const apiReadAgain = new Promise<void>((resolve) => {
+      readApiAgain = resolve
+    })
+    const org = insightsOrg()
+    const api = org.repos[0]
+    if (api === undefined) throw new Error("no repository api")
+    org.repos[0] = {
+      ...api,
+      issues: [
+        ...api.issues,
+        boardIssue("api", 7, {
+          title: "Stale",
+          created_at: "2026-09-01T08:00:00Z",
+          updated_at: "2026-09-01T08:00:00Z",
+          assignees: [
+            { id: 9, login: "grace", full_name: "Grace Hopper", avatar_url: grace.avatar_url },
+          ],
+        }),
+      ],
+    }
+    const { forgejo, call, cookie } = await setup({
+      orgs: [org],
+      intercept: async (method, path) => {
+        if (method !== "GET" || swapped) return undefined
+        if (path === "/api/v1/repos/acme/api" && ++apiReads === 2) readApiAgain()
+        if (path !== "/api/v1/repos/acme/web") return undefined
+        // Forgejo answers api's last read before the swap.
+        await apiReadAgain
+        for (let turn = 0; turn < 50; turn++) await Promise.resolve()
+        forgejo.renameRepo("acme", "api", "legacy")
+        forgejo.renameRepo("acme", "web", "api")
+        swapped = true
+        return undefined
+      },
+    })
+
+    const response = await call("/api/insights?org=acme&repos=api,web&days=30", {
+      headers: { cookie },
+    })
+
+    expect(apiReads).toBe(2)
+    expect(swapped).toBe(true)
+    const insights = (await response.json()) as Insights
+    expect(insights.failedRepos).toEqual([
+      {
+        repo: "api",
+        message: "It was renamed or replaced while Tabulo read it; try again in a moment",
+      },
+    ])
+    expect(insights.repoStats.map((repo) => [repo.name, repo.repoId])).toEqual([
+      ["api", forgejo.repoId("acme", "api")],
+    ])
+    expect(insights.attention.map((item) => item.url)).not.toContain(
+      "https://forgejo.example/acme/api/issues/7",
+    )
+  })
+
+  it("names a repository by a read of another chosen name that then failed", async () => {
+    // api loads in full, then is renamed core before core's first read; core's languages fail.
+    let apiReads = 0
+    let renamed = false
+    let readApiAgain = () => {}
+    const apiReadAgain = new Promise<void>((resolve) => {
+      readApiAgain = resolve
+    })
+    const org = insightsOrg()
+    const api = org.repos[0]
+    if (api === undefined) throw new Error("no repository api")
+    org.repos[0] = {
+      ...api,
+      actionRuns: [actionRun(5, "failure", "2026-11-07T07:00:00Z", 10), ...(api.actionRuns ?? [])],
+    }
+    const { forgejo, call, cookie } = await setup({
+      orgs: [org],
+      intercept: async (method, path) => {
+        if (method !== "GET") return undefined
+        if (path === "/api/v1/repos/acme/core/languages") {
+          return new Response(JSON.stringify({ message: "internal error" }), { status: 500 })
+        }
+        if (renamed) return undefined
+        if (path === "/api/v1/repos/acme/api" && ++apiReads === 2) readApiAgain()
+        if (path !== "/api/v1/repos/acme/core") return undefined
+        // Forgejo answers api's last read before the rename.
+        await apiReadAgain
+        for (let turn = 0; turn < 50; turn++) await Promise.resolve()
+        forgejo.renameRepo("acme", "api", "core")
+        renamed = true
+        return undefined
+      },
+    })
+
+    const response = await call("/api/insights?org=acme&repos=api,core&days=30", {
+      headers: { cookie },
+    })
+
+    expect(apiReads).toBe(2)
+    expect(renamed).toBe(true)
+    const insights = (await response.json()) as Insights
+    expect(insights.failedRepos.map((failed) => failed.repo)).toEqual(["core"])
+    expect(insights.repoStats.map((repo) => repo.name)).toEqual(["core"])
+    expect(insights.attention.map((item) => `${item.kind} ${item.url}`)).toContain(
+      "failing_ci https://forgejo.example/acme/core/actions/runs/5",
+    )
+    expect(JSON.stringify(insights).toLowerCase()).not.toContain("forgejo.example/acme/api")
+  })
+
   it.each(["api,core", "core,api"])(
     "names a repository renamed between two chosen names' reads by its new name, chosen %s",
     async (repos) => {

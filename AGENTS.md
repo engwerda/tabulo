@@ -420,7 +420,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   Forgejo data, with no Effect services, each repository once by its id and each issue once by
   its repository's id and number, for its own repository when read; `src/worker/load-insights.ts`
   only reads, and names each repository, and links its issues' and runs' pages, by its last read
-  to answer, in any chosen name (`asLastRead`). The client's
+  to answer, in any chosen name, a failed one's included, and fails one whose name a later read
+  answered as another repository (`asLastRead`). The client's
   charts in `src/client/charts/` are hand-built SVG colored by the `--chart-*` properties in
   `src/client/styles.css`.
 - `src/shared/api.ts` holds the API payload schemas the client decodes responses with.
