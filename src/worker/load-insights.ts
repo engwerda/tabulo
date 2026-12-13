@@ -104,32 +104,34 @@ export const loadInsights = (token: AccessToken, query: InsightsQuery, pool: Pag
 
     const readRepo = (name: string): Effect.Effect<RepoResult, ForgejoUnauthorized> => {
       const ref = { owner: query.org, name }
-      return share((budget) =>
-        Effect.all(
-          {
-            repo: forgejo.insightRepo(token, ref),
-            languages: forgejo.repoLanguages(token, ref),
-            milestones: forgejo.openMilestonesListing(token, ref, budget),
-            open: forgejo.repoIssuesAndPulls(token, ref, { state: "open" }, budget),
-            closed: forgejo.repoIssuesAndPulls(
-              token,
-              ref,
-              { state: "closed", updatedSince },
-              budget,
+      // The repository is read before its other reads and again after them: languages,
+      // milestones, and runs do not name their repository, so one that answers another id the
+      // second time was renamed or replaced meanwhile, and those reads may be of either.
+      return Effect.flatMap(forgejo.insightRepo(token, ref), (repo) =>
+        share((budget) =>
+          Effect.all(
+            {
+              languages: forgejo.repoLanguages(token, ref),
+              milestones: forgejo.openMilestonesListing(token, ref, budget),
+              open: forgejo.repoIssuesAndPulls(token, ref, { state: "open" }, budget),
+              closed: forgejo.repoIssuesAndPulls(
+                token,
+                ref,
+                { state: "closed", updatedSince },
+                budget,
+              ),
+              runs: forgejo.actionRuns(token, ref, since, budget),
+            },
+            { concurrency: READS_PER_REPO },
+          ),
+        ).pipe(
+          Effect.flatMap((lists) =>
+            Effect.map(forgejo.insightRepo(token, ref), (again) =>
+              again.id === repo.id ? { ...lists, repo } : undefined,
             ),
-            runs: forgejo.actionRuns(token, ref, since, budget),
-          },
-          { concurrency: READS_PER_REPO },
-        ),
-      ).pipe(
-        // Languages, milestones, and runs do not name their repository, so it is read again after
-        // them: one that answers another id was renamed or replaced meanwhile, and those reads
-        // may be of either.
-        Effect.flatMap((lists) =>
-          Effect.map(forgejo.insightRepo(token, ref), (again) =>
-            again.id === lists.repo.id ? lists : undefined,
           ),
         ),
+      ).pipe(
         Effect.map(
           (lists): RepoResult =>
             lists === undefined

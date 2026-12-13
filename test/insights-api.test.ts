@@ -230,6 +230,39 @@ describe("GET /api/insights", () => {
     expect(insights.ci).toBeNull()
   })
 
+  it("reads a repository's languages of the repository its first read answered", async () => {
+    // api's first read is held until its languages are read, if they are read meanwhile; then
+    // api is renamed away and next takes its name before that read answers.
+    let languagesAsked = false
+    let swapped = false
+    const org = insightsOrg()
+    org.repos.push(boardRepo("next", { languages: { Go: 500 } }))
+    const { forgejo, call, cookie } = await setup({
+      orgs: [org],
+      intercept: async (method, path) => {
+        if (method !== "GET" || swapped) return undefined
+        if (path === "/api/v1/repos/acme/api/languages") languagesAsked = true
+        if (path !== "/api/v1/repos/acme/api") return undefined
+        for (let turn = 0; turn < 200 && !languagesAsked; turn++) await Promise.resolve()
+        for (let turn = 0; turn < 50; turn++) await Promise.resolve()
+        forgejo.renameRepo("acme", "api", "legacy")
+        forgejo.renameRepo("acme", "next", "api")
+        swapped = true
+        return undefined
+      },
+    })
+
+    const response = await call("/api/insights?org=acme&repos=api&days=30", {
+      headers: { cookie },
+    })
+
+    expect(swapped).toBe(true)
+    expect(response.status).toBe(200)
+    const insights = (await response.json()) as Insights
+    expect(insights.failedRepos).toEqual([])
+    expect(insights.languages).toEqual([{ name: "Go", bytes: 500 }])
+  })
+
   it("reads every workflow run in the window, without an empty page at the end", async () => {
     // 1,050 runs, newest first and 30 seconds apart: 1,000 passed, then 50 failed.
     const runs = Array.from({ length: 1050 }, (_, index) =>
