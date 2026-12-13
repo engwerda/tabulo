@@ -129,7 +129,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   window; a failed or cut-short listing answers 503 `board_read_failed`. `moveCard` makes every
   check, the identity of the issue's repository and the neighbours' plans included, before its first
   Forgejo write, decides by that identity before any other read's failure, reads the repository
-  again right before that write, since Forgejo writes by name (`writesForgejo`), reuses each
+  again right before each Forgejo write and checks each answer of the issue, since Forgejo writes
+  by name (`columnWrites`; a card edit before its write, `editCard`), reuses each
   neighbour's issue read for its column and repository id, stores the
   plan only after the Forgejo writes succeed, and answers where the card was (`was`), which Undo
   sends back. `createCard` finds its column's top, and checks that the sprint it names takes the
@@ -241,8 +242,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   starts: `storeBoardCard`, `storePlan`, `storeComment`, `storeSprint`, `storeSprintEnded`,
   `storeEpic`, and `storeSavedBoard`, which keeps a save's answer apart from the board's read
   (`savedBoardQueryKey`), so the read keeps the settings it was listed under. No store lowers a
-  plan's revision (`laterPlan`), puts a plan on another issue's card (`sameIssue`), or touches a
-  board or plan that answered 404. Moves, new issues, placements, and estimates restart the reads in
+  plan's revision (`laterPlan`), puts a plan or comment on another issue's card (`sameIssue`), or
+  touches a board or plan that answered 404. Moves, new issues, placements, and estimates restart the reads in
   flight. A read is dated by when it was sent and when its answer came (`ReadTimes`, `sentRead` in
   `src/client/api.ts`, read back by `orgReads`), which order only Forgejo's facts, `goneIssues`, and
   lost sprint ends (`sprintEndNow`); `keepBoardReads` and `editCached` keep those dates. A read

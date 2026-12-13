@@ -229,39 +229,67 @@ const rankedIn = (
 /** One Forgejo write of a move, given the issue as the previous write left it. */
 type IssueWrite = (
   issue: ForgejoRepoIssue,
-) => Effect.Effect<ForgejoRepoIssue, ForgejoError | ForgejoMovePartlyApplied, ForgejoClient>
+) => Effect.Effect<
+  ForgejoRepoIssue,
+  ForgejoError | ForgejoMovePartlyApplied | IssueReplaced,
+  ForgejoClient
+>
+
+/** Why a step of a move failed, for the notice of a move left half done. */
+const describeStepError = (error: ForgejoError | IssueReplaced) =>
+  error._tag === "IssueReplaced"
+    ? "another repository took its repository's name meanwhile"
+    : describeForgejoError(error)
 
 /**
  * A step that runs after a write Forgejo already applied: its failure leaves the move half done.
  */
-const afterApplied = <A, R>(step: Effect.Effect<A, ForgejoError, R>) =>
+const afterApplied = <A, R>(step: Effect.Effect<A, ForgejoError | IssueReplaced, R>) =>
   step.pipe(
-    Effect.mapError(
-      (error) => new ForgejoMovePartlyApplied({ reason: describeForgejoError(error) }),
-    ),
+    Effect.mapError((error) => new ForgejoMovePartlyApplied({ reason: describeStepError(error) })),
   )
 
 /**
  * The Forgejo writes that put the issue in `target`. Labels are added or removed one at a time,
  * never replaced as a set, so labels changed in Forgejo since Tabulo read the issue survive.
+ * Forgejo writes an issue by its repository's name, so each write first reads the repository and
+ * refuses one whose name another repository took since (`IssueReplaced`), and each answer of the
+ * issue must be of the repository the member acted on, `moved.repoId`. Only the moment between
+ * that read and the write stays open, since Forgejo writes by no id.
  */
 const columnWrites = (
   token: AccessToken,
   layout: BoardLayout,
   orgLabels: ReadonlyArray<ForgejoLabel>,
   repo: RepoRef,
+  moved: { readonly repoId: number; readonly key: string },
   issue: ForgejoRepoIssue,
   target: BoardColumn,
 ): ReadonlyArray<IssueWrite> => {
+  const replaced = () => new IssueReplaced({ issue: moved.key })
+  const stillNamed = ForgejoClient.use((forgejo) => forgejo.repo(token, repo)).pipe(
+    Effect.flatMap((now) => (now.id === moved.repoId ? Effect.void : Effect.fail(replaced()))),
+  )
+  const ofMoved = (answer: ForgejoRepoIssue) =>
+    answer.repository.id === moved.repoId ? Effect.succeed(answer) : Effect.fail(replaced())
   const setState =
     (state: "open" | "closed"): IssueWrite =>
     (current) =>
-      ForgejoClient.use((forgejo) => forgejo.setIssueState(token, repo, current.number, state))
+      stillNamed.pipe(
+        Effect.andThen(
+          ForgejoClient.use((forgejo) => forgejo.setIssueState(token, repo, current.number, state)),
+        ),
+        Effect.flatMap((after) => afterApplied(ofMoved(after))),
+      )
   const readBack = (number: number) =>
-    ForgejoClient.use((forgejo) => forgejo.issue(token, repo, number))
+    ForgejoClient.use((forgejo) => forgejo.issue(token, repo, number)).pipe(Effect.flatMap(ofMoved))
   const remove = (number: number, label: ForgejoLabel) =>
-    ForgejoClient.use((forgejo) =>
-      forgejo.removeIssueLabel(token, repo, number, labelIdentifier(orgLabels, label)),
+    stillNamed.pipe(
+      Effect.andThen(
+        ForgejoClient.use((forgejo) =>
+          forgejo.removeIssueLabel(token, repo, number, labelIdentifier(orgLabels, label)),
+        ),
+      ),
     )
   // Forgejo answers 204 even when a repository label of the same name shadows the organization's
   // and nothing is removed, so the issue is read back, and a label still there is a refusal.
@@ -281,9 +309,12 @@ const columnWrites = (
   const addColumnLabel =
     (label: BoardLabel): IssueWrite =>
     (current) =>
-      ForgejoClient.use((forgejo) =>
-        forgejo.addIssueLabels(token, repo, current.number, [label.id]),
-      ).pipe(
+      stillNamed.pipe(
+        Effect.andThen(
+          ForgejoClient.use((forgejo) =>
+            forgejo.addIssueLabels(token, repo, current.number, [label.id]),
+          ),
+        ),
         Effect.flatMap((labels) => {
           const leftovers = labels.filter(
             (other) => layout.isColumnLabel(other) && other.name !== label.name,
@@ -321,7 +352,7 @@ const applyWrites = (issue: ForgejoRepoIssue, writes: ReadonlyArray<IssueWrite>)
             Effect.mapError((error) =>
               error._tag === "ForgejoMovePartlyApplied"
                 ? error
-                : new ForgejoMovePartlyApplied({ reason: describeForgejoError(error) }),
+                : new ForgejoMovePartlyApplied({ reason: describeStepError(error) }),
             ),
           )
     }
@@ -456,16 +487,23 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       }
     }
 
-    // Forgejo writes an issue by its repository's name, so its repository is read once more right
-    // before the first write: another repository may have taken the name during the reads above.
-    // Only the moment between this read and the write stays open, since Forgejo writes by no id.
-    const writesForgejo = layout.columnOf(issue) !== target.key
-    if (writesForgejo && (yield* forgejo.repo(token, repoRef)).id !== request.repoId) {
-      return yield* new IssueReplaced({ issue: movedKey })
-    }
-    const moved = writesForgejo
-      ? yield* applyWrites(issue, columnWrites(token, layout, orgLabels, repoRef, issue, target))
-      : issue
+    // Each Forgejo write reads the repository first: another repository may have taken the name
+    // during the reads above, or between two writes.
+    const moved =
+      layout.columnOf(issue) === target.key
+        ? issue
+        : yield* applyWrites(
+            issue,
+            columnWrites(
+              token,
+              layout,
+              orgLabels,
+              repoRef,
+              { repoId: request.repoId, key: movedKey },
+              issue,
+              target,
+            ),
+          )
     // Forgejo can leave a label in place without an error; a card answered in a column the
     // issue is not in would show there until the next board read.
     if (layout.columnOf(moved) !== target.key) {

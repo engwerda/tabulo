@@ -2599,6 +2599,91 @@ describe("a write to an issue whose repository's name another repository took si
     expect(await planRows()).toEqual(before)
   })
 
+  it("stops a move between its Forgejo writes when the names swap after the first", async () => {
+    let swap: (() => void) | undefined
+    let issueReads = 0
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", {
+            issues: [boardIssue("web", 9, { state: "closed", labels: [review] })],
+          }),
+          boardRepo("next", {
+            issues: [boardIssue("next", 9, { title: "Replacement", state: "closed" })],
+          }),
+        ]),
+      ],
+      // A move of a closed card to Todo removes its status label, reads the issue back, then
+      // reopens it. The swap comes before the read back.
+      intercept: (method, path) => {
+        if (swap !== undefined && method === "GET" && path === "/api/v1/repos/acme/web/issues/9") {
+          issueReads += 1
+          if (issueReads === 2) {
+            swap()
+            swap = undefined
+          }
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    swap = () => {
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+    }
+
+    const response = await move({ repo: "web", repoId: id, number: 9, toColumn: "todo" })
+
+    expect(swap).toBeUndefined()
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({ code: "move_partly_applied" })
+    expect(writes(forgejo).map(({ method, path }) => `${method} ${path}`)).toEqual([
+      `DELETE /api/v1/repos/acme/web/issues/9/labels/${encodeURIComponent(review.name)}`,
+    ])
+    expect(forgejo.issue("acme", "web", 9)?.state).toBe("closed")
+    expect(forgejo.issue("acme", "legacy", 9)).toMatchObject({ state: "closed", labels: [] })
+  })
+
+  it("refuses a card edit when the names swap while the server reads what it needs", async () => {
+    let swap: (() => void) | undefined
+    const own = repoLabel("web", 40, "Needs design", "aa00ff", false)
+    const { forgejo, post, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { labels: [own], issues: [boardIssue("web", 9)] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+        ]),
+      ],
+      // A label of the repository's own is read after the issue, before the write.
+      intercept: (method, path) => {
+        if (swap !== undefined && method === "GET" && path === "/api/v1/repos/acme/web/labels") {
+          swap()
+          swap = undefined
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    swap = () => {
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+    }
+
+    const response = await post("/api/board/labels", {
+      org: "acme",
+      repo: "web",
+      repoId: id,
+      number: 9,
+      labelId: own.id,
+      present: true,
+    })
+
+    expect(swap).toBeUndefined()
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(writes(forgejo)).toEqual([])
+  })
+
   it.each([
     [
       "/api/board/move",
@@ -2694,6 +2779,8 @@ describe("a write to an issue whose repository's name another repository took si
         "GET /api/v1/repos/acme/web",
         "GET /api/v1/repos/acme/web/issues/9",
         "GET /api/v1/orgs/acme/labels",
+        // The read of the repository right before the write.
+        "GET /api/v1/repos/acme/web",
         "PATCH /api/v1/repos/acme/web/issues/9",
       ],
     ],
@@ -2705,6 +2792,8 @@ describe("a write to an issue whose repository's name another repository took si
         "GET /api/v1/repos/acme/web",
         "GET /api/v1/repos/acme/web/issues/9",
         "GET /api/v1/orgs/acme/labels",
+        // The read of the repository right before the write.
+        "GET /api/v1/repos/acme/web",
         "POST /api/v1/repos/acme/web/issues/9/labels",
       ],
     ],
@@ -2716,6 +2805,8 @@ describe("a write to an issue whose repository's name another repository took si
         "GET /api/v1/repos/acme/web",
         "GET /api/v1/repos/acme/web/issues/9",
         "GET /api/v1/orgs/acme/labels",
+        // The read of the repository right before the write.
+        "GET /api/v1/repos/acme/web",
         "PATCH /api/v1/repos/acme/web/issues/9",
       ],
     ],

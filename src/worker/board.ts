@@ -786,7 +786,13 @@ const editCard = <E>(
     )
     const layout = boardLayout(settings.statusScope, orgLabels, UNORDERED)
     const edit = yield* plan({ repoRef, issue, layout, orgLabels })
-    const updated = edit.isApplied(issue) ? issue : yield* edit.write(issue)
+    // Forgejo writes an issue by its repository's name, and another repository may have taken the
+    // name during the reads above, so the write reads the repository once more right before.
+    const write = ForgejoClient.use((forgejo) => forgejo.repo(token, repoRef)).pipe(
+      Effect.flatMap((now) => refuseReplaced(now.id, request)),
+      Effect.andThen(edit.write(issue)),
+    )
+    const updated = edit.isApplied(issue) ? issue : yield* write
     if (!edit.isApplied(updated)) return yield* new ForgejoForbidden()
 
     const plans = yield* PlanStore.use((store) => store.plansOf(org, [planIssueOf(updated)]))
