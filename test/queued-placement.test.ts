@@ -3004,7 +3004,6 @@ describe("two reads of one view on their way together", () => {
     expect(client.reading()).toEqual([plan])
 
     await client.land(plan)
-    await new Promise((resolve) => setTimeout(resolve, 0))
 
     expect(client.reading()).toEqual([])
     expect(titleOf(client, 1)).toBe(title)
