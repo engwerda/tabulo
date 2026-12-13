@@ -2924,6 +2924,37 @@ describe("a write to an issue whose repository's name another repository took si
     expect(await planRows()).toEqual([])
   })
 
+  it("stops a move whose repository is renamed between the read right before its write and the write, and plans nothing", async () => {
+    let rename: (() => void) | undefined
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [acme([boardRepo("web", { issues: [boardIssue("web", 9)] })])],
+      // Forgejo redirects the old name, so the label lands on the issue under the new name.
+      intercept: (method, path) => {
+        if (
+          rename !== undefined &&
+          method === "POST" &&
+          path === "/api/v1/repos/acme/web/issues/9/labels"
+        ) {
+          rename()
+          rename = undefined
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    rename = () => forgejo.renameRepo("acme", "web", "site")
+
+    const response = await move({ repo: "web", repoId: id, number: 9, toColumn: "Status/Review" })
+
+    expect(rename).toBeUndefined()
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({ code: "move_partly_applied" })
+    expect(forgejo.issue("acme", "site", 9)?.labels.map((label) => label.name)).toEqual([
+      review.name,
+    ])
+    expect(await planRows()).toEqual([])
+  })
+
   it("refuses a move within its column when its repository is renamed while the server reads the column", async () => {
     let rename: (() => void) | undefined
     let webReads = 0

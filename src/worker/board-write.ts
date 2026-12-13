@@ -289,10 +289,16 @@ const columnWrites = (
   target: BoardColumn,
 ): ReadonlyArray<IssueWrite> => {
   const guard = stillNamed(token, repo, moved)
-  const ofMoved = (answer: ForgejoRepoIssue) =>
-    answer.repository.id === moved.repoId
-      ? Effect.succeed(answer)
-      : Effect.fail(new IssueReplaced({ issue: moved.key }))
+  // An answer of another repository's issue, or of the repository under another name since a
+  // rename or transfer after the read before the write.
+  const ofMoved = (
+    answer: ForgejoRepoIssue,
+  ): Effect.Effect<ForgejoRepoIssue, IssueReplaced | OffBoard> =>
+    answer.repository.id !== moved.repoId
+      ? Effect.fail(new IssueReplaced({ issue: moved.key }))
+      : answersAs(answer.repository.full_name, repo)
+        ? Effect.succeed(answer)
+        : Effect.fail(new OffBoard({ repo: repo.name }))
   const setState =
     (state: "open" | "closed"): IssueWrite =>
     (current) =>
