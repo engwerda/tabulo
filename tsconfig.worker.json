@@ -37,6 +37,7 @@
     "src/client/issue/repo-ids.ts",
     "src/client/palette/fuzzy.ts",
     "src/client/palette/item.ts",
+    "src/client/palette/issues.ts",
     "src/client/palette/rank.ts",
     "src/client/palette/repositories.ts",
     "src/client/palette/shortcuts.ts",

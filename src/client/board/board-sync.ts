@@ -411,12 +411,13 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
 }
 
 /**
- * By query client and organization, which repository has each name and which name each repository
- * has, by the newest claims the server answered this session (`keepNameOwners`). Each
- * organization's claims are replaced, never changed, so a view can tell whether they are the ones it
- * projected from.
+ * By query client and organization (`orgKey`), which repository has each name and which name each
+ * repository has, by the newest claims the server answered this session (`keepNameOwners`). Each
+ * organization's claims, and the map of them, are replaced, never changed, so a view can tell
+ * whether they are the ones it projected from, and a page that names repositories of any
+ * organization whether any changed (`sessionNameOwners`).
  */
-const nameOwners = new WeakMap<QueryClient, Map<string, NameOwners>>()
+const nameOwners = new WeakMap<QueryClient, ReadonlyMap<string, NameOwners>>()
 
 /**
  * Keeps each of `named`, said `at`, newer than the claim kept of its name or of its repository
@@ -433,7 +434,7 @@ const learnNames = (
   const name = orgKey(org)
   const kept = orgs.get(name) ?? NO_NAME_CLAIMS
   const learnt = withNameClaims(kept, named, at)
-  if (learnt !== kept) orgs.set(name, learnt)
+  if (learnt !== kept) nameOwners.set(queryClient, new Map(orgs).set(name, learnt))
 }
 
 /**
@@ -462,7 +463,18 @@ const learnAnsweredNames = (
  * claims this session (`keepNameOwners`).
  */
 const knownOwners = (queryClient: QueryClient, org: string): NameOwners =>
-  nameOwners.get(queryClient)?.get(orgKey(org)) ?? NO_NAME_CLAIMS
+  sessionNameOwners(queryClient).get(orgKey(org)) ?? NO_NAME_CLAIMS
+
+const NO_ORGANIZATIONS: ReadonlyMap<string, NameOwners> = new Map()
+
+/**
+ * Which repository has each name of every organization, and which name each repository has, by the
+ * newest claims this session (`keepNameOwners`), by organization (`orgKey`): a new map whenever an
+ * organization's claims change, so a page that names repositories of several organizations, as the
+ * palette does, follows them.
+ */
+export const sessionNameOwners = (queryClient: QueryClient) =>
+  nameOwners.get(queryClient) ?? NO_ORGANIZATIONS
 
 /**
  * Keeps, for the session, which repository has each name of every organization and which name each

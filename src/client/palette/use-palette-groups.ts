@@ -1,22 +1,21 @@
 import { useQuery } from "@tanstack/react-query"
 import { useEffect, useMemo, useState } from "react"
 import { useRoute, useSearchParams } from "wouter"
-import type { BoardCard, DashboardItem } from "../../shared/api.ts"
+import type { BoardCard } from "../../shared/api.ts"
 import {
-  fetchBoard,
   fetchBoards,
   fetchDashboard,
   fetchInstance,
   fetchOrgRepos,
   fetchOrgs,
   fetchSearch,
-  isNotFound,
 } from "../api.ts"
-import { boardListQueryKey, boardQueryKey, withCardParams } from "../board/board-view.ts"
+import { boardListQueryKey, isAnswered, withCardParams } from "../board/board-view.ts"
 import { useLastBoard } from "../board/use-last-board.ts"
+import { useNameClaims, useOrgViews } from "../board/use-org-views.ts"
 import { DASHBOARD } from "../Dashboard.tsx"
 import { boardCardHref } from "../epics/epics-view.ts"
-import { forgejoPage, takenAmong } from "../issue/preview.ts"
+import { forgejoPage } from "../issue/preview.ts"
 import { useForgejoLinks } from "../issue/use-forgejo-links.ts"
 import { ORGS } from "../scope/OrgPicker.tsx"
 import { rememberedScope, useLastScope } from "../scope/remembered.ts"
@@ -36,6 +35,14 @@ import {
   type ThemePreference,
   useThemePreference,
 } from "../theme.ts"
+import {
+  cardItems,
+  cardRepo,
+  type IssueBoardHref,
+  issueItem,
+  issueKey,
+  paletteTaken,
+} from "./issues.ts"
 import type { GlyphName, PaletteItem } from "./item.ts"
 import { isMac } from "./keys.tsx"
 import { pageSlot } from "./page-slot.ts"
@@ -79,69 +86,6 @@ const VIEW_SHORTCUTS: Record<OrgViewId, ShortcutId> = {
 }
 
 const openExternal = (url: string) => window.open(url, "_blank", "noopener,noreferrer")
-
-type IssueBoardHref = (item: DashboardItem) => string | null
-
-/**
- * What makes a row the same issue whichever group lists it, and names its command: its repository's
- * Forgejo id and number, never its name, which another repository's issue may take.
- */
-const issueKey = ({ repoId, number }: { readonly repoId: number; readonly number: number }) =>
-  `${repoId}#${number}`
-
-/** A card's repository as `owner/name`, lowercased, from its key. */
-const cardRepo = (card: BoardCard) => card.key.slice(0, card.key.lastIndexOf("#"))
-
-/**
- * An issue's identity (`issueKey`), and the references a query may name it by exactly: `#66`,
- * `66`, `web#66`, `acme/web#66`.
- */
-const issueNames = (fullName: string, repoId: number, number: number) => {
-  const reference = `${fullName}#${number}`
-  return {
-    identity: issueKey({ repoId, number }),
-    aliases: [
-      `#${number}`,
-      `${number}`,
-      `${fullName.slice(fullName.indexOf("/") + 1)}#${number}`,
-      reference,
-    ],
-  }
-}
-
-/**
- * An issue of the work or search groups. `url` is its Forgejo address (`forgejoUrl`); without one
- * it offers no way to open Forgejo, and one that opens nothing else is not listed (null).
- */
-const issueItem = (
-  item: DashboardItem,
-  id: string,
-  issueBoardHref: IssueBoardHref,
-  url: string | null,
-  extra: { readonly keywords?: string; readonly hint?: string; readonly remember: boolean },
-): PaletteItem | null => {
-  const base = {
-    id,
-    title: item.title,
-    subtitle: `${item.repo}#${item.number}`,
-    ...issueNames(item.repo, item.repoId, item.number),
-    icon: item.kind,
-    kind: { type: item.kind, state: item.state },
-    ...extra,
-  }
-  const href = issueBoardHref(item)
-  if (href === null) {
-    return url === null ? null : { ...base, external: true, run: () => openExternal(url) }
-  }
-  return {
-    ...base,
-    enterLabel: "Open on the board",
-    ...(url === null
-      ? {}
-      : { alternate: { label: "Open in Forgejo", run: () => openExternal(url) } }),
-    run: ({ navigate }) => navigate(href),
-  }
-}
 
 const WORK_SECTIONS = [
   { key: "reviewRequests", label: "Review requested" },
@@ -194,13 +138,10 @@ export const usePaletteGroups = (query: string, active: boolean) => {
   const shownView: BoardView = onPlan ? "plan" : "board"
   const shownBoard = onPlan ? boardIdFromPath(planRoute.board) : boardId
   const [params] = useSearchParams()
-  // The board's own query; the palette only reads what the board has loaded.
-  const board = useQuery({
-    queryKey: boardQueryKey(viewOrg ?? "", boardId ?? ""),
-    queryFn: () => fetchBoard(viewOrg ?? "", boardId),
-    enabled: false,
-  })
-  const boardData = boardId === undefined || isNotFound(board.error) ? undefined : board.data
+  // The board on screen as the board shows it, from what the board has loaded and the writes on
+  // their way (`project`): the palette lists the same issues under the same names.
+  const { views } = useOrgViews(boardId === undefined ? "" : (viewOrg ?? ""))
+  const boardData = boardId === undefined ? undefined : views.boards.get(boardId)
   const pageSearch = params.toString()
   // A card of the board on screen opens in its side panel and keeps the board's filters.
   const cardHref = useMemo(() => {
@@ -220,7 +161,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
       return (item) => boardCardHref(viewOrg, lastBoard, item)
     }
     // The board on screen also knows which issues are its cards, each by its repository's id.
-    const cards = new Map(boardData.cards.map((card) => [issueKey(card), card]))
+    const cards = new Map(boardData.cards.filter(isAnswered).map((card) => [issueKey(card), card]))
     return (item) => {
       const card = cards.get(issueKey(item))
       return card === undefined ? null : cardHref(card)
@@ -247,21 +188,28 @@ export const usePaletteGroups = (query: string, active: boolean) => {
 
   const pageGroups = pageCommands.useValue()
 
-  // The repositories and issues the palette lists tell it when another repository took a name one
-  // of them has, and a panel's answer that it did reaches an open palette.
+  // The repositories and issues the palette lists, and the newest claims of which repository has
+  // each name, tell it when another repository took a name one of them has, and a panel's answer
+  // that it did reaches an open palette.
   const repoList = repos.data
+  const claims = useNameClaims()
   const listedTaken = useMemo(
     () =>
-      takenAmong([
-        ...(repoList ?? []).map((repo) => ({ repo: repo.fullName, repoId: repo.repoId })),
-        ...(boardData?.cards ?? []).map((card) => ({ repo: cardRepo(card), repoId: card.repoId })),
-        ...WORK_SECTIONS.flatMap(({ key }) => {
-          const section = dashboardData?.[key]
-          return section?._tag === "Loaded" ? section.items : []
-        }),
-        ...(searchItems ?? []),
-      ]),
-    [repoList, boardData, dashboardData, searchItems],
+      paletteTaken(
+        [
+          ...(repoList ?? []).map((repo) => ({ repo: repo.fullName, repoId: repo.repoId })),
+          ...(boardData?.cards ?? [])
+            .filter(isAnswered)
+            .map((card) => ({ repo: cardRepo(card), repoId: card.repoId })),
+          ...WORK_SECTIONS.flatMap(({ key }) => {
+            const section = dashboardData?.[key]
+            return section?._tag === "Loaded" ? section.items : []
+          }),
+          ...(searchItems ?? []),
+        ],
+        claims,
+      ),
+    [repoList, boardData, dashboardData, searchItems, claims],
   )
   const forgejoLink = useForgejoLinks(listedTaken)
 
@@ -350,26 +298,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
     const cards: ReadonlyArray<PaletteItem> =
       boardData === undefined || cardHref === undefined
         ? []
-        : boardData.cards.map((card) => {
-            const column = boardData.columns.find(({ key }) => key === card.column)
-            const href = cardHref(card)
-            const url = forgejoLink(forgejoPage(cardRepo(card), card))
-            return {
-              id: `card:${issueKey(card)}`,
-              title: card.title,
-              subtitle: `${card.repo}#${card.number}`,
-              ...issueNames(cardRepo(card), card.repoId, card.number),
-              icon: "issue",
-              kind: { type: "issue", state: card.state },
-              ...(column === undefined ? {} : { hint: column.title }),
-              enterLabel: "Open on the board",
-              ...(url === null
-                ? {}
-                : { alternate: { label: "Open in Forgejo", run: () => openExternal(url) } }),
-              remember: true,
-              run: ({ navigate }) => navigate(href),
-            }
-          })
+        : cardItems(boardData, cardHref, forgejoLink, openExternal)
 
     const work: Array<PaletteItem> = []
     const seen = new Set<string>()
@@ -384,6 +313,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
           `work:${issueKey(item)}`,
           issueBoardHref,
           forgejoLink(forgejoPage(item.repo, item)),
+          openExternal,
           { keywords: label, hint: label, remember: true },
         )
         if (listed !== null) work.push(listed)
@@ -445,6 +375,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
           `issue:${issueKey(item)}`,
           issueBoardHref,
           forgejoLink(forgejoPage(item.repo, item)),
+          openExternal,
           { remember: false },
         ) ?? [],
     )

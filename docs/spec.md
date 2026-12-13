@@ -91,7 +91,9 @@ browser; a tab whose session changes to another user reloads.
   another repository: a board or plan read that read the name, whatever issues or columns it
   shows (`readRepos`), as of when the read was sent, or the answer to a write that names an issue
   under the name, as of when that answer came, also once no read the page keeps reads the name.
-  The board and the Plan page follow it; while the dashboard's sections or the Epics page's issues
+  The board, the Plan page, and the command palette follow it, the palette by the newest word of
+  the name's own organization, whatever its repository listing says, also when that listing is
+  stale or failed; while the dashboard's sections or the Epics page's issues
   list another repository's issue, of any number, under the name; or while the command palette's
   cards, work, and search results do, or the organization's repository listing names another
   repository by it (`repoId`). It then
@@ -1799,6 +1801,11 @@ for `state=open` and then, for what is left of the limit, `state=closed`, so ope
 Each state is read page by page until the limit is met or the matches run out, because Forgejo's
 page size can be below the limit. The menu does not search before two characters, and waits 200 ms
 after the last key.
+
+On a board, the menu also lists the board's cards as the board shows them, from the same reads and
+writes on their way (**Writes on their way**, **Newest reads**): no issue under a name its
+repository no longer has, as once an edit's answer names its repository under another
+organization, and no other repository's issue that a newer read or answer took the name for.
 
 ### Keyboard shortcuts
 

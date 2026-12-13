@@ -239,7 +239,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     Retry into or out of a sprint it then listed that the cached plans no longer list or a deletion
     or close on its way removes, and says which (`retryWithheld` of `sprintNow`, `SprintNow`).
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
-  way, which every board and the Plan page show (`useOrgViews`). The spec says what it shows (Newest
+  way, which every board, the Plan page, and the palette's cards of the board on screen show
+  (`useOrgViews`; `cardItems` in `src/client/palette/issues.ts`), so no reader of the board and plan
+  caches lists an issue the views do not. The spec says what it shows (Newest
   reads, Newest settings, Writes on their way, Plan); nothing a write sends comes
   from it but where the page showed the issue (`seenFrom`, `from`).
   - Settings: `newestSettings`, `projectSave`, `unloadedColumns`, `withUnlistedOff`.
@@ -306,7 +308,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   plan now has it, and one under no key moves with a sprint's deletion or close on its way. The
   projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it
-  goes on keep their dates, and the palette reads a board's cache without the projection. No store lowers a
+  goes on keep their dates. No store lowers a
   plan's revision (`laterPlan`), puts a plan or comment on another issue's card (`sameIssue`), or
   touches a board or plan that answered 404. Moves, new issues, placements, and estimates restart the reads in
   flight. A read is dated by when it was sent and when its answer came (`ReadTimes`, `sentRead` in
@@ -348,7 +350,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   finds each issue it answers by its identity, never by its key. A claim stands until a newer one:
   a read that replaces the one that claimed it, or no longer reads the name, or was sent before it
   and lands late, gives no name back, to a repository or a repository's older name.
-  `orgReads` answers it (`owners`), and `project` passes it on (`OrgViews.owners`). A panel's
+  `orgReads` answers it (`owners`), and `project` passes it on (`OrgViews.owners`);
+  `sessionNameOwners` answers every organization's, a new map whenever one changes, which the
+  palette follows (`useNameClaims` in `use-org-views.ts`). A panel's
   `issue_replaced` stays with `keepReplacedReads`: it serves every page's Forgejo links, by full
   name and id of any owner, and says only which repository does not have a name.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `epicWrites`, `settingsWrites`,
@@ -483,8 +487,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, by the
   item's `fullName`, no `taken`), repository health rows (`repoPage`, by `RepoInsight.fullName`,
   no number) and milestones (`milestonePage`, by `MilestoneInsight.fullName`, no number), and the
-  palette (`takenAmong` its repositories, by `OrgRepo.repoId`,
-  cards, work, and search results), its repository commands included (`repositoryLinks` in
+  palette (`paletteTaken` in `src/client/palette/issues.ts`: `takenAmong` its repositories, by
+  `OrgRepo.repoId`, cards, work, and search results, or `ownerIds` of the name's own organization's
+  claims, `sessionNameOwners`, whatever a stale or failed listing says), its repository commands
+  included (`repositoryLinks` in
   `src/client/palette/repositories.ts`, a repository's address with no number). A memoized row takes
   the address as a `string | null` prop, never the function. The board and the Plan page take a
   name as taken when the projection's owner of it is another repository (`ownerIds` of
