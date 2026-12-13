@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { type KeyboardEvent, useId, useRef, useState } from "react"
 import { Link } from "wouter"
 import { MAX_POINTS, type PlanItem, type Sprint } from "../../shared/api.ts"
@@ -406,6 +406,11 @@ const EpicValue = ({ epic }: { epic: ChosenEpic | null }) =>
     </span>
   )
 
+const openEpicsQuery = (org: string) => ({
+  queryKey: openEpicsQueryKey(org),
+  queryFn: () => fetchOpenEpics(org),
+})
+
 /**
  * The epic the issue is in, as a picker that reads as its value: none, or one of the
  * organization's open epics (`GET /api/epics/open`), read when it opens, which the search narrows
@@ -430,20 +435,10 @@ const EpicPicker = ({
   /** Puts `picked`, the issue the picker was opened on, in `epic`, or in none for null. */
   onEpic: (picked: PlanItem, epic: ChosenEpic | null) => void
 }) => {
+  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
   const openedOn = useOpenedOn(issue, open)
-  const epics = useQuery({
-    queryKey: openEpicsQueryKey(org),
-    queryFn: () => fetchOpenEpics(org),
-    enabled: open,
-  })
-  const text = search.trim().toLowerCase()
-  const listed = epics.data?.epics ?? []
-  const shown = listed.filter((each) => each.title.toLowerCase().includes(text))
-  // A closed epic takes no issue, so the issue's own, once closed, shows only as its value.
-  const closed =
-    epic !== null && epics.data !== undefined && !listed.some(({ id }) => id === epic.id)
   const choose = (choice: ChosenEpic | null, close: () => void) => {
     close()
     if ((choice?.id ?? null) !== (epic?.id ?? null)) onEpic(openedOn.current, choice)
@@ -453,6 +448,9 @@ const EpicPicker = ({
       <Popover
         open={open}
         onOpenChange={(next) => {
+          // The read enters the cache on the click: entering it while a board renders would change
+          // the cache that the board's views follow in the middle of its render.
+          if (next) void queryClient.prefetchQuery(openEpicsQuery(org))
           setOpen(next)
           if (!next) setSearch("")
         }}
@@ -468,93 +466,17 @@ const EpicPicker = ({
           </>
         }
       >
-        {(close) =>
-          epics.isError && epics.data === undefined ? (
-            <ErrorNotice
-              bare
-              title="Could not load the epics"
-              onRetry={() => void epics.refetch()}
-              retrying={epics.isFetching}
-              className="p-1.5 [&>button]:ml-11"
-            >
-              {epics.error.message}
-            </ErrorNotice>
-          ) : (
-            <>
-              <SearchField
-                label="Search epics"
-                value={search}
-                onChange={setSearch}
-                inMenu
-                className="mb-1"
-              />
-              <div role="menu" aria-label="Epic" className="scroll-thin max-h-72 overflow-y-auto">
-                {text === "" && (
-                  <MenuOption
-                    selected={!fresh && epic === null}
-                    onSelect={() => (fresh ? close() : choose(null, close))}
-                  >
-                    <span className={muted}>None</span>
-                  </MenuOption>
-                )}
-                {epics.isPending && (
-                  <div role="status" className="space-y-1 p-1">
-                    <span className="sr-only">Loading epics</span>
-                    {["w-3/5", "w-4/5", "w-2/5"].map((width) => (
-                      <div key={width} className="flex h-8 items-center px-1 pointer-coarse:h-11">
-                        <span
-                          className={`h-3 animate-shimmer rounded bg-zinc-200 dark:bg-zinc-800 ${width}`}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {closed && text === "" && (
-                  <MenuOption selected disabled onSelect={close}>
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate">{epic.title}</span>
-                      <span className={`text-xs ${muted}`}>Closed, so it takes no other issue</span>
-                    </span>
-                  </MenuOption>
-                )}
-                {shown.map((choice) => (
-                  <MenuOption
-                    key={choice.id}
-                    selected={choice.id === epic?.id}
-                    onSelect={() => choose(choice, close)}
-                  >
-                    <span title={choice.title} className="min-w-0 flex-1 truncate">
-                      {choice.title}
-                    </span>
-                  </MenuOption>
-                ))}
-              </div>
-              {epics.data !== undefined && listed.length === 0 ? (
-                <p className={`px-2 py-1.5 text-xs ${muted}`}>
-                  {org} has no open epics.{" "}
-                  <Link
-                    href={orgViewHref("epics", { org })}
-                    className="rounded-sm font-medium text-indigo-700 hover:underline dark:text-indigo-300"
-                  >
-                    Add one on the Epics page
-                  </Link>
-                  .
-                </p>
-              ) : (
-                epics.data !== undefined &&
-                shown.length === 0 && (
-                  <p className={`px-2 py-1.5 text-sm ${muted}`}>No open epic matches.</p>
-                )
-              )}
-              {fresh && (
-                <p className="mt-1.5 flex items-start gap-2 rounded-lg bg-indigo-50/70 px-2 py-1.5 text-xs text-indigo-900 dark:bg-indigo-500/10 dark:text-indigo-200">
-                  <BacklogAddIcon className="mt-px size-3.5 shrink-0" />
-                  An epic adds it to the bottom of the backlog.
-                </p>
-              )}
-            </>
-          )
-        }
+        {(close) => (
+          <EpicChoices
+            org={org}
+            epic={epic}
+            fresh={fresh}
+            search={search}
+            onSearch={setSearch}
+            onChoose={(choice) => choose(choice, close)}
+            close={close}
+          />
+        )}
       </Popover>
       {choosing && (
         <span aria-hidden="true" className={`flex items-center gap-1 text-2xs ${muted}`}>
@@ -566,6 +488,121 @@ const EpicPicker = ({
         {choosing ? "Saving the epic" : ""}
       </span>
     </span>
+  )
+}
+
+/** The open epics an epic picker offers, read while it is open, with None and the search. */
+const EpicChoices = ({
+  org,
+  epic,
+  fresh,
+  search,
+  onSearch,
+  onChoose,
+  close,
+}: {
+  org: string
+  epic: ChosenEpic | null
+  fresh: boolean
+  search: string
+  onSearch: (search: string) => void
+  onChoose: (choice: ChosenEpic | null) => void
+  close: () => void
+}) => {
+  const epics = useQuery(openEpicsQuery(org))
+  const text = search.trim().toLowerCase()
+  const listed = epics.data?.epics ?? []
+  const shown = listed.filter((each) => each.title.toLowerCase().includes(text))
+  // A closed epic takes no issue, so the issue's own, once closed, shows only as its value.
+  const closed =
+    epic !== null && epics.data !== undefined && !listed.some(({ id }) => id === epic.id)
+  if (epics.isError && epics.data === undefined) {
+    return (
+      <ErrorNotice
+        bare
+        title="Could not load the epics"
+        onRetry={() => void epics.refetch()}
+        retrying={epics.isFetching}
+        className="p-1.5 [&>button]:ml-11"
+      >
+        {epics.error.message}
+      </ErrorNotice>
+    )
+  }
+  return (
+    <>
+      <SearchField
+        label="Search epics"
+        value={search}
+        onChange={onSearch}
+        inMenu
+        className="mb-1"
+      />
+      <div role="menu" aria-label="Epic" className="scroll-thin max-h-72 overflow-y-auto">
+        {text === "" && (
+          <MenuOption
+            selected={!fresh && epic === null}
+            onSelect={() => (fresh ? close() : onChoose(null))}
+          >
+            <span className={muted}>None</span>
+          </MenuOption>
+        )}
+        {epics.isPending && (
+          <div role="status" className="space-y-1 p-1">
+            <span className="sr-only">Loading epics</span>
+            {["w-3/5", "w-4/5", "w-2/5"].map((width) => (
+              <div key={width} className="flex h-8 items-center px-1 pointer-coarse:h-11">
+                <span
+                  className={`h-3 animate-shimmer rounded bg-zinc-200 dark:bg-zinc-800 ${width}`}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+        {closed && text === "" && (
+          <MenuOption selected disabled onSelect={close}>
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate">{epic.title}</span>
+              <span className={`text-xs ${muted}`}>Closed, so it takes no other issue</span>
+            </span>
+          </MenuOption>
+        )}
+        {shown.map((choice) => (
+          <MenuOption
+            key={choice.id}
+            selected={choice.id === epic?.id}
+            onSelect={() => onChoose(choice)}
+          >
+            <span title={choice.title} className="min-w-0 flex-1 truncate">
+              {choice.title}
+            </span>
+          </MenuOption>
+        ))}
+      </div>
+      {epics.data !== undefined && listed.length === 0 ? (
+        <p className={`px-2 py-1.5 text-xs ${muted}`}>
+          {org} has no open epics.{" "}
+          <Link
+            href={orgViewHref("epics", { org })}
+            className="rounded-sm font-medium text-indigo-700 hover:underline dark:text-indigo-300"
+          >
+            Add one on the Epics page
+          </Link>
+          .
+        </p>
+      ) : (
+        epics.data !== undefined &&
+        shown.length === 0 && (
+          <p className={`px-2 py-1.5 text-sm ${muted}`}>No open epic matches.</p>
+        )
+      )}
+      {fresh && (
+        <p className="mt-1.5 flex items-start gap-2 rounded-lg bg-indigo-50/70 px-2 py-1.5 text-xs text-indigo-900 dark:bg-indigo-500/10 dark:text-indigo-200">
+          <BacklogAddIcon className="mt-px size-3.5 shrink-0" />
+          An epic adds it to the bottom of the backlog.
+        </p>
+      )}
+    </>
   )
 }
 
