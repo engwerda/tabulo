@@ -115,40 +115,81 @@ const pathSegments = (url: URL) =>
     .map((segment) => decodeURIComponent(segment).toLowerCase())
 
 /**
- * By query client, the `Replaced` answer of each panel read (`issueQueryKey`, by its hash) whose
- * last answer it was (`keepReplacedReads`). Replaced, never changed, so a page can tell it changed.
+ * What the session keeps of the panel reads' `Replaced` answers (`keepReplacedReads`). Replaced,
+ * never changed, so a page can tell it changed.
  */
-const replacedReads = new WeakMap<QueryClient, ReadonlyMap<string, Replaced>>()
+type KeptReplaced = {
+  /** The `Replaced` answer of each panel read (`issueQueryKey`, by its hash) whose last answer it was. */
+  readonly reads: ReadonlyMap<string, Replaced>
+  /**
+   * Each repository, by its id and the name a panel read named it by (`takenNameKey`), whose name
+   * that read answered that another repository took: whatever the issue's number, the server
+   * answers `Replaced` once the repository read by that name is another one.
+   */
+  readonly names: ReadonlySet<string>
+}
 
-const NOTHING_REPLACED: ReadonlyMap<string, Replaced> = new Map()
+/** By query client, what the session keeps of the panel reads' `Replaced` answers. */
+const replacedReads = new WeakMap<QueryClient, KeptReplaced>()
+
+const NOTHING_REPLACED: KeptReplaced = { reads: new Map(), names: new Set() }
+
+/** A repository by its `owner/name`, whatever the case, and its id, as `KeptReplaced.names` keeps it. */
+const takenNameKey = (fullName: string, repoId: number) => `${repoId}:${fullName.toLowerCase()}`
 
 /**
  * Keeps for the session each panel read's `Replaced` answer, also once the cache lets the read go,
- * until a read of it answers the issue; a refusal or a failure leaves it.
+ * until a read of it answers the issue; a refusal or a failure leaves it. Keeps too the name and
+ * id of the repository each such read named, until a panel read of any issue under that name and
+ * id answers it, which says the name is the repository's again; a comment stored on a read is no
+ * read.
  */
 export const keepReplacedReads = (queryClient: QueryClient) => {
   replacedReads.set(queryClient, NOTHING_REPLACED)
   return queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return
-    const [what] = event.query.queryKey
+    const [what, repoId, owner, repo] = event.query.queryKey
     if (what !== "issue-detail" && what !== "issue-pulls") return
     const kept = replacedReadsOf(queryClient)
     const { queryHash } = event.query
     const answer = event.query.state.data
-    if (isReplaced(answer) ? kept.get(queryHash) === answer : !kept.has(queryHash)) return
-    const next = new Map(kept)
-    if (isReplaced(answer)) next.set(queryHash, answer)
-    else next.delete(queryHash)
-    replacedReads.set(queryClient, next)
+    const replaced = isReplaced(answer)
+    let { reads, names } = kept
+    if (replaced ? reads.get(queryHash) !== answer : reads.has(queryHash)) {
+      const next = new Map(reads)
+      if (replaced) next.set(queryHash, answer)
+      else next.delete(queryHash)
+      reads = next
+    }
+    if (typeof repoId === "number" && typeof owner === "string" && typeof repo === "string") {
+      const name = takenNameKey(`${owner}/${repo}`, repoId)
+      const answered = !replaced && event.action.manual !== true
+      if (replaced ? !names.has(name) : answered && names.has(name)) {
+        const next = new Set(names)
+        if (replaced) next.add(name)
+        else next.delete(name)
+        names = next
+      }
+    }
+    if (reads !== kept.reads || names !== kept.names)
+      replacedReads.set(queryClient, { reads, names })
   })
 }
 
-/** The panel reads' `Replaced` answers kept now (`keepReplacedReads`), which a page subscribes to. */
+/** What the session keeps of the panel reads' `Replaced` answers now, which a page subscribes to. */
 export const replacedReadsOf = (queryClient: QueryClient) =>
   replacedReads.get(queryClient) ?? NOTHING_REPLACED
 
+/**
+ * Whether a panel's read under the name `fullName` answered that another repository than `repoId`
+ * took it, and no read under that name and id answered an issue since (`keepReplacedReads`): a
+ * Forgejo address by that name, of any issue or page of the repository, opens the other one's.
+ */
+export const nameReplaced = (queryClient: QueryClient, fullName: string, repoId: number) =>
+  replacedReadsOf(queryClient).names.has(takenNameKey(fullName, repoId))
+
 const replacedAnswer = (queryClient: QueryClient, what: IssueRead, issue: QueriedIssue) =>
-  replacedReadsOf(queryClient).get(hashKey(issueQueryKey(what, issue)))
+  replacedReadsOf(queryClient).reads.get(hashKey(issueQueryKey(what, issue)))
 
 /**
  * The options of a panel's `what` read of `issue` (`issueQueryKey`, `panelRead`). One the cache

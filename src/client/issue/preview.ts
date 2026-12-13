@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
-import { type PanelIssue, readAsReplaced } from "./panel-issue.ts"
+import { nameReplaced, type PanelIssue, readAsReplaced } from "./panel-issue.ts"
 import { repoIdsByName } from "./repo-ids.ts"
 
 /** The address parameter that names the previewed issue as `owner/repo#12`, percent-encoded. */
@@ -175,9 +175,10 @@ const NOTHING_TAKEN: NameTaken = () => false
 /**
  * The address of the Forgejo page `page`, or null once the page knows that another repository took
  * the name it names the repository by, so it would open that repository's page: a panel's read of
- * the issue answered so (`readAsReplaced`), or what the page lists says so (`taken`). Every link to
- * an issue or pull request in Forgejo, and every copy or opening of its address, takes it from
- * here, through `useForgejoLinks`.
+ * any issue of the repository under that name answered so (`nameReplaced`), or of this issue
+ * (`readAsReplaced`), or what the page lists says so (`taken`). Every link to an issue or pull
+ * request in Forgejo, and every copy or opening of its address, takes it from here, through
+ * `useForgejoLinks`.
  */
 export const forgejoUrl = (
   queryClient: QueryClient,
@@ -185,8 +186,11 @@ export const forgejoUrl = (
   taken: NameTaken = NOTHING_TAKEN,
 ) => {
   const { number } = page
-  const replaced = number !== null && readAsReplaced(queryClient, { ...page, number })
-  return replaced || taken(`${page.owner}/${page.repo}`, page.repoId) ? null : page.url
+  const fullName = `${page.owner}/${page.repo}`
+  const replaced =
+    nameReplaced(queryClient, fullName, page.repoId) ||
+    (number !== null && readAsReplaced(queryClient, { ...page, number }))
+  return replaced || taken(fullName, page.repoId) ? null : page.url
 }
 
 /** The notice that closes a preview the page does not list. */

@@ -261,12 +261,51 @@ describe("an issue's Forgejo address", () => {
     queryClient.removeQueries({ queryKey: issueQueryKey("issue-detail", web) })
     expect(forgejoUrl(queryClient, web)).toBeNull()
     expect(forgejoUrl(queryClient, forgejoPage("ACME/Web", web))).toBeNull()
-    // The answer is of that issue: another repository's under the name, and a page of the
-    // repository that names no issue, keep theirs.
+    // The answer says another repository has the name: every page of the repository by it, of
+    // another issue or of none, opens that repository's.
+    expect(forgejoUrl(queryClient, issue("acme/web", 12, 10))).toBeNull()
+    expect(forgejoUrl(queryClient, commit)).toBeNull()
+    expect(forgejoUrl(queryClient, forgejoPage("ACME/WEB", commit))).toBeNull()
+    // The repository that took the name keeps its pages, and so does the first under its new name.
     expect(forgejoUrl(queryClient, issue("acme/web", 13, 9))).toBe(
       "https://forgejo.example/acme/web/issues/9",
     )
+    expect(forgejoUrl(queryClient, issue("acme/frontend", 12, 9))).toBe(
+      "https://forgejo.example/acme/frontend/issues/9",
+    )
+  })
+
+  it("is the repository's again once a panel read under its name answers one of its issues", async () => {
+    const queryClient = sessionClient()
+    const tenth = issue("acme/web", 12, 10)
+    queryClient.setQueryData(issueQueryKey("issue-detail", tenth), detail(tenth.key, []))
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-pulls", web, () =>
+          Promise.reject(
+            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+
+    // A comment stored on a detail the cache had before is no read of the name.
+    await storeDetailComment(queryClient, tenth, comment(3))
+    expect(forgejoUrl(queryClient, commit)).toBeNull()
+
+    // The name moved back: a read of issue 10 under it answers the repository's issue.
+    await queryClient.fetchQuery({
+      ...panelQuery(queryClient, "issue-detail", tenth, () =>
+        Promise.resolve(detail(tenth.key, [])),
+      ),
+      staleTime: 0,
+    })
+
     expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
+    expect(forgejoUrl(queryClient, tenth)).toBe("https://forgejo.example/acme/web/issues/10")
+    // Issue 9's own read still answers `Replaced` until a read of it answers the issue.
+    expect(forgejoUrl(queryClient, web)).toBeNull()
   })
 
   it("is none while the page lists another repository's issue under the name, whatever the case", () => {

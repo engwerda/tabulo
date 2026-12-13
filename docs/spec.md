@@ -79,9 +79,11 @@ browser; a tab whose session changes to another user reloads.
   organization, and the receiving organization plans the issue afresh. Pull requests have no plan.
 - **Forgejo links.** A Forgejo address names its repository by name, which another repository may
   take once the first is renamed. A page knows another repository took an issue's name once an
-  issue panel's read of the issue answered 409 `issue_replaced`, which holds for the session until
-  a read answers the issue, or while it lists another repository's issue, of any number, under the
-  name: the board as read now, the dashboard's sections, the plan with other boards' sprints, the
+  issue panel's read of any issue of the repository under that name answered 409 `issue_replaced`,
+  since the server answers so when its read of the repository by that name answers another one:
+  this holds for the session, for the issue read until a read answers it, and for the name until a
+  panel's read of any issue of the repository under it answers that issue. It knows so too while it
+  lists another repository's issue, of any number, under the name: the board as read now, the dashboard's sections, the plan with other boards' sprints, the
   Epics page's issues, or the command palette's cards, work, and search results; the palette also
   while the organization's repository listing names another repository by it (`repoId`). It then
   neither links, copies, nor opens the issue's address, nor another page of its repository by that
