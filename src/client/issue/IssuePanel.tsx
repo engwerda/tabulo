@@ -23,6 +23,7 @@ import { copyIssueLink } from "./copy-link.ts"
 import {
   isReplaced,
   issueQueryKey,
+  linksIntoRepo,
   type PanelIssue,
   panelRead,
   type Replaced,
@@ -36,8 +37,11 @@ import {
 const FORM_TAGS = ["button", "dialog", "form", "option", "select", "textarea"]
 const FORM_ATTRIBUTES = ["action", "formaction", "popover", "popovertarget"]
 
-/** Forgejo already sanitizes rendered Markdown; this keeps Tabulo safe if it ever does not. */
-const sanitize = (html: string) => {
+/**
+ * Forgejo already sanitizes rendered Markdown; this keeps Tabulo safe if it ever does not. A link
+ * `unlinked` names keeps its text and links nothing.
+ */
+const sanitize = (html: string, unlinked: ((href: string) => boolean) | undefined) => {
   const content = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: [...FORM_TAGS, "style"],
@@ -45,7 +49,14 @@ const sanitize = (html: string) => {
     RETURN_DOM_FRAGMENT: true,
   })
   for (const link of content.querySelectorAll("a[href]")) {
-    if (link.getAttribute("href")?.startsWith("#")) continue
+    const href = link.getAttribute("href") ?? ""
+    if (href.startsWith("#")) continue
+    if (unlinked?.(href)) {
+      const text = document.createElement("span")
+      text.append(...link.childNodes)
+      link.replaceWith(text)
+      continue
+    }
     link.setAttribute("target", "_blank")
     link.setAttribute("rel", "noreferrer")
     const hint = document.createElement("span")
@@ -76,11 +87,18 @@ const sanitize = (html: string) => {
   return container.innerHTML
 }
 
-const Rendered = ({ html }: { html: string }) => (
+/** Forgejo-rendered Markdown; a link `unlinked` names shows as text (`sanitize`). */
+const Rendered = ({
+  html,
+  unlinked,
+}: {
+  html: string
+  unlinked: ((href: string) => boolean) | undefined
+}) => (
   <div
     className="prose-forgejo"
     // biome-ignore lint/security/noDangerouslySetInnerHtml: Forgejo-rendered Markdown, sanitized again with DOMPurify
-    dangerouslySetInnerHTML={{ __html: sanitize(html) }}
+    dangerouslySetInnerHTML={{ __html: sanitize(html, unlinked) }}
   />
 )
 
@@ -555,6 +573,8 @@ export const IssuePanel = ({
   const replacedBy = [detail, pulls].find((read) => isReplaced(read.data))
   const replaced = replacedBy?.data
   const url = nameTaken || replacedBy !== undefined ? null : issue.url
+  // The text's links into the repository by that name open the other repository's pages.
+  const unlinked = url === null ? (href: string) => linksIntoRepo(href, issue) : undefined
   // The description and comments as the last read answered them, while it answered the issue.
   const answer = isReplaced(detail.data) ? undefined : detail.data
   const heading = useRef<HTMLHeadingElement>(null)
@@ -721,7 +741,7 @@ export const IssuePanel = ({
                           No description provided.
                         </p>
                       ) : (
-                        <Rendered html={answer.bodyHtml} />
+                        <Rendered html={answer.bodyHtml} unlinked={unlinked} />
                       )
                     ) : (
                       <div role="status" className="space-y-2">
@@ -785,7 +805,7 @@ export const IssuePanel = ({
                                 No text.
                               </p>
                             ) : (
-                              <Rendered html={item.bodyHtml} />
+                              <Rendered html={item.bodyHtml} unlinked={unlinked} />
                             )}
                           </div>
                         </div>

@@ -4,6 +4,7 @@ import { RequestFailed } from "../src/client/api.ts"
 import {
   isReplaced,
   issueQueryKey,
+  linksIntoRepo,
   panelIssue,
   panelRead,
   readAsReplaced,
@@ -180,5 +181,34 @@ describe("a panel's read that another repository's issue now has the name", () =
 
     expect(heard).toHaveBeenCalled()
     expect(isReplaced(observer.getCurrentResult().data)).toBe(true)
+  })
+})
+
+describe("linksIntoRepo", () => {
+  const web = issue("acme/web", 12, 9)
+
+  it.each([
+    ["another issue of the repository", "https://forgejo.example/acme/web/issues/10", true],
+    ["its pull request, whatever the case", "https://forgejo.example/Acme/Web/pulls/3", true],
+    ["the repository itself", "https://forgejo.example/acme/web", true],
+    ["a file, by a path", "/acme/web/src/branch/main/README.md", true],
+    ["a repository whose name starts with its name", "https://forgejo.example/acme/website", false],
+    ["another repository", "https://forgejo.example/acme/api/issues/1", false],
+    ["another host", "https://example.com/acme/web/issues/9", false],
+  ])("tells whether a link to %s opens a page of the repository", (_, href, into) => {
+    expect(linksIntoRepo(href, web)).toBe(into)
+  })
+
+  it("finds the repository of a Forgejo under a path, and of a pull request", () => {
+    const pull = panelIssue("acme/web", 12, 3, {
+      kind: "pull",
+      title: "Fix it",
+      url: "https://example.com/forgejo/acme/web/pulls/3",
+      closed: false,
+    })
+
+    expect(linksIntoRepo("https://example.com/forgejo/acme/web/wiki", pull)).toBe(true)
+    expect(linksIntoRepo("https://example.com/forgejo/acme/webx", pull)).toBe(false)
+    expect(linksIntoRepo("https://example.com/acme/web", pull)).toBe(false)
   })
 })
