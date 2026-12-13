@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest"
+import { orgReads } from "../src/client/board/board-sync.ts"
 import type { ShownCard } from "../src/client/board/board-view.ts"
-import { newestListings } from "../src/client/board/projection.ts"
+import { newestListings, overlappingReads } from "../src/client/board/projection.ts"
 import { planLists, sprintIssues } from "../src/client/plan/plan-view.ts"
 import type { SavedBoardResult, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -188,6 +189,31 @@ describe("an issue whose newest read lists it under a name another repository to
     ])
     expect(counted("default", sprints.own)).toBe(1)
   })
+
+  it("shows under no name once another repository took it, though that one took another since", async () => {
+    const { forgejo, client, both, service, sprints, counted, legacyTakes } = await setUp(false)
+    // api takes another name, and the first service takes the name api, with an issue #7 of its
+    // own, which Both's read lists; then that one takes the name service back, which Service's
+    // read lists.
+    forgejo.renameRepo("acme", "api", "core")
+    forgejo.renameRepo("acme", "service", "legacy")
+    legacyTakes("api")
+    await client.readBoard(both)
+    forgejo.renameRepo("acme", "api", "service")
+    await client.readBoard(service)
+
+    const views = client.views()
+    // The default board's read, older than Both's, lists api's issue as api#7, which Both's read
+    // gives the other repository's issue.
+    for (const view of [...views.boards.values(), ...views.plans.values()]) {
+      const cards = "cards" in view ? view.cards : view.items
+      expect(sevens(cards)).not.toContain("acme/api#7")
+    }
+    const shown = views.boards.get(service)?.cards.filter((card) => card.number === 7)
+    expect(shown?.map((card) => [card.key, card.repoId])).toEqual([["acme/service#7", SERVICE]])
+    // The default board's sprint still holds api's issue, which its plan lists no more.
+    expect(counted("default", sprints.own)).toBe(1)
+  })
 })
 
 describe("two reads of boards on either side of a rename of the issue's repository", () => {
@@ -234,6 +260,43 @@ describe("two reads of boards on either side of a rename of the issue's reposito
   })
 })
 
+describe("two reads on either side of a rename, another repository taking the newer name since", () => {
+  it("overlap, though the newest read of that name lists the other repository's issue", async () => {
+    const { forgejo, call, cookie, service, renameApi, legacyTakes } = await setUp(false)
+    const answered = deferred()
+    const release = deferred()
+    let holding = true
+    const client = orgClient(async (path, init) => {
+      const held = holding && path === "/api/board?org=acme&board=default"
+      if (held) holding = false
+      const response = await call(path, init)
+      if (held) answered.resolve()
+      if (held) await release.promise
+      return response
+    }, cookie)
+    // The default board's read lists api#7, and its answer waits on its way back.
+    const first = client.readBoard("default")
+    await answered.promise
+    // Then api takes the name service, and the Service board's read lists api#7 under it.
+    renameApi()
+    await client.readBoard(service)
+    // Then api takes another name, and the first service takes its name back, with an issue #7 of
+    // its own, which Service's plan, read after the Service board's answer came, lists.
+    forgejo.renameRepo("acme", "service", "core")
+    legacyTakes("service")
+    await client.readPlan(service)
+    release.resolve()
+    await first
+
+    // Either of the first two may have reached the worker last.
+    expect(overlappingReads(orgReads(client.queryClient, "acme"))).toContainEqual({
+      key: "acme/service#7",
+      other: { kind: "board", board: "default" },
+      newest: { kind: "board", board: service },
+    })
+  })
+})
+
 describe("newestListings", () => {
   const listing = (key: string, repoId: number, readAt: number) => ({
     data: { key, repoId, number: 7 },
@@ -249,10 +312,25 @@ describe("newestListings", () => {
     ["in the order they were sent", [first, renamed, replaced]],
     ["in another order", [replaced, first, renamed]],
   ])("keeps an issue under no key a newer listing of another took, %s", (_, listings) => {
-    expect(newestListings(listings)).toEqual(new Map([["acme/service#7", replaced]]))
+    expect(newestListings(listings).shown).toEqual(new Map([["acme/service#7", replaced]]))
   })
 
   it("keeps an issue under the key of its newest listing", () => {
-    expect(newestListings([renamed, first])).toEqual(new Map([["acme/service#7", renamed]]))
+    expect(newestListings([renamed, first]).shown).toEqual(new Map([["acme/service#7", renamed]]))
   })
+
+  // api's #7 under its name; then the first service's #7 under api, the name it took once api
+  // gave it up; then that one's #7 under service, its own name again.
+  const taken = listing("acme/api#7", SERVICE, 2)
+  const back = listing("acme/service#7", SERVICE, 3)
+
+  it.each([
+    ["in the order they were sent", [first, taken, back]],
+    ["in another order", [back, taken, first]],
+  ])(
+    "keeps an issue under no key a newer listing of another took, though that one has another key since, %s",
+    (_, listings) => {
+      expect(newestListings(listings).shown).toEqual(new Map([["acme/service#7", back]]))
+    },
+  )
 })

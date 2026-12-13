@@ -305,8 +305,9 @@ the board.
     and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out.
     When a newer read lists another repository's issue under that name, which a rename gave it
     since, the issue shows under no name until a read lists it under its repository's name now,
-    never again under a name its repository had before, and a plan that listed it still counts it
-    in its sprint by its own newest plan, not by the plan of the issue that took its name.
+    never again under a name its repository had before, also once that other issue moved on to
+    another name, and a plan that listed it still counts it in its sprint by its own newest plan,
+    not by the plan of the issue that took its name.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read
@@ -318,8 +319,9 @@ the board.
     whether it is open, its title, labels, assignees, milestone, or comments, or, between a board
     and its own plan, its column. Two reads list the same issue by its repository id and number,
     whatever name each lists it under, so two on either side of a rename of its repository differ
-    in its name, though neither reads the other's; and one that lists another repository's issue
-    under the issue's name differs in which issue has it. Two reads of one view on their way
+    in its name, though neither reads the other's, also once a newer read gave the issue's newer
+    name to another repository's issue; and one that lists another repository's issue under the
+    issue's name differs in which issue has it. Two reads of one view on their way
     together keep only the one that lands last, which may be the one that reached the server
     first: when it says otherwise than the one before it of anything but the window it was read
     for, the page reads that view again, once. It reads none while a write of the member's waits,

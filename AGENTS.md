@@ -234,11 +234,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - Issues: `withCards`, `withBoardCards`, and `newestCards` by `laterPlan`, matched by `sameIssue`
     and never by key, as a write's issue is (`PlaceWrite.shown`), and `goneIssues`, which compares
     two reads' Forgejo facts of an issue by its identity, its name among them, and still by key for
-    another repository's issue under it (`Overlap`). `newestCards`
-    keeps each issue under the one key the newest read that lists it has, by its identity, unless a
-    newer read lists another issue under that key, which leaves it under none (`newestListings`:
-    each issue's newest listing first, then the newest of those that share a key), and
-    `project` drops every other key of it from each board and plan before `withCards` places it,
+    another repository's issue under it (`Overlap`). `resolveListings` resolves every cached
+    listing once, and each consumer takes one of its maps (`newestListings`): each issue's newest
+    listing across all reads (`byIssue`), which `goneIssues` and `overlappingReads` compare, so a
+    displaced issue's reads on either side of its rename still overlap; each key's newest listing,
+    whichever issue (`byKey`), which `keptNeighbours` compares a kept neighbour with; and the
+    listings newest of both (`shown`, which `newestCards` answers), the only map the views show
+    from (`renamedIn`, `identities`, the projection's plans by key). An issue whose newest listing
+    loses its key to another repository's newer one is under no key, and `project`
+    drops every other key of it from each board and plan before `withCards` places it,
     counting it in a plan's sprint that no longer lists it by its own newest plan, also when it is
     under no key (`renamedIn`, `newestPlans`, `withUnlistedOff`, `withLeftCounted`). The server
     answers every card with its `repoId`; only a new issue on its way, which the client shows before
