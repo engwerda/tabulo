@@ -624,13 +624,14 @@ const previewLists = (lists: PlanLists): ReadonlyArray<PlanListId> => [
   "fresh",
 ]
 
-/** The repository ids of the issues the plan's lists hold of the repository `repo`, any case. */
-export const planRepoIds = (org: string, lists: PlanLists, repo: string) => {
+/**
+ * The repository ids of the issues the plan lists of the repository `repo`, whatever the case, in
+ * any list, another board's sprint included.
+ */
+export const planRepoIds = (plan: ShownPlan, repo: string) => {
   const wanted = repo.toLowerCase()
-  return previewLists(lists).flatMap((list) =>
-    listItems(lists, list).flatMap((item) =>
-      isAnswered(item) && `${org}/${item.repo}`.toLowerCase() === wanted ? [item.repoId] : [],
-    ),
+  return plan.items.flatMap((item) =>
+    isAnswered(item) && `${plan.org}/${item.repo}`.toLowerCase() === wanted ? [item.repoId] : [],
   )
 }
 

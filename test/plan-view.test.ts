@@ -1053,14 +1053,24 @@ describe("findPlanPreview and planPreviewMiss", () => {
     expect(findPlanPreview("acme", lists, "acme/api#2", shown.issue.repoId + 1)).toBeUndefined()
   })
 
-  it("names the repository id of each issue its lists hold of a repository, whatever the case", () => {
-    const lists = planLists(backlog)
-    const shown = findPlanPreview("acme", lists, "acme/api#2")
-    const listed = planRepoIds("acme", lists, "ACME/Api")
+  it("names the repository id of each issue it lists of a repository, whatever the case", () => {
+    const shown = findPlanPreview("acme", planLists(backlog), "acme/api#2")
+    const listed = planRepoIds(backlog, "ACME/Api")
 
     expect(listed.length).toBeGreaterThan(1)
     expect(new Set(listed)).toEqual(new Set([shown?.issue.repoId]))
-    expect(planRepoIds("acme", lists, "acme/ap")).toEqual([])
+    expect(planRepoIds(backlog, "acme/ap")).toEqual([])
+  })
+
+  it("names the repository of an issue only in another board's sprint", () => {
+    // api#4 is in another board's sprint, which the page lists in no list of its own.
+    const taken = {
+      ...backlog,
+      items: backlog.items.map((item) => (item.number === 4 ? { ...item, repoId: 999 } : item)),
+    }
+
+    expect(findPlanPreview("acme", planLists(taken), "acme/api#4")).toBeUndefined()
+    expect(planRepoIds(taken, "acme/api")).toContain(999)
   })
 
   it("closes a preview the plan does not list, unless a repository failed to load", () => {

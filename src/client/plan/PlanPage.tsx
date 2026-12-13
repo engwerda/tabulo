@@ -295,8 +295,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       data === undefined || lists === undefined
         ? undefined
         : findPlanPreview(data.org, lists, ref, repoId),
-    listed: (repo) =>
-      data === undefined || lists === undefined ? [] : planRepoIds(data.org, lists, repo),
+    listed: (repo) => (data === undefined ? [] : planRepoIds(data, repo)),
     fresh: plan.isFetchedAfterMount && plan.isSuccess,
     missing: (ref) => (data === undefined ? null : planPreviewMiss(data, ref)),
     homeSection: (previewed) => planSectionId(previewed.list),
