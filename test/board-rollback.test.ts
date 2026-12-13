@@ -340,19 +340,20 @@ describe("what a queued move or new issue sends", () => {
     })
   })
 
-  it("names the repository each issue it was dropped beside showed with, as Retry does", () => {
-    // The member saw api#1 of the repository api was before a rename, and api#2 of api's.
+  it("names the repository each issue it was dropped beside showed with on the board the member saw, as Retry does", () => {
+    // The member's held board shows api#1 of the repository renamed away; the newest read, which
+    // the board shows once the hold ends, has another repository's api#1 under the key.
     const renamedAway = { ...card(1, "todo", "a0"), repoId: testRepoId("api") + 1 }
-    const read = new Map(
-      [renamedAway, card(2, "todo", "a1")].map((data) => [data.key, { data, readAt: 1 }]),
-    )
-    const move = boardMove(loaded, {
+    const held = replaceCard(loaded, "acme/api#1", () => renamedAway)
+    const cardMove: CardMove = {
       key: "acme/api#4",
       toColumn: "todo",
       target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
-    })
+    }
+    const move = boardMove(loaded, cardMove)
     if (move === undefined) throw new Error("the board does not show api#4")
-    const write = madeMove(move, {
+    const read = new Map(loaded.cards.map((data) => [data.key, { data, readAt: 1 }]))
+    const write = madeMove(seenFrom(move, held), {
       ahead: { ...NOTHING_AHEAD, read },
       origin: "board",
       madeAt: NOW,
@@ -373,6 +374,20 @@ describe("what a queued move or new issue sends", () => {
       madeAt: NOW,
     })
     expect(sentMove(retry, new Map()).place).toEqual(named)
+  })
+
+  it("shows a drop nowhere beside an issue of another repository than the one the member saw", () => {
+    const beside = (afterRepoId: number) =>
+      writeOn(loaded, {
+        key: "acme/api#4",
+        toColumn: "todo",
+        target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2", afterRepoId },
+      })
+
+    expect(find(shownWith(loaded, [beside(testRepoId("api") + 1)]), 4)).toEqual(find(loaded, 4))
+    expect(find(shownWith(loaded, [beside(testRepoId("api"))]), 4)).toMatchObject({
+      column: "todo",
+    })
   })
 })
 

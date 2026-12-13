@@ -35,6 +35,7 @@ import {
   isAnswered,
   NEW_ISSUE_PREFIX,
   type ShownBoard,
+  type ShownCard,
 } from "./board-view.ts"
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 
@@ -193,32 +194,42 @@ const restsOn = (
   return ahead.writes.filter((write) => placers.has(write))
 }
 
-type Neighbours = Extract<MovePlace, { readonly _tag: "Between" }>
+/**
+ * `target` naming the repository id of each issue it is dropped beside as `shown`, the cards the
+ * member saw, show it, so the server refuses another repository's issue that took its key since. A
+ * new issue on its way has none until the server answers it (`savedNeighbours`), and a neighbour
+ * `shown` does not list keeps the id `target` names.
+ */
+const seenBeside = <T extends MovePlace>(target: T, shown: ReadonlyArray<ShownCard>): T => {
+  if (target._tag !== "Between") return target
+  const idOf = (key: string | null) => {
+    const card = key === null ? undefined : shown.find((each) => each.key === key)
+    return card !== undefined && isAnswered(card) ? card.repoId : undefined
+  }
+  const [after, before] = [idOf(target.afterKey), idOf(target.beforeKey)]
+  return {
+    ...target,
+    ...(after === undefined ? {} : { afterRepoId: after }),
+    ...(before === undefined ? {} : { beforeRepoId: before }),
+  }
+}
 
 /**
- * A drop's neighbours with the keys new issues got in place of the keys they showed under, each
- * with the repository id it showed with: the one the drop already names, as Retry's, else the new
- * issue's or the one the read the member saw (`beside`) had it with, so the server refuses another
- * repository's issue that took the key since. A neighbour none of those has goes by its key alone.
+ * A drop's neighbours with the keys and repository ids new issues got in place of the keys they
+ * showed under; every other neighbour keeps the id the drop named as the member saw it
+ * (`seenBeside`).
  */
-const savedNeighbours = <T extends Neighbours>(
+const savedNeighbours = <T extends Extract<MovePlace, { readonly _tag: "Between" }>>(
   drop: T,
   created: Created,
-  beside: ReadonlyArray<SeenCard>,
 ): T => {
-  const saved = (key: string | null, repoId: number | undefined) => {
-    const made = key === null ? undefined : created.get(key)
-    const id = repoId ?? made?.repoId ?? beside.find((seen) => seen.data.key === key)?.data.repoId
-    return { key: made?.key ?? key, id }
-  }
-  const after = saved(drop.afterKey, drop.afterRepoId)
-  const before = saved(drop.beforeKey, drop.beforeRepoId)
+  const [after, before] = [drop.afterKey, drop.beforeKey].map((key) =>
+    key === null ? undefined : created.get(key),
+  )
   return {
     ...drop,
-    afterKey: after.key,
-    beforeKey: before.key,
-    ...(after.id === undefined ? {} : { afterRepoId: after.id }),
-    ...(before.id === undefined ? {} : { beforeRepoId: before.id }),
+    ...(after === undefined ? {} : { afterKey: after.key, afterRepoId: after.repoId }),
+    ...(before === undefined ? {} : { beforeKey: before.key, beforeRepoId: before.repoId }),
   }
 }
 
@@ -331,14 +342,21 @@ export const seenFrom = (
   shown: ShownBoard | undefined,
   picked?: Pick<BoardCard, "repoId" | "column">,
 ): IssueMove => {
+  const seen =
+    shown === undefined
+      ? move
+      : {
+          ...move,
+          cardMove: { ...move.cardMove, target: seenBeside(move.cardMove.target, shown.cards) },
+        }
   const card = shown?.cards.find((each) => each.key === move.cardMove.key)
   if (picked !== undefined && (card === undefined || card.repoId !== picked.repoId)) {
-    return { ...move, repoId: picked.repoId, fromColumn: picked.column }
+    return { ...seen, repoId: picked.repoId, fromColumn: picked.column }
   }
-  if (card === undefined) return move
+  if (card === undefined) return seen
   return isAnswered(card)
-    ? { ...move, repoId: card.repoId, fromColumn: card.column }
-    : { ...move, fromColumn: card.column }
+    ? { ...seen, repoId: card.repoId, fromColumn: card.column }
+    : { ...seen, fromColumn: card.column }
 }
 
 /** The move a member makes while the organization's writes `ahead` are on their way. */
@@ -382,14 +400,13 @@ export const movedAgain = (write: MoveWrite, pending: ReadonlyArray<OrgWrite>) =
   pending.some((later) => later._tag === "Move" && earlierMoves(later).includes(write))
 
 /**
- * `write` naming the keys new issues got, where it was dropped beside one before it had one, and
- * the repository id of each issue it was dropped beside (`savedNeighbours`).
+ * `write` naming the keys and repository ids new issues got, where it was dropped beside one
+ * before it had one (`savedNeighbours`).
  */
 const savedMove = (write: MoveWrite, created: Created): MoveWrite => {
   const { target } = write.cardMove
   if (target._tag !== "Between") return write
-  const named = savedNeighbours(target, created, write.beside)
-  return { ...write, cardMove: { ...write.cardMove, target: named } }
+  return { ...write, cardMove: { ...write.cardMove, target: savedNeighbours(target, created) } }
 }
 
 /**
@@ -582,7 +599,7 @@ export const planPlacement = (
     shown,
     sprints: plan.sprints,
     from: [planList(shown.plan)],
-    placement,
+    placement: { ...placement, target: seenBeside(placement.target, plan.items) },
   }
 }
 
@@ -712,14 +729,13 @@ export const endedAs =
   }
 
 /**
- * `write` naming the keys new issues got, where it was dropped beside one before it had one, and
- * the repository id of each issue it was dropped beside (`savedNeighbours`).
+ * `write` naming the keys and repository ids new issues got, where it was dropped beside one
+ * before it had one (`savedNeighbours`).
  */
 export const savedPlacement = (write: PlaceWrite, created: Created): PlaceWrite => {
   const { target } = write.placement
   if (target._tag !== "Between") return write
-  const named = savedNeighbours(target, created, write.beside)
-  return { ...write, placement: { ...write.placement, target: named } }
+  return { ...write, placement: { ...write.placement, target: savedNeighbours(target, created) } }
 }
 
 /**

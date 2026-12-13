@@ -12,6 +12,7 @@ import {
   type OrgWrite,
   type PlaceWrite,
   placedAgain,
+  planPlacement,
   refusal,
   type SprintClose,
   type SprintWrite,
@@ -912,6 +913,49 @@ describe("a drop beside an issue that no read lists any more", () => {
     const todo = columnCards(views.boards.get("default")?.cards ?? [], "todo")
     expect(todo.map((each) => each.key)).toEqual(["acme/api#3", "acme/api#1"])
     expect(views.placedBy.get("acme/api#3")?.rank).toBe(move)
+  })
+})
+
+describe("a placement beside an issue the member saw of another repository than the one under its key", () => {
+  // The member dropped New #5 between #1 and #2 of the backlog, #1 as the repository renamed away
+  // had it; the plan now shows api's #1 under the key.
+  const between = (afterRepoId: number) =>
+    placeWrite("default", {
+      key: "acme/api#5",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2", afterRepoId },
+    })
+  const shown = (write: PlaceWrite) =>
+    queuedPlans(new Map([["default", backlog]]), [write]).get("default") as ShownPlan
+
+  it("shows nowhere, as the server refuses it", () => {
+    expect(backlogOf(shown(between(testRepoId("api") + 1)))).toEqual(backlogOf(backlog))
+    expect(backlogOf(shown(between(testRepoId("api"))))).toEqual([1, 5, 2, 3])
+  })
+
+  it("names the repository each issue showed with on the plan the member saw", () => {
+    const renamedAway = planOf(
+      backlog.items.map((each) =>
+        each.number === 1 ? { ...each, repoId: testRepoId("api") + 1 } : each,
+      ),
+    )
+    const made = planPlacement(
+      renamedAway,
+      {
+        key: "acme/api#5",
+        toSprint: null,
+        target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+      },
+      item(5, null, "2026-10-03T08:00:00Z"),
+    )
+
+    expect(made?.placement.target).toEqual({
+      _tag: "Between",
+      afterKey: "acme/api#1",
+      afterRepoId: testRepoId("api") + 1,
+      beforeKey: "acme/api#2",
+      beforeRepoId: testRepoId("api"),
+    })
   })
 })
 

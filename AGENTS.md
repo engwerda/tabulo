@@ -186,8 +186,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   its lists (`from`, `InList`), and an estimate or epic choice (`FieldWrite`, `fromNew`) no board or
   neighbour. `sentMove`, `sentCreate`, `sentPlacement`, `sentEstimate`, and `sentEpic` build each
   request from the write and the numbers and repository ids new issues got (`Created`), never from
-  a cache, board, or plan; a drop names each neighbour's repository id as `beside` or the new
-  issue's answer had it (`savedNeighbours`).
+  a cache, board, or plan; a drop names each neighbour's repository id as the board or plan the
+  member saw showed it (`seenBeside`, by `seenFrom` and `planPlacement`), or the new issue's
+  answer had it (`savedNeighbours`), and the projection shows it nowhere beside another
+  repository's issue under the key (`neighbourOf`).
   `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`). A move names where
   it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove`
   of `was`, `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only from its

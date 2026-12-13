@@ -92,6 +92,7 @@ import {
   type SprintEnded,
   type SprintFields,
   type SprintWrite,
+  seenFrom,
   writtenKey,
 } from "../src/client/board/writes.ts"
 import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
@@ -752,9 +753,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * the board shows the card in. No hold keeps an older layout here.
    */
   const move = (board: string, cardMove: CardMove): MoveWrite => {
-    const issueMove = boardMove(shownBoard(board), cardMove)
+    const shown = shownBoard(board)
+    const issueMove = boardMove(shown, cardMove)
     if (issueMove === undefined) throw new Error(`board ${board} does not show ${cardMove.key}`)
-    return send(issueMove, "board")
+    return send(seenFrom(issueMove, shown), "board")
   }
 
   /**

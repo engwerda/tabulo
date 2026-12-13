@@ -581,8 +581,10 @@ issue: a move rests on none of its moves, and the boards show no move of the fir
   shown directly above and below the drop. Either key may be null, not both. Keys are
   `owner/repo#number`, lowercased, in the request's organization, at most 200 characters. Each id
   is the repository id the page showed that neighbour with; the server takes an issue of another
-  repository under the key as a neighbour that is no longer there. The page names the id of every
-  neighbour it read, and of a new issue once the server answered it.
+  repository under the key as a neighbour that is no longer there. The page names the id of each
+  neighbour as the board the member dropped on showed it, a held one included, and of a new issue
+  once the server answered it; Retry names the ids the failed move named. While the move waits, the
+  board shows it nowhere when it has another repository's issue under a neighbour's key.
 - `{ _tag: "End", end }`: the `top` or `bottom` of the column's planned cards, which the server
   finds. A drop among the cards without a plan sends the bottom, and a drop at the top of the
   column with no planned card below it sends the top.
@@ -1113,6 +1115,8 @@ it takes a placement of the member's still on its way as saved where the page sh
 that may have been saved where it does not, since a read may already have it saved. The server
 checks only that those issues are in the drop's list, so the page finds them among every issue it
 shows, and a drop beside an issue of a repository the board no longer reads still shows. A drop
+names the repository id of each issue it was dropped beside as the plan showed it, as a move does,
+and shows nowhere while the page has another repository's issue under that key. A drop
 keeps what the page knew of the issues it was dropped beside when the member made it, and what the
 server answered since to the writes that put them there. When that is newer than every read the page
 holds that lists such an issue, as once a read under settings without its repository replaced the

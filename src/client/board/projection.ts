@@ -7,6 +7,7 @@ import {
   type IssueIdentity,
   laterPlan,
   listMoved,
+  type MovePlace,
   type Plan,
   planList,
   type SavedBoard,
@@ -463,16 +464,31 @@ type Projecting = {
 }
 
 /**
- * An issue a write names as a neighbour: as the write kept it (`keptNeighbours`), which is newer
- * than any read that lists it, or else as it shows, as the writes so far leave it.
+ * An issue a write's `target` names as a neighbour: as the write kept it (`keptNeighbours`), which
+ * is newer than any read that lists it, or else as it shows, as the writes so far leave it. None
+ * when it is of another repository than the one the drop showed it with, which took the key since:
+ * the server refuses a drop beside that issue (`readShownIssue`).
  */
-const neighbourOf = ({ cards, kept }: Projecting, key: string): ShownCard | undefined =>
-  kept.get(key) ?? cards.get(key)
+const neighbourOf = (
+  { cards, kept }: Projecting,
+  target: MovePlace,
+  key: string,
+): ShownCard | undefined => {
+  const card = kept.get(key) ?? cards.get(key)
+  if (card === undefined || !isAnswered(card) || target._tag !== "Between") return card
+  const seen =
+    key === target.afterKey
+      ? target.afterRepoId
+      : key === target.beforeKey
+        ? target.beforeRepoId
+        : undefined
+  return seen === undefined || seen === card.repoId ? card : undefined
+}
 
 /** The neighbour `key` with its rank, as the projection has it so far; undefined without one. */
-const neighbourRanked = (projecting: Projecting, key: string | null) => {
+const neighbourRanked = (projecting: Projecting, target: MovePlace, key: string | null) => {
   if (key === null) return null
-  const plan = neighbourOf(projecting, key)?.plan
+  const plan = neighbourOf(projecting, target, key)?.plan
   return plan == null ? undefined : { key, rank: plan.rank }
 }
 
@@ -551,7 +567,10 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) =
   if (isAnswered(card) && card.repoId !== write.repoId) return
   if (!showsColumn(madeOn, write.cardMove.toColumn)) return
   if (write.origin !== "board" && write.fromColumn !== card.column) return
-  const place = moveNeighbours(madeOn.cards, write.cardMove, (key) => neighbourOf(projecting, key))
+  const { target } = write.cardMove
+  const place = moveNeighbours(madeOn.cards, write.cardMove, (key) =>
+    neighbourOf(projecting, target, key),
+  )
   const rank = place === undefined ? undefined : projectedRank(plans, card.key, place)
   if (place === undefined || rank === undefined) return
   const fields = { ...card, plan: plans.get(card.key) ?? null }
@@ -661,7 +680,9 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   const place =
     madeOn === undefined
       ? undefined
-      : resolvePlace(madeOn, write.placement, (key) => neighbourOf(projecting, key))
+      : resolvePlace(madeOn, write.placement, (key) =>
+          neighbourOf(projecting, write.placement.target, key),
+        )
   // The issue the member placed, which the key may no longer name, as once another repository took
   // the name of its own: the server refuses that placement (`issue_replaced`).
   const item = madeOn?.items.find(
@@ -671,8 +692,8 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   const from = planList(item.plan)
   const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
   if (!named.some((list) => sameList(list, from))) return
-  const after = neighbourRanked(projecting, place.afterKey)
-  const before = neighbourRanked(projecting, place.beforeKey)
+  const after = neighbourRanked(projecting, write.placement.target, place.afterKey)
+  const before = neighbourRanked(projecting, write.placement.target, place.beforeKey)
   if (after === undefined || before === undefined) return
   const beside = { after, before, at: null }
   const rank = projectedRank(plans, item.key, beside)
