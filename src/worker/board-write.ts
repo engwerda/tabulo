@@ -137,7 +137,9 @@ export type PlannedList =
  * in a sprint, its open issues and those closed since the list's `closedSince`, as the board's plan
  * lists them. Null when the list has no planned issue. A repository of the board whose listing
  * fails or is cut short answers BoardReadFailed, since the end may be among its issues;
- * repositories the user cannot read do not count.
+ * repositories the user cannot read do not count. `movedAs` names `moved` by its repository's name
+ * on the board, which a move writes to Forgejo by: when this read finds another repository under
+ * that name, it took the name since, and the write would change its issue (IssueReplaced).
  */
 export const plannedEnd = (
   token: AccessToken,
@@ -146,6 +148,7 @@ export const plannedEnd = (
   list: PlannedList,
   end: "top" | "bottom",
   moved: PlanIssue | null,
+  movedAs?: { readonly repo: string; readonly key: string },
 ) =>
   Effect.gen(function* () {
     const movedKey = moved === null ? null : planKey(moved)
@@ -153,6 +156,15 @@ export const plannedEnd = (
       list._tag === "Column"
         ? yield* columnPlanned(token, org, opened, list.column)
         : yield* listPlanned(token, org, opened, list)
+    if (moved !== null && movedAs !== undefined) {
+      const index = opened.board.repos.findIndex(
+        (name) => name.toLowerCase() === movedAs.repo.toLowerCase(),
+      )
+      const read = results[index]
+      if (read?._tag === "Loaded" && read.repo.id !== moved.repoId) {
+        return yield* new IssueReplaced({ issue: movedAs.key })
+      }
+    }
     const failed = results.find((result) => result._tag === "Failed")
     if (failed !== undefined) {
       return yield* new BoardReadFailed({ repo: failed.name, message: failed.message })
@@ -413,6 +425,7 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
             { _tag: "Column", column: target.key },
             place.end,
             named,
+            { repo: repoRef.name, key: movedKey },
           )
         : null
     const plans = yield* store.plansOf(

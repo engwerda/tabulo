@@ -542,7 +542,8 @@ The server makes every check before it writes anything:
    two gives the new name. The message names the repository or the column. It answers 409 with
    the code `issue_replaced` when the repository read answers another id than `repoId`: the
    repository the member saw was renamed away and another took its name, so the number names
-   another issue. The server checks the repository's name and id before whether the issue is a
+   another issue, and also when the read of the column that finds an end answers another id for
+   that name. The server checks the repository's name and id before whether the issue is a
    pull request or the repository is archived, as a placement does.
 3. Checks that the user's board is current. If the issue read names another repository id than
    the repository read, because another repository was renamed into the name between the two

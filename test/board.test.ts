@@ -2467,6 +2467,48 @@ describe("a write to an issue whose repository's name another repository took si
     expect(await planRows()).toEqual(before)
   })
 
+  it("refuses a move to an end when the names swap while the server reads the column", async () => {
+    let swap: (() => void) | undefined
+    let webReads = 0
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+        ]),
+      ],
+      // The move's own read of web comes first, then the read of the column for its end.
+      intercept: (method, path) => {
+        if (swap !== undefined && method === "GET" && path === "/api/v1/repos/acme/web") {
+          webReads += 1
+          if (webReads === 2) swap()
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    swap = () => {
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+    }
+    const before = await planRows()
+
+    const response = await move({
+      repo: "web",
+      repoId: id,
+      number: 9,
+      fromColumn: "todo",
+      toColumn: "Status/In Progress",
+      end: "top",
+    })
+
+    expect(webReads).toBeGreaterThanOrEqual(2)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(writes(forgejo)).toEqual([])
+    expect(await planRows()).toEqual(before)
+  })
+
   it.each([
     ["/api/board/assignees", { login: "ada", assigned: true }],
     ["/api/board/labels", { labelId: review.id, present: true }],
