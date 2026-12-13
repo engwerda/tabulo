@@ -736,11 +736,11 @@ picker lists the organization's open epics by title, which a search field narrow
 opens and every minute while it stays open. While a write of the organization is on its way it
 reads nothing, also when it opens then, with nothing read before or with the epics it read last
 time, and the write's end reads them, so an epic renamed meanwhile shows its new title in the
-picker as on the issue. It shows an epic's id after its title when another open epic has that title, case
-and accents aside, as the server orders titles; the Epics page shows a card's id alike when another
-listed epic has its title. The issue's epic, when the open epics leave it out, shows as chosen, as
-not among the open epics, and cannot be chosen. An epic puts a New issue at the bottom of the
-backlog, which the picker says, and the page then says "Added api#1 to the backlog", or, when
+picker as on the issue. It shows an epic's id after its title when another open epic has that title,
+case and accents aside, as the server orders titles; the Epics page shows a card's id alike when
+another listed epic has its title. The issue's epic, when the open epics leave it out, shows as
+chosen, as not among the open epics, and cannot be chosen. An epic puts a New issue at the bottom of
+the backlog, which the picker says, and the page then says "Added api#1 to the backlog", or, when
 someone placed it first, "Added api#1 to “Checkout”. It keeps its place in the plan." A choice the
 server refused says only why it was not saved, such as “The epic is closed, and a closed epic takes
 no issue.” One whose answer was lost says that it could not be confirmed, quoting no answer, until
@@ -1402,18 +1402,19 @@ issue they cannot read.
   from its menu; a deletion asks first and says that the issues stay. A rename or deletion names
   the version of the epic as its dialog opened with it, whatever the page reads meanwhile, and the
   page shows each answer at once, so a write made right after names the version the server has.
-  When the server refuses the version a rename named (409), the rename's dialog keeps the title the
-  member typed and, once the page has read the epic again, says what it is now; Rename then sends
-  against that version. When that read fails, the dialog says so and offers to read again, keeping
+  When the server refuses the version a rename named (409), the rename's dialog opens again with
+  the title the member typed, whether the refusal comes before the dialog's close or after it,
+  and, once the page has read the epic again, says what it is now; Rename then sends against that
+  version. When that read fails, the dialog says so and offers to read again, keeping
   the title. A refusal of the version says only that the change was made on an older version of
   the epic: not who changed it, since the member's own write whose answer was lost may have, nor
-  when, since the page may have read the change before the member sent it. A read that lists the epic no longer cannot tell a deletion from a close older
-  than the days the page lists, so the dialog says it may be either and sends nothing until a read
-  lists the epic again; only a refusal `epic_not_found` says the epic was deleted. A write whose
-  answer may follow a save says it could not be confirmed and quotes no answer, which a gateway
-  may have written. These writes wait for the organization's writes before them, are never sent
-  again, and after each the page, the plans, and the boards read again. In an issue's preview on
-  the board and the Plan page, the **Epic** picker
+  when, since the page may have read the change before the member sent it. A read that lists the
+  epic no longer cannot tell a deletion from a close older than the days the page lists, so the
+  dialog says it may be either and sends nothing until a read lists the epic again; only a refusal
+  `epic_not_found` says the epic was deleted. A write whose answer may follow a save says it could
+  not be confirmed and quotes no answer, which a gateway may have written. These writes wait for the
+  organization's writes before them, are never sent again, and after each the page, the plans, and
+  the boards read again. In an issue's preview on the board and the Plan page, the **Epic** picker
   lists the open epics by title and None. A choice is a plan write that waits like a placement and
   shows on the issue's cards and rows at once. A refused choice says why it was not saved, a
   closed or deleted epic, and nothing of where the issue is now. Choosing an epic for a New issue

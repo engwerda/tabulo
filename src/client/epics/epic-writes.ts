@@ -282,6 +282,36 @@ export type RenameConflict =
   | { readonly _tag: "Unlisted" }
 
 /**
+ * What happens to the Epics page's dialog: the member saved from the one that shows (`Saved`); the
+ * element of a dialog closed (`Closed`), after a save of it (`saved`) or as the member dismissed
+ * it; or a write failed that the member may make again (`Failed`, `epicFailedOutcome`'s `again`).
+ */
+export type DialogEvent =
+  | { readonly _tag: "Saved" }
+  | { readonly _tag: "Closed"; readonly saved: boolean }
+  | { readonly _tag: "Failed"; readonly again: EpicDialogState }
+
+/**
+ * The Epics page's dialog after `event`. A save closes the dialog as the member makes it, and the
+ * close its element tells of afterwards closes nothing, so a failed write's dialog shows with what
+ * the member typed whether its answer comes before that close or after it. A failed write's dialog
+ * waits while another shows.
+ */
+export const nextDialog = (
+  current: EpicDialogState | null,
+  event: DialogEvent,
+): EpicDialogState | null => {
+  switch (event._tag) {
+    case "Saved":
+      return null
+    case "Closed":
+      return event.saved ? current : null
+    case "Failed":
+      return current ?? event.again
+  }
+}
+
+/**
  * The dialog the Epics page shows: an add or rename with its draft, or a deletion to confirm. A
  * rename and a deletion keep the epic as the member saw it when they opened it (`seen`).
  */

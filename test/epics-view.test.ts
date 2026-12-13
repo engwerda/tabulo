@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import {
+  type DialogEvent,
   type EpicDialogState,
   epicDelete,
   epicFailedOutcome,
   epicTitleError,
   epicUpdate,
+  nextDialog,
   rebaseRename,
   renameNotice,
   seenEpic,
@@ -572,6 +574,28 @@ describe("epic record writes", () => {
     const outcome = epicFailedOutcome(rename, new RequestFailed("Gone", 404, "epic_not_found"))
     expect(outcome.notice.detail).toBe("The epic was deleted.")
     expect(outcome.again).toBeUndefined()
+  })
+
+  it("keeps a failed rename's draft whether its answer comes before or after its dialog says it closed", () => {
+    const opened: EpicDialogState = {
+      _tag: "Rename",
+      seen: seenEpic(epic(4, 0, 0)),
+      draft: "Search",
+    }
+    const { again } = epicFailedOutcome(rename, new RequestFailed("Conflict", 409, "plan_changed"))
+    if (again === undefined) throw new Error("no dialog to open again")
+    const ending = (events: ReadonlyArray<DialogEvent>) =>
+      events.reduce<EpicDialogState | null>(nextDialog, opened)
+    const saved = { _tag: "Saved" } as const
+    const closed = { _tag: "Closed", saved: true } as const
+    const failed = { _tag: "Failed", again } as const
+
+    expect(ending([saved, closed, failed])).toBe(again)
+    // A fast refusal may come before the dialog's element says it closed.
+    expect(ending([saved, failed, closed])).toBe(again)
+    // A dialog the member dismissed closes, and a failed write's dialog waits while another shows.
+    expect(ending([{ _tag: "Closed", saved: false }])).toBeNull()
+    expect(nextDialog({ _tag: "Import" }, failed)).toEqual({ _tag: "Import" })
   })
 })
 

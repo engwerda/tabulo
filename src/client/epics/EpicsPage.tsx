@@ -267,7 +267,9 @@ export const EpicsPage = ({ org }: { org: string }) => {
       }
     : undefined
   const dialog = writes.dialog
-  const closeDialog = () => writes.setDialog(null)
+  // A dialog closes as the member saves from it, before its write is sent (`nextDialog`).
+  const closeDialog = (saved = false) => writes.dialogEvent({ _tag: "Closed", saved })
+  const savedFrom = () => writes.dialogEvent({ _tag: "Saved" })
   // Once no write is on its way, the read that every write's end starts has landed or failed.
   const writing = useIsMutating({ mutationKey: boardWriteKey(org) }) > 0
   const readFailed = epics.isError && !epics.isFetching && !writing
@@ -461,7 +463,10 @@ export const EpicsPage = ({ org }: { org: string }) => {
           draft={dialog.draft}
           message={dialog.error}
           sends
-          onSave={writes.add}
+          onSave={(title) => {
+            savedFrom()
+            writes.add(title)
+          }}
           onClose={closeDialog}
         />
       )}
@@ -472,7 +477,10 @@ export const EpicsPage = ({ org }: { org: string }) => {
           draft={dialog.draft}
           {...renameNotice(dialog, readFailed)}
           onReadAgain={() => void epics.refetch()}
-          onSave={(title) => writes.update(dialog.seen, { title })}
+          onSave={(title) => {
+            savedFrom()
+            writes.update(dialog.seen, { title })
+          }}
           onClose={closeDialog}
         />
       )}
@@ -480,12 +488,15 @@ export const EpicsPage = ({ org }: { org: string }) => {
         <EpicDeleteDialog
           title={dialog.seen.title}
           issues={dialog.issues}
-          onDelete={() => writes.remove(dialog.seen)}
+          onDelete={() => {
+            savedFrom()
+            writes.remove(dialog.seen)
+          }}
           onClose={closeDialog}
         />
       )}
       {dialog?._tag === "Import" && (
-        <ImportEpicsDialog org={org} orgName={orgName} onClose={closeDialog} />
+        <ImportEpicsDialog org={org} orgName={orgName} onClose={() => closeDialog()} />
       )}
     </main>
   )

@@ -6,6 +6,13 @@ import { buttonClass, inputClass } from "../ui/primitives.tsx"
 import { epicTitleError } from "./epic-writes.ts"
 
 /**
+ * The `returnValue` of a dialog the member saved from: the page closed it as they saved, so the
+ * close its element tells of afterwards closes nothing, and the dialog of a write that failed
+ * meanwhile stays (`nextDialog`).
+ */
+const SAVED = "saved"
+
+/**
  * Adds an epic or renames one: a title, checked as the server checks it once the member tries to
  * save. A dialog that opens again after its write failed starts from what the member typed, and
  * says why; while it cannot send, its save says so and does nothing.
@@ -34,7 +41,8 @@ export const EpicDialog = ({
   readonly readAgain?: boolean | undefined
   readonly onReadAgain?: (() => void) | undefined
   readonly onSave: (title: string) => void
-  readonly onClose: () => void
+  /** The dialog closed, after a save (`saved`) or as the member dismissed it. */
+  readonly onClose: (saved: boolean) => void
 }) => {
   const id = useId()
   const input = useRef<HTMLInputElement>(null)
@@ -53,8 +61,12 @@ export const EpicDialog = ({
       input.current?.focus()
       return
     }
-    if (!unchanged) onSave(title.trim())
-    close()
+    if (unchanged) {
+      close()
+      return
+    }
+    onSave(title.trim())
+    dialog.current?.close(SAVED)
   }
 
   return (
@@ -62,7 +74,7 @@ export const EpicDialog = ({
     <dialog
       ref={dialog}
       aria-labelledby={`${id}-title`}
-      onClose={onClose}
+      onClose={(event) => onClose(event.currentTarget.returnValue === SAVED)}
       onClick={(event) => {
         if (event.target === dialog.current && title === draft) close()
       }}
@@ -155,7 +167,8 @@ export const EpicDeleteDialog = ({
   /** How many issues the epic holds, those not available to the member included. */
   readonly issues: number
   readonly onDelete: () => void
-  readonly onClose: () => void
+  /** The dialog closed, after Delete (`saved`) or as the member dismissed it. */
+  readonly onClose: (saved: boolean) => void
 }) => {
   const id = useId()
   const keep = useRef<HTMLButtonElement>(null)
@@ -167,7 +180,7 @@ export const EpicDeleteDialog = ({
       role="alertdialog"
       aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-detail`}
-      onClose={onClose}
+      onClose={(event) => onClose(event.currentTarget.returnValue === SAVED)}
       onClick={(event) => {
         if (event.target === dialog.current) close()
       }}
@@ -198,7 +211,7 @@ export const EpicDeleteDialog = ({
           type="button"
           onClick={() => {
             onDelete()
-            close()
+            dialog.current?.close(SAVED)
           }}
           className={dangerButton}
         >
