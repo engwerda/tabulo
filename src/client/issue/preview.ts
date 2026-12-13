@@ -1,4 +1,5 @@
-import type { PanelIssue } from "./panel-issue.ts"
+import type { QueryClient } from "@tanstack/react-query"
+import { type PanelIssue, readAsReplaced } from "./panel-issue.ts"
 
 /** The address parameter that names the previewed issue as `owner/repo#12`, percent-encoded. */
 export const PREVIEW_PARAM = "item"
@@ -139,6 +140,57 @@ export const nameTaken =
 /** Whether another repository took the name the issue was read under (`NameTaken`). */
 export const issueNameTaken = (issue: PanelIssue, taken: NameTaken) =>
   taken(`${issue.owner}/${issue.repo}`, issue.repoId)
+
+/**
+ * `nameTaken` over `listed`, the issues a page lists, each by its repository's `owner/name`,
+ * whatever the case, and id.
+ */
+export const takenAmong = (
+  listed: Iterable<{ readonly repo: string; readonly repoId: number }>,
+): NameTaken => {
+  const ids = new Map<string, Array<number>>()
+  for (const { repo, repoId } of listed) {
+    const name = repo.toLowerCase()
+    ids.set(name, [...(ids.get(name) ?? []), repoId])
+  }
+  return nameTaken((repo) => ids.get(repo.toLowerCase()) ?? [])
+}
+
+/**
+ * A Forgejo page by its repository's name: an issue's or a pull request's, or, without a number,
+ * another page of the repository, such as a commit's or a milestone's.
+ */
+export type ForgejoPage = Pick<PanelIssue, "owner" | "repo" | "repoId" | "url"> & {
+  readonly number: number | null
+}
+
+/** The Forgejo page `page` of the repository `fullName`, its `owner/name`. */
+export const forgejoPage = (
+  fullName: string,
+  { repoId, number, url }: Pick<ForgejoPage, "repoId" | "number" | "url">,
+): ForgejoPage => {
+  const slash = fullName.indexOf("/")
+  return { owner: fullName.slice(0, slash), repo: fullName.slice(slash + 1), repoId, number, url }
+}
+
+const NOTHING_TAKEN: NameTaken = () => false
+
+/**
+ * The address of the Forgejo page `page`, or null once the page knows that another repository took
+ * the name it names the repository by, so it would open that repository's page: a panel's read of
+ * the issue answered so (`readAsReplaced`), or what the page lists says so (`taken`). Every link to
+ * an issue or pull request in Forgejo, and every copy or opening of its address, takes it from
+ * here, through `useForgejoLinks`.
+ */
+export const forgejoUrl = (
+  queryClient: QueryClient,
+  page: ForgejoPage,
+  taken: NameTaken = NOTHING_TAKEN,
+) => {
+  const { number } = page
+  const replaced = number !== null && readAsReplaced(queryClient, { ...page, number })
+  return replaced || taken(`${page.owner}/${page.repo}`, page.repoId) ? null : page.url
+}
 
 /** The notice that closes a preview the page does not list. */
 export type MissNotice = { readonly title: string; readonly detail: string }

@@ -12,6 +12,7 @@ import {
   readAsReplaced,
   storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
+import { forgejoPage, forgejoUrl, takenAmong } from "../src/client/issue/preview.ts"
 import type { CardComment, CardDetail } from "../src/shared/api.ts"
 
 const issue = (fullName: string, repoId: number, number: number) =>
@@ -212,6 +213,77 @@ describe("a panel's read that another repository's issue now has the name", () =
 
     expect(heard).toHaveBeenCalled()
     expect(isReplaced(observer.getCurrentResult().data)).toBe(true)
+  })
+})
+
+describe("an issue's Forgejo address", () => {
+  const web = issue("acme/web", 12, 9)
+  const commit = forgejoPage("acme/web", {
+    repoId: 12,
+    number: null,
+    url: "https://forgejo.example/acme/web/commit/a1b2c3",
+  })
+  const sessionClient = () => {
+    const queryClient = new QueryClient()
+    keepReplacedReads(queryClient)
+    return queryClient
+  }
+
+  it("is the issue's while nothing says another repository took its name", () => {
+    const queryClient = sessionClient()
+    const listed = takenAmong([
+      { repo: "ACME/Web", repoId: 12 },
+      { repo: "acme/api", repoId: 13 },
+    ])
+
+    expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
+    expect(forgejoUrl(queryClient, web, listed)).toBe("https://forgejo.example/acme/web/issues/9")
+    expect(forgejoUrl(queryClient, commit, listed)).toBe(
+      "https://forgejo.example/acme/web/commit/a1b2c3",
+    )
+  })
+
+  it("is none once a panel's read answered that another repository's issue has the name", async () => {
+    const queryClient = sessionClient()
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-detail", web, () =>
+          Promise.reject(
+            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+
+    expect(forgejoUrl(queryClient, web)).toBeNull()
+    // The member closes the panel, and the cache lets its read go.
+    queryClient.removeQueries({ queryKey: issueQueryKey("issue-detail", web) })
+    expect(forgejoUrl(queryClient, web)).toBeNull()
+    expect(forgejoUrl(queryClient, forgejoPage("ACME/Web", web))).toBeNull()
+    // The answer is of that issue: another repository's under the name, and a page of the
+    // repository that names no issue, keep theirs.
+    expect(forgejoUrl(queryClient, issue("acme/web", 13, 9))).toBe(
+      "https://forgejo.example/acme/web/issues/9",
+    )
+    expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
+  })
+
+  it("is none while the page lists another repository's issue under the name, whatever the case", () => {
+    const queryClient = sessionClient()
+    const taken = takenAmong([
+      { repo: "acme/api", repoId: 14 },
+      { repo: "ACME/Web", repoId: 13 },
+    ])
+
+    expect(forgejoUrl(queryClient, web, taken)).toBeNull()
+    expect(forgejoUrl(queryClient, commit, taken)).toBeNull()
+    expect(forgejoUrl(queryClient, issue("acme/web", 13, 9), taken)).toBe(
+      "https://forgejo.example/acme/web/issues/9",
+    )
+    expect(forgejoUrl(queryClient, issue("acme/api", 14, 2), taken)).toBe(
+      "https://forgejo.example/acme/api/issues/2",
+    )
   })
 })
 

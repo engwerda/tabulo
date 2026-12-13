@@ -1,13 +1,5 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react"
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useSearchParams } from "wouter"
 import {
   type BoardCard,
@@ -33,8 +25,9 @@ import {
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
-import { panelMountKey, readAsReplaced, replacedReadsOf } from "../issue/panel-issue.ts"
+import { panelMountKey } from "../issue/panel-issue.ts"
 import { nameTaken } from "../issue/preview.ts"
+import { useForgejoLinks } from "../issue/use-forgejo-links.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
 import { PlanProperties } from "../plan/PlanProperties.tsx"
@@ -723,25 +716,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // A held board may show the open card under a name the board as read now lists another
   // repository's issue under: its Forgejo address by that name would open the other one.
   const taken = nameTaken((repo) => boardRepoIds(org, live, repo))
-  // Whether a card's Forgejo address opens its issue: not once the panel's read answered, or the
-  // board as read now lists, that another repository took the card's name. The page follows the
-  // panels' answers, so a card's open menu does too.
-  const subscribeToReads = useCallback(
-    (listener: () => void) => queryClient.getQueryCache().subscribe(listener),
-    [queryClient],
-  )
-  useSyncExternalStore(subscribeToReads, () => replacedReadsOf(queryClient))
-  const linked = (card: ShownCard) =>
-    isAnswered(card) &&
-    !taken(`${org}/${card.repo}`, card.repoId) &&
-    !readAsReplaced(queryClient, {
-      owner: org,
-      repo: card.repo,
-      repoId: card.repoId,
-      number: card.number,
-    })
+  // A card's Forgejo address, by the board as read now (`forgejoUrl`); a card's open menu follows.
+  const forgejoLink = useForgejoLinks(taken)
+  const cardUrl = (card: ShownCard) =>
+    isAnswered(card) ? forgejoLink({ ...card, owner: org }) : null
+  const linked = (card: ShownCard) => cardUrl(card) !== null
   const copyLink = (card: ShownCard) => {
-    if (linked(card)) copyIssueLink(toast, card.url, "issue")
+    const url = cardUrl(card)
+    if (url !== null) copyIssueLink(toast, url, "issue")
   }
   // When the address came to name its card, by the clock reads are dated by: only a board read
   // sent since says the board does not have the issue, so a link to an issue the cached board does
@@ -933,7 +915,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     } else if (selectedCard !== undefined && (key === "j" || key === "J")) step(1)
     else if (selectedCard !== undefined && (key === "k" || key === "K")) step(-1)
     else if (selectedCard !== undefined && (key === "o" || key === "O")) {
-      if (linked(selectedCard)) window.open(selectedCard.url, "_blank", "noreferrer")
+      const url = cardUrl(selectedCard)
+      if (url !== null) window.open(url, "_blank", "noreferrer")
     } else if (
       selectedCard !== undefined &&
       (key === "a" || key === "A") &&

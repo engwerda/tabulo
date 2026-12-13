@@ -1,0 +1,24 @@
+import { useQueryClient } from "@tanstack/react-query"
+import { useCallback, useSyncExternalStore } from "react"
+import { replacedReadsOf } from "./panel-issue.ts"
+import { type ForgejoPage, forgejoUrl, type NameTaken } from "./preview.ts"
+
+/**
+ * The address of a Forgejo page as `forgejoUrl` decides it, with `taken`, what the page lists. The
+ * component renders again when a panel's read answers that another repository has an issue's name,
+ * or no longer has it (`keepReplacedReads`), and the function is a new one then, so a memo that
+ * calls it follows, as an open menu or palette does.
+ */
+export const useForgejoLinks = (taken?: NameTaken) => {
+  const queryClient = useQueryClient()
+  const subscribe = useCallback(
+    (listener: () => void) => queryClient.getQueryCache().subscribe(listener),
+    [queryClient],
+  )
+  const replaced = useSyncExternalStore(subscribe, () => replacedReadsOf(queryClient))
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new function for each panel answer
+  return useCallback(
+    (page: ForgejoPage) => forgejoUrl(queryClient, page, taken),
+    [queryClient, taken, replaced],
+  )
+}
