@@ -37,14 +37,27 @@ export const EpicTwinsProvider = ({
 /**
  * An issue's epic as a quiet chip on a board card or a plan row: its title, which a long one
  * truncates, whole in the tooltip, and its id when another epic the page knows of has its title.
+ * On a row whose link covers it, `onClick` lifts it above the link, so a pointer finds its tooltip,
+ * and sends a click on it where the link goes; the link stays the row's one keyboard stop.
  */
-export const EpicChip = ({ epic, className = "" }: { epic: ChipEpic; className?: string }) => {
+export const EpicChip = ({
+  epic,
+  className = "",
+  onClick,
+}: {
+  epic: ChipEpic
+  className?: string
+  onClick?: (() => void) | undefined
+}) => {
   const twin = useContext(EpicTwins).has(epic.id)
   const text = epicChipText(epic, twin)
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the row's link, which the click follows, is its keyboard path
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the row's link, which the click follows, is its keyboard path
     <span
       title={text.tooltip}
-      className={`inline-flex h-4.5 min-w-0 items-center gap-1 rounded-md bg-zinc-100 px-1.5 text-2xs font-medium text-zinc-600 ring-1 ring-zinc-200/80 ring-inset dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/70 ${className}`}
+      onClick={onClick}
+      className={`inline-flex h-4.5 min-w-0 items-center gap-1 rounded-md bg-zinc-100 px-1.5 text-2xs font-medium text-zinc-600 ring-1 ring-zinc-200/80 ring-inset dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/70 ${onClick === undefined ? "" : "relative z-10 cursor-pointer"} ${className}`}
     >
       <Glyph name="epics" className="size-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
       <span className="sr-only">{text.label}</span>

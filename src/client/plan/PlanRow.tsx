@@ -316,6 +316,7 @@ const RowFace = ({
   glyph,
   title,
   tools,
+  openRow,
 }: {
   item: ShownCard
   column: BoardColumn | undefined
@@ -324,6 +325,8 @@ const RowFace = ({
   title: ReactNode
   /** Controls after the assignees, such as the row's menu. */
   tools?: ReactNode
+  /** Follows the row's link, as a click on a part above it does. */
+  openRow?: (() => void) | undefined
 }) => (
   <>
     {glyph}
@@ -370,7 +373,7 @@ const RowFace = ({
         )}
         {item.plan?.epic != null && (
           <MetaPart>
-            <EpicChip epic={item.plan.epic} className="max-w-48" />
+            <EpicChip epic={item.plan.epic} onClick={openRow} className="max-w-48" />
           </MetaPart>
         )}
         {item.labels.length > 0 && (
@@ -509,6 +512,7 @@ const RowContents = memo(function RowContents({
       item={item}
       column={column}
       showRepo={showRepo}
+      openRow={() => link.current?.click()}
       glyph={<RowGlyph item={item} arrangeable={arrangeable} movable={movable} />}
       title={
         <a
