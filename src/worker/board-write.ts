@@ -250,6 +250,24 @@ const afterApplied = <A, R>(step: Effect.Effect<A, ForgejoError | IssueReplaced,
   )
 
 /**
+ * Fails with IssueReplaced unless `repo` still names the repository the member acted on,
+ * `moved.repoId`. Forgejo writes an issue by its repository's name, so a move reads its repository
+ * right before each write, its plan's included: another repository may have taken the name during
+ * the reads before, or between two writes. Only the moment between this read and the write stays
+ * open, since Forgejo writes by no id.
+ */
+const stillNamed = (
+  token: AccessToken,
+  repo: RepoRef,
+  moved: { readonly repoId: number; readonly key: string },
+) =>
+  ForgejoClient.use((forgejo) => forgejo.repo(token, repo)).pipe(
+    Effect.flatMap((now) =>
+      now.id === moved.repoId ? Effect.void : Effect.fail(new IssueReplaced({ issue: moved.key })),
+    ),
+  )
+
+/**
  * The Forgejo writes that put the issue in `target`. Labels are added or removed one at a time,
  * never replaced as a set, so labels changed in Forgejo since Tabulo read the issue survive.
  * Forgejo writes an issue by its repository's name, so each write first reads the repository and
@@ -266,16 +284,15 @@ const columnWrites = (
   issue: ForgejoRepoIssue,
   target: BoardColumn,
 ): ReadonlyArray<IssueWrite> => {
-  const replaced = () => new IssueReplaced({ issue: moved.key })
-  const stillNamed = ForgejoClient.use((forgejo) => forgejo.repo(token, repo)).pipe(
-    Effect.flatMap((now) => (now.id === moved.repoId ? Effect.void : Effect.fail(replaced()))),
-  )
+  const guard = stillNamed(token, repo, moved)
   const ofMoved = (answer: ForgejoRepoIssue) =>
-    answer.repository.id === moved.repoId ? Effect.succeed(answer) : Effect.fail(replaced())
+    answer.repository.id === moved.repoId
+      ? Effect.succeed(answer)
+      : Effect.fail(new IssueReplaced({ issue: moved.key }))
   const setState =
     (state: "open" | "closed"): IssueWrite =>
     (current) =>
-      stillNamed.pipe(
+      guard.pipe(
         Effect.andThen(
           ForgejoClient.use((forgejo) => forgejo.setIssueState(token, repo, current.number, state)),
         ),
@@ -284,7 +301,7 @@ const columnWrites = (
   const readBack = (number: number) =>
     ForgejoClient.use((forgejo) => forgejo.issue(token, repo, number)).pipe(Effect.flatMap(ofMoved))
   const remove = (number: number, label: ForgejoLabel) =>
-    stillNamed.pipe(
+    guard.pipe(
       Effect.andThen(
         ForgejoClient.use((forgejo) =>
           forgejo.removeIssueLabel(token, repo, number, labelIdentifier(orgLabels, label)),
@@ -309,7 +326,7 @@ const columnWrites = (
   const addColumnLabel =
     (label: BoardLabel): IssueWrite =>
     (current) =>
-      stillNamed.pipe(
+      guard.pipe(
         Effect.andThen(
           ForgejoClient.use((forgejo) =>
             forgejo.addIssueLabels(token, repo, current.number, [label.id]),
@@ -487,22 +504,16 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
       }
     }
 
-    // Each Forgejo write reads the repository first: another repository may have taken the name
-    // during the reads above, or between two writes.
+    // Each write reads the repository first (`stillNamed`): another repository may have taken the
+    // name during the reads above, or between two writes. A move within its column writes only its
+    // plan, and reads it before that.
+    const movedAs = { repoId: request.repoId, key: movedKey }
     const moved =
       layout.columnOf(issue) === target.key
-        ? issue
+        ? yield* stillNamed(token, repoRef, movedAs).pipe(Effect.as(issue))
         : yield* applyWrites(
             issue,
-            columnWrites(
-              token,
-              layout,
-              orgLabels,
-              repoRef,
-              { repoId: request.repoId, key: movedKey },
-              issue,
-              target,
-            ),
+            columnWrites(token, layout, orgLabels, repoRef, movedAs, issue, target),
           )
     // Forgejo can leave a label in place without an error; a card answered in a column the
     // issue is not in would show there until the next board read.

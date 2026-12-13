@@ -1287,7 +1287,7 @@ describe("card order", () => {
     ])
   })
 
-  it("reads the board, the card, and each neighbour's issue once, and no listing of the board", async () => {
+  it("reads the board, the card, and each neighbour's issue once, the repository again before the plan, and no listing of the board", async () => {
     const { forgejo, move, plan } = await orderSession()
     await plan([
       ["web", 1],
@@ -1321,6 +1321,8 @@ describe("card order", () => {
         "/api/v1/repos/acme/api/issues/2",
         "/api/v1/repos/acme/web/issues/1",
         "/api/v1/repos/acme/api/issues/1",
+        // Right before the plan is written, as before any write of the move (`stillNamed`).
+        "/api/v1/repos/acme/api",
       ].sort(),
     )
   })
@@ -2642,6 +2644,138 @@ describe("a write to an issue whose repository's name another repository took si
     ])
     expect(forgejo.issue("acme", "web", 9)?.state).toBe("closed")
     expect(forgejo.issue("acme", "legacy", 9)).toMatchObject({ state: "closed", labels: [] })
+  })
+
+  it("refuses a move within its column when the names swap while the server reads the column", async () => {
+    let swap: (() => void) | undefined
+    let webReads = 0
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+        ]),
+      ],
+      // The move's own read of web comes first, then the read of the column for its end.
+      intercept: (method, path) => {
+        if (swap !== undefined && method === "GET" && path === "/api/v1/repos/acme/web") {
+          webReads += 1
+          if (webReads === 2) {
+            swap()
+            swap = undefined
+          }
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    swap = () => {
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+    }
+    const before = await planRows()
+
+    const response = await move({
+      repo: "web",
+      repoId: id,
+      number: 9,
+      fromColumn: "todo",
+      toColumn: "todo",
+      end: "top",
+    })
+
+    expect(swap).toBeUndefined()
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(writes(forgejo)).toEqual([])
+    expect(await planRows()).toEqual(before)
+  })
+
+  it("stops a move right before its second Forgejo write when the names swap after the first read back", async () => {
+    let swap: (() => void) | undefined
+    let webReads = 0
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", {
+            issues: [boardIssue("web", 9, { state: "closed", labels: [review] })],
+          }),
+          boardRepo("next", {
+            issues: [boardIssue("next", 9, { title: "Replacement", state: "closed" })],
+          }),
+        ]),
+      ],
+      // The move reads web, again to list the column's top, before removing the label, and before
+      // reopening.
+      intercept: (method, path) => {
+        if (swap !== undefined && method === "GET" && path === "/api/v1/repos/acme/web") {
+          webReads += 1
+          if (webReads === 4) {
+            swap()
+            swap = undefined
+          }
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    swap = () => {
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+    }
+
+    const response = await move({ repo: "web", repoId: id, number: 9, toColumn: "todo" })
+
+    expect(swap).toBeUndefined()
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({ code: "move_partly_applied" })
+    expect(writes(forgejo).map(({ method, path }) => `${method} ${path}`)).toEqual([
+      `DELETE /api/v1/repos/acme/web/issues/9/labels/${encodeURIComponent(review.name)}`,
+    ])
+    expect(forgejo.issue("acme", "web", 9)?.state).toBe("closed")
+  })
+
+  it("refuses to answer a label removal with the issue of the repository that took the name", async () => {
+    let swap: (() => void) | undefined
+    let issueReads = 0
+    const { forgejo, post, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { issues: [boardIssue("web", 9, { labels: [bug] })] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+        ]),
+      ],
+      // The edit reads the issue, removes the label, and reads the issue back after the swap.
+      intercept: (method, path) => {
+        if (swap !== undefined && method === "GET" && path === "/api/v1/repos/acme/web/issues/9") {
+          issueReads += 1
+          if (issueReads === 2) {
+            swap()
+            swap = undefined
+          }
+        }
+        return undefined
+      },
+    })
+    const id = actedOn("web")
+    swap = () => {
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "next", "web")
+    }
+
+    const response = await post("/api/board/labels", {
+      org: "acme",
+      repo: "web",
+      repoId: id,
+      number: 9,
+      labelId: bug.id,
+      present: false,
+    })
+
+    expect(swap).toBeUndefined()
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(forgejo.issue("acme", "legacy", 9)?.labels).toEqual([])
   })
 
   it("refuses a card edit when the names swap while the server reads what it needs", async () => {

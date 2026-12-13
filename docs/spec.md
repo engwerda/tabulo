@@ -141,7 +141,11 @@ notification about an issue or pull request, opens a preview over the dashboard.
 modifier key or the middle button still opens Forgejo in a new tab. A notification about a
 commit or a repository, or whose address has no issue or pull request number, links to Forgejo
 only. The address names the preview as `item=<owner>/<repo>#<number>`, percent-encoded, so Back
-closes it and a reload keeps it. An address that the dashboard does not list once a read since
+closes it and a reload keeps it. The sections are read apart, so after another repository took a
+repository's name they may list issues of both under one name. The history entry a click adds keeps
+the Forgejo id of the row's repository, so the preview shows that row's issue, and offers Mark read
+only for a notification of that repository. An address opened without that entry, in a new tab or
+from a link, previews the first issue the sections list under the name. An address that the dashboard does not list once a read since
 the page opened has succeeded closes with a notice, unless a section failed to load. A preview
 keeps showing its issue when a refresh no longer lists it, until it closes.
 
@@ -545,12 +549,15 @@ The server makes every check before it writes anything:
    the code `issue_replaced` when the repository read answers another id than `repoId`: the
    repository the member saw was renamed away and another took its name, so the number names
    another issue, also when the issue read fails, since the other repository may not have the
-   issue. Forgejo writes an issue by its repository's name, so a move that changes the issue in
-   Forgejo reads the repository again right before each of its writes, and checks that each answer
-   and read back of the issue is of `repoId`: when another repository took the name during the
-   move, it answers `issue_replaced` before its first write, and 502 `move_partly_applied` once
-   Forgejo applied a write. Only the moment between such a read and the write stays open. The server checks the repository's name and id
-   before whether the issue is a pull request or the repository is archived, as a placement does.
+   issue. Forgejo writes an issue by its repository's name, so a move reads the repository again
+   right before each of its Forgejo writes and, when it writes nothing in Forgejo because the card
+   stays in its column, before it stores the plan. It checks that each answer and read back of the
+   issue is of `repoId`: when another repository took the name during the move, it answers
+   `issue_replaced` before its first write, and 502 `move_partly_applied` once Forgejo applied a
+   write. Only the moment between such a read and the write stays open. Each such read is one
+   Forgejo request a move makes beyond its reads of the board, the issue, and its neighbours. The
+   server checks the repository's name and id before whether the issue is a pull request or the
+   repository is archived, as a placement does.
 3. Checks that the user's board is current. If the issue read names another repository id than
    the repository read, because another repository was renamed into the name between the two
    reads, if Forgejo has the card in another column than `fromColumn`, if `afterKey` or
@@ -635,7 +642,11 @@ repository the member saw the issue in. Each answers 400 to an invalid name, num
 answers another repository id than `repoId`, also when the issue read fails after the repository's
 answered another id, or when the repository, read again right before the write, does, and, except
 `comment`, 400 to a pull request, and 403
-if the repository is archived, before it writes. A rename that keeps the repository's id changes
+if the repository is archived, before it writes. That read is one Forgejo request each edit makes
+beyond its reads of the repository and the issue. An edit also answers 409 `issue_replaced` when
+the issue Forgejo answers to its write, or reads back after it, is of another repository: another
+repository took the name in the moment between that read and the write, so the write may have
+changed that repository's issue, and no card is answered. A rename that keeps the repository's id changes
 nothing: Forgejo redirects the old name to the repository. A Forgejo refusal answers with its status. An edit that finds the issue already as
 asked writes nothing. Forgejo ignores some writes without an error when the user may not make
 them; when the issue is still not as asked after the write, Tabulo answers 403. Every edit but

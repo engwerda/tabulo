@@ -793,6 +793,8 @@ const editCard = <E>(
       Effect.andThen(edit.write(issue)),
     )
     const updated = edit.isApplied(issue) ? issue : yield* write
+    // An issue read back of another repository: the name moved after the read before the write.
+    yield* refuseReplaced(updated.repository.id, request)
     if (!edit.isApplied(updated)) return yield* new ForgejoForbidden()
 
     const plans = yield* PlanStore.use((store) => store.plansOf(org, [planIssueOf(updated)]))
