@@ -59,6 +59,9 @@ type RepoRead =
    */
   | { readonly _tag: "NameMoved"; readonly repo: ForgejoRepo }
 
+/** A read that a second read no longer waits on. */
+type SettledRead = Exclude<RepoRead, { readonly _tag: "Changed" }>
+
 const NO_ISSUES: IssueListingRead = { items: [], complete: true, changed: false }
 
 const TOO_MANY_OPEN = "Too many open issues for Tabulo to read in one request"
@@ -254,35 +257,38 @@ export const readBoardRepos = (
       (firstReads.some((read) => read._tag === "AccessUnknown")
         ? yield* forgejo.orgRepos(token, org)
         : [])
-    // The listings of a repository whose issues changed while they were read are read again once,
-    // after every other read, so the second read cannot take the requests those need, and fail on
-    // their own if they change again or cannot be read. Their repository's own read stands.
-    const reads = yield* Effect.forEach(
-      firstReads,
-      (read, index) =>
-        read._tag !== "Changed"
-          ? Effect.succeed(read)
-          : readRepo(repos[index] ?? read.repo.name, read.repo).pipe(
-              Effect.map(
-                (again): Exclude<RepoRead, { readonly _tag: "Changed" }> =>
-                  again._tag === "Changed"
-                    ? {
-                        _tag: "ListingFailed",
-                        repo: again.repo,
-                        message: KEPT_CHANGING,
-                        cutShort: false,
-                        denied: false,
-                      }
-                    : again,
-              ),
-            ),
-      { concurrency: REPO_CONCURRENCY },
-    )
     // A rename between two repositories' reads can give both names the same repository, and
     // neither name can then be trusted. A second read keeps its repository's first, so the first
     // reads hold every repository a name answered.
     const readIds = firstReads.flatMap((read) => ("repo" in read ? [read.repo.id] : []))
     const shared = new Set(readIds.filter((id, index) => readIds.indexOf(id) !== index))
+    // The listings of a repository whose issues changed while they were read are read again once,
+    // after every other read, so the second read cannot take the requests those need, and fail on
+    // their own if they change again or cannot be read. Their repository's own read stands. One
+    // that another name answered too is left out without a second read.
+    const reads = yield* Effect.forEach(
+      firstReads,
+      (read, index) =>
+        read._tag !== "Changed"
+          ? Effect.succeed(read)
+          : shared.has(read.repo.id)
+            ? Effect.succeed<SettledRead>({ _tag: "Unreadable" })
+            : readRepo(repos[index] ?? read.repo.name, read.repo).pipe(
+                Effect.map(
+                  (again): SettledRead =>
+                    again._tag === "Changed"
+                      ? {
+                          _tag: "ListingFailed",
+                          repo: again.repo,
+                          message: KEPT_CHANGING,
+                          cutShort: false,
+                          denied: false,
+                        }
+                      : again,
+                ),
+              ),
+      { concurrency: REPO_CONCURRENCY },
+    )
     return reads.map((read): RepoIssues => {
       if (read._tag === "NameMoved") return { _tag: "Unreadable" }
       if ((read._tag === "Loaded" || read._tag === "ListingFailed") && shared.has(read.repo.id)) {

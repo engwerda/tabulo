@@ -625,11 +625,22 @@ describe("GET /api/board", () => {
           forgejo.renameRepo("acme", "api", "web")
         }
       })
+      const asked = forgejo.requests.length
 
       const answer = await read(board)
 
       expect(answer.failedRepos).toEqual([])
       expect(answer.cards.map((card) => card.key.split("#")[0])).toEqual(Array(12).fill("acme/big"))
+      // Left out either way, api is not read again, which would take requests others may need.
+      const apiFirstPages = forgejo.requests
+        .slice(asked)
+        .filter(
+          ({ path, query }) =>
+            path === "/api/v1/repos/acme/api/issues" &&
+            query.get("state") === "open" &&
+            query.get("page") === "1",
+        )
+      expect(apiFirstPages).toHaveLength(1)
     })
   })
 
