@@ -47,15 +47,31 @@ export const issueQueryKey = (what: "issue-detail" | "issue-pulls", issue: Queri
 type QueriedIssue = Pick<PanelIssue, "owner" | "repo" | "repoId" | "number">
 
 /**
- * Whether a panel's last read of `issue`, of its detail or its pull requests, answered that another
- * repository's issue now has its name (409 `issue_replaced`), as once its repository was renamed
- * and another took the name. Its Forgejo address, by that name, then opens the other issue.
+ * A panel read's answer that another repository's issue now has the issue's name (409
+ * `issue_replaced`), as once its repository was renamed and another took the name: its Forgejo
+ * address, by that name, opens the other issue. It is the read's answer, not its failure, so it
+ * stays through a read on its way, a refusal, and a stored comment, until a read answers the issue.
  */
+export type Replaced = { readonly _tag: "Replaced"; readonly message: string }
+
+export const isReplaced = (answer: unknown): answer is Replaced =>
+  typeof answer === "object" && answer !== null && "_tag" in answer && answer._tag === "Replaced"
+
+/** A panel's read of the issue (`issueQueryKey`), which answers `Replaced` for 409 `issue_replaced`. */
+export const panelRead = async <A>(read: () => Promise<A>): Promise<A | Replaced> => {
+  try {
+    return await read()
+  } catch (error) {
+    if (!(error instanceof RequestFailed) || error.code !== "issue_replaced") throw error
+    return { _tag: "Replaced", message: error.message }
+  }
+}
+
+/** Whether a panel's read of `issue`, of its detail or its pull requests, answered `Replaced`. */
 export const readAsReplaced = (queryClient: QueryClient, issue: QueriedIssue) =>
-  (["issue-detail", "issue-pulls"] as const).some((what) => {
-    const error = queryClient.getQueryState(issueQueryKey(what, issue))?.error
-    return error instanceof RequestFailed && error.code === "issue_replaced"
-  })
+  (["issue-detail", "issue-pulls"] as const).some((what) =>
+    isReplaced(queryClient.getQueryData(issueQueryKey(what, issue))),
+  )
 
 /**
  * Adds the comment the member made on `issue` to every cached detail of the issue, by its
@@ -78,8 +94,10 @@ export const storeDetailComment = async (
     .findAll(details)
     .filter((query) => query.state.fetchStatus !== "idle")
   await queryClient.cancelQueries(details)
-  queryClient.setQueriesData<CardDetail>(details, (current) =>
-    current === undefined || current.comments.some((each) => each.id === added.id)
+  queryClient.setQueriesData<CardDetail | Replaced>(details, (current) =>
+    current === undefined ||
+    isReplaced(current) ||
+    current.comments.some((each) => each.id === added.id)
       ? current
       : {
           ...current,

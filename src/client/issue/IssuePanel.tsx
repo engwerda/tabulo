@@ -21,9 +21,11 @@ import { buttonClass, Kbd } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
 import { copyIssueLink } from "./copy-link.ts"
 import {
+  isReplaced,
   issueQueryKey,
   type PanelIssue,
-  readAsReplaced,
+  panelRead,
+  type Replaced,
   storeDetailComment,
 } from "./panel-issue.ts"
 
@@ -379,9 +381,11 @@ const PullRequestList = ({
   url,
 }: {
   issue: PanelIssue
-  pulls: UseQueryResult<CardPullRequests>
+  pulls: UseQueryResult<CardPullRequests | Replaced>
   url: string | null
 }) => {
+  // A `Replaced` answer lists nothing; the panel says why it links nothing to Forgejo.
+  if (isReplaced(pulls.data)) return null
   const data = pulls.data
   if (data === undefined && !pulls.isError) return null
   if (data !== undefined && data.pullRequests.length === 0 && data.complete) return null
@@ -535,20 +539,22 @@ export const IssuePanel = ({
   nameTaken = false,
 }: IssuePanelProps) => {
   const toast = useToast()
-  // An issue's pull requests are read with it, so a refusal of either hides the links at once.
+  // An issue's pull requests are read with it, so either answering `Replaced` hides the links.
   const pulls = useQuery({
     queryKey: issueQueryKey("issue-pulls", issue),
-    queryFn: () => fetchCardPullRequests(issue),
+    queryFn: () => panelRead(() => fetchCardPullRequests(issue)),
     staleTime: 30_000,
     enabled: issue.kind === "issue",
   })
-  const queryClient = useQueryClient()
-  const url = nameTaken || readAsReplaced(queryClient, issue) ? null : issue.url
   const detail = useQuery({
     queryKey: issueQueryKey("issue-detail", issue),
-    queryFn: () => fetchCardDetail(issue),
+    queryFn: () => panelRead(() => fetchCardDetail(issue)),
     staleTime: 30_000,
   })
+  const replaced = isReplaced(detail.data) ? detail.data : undefined
+  const url = nameTaken || replaced !== undefined || isReplaced(pulls.data) ? null : issue.url
+  // The description and comments as the last read answered them, while it answered the issue.
+  const answer = isReplaced(detail.data) ? undefined : detail.data
   const heading = useRef<HTMLHeadingElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const wide = useSyncExternalStore(subscribeWide, () => wideQuery.matches)
@@ -668,7 +674,17 @@ export const IssuePanel = ({
               <PullRequestList issue={issue} pulls={pulls} url={url} />
             )}
 
-            {detail.data === undefined && detail.isError ? (
+            {replaced !== undefined ? (
+              <ErrorNotice
+                bare
+                title="Could not load the description and comments"
+                onRetry={() => void detail.refetch()}
+                retrying={detail.isFetching}
+                className="mt-8"
+              >
+                {replaced.message}
+              </ErrorNotice>
+            ) : answer === undefined && detail.isError ? (
               <ErrorNotice
                 bare
                 title="Could not load the description and comments"
@@ -697,13 +713,13 @@ export const IssuePanel = ({
                     Description
                   </h3>
                   <div className="mt-3">
-                    {detail.data !== undefined ? (
-                      detail.data.bodyHtml.trim() === "" ? (
+                    {answer !== undefined ? (
+                      answer.bodyHtml.trim() === "" ? (
                         <p className="text-sm text-zinc-500 italic dark:text-zinc-400">
                           No description provided.
                         </p>
                       ) : (
-                        <Rendered html={detail.data.bodyHtml} />
+                        <Rendered html={answer.bodyHtml} />
                       )
                     ) : (
                       <div role="status" className="space-y-2">
@@ -725,28 +741,27 @@ export const IssuePanel = ({
                     className={`${sectionTitle} flex w-fit items-center gap-2`}
                   >
                     Comments
-                    {detail.data !== undefined && (
+                    {answer !== undefined && (
                       <span className="font-medium text-zinc-500 tabular-nums dark:text-zinc-400">
-                        {detail.data.commentCount}
+                        {answer.commentCount}
                       </span>
                     )}
                   </h3>
                   {url !== null &&
-                    detail.data !== undefined &&
-                    detail.data.commentCount > detail.data.comments.length && (
+                    answer !== undefined &&
+                    answer.commentCount > answer.comments.length && (
                       <a
                         href={url}
                         target="_blank"
                         rel="noreferrer"
                         className="mt-3 flex items-center gap-1.5 text-xs font-medium text-indigo-700 hover:underline dark:text-indigo-300"
                       >
-                        {detail.data.commentCount - detail.data.comments.length} earlier comments in
-                        Forgejo
+                        {answer.commentCount - answer.comments.length} earlier comments in Forgejo
                         <ExternalIcon className="size-3.5" />
                       </a>
                     )}
                   <ol className="mt-3 space-y-4">
-                    {(detail.data?.comments ?? []).map((item) => (
+                    {(answer?.comments ?? []).map((item) => (
                       <li key={item.id} className="flex gap-3">
                         <Avatar url={item.author.avatarUrl} name={item.author.login} size="sm" />
                         <div className="min-w-0 flex-1">
@@ -775,7 +790,7 @@ export const IssuePanel = ({
                       </li>
                     ))}
                   </ol>
-                  {detail.data !== undefined && detail.data.comments.length === 0 && (
+                  {answer !== undefined && answer.comments.length === 0 && (
                     <p className="mt-3 text-sm text-zinc-500 dark:text-zinc-400">
                       No comments yet.
                     </p>
@@ -785,7 +800,7 @@ export const IssuePanel = ({
                       <CommentBox
                         key={`${issue.repoId}:${issue.key}`}
                         issue={issue}
-                        ready={detail.data !== undefined}
+                        ready={answer !== undefined}
                         onCommented={onCommented}
                       />
                     </div>

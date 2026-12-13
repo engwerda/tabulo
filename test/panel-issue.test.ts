@@ -2,8 +2,10 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import {
+  isReplaced,
   issueQueryKey,
   panelIssue,
+  panelRead,
   readAsReplaced,
   storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
@@ -97,41 +99,81 @@ describe("a comment the member made, in the cached details", () => {
   )
 })
 
-describe("readAsReplaced", () => {
+describe("a panel's read that another repository's issue now has the name", () => {
   const web = issue("acme/web", 12, 9)
-  const answer = (queryClient: QueryClient, what: "issue-detail" | "issue-pulls", error?: Error) =>
+  const replaced = () => new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced")
+  const read = (
+    queryClient: QueryClient,
+    what: "issue-detail" | "issue-pulls",
+    answer: () => Promise<CardDetail>,
+  ) =>
     queryClient
       .fetchQuery({
         queryKey: issueQueryKey(what, web),
-        queryFn: () =>
-          error === undefined ? Promise.resolve(detail(web.key, [])) : Promise.reject(error),
+        queryFn: () => panelRead(answer),
         retry: false,
       })
       .catch(() => undefined)
-  const replaced = () =>
-    new RequestFailed("Another repository's issue has this name", 409, "issue_replaced")
 
   it.each(["issue-detail", "issue-pulls"] as const)(
-    "says another repository took the name once the %s read answers so",
+    "is the %s read's answer, with the server's words",
     async (what) => {
       const queryClient = new QueryClient()
       expect(readAsReplaced(queryClient, web)).toBe(false)
 
-      await answer(queryClient, what, replaced())
+      await read(queryClient, what, () => Promise.reject(replaced()))
 
+      expect(queryClient.getQueryData(issueQueryKey(what, web))).toEqual({
+        _tag: "Replaced",
+        message: "acme/web#9 is now another issue",
+      })
       expect(readAsReplaced(queryClient, web)).toBe(true)
       expect(readAsReplaced(queryClient, issue("acme/web", 13, 9))).toBe(false)
     },
   )
 
-  it("says nothing of another refusal, or once a read of the issue succeeds again", async () => {
+  it("stays through a stored comment and a read on its way, until a read answers the issue", async () => {
     const queryClient = new QueryClient()
-    await answer(queryClient, "issue-detail", new RequestFailed("Not found", 404, "not_found"))
-    expect(readAsReplaced(queryClient, web)).toBe(false)
+    await read(queryClient, "issue-detail", () => Promise.reject(replaced()))
 
-    await answer(queryClient, "issue-detail", replaced())
-    await answer(queryClient, "issue-detail")
+    await storeDetailComment(queryClient, web, comment(2))
+    expect(readAsReplaced(queryClient, web)).toBe(true)
+
+    let answer: (detail: CardDetail) => void = () => {}
+    const again = read(queryClient, "issue-detail", () => new Promise((done) => (answer = done)))
+    expect(readAsReplaced(queryClient, web)).toBe(true)
+    answer(detail(web.key, [comment(2)]))
+    await again
 
     expect(readAsReplaced(queryClient, web)).toBe(false)
+  })
+
+  it("is no other refusal", async () => {
+    const queryClient = new QueryClient()
+
+    await read(queryClient, "issue-detail", () =>
+      Promise.reject(new RequestFailed("Not found", 404, "not_found")),
+    )
+
+    expect(readAsReplaced(queryClient, web)).toBe(false)
+    expect(queryClient.getQueryState(issueQueryKey("issue-detail", web))?.status).toBe("error")
+  })
+
+  it("reaches a panel that shows only the answer, after an answer of the issue", async () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(issueQueryKey("issue-pulls", web), detail(web.key, []))
+    const observer = new QueryObserver(queryClient, {
+      queryKey: issueQueryKey("issue-pulls", web),
+      notifyOnChangeProps: ["data"],
+      enabled: false,
+    })
+    const heard = vi.fn()
+    const stop = observer.subscribe(heard)
+
+    await read(queryClient, "issue-pulls", () => Promise.reject(replaced()))
+    stop()
+
+    expect(heard).toHaveBeenCalled()
+    expect(isReplaced(observer.getCurrentResult().data)).toBe(true)
   })
 })
