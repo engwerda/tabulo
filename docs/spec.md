@@ -1032,7 +1032,8 @@ only its own issue, by repository id and number where both are known, so a copy 
 repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, each
 drop's copies' included, each issue once at each rank whatever name a copy has it under. A read of the drop's board sent after the answer of the drop's own sight of the issue came, under the settings the page showed then, that no longer names the
 issue's repository says the member can no longer read it, so the drop shows nowhere, whatever another
-board's read lists. These rules decide only
+board's read lists; of a new issue the drop was made beside, which no read showed it, any such read
+says so. These rules decide only
 what the page shows while a drop waits, never what a later placement of its issue names. Reads may
 reach the server and land in another order than they were made, so the page shows each issue's plan
 as the read of its highest revision has it, and an answer the page stores never replaces a plan with

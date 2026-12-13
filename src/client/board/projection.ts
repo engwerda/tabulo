@@ -1177,8 +1177,16 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   for (const by of queue.pending) {
     if (by._tag !== "Move" && by._tag !== "Place") continue
     const own = new Map<string, BoardCard>()
+    // A new issue on its way that the drop was made beside, which no read showed it, counts as the
+    // server saved it.
+    const created = by.rests.flatMap((rest) => {
+      const answer = rest._tag === "Create" ? queue.answers.get(rest) : undefined
+      return answer !== undefined && "card" in answer ? [{ data: answer.card, readAt: 0 }] : []
+    })
     const gone = new Set(
-      by.beside.flatMap((seen) => (accessLost(reads, { ...seen, by }) ? [seen.data.key] : [])),
+      [...by.beside, ...created].flatMap((seen) =>
+        accessLost(reads, { ...seen, by }) ? [seen.data.key] : [],
+      ),
     )
     for (const [key, card] of keptBy.get(by) ?? []) {
       if (keptGone(reads, card) || accessLost(reads, card)) gone.add(key)
